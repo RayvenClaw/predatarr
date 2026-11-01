@@ -3,7 +3,7 @@
  * the indexer (docs/specs/nzb-library.md).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
@@ -16,9 +16,7 @@ import {
   EmptyState,
   ErrorState,
   ErrorText,
-  Field,
   Loading,
-  Modal,
   NoMatches,
   PageHeader,
   RelTime,
@@ -26,14 +24,24 @@ import {
   ui,
 } from "../../components/ui";
 import { formatBytes, formatCount, NO_VALUE, plural } from "../../lib/format";
+import { IconDialog, MoveDialog, NameDialog } from "./Dialogs";
+import { DragProvider, takes, useDragSource, type Dragged } from "./dnd";
+import { FolderIcon } from "./FolderIcon";
+import { FolderPath, FolderTiles, FolderTree, type Go } from "./Folders";
 import {
   arrange,
+  childrenOf,
+  fits,
   loadFilter,
-  NAME_MAX,
+  MAX_DEPTH,
+  NZB_FOLDERS_KEY,
   NZB_LIBRARY_KEY,
+  pathTo,
   saveFilter,
   SORTS,
+  subtree,
   type NzbEntry,
+  type NzbFolder,
   type Sort,
 } from "./model";
 import s from "./NzbLibrary.module.css";
@@ -41,71 +49,24 @@ import s from "./NzbLibrary.module.css";
 /** Rows shown at first and added by "Load more". */
 const ROWS = 200;
 
-function Rename({ entry, onClose }: { entry: NzbEntry; onClose: () => void }) {
-  const queryClient = useQueryClient();
-  const [name, setName] = useState(entry.name);
-  const text = name.trim();
-  const formId = useId();
-  const rename = useMutation({
-    mutationFn: () =>
-      unwrap(
-        api.PATCH("/api/v1/nzb-library/{id}", {
-          params: { path: { id: entry.id } },
-          body: { name: text },
-        }),
-      ),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
-      onClose();
-    },
-  });
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (text && !rename.isPending) rename.mutate();
-  };
-  return (
-    <Modal
-      open
-      onOpenChange={(open) => !open && onClose()}
-      title="Rename"
-      dirty={name !== entry.name}
-      busy={rename.isPending}
-      footer={
-        <>
-          <Button disabled={rename.isPending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form={formId}
-            variant="primary"
-            busy={rename.isPending}
-            disabled={!text}
-          >
-            Save name
-          </Button>
-        </>
-      }
-    >
-      <form id={formId} onSubmit={submit}>
-        <Field label="Name" error={text ? undefined : "Enter a name."}>
-          {(props) => (
-            <input
-              {...props}
-              className={ui.input}
-              value={name}
-              maxLength={NAME_MAX}
-              onChange={(e) => setName(e.target.value)}
-            />
-          )}
-        </Field>
-        {rename.error && <ErrorText error={rename.error} />}
-      </form>
-    </Modal>
-  );
-}
+/** A dialog of the page: what it works on. */
+type Open =
+  | { what: "rename-entry" | "move-entry"; entry: NzbEntry }
+  | { what: "new-folder"; parent: number | null }
+  | { what: "rename-folder" | "move-folder" | "icon"; folder: NzbFolder };
 
-function Row({ entry, onRename }: { entry: NzbEntry; onRename: () => void }) {
+function Row({
+  entry,
+  path,
+  onRename,
+  onMove,
+}: {
+  entry: NzbEntry;
+  /** Where it sits, when the list spans several folders. */
+  path?: string;
+  onRename: () => void;
+  onMove: () => void;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const params = { params: { path: { id: entry.id } } };
@@ -113,10 +74,12 @@ function Row({ entry, onRename }: { entry: NzbEntry; onRename: () => void }) {
     mutationFn: () => unwrap(api.POST("/api/v1/nzb-library/{id}/stream", params)),
     onSuccess: (stream) => void navigate(`/watch/${encodeURIComponent(stream.id)}?from=library`),
   });
+  const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
   return (
-    <tr>
+    <tr className={s.row} {...source}>
       <th scope="row" className={s.name}>
         {entry.name}
+        {path && <span className={s.where}>{path}</span>}
       </th>
       <td className={s.wide}>{entry.indexer ?? NO_VALUE}</td>
       <td className={ui.num}>{formatBytes(entry.posted_bytes)}</td>
@@ -139,12 +102,16 @@ function Row({ entry, onRename }: { entry: NzbEntry; onRename: () => void }) {
         </Button>
         <a
           className={buttonClass("secondary", "sm")}
+          draggable={false}
           href={`${baseUrl()}/api/v1/nzb-library/${entry.id}/download`}
           download
           aria-label={`Download ${entry.name}`}
         >
           Download
         </a>
+        <Button size="sm" onClick={onMove} aria-label={`Move ${entry.name}`}>
+          Move
+        </Button>
         <Button size="sm" onClick={onRename} aria-label={`Rename ${entry.name}`}>
           Rename
         </Button>
@@ -167,13 +134,55 @@ function Row({ entry, onRename }: { entry: NzbEntry; onRename: () => void }) {
   );
 }
 
+function useMoves() {
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
+  const run = async (d: Dragged, target: number | null) => {
+    const path = { params: { path: { id: d.id } } };
+    if (d.kind === "folder") {
+      await unwrap(
+        api.POST("/api/v1/nzb-library/folders/{id}/move", {
+          ...path,
+          body: { parent_id: target },
+        }),
+      );
+    } else if (target !== null) {
+      await unwrap(
+        api.POST("/api/v1/nzb-library/{id}/move", { ...path, body: { folder_id: target } }),
+      );
+    }
+  };
+  const move = useMutation({
+    mutationFn: ({ d, target }: { d: Dragged; target: number | null }) => run(d, target),
+    // It lands at once, and comes back if the server refuses.
+    onMutate: async ({ d, target }) => {
+      await queryClient.cancelQueries({ queryKey: NZB_LIBRARY_KEY });
+      if (d.kind === "entry" && target !== null) {
+        queryClient.setQueryData<NzbEntry[]>(NZB_LIBRARY_KEY, (old) =>
+          old?.map((e) => (e.id === d.id ? { ...e, folder_id: target } : e)),
+        );
+      } else if (d.kind === "folder") {
+        queryClient.setQueryData<NzbFolder[]>(NZB_FOLDERS_KEY, (old) =>
+          old?.map((f) => (f.id === d.id ? { ...f, parent_id: target } : f)),
+        );
+      }
+    },
+    onSettled: refresh,
+  });
+  return { move, run, refresh };
+}
+
 export function NzbLibraryPage() {
   const q = useQuery({
     queryKey: NZB_LIBRARY_KEY,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/nzb-library", { signal })),
   });
-  // Watching one and coming back keeps the place. The sort lives in the address; the filter holds
-  // words of release names, so it stays out of it, and out of the browser's history.
+  const foldersQuery = useQuery({
+    queryKey: NZB_FOLDERS_KEY,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/nzb-library/folders", { signal })),
+  });
+  // Watching one and coming back keeps the place. The sort and the folder's id live in the address;
+  // the filter holds words of release names, so it stays out of it, and out of the browser's history.
   const [params, setParams] = useSearchParams();
   const sort = SORTS.find((o) => o.value === params.get("sort"))?.value ?? "new";
   const [filter, setFilter] = useState(loadFilter);
@@ -183,98 +192,232 @@ export function NzbLibraryPage() {
     setShown(ROWS);
   };
   const [shown, setShown] = useState(ROWS);
-  const [renaming, setRenaming] = useState<number | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  const close = () => setOpen(null);
+  const { move, run, refresh } = useMoves();
+  const { mutate } = move;
+  const onDrop = useCallback(
+    (d: Dragged, target: number | null) => mutate({ d, target }),
+    [mutate],
+  );
 
   const entries = q.data ?? [];
-  const rows = arrange(entries, filter, sort);
-  const editing = entries.find((e) => e.id === renaming);
+  const folders = useMemo(() => foldersQuery.data ?? [], [foldersQuery.data]);
+  const unsorted = folders.find((f) => f.is_default);
+  const asked = Number(params.get("folder"));
+  // A folder deleted meanwhile, or none asked for, is Unsorted.
+  const folder = folders.find((f) => f.id === asked) ?? unsorted;
+  const filtering = filter.trim() !== "";
+  const rows = arrange(
+    filtering ? entries : entries.filter((e) => e.folder_id === folder?.id),
+    filter,
+    sort,
+  );
+  const counts = new Map<number, number>();
+  for (const e of entries) counts.set(e.folder_id, (counts.get(e.folder_id) ?? 0) + 1);
 
+  const address = (id: number | null, nextSort: Sort = sort) => {
+    const next = new URLSearchParams();
+    if (id !== null && id !== unsorted?.id) next.set("folder", String(id));
+    if (nextSort !== "new") next.set("sort", nextSort);
+    return next;
+  };
+  const go: Go = (id) => ({
+    to: `?${address(id).toString()}`,
+    // Choosing a folder is the end of a search across all of them.
+    onClick: () => narrow(""),
+  });
+
+  const pathName = (id: number) =>
+    pathTo(folders, id)
+      .map((f) => f.name)
+      .join(" / ");
+
+  const failure = q.error ?? foldersQuery.error;
   let body;
-  if (q.error && !q.data) {
-    body = <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  } else if (!q.data) {
-    body = <Loading />;
-  } else if (entries.length === 0) {
+  if (failure && !(q.data && foldersQuery.data)) {
     body = (
-      <Card>
-        <EmptyState
-          title="Nothing saved yet"
-          action={
-            <Link to="/indexers/search" className={buttonClass()}>
-              Go to the manual search
-            </Link>
-          }
-        >
-          Play a release from the manual search and press Save NZB on the stream page.
-        </EmptyState>
-      </Card>
+      <ErrorState
+        error={failure}
+        onRetry={() => {
+          void q.refetch();
+          void foldersQuery.refetch();
+        }}
+      />
     );
+  } else if (!q.data || !folder) {
+    body = <Loading />;
   } else {
-    body = (
-      <>
-        <div className={ui.toolbar} role="toolbar" aria-label="Narrow the list">
-          <SearchBox
-            id="nzb-library-filter"
-            label="Filter by name"
-            placeholder="Name contains…"
-            value={filter}
-            onChange={narrow}
-          />
-          <label className={ui.inline}>
-            <span>Sort</span>
-            <Select
-              value={sort}
-              onChange={(e) => {
-                const value = e.target.value as Sort;
-                setParams(value === "new" ? {} : { sort: value });
-              }}
-            >
-              {SORTS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <span className={ui.hint} aria-live="polite">
-            {rows.length === entries.length
-              ? plural(rows.length, "entry", "entries")
-              : `${formatCount(rows.length)} of ${formatCount(entries.length)} entries`}
-          </span>
-        </div>
-        {rows.length === 0 ? (
-          <Card>
-            <NoMatches onClear={() => narrow("")}>Try fewer words.</NoMatches>
-          </Card>
-        ) : (
-          <div className={ui.tableWrap}>
-            <table className={cx(ui.table, s.list)} aria-label="Saved NZB files">
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">Indexer</th>
-                  <th scope="col">Size</th>
-                  <th scope="col">Saved</th>
-                  <th scope="col">Last watched</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.slice(0, shown).map((e) => (
-                  <Row key={e.id} entry={e} onRename={() => setRenaming(e.id)} />
+    const inside = childrenOf(folders, folder.id);
+    const within = subtree(folders, folder.id);
+    const emptied = entries.filter((e) => within.includes(e.folder_id)).length;
+    const list =
+      entries.length === 0 ? (
+        <Card>
+          <EmptyState
+            title="Nothing saved yet"
+            action={
+              <Link to="/indexers/search" className={buttonClass()}>
+                Go to the manual search
+              </Link>
+            }
+          >
+            Play a release from the manual search and press Save NZB on the stream page.
+          </EmptyState>
+        </Card>
+      ) : (
+        <>
+          <div className={ui.toolbar} role="toolbar" aria-label="Narrow the list">
+            <SearchBox
+              id="nzb-library-filter"
+              label="Filter by name"
+              placeholder="Name contains…"
+              value={filter}
+              onChange={narrow}
+            />
+            <label className={ui.inline}>
+              <span>Sort</span>
+              <Select
+                value={sort}
+                onChange={(e) => setParams(address(folder.id, e.target.value as Sort))}
+              >
+                {SORTS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
                 ))}
-              </tbody>
-            </table>
+              </Select>
+            </label>
+            <span className={ui.hint} aria-live="polite">
+              {filtering
+                ? `${formatCount(rows.length)} of ${formatCount(entries.length)} entries, in all folders`
+                : plural(rows.length, "entry", "entries")}
+            </span>
           </div>
-        )}
-        {rows.length > shown && (
-          <div className={s.more}>
-            <Button onClick={() => setShown((n) => n + ROWS)}>Load more</Button>
+          {rows.length === 0 ? (
+            <Card>
+              {filtering ? (
+                <NoMatches onClear={() => narrow("")}>Try fewer words.</NoMatches>
+              ) : (
+                <EmptyState title="This folder holds no NZBs">
+                  Drag one from another folder onto it in the folder list.
+                </EmptyState>
+              )}
+            </Card>
+          ) : (
+            <div className={ui.tableWrap}>
+              <table className={cx(ui.table, s.list)} aria-label="Saved NZB files">
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Indexer</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Saved</th>
+                    <th scope="col">Last watched</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(0, shown).map((e) => (
+                    <Row
+                      key={e.id}
+                      entry={e}
+                      path={filtering ? pathName(e.folder_id) : undefined}
+                      onRename={() => setOpen({ what: "rename-entry", entry: e })}
+                      onMove={() => setOpen({ what: "move-entry", entry: e })}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {rows.length > shown && (
+            <div className={s.more}>
+              <Button onClick={() => setShown((n) => n + ROWS)}>Load more</Button>
+            </div>
+          )}
+        </>
+      );
+    const deep = pathTo(folders, folder.id).length;
+    body = (
+      <DragProvider folders={folders} onDrop={onDrop}>
+        <div className={s.layout}>
+          <aside className={s.side} aria-label="Folders">
+            <div className={s.sideHead}>
+              <h2 className={s.sideTitle}>Folders</h2>
+              <Button size="sm" onClick={() => setOpen({ what: "new-folder", parent: null })}>
+                New folder
+              </Button>
+            </div>
+            <FolderTree folders={folders} counts={counts} current={folder.id} go={go} />
+          </aside>
+          <div className={s.main}>
+            <div className={s.mainHead}>
+              <span className={s.mainIcon}>
+                <FolderIcon folder={folder} size={24} />
+              </span>
+              <FolderPath folders={folders} current={folder.id} go={go} />
+              <div className={s.folderActions} role="group" aria-label="This folder">
+                <Button
+                  size="sm"
+                  disabled={deep >= MAX_DEPTH}
+                  title={
+                    deep >= MAX_DEPTH ? `Folders go ${MAX_DEPTH} levels deep at most` : undefined
+                  }
+                  onClick={() => setOpen({ what: "new-folder", parent: folder.id })}
+                >
+                  New subfolder
+                </Button>
+                <Button size="sm" onClick={() => setOpen({ what: "rename-folder", folder })}>
+                  Rename folder
+                </Button>
+                <Button size="sm" onClick={() => setOpen({ what: "icon", folder })}>
+                  Change icon
+                </Button>
+                {!folder.is_default && (
+                  <>
+                    <Button size="sm" onClick={() => setOpen({ what: "move-folder", folder })}>
+                      Move folder
+                    </Button>
+                    <Confirm
+                      trigger={
+                        <Button size="sm" variant="danger">
+                          Delete folder
+                        </Button>
+                      }
+                      title="Delete this folder?"
+                      description={`${folder.name}${
+                        within.length > 1
+                          ? ` and the ${plural(within.length - 1, "folder", "folders")} inside it`
+                          : ""
+                      } will be gone. ${
+                        emptied > 0
+                          ? `The ${plural(emptied, "NZB", "NZBs")} in there will move to ${unsorted?.name ?? "the default folder"}.`
+                          : "It holds no NZBs."
+                      }`}
+                      confirmLabel="Delete"
+                      onConfirm={async () => {
+                        await unwrap(
+                          api.DELETE("/api/v1/nzb-library/folders/{id}", {
+                            params: { path: { id: folder.id } },
+                          }),
+                        );
+                        setParams(address(folder.parent_id ?? null));
+                        await refresh();
+                      }}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+            {move.error && <ErrorText error={move.error} />}
+            {!filtering && <FolderTiles folders={inside} counts={counts} go={go} />}
+            {list}
           </div>
-        )}
-      </>
+        </div>
+      </DragProvider>
     );
   }
 
@@ -285,7 +428,87 @@ export function NzbLibraryPage() {
         description="Releases you saved from the stream page. Watching one needs no search and spends none of the indexer's downloads."
       />
       {body}
-      {editing && <Rename key={editing.id} entry={editing} onClose={() => setRenaming(null)} />}
+      {open?.what === "rename-entry" && (
+        <NameDialog
+          title="Rename"
+          initial={open.entry.name}
+          onClose={close}
+          save={async (name) => {
+            await unwrap(
+              api.PATCH("/api/v1/nzb-library/{id}", {
+                params: { path: { id: open.entry.id } },
+                body: { name },
+              }),
+            );
+            await refresh();
+          }}
+        />
+      )}
+      {open?.what === "new-folder" && (
+        <NameDialog
+          title={open.parent === null ? "New folder" : "New subfolder"}
+          action="Create folder"
+          onClose={close}
+          save={async (name) => {
+            await unwrap(
+              api.POST("/api/v1/nzb-library/folders", {
+                body: { name, parent_id: open.parent },
+              }),
+            );
+            await refresh();
+          }}
+        />
+      )}
+      {open?.what === "rename-folder" && (
+        <NameDialog
+          title="Rename folder"
+          initial={open.folder.name}
+          onClose={close}
+          save={async (name) => {
+            await unwrap(
+              api.PATCH("/api/v1/nzb-library/folders/{id}", {
+                params: { path: { id: open.folder.id } },
+                body: { name },
+              }),
+            );
+            await refresh();
+          }}
+        />
+      )}
+      {open?.what === "move-entry" && (
+        <MoveDialog
+          title="Move this NZB"
+          folders={folders}
+          allowed={(id) =>
+            takes(folders, { kind: "entry", id: open.entry.id, folder: open.entry.folder_id }, id)
+          }
+          onClose={close}
+          move={async (target) => {
+            await run({ kind: "entry", id: open.entry.id, folder: open.entry.folder_id }, target);
+            await refresh();
+          }}
+        />
+      )}
+      {open?.what === "move-folder" && (
+        <MoveDialog
+          title="Move this folder"
+          folders={folders}
+          allowed={(id) => fits(folders, open.folder.id, id)}
+          allowTop={open.folder.parent_id !== null}
+          onClose={close}
+          move={async (target) => {
+            await run({ kind: "folder", id: open.folder.id }, target);
+            await refresh();
+          }}
+        />
+      )}
+      {open?.what === "icon" && (
+        <IconDialog
+          key={open.folder.id}
+          folder={folders.find((f) => f.id === open.folder.id) ?? open.folder}
+          onClose={close}
+        />
+      )}
     </>
   );
 }

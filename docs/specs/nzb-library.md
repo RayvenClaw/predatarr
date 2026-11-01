@@ -16,6 +16,13 @@ a saved release needs neither a search nor the indexer, and spends none of its g
 | Limit | 5000 entries; the 5001st save answers 409 `library_full`. An NZB is at most 32 MiB (`nzb::MAX_NZB_BYTES`). |
 | Indexer | Its name is copied as plain text. Deleting the indexer leaves the entry alone, and no key ties the two. |
 | Backups | Snapshots keep the table: unlike a cache it cannot be fetched again (the indexer may have dropped the release). |
+| Folders | Every entry sits in exactly one folder (table `nzb_folder`); an entry never sits at the top level. A save lands in **Unsorted**, and saving a known NZB again leaves it where it was put. |
+| Unsorted | Row 1, a folder like the others: it can be renamed, get an icon and hold folders. It stays at the top level and cannot be deleted, so a save always has a place to land. |
+| Depth | Four folders inside each other at most, counting the outermost. Moving a folder counts what it holds: a folder with one level inside it goes on level 3 at most. |
+| Folder limit | 1000 folders; the next answers 409 `folders_full`. Names as for an entry, and two folders may share one: the id is what counts, so a drag never fails on a name. |
+| Deleting a folder | Takes the folders inside it. The NZBs in them go to Unsorted in the same transaction: deleting a folder never deletes a saved release. The confirmation says how many. |
+| Folder icon | One of three: the plain folder, an icon of [Lucide](https://lucide.dev) by name (ISC licence), or an uploaded image. Setting one replaces the other. |
+| Uploaded image | PNG, JPEG, GIF or WebP, 1 MiB at most, told by its first bytes and served back with that type, so SVG (which can run a script) never comes in. The browser shrinks a larger file to 256 px first. It is not decoded on the server: no image parser runs on what a user uploads. The file is not sealed: it holds no key, like the plain `name`. |
 
 ## Secrets
 
@@ -28,7 +35,8 @@ instead, so both are stored, sealed:
 - `password_enc` is the title's key, sealed the same way with `…:password`; `NULL` when there is none.
 - Neither is ever selected for a list, returned as a field, or logged. The AI API's `/nzb-library`
   gets ids, indexer names, sizes and dates only: release names stay out of logs, error details, the
-  audit log and diagnostics, like a stream's.
+  audit log and diagnostics, like a stream's. A folder's name can name a film just as well, so the same
+  goes for it: `/nzb-library` lists each folder's id, parent and whether it has an icon or an image.
 
 Download hands the file to the signed-in admin, so the key goes with it: the NZB's own `<meta>` as
 it stands, and a title key as the `Name{{key}}.nzb` file name that SABnzbd and NZBGet read. A key with
@@ -42,11 +50,21 @@ All under `/api/v1`, all need a principal.
 | Route | What |
 | --- | --- |
 | `POST /stream/{id}/save` | Saves the stream's NZB. 201 with the entry, 200 when it was already saved, 404 for a stream that is gone or someone else's, 409 `not_ready` before the NZB arrived, 409 `library_full`. |
-| `GET /nzb-library` | Every entry, newest first, as `NzbEntry`. Filtering and sorting happen in the browser (5000 rows at most). |
+| `GET /nzb-library` | Every entry, newest first, as `NzbEntry` with its `folder_id`. Filtering and sorting happen in the browser (5000 rows at most). |
 | `PATCH /nzb-library/{id}` | `{ "name": … }`: 1–255 characters after trimming, no control characters. |
 | `DELETE /nzb-library/{id}` | 204. A stream already running from it plays on. |
 | `GET /nzb-library/{id}/download` | The NZB as an attachment (`application/x-nzb`, `no-store`). |
 | `POST /nzb-library/{id}/stream` | Starts or joins a stream, as `POST /stream` does, and stamps `last_played_at`. |
+| `POST /nzb-library/{id}/move` | `{ "folder_id": … }`. 404 for a missing entry or folder. |
+| `GET /nzb-library/folders` | Every folder by name, as `NzbFolder`. |
+| `POST /nzb-library/folders` | `{ "name": …, "parent_id": … }` (`null`: the top level). 201. 404 for a missing parent, 409 `folder_too_deep` or `folders_full`. |
+| `PATCH /nzb-library/folders/{id}` | `{ "name": … }`. |
+| `DELETE /nzb-library/folders/{id}` | 204. 409 `folder_unsorted` for Unsorted. |
+| `POST /nzb-library/folders/{id}/move` | `{ "parent_id": … }`. 409 `folder_too_deep`, `folder_into_itself` or `folder_unsorted`. |
+| `PUT /nzb-library/folders/{id}/icon` | `{ "icon": … }`, a name of up to 64 ASCII letters and digits. The server does not hold the icon list; the GUI shows the plain folder for a name it does not know. |
+| `DELETE /nzb-library/folders/{id}/icon` | Back to the plain folder, from an icon or an image. |
+| `PUT /nzb-library/folders/{id}/image` | `{ "data": … }`, the file in hex. 400 for anything but the four types, 413 past 1 MiB. Hex in JSON keeps the CSRF guard's rule that a change is JSON without an exception, and needs no new crate; this one route takes a larger body (2 MiB). |
+| `GET /nzb-library/folders/{id}/image?v=…` | The file, `private`, cached for good when `v` is its version. |
 
 `StreamInfo` gains `saveable` (the session holds an NZB) and `library_id` (the entry with this NZB, if
 any). `library_id` is read from the database on each answer, so a deleted entry shows the button again.
@@ -65,19 +83,32 @@ is rebuilt from the row, so an entry deleted during playback can be saved again 
 
 - Stream page: **Save NZB** next to "Stop and go back", in every phase once `saveable`; afterwards a
   "Saved" chip. It is not a link, because leaving the page stops the film.
-- `/nzb-library` (sidebar, under Manual search): a filter, a sort, and one row per entry with Watch,
-  Download, Rename and Delete (with a confirmation).
+- `/nzb-library` (sidebar, under Manual search): a folder list, and for the folder shown its path, its
+  actions, the folders inside it as tiles, a filter, a sort, and one row per entry with Watch, Download,
+  Move, Rename and Delete (with a confirmation). `?folder=<id>` keeps the place across a visit to the
+  player; Unsorted is what shows without it. The filter searches every folder, each match naming where
+  it sits, because a filter that misses what sits in another folder looks like a lost release.
+- Moving is drag and drop, the browser's own (no library): an entry or a folder goes onto a folder in the
+  list, a tile, or a step of the path, which is how it goes up the hierarchy; a folder also onto a *Top
+  level* target that shows while one is dragged. A target that cannot take it says so with the browser's
+  no-drop cursor, by the same check the server runs, and a move shows at once and comes back with the
+  server's reason if it is refused. The Move buttons do the same from a list, for a keyboard and for touch
+  screens on which holding a row does not start a drag.
+- The whole icon library is a chunk of its own, loaded only when a folder shows one of its icons or the
+  picker opens, so the page stays light for those who keep the plain folder.
 - `/watch/:id?from=library`: the back link and the texts name the library instead of the search, and
   the "getting the release file from the indexer" step is left out.
 
 ## Audit
 
-`nzb_library.save`, `nzb_library.rename`, `nzb_library.delete` with the entry id as target. The release
-name stays out of the audit log.
+`nzb_library.save`, `nzb_library.rename`, `nzb_library.delete`, `nzb_library.move` with the entry id as
+target, and `nzb_library.folder_create`, `…folder_rename`, `…folder_move`, `…folder_icon`, `…folder_delete`
+with the folder id. Release and folder names stay out of the audit log.
 
 ## Tests
 
 `tests/nzb_library_api.rs` runs the real chain (mock Newznab, mock news server behind TLS, search token,
 session): save, duplicate save, play after the indexer is gone with no further grab, download byte
 for byte, title key in the file name, rename, delete, auth, input limits, the 5001st entry, sealed
-storage. `web/src/pages/nzb-library/NzbLibrary.test.tsx` and `WatchPage.test.tsx` cover the GUI.
+storage, folders, their limits and images. `web/src/pages/nzb-library/NzbLibrary.test.tsx` and
+`WatchPage.test.tsx` cover the GUI, and `web/e2e/nzb-folders.e2e.ts` drags in a real browser.

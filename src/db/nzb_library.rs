@@ -1,10 +1,18 @@
 //! Saved NZB files (docs/specs/nzb-library.md). Every query binds its parameters, and the sealed
 //! columns are only read by [`sealed`].
 
+use std::collections::HashMap;
+
 use sqlx::SqlitePool;
 
 /// Entries the library holds at most.
 pub const MAX_ENTRIES: i64 = 5000;
+/// Folders it holds at most.
+pub const MAX_FOLDERS: i64 = 1000;
+/// Folders inside each other, counting the outermost.
+pub const MAX_DEPTH: usize = 4;
+/// The folder a saved NZB lands in. It stays at the top and cannot be deleted.
+pub const UNSORTED: i64 = 1;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct EntryRow {
@@ -16,9 +24,10 @@ pub struct EntryRow {
     pub nzb_bytes: i64,
     pub created_at: i64,
     pub last_played_at: Option<i64>,
+    pub folder_id: i64,
 }
 
-const COLUMNS: &str = "id, name, indexer, files, posted_bytes, nzb_bytes, created_at, last_played_at";
+const COLUMNS: &str = "id, name, indexer, files, posted_bytes, nzb_bytes, created_at, last_played_at, folder_id";
 
 /// What a stream or a download needs of an entry.
 #[derive(sqlx::FromRow)]
@@ -39,6 +48,74 @@ pub struct NewEntry<'a> {
     pub nzb_bytes: i64,
     pub password_enc: Option<&'a [u8]>,
     pub body_enc: &'a [u8],
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct FolderRow {
+    pub id: i64,
+    pub parent_id: Option<i64>,
+    pub name: String,
+    pub icon: Option<String>,
+    pub image_version: Option<String>,
+}
+
+const FOLDER_COLUMNS: &str = "id, parent_id, name, icon, image_version";
+
+/// An uploaded folder image, as it was checked on the way in.
+#[derive(sqlx::FromRow)]
+pub struct FolderImage {
+    pub image_type: String,
+    pub image_version: String,
+    pub image: Vec<u8>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum FolderError {
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+    #[error("no such folder or entry")]
+    NotFound,
+    #[error("too many folders inside each other")]
+    TooDeep,
+    #[error("a folder cannot go inside itself")]
+    IntoItself,
+    #[error("the Unsorted folder stays where it is")]
+    Unsorted,
+    #[error("the library holds as many folders as it can")]
+    Full,
+}
+
+/// Each folder's parent.
+type Tree = HashMap<i64, Option<i64>>;
+
+/// `id` and the folders around it, inwards out. It stops at a loop, which [`place`] never lets in.
+fn outwards(tree: &Tree, id: i64) -> impl Iterator<Item = i64> {
+    std::iter::successors(Some(id), |f| tree.get(f).copied().flatten()).take(tree.len() + 1)
+}
+
+/// Levels of the subtree under `id`, counting itself.
+fn height(tree: &Tree, id: i64) -> usize {
+    tree.iter().filter(|(_, parent)| **parent == Some(id)).map(|(child, _)| height(tree, *child) + 1).max().unwrap_or(1)
+}
+
+/// Whether `folder` may go inside `parent` (at the top with `None`), with all it holds.
+fn place(tree: &Tree, folder: i64, parent: Option<i64>) -> Result<(), FolderError> {
+    let Some(parent) = parent else { return Ok(()) };
+    if !tree.contains_key(&parent) {
+        return Err(FolderError::NotFound);
+    }
+    if outwards(tree, parent).any(|f| f == folder) {
+        return Err(FolderError::IntoItself);
+    }
+    if outwards(tree, parent).count() + height(tree, folder) > MAX_DEPTH {
+        return Err(FolderError::TooDeep);
+    }
+    Ok(())
+}
+
+async fn tree(tx: &mut sqlx::SqliteConnection) -> Result<Tree, sqlx::Error> {
+    let rows: Vec<(i64, Option<i64>)> = sqlx::query_as("SELECT id, parent_id FROM nzb_folder").fetch_all(tx).await?;
+    Ok(rows.into_iter().collect())
 }
 
 pub enum Inserted {
@@ -125,7 +202,173 @@ pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     Ok(done.rows_affected() > 0)
 }
 
+/// Moves an entry to a folder.
+pub async fn move_entry(db: &SqlitePool, id: i64, folder: i64) -> Result<(), FolderError> {
+    let mut tx = super::begin_write(db).await?;
+    if !tree(&mut tx).await?.contains_key(&folder) {
+        return Err(FolderError::NotFound);
+    }
+    let done = sqlx::query("UPDATE nzb_library SET folder_id = ? WHERE id = ?")
+        .bind(folder)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(FolderError::NotFound);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Every folder, by name.
+pub async fn folders(db: &SqlitePool) -> Result<Vec<FolderRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {FOLDER_COLUMNS} FROM nzb_folder ORDER BY name COLLATE NOCASE, id"
+    )))
+    .fetch_all(db)
+    .await
+}
+
+pub async fn folder(db: &SqlitePool, id: i64) -> Result<Option<FolderRow>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {FOLDER_COLUMNS} FROM nzb_folder WHERE id = ?")))
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Creates a folder, in one write transaction so two at once can pass neither limit.
+pub async fn create_folder(db: &SqlitePool, parent: Option<i64>, name: &str, now: i64) -> Result<i64, FolderError> {
+    let mut tx = super::begin_write(db).await?;
+    let tree = tree(&mut tx).await?;
+    if i64::try_from(tree.len()).unwrap_or(i64::MAX) >= MAX_FOLDERS {
+        return Err(FolderError::Full);
+    }
+    // A new folder has no id yet: 0 is no row's, and it holds nothing.
+    place(&tree, 0, parent)?;
+    let id = sqlx::query_scalar("INSERT INTO nzb_folder (parent_id, name, created_at) VALUES (?, ?, ?) RETURNING id")
+        .bind(parent)
+        .bind(name)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Whether the folder exists.
+pub async fn rename_folder(db: &SqlitePool, id: i64, name: &str) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query("UPDATE nzb_folder SET name = ? WHERE id = ?").bind(name).bind(id).execute(db).await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Moves a folder with all it holds, inside `parent` or to the top.
+pub async fn move_folder(db: &SqlitePool, id: i64, parent: Option<i64>) -> Result<(), FolderError> {
+    if id == UNSORTED {
+        return Err(FolderError::Unsorted);
+    }
+    let mut tx = super::begin_write(db).await?;
+    let tree = tree(&mut tx).await?;
+    if !tree.contains_key(&id) {
+        return Err(FolderError::NotFound);
+    }
+    place(&tree, id, parent)?;
+    sqlx::query("UPDATE nzb_folder SET parent_id = ? WHERE id = ?").bind(parent).bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The folder with the folders inside it, for a statement's `IN subtree`.
+const SUBTREE: &str = "WITH RECURSIVE subtree(id) AS (
+    SELECT id FROM nzb_folder WHERE id = ?
+    UNION ALL SELECT f.id FROM nzb_folder f JOIN subtree ON f.parent_id = subtree.id
+)";
+
+/// Deletes a folder and the folders inside it. The NZBs they held go to Unsorted, in the same
+/// transaction: deleting a folder never deletes a saved release. Unsorted cannot be in the subtree,
+/// because it stays at the top.
+pub async fn delete_folder(db: &SqlitePool, id: i64) -> Result<(), FolderError> {
+    if id == UNSORTED {
+        return Err(FolderError::Unsorted);
+    }
+    let mut tx = super::begin_write(db).await?;
+    let (rehome, remove) = (
+        format!("{SUBTREE} UPDATE nzb_library SET folder_id = {UNSORTED} WHERE folder_id IN subtree"),
+        format!("{SUBTREE} DELETE FROM nzb_folder WHERE id IN subtree"),
+    );
+    sqlx::query(sqlx::AssertSqlSafe(rehome)).bind(id).execute(&mut *tx).await?;
+    let done = sqlx::query(sqlx::AssertSqlSafe(remove)).bind(id).execute(&mut *tx).await?;
+    if done.rows_affected() == 0 {
+        return Err(FolderError::NotFound);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Shows an icon of the library, or the plain folder with `None`. Any image goes. Whether it existed.
+pub async fn set_icon(db: &SqlitePool, id: i64, icon: Option<&str>) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE nzb_folder SET icon = ?, image = NULL, image_type = NULL, image_version = NULL WHERE id = ?",
+    )
+    .bind(icon)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Shows an uploaded image instead of an icon. Whether the folder existed.
+pub async fn set_image(db: &SqlitePool, id: i64, image: &FolderImage) -> Result<bool, sqlx::Error> {
+    let done =
+        sqlx::query("UPDATE nzb_folder SET icon = NULL, image = ?, image_type = ?, image_version = ? WHERE id = ?")
+            .bind(&image.image)
+            .bind(&image.image_type)
+            .bind(&image.image_version)
+            .bind(id)
+            .execute(db)
+            .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub async fn image(db: &SqlitePool, id: i64) -> Result<Option<FolderImage>, sqlx::Error> {
+    sqlx::query_as("SELECT image_type, image_version, image FROM nzb_folder WHERE id = ? AND image IS NOT NULL")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
 pub async fn mark_played(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE nzb_library SET last_played_at = ? WHERE id = ?").bind(now).bind(id).execute(db).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 1 Unsorted, 2 > 3 > 4 > 5 four deep, 6 > 7 two deep, 8 alone.
+    fn sample() -> Tree {
+        [(1, None), (2, None), (3, Some(2)), (4, Some(3)), (5, Some(4)), (6, None), (7, Some(6)), (8, None)].into()
+    }
+
+    #[test]
+    fn four_levels_is_the_limit_and_it_counts_what_moves_along() {
+        let t = sample();
+        assert_eq!((outwards(&t, 2).count(), outwards(&t, 5).count()), (1, 4));
+        assert_eq!((height(&t, 2), height(&t, 5), height(&t, 6)), (4, 1, 2));
+        assert!(place(&t, 8, Some(4)).is_ok(), "the fourth level");
+        assert!(matches!(place(&t, 8, Some(5)), Err(FolderError::TooDeep)), "a fifth");
+        assert!(place(&t, 6, Some(3)).is_ok(), "two levels on the second");
+        assert!(matches!(place(&t, 6, Some(4)), Err(FolderError::TooDeep)), "two levels on the third");
+        assert!(place(&t, 0, Some(4)).is_ok(), "a new folder");
+        assert!(matches!(place(&t, 0, Some(5)), Err(FolderError::TooDeep)));
+    }
+
+    #[test]
+    fn a_folder_cannot_go_inside_itself_or_a_missing_one() {
+        let t = sample();
+        assert!(matches!(place(&t, 3, Some(3)), Err(FolderError::IntoItself)));
+        assert!(matches!(place(&t, 2, Some(5)), Err(FolderError::IntoItself)));
+        assert!(matches!(place(&t, 8, Some(99)), Err(FolderError::NotFound)));
+        assert!(place(&t, 5, None).is_ok(), "the top holds anything");
+    }
 }

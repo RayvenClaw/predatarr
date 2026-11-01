@@ -327,6 +327,12 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::nzb_library::rename_saved_nzb, routes::nzb_library::delete_saved_nzb))
         .routes(routes!(routes::nzb_library::download_saved_nzb))
         .routes(routes!(routes::nzb_library::stream_saved_nzb))
+        .routes(routes!(routes::nzb_library::move_saved_nzb))
+        .routes(routes!(routes::nzb_library::list_nzb_folders, routes::nzb_library::create_nzb_folder))
+        .routes(routes!(routes::nzb_library::rename_nzb_folder, routes::nzb_library::delete_nzb_folder))
+        .routes(routes!(routes::nzb_library::move_nzb_folder))
+        .routes(routes!(routes::nzb_library::set_nzb_folder_icon, routes::nzb_library::clear_nzb_folder_icon))
+        .routes(routes!(routes::nzb_library::get_nzb_folder_image, routes::nzb_library::set_nzb_folder_image))
         .routes(routes!(routes::prowlarr::inventory))
         .routes(routes!(routes::indexers::indexer_usage))
         .routes(routes!(routes::indexers::indexer_stats))
@@ -653,14 +659,17 @@ fn https_location(st: &AppState, req: &Request) -> Option<HeaderValue> {
 }
 
 /// Every request body is capped before routing: at `MAX_BODY_BYTES`, `RESTORE_MAX_BYTES` for
-/// `POST {base}/api/v1/backup/config`, or `HOOK_MAX_BYTES` for a webhook call. A longer `Content-Length` is refused unread, a longer
+/// `POST {base}/api/v1/backup/config`, `HOOK_MAX_BYTES` for a webhook call, or
+/// `IMAGE_BODY_MAX_BYTES` for an NZB Library folder's image. A longer `Content-Length` is refused unread, a longer
 /// chunked body stops at the cap, and `Json`/`ApiJson` read no further either.
 async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let rest = req.uri().path().strip_prefix(st.cfg.base_path.trim_end_matches('/'));
     let post = req.method() == axum::http::Method::POST;
+    let put = req.method() == axum::http::Method::PUT;
     let limit = match rest {
         Some("/api/v1/backup/config") if post => RESTORE_MAX_BYTES,
         Some(p) if post && routes::hooks::is_hook_path(p) => HOOK_MAX_BYTES,
+        Some(p) if put && routes::nzb_library::is_image_path(p) => routes::nzb_library::IMAGE_BODY_MAX_BYTES,
         _ => MAX_BODY_BYTES,
     };
     let limited = tower::ServiceBuilder::new()

@@ -132,6 +132,31 @@ impl Rig {
         self.app.send(req(Method::DELETE, path).cookie(&self.cookie)).await
     }
 
+    async fn send(&self, method: Method, path: &str, body: Value) -> Resp {
+        self.app.send(req(method, path).body(body.to_string()).cookie(&self.cookie)).await
+    }
+
+    /// A new folder's id.
+    async fn folder(&self, name: &str, parent: Option<i64>) -> i64 {
+        let r =
+            self.send(Method::POST, "/api/v1/nzb-library/folders", json!({ "name": name, "parent_id": parent })).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+        r.body["id"].as_i64().unwrap()
+    }
+
+    async fn move_folder(&self, id: i64, parent: Option<i64>) -> Resp {
+        self.send(Method::POST, &format!("/api/v1/nzb-library/folders/{id}/move"), json!({ "parent_id": parent })).await
+    }
+
+    async fn move_entry(&self, id: i64, folder: i64) -> Resp {
+        self.send(Method::POST, &format!("/api/v1/nzb-library/{id}/move"), json!({ "folder_id": folder })).await
+    }
+
+    async fn upload(&self, folder: i64, data: &[u8]) -> Resp {
+        let hex = predatarr::hex::encode(data);
+        self.send(Method::PUT, &format!("/api/v1/nzb-library/folders/{folder}/image"), json!({ "data": hex })).await
+    }
+
     async fn rename(&self, id: i64, name: &str) -> Resp {
         self.app.send(patch(&format!("/api/v1/nzb-library/{id}"), json!({ "name": name })).cookie(&self.cookie)).await
     }
@@ -319,6 +344,173 @@ async fn every_route_needs_a_login_and_checks_its_input() {
     assert_eq!(shared.body.as_array().unwrap().len(), 1);
 }
 
+fn code(r: &Resp) -> (StatusCode, Option<&str>) {
+    (r.status, r.body["error"]["code"].as_str())
+}
+
+#[tokio::test]
+async fn a_saved_nzb_lands_in_unsorted_and_moves_between_folders() {
+    let r = rig().await;
+    let id = r.saved(&r.watch().await).await;
+    let folders = r.get("/api/v1/nzb-library/folders").await;
+    assert_eq!(folders.body.as_array().unwrap().len(), 1, "{}", folders.raw);
+    assert_eq!(folders.body[0]["name"], "Unsorted");
+    assert_eq!(folders.body[0]["is_default"], true);
+    let unsorted = folders.body[0]["id"].as_i64().unwrap();
+    assert_eq!(r.get("/api/v1/nzb-library").await.body[0]["folder_id"], unsorted);
+
+    let films = r.folder("Films", None).await;
+    let moved = r.move_entry(id, films).await;
+    assert_eq!((moved.status, &moved.body["folder_id"]), (StatusCode::OK, &json!(films)), "{}", moved.raw);
+    // Up the hierarchy again, and a second save leaves it where it was put.
+    let sub = r.folder("Sub", Some(films)).await;
+    assert_eq!(r.move_entry(id, sub).await.body["folder_id"], sub);
+    assert_eq!(r.move_entry(id, films).await.body["folder_id"], films);
+    assert_eq!(r.move_entry(id, 999).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.move_entry(999, films).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get("/api/v1/nzb-library").await.body[0]["folder_id"], films);
+}
+
+#[tokio::test]
+async fn folders_go_four_levels_deep_and_a_move_counts_what_it_carries() {
+    let r = rig().await;
+    let a = r.folder("a", None).await;
+    let b = r.folder("b", Some(a)).await;
+    let c = r.folder("c", Some(b)).await;
+    let d = r.folder("d", Some(c)).await;
+    let path = "/api/v1/nzb-library/folders";
+    let fifth = r.send(Method::POST, path, json!({ "name": "e", "parent_id": d })).await;
+    assert_eq!(code(&fifth), (StatusCode::CONFLICT, Some("folder_too_deep")));
+    let orphan = r.send(Method::POST, path, json!({ "name": "e", "parent_id": 999 })).await;
+    assert_eq!(orphan.status, StatusCode::NOT_FOUND);
+
+    let x = r.folder("x", None).await;
+    let y = r.folder("y", Some(x)).await;
+    assert_eq!(r.move_folder(x, Some(b)).await.status, StatusCode::OK, "x and y end on levels 3 and 4");
+    assert_eq!(code(&r.move_folder(x, Some(c)).await), (StatusCode::CONFLICT, Some("folder_too_deep")));
+    assert_eq!(code(&r.move_folder(a, Some(d)).await), (StatusCode::CONFLICT, Some("folder_into_itself")));
+    assert_eq!(code(&r.move_folder(y, Some(y)).await), (StatusCode::CONFLICT, Some("folder_into_itself")));
+    assert_eq!(r.move_folder(999, None).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.move_folder(b, Some(999)).await.status, StatusCode::NOT_FOUND);
+    let top = r.move_folder(x, None).await;
+    assert_eq!((top.status, &top.body["parent_id"]), (StatusCode::OK, &Value::Null), "{}", top.raw);
+    // Unsorted holds folders like any other, but cannot go anywhere.
+    assert_eq!(r.move_folder(y, Some(1)).await.body["parent_id"], 1);
+    assert_eq!(code(&r.move_folder(1, Some(a)).await), (StatusCode::CONFLICT, Some("folder_unsorted")));
+}
+
+#[tokio::test]
+async fn a_deleted_folder_takes_its_folders_and_leaves_the_nzbs_in_unsorted() {
+    let r = rig().await;
+    let id = r.saved(&r.watch().await).await;
+    let keep = r.folder("keep", None).await;
+    let gone = r.folder("gone", None).await;
+    let inner = r.folder("inner", Some(gone)).await;
+    let inmost = r.folder("inmost", Some(inner)).await;
+    assert_eq!(r.move_entry(id, inmost).await.status, StatusCode::OK);
+
+    assert_eq!(r.delete(&format!("/api/v1/nzb-library/folders/{gone}")).await.status, StatusCode::NO_CONTENT);
+    let left = r.get("/api/v1/nzb-library/folders").await;
+    let ids: Vec<_> = left.body.as_array().unwrap().iter().map(|f| f["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, [keep, 1], "by name: {}", left.raw);
+    assert_eq!(r.get("/api/v1/nzb-library").await.body[0]["folder_id"], 1);
+
+    assert_eq!(r.delete(&format!("/api/v1/nzb-library/folders/{gone}")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(code(&r.delete("/api/v1/nzb-library/folders/1").await), (StatusCode::CONFLICT, Some("folder_unsorted")));
+}
+
+#[tokio::test]
+async fn every_folder_can_be_renamed_and_get_an_icon_or_an_image() {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n a very small picture";
+    let r = rig().await;
+    let f = r.folder("  Films ", None).await;
+    let path = format!("/api/v1/nzb-library/folders/{f}");
+    let named = r.send(Method::PATCH, &path, json!({ "name": " Kino " })).await;
+    assert_eq!(named.body["name"], "Kino", "{}", named.raw);
+    let unsorted = r.send(Method::PATCH, "/api/v1/nzb-library/folders/1", json!({ "name": "Inbox" })).await;
+    assert_eq!((unsorted.status, &unsorted.body["is_default"]), (StatusCode::OK, &json!(true)));
+    assert_eq!(r.send(Method::PATCH, &path, json!({ "name": "a\nb" })).await.status, StatusCode::BAD_REQUEST);
+
+    let icon = format!("{path}/icon");
+    let picked = r.send(Method::PUT, &icon, json!({ "icon": "Clapperboard" })).await;
+    assert_eq!((picked.status, &picked.body["icon"]), (StatusCode::OK, &json!("Clapperboard")), "{}", picked.raw);
+    assert_eq!(r.send(Method::PUT, &icon, json!({ "icon": "<svg>" })).await.status, StatusCode::BAD_REQUEST);
+
+    // An image replaces the icon, and the other way round.
+    let image = format!("{path}/image");
+    assert_eq!(r.get(&image).await.status, StatusCode::NOT_FOUND);
+    let up = r.upload(f, PNG).await;
+    assert_eq!((up.status, &up.body["icon"]), (StatusCode::OK, &Value::Null), "{}", up.raw);
+    let version = up.body["image_version"].as_str().unwrap().to_owned();
+    let shown = r.get(&format!("{image}?v={version}")).await;
+    assert_eq!((shown.status, shown.bytes.as_slice()), (StatusCode::OK, PNG));
+    assert_eq!(shown.headers["content-type"], "image/png");
+    assert_eq!(shown.headers["x-content-type-options"], "nosniff");
+    assert!(shown.headers["cache-control"].to_str().unwrap().contains("immutable"));
+    assert_eq!(r.get(&format!("{image}?v=old")).await.headers["cache-control"], "private, no-cache");
+    assert_eq!(r.get(&format!("{image}?v={}", "a".repeat(33))).await.status, StatusCode::NOT_FOUND);
+
+    let back = r.send(Method::PUT, &icon, json!({ "icon": "Film" })).await;
+    assert_eq!((&back.body["icon"], &back.body["image_version"]), (&json!("Film"), &Value::Null));
+    assert_eq!(r.get(&image).await.status, StatusCode::NOT_FOUND);
+    let _ = r.upload(f, PNG).await;
+    let plain = r.send(Method::DELETE, &icon, json!({})).await;
+    assert_eq!(
+        (plain.status, &plain.body["icon"], &plain.body["image_version"]),
+        (StatusCode::OK, &Value::Null, &Value::Null)
+    );
+
+    // Only what the bytes prove is an image comes in. A script in an SVG never does.
+    let svg = r.upload(f, b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").await;
+    assert_eq!(svg.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.upload(f, b"").await.status, StatusCode::BAD_REQUEST);
+    let not_hex = r.send(Method::PUT, &image, json!({ "data": "zz" })).await;
+    assert_eq!(not_hex.status, StatusCode::BAD_REQUEST);
+
+    let mut large = PNG.to_vec();
+    large.resize(1024 * 1024, 0);
+    assert_eq!(r.upload(f, &large).await.status, StatusCode::OK, "1 MiB fits");
+    large.push(0);
+    assert_eq!(r.upload(f, &large).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(r.upload(999, PNG).await.status, StatusCode::NOT_FOUND);
+
+    let audit = r.app.audit_actions().await;
+    for action in ["nzb_library.folder_create", "nzb_library.folder_rename", "nzb_library.folder_icon"] {
+        assert!(audit.iter().any(|a| a == action), "{action} in {audit:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_folder_limit_holds_and_every_folder_route_needs_a_login() {
+    let r = rig().await;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 999)
+         INSERT INTO nzb_folder (name, created_at) SELECT 'x', 1 FROM n",
+    )
+    .execute(&r.app.state.db)
+    .await
+    .unwrap();
+    let full =
+        r.send(Method::POST, "/api/v1/nzb-library/folders", json!({ "name": "one more", "parent_id": null })).await;
+    assert_eq!(code(&full), (StatusCode::CONFLICT, Some("folders_full")));
+
+    let anonymous = [
+        get("/api/v1/nzb-library/folders"),
+        post("/api/v1/nzb-library/folders", json!({ "name": "x", "parent_id": null })),
+        patch("/api/v1/nzb-library/folders/1", json!({ "name": "x" })),
+        req(Method::DELETE, "/api/v1/nzb-library/folders/2"),
+        post("/api/v1/nzb-library/folders/2/move", json!({ "parent_id": null })),
+        post("/api/v1/nzb-library/1/move", json!({ "folder_id": 1 })),
+        req(Method::PUT, "/api/v1/nzb-library/folders/1/icon").body(json!({ "icon": "Film" }).to_string()),
+        req(Method::DELETE, "/api/v1/nzb-library/folders/1/icon"),
+        req(Method::PUT, "/api/v1/nzb-library/folders/1/image").body(json!({ "data": "00" }).to_string()),
+        get("/api/v1/nzb-library/folders/1/image"),
+    ];
+    for call in anonymous {
+        assert_eq!(r.app.send(call).await.status, StatusCode::UNAUTHORIZED);
+    }
+}
+
 #[tokio::test]
 async fn a_full_library_refuses_a_new_entry_but_not_a_known_one() {
     let r = rig().await;
@@ -365,11 +557,15 @@ async fn an_entry_that_does_not_open_fails_with_a_code_and_no_detail() {
 async fn the_ai_api_shows_sizes_and_no_name_or_key() {
     let r = rig_with("Film.A.mkv", FILM, "", &format!("{TITLE}{{{{s3cr3t}}}}")).await;
     let _ = r.saved(&r.watch().await).await;
+    let _ = r.folder("Secret Film Collection", None).await;
     let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
     let key = made.body["key"].as_str().unwrap();
     let answer = r.app.send(get("/api/v1/ai/nzb-library").header("authorization", &format!("Bearer {key}"))).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.raw);
     assert_eq!(answer.body["count"], 1);
     assert_eq!(answer.body["entries"][0]["indexer"], "nzb");
+    assert_eq!(answer.body["entries"][0]["folder_id"], 1);
+    assert_eq!(answer.body["folders"].as_array().unwrap().len(), 2);
     assert!(!answer.raw.contains("Some.Movie") && !answer.raw.contains("s3cr3t"), "{}", answer.raw);
+    assert!(!answer.raw.contains("Secret Film") && !answer.raw.contains("Unsorted"), "{}", answer.raw);
 }

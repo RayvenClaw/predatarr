@@ -6,11 +6,13 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG};
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
@@ -19,7 +21,9 @@ use super::stream::{begin, info_of, not_ready, session_of};
 use super::torznab::served;
 use super::valid_id;
 use crate::db::auth::audit;
-use crate::db::nzb_library::{self as db, EntryRow, Inserted, NewEntry, SealedRow};
+use crate::db::nzb_library::{
+    self as db, EntryRow, FolderError, FolderImage, FolderRow, Inserted, NewEntry, SealedRow,
+};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::stream::session::{StreamFailure, StreamInfo};
@@ -29,6 +33,19 @@ use crate::usenet::nzb::{self, Password};
 /// Characters of a name, as the table's check counts them.
 const NAME_MAX: usize = 255;
 const UNNAMED: &str = "Unnamed release";
+/// A name of the icon library the GUI uses: letters and digits.
+const ICON_MAX: usize = 64;
+/// What an uploaded folder image weighs at most. The GUI shrinks a larger one first.
+pub const IMAGE_MAX_BYTES: usize = 1024 * 1024;
+/// A request carrying that image: it travels as hex in JSON, so the CSRF guard needs no exception.
+pub const IMAGE_BODY_MAX_BYTES: usize = 2 * IMAGE_MAX_BYTES + 256;
+
+/// Whether this is the route that takes a folder image, whose body is larger than the others'.
+pub fn is_image_path(path: &str) -> bool {
+    path.strip_prefix("/api/v1/nzb-library/folders/")
+        .and_then(|rest| rest.strip_suffix("/image"))
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+}
 
 #[derive(Serialize, ToSchema)]
 pub struct NzbEntry {
@@ -43,6 +60,7 @@ pub struct NzbEntry {
     pub nzb_bytes: i64,
     pub saved_at: i64,
     pub last_played_at: Option<i64>,
+    pub folder_id: i64,
 }
 
 impl From<EntryRow> for NzbEntry {
@@ -56,7 +74,103 @@ impl From<EntryRow> for NzbEntry {
             nzb_bytes: r.nzb_bytes,
             saved_at: r.created_at,
             last_played_at: r.last_played_at,
+            folder_id: r.folder_id,
         }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NzbFolder {
+    pub id: i64,
+    /// The folder it sits in; `null` at the top.
+    pub parent_id: Option<i64>,
+    pub name: String,
+    /// A name of the icon library, when one was picked.
+    pub icon: Option<String>,
+    /// The uploaded image's version, when there is one: pass it as `v` to the image route.
+    pub image_version: Option<String>,
+    /// This is Unsorted, where a saved NZB lands. It stays at the top and cannot be deleted.
+    pub is_default: bool,
+}
+
+impl From<FolderRow> for NzbFolder {
+    fn from(r: FolderRow) -> Self {
+        NzbFolder {
+            id: r.id,
+            parent_id: r.parent_id,
+            name: r.name,
+            icon: r.icon,
+            image_version: r.image_version,
+            is_default: r.id == db::UNSORTED,
+        }
+    }
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NzbFolderCreate {
+    /// 1–255 characters after trimming, no control characters.
+    pub name: String,
+    /// The folder to create it in; `null` for the top.
+    pub parent_id: Option<i64>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NzbFolderMove {
+    /// The folder to move it into; `null` for the top.
+    pub parent_id: Option<i64>,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NzbMove {
+    pub folder_id: i64,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NzbFolderIcon {
+    /// A name of the icon library: up to 64 ASCII letters and digits.
+    pub icon: String,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NzbFolderUpload {
+    /// The file, in hex: PNG, JPEG, GIF or WebP, 1 MiB at most.
+    pub data: String,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct FolderImageQuery {
+    /// The version the URL names; such a URL is cached for good.
+    pub v: Option<String>,
+}
+
+impl From<FolderError> for ApiError {
+    fn from(e: FolderError) -> Self {
+        let refused = |code, message| ApiError::new(StatusCode::CONFLICT, code, message);
+        match e {
+            FolderError::Db(e) => e.into(),
+            FolderError::NotFound => ApiError::NOT_FOUND,
+            FolderError::TooDeep => refused("folder_too_deep", "Folders go at most four levels deep."),
+            FolderError::IntoItself => refused("folder_into_itself", "A folder cannot go inside itself."),
+            FolderError::Unsorted => refused("folder_unsorted", "The default folder stays where it is."),
+            FolderError::Full => refused("folders_full", "The library holds as many folders as it can."),
+        }
+    }
+}
+
+/// The type of an image, from its first bytes. What the client calls it does not count: only these four
+/// are ever served back, which leaves out SVG, the one image format that can run a script.
+fn image_type(data: &[u8]) -> Option<&'static str> {
+    match data {
+        [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
     }
 }
 
@@ -74,6 +188,13 @@ fn name_from_title(title: Option<&str>) -> String {
     let name: String = clean.trim().chars().take(NAME_MAX).collect();
     let name = name.trim_end();
     if name.is_empty() { UNNAMED.to_owned() } else { name.to_owned() }
+}
+
+fn checked_icon(icon: &str) -> Result<&str, ApiError> {
+    if icon.is_empty() || icon.len() > ICON_MAX || !icon.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(ApiError::invalid("That is not an icon's name."));
+    }
+    Ok(icon)
 }
 
 fn checked_name(name: &str) -> Result<&str, ApiError> {
@@ -255,6 +376,219 @@ pub async fn download_saved_nzb(
     Ok(served(bytes.to_vec(), "application/x-nzb", &download_name(&name, password.as_ref())))
 }
 
+/// Moves an entry to a folder.
+#[utoipa::path(
+    post, path = "/api/v1/nzb-library/{id}/move", tag = "nzb-library", request_body = NzbMove,
+    params(("id" = i64, Path)),
+    responses((status = 200, body = NzbEntry), (status = 404, body = ErrorBody)),
+)]
+pub async fn move_saved_nzb(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<NzbMove>,
+) -> Result<Json<NzbEntry>, ApiError> {
+    let id = valid_id(id)?;
+    db::move_entry(&st.db, id, valid_id(req.folder_id)?).await?;
+    audit(&st.db, crate::now(), &p.actor(), "nzb_library.move", Some(&id.to_string()), json!({})).await?;
+    Ok(Json(db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?.into()))
+}
+
+#[utoipa::path(get, path = "/api/v1/nzb-library/folders", tag = "nzb-library", responses((status = 200, body = [NzbFolder])))]
+pub async fn list_nzb_folders(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<NzbFolder>>, ApiError> {
+    Ok(Json(db::folders(&st.db).await?.into_iter().map(NzbFolder::from).collect()))
+}
+
+async fn folder_answer(st: &AppState, id: i64) -> Result<Json<NzbFolder>, ApiError> {
+    Ok(Json(db::folder(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?.into()))
+}
+
+/// Folder changes go to the audit log with the id only: a folder's name can name a film.
+async fn audit_folder(st: &AppState, p: &Principal, action: &str, id: i64) -> Result<(), ApiError> {
+    audit(&st.db, crate::now(), &p.actor(), action, Some(&id.to_string()), json!({})).await?;
+    Ok(())
+}
+
+#[utoipa::path(
+    post, path = "/api/v1/nzb-library/folders", tag = "nzb-library", request_body = NzbFolderCreate,
+    responses(
+        (status = 201, body = NzbFolder),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody, description = "The parent folder is gone"),
+        (status = 409, body = ErrorBody, description = "Four levels deep already, or too many folders"),
+    ),
+)]
+pub async fn create_nzb_folder(
+    State(st): State<AppState>,
+    p: Principal,
+    ApiJson(req): ApiJson<NzbFolderCreate>,
+) -> Result<(StatusCode, Json<NzbFolder>), ApiError> {
+    let parent = req.parent_id.map(valid_id).transpose()?;
+    let id = db::create_folder(&st.db, parent, checked_name(&req.name)?, crate::now()).await?;
+    audit_folder(&st, &p, "nzb_library.folder_create", id).await?;
+    Ok((StatusCode::CREATED, folder_answer(&st, id).await?))
+}
+
+#[utoipa::path(
+    patch, path = "/api/v1/nzb-library/folders/{id}", tag = "nzb-library", request_body = NzbRename,
+    params(("id" = i64, Path)),
+    responses((status = 200, body = NzbFolder), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn rename_nzb_folder(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<NzbRename>,
+) -> Result<Json<NzbFolder>, ApiError> {
+    let id = valid_id(id)?;
+    if !db::rename_folder(&st.db, id, checked_name(&req.name)?).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit_folder(&st, &p, "nzb_library.folder_rename", id).await?;
+    folder_answer(&st, id).await
+}
+
+/// Deletes the folder and the folders inside it. The NZBs they held go to Unsorted.
+#[utoipa::path(
+    delete, path = "/api/v1/nzb-library/folders/{id}", tag = "nzb-library",
+    params(("id" = i64, Path)),
+    responses(
+        (status = 204),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "This is the default folder"),
+    ),
+)]
+pub async fn delete_nzb_folder(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let id = valid_id(id)?;
+    db::delete_folder(&st.db, id).await?;
+    audit_folder(&st, &p, "nzb_library.folder_delete", id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Moves a folder with all it holds.
+#[utoipa::path(
+    post, path = "/api/v1/nzb-library/folders/{id}/move", tag = "nzb-library", request_body = NzbFolderMove,
+    params(("id" = i64, Path)),
+    responses(
+        (status = 200, body = NzbFolder),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "Past four levels, inside itself, or the default folder"),
+    ),
+)]
+pub async fn move_nzb_folder(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<NzbFolderMove>,
+) -> Result<Json<NzbFolder>, ApiError> {
+    let id = valid_id(id)?;
+    db::move_folder(&st.db, id, req.parent_id.map(valid_id).transpose()?).await?;
+    audit_folder(&st, &p, "nzb_library.folder_move", id).await?;
+    folder_answer(&st, id).await
+}
+
+/// Shows an icon of the library instead of the plain folder or an image.
+#[utoipa::path(
+    put, path = "/api/v1/nzb-library/folders/{id}/icon", tag = "nzb-library", request_body = NzbFolderIcon,
+    params(("id" = i64, Path)),
+    responses((status = 200, body = NzbFolder), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn set_nzb_folder_icon(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<NzbFolderIcon>,
+) -> Result<Json<NzbFolder>, ApiError> {
+    let id = valid_id(id)?;
+    if !db::set_icon(&st.db, id, Some(checked_icon(&req.icon)?)).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit_folder(&st, &p, "nzb_library.folder_icon", id).await?;
+    folder_answer(&st, id).await
+}
+
+/// Back to the plain folder icon, from an icon or an image.
+#[utoipa::path(
+    delete, path = "/api/v1/nzb-library/folders/{id}/icon", tag = "nzb-library",
+    params(("id" = i64, Path)),
+    responses((status = 200, body = NzbFolder), (status = 404, body = ErrorBody)),
+)]
+pub async fn clear_nzb_folder_icon(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<NzbFolder>, ApiError> {
+    let id = valid_id(id)?;
+    if !db::set_icon(&st.db, id, None).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit_folder(&st, &p, "nzb_library.folder_icon", id).await?;
+    folder_answer(&st, id).await
+}
+
+/// Shows an uploaded image instead of an icon.
+#[utoipa::path(
+    put, path = "/api/v1/nzb-library/folders/{id}/image", tag = "nzb-library", request_body = NzbFolderUpload,
+    params(("id" = i64, Path)),
+    responses(
+        (status = 200, body = NzbFolder),
+        (status = 400, body = ErrorBody, description = "Not a PNG, JPEG, GIF or WebP file"),
+        (status = 404, body = ErrorBody),
+        (status = 413, body = ErrorBody),
+    ),
+)]
+pub async fn set_nzb_folder_image(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<NzbFolderUpload>,
+) -> Result<Json<NzbFolder>, ApiError> {
+    let id = valid_id(id)?;
+    if req.data.len() > 2 * IMAGE_MAX_BYTES {
+        return Err(ApiError::PAYLOAD_TOO_LARGE);
+    }
+    let image = crate::hex::decode(&req.data).ok_or(ApiError::INVALID_REQUEST)?;
+    let image_type = image_type(&image).ok_or(ApiError::invalid("Use a PNG, JPEG, GIF or WebP image."))?;
+    let image_version = crate::hex::encode(&Sha256::digest(&image)[..16]);
+    let row = FolderImage { image_type: image_type.to_owned(), image_version, image };
+    if !db::set_image(&st.db, id, &row).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit_folder(&st, &p, "nzb_library.folder_icon", id).await?;
+    folder_answer(&st, id).await
+}
+
+/// The uploaded image of a folder.
+#[utoipa::path(
+    get, path = "/api/v1/nzb-library/folders/{id}/image", tag = "nzb-library",
+    params(("id" = i64, Path), FolderImageQuery),
+    responses((status = 200, content_type = "image/png"), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_nzb_folder_image(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<FolderImageQuery>,
+) -> Result<Response, ApiError> {
+    if q.v.as_ref().is_some_and(|v| v.len() > 32) {
+        return Err(ApiError::NOT_FOUND);
+    }
+    let image = db::image(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    // A URL naming the current version never changes; any other may.
+    let cache = if q.v.as_deref() == Some(image.image_version.as_str()) {
+        "private, max-age=31536000, immutable"
+    } else {
+        "private, no-cache"
+    };
+    let etag = format!("\"{}\"", image.image_version);
+    Ok(([(CONTENT_TYPE, image.image_type), (CACHE_CONTROL, cache.to_owned()), (ETAG, etag)], image.image)
+        .into_response())
+}
+
 /// Starts a stream of an entry, or joins the one running. No search, no indexer, no grab.
 #[utoipa::path(
     post, path = "/api/v1/nzb-library/{id}/stream", tag = "nzb-library",
@@ -301,6 +635,37 @@ mod tests {
             assert!(checked_name(bad).is_err(), "{bad:?}");
         }
         assert!(checked_name(&"a".repeat(256)).is_err());
+    }
+
+    #[test]
+    fn an_image_is_what_its_bytes_say_and_never_svg() {
+        assert_eq!(image_type(b"\x89PNG\r\n\x1a\nrest"), Some("image/png"));
+        assert_eq!(image_type(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
+        assert_eq!(image_type(b"GIF89a"), Some("image/gif"));
+        assert_eq!(image_type(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+        for bad in [&b""[..], b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>", b"<html>", b"RIFF\0\0\0\0WAVE"] {
+            assert_eq!(image_type(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_image_route_is_the_only_one_with_the_larger_body() {
+        assert!(is_image_path("/api/v1/nzb-library/folders/12/image"));
+        for other in [
+            "/api/v1/nzb-library/folders/12",
+            "/api/v1/nzb-library/folders//image",
+            "/api/v1/nzb-library/folders/1/2/image",
+        ] {
+            assert!(!is_image_path(other), "{other}");
+        }
+    }
+
+    #[test]
+    fn an_icon_is_a_plain_name() {
+        assert_eq!(checked_icon("ArrowDown01").unwrap(), "ArrowDown01");
+        for bad in ["", "a-b", "<svg>", "a b", &"x".repeat(65)] {
+            assert!(checked_icon(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

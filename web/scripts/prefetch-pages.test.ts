@@ -57,6 +57,7 @@ describe("pagePrefetches", () => {
         imports: ["assets/shared.js", "assets/hls.js"],
         viteMetadata: css("assets/Player.css"),
       }),
+      "assets/lucide.js": chunk("assets/lucide.js", { name: "lucide", isDynamicEntry: true }),
       "assets/shared.js": chunk("assets/shared.js"),
       "assets/hls.js": chunk("assets/hls.js"),
     });

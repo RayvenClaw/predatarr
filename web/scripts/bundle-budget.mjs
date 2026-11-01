@@ -30,7 +30,15 @@ function initialFiles(html) {
 /** Gzip bytes per budget key for the build in `dir`. */
 export function measure(dir) {
   const initial = initialFiles(readFileSync(join(dir, "index.html"), "utf8"));
-  const sizes = { initialJs: 0, initialCss: 0, player: 0, largestPage: 0, totalJs: 0, totalCss: 0 };
+  const sizes = {
+    initialJs: 0,
+    initialCss: 0,
+    player: 0,
+    iconLibrary: 0,
+    largestPage: 0,
+    totalJs: 0,
+    totalCss: 0,
+  };
   for (const entry of readdirSync(join(dir, "assets"), { withFileTypes: true })) {
     if (!entry.isFile() || !/\.(js|css)$/.test(entry.name)) continue;
     const size = gz(join(dir, "assets", entry.name));
@@ -38,6 +46,7 @@ export function measure(dir) {
     sizes[isJs ? "totalJs" : "totalCss"] += size;
     if (initial.has(`assets/${entry.name}`)) sizes[isJs ? "initialJs" : "initialCss"] += size;
     else if (isJs && entry.name.startsWith("Player-")) sizes.player += size;
+    else if (isJs && entry.name.startsWith("lucide-")) sizes.iconLibrary += size;
     else if (isJs) sizes.largestPage = Math.max(sizes.largestPage, size);
   }
   return sizes;

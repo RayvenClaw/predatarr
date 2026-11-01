@@ -31,6 +31,7 @@ describe("bundle budget", () => {
     asset("vendor-BBB.js", 2000);
     asset("index-CCC.css", 1000);
     asset("Player-EEE.js", 9000);
+    asset("lucide-HHH.js", 7000);
     asset("FindingsPage-DDD.js", 4000);
     asset("SettingsPage-FFF.js", 6000);
     asset("FindingsPage-GGG.css", 500);
@@ -40,9 +41,10 @@ describe("bundle budget", () => {
     expect(s.initialCss).toBeGreaterThan(1000);
     expect(s.initialCss).toBeLessThan(1100);
     expect(s.player).toBeGreaterThan(9000);
+    expect(s.iconLibrary).toBeGreaterThan(7000);
     expect(s.largestPage).toBeGreaterThan(6000);
     expect(s.largestPage).toBeLessThan(6100);
-    expect(s.totalJs).toBeGreaterThan(24000);
+    expect(s.totalJs).toBeGreaterThan(31000);
     expect(s.totalCss).toBeGreaterThan(1500);
   });
 

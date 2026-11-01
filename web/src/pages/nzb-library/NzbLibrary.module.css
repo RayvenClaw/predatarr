@@ -10,6 +10,301 @@
   white-space: nowrap;
 }
 
+.row[draggable="true"] {
+  cursor: grab;
+}
+
+/* Where an entry sits, while a filter spans every folder. */
+.where {
+  display: block;
+  font-family: var(--font);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* The folder list beside the rows, above them once the page is narrow. The content's width counts,
+   not the window's: the sidebar takes 240 px of it. */
+.layout {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(13rem, 17rem) minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+@container (max-width: 44rem) {
+  .side,
+  .main {
+    grid-column: 1 / -1;
+  }
+}
+
+.side {
+  min-width: 0;
+  padding: var(--sp-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.sideHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.sideTitle {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+
+.tree,
+.branch,
+.path,
+.tiles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.branch {
+  margin-left: var(--sp-3);
+}
+
+.node {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.node[draggable="true"],
+.tile[draggable="true"] {
+  cursor: grab;
+}
+
+.node:hover {
+  background: var(--surface-hover);
+}
+
+.nodeCurrent {
+  background: var(--accent-soft);
+}
+
+/* The folder something is about to land in. */
+.dropping,
+.dropping:hover {
+  background: var(--accent-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.toggle {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+span.toggle {
+  cursor: inherit;
+}
+
+.nodeLink {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) 0;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+
+.nodeName,
+.tileName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeName {
+  flex: 1;
+}
+
+.nodeCount {
+  flex: none;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.folderImage {
+  flex: none;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+
+.topLevel {
+  margin-top: var(--sp-2);
+  padding: var(--sp-2);
+  text-align: center;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.treeHint {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.mainHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.mainIcon {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+.path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: var(--fs-md);
+}
+
+.crumb {
+  min-width: 0;
+  padding: 0 var(--sp-1);
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-sm);
+}
+
+.crumb + .crumb::before {
+  content: "/";
+  margin-right: var(--sp-2);
+  color: var(--text-muted);
+}
+
+.folderActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--sp-2);
+}
+
+.tile {
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.tileLink {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+
+.tileName {
+  flex: 1;
+}
+
+.tile:hover {
+  background: var(--surface-hover);
+}
+
+.upload {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-h-sm);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.upload:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.iconGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(2.75rem, 1fr));
+  gap: var(--sp-1);
+  max-height: 22rem;
+  overflow-y: auto;
+}
+
+.iconChoice {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  padding: 0;
+  color: var(--text);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.iconChoice:hover {
+  background: var(--surface-hover);
+}
+
+.iconChoice[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.current {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-right: auto;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
 .actions > * + * {
   margin-left: var(--sp-2);
 }
