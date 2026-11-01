@@ -162,7 +162,10 @@ test("targets: validation, create, edit and delete", async ({ page }) => {
   await page.goto("/targets");
   // The header's link; an empty list offers the same one again.
   await page.getByRole("link", { name: "New target" }).first().click();
+  // A name in use is refused, and the form keeps what was typed.
+  await page.getByLabel("Name").fill("German household");
   await page.getByRole("button", { name: "Create target" }).click();
+  await expect(page.getByRole("main").getByText("A target with this name exists.")).toBeVisible();
   await expect(page).toHaveURL(/targets\/new/);
   await page.getByLabel("Name").fill(name);
   await page
@@ -171,6 +174,8 @@ test("targets: validation, create, edit and delete", async ({ page }) => {
     .click();
   await page.keyboard.type("french");
   await page.keyboard.press("Enter");
+  // Enter picks the language; it never submits the form.
+  await expect(page).toHaveURL(/targets\/new/);
   await page.getByRole("button", { name: "Create target" }).click();
   await expect(page).toHaveURL(/targets\/\d+/);
   await expect(page.getByText(`Saved “${name}”.`)).toBeVisible();

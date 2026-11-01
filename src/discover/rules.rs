@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::model::{Candidate, Format, NAME_MAX, Source};
+use super::model::{Candidate, Catalog, Format, NAME_MAX, Source};
 use crate::arr::ArrKind;
 
 pub const MAX_RULES: usize = 32;
@@ -54,6 +54,73 @@ pub const SOURCES: &[&str] = &[
     "COMIC",
     "MULTIMEDIA_PROJECT",
     "PICTURE_BOOK",
+];
+
+/// TVmaze's genres, without `Anime` (AniList has those) and `Adult` (never added).
+pub const SERIES_GENRES: &[&str] = &[
+    "Action",
+    "Adventure",
+    "Children",
+    "Comedy",
+    "Crime",
+    "DIY",
+    "Drama",
+    "Espionage",
+    "Family",
+    "Fantasy",
+    "Food",
+    "History",
+    "Horror",
+    "Legal",
+    "Medical",
+    "Music",
+    "Mystery",
+    "Nature",
+    "Romance",
+    "Science-Fiction",
+    "Sports",
+    "Supernatural",
+    "Thriller",
+    "Travel",
+    "War",
+    "Western",
+];
+
+/// TVmaze's show types.
+pub const SERIES_TYPES: &[&str] = &[
+    "Scripted",
+    "Animation",
+    "Reality",
+    "Talk Show",
+    "Documentary",
+    "Game Show",
+    "News",
+    "Sports",
+    "Variety",
+    "Award Show",
+    "Panel Show",
+];
+
+/// What `wikidata::GENRES` reduces film genres to.
+pub const MOVIE_GENRES: &[&str] = &[
+    "Action",
+    "Adventure",
+    "Animation",
+    "Comedy",
+    "Crime",
+    "Documentary",
+    "Drama",
+    "Family",
+    "Fantasy",
+    "History",
+    "Horror",
+    "Music",
+    "Mystery",
+    "Romance",
+    "Science Fiction",
+    "Thriller",
+    "War",
+    "Western",
 ];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -138,8 +205,10 @@ pub struct Match {
     pub min_episodes: Option<u32>,
     pub genres: IncExc,
     pub tags: TagFilter,
-    /// Source material (AniList `MediaSource`, e.g. `MANGA`).
+    /// Source material (AniList `MediaSource`, e.g. `MANGA`); for series, TVmaze's show type.
     pub sources: IncExc,
+    /// Original languages by name; empty = any, and an unknown one passes.
+    pub languages: Vec<String>,
     /// Case-insensitive plain substrings matched against every title.
     pub title_exclude: Vec<String>,
     pub sequels: SequelMode,
@@ -155,6 +224,7 @@ impl Default for Match {
             genres: IncExc::default(),
             tags: TagFilter::default(),
             sources: IncExc::default(),
+            languages: Vec::new(),
             title_exclude: Vec::new(),
             sequels: SequelMode::LibraryOnly,
         }
@@ -231,6 +301,8 @@ pub struct RuleDef {
     pub name: String,
     #[serde(default = "yes")]
     pub enabled: bool,
+    #[serde(default)]
+    pub catalog: Catalog,
     #[serde(default, rename = "match")]
     pub matcher: Match,
     #[serde(default)]
@@ -310,13 +382,16 @@ impl RuleDef {
             return Err("name must be 1–64 characters without control characters.");
         }
         let m = &self.matcher;
-        match (&self.sonarr, &self.radarr) {
-            (Some(_), None) => {
+        match (self.catalog, &self.sonarr, &self.radarr) {
+            (Catalog::Series, Some(_), None) | (Catalog::Movies, None, Some(_)) => {}
+            (Catalog::Series, ..) => return Err("A series rule goes to a Sonarr."),
+            (Catalog::Movies, ..) => return Err("A movies rule goes to a Radarr."),
+            (Catalog::Anime, Some(_), None) => {
                 if m.formats.is_empty() || m.formats.len() > 5 || !m.formats.iter().all(|f| f.is_series()) {
                     return Err("match.formats must hold 1–5 of TV, TV_SHORT, ONA, OVA, SPECIAL for a Sonarr rule.");
                 }
             }
-            (None, Some(_)) => {
+            (Catalog::Anime, None, Some(_)) => {
                 if m.formats != [Format::Movie] {
                     return Err("match.formats must be [\"MOVIE\"] for a Radarr rule.");
                 }
@@ -334,18 +409,34 @@ impl RuleDef {
         if m.min_episodes.is_some_and(|e| !(1..=10_000).contains(&e)) {
             return Err("match.min_episodes must be 1 – 10 000.");
         }
+        let genres = match self.catalog {
+            Catalog::Anime => GENRES,
+            Catalog::Series => SERIES_GENRES,
+            Catalog::Movies => MOVIE_GENRES,
+        };
         for list in [&m.genres.include_any, &m.genres.exclude_any] {
-            if !names_ok(list, LIST_MAX) || !in_vocab(list, GENRES) {
-                return Err("match.genres must name AniList genres (at most 32 each).");
+            if !names_ok(list, LIST_MAX) || !in_vocab(list, genres) {
+                return Err("match.genres must name genres of the rule's catalog (at most 32 each).");
             }
         }
+        let sources: &[&str] = match self.catalog {
+            Catalog::Anime => SOURCES,
+            Catalog::Series => SERIES_TYPES,
+            Catalog::Movies => &[],
+        };
         for list in [&m.sources.include_any, &m.sources.exclude_any] {
-            if !names_ok(list, LIST_MAX) || !in_vocab(list, SOURCES) {
-                return Err("match.sources must name AniList source types (at most 32 each).");
+            if !names_ok(list, LIST_MAX) || !in_vocab(list, sources) {
+                return Err("match.sources must name source or show types of the rule's catalog (at most 32 each).");
             }
+        }
+        if !names_ok(&m.languages, LIST_MAX) {
+            return Err("match.languages holds at most 32 names of 1–64 characters.");
         }
         if !names_ok(&m.tags.include_any, LIST_MAX) || !names_ok(&m.tags.exclude_any, LIST_MAX) {
             return Err("match.tags lists hold at most 32 names of 1–64 characters.");
+        }
+        if self.catalog != Catalog::Anime && !(m.tags.include_any.is_empty() && m.tags.exclude_any.is_empty()) {
+            return Err("match.tags are for anime rules: no other source has them.");
         }
         if m.tags.min_rank > 100 {
             return Err("match.tags.min_rank must be 0 – 100.");
@@ -396,13 +487,16 @@ pub fn evaluate(m: &Match, c: &Candidate, in_library: bool) -> Result<(), Miss> 
     if c.is_adult {
         return Err("adult");
     }
-    if !m.formats.contains(&c.format) {
+    if c.catalog == Catalog::Anime && !m.formats.contains(&c.format) {
         return Err("format");
     }
     // Kitsu and Jikan don't report a country; unknown passes (and such
     // candidates are never auto-added).
     if !m.countries.is_empty() && c.country.as_ref().is_some_and(|cc| !m.countries.contains(cc)) {
         return Err("country");
+    }
+    if !m.languages.is_empty() && c.language.as_ref().is_some_and(|l| !has_any(std::slice::from_ref(l), &m.languages)) {
+        return Err("language");
     }
     if !m.title_exclude.is_empty() {
         let needles: Vec<String> = m.title_exclude.iter().map(|t| t.to_lowercase()).collect();
@@ -447,7 +541,7 @@ fn taste(m: &Match, c: &Candidate) -> Result<(), Miss> {
         return Err("sources");
     }
     // Fallback sources measure popularity differently; they skip this check.
-    if c.source == Source::Anilist && c.popularity < m.min_popularity {
+    if !matches!(c.source, Source::Kitsu | Source::Jikan) && c.popularity < m.min_popularity {
         return Err("popularity");
     }
     if let (Some(min), Some(eps)) = (m.min_episodes, c.episodes)
@@ -466,6 +560,11 @@ pub(crate) mod tests {
     pub fn candidate(id: i64) -> Candidate {
         Candidate {
             anilist_id: id,
+            catalog: Catalog::Anime,
+            language: None,
+            listed_tvdb: None,
+            listed_season: None,
+            listed_tmdb: None,
             mal_id: None,
             kitsu_id: None,
             source: Source::Anilist,

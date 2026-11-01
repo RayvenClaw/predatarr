@@ -9,9 +9,12 @@ against your targets, explains each finding in the web GUI, and asks the *arr to
 capped (hourly/daily search units, a daily upgrade limit), biggest improvements first (on Sonarr, the remaining episodes of a mostly done series go first), crash-safe,
 and tracked from search to import.
 
-## Upcoming anime discovery
+## Upcoming anime, series and movies
 
-predatarr can also find announced anime and add them to Sonarr, and announced anime films to
+predatarr can find what is coming and add it: anime from AniList, series from TVmaze, films from Wikidata
+([spec](docs/specs/discovery-catalogs.md)). Each rule belongs to one of those catalogs and only sees its titles.
+
+Announced anime go to Sonarr, and announced anime films to
 Radarr ([spec](docs/specs/anime-discovery.md)). Each discovery rule sends either shows to a Sonarr
 or films to a Radarr, and picks one of two modes:
 
@@ -34,6 +37,8 @@ Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly t
 | `kitsu.io` | Fallback source while AniList is down |
 | `api.jikan.moe` | Optional second fallback (off by default) |
 | `s4.anilist.co`, `media.kitsu.app`, `cdn.myanimelist.net` | Cover images, proxied through predatarr |
+| `api.tvmaze.com`, `static.tvmaze.com` | Upcoming series and their covers, only with a series rule |
+| `query.wikidata.org` | Upcoming films, only with a movies rule |
 
 ## Download queue automation
 

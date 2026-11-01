@@ -48,6 +48,12 @@ pub struct Sources {
     pub kometa: Value,
     pub fribb: Value,
     pub kitsu: Vec<Value>,
+    /// TVmaze's schedule and Wikidata's result rows.
+    pub tvmaze: Vec<Value>,
+    pub wikidata: Vec<Value>,
+    pub tvmaze_down: bool,
+    pub tvmaze_calls: usize,
+    pub wikidata_calls: usize,
 }
 
 pub type SharedSources = Arc<Mutex<Sources>>;
@@ -118,6 +124,29 @@ impl Respond for Fixed {
     }
 }
 
+struct TvmazeResponder(SharedSources);
+
+impl Respond for TvmazeResponder {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let mut s = self.0.lock().unwrap();
+        s.tvmaze_calls += 1;
+        if s.tvmaze_down {
+            return ResponseTemplate::new(404);
+        }
+        ResponseTemplate::new(200).set_body_json(json!(s.tvmaze))
+    }
+}
+
+struct WikidataResponder(SharedSources);
+
+impl Respond for WikidataResponder {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let mut s = self.0.lock().unwrap();
+        s.wikidata_calls += 1;
+        ResponseTemplate::new(200).set_body_json(json!({ "results": { "bindings": s.wikidata } }))
+    }
+}
+
 /// Mount every source on one mock server and point `state` at it.
 pub async fn sources(state: &AppState) -> (MockServer, SharedSources) {
     let server = MockServer::start().await;
@@ -151,6 +180,16 @@ pub async fn sources(state: &AppState) -> (MockServer, SharedSources) {
         // The real Kitsu answers 406 to anything but its JSON:API media type.
         .and(header("accept", "application/vnd.api+json"))
         .respond_with(Fixed(shared.clone(), |s| json!({ "data": s.kitsu, "links": {} })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tvmaze/schedule/full"))
+        .respond_with(TvmazeResponder(shared.clone()))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/wikidata/sparql"))
+        .respond_with(WikidataResponder(shared.clone()))
         .mount(&server)
         .await;
     state.discover.set_endpoints(Endpoints::mock(&server.uri()));

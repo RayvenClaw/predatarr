@@ -324,3 +324,19 @@
     height: 1.5rem;
   }
 }
+
+.catalogTitle {
+  font-size: var(--fs-md);
+}
+
+.catalogs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.catalogs button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}

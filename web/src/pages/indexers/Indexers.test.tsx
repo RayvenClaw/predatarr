@@ -79,7 +79,7 @@ describe("navigation", () => {
     });
     renderApp("/");
     const hunting = await screen.findByRole("group", { name: "Hunting for upgrades" });
-    const adding = screen.getByRole("group", { name: "Adding anime" });
+    const adding = screen.getByRole("group", { name: "Adding titles" });
     const indexers = screen.getByRole("group", { name: "Indexers" });
     const setup = screen.getByRole("group", { name: "Setup" });
     const names = (g: HTMLElement) =>
@@ -88,7 +88,7 @@ describe("navigation", () => {
         .map((l) => l.textContent);
     expect(names(hunting)).toEqual(["Findings", "Activity", "History"]);
     expect(names(screen.getByRole("group", { name: "Download manager" }))).toEqual(["Downloads"]);
-    expect(names(adding)).toEqual(["Upcoming anime", "Discovery"]);
+    expect(names(adding)).toEqual(["Upcoming", "Discovery"]);
     expect(names(indexers)).toEqual([
       "Indexers",
       "Manual search",

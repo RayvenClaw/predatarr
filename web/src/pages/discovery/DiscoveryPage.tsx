@@ -21,6 +21,7 @@ import {
 } from "../../components/ui";
 import { formatCount, label, NO_VALUE } from "../../lib/format";
 import {
+  CATALOGS,
   FORMAT_LABEL,
   SEASONS_AHEAD_MAX,
   SOURCE_ERROR_LABEL,
@@ -132,7 +133,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
     <Card className={s.settings}>
       <h2 className={cx(ui.cardTitle, ui.flush)}>Settings</h2>
       <Checkbox
-        label="Check AniList automatically"
+        label="Check the sources automatically"
         hint="Off: only “Check now” on the Upcoming page runs discovery."
         checked={settings.discovery_enabled}
         onChange={(discovery_enabled) => toggle({ discovery_enabled })}
@@ -349,12 +350,16 @@ function RuleRow({
             </h2>
             <span className={ui.hint}>
               Order {rule.position} ·{" "}
-              {(d.kind === "radarr" ? ["MOVIE"] : d.match.formats)
-                .map((f) => FORMAT_LABEL[f] ?? f)
-                .join(", ")}
+              {d.catalog === "anime"
+                ? (d.kind === "radarr" ? ["MOVIE"] : d.match.formats)
+                    .map((f) => FORMAT_LABEL[f] ?? f)
+                    .join(", ")
+                : d.catalog === "series"
+                  ? "Series"
+                  : "Movies"}
               {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
               {d.match.min_popularity > 0 &&
-                ` · ≥ ${formatCount(d.match.min_popularity)} AniList users`}{" "}
+                ` · ≥ ${formatCount(d.match.min_popularity)}${d.catalog === "anime" ? " AniList users" : ""}`}{" "}
               → {instanceName} {d[d.kind].root_folder}
             </span>
           </div>
@@ -396,10 +401,10 @@ export function DiscoveryPage() {
   return (
     <>
       <PageHeader
-        crumbs={[{ label: "Upcoming anime", to: "/upcoming" }]}
+        crumbs={[{ label: "Upcoming", to: "/upcoming" }]}
         title="Discovery"
         help={HELP.discovery}
-        description="Rules that find upcoming anime on AniList and send shows to Sonarr, movies to Radarr."
+        description="Rules that find upcoming anime, series and movies and send them to Sonarr or Radarr."
         actions={
           <Button variant="primary" disabled={arrs.length === 0} onClick={() => setEditing("new")}>
             <span aria-hidden="true">+</span> New rule
@@ -433,22 +438,35 @@ export function DiscoveryPage() {
                   </Button>
                 }
               >
-                A rule says which upcoming shows you want (formats, genres, popularity) and whether
-                to add them automatically or list them for you to pick.
+                A rule says which upcoming anime, series or movies you want and whether to add them
+                automatically or list them for you to pick.
               </EmptyState>
             </Card>
           )}
           {rules.data && rules.data.length > 0 && (
-            <ul className={s.list}>
-              {rules.data.map((r) => (
-                <RuleRow
-                  key={r.id}
-                  rule={r}
-                  instanceName={instanceName(ruleInstance(r.definition))}
-                  onEdit={() => setEditing(r)}
-                />
-              ))}
-            </ul>
+            <>
+              {CATALOGS.map(({ key, label: heading, source }) => {
+                const own = rules.data.filter((r) => (r.definition.catalog ?? "anime") === key);
+                if (own.length === 0) return null;
+                return (
+                  <section key={key} className={s.list} aria-label={`${heading} rules`}>
+                    <h2 className={s.catalogTitle}>
+                      {heading} <span className={ui.hint}>from {source}</span>
+                    </h2>
+                    <ul className={s.list}>
+                      {own.map((r) => (
+                        <RuleRow
+                          key={r.id}
+                          rule={r}
+                          instanceName={instanceName(ruleInstance(r.definition))}
+                          onEdit={() => setEditing(r)}
+                        />
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
+            </>
           )}
         </div>
         <div className={s.aside}>

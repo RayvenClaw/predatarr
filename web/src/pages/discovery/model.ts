@@ -14,6 +14,14 @@ export type Match = Schemas["Match"];
 export type SonarrDest = Required<Schemas["SonarrDest"]>;
 export type RadarrDest = Required<Schemas["RadarrDest"]>;
 export type DestKind = "sonarr" | "radarr";
+export type Catalog = Schemas["Catalog"];
+
+/** What a rule is about, in the order the pages list them. */
+export const CATALOGS: { key: Catalog; label: string; source: string }[] = [
+  { key: "anime", label: "Anime", source: "AniList" },
+  { key: "series", label: "Series", source: "TVmaze" },
+  { key: "movies", label: "Movies", source: "Wikidata" },
+];
 
 /**
  * A rule with every server default filled in (the generated type marks them optional). Both
@@ -25,6 +33,7 @@ export interface RuleDraft {
   enabled: boolean;
   action: "propose" | "add";
   match: Match;
+  catalog: Catalog;
   kind: DestKind;
   sonarr: SonarrDest;
   radarr: RadarrDest;
@@ -88,6 +97,7 @@ export const REASON_LABEL: Record<string, string> = {
   episodes: "Too few episodes",
   sequel: "Sequels are skipped",
   sequel_not_in_library: "Sequel of a show not in Sonarr",
+  language: "Language not selected",
   radarr_unavailable: "Radarr was unreachable",
   excluded_in_radarr: "Excluded in Radarr's list exclusions",
   unmonitored_in_radarr: "Movie is unmonitored in Radarr",
@@ -152,6 +162,8 @@ export const SOURCE_LABEL: Record<string, string> = {
   fribb: "Fribb anime-lists",
   kitsu: "Kitsu",
   jikan: "Jikan (MyAnimeList)",
+  tvmaze: "TVmaze (series)",
+  wikidata: "Wikidata (movies)",
 };
 
 /** Why a source's last fetch failed (`SourceError::code`, src/discover/net.rs). */
@@ -197,6 +209,73 @@ export const NATIVE_LANG: Record<string, string> = {
   TW: "zh-Hant",
   KR: "ko",
 };
+
+/** TVmaze's genres, without Anime (AniList has those) and Adult (never added). */
+export const SERIES_GENRES = [
+  "Action",
+  "Adventure",
+  "Children",
+  "Comedy",
+  "Crime",
+  "DIY",
+  "Drama",
+  "Espionage",
+  "Family",
+  "Fantasy",
+  "Food",
+  "History",
+  "Horror",
+  "Legal",
+  "Medical",
+  "Music",
+  "Mystery",
+  "Nature",
+  "Romance",
+  "Science-Fiction",
+  "Sports",
+  "Supernatural",
+  "Thriller",
+  "Travel",
+  "War",
+  "Western",
+] as const;
+
+/** What the server reduces Wikidata's film genres to. */
+export const MOVIE_GENRES = [
+  "Action",
+  "Adventure",
+  "Animation",
+  "Comedy",
+  "Crime",
+  "Documentary",
+  "Drama",
+  "Family",
+  "Fantasy",
+  "History",
+  "Horror",
+  "Music",
+  "Mystery",
+  "Romance",
+  "Science Fiction",
+  "Thriller",
+  "War",
+  "Western",
+] as const;
+
+/** TVmaze's show types, which series rules filter on where anime rules take source material. */
+export const SERIES_TYPES = [
+  "Scripted",
+  "Animation",
+  "Reality",
+  "Talk Show",
+  "Documentary",
+  "Game Show",
+  "News",
+  "Sports",
+  "Variety",
+  "Award Show",
+  "Panel Show",
+] as const;
 
 export const SERIES_FORMATS = ["TV", "TV_SHORT", "ONA", "OVA", "SPECIAL"] as const;
 
@@ -332,24 +411,44 @@ export function quarters(today: Date, count: number): Quarter[] {
   return out;
 }
 
+/** Where a rule of `catalog` starts: AniList's defaults make no sense for a drama. */
+export function blankMatch(catalog: Catalog): Match {
+  const shared = {
+    min_episodes: null,
+    genres: { include_any: [], exclude_any: [] as string[] },
+    tags: { include_any: [], exclude_any: [], min_rank: 60 },
+    sources: { include_any: [], exclude_any: [] },
+    languages: [],
+  };
+  if (catalog === "anime")
+    return {
+      ...shared,
+      formats: ["TV", "ONA"],
+      countries: ["JP"],
+      min_popularity: 5000,
+      genres: { include_any: [], exclude_any: ["Hentai"] },
+      title_exclude: ["recap"],
+      sequels: "library_only",
+    };
+  return {
+    ...shared,
+    formats: catalog === "movies" ? ["MOVIE"] : ["TV"],
+    countries: [],
+    min_popularity: 0,
+    title_exclude: [],
+    sequels: catalog === "movies" ? "filter" : "library_only",
+  };
+}
+
 /** A new rule pointed at `instanceId`, with the spec's defaults. */
 export function blankRule(instanceId: number, rootFolder = "", profileId = 0): RuleDraft {
   return {
     name: "",
     enabled: true,
     action: "propose",
+    catalog: "anime",
     kind: "sonarr",
-    match: {
-      formats: ["TV", "ONA"],
-      countries: ["JP"],
-      min_popularity: 5000,
-      min_episodes: null,
-      genres: { include_any: [], exclude_any: ["Hentai"] },
-      tags: { include_any: [], exclude_any: [], min_rank: 60 },
-      sources: { include_any: [], exclude_any: [] },
-      title_exclude: ["recap"],
-      sequels: "library_only",
-    },
+    match: blankMatch("anime"),
     sonarr: {
       instance_id: instanceId,
       root_folder: rootFolder,
@@ -376,8 +475,10 @@ export const MOVIE_FORMATS: Match["formats"] = ["MOVIE"];
 /** The definition to send: only the chosen destination, and films only for Radarr. */
 export function toDefinition(d: RuleDraft): RuleDef {
   const { kind, sonarr, radarr, ...rest } = d;
-  return kind === "radarr"
-    ? { ...rest, match: { ...rest.match, formats: MOVIE_FORMATS }, radarr }
+  if (kind === "radarr")
+    return { ...rest, match: { ...rest.match, formats: MOVIE_FORMATS }, radarr };
+  return d.catalog === "series"
+    ? { ...rest, match: { ...rest.match, formats: ["TV"] }, sonarr }
     : { ...rest, sonarr };
 }
 
@@ -403,6 +504,7 @@ export function toDraft(def: RuleDef): RuleDraft {
     name: def.name,
     enabled: def.enabled ?? true,
     action: def.action ?? "propose",
+    catalog: def.catalog ?? "anime",
     // A movie rule's formats are fixed; switching it to shows starts from the show defaults.
     match: rad
       ? { ...(def.match ?? blank.match), formats: blank.match.formats }
@@ -431,3 +533,12 @@ export function toDraft(def: RuleDef): RuleDraft {
       : blank.radarr,
   };
 }
+
+/** Whose page a candidate's link opens. */
+export const SITE_NAME: Record<Schemas["Source"], string> = {
+  anilist: "AniList",
+  kitsu: "Kitsu",
+  jikan: "MyAnimeList",
+  tvmaze: "TVmaze",
+  wikidata: "Wikidata",
+};

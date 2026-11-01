@@ -1053,6 +1053,14 @@
             }
           },
           {
+            "name": "catalog",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Catalog"
+            }
+          },
+          {
             "name": "format",
             "in": "query",
             "required": false,
@@ -10860,6 +10868,7 @@
           "title",
           "titles",
           "source",
+          "catalog",
           "format",
           "status",
           "start",
@@ -10874,6 +10883,9 @@
           "anilist_id": {
             "type": "integer",
             "format": "int64"
+          },
+          "catalog": {
+            "$ref": "#/components/schemas/Catalog"
           },
           "country": {
             "type": [
@@ -10914,6 +10926,12 @@
           },
           "is_sequel": {
             "type": "boolean"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "mal_id": {
             "type": [
@@ -11021,6 +11039,15 @@
             "description": "`search`, `tv-search`, `movie-search`, ..."
           }
         }
+      },
+      "Catalog": {
+        "type": "string",
+        "description": "What a candidate or rule is about. Each has its own sources and its own vocabulary.",
+        "enum": [
+          "anime",
+          "series",
+          "movies"
+        ]
       },
       "CategoryOut": {
         "type": "object",
@@ -16929,6 +16956,14 @@
               "include_any": []
             }
           },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Original languages by name; empty = any, and an unknown one passes.",
+            "default": []
+          },
           "min_episodes": {
             "type": [
               "integer",
@@ -16952,7 +16987,7 @@
           },
           "sources": {
             "$ref": "#/components/schemas/IncExc",
-            "description": "Source material (AniList `MediaSource`, e.g. `MANGA`).",
+            "description": "Source material (AniList `MediaSource`, e.g. `MANGA`); for series, TVmaze's show type.",
             "default": {
               "exclude_any": [],
               "include_any": []
@@ -19661,6 +19696,9 @@
           "action": {
             "$ref": "#/components/schemas/Action"
           },
+          "catalog": {
+            "$ref": "#/components/schemas/Catalog"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -20615,7 +20653,9 @@
         "enum": [
           "anilist",
           "kitsu",
-          "jikan"
+          "jikan",
+          "tvmaze",
+          "wikidata"
         ]
       },
       "SourceHealth": {
@@ -20699,7 +20739,9 @@
           "jikan",
           "arm",
           "kometa",
-          "fribb"
+          "fribb",
+          "tvmaze",
+          "wikidata"
         ],
         "properties": {
           "anilist": {
@@ -20726,6 +20768,12 @@
             "$ref": "#/components/schemas/SourceHealth"
           },
           "kometa": {
+            "$ref": "#/components/schemas/SourceHealth"
+          },
+          "tvmaze": {
+            "$ref": "#/components/schemas/SourceHealth"
+          },
+          "wikidata": {
             "$ref": "#/components/schemas/SourceHealth"
           }
         }

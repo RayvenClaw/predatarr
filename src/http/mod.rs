@@ -128,6 +128,7 @@ impl AppState {
         let deps = Deps { db: db.clone(), key: key.clone(), http: http.clone() };
         let hunt = Supervisor::new(deps.clone());
         let discover = crate::discover::Discovery::new(deps.clone(), cfg.data_dir.clone());
+        discover.set_contact(cfg.contact.as_deref());
         let images = crate::media::images::Images::new(deps, &cfg.data_dir);
         let indexers = crate::indexers::Indexers::new(db.clone(), key.clone(), http.clone());
         let titles = crate::titles::Titles::new(db.clone(), http.clone(), cfg.contact.clone());

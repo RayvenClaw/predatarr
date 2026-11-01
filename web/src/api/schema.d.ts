@@ -3219,6 +3219,7 @@ export interface components {
         CandidateOut: {
             /** Format: int64 */
             anilist_id: number;
+            catalog: components["schemas"]["Catalog"];
             country?: string | null;
             decision?: components["schemas"]["DecisionOut"] | null;
             /** Format: int32 */
@@ -3228,6 +3229,7 @@ export interface components {
             /** @description `GET …/cover` serves it. */
             has_cover: boolean;
             is_sequel: boolean;
+            language?: string | null;
             /** Format: int64 */
             mal_id?: number | null;
             mapping?: components["schemas"]["MappingOut"] | null;
@@ -3254,6 +3256,11 @@ export interface components {
             /** @description `search`, `tv-search`, `movie-search`, ... */
             modes: string[];
         };
+        /**
+         * @description What a candidate or rule is about. Each has its own sources and its own vocabulary.
+         * @enum {string}
+         */
+        Catalog: "anime" | "series" | "movies";
         CategoryOut: {
             /** Format: int32 */
             id: number;
@@ -5588,6 +5595,11 @@ export interface components {
              */
             genres: components["schemas"]["IncExc"];
             /**
+             * @description Original languages by name; empty = any, and an unknown one passes.
+             * @default []
+             */
+            languages: string[];
+            /**
              * Format: int32
              * @description Minimum episode count; unknown counts pass.
              * @default null
@@ -5602,7 +5614,7 @@ export interface components {
             /** @default library_only */
             sequels: components["schemas"]["SequelMode"];
             /**
-             * @description Source material (AniList `MediaSource`, e.g. `MANGA`).
+             * @description Source material (AniList `MediaSource`, e.g. `MANGA`); for series, TVmaze's show type.
              * @default {
              *       "exclude_any": [],
              *       "include_any": []
@@ -6639,6 +6651,7 @@ export interface components {
          */
         RuleDef: {
             action?: components["schemas"]["Action"];
+            catalog?: components["schemas"]["Catalog"];
             enabled?: boolean;
             match?: components["schemas"]["Match"];
             name: string;
@@ -6988,7 +7001,7 @@ export interface components {
          * @description Where a candidate came from.
          * @enum {string}
          */
-        Source: "anilist" | "kitsu" | "jikan";
+        Source: "anilist" | "kitsu" | "jikan" | "tvmaze" | "wikidata";
         SourceHealth: {
             /** @description Stable error code (no bodies, no URLs). */
             last_error?: string | null;
@@ -7024,6 +7037,8 @@ export interface components {
             jikan: components["schemas"]["SourceHealth"];
             kitsu: components["schemas"]["SourceHealth"];
             kometa: components["schemas"]["SourceHealth"];
+            tvmaze: components["schemas"]["SourceHealth"];
+            wikidata: components["schemas"]["SourceHealth"];
         };
         SourcesOut: {
             /**
@@ -8716,6 +8731,7 @@ export interface operations {
                 /** @description Comma-separated decision states. */
                 state?: string;
                 rule?: number;
+                catalog?: components["schemas"]["Catalog"];
                 format?: string;
                 mapped?: boolean;
                 /** @description Title search, ≤ 200 characters. */

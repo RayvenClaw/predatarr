@@ -8,7 +8,8 @@ use reqwest::Method;
 use serde_json::Value;
 
 use super::model::{
-    self, AiringStatus, Candidate, Format, MAX_GENRES, MAX_STUDIOS, MAX_TAGS, PartialDate, Source, TITLE_MAX, TagRank,
+    self, AiringStatus, Candidate, Catalog, Format, MAX_GENRES, MAX_STUDIOS, MAX_TAGS, PartialDate, Source, TITLE_MAX,
+    TagRank,
 };
 use super::net::{self, Endpoints, PAGE_CAP, Pacer, REQUEST_TIMEOUT, SourceError, int};
 use crate::arr::HttpClient;
@@ -56,6 +57,11 @@ fn blank(source: Source, start: PartialDate) -> Candidate {
         cover_url: None,
         site_url: None,
         prequels: vec![],
+        catalog: Catalog::Anime,
+        language: None,
+        listed_tvdb: None,
+        listed_season: None,
+        listed_tmdb: None,
     }
 }
 

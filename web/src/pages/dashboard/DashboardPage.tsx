@@ -286,7 +286,7 @@ export function DashboardPage() {
             // Next to the instances by default, so a wide screen fills the free columns instead
             // of starting a row of its own below them.
             if (card.id === "discovery") {
-              return discoveryShown ? item(card, index, "Upcoming anime", <DiscoveryCard />) : null;
+              return discoveryShown ? item(card, index, "Upcoming", <DiscoveryCard />) : null;
             }
             const inst = byCard.get(card.id);
             if (!inst) return null;

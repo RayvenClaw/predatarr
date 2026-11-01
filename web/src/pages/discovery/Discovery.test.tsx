@@ -27,6 +27,7 @@ import {
   useSonarrOptions,
   useSuggestions,
 } from "./queries";
+import { DiscoveryPage } from "./DiscoveryPage";
 import { UpcomingPage } from "./UpcomingPage";
 import discovery from "./Discovery.module.css";
 
@@ -42,6 +43,7 @@ const SONARR = instance({ id: 2, kind: "sonarr", name: "Sonarr" });
 function candidate(id: number, title: string, over: Partial<Candidate> = {}): Candidate {
   return {
     anilist_id: id,
+    catalog: "anime",
     title,
     titles: { romaji: title, english: null, native: null },
     source: "anilist",
@@ -1239,7 +1241,7 @@ describe("discovery page", () => {
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Anime films" } });
-    fireEvent.click(within(dialog).getByLabelText(/Movies/));
+    fireEvent.click(within(dialog).getByLabelText(/Anime films/));
     // Radarr's own folders and settings; no show formats or season options.
     await within(dialog).findByRole("option", { name: "/movies/anime" });
     expect(within(dialog).getByRole("group", { name: "Radarr" })).toBeTruthy();
@@ -1292,9 +1294,9 @@ describe("discovery page", () => {
     expect(await within(dialog).findByText(/1 to 10,000/)).toBeTruthy();
     expect(api.find("POST", "/discovery/rules")).toHaveLength(0);
     fireEvent.change(episodes, { target: { value: "13" } });
-    fireEvent.click(within(dialog).getByLabelText(/Movies/));
+    fireEvent.click(within(dialog).getByLabelText(/Anime films/));
     expect(within(dialog).queryByLabelText("Minimum episodes")).toBeNull();
-    fireEvent.click(within(dialog).getByLabelText(/Shows/));
+    fireEvent.click(within(dialog).getByLabelText(/Anime shows/));
     fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
     await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
     const body = api.find("POST", "/discovery/rules")[0]?.body as { definition: RuleDef };
@@ -1646,7 +1648,7 @@ describe("discovery page", () => {
     expect(await screen.findByText("Try again.")).toBeTruthy();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByLabelText("Check AniList automatically")).toBeTruthy();
+    expect(await screen.findByLabelText("Check the sources automatically")).toBeTruthy();
   });
 
   // jsdom lays nothing out, and a CSS module hands out a class name for any key.
@@ -1682,7 +1684,7 @@ describe("discovery page", () => {
       }),
     });
     renderApp("/discovery");
-    fireEvent.click(await screen.findByLabelText("Check AniList automatically"));
+    fireEvent.click(await screen.findByLabelText("Check the sources automatically"));
     await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(1));
     expect(api.find("PATCH", "/discovery/settings")[0]?.body).toEqual({ discovery_enabled: true });
     expect(await screen.findByText("Saved.")).toBeTruthy();
@@ -1754,5 +1756,125 @@ describe("discovery page", () => {
     fireEvent.blur(input);
     expect(await screen.findByText("Try again.")).toBeTruthy();
     expect(input.value).toBe("1");
+  });
+});
+
+describe("catalogs", () => {
+  const RADARR = instance({ id: 3, kind: "radarr", name: "Radarr" });
+  const routes = () => ({
+    "GET /instances": { status: 200, body: [SONARR, RADARR] },
+    "GET /discovery/settings": { status: 200, body: {} },
+    "GET /discovery/status": { status: 404, body: {} },
+    "GET /discovery/sonarr/{id}/options": {
+      status: 200,
+      body: { root_folders: ["/tv"], quality_profiles: [{ id: 1, name: "HD" }], tags: [] },
+    },
+    "GET /discovery/radarr/{id}/options": {
+      status: 200,
+      body: { root_folders: ["/movies"], quality_profiles: [{ id: 1, name: "HD" }], tags: [] },
+    },
+  });
+
+  async function openNewRule() {
+    const [add] = await screen.findAllByRole<HTMLButtonElement>("button", { name: /New rule/ });
+    await waitFor(() => expect(add?.disabled).toBe(false));
+    fireEvent.click(add as HTMLElement);
+  }
+
+  it("starts a series rule from its own defaults and sends what fits it", async () => {
+    const api = mockApi({
+      ...routes(),
+      "GET /discovery/rules": { status: 200, body: [] },
+      "POST /discovery/rules": { status: 201, body: {} },
+    });
+    renderPage(<DiscoveryPage />);
+    await openNewRule();
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("group", { name: "Formats" })).toBeTruthy();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Countries").value).toBe("JP");
+
+    fireEvent.click(within(dialog).getByLabelText(/^Series/));
+    expect(within(dialog).queryByRole("group", { name: "Formats" })).toBeNull();
+    expect(within(dialog).queryByLabelText("Exclude tags")).toBeNull();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Countries").value).toBe("");
+    expect(within(dialog).getByRole("group", { name: "Only this show type" })).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Dramas" } });
+    fireEvent.change(within(dialog).getByLabelText("Languages"), {
+      target: { value: "English, German" },
+    });
+    const genres = within(dialog).getByRole("group", { name: "Only these genres" });
+    fireEvent.click(within(genres).getByLabelText("Science-Fiction"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
+    const sent = api.find("POST", "/discovery/rules")[0]?.body as {
+      definition: { catalog: string; match: Record<string, unknown>; radarr?: unknown };
+    };
+    expect(sent.definition.catalog).toBe("series");
+    expect(sent.definition.radarr).toBeUndefined();
+    expect(sent.definition.match).toMatchObject({
+      formats: ["TV"],
+      countries: [],
+      languages: ["English", "German"],
+      genres: { include_any: ["Science-Fiction"], exclude_any: [] },
+    });
+  });
+
+  it("offers no anime vocabulary to a movies rule", async () => {
+    mockApi({ ...routes(), "GET /discovery/rules": { status: 200, body: [] } });
+    renderPage(<DiscoveryPage />);
+    await openNewRule();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByLabelText(/^Movies/));
+    const genres = within(dialog).getByRole("group", { name: "Only these genres" });
+    expect(within(genres).getByLabelText("Science Fiction")).toBeTruthy();
+    expect(within(genres).queryByLabelText("Mecha")).toBeNull();
+    expect(within(dialog).queryByLabelText("Sequels")).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: /show type|source material/ })).toBeNull();
+  });
+
+  it("groups the rules by catalog", async () => {
+    const rule = (id: number, name: string, catalog: string) => ({
+      id,
+      position: id,
+      updated_at: 1,
+      definition: {
+        name,
+        catalog,
+        match: { formats: ["TV"], countries: [], min_popularity: 0 },
+        sonarr: { instance_id: 2, root_folder: "/tv", quality_profile_id: 1 },
+      },
+    });
+    mockApi({
+      ...routes(),
+      "GET /discovery/rules": {
+        status: 200,
+        body: [rule(1, "Dramas", "series"), rule(2, "Seasonal", "anime")],
+      },
+    });
+    renderPage(<DiscoveryPage />);
+    const series = await screen.findByRole("region", { name: "Series rules" });
+    expect(within(series).getByRole("button", { name: "Dramas" })).toBeTruthy();
+    expect(within(series).queryByRole("button", { name: "Seasonal" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Anime rules" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Movies rules" })).toBeNull();
+  });
+
+  it("asks the server for one catalog on Upcoming", async () => {
+    const api = mockApi({
+      ...routes(),
+      "GET /discovery/candidates": { status: 200, body: { items: [], next_cursor: null } },
+    });
+    renderPage(<UpcomingPage />);
+    const group = await screen.findByRole("group", { name: "Catalog" });
+    fireEvent.click(within(group).getByRole("button", { name: "Series" }));
+    await waitFor(() =>
+      expect(api.find("GET", "/discovery/candidates").at(-1)?.url.searchParams.get("catalog")).toBe(
+        "series",
+      ),
+    );
+    expect(within(group).getByRole("button", { name: "Series" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
   });
 });

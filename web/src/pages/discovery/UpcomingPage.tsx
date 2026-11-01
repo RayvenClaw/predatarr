@@ -30,6 +30,7 @@ import {
   STATE_LABEL,
   SEASONS_AHEAD_MAX,
   STATE_TONE,
+  CATALOGS,
   VIEWS,
   formatPartialDate,
   mappingText,
@@ -72,7 +73,7 @@ function StatusBar() {
           <>
             <span>
               {st.running ? (
-                "Checking AniList now…"
+                "Checking the sources now…"
               ) : st.last_run ? (
                 <>
                   Last checked <RelTime at={st.last_run.started_at} />
@@ -153,6 +154,7 @@ const Row = memo(function Row({
           {c.episodes ? ` · ${plural(c.episodes, "episode")}` : ""}
           {c.studios.length > 0 && ` · ${c.studios.join(", ")}`}
           {c.source === "anilist" && ` · ${formatCount(c.popularity)} AniList users`}
+          {c.language && ` · ${c.language}`}
         </span>
         <span className={s.rowChips}>
           {d && (
@@ -181,6 +183,7 @@ export function UpcomingPage() {
   const [params, setParams] = useSearchParams();
   const view = (VIEWS.find((v) => v.key === params.get("view"))?.key ?? "proposed") as ViewKey;
   const season = params.get("season") ?? "";
+  const catalog = CATALOGS.find((c) => c.key === params.get("catalog"))?.key;
   // From the URL, so only a format the filter offers reaches the API.
   const format = FORMATS.find((f) => f === params.get("format")) ?? "";
   // The URL holds the search as typed (SearchBox follows it back and forward); the API gets it
@@ -195,6 +198,7 @@ export function UpcomingPage() {
   const states = VIEWS.find((v) => v.key === view)?.states ?? [];
   const list = useCandidates({
     state: states.join(","),
+    catalog,
     q: q.trim() || undefined,
     format: format || undefined,
     from: quarter?.from,
@@ -418,7 +422,7 @@ export function UpcomingPage() {
           ) : (
             <EmptyState title="Nothing here">
               {view === "proposed"
-                ? "Nothing waits for review. Check your discovery rules, or check AniList now."
+                ? "Nothing waits for review. Check your discovery rules, or check the sources now."
                 : "Nothing in this view."}
             </EmptyState>
           )}
@@ -457,11 +461,32 @@ export function UpcomingPage() {
   return (
     <>
       <PageHeader
-        title="Upcoming anime"
+        title="Upcoming"
         help={HELP.upcoming}
-        description="Announced shows and movies that match your discovery rules. Pick what goes to Sonarr or Radarr."
+        description="Announced anime, series and movies that match your discovery rules. Pick what goes to Sonarr or Radarr."
       />
       <StatusBar />
+      <div className={s.catalogs} role="group" aria-label="Catalog">
+        <button
+          type="button"
+          className={ui.sectionLink}
+          aria-pressed={!catalog}
+          onClick={() => setParam("catalog", "")}
+        >
+          All
+        </button>
+        {CATALOGS.map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            className={ui.sectionLink}
+            aria-pressed={catalog === c.key}
+            onClick={() => setParam("catalog", c.key)}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
       <Tabs
         label="Show"
         value={view}

@@ -6,6 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../../api/client";
 import { useLiveStatus } from "../../lib/events";
+import type { Catalog } from "./model";
 
 /**
  * Discovery state lives under "discovery", which its events and mutations refetch as a whole.
@@ -27,6 +28,7 @@ export const dkeys = {
 export interface CandidateFilter {
   state?: string;
   q?: string;
+  catalog?: Catalog;
   format?: string;
   from?: number;
   to?: number;

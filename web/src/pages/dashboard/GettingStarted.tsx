@@ -153,8 +153,8 @@ export function GettingStarted({ onHide }: { onHide: () => void }) {
       </ol>
       <p className={cx(ui.hint, s.optional)}>
         Optional, any time: <Link to="/indexers">indexers</Link> for faster, cached searches,{" "}
-        <Link to="/discovery">anime discovery</Link> for new shows, and Bazarr for subtitles on the
-        instance's Overview tab.
+        <Link to="/discovery">discovery</Link> for new anime, series and movies, and Bazarr for
+        subtitles on the instance's Overview tab.
       </p>
     </Card>
   );
@@ -184,10 +184,10 @@ export function WaitingForYou() {
     },
     {
       count: counts.upcoming,
-      label: "announced anime to review",
+      label: "announced titles to review",
       note: "Shows that match your discovery rules.",
       to: "/upcoming",
-      action: "Review anime",
+      action: "Review titles",
     },
   ].filter((i) => (i.count ?? 0) > 0);
 

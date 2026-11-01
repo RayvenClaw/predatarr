@@ -18,14 +18,14 @@ use super::anilist::AniList;
 use super::arm::{Arm, IdKind};
 use super::idlists::{self, IdList, ListName};
 use super::mapping::{self, Answer, Confidence, Evidence, Mapping, WALK_MAX_HOPS, WALK_MAX_NODES};
-use super::model::{Candidate, Source};
+use super::model::{Candidate, Catalog, Source};
 use super::net::{self, Endpoints, LIST_CAP, LIST_TIMEOUT, SourceError};
 use super::plan::{self, Library, Libs, MovieLibrary, Plan, Resolution, State};
 use super::radarr;
 use super::rules::{self, RuleDef};
 use super::settings::DiscoverySettings;
 use super::sonarr::{self, ActError, AddOutcome, Lookup, Options};
-use super::{fallback, window};
+use super::{fallback, tvmaze, wikidata, window};
 use crate::BoxError;
 use crate::arr::{ArrClient, ArrKind};
 use crate::date::Date;
@@ -38,7 +38,7 @@ const DAY: i64 = 86_400;
 /// Cached AniList relations are trusted this long.
 const RELATION_TTL: i64 = 30 * DAY;
 /// The sources [`SourcesHealth`] tracks, by name.
-const SOURCES: [&str; 6] = ["anilist", "kitsu", "jikan", "arm", "kometa", "fribb"];
+const SOURCES: [&str; 8] = ["anilist", "kitsu", "jikan", "arm", "kometa", "fribb", "tvmaze", "wikidata"];
 /// The id lists' content unchanged this long → freshness warning.
 pub const LIST_STALE_AFTER: i64 = 30 * DAY;
 
@@ -69,6 +69,8 @@ pub struct SourcesHealth {
     pub arm: SourceHealth,
     pub kometa: SourceHealth,
     pub fribb: SourceHealth,
+    pub tvmaze: SourceHealth,
+    pub wikidata: SourceHealth,
     /// AniList has failed every attempt since then.
     pub anilist_failing_since: Option<i64>,
 }
@@ -81,7 +83,9 @@ impl SourcesHealth {
             "jikan" => &mut self.jikan,
             "arm" => &mut self.arm,
             "kometa" => &mut self.kometa,
-            _ => &mut self.fribb,
+            "fribb" => &mut self.fribb,
+            "tvmaze" => &mut self.tvmaze,
+            _ => &mut self.wikidata,
         }
     }
 }
@@ -255,6 +259,15 @@ impl Discovery {
 
     /// Point every source elsewhere (integration tests). Not reachable from
     /// the API or the environment.
+    /// Who to contact about Wikidata requests, as that service's policy asks.
+    pub fn set_contact(&self, contact: Option<&str>) {
+        if let Some(c) = contact {
+            let mut e = self.endpoints();
+            e.agent = format!("predatarr/{} ({c})", env!("CARGO_PKG_VERSION"));
+            self.set_endpoints(e);
+        }
+    }
+
     pub fn set_endpoints(&self, e: Endpoints) {
         *self.endpoints.write().unwrap_or_else(|e| e.into_inner()) = e;
     }
@@ -559,9 +572,60 @@ impl Discovery {
             db::upsert_candidate(&self.deps.db, c, now).await?;
         }
         self.map_online(&s, &e, &mut anilist, &candidates, now, &mut report).await?;
-        self.decide(&s, &candidates, now, &mut report).await?;
+        let listed = self.fetch_listed(&e, from, to, now, &mut report).await?;
+        let all: Vec<Candidate> = candidates.into_iter().chain(listed).collect();
+        self.decide(&s, &all, now, &mut report).await?;
         self.act_inner(&s, now, &mut report).await?;
         Ok(report)
+    }
+
+    /// Series and movies, from their sources, stored and mapped: those sources name the ids. Each
+    /// is asked only while an enabled rule wants its catalog. A failed one costs its own catalog.
+    async fn fetch_listed(
+        &self,
+        e: &Endpoints,
+        from: i64,
+        to: i64,
+        now: i64,
+        report: &mut RunReport,
+    ) -> Result<Vec<Candidate>, BoxError> {
+        let rules = parse_rules(db::list_rules(&self.deps.db).await?);
+        let wanted = |catalog| rules.iter().any(|(_, d)| d.enabled && d.catalog == catalog);
+        let mut listed = Vec::new();
+        if wanted(Catalog::Series) {
+            match tvmaze::fetch(&self.deps.http, e, from, to).await {
+                Ok(found) => {
+                    self.ok("tvmaze");
+                    report.skipped += found.skipped;
+                    listed.extend(found.candidates);
+                }
+                Err(err) => {
+                    self.fail("tvmaze", &err, report);
+                    report.outcome = "partial".into();
+                }
+            }
+        }
+        if wanted(Catalog::Movies) {
+            match wikidata::fetch(&self.deps.http, e, from, to).await {
+                Ok(found) => {
+                    self.ok("wikidata");
+                    report.skipped += found.skipped;
+                    listed.extend(found.candidates);
+                }
+                Err(err) => {
+                    self.fail("wikidata", &err, report);
+                    report.outcome = "partial".into();
+                }
+            }
+        }
+        report.fetched += listed.len();
+        for c in &listed {
+            db::upsert_candidate(&self.deps.db, c, now).await?;
+        }
+        self.map_offline(&listed, now).await?;
+        report.mapped += listed.iter().filter(|c| c.listed_tvdb.is_some() || c.listed_tmdb.is_some()).count();
+        report.unmapped += listed.iter().filter(|c| c.listed_tvdb.is_none() && c.listed_tmdb.is_none()).count();
+        Ok(listed)
     }
 
     /// Decide and act on the stored candidates of the current window.
@@ -844,8 +908,12 @@ impl Discovery {
             let mut ev = mapping_from_row(stored.get(&c.anilist_id)).evidence;
             ev.manual = manual.get(&c.anilist_id).and_then(|&(t, s)| Answer::new(Some(t), s));
             ev.movie.manual = manual_movies.get(&c.anilist_id).copied();
-            self.lists_evidence(c.anilist_id, &mut ev);
-            let m = mapping::combine_for(c.format, ev);
+            let m = if c.catalog == Catalog::Anime {
+                self.lists_evidence(c.anilist_id, &mut ev);
+                mapping::combine_for(c.format, ev)
+            } else {
+                listed_mapping(c, ev)
+            };
             db::put_mapping(&self.deps.db, &mapping_row(c.anilist_id, &m, now)).await?;
         }
         Ok(())
@@ -1088,7 +1156,7 @@ impl Discovery {
             let mut trace = Vec::new();
             let mut owner = None;
             let mut unavailable = None;
-            for (row, def) in &rules {
+            for (row, def) in rules.iter().filter(|(_, d)| d.catalog == c.catalog) {
                 let Some(Some(target)) = targets.get(&def.instance_id()) else {
                     trace.push(TraceLine {
                         rule_id: row.id,
@@ -1354,7 +1422,7 @@ impl Discovery {
                 }
                 let opts = target.options.as_ref().ok_or(ActError::Precondition("options_missing"))?;
                 let dest = def.sonarr.as_ref().ok_or(ActError::Precondition("wrong_plan"))?;
-                let body = sonarr::add_body(&target.client, series, dest, opts).await?;
+                let body = sonarr::add_body(&target.client, series, dest, def.catalog.series_type(), opts).await?;
                 // Recorded before the POST: a crash leaves `adding`, which is
                 // reconciled by lookup, never re-sent blind.
                 d.state = State::Adding.as_str().into();
@@ -1415,6 +1483,23 @@ impl Discovery {
                 }
             }
         }
+    }
+}
+
+/// The mapping of a series or a film: its source names the id, so there is nothing to look up, and
+/// a hand-picked one still wins. Without an id it waits: TVmaze often learns a TVDB id later.
+fn listed_mapping(c: &Candidate, evidence: Evidence) -> Mapping {
+    if evidence.manual.is_some() || evidence.movie.manual.is_some() {
+        return mapping::combine_for(c.format, evidence);
+    }
+    let found = c.listed_tvdb.is_some() || c.listed_tmdb.is_some();
+    Mapping {
+        tvdb_id: c.listed_tvdb,
+        season: c.listed_season,
+        tmdb_id: c.listed_tmdb,
+        via: if found { c.source.as_str().to_owned() } else { "none".to_owned() },
+        confidence: if found { Confidence::Confirmed } else { Confidence::Unmapped },
+        evidence,
     }
 }
 

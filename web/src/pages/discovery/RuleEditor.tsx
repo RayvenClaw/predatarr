@@ -13,6 +13,11 @@ import {
 import { formatCount } from "../../lib/format";
 import {
   GENRES,
+  MOVIE_GENRES,
+  SERIES_GENRES,
+  SERIES_TYPES,
+  blankMatch,
+  type Catalog,
   SOURCE_MATERIAL_LABEL,
   MIN_AVAILABILITY_LABEL,
   MONITOR_LABEL,
@@ -69,12 +74,32 @@ function listError(list: string[]): string | undefined {
 
 const ARR_NAME: Record<DestKind, string> = { sonarr: "Sonarr", radarr: "Radarr" };
 
+/** The choices at the top of a rule: what it finds and where that goes. */
+const WHATS: { catalog: Catalog; kind: DestKind; label: string; note: string }[] = [
+  { catalog: "anime", kind: "sonarr", label: "Anime shows", note: "from AniList, added to Sonarr" },
+  { catalog: "anime", kind: "radarr", label: "Anime films", note: "from AniList, added to Radarr" },
+  { catalog: "series", kind: "sonarr", label: "Series", note: "from TVmaze, added to Sonarr" },
+  { catalog: "movies", kind: "radarr", label: "Movies", note: "from Wikidata, added to Radarr" },
+];
+
+const GENRES_OF: Record<Catalog, readonly string[]> = {
+  anime: GENRES,
+  series: SERIES_GENRES,
+  movies: MOVIE_GENRES,
+};
+
+const POPULARITY_HINT: Record<Catalog, string> = {
+  anime: "AniList users with it on a list. Not applied to sequels of your shows.",
+  series: "TVmaze's weight, 0 – 100. Not applied to later seasons of your shows.",
+  movies: "How many Wikipedias have an article about it. Most announced films have a few.",
+};
+
 /** Client-side checks mirroring the server's (it re-validates everything). */
 export function ruleErrors(def: RuleDraft): Record<string, string> {
   const e: Record<string, string> = {};
   const name = def.name.trim();
   if (name === "" || name.length > 64) e.name = "Use 1–64 characters.";
-  if (def.kind === "sonarr" && def.match.formats.length === 0)
+  if (def.catalog === "anime" && def.kind === "sonarr" && def.match.formats.length === 0)
     e.formats = "Pick at least one format.";
   if (!wholeIn(def.match.min_popularity, 0, POPULARITY_MAX))
     e.popularity = wholeText(0, POPULARITY_MAX);
@@ -97,6 +122,8 @@ export function ruleErrors(def: RuleDraft): Record<string, string> {
   if (lists) e.lists = lists;
   const included = listError(def.match.tags.include_any);
   if (included) e.included = included;
+  const languages = listError(def.match.languages ?? []);
+  if (languages) e.languages = languages;
   const titles = listError(def.match.title_exclude);
   if (titles) e.titles = titles;
   return e;
@@ -123,6 +150,7 @@ export function RuleEditor({
   const [tagInclude, setTagInclude] = useState(def.match.tags.include_any.join(", "));
   const [tagRank, setTagRank] = useState(String(def.match.tags.min_rank));
   const [countries, setCountries] = useState(def.match.countries.join(", "));
+  const [languages, setLanguages] = useState((def.match.languages ?? []).join(", "));
   const [minEpisodes, setMinEpisodes] = useState(String(def.match.min_episodes ?? ""));
   // Tags per destination, so switching between shows and movies keeps both.
   const [sonarrTags, setSonarrTags] = useState(def.sonarr.tags.join(", "));
@@ -139,6 +167,7 @@ export function RuleEditor({
     tagInclude,
     tagRank,
     countries,
+    languages,
     minEpisodes,
     sonarrTags,
     radarrTags,
@@ -181,6 +210,7 @@ export function RuleEditor({
       ...def.match,
       title_exclude: splitList(titleExclude),
       countries: splitList(countries).map((c) => c.toUpperCase()),
+      languages: splitList(languages),
       min_popularity: numberOf(popularity),
       // A movie has one episode: a minimum left from a show rule would refuse them all.
       min_episodes: kind === "radarr" || minEpisodes.trim() === "" ? null : numberOf(minEpisodes),
@@ -212,6 +242,30 @@ export function RuleEditor({
     quality_profile_id?: number;
   }) => (kind === "radarr" ? setRadarr(patch) : setSonarr(patch));
   const { genres, sources } = def.match;
+  const anime = def.catalog === "anime";
+  const genreList: readonly string[] = GENRES_OF[def.catalog];
+  const sourceChoices: [string, string][] = anime
+    ? Object.entries(SOURCE_MATERIAL_LABEL)
+    : def.catalog === "series"
+      ? SERIES_TYPES.map((t) => [t, t])
+      : [];
+  const sourceName = anime ? "source material" : "show type";
+  /** A new catalog starts from its own defaults: a genre of one means nothing to the next. */
+  const choose = (catalog: Catalog, nextKind: DestKind) => {
+    if (catalog !== def.catalog) {
+      const match = blankMatch(catalog);
+      setPopularity(String(match.min_popularity));
+      setCountries(match.countries.join(", "));
+      setTitleExclude(match.title_exclude.join(", "));
+      setMinEpisodes("");
+      setTagExclude("");
+      setTagInclude("");
+      setLanguages("");
+      set({ catalog, kind: nextKind, match });
+    } else {
+      set({ kind: nextKind });
+    }
+  };
 
   const submit = () => {
     setTouched(true);
@@ -244,7 +298,7 @@ export function RuleEditor({
       busy={save.isPending}
       wide
       title={rule ? `Edit “${rule.definition.name}”` : "New discovery rule"}
-      description="Which upcoming shows or movies match, and what happens in Sonarr or Radarr."
+      description="Which upcoming anime, series or movies match, and what happens in Sonarr or Radarr."
       footer={
         <>
           <Button disabled={save.isPending} onClick={() => onOpenChange(false)}>
@@ -304,28 +358,19 @@ export function RuleEditor({
         <Checkbox label="Enabled" checked={def.enabled} onChange={(enabled) => set({ enabled })} />
 
         <Fieldset legend="What it finds">
-          <label className={s.radio}>
-            <input
-              type="radio"
-              name="kind"
-              checked={kind === "sonarr"}
-              onChange={() => set({ kind: "sonarr" })}
-            />
-            <span>
-              <strong>Shows</strong> (TV, ONA, OVA…), added to Sonarr
-            </span>
-          </label>
-          <label className={s.radio}>
-            <input
-              type="radio"
-              name="kind"
-              checked={kind === "radarr"}
-              onChange={() => set({ kind: "radarr" })}
-            />
-            <span>
-              <strong>Movies</strong>, added to Radarr
-            </span>
-          </label>
+          {WHATS.map((what) => (
+            <label key={what.label} className={s.radio}>
+              <input
+                type="radio"
+                name="what"
+                checked={def.catalog === what.catalog && kind === what.kind}
+                onChange={() => choose(what.catalog, what.kind)}
+              />
+              <span>
+                <strong>{what.label}</strong> {what.note}
+              </span>
+            </label>
+          ))}
         </Fieldset>
 
         <Fieldset legend={kind === "radarr" ? "When a movie matches" : "When a show matches"}>
@@ -518,7 +563,7 @@ export function RuleEditor({
         </Fieldset>
 
         <Fieldset legend={kind === "radarr" ? "Which movies" : "Which shows"}>
-          {kind === "sonarr" && (
+          {anime && kind === "sonarr" && (
             <div
               className={s.checkRow}
               role="group"
@@ -542,7 +587,11 @@ export function RuleEditor({
             </p>
           )}
           <div className={s.editorRow}>
-            <Field label="Countries" hint="Empty = any. JP, CN, KR…" error={show("countries")}>
+            <Field
+              label="Countries"
+              hint={anime ? "Empty = any. JP, CN, KR…" : "Empty = any. US, GB, DE…"}
+              error={show("countries")}
+            >
               {(p) => (
                 <input
                   {...p}
@@ -554,7 +603,7 @@ export function RuleEditor({
             </Field>
             <Field
               label="Minimum popularity"
-              hint="AniList users with it on a list. Not applied to sequels of your shows."
+              hint={POPULARITY_HINT[def.catalog]}
               error={show("popularity")}
             >
               {(p) => (
@@ -588,29 +637,33 @@ export function RuleEditor({
                 )}
               </Field>
             )}
-            <Field label="Sequels">
-              {(p) => (
-                <Select
-                  {...p}
-                  value={def.match.sequels}
-                  onChange={(e) =>
-                    setMatch({ sequels: e.target.value as RuleDraft["match"]["sequels"] })
-                  }
-                >
-                  <option value="library_only">
-                    {kind === "radarr"
-                      ? "Only movies of shows in Sonarr or movies in Radarr (any popularity)"
-                      : "Only sequels of shows in Sonarr (any popularity)"}
-                  </option>
-                  <option value="filter">Treat like new shows</option>
-                  <option value="skip">Never</option>
-                </Select>
-              )}
-            </Field>
+            {def.catalog !== "movies" && (
+              <Field label="Sequels">
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={def.match.sequels}
+                    onChange={(e) =>
+                      setMatch({ sequels: e.target.value as RuleDraft["match"]["sequels"] })
+                    }
+                  >
+                    <option value="library_only">
+                      {kind === "radarr"
+                        ? "Only movies of shows in Sonarr or movies in Radarr (any popularity)"
+                        : anime
+                          ? "Only sequels of shows in Sonarr (any popularity)"
+                          : "Only new seasons of series in Sonarr (any popularity)"}
+                    </option>
+                    <option value="filter">Treat like new shows</option>
+                    <option value="skip">Never</option>
+                  </Select>
+                )}
+              </Field>
+            )}
           </div>
           <div className={s.checkRow} role="group" aria-label="Only these genres">
             <span className={ui.label}>Only these genres (none ticked: any)</span>
-            {GENRES.map((g) => (
+            {genreList.map((g) => (
               <Checkbox
                 key={g}
                 label={g}
@@ -623,7 +676,7 @@ export function RuleEditor({
           </div>
           <div className={s.checkRow} role="group" aria-label="Exclude genres">
             <span className={ui.label}>Exclude genres</span>
-            {GENRES.map((g) => (
+            {genreList.map((g) => (
               <Checkbox
                 key={g}
                 label={g}
@@ -634,84 +687,110 @@ export function RuleEditor({
               />
             ))}
           </div>
-          <div className={s.checkRow} role="group" aria-label="Only this source material">
-            <span className={ui.label}>
-              Only this source material (none ticked: any; an unknown source passes)
-            </span>
-            {Object.entries(SOURCE_MATERIAL_LABEL).map(([value, name]) => (
-              <Checkbox
-                key={value}
-                label={name}
-                checked={sources.include_any.includes(value)}
-                onChange={() =>
-                  setMatch({
-                    sources: { ...sources, include_any: toggle(sources.include_any, value) },
-                  })
-                }
-              />
-            ))}
-          </div>
-          <div className={s.checkRow} role="group" aria-label="Exclude source material">
-            <span className={ui.label}>Exclude source material</span>
-            {Object.entries(SOURCE_MATERIAL_LABEL).map(([value, name]) => (
-              <Checkbox
-                key={value}
-                label={name}
-                checked={sources.exclude_any.includes(value)}
-                onChange={() =>
-                  setMatch({
-                    sources: { ...sources, exclude_any: toggle(sources.exclude_any, value) },
-                  })
-                }
-              />
-            ))}
-          </div>
+          {sourceChoices.length > 0 && (
+            <div className={s.checkRow} role="group" aria-label={`Only this ${sourceName}`}>
+              <span className={ui.label}>
+                Only this {sourceName} (none ticked: any; an unknown one passes)
+              </span>
+              {sourceChoices.map(([value, name]) => (
+                <Checkbox
+                  key={value}
+                  label={name}
+                  checked={sources.include_any.includes(value)}
+                  onChange={() =>
+                    setMatch({
+                      sources: { ...sources, include_any: toggle(sources.include_any, value) },
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
+          {sourceChoices.length > 0 && (
+            <div className={s.checkRow} role="group" aria-label={`Exclude ${sourceName}`}>
+              <span className={ui.label}>Exclude {sourceName}</span>
+              {sourceChoices.map(([value, name]) => (
+                <Checkbox
+                  key={value}
+                  label={name}
+                  checked={sources.exclude_any.includes(value)}
+                  onChange={() =>
+                    setMatch({
+                      sources: { ...sources, exclude_any: toggle(sources.exclude_any, value) },
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
           <div className={s.editorRow}>
-            <Field
-              label="Only with these tags"
-              hint="AniList tags, comma-separated. Empty = any."
-              error={show("included")}
-            >
-              {(p) => (
-                <input
-                  {...p}
-                  className={ui.input}
-                  value={tagInclude}
-                  onChange={(e) => setTagInclude(e.target.value)}
-                />
-              )}
-            </Field>
-            <Field
-              label="Lowest tag rank"
-              hint="How well a tag fits a show, 0 – 100. Tags ranked lower are ignored."
-              error={show("rank")}
-            >
-              {(p) => (
-                <input
-                  {...p}
-                  className={ui.input}
-                  type="number"
-                  min={0}
-                  max={RANK_MAX}
-                  value={tagRank}
-                  onChange={(e) => setTagRank(e.target.value)}
-                />
-              )}
-            </Field>
-            <Field
-              label="Exclude tags"
-              hint="AniList tags, comma-separated (e.g. Isekai)."
-              error={show("lists")}
-            >
-              {(p) => (
-                <input
-                  {...p}
-                  className={ui.input}
-                  value={tagExclude}
-                  onChange={(e) => setTagExclude(e.target.value)}
-                />
-              )}
-            </Field>
+            {!anime && (
+              <Field
+                label="Languages"
+                hint="Original language, comma-separated: English, German. Empty = any."
+                error={show("languages")}
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    className={ui.input}
+                    value={languages}
+                    onChange={(e) => setLanguages(e.target.value)}
+                  />
+                )}
+              </Field>
+            )}
+            {anime && (
+              <Field
+                label="Only with these tags"
+                hint="AniList tags, comma-separated. Empty = any."
+                error={show("included")}
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    className={ui.input}
+                    value={tagInclude}
+                    onChange={(e) => setTagInclude(e.target.value)}
+                  />
+                )}
+              </Field>
+            )}
+            {anime && (
+              <Field
+                label="Lowest tag rank"
+                hint="How well a tag fits a show, 0 – 100. Tags ranked lower are ignored."
+                error={show("rank")}
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    className={ui.input}
+                    type="number"
+                    min={0}
+                    max={RANK_MAX}
+                    value={tagRank}
+                    onChange={(e) => setTagRank(e.target.value)}
+                  />
+                )}
+              </Field>
+            )}
+            {anime && (
+              <Field
+                label="Exclude tags"
+                hint="AniList tags, comma-separated (e.g. Isekai)."
+                error={show("lists")}
+              >
+                {(p) => (
+                  <input
+                    {...p}
+                    className={ui.input}
+                    value={tagExclude}
+                    onChange={(e) => setTagExclude(e.target.value)}
+                  />
+                )}
+              </Field>
+            )}
             <Field
               label="Exclude titles containing"
               hint="Comma-separated, e.g. recap, picture drama."

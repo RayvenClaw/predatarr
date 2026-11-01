@@ -24,10 +24,19 @@ CAPS = """<?xml version="1.0" encoding="UTF-8"?>
 <category id="5000" name="TV"><subcat id="5040" name="TV/HD"/><subcat id="5070" name="TV/Anime"/></category></categories></caps>"""
 
 
-def results(host):
+def asks_for_the_matrix(q):
+    return q.get("tmdbid") == "603" or q.get("imdbid", "").endswith("0133093") or "matrix" in q.get("q", "").lower()
+
+
+def results(host, q):
+    # A search for the E2E's film finds it: predatarr drops other titles from an id search's answer, and
+    # an empty answer sends Radarr on to a second search by text.
+    movie = "The.Matrix.1999.1080p.BluRay.x264-GRP" if asks_for_the_matrix(q) else "Some.Movie.2020.1080p.BluRay.x264-GRP"
+    # Radarr keeps one release per guid, and the E2E has Prowlarr ask this mock too.
+    prefix = "prowlarr-" if q.get("apikey", "").startswith("PROWLARR") else ""
     items = ""
-    for i, (t, cat) in enumerate([("Some.Movie.2020.1080p.BluRay.x264-GRP", 2040), ("Some.Show.S01E01.1080p.WEB.h264-GRP", 5040)]):
-        items += f"""<item><title>{t}</title><guid>mock-{i}</guid><link>http://{host}/dl/{i}?apikey=UPSTREAMSECRET</link>
+    for i, (t, cat) in enumerate([(movie, 2040), ("Some.Show.S01E01.1080p.WEB.h264-GRP", 5040)]):
+        items += f"""<item><title>{t}</title><guid>{prefix}mock-{i}</guid><link>http://{host}/dl/{i}?apikey=UPSTREAMSECRET</link>
 <pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>{1500000000+i}</size><category>{cat}</category>
 <enclosure url="http://{host}/dl/{i}?apikey=UPSTREAMSECRET" length="{1500000000+i}" type="application/x-bittorrent"/>
 <torznab:attr name="category" value="{cat}"/><torznab:attr name="seeders" value="12"/><torznab:attr name="peers" value="14"/>
@@ -40,12 +49,13 @@ def t_is_search(q):
     return q.get("t", "") in ("search", "tvsearch", "movie")
 
 
-def item(host, guid, title, cat=2040):
+def item(host, guid, title, cat=2040, tmdbid=None):
+    id_attr = f'<torznab:attr name="tmdbid" value="{tmdbid}"/>' if tmdbid else ""
     return f"""<item><title>{title}</title><guid>{guid}</guid><link>http://{host}/dl/0?apikey=UPSTREAMSECRET</link>
 <pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate><size>1500000000</size><category>{cat}</category>
 <enclosure url="http://{host}/dl/0?apikey=UPSTREAMSECRET" length="1500000000" type="application/x-bittorrent"/>
 <torznab:attr name="category" value="{cat}"/><torznab:attr name="seeders" value="12"/><torznab:attr name="peers" value="14"/>
-<torznab:attr name="infohash" value="{hashlib.sha1(guid.encode()).hexdigest()}"/></item>"""
+<torznab:attr name="infohash" value="{hashlib.sha1(guid.encode()).hexdigest()}"/>{id_attr}</item>"""
 
 
 def feed(items):
@@ -54,9 +64,11 @@ def feed(items):
 
 
 def german(h, q, host):
-    """An indexer that names German releases by their German title and ignores ids (language-titles e2e).
+    """An indexer that names German releases by their German title (language-titles e2e).
 
-    An id search yields a full page of unrelated releases (the *arr asks for page 2 when a page is full),
+    An id search yields a full page of releases under other names (the *arr asks for page 2 when a page is
+    full), tagged with the searched id: predatarr keeps those, where it drops other titles without one,
+    and the E2E needs a page larger than `limit` to reach Radarr. Then
     the text search "Die Matrix" yields the German release, a bare RSS poll one unrelated release (the *arr
     refuses an indexer whose test search is empty), page 2 is empty.
     """
@@ -68,7 +80,8 @@ def german(h, q, host):
     if text:
         return h.reply(200, feed([]))
     if "tmdbid" in q or "imdbid" in q:
-        return h.reply(200, feed([item(host, f"junk-{i}", f"Junk.Movie.{i}.2020.1080p.BluRay.x264-GRP") for i in range(100)]))
+        tmdbid = q.get("tmdbid")
+        return h.reply(200, feed([item(host, f"junk-{i}", f"Junk.Movie.{i}.2020.1080p.BluRay.x264-GRP", tmdbid=tmdbid) for i in range(100)]))
     return h.reply(200, feed([item(host, "junk-rss", "Junk.Movie.RSS.2020.1080p.BluRay.x264-GRP")]))
 
 
@@ -178,7 +191,7 @@ class H(BaseHTTPRequestHandler):
         if mode == "redirect":
             return self.reply(302, "", "text/plain", {"Location": "/ok/api?t=caps"})
         if t in ("search", "tvsearch", "movie"):
-            return self.reply(200, results(host))
+            return self.reply(200, results(host, q))
         self.reply(400, "<error code='202' description='No such function'/>")
 
 

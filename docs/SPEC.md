@@ -24,7 +24,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Auth | local users (all admin), optional TOTP with recovery codes, reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
-| Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
+| Discover | — | upcoming anime, series and movies → Sonarr and Radarr ([anime](specs/anime-discovery.md), [series and movies](specs/discovery-catalogs.md)) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
 | Titles | — | local German title lookup from the *arr, the IMDb dataset and Wikidata; query expansion and release renaming in the indexer proxy, no third-party service ([feature spec](specs/language-titles.md)) | fuzzy matching, writing aliases into the *arr |
 | *arr settings | — | webhook, language custom formats, extra-file import, delay profiles, health ([umbrella spec](specs/arr-settings.md)) | quality definitions, naming, release profiles, writes to items |

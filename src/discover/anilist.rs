@@ -10,8 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::model::{
-    self, AiringStatus, Candidate, Format, MAX_GENRES, MAX_PREQUELS, MAX_STUDIOS, MAX_SYNONYMS, MAX_TAGS, PartialDate,
-    Source, TITLE_MAX, TagRank,
+    self, AiringStatus, Candidate, Catalog, Format, MAX_GENRES, MAX_PREQUELS, MAX_STUDIOS, MAX_SYNONYMS, MAX_TAGS,
+    PartialDate, Source, TITLE_MAX, TagRank,
 };
 use super::net::{self, Endpoints, PAGE_CAP, Pacer, REQUEST_TIMEOUT, SourceError};
 use crate::arr::HttpClient;
@@ -251,6 +251,11 @@ pub fn normalize(raw: &Value) -> Result<Candidate, &'static str> {
         cover_url: model::clean_url(raw["coverImage"]["large"].as_str()),
         site_url: model::clean_url(raw["siteUrl"].as_str()),
         prequels: prequels(&raw["relations"]),
+        catalog: Catalog::Anime,
+        language: None,
+        listed_tvdb: None,
+        listed_season: None,
+        listed_tmdb: None,
     })
 }
 

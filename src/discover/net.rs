@@ -22,7 +22,7 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Image hosts the cover proxy may fetch from (seen in the source probe).
-pub const COVER_HOSTS: &[&str] = &["s4.anilist.co", "media.kitsu.app", "cdn.myanimelist.net"];
+pub const COVER_HOSTS: &[&str] = &["s4.anilist.co", "media.kitsu.app", "cdn.myanimelist.net", "static.tvmaze.com"];
 
 /// Where each source lives.
 #[derive(Debug, Clone)]
@@ -33,6 +33,10 @@ pub struct Endpoints {
     pub arm: Url,
     pub kometa: Url,
     pub fribb: Url,
+    pub tvmaze: Url,
+    pub wikidata: Url,
+    /// The User-Agent for Wikidata, whose policy asks for a contact.
+    pub agent: String,
     /// Space requests out to the sources' rate limits (off only in tests).
     pub pace: bool,
 }
@@ -50,6 +54,9 @@ impl Endpoints {
             arm: url("https://arm.haglund.dev/api/v2/ids"),
             kometa: url("https://raw.githubusercontent.com/Kometa-Team/Anime-IDs/master/anime_ids.json"),
             fribb: url("https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-mini.json"),
+            tvmaze: url("https://api.tvmaze.com/schedule/full"),
+            wikidata: url("https://query.wikidata.org/sparql"),
+            agent: concat!("predatarr/", env!("CARGO_PKG_VERSION")).to_owned(),
             pace: true,
         }
     }
@@ -64,6 +71,9 @@ impl Endpoints {
             arm: url(&format!("{b}/arm/api/v2/ids")),
             kometa: url(&format!("{b}/lists/anime_ids.json")),
             fribb: url(&format!("{b}/lists/anime-list-mini.json")),
+            tvmaze: url(&format!("{b}/tvmaze/schedule/full")),
+            wikidata: url(&format!("{b}/wikidata/sparql")),
+            agent: "predatarr/test".to_owned(),
             pace: false,
         }
     }
@@ -164,6 +174,26 @@ pub async fn send_accepting(
         body.extend_from_slice(&chunk);
     }
     Ok(Response { status, etag, body })
+}
+
+/// Send a built request; its body, capped at `cap`. For a source that needs headers of its own.
+pub async fn read_capped(request: reqwest::RequestBuilder, cap: usize) -> Result<Vec<u8>, SourceError> {
+    let mut resp = request.send().await.map_err(map_reqwest)?;
+    let status = resp.status();
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(SourceError::RateLimited(None));
+    }
+    if !status.is_success() {
+        return Err(SourceError::Status(status.as_u16()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(map_reqwest)? {
+        if body.len() + chunk.len() > cap {
+            return Err(SourceError::TooLarge(cap));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 fn map_reqwest(e: reqwest::Error) -> SourceError {

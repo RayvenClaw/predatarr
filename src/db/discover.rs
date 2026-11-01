@@ -114,14 +114,15 @@ pub async fn delete_rule(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> 
 pub async fn upsert_candidate(db: &SqlitePool, c: &Candidate, now: i64) -> Result<(), sqlx::Error> {
     let payload = serde_json::to_string(c).map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
     sqlx::query(
-        "INSERT INTO anime_candidate (anilist_id, source, payload_json, start_key, title, format, first_seen_at, fetched_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (anilist_id) DO UPDATE SET source = excluded.source, payload_json = excluded.payload_json,
+        "INSERT INTO anime_candidate (anilist_id, source, catalog, payload_json, start_key, title, format, first_seen_at, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (anilist_id) DO UPDATE SET source = excluded.source, catalog = excluded.catalog, payload_json = excluded.payload_json,
            start_key = excluded.start_key, title = excluded.title, format = excluded.format,
            fetched_at = excluded.fetched_at",
     )
     .bind(c.anilist_id)
     .bind(c.source.as_str())
+    .bind(c.catalog.as_str())
     .bind(payload)
     .bind(c.start.key())
     .bind(c.title())
@@ -478,6 +479,7 @@ pub struct ListFilter {
     pub id: Option<i64>,
     pub states: Vec<String>,
     pub rule_id: Option<i64>,
+    pub catalog: Option<&'static str>,
     pub format: Option<String>,
     pub mapped: Option<bool>,
     pub q: Option<String>,
@@ -512,6 +514,9 @@ pub async fn list(db: &SqlitePool, f: &ListFilter) -> Result<Vec<ListRow>, sqlx:
     }
     if let Some(rule) = f.rule_id {
         q.push(" AND d.rule_id = ").push_bind(rule);
+    }
+    if let Some(catalog) = f.catalog {
+        q.push(" AND c.catalog = ").push_bind(catalog);
     }
     if let Some(format) = &f.format {
         q.push(" AND c.format = ").push_bind(format);

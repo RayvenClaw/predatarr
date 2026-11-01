@@ -19,7 +19,7 @@ use crate::db::discover::{self as db, ListFilter, ListRow};
 use crate::db::library as lib_db;
 use crate::discover::idlists::ListName;
 use crate::discover::mapping::{Confidence, Evidence};
-use crate::discover::model::{AiringStatus, Candidate, Format, PartialDate, Source, TagRank};
+use crate::discover::model::{AiringStatus, Candidate, Catalog, Format, PartialDate, Source, TagRank};
 use crate::discover::net::{self, COVER_CAP, REQUEST_TIMEOUT, cover_allowed};
 use crate::discover::plan::{Plan, State as DState};
 use crate::discover::radarr::{self, MovieSuggestion};
@@ -122,12 +122,14 @@ pub struct CandidateOut {
     pub title: String,
     pub titles: Titles,
     pub source: Source,
+    pub catalog: Catalog,
     pub format: Format,
     pub status: AiringStatus,
     pub start: PartialDate,
     pub episodes: Option<u32>,
     pub popularity: u32,
     pub country: Option<String>,
+    pub language: Option<String>,
     pub origin: Option<String>,
     pub genres: Vec<String>,
     /// Non-adult tags only.
@@ -165,6 +167,7 @@ pub struct ListQuery {
     /// Comma-separated decision states.
     pub state: Option<String>,
     pub rule: Option<i64>,
+    pub catalog: Option<Catalog>,
     pub format: Option<String>,
     pub mapped: Option<bool>,
     /// Title search, ≤ 200 characters.
@@ -361,12 +364,14 @@ fn candidate_out(c: &Candidate, row: Option<&ListRow>) -> CandidateOut {
             native: c.title_native.clone(),
         },
         source: c.source,
+        catalog: c.catalog,
         format: c.format,
         status: c.status,
         start: c.start,
         episodes: c.episodes,
         popularity: c.popularity,
         country: c.country.clone(),
+        language: c.language.clone(),
         origin: c.origin.clone(),
         genres: c.genres.clone(),
         tags: c.tags.iter().filter(|t| !t.adult).cloned().collect(),
@@ -596,7 +601,7 @@ pub async fn preview_rule(
     let shows = if def.is_movie() { st.discover.cached_libraries() } else { vec![] };
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut samples = Vec::new();
-    for c in &candidates {
+    for c in candidates.iter().filter(|c| c.catalog == def.catalog) {
         let m = mapping_from_row(mappings.get(&c.anilist_id));
         let in_library = if def.is_movie() {
             m.tmdb_id.zip(movies.as_ref()).is_some_and(|(t, l)| l.has(t))
@@ -698,6 +703,7 @@ pub async fn list_candidates(
         id: None,
         states,
         rule_id: q.rule.map(valid_id).transpose()?,
+        catalog: q.catalog.map(Catalog::as_str),
         format,
         mapped: q.mapped,
         q: text.map(str::to_owned),

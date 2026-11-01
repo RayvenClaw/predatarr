@@ -210,6 +210,7 @@ pub async fn add_body(
     client: &ArrClient,
     mut series: Value,
     dest: &SonarrDest,
+    series_type: &str,
     opts: &Options,
 ) -> Result<Value, ActError> {
     let shared = Dest {
@@ -226,7 +227,7 @@ pub async fn add_body(
     obj.remove("path");
     obj.insert("qualityProfileId".into(), json!(dest.quality_profile_id));
     obj.insert("rootFolderPath".into(), json!(dest.root_folder));
-    obj.insert("seriesType".into(), json!("anime"));
+    obj.insert("seriesType".into(), json!(series_type));
     obj.insert("seasonFolder".into(), json!(dest.season_folder));
     obj.insert("monitored".into(), json!(true));
     obj.insert("monitorNewItems".into(), json!("all"));

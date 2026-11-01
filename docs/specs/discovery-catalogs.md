@@ -1,0 +1,62 @@
+# predatarr — feature spec: series and movie discovery
+
+Draft 0.1 · 2026-11-01 · status: implemented · extends [anime-discovery.md](anime-discovery.md)
+
+Discovery covers three catalogs. Each rule belongs to one, and each candidate too: a rule only ever sees
+candidates of its own catalog, so an anime rule cannot pick up a drama, and a series rule cannot pick up anime.
+
+| Catalog | Source | Goes to | Added by | Sonarr type |
+|---|---|---|---|---|
+| Anime | AniList, Kitsu, Jikan (anime-discovery.md) | Sonarr or Radarr | ARM and the id lists | `anime` |
+| Series | TVmaze | Sonarr | the TVDB id TVmaze lists | `standard` |
+| Movies | Wikidata | Radarr | the TMDB id Wikidata lists | |
+
+## 1. Principles
+
+The anime principles stand: predatarr only adds and monitors, never adds on a title match, and proposes by
+default. A series TVmaze lists without a TVDB id waits as "not mapped yet"; picking a series by hand works
+as for anime. Moving a title between catalogs is not possible: its catalog comes from its source.
+
+Each source is asked only while an enabled rule wants its catalog, and a failing one costs only its catalog
+(`partial`). Anime that TVmaze lists (genre `Anime`, or Japanese animation) and anime films on Wikidata
+(wd:Q20650540) are dropped there: AniList has them, and one title must not be two candidates.
+
+## 2. Candidates
+
+One table, keyed by one number, because a decision, a mapping and the GUI's routes all hang off it. Anime keeps
+its AniList id; a season of a series is `2^41 + show × 10000 + season` (yearly shows number seasons by the year), a film `2^46 + TMDB id`. A candidate is
+one season of a series, like an AniList entry. A later season is a sequel: `library_only` then monitors it when
+the series is in Sonarr and skips it otherwise.
+
+## 3. Sources
+
+Measured from a disposable container on 2026-11-01. Neither needs a key, so predatarr stores no third-party
+secret, as before.
+
+| Source | Request | Measured | Use |
+|---|---|---|---|
+| TVmaze | `GET https://api.tvmaze.com/schedule/full`, cached by them 24 h | 12 MB, 1.2 s, 6052 episodes to 2028; 334 season premieres, 121 of them new series | TVDB id on 57 %, language on 99 %, genres on 62 %, country on 71 % |
+| Wikidata | `GET https://query.wikidata.org/sparql` | about 45 s against their 60 s limit (the date filter must come first: the other order always timed out); 232 films for nine months | TMDB id on all by construction, genres on 82 %, language on 90 %; `sitelinks` stands in for popularity |
+
+TMDB would be the fuller film source, but needs an API key per install, which anime-discovery.md §3.3 rejected
+for the same reason. Radarr's own `api.radarr.video` lists popular films, not upcoming ones, and is not a
+public API. Wikidata lists fewer films than TMDB, mostly the ones with an article, which suits a rule asking
+for what is worth adding; films have no covers, since Wikidata's images are not posters.
+
+## 4. Rules
+
+`catalog` (`anime` by default, so older rules keep working) decides the destination and the vocabulary:
+
+| | Anime | Series | Movies |
+|---|---|---|---|
+| Destination | Sonarr or Radarr | Sonarr | Radarr |
+| `match.genres` | AniList's | TVmaze's | a fixed 18, reduced from Wikidata's thousands |
+| `match.sources` | source material | show type (`Scripted`, `Reality`, …) | not used |
+| `match.tags`, `match.formats` | yes | not used | not used |
+| `match.languages` | names; unknown passes | same | same |
+| `match.min_popularity` | AniList list entries | TVmaze weight, 0–100 | number of wikis |
+
+## 5. Hosts
+
+If your egress is firewalled, allow `api.tvmaze.com` and `static.tvmaze.com` (covers) for series, and
+`query.wikidata.org` for movies. `PREDATARR_CONTACT` goes into the User-Agent to Wikidata, as for titles.

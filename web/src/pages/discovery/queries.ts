@@ -19,6 +19,7 @@ export function useCandidates(filter: CandidateFilter) {
             query: {
               ...(filter.state ? { state: filter.state } : {}),
               ...(filter.q ? { q: filter.q } : {}),
+              ...(filter.catalog ? { catalog: filter.catalog } : {}),
               ...(filter.format ? { format: filter.format } : {}),
               ...(filter.from !== undefined ? { from: filter.from } : {}),
               ...(filter.to !== undefined ? { to: filter.to } : {}),

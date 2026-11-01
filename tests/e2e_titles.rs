@@ -164,7 +164,7 @@ async fn radarr_finds_and_accepts_a_release_named_by_its_german_title() {
             .collect::<Vec<_>>()
     };
 
-    // Control: titles off. The indexer ignores ids, so the *arr's search yields only unrelated releases.
+    // Control: titles off. The indexer names the movie otherwise, so nothing in the answer mentions it.
     let before = interactive().await;
     assert!(
         !before.iter().any(|r| r["title"].as_str().unwrap().contains("Matrix")),

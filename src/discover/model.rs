@@ -17,6 +17,11 @@ pub const MAX_STUDIOS: usize = 8;
 pub const MAX_PREQUELS: usize = 16;
 pub const NAME_MAX: usize = 64;
 const ID_MAX: i64 = i32::MAX as i64;
+/// Candidates are keyed by one number, and anime keeps AniList's ids. A season of a series counts
+/// up from here, a film from `MOVIE_ID_BASE`: both are far above any id a source sends, within what
+/// JSON numbers hold exactly.
+pub const SERIES_ID_BASE: i64 = 1 << 41;
+pub const MOVIE_ID_BASE: i64 = 1 << 46;
 
 /// AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
@@ -70,6 +75,34 @@ pub enum AiringStatus {
     Other,
 }
 
+/// What a candidate or rule is about. Each has its own sources and its own vocabulary.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Catalog {
+    /// From AniList: shows go to Sonarr as `anime`, films to Radarr.
+    #[default]
+    Anime,
+    /// From TVmaze, to Sonarr as `standard`.
+    Series,
+    /// From Wikidata, to Radarr.
+    Movies,
+}
+
+impl Catalog {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Anime => "anime",
+            Self::Series => "series",
+            Self::Movies => "movies",
+        }
+    }
+
+    /// Sonarr's `seriesType` for what this catalog adds.
+    pub fn series_type(self) -> &'static str {
+        if self == Self::Anime { "anime" } else { "standard" }
+    }
+}
+
 /// Where a candidate came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -77,6 +110,8 @@ pub enum Source {
     Anilist,
     Kitsu,
     Jikan,
+    Tvmaze,
+    Wikidata,
 }
 
 impl Source {
@@ -85,6 +120,8 @@ impl Source {
             Self::Anilist => "anilist",
             Self::Kitsu => "kitsu",
             Self::Jikan => "jikan",
+            Self::Tvmaze => "tvmaze",
+            Self::Wikidata => "wikidata",
         }
     }
 }
@@ -169,6 +206,8 @@ pub struct Candidate {
     pub mal_id: Option<i64>,
     pub kitsu_id: Option<i64>,
     pub source: Source,
+    #[serde(default)]
+    pub catalog: Catalog,
     pub title_romaji: Option<String>,
     pub title_english: Option<String>,
     pub title_native: Option<String>,
@@ -177,8 +216,11 @@ pub struct Candidate {
     pub status: AiringStatus,
     /// ISO 3166-1 alpha-2; None if the source doesn't say.
     pub country: Option<String>,
+    /// The original language by name (series and movies).
+    #[serde(default)]
+    pub language: Option<String>,
     pub is_adult: bool,
-    /// Source material (AniList `MediaSource`), e.g. `MANGA`.
+    /// Source material (AniList `MediaSource`, e.g. `MANGA`); for a series, TVmaze's type (`Scripted`).
     pub origin: Option<String>,
     pub genres: Vec<String>,
     pub tags: Vec<TagRank>,
@@ -191,6 +233,13 @@ pub struct Candidate {
     pub site_url: Option<String>,
     /// AniList ids of direct `PREQUEL` relations (anime only).
     pub prequels: Vec<i64>,
+    /// The ids the source itself names (series and movies): no mapping needed.
+    #[serde(default)]
+    pub listed_tvdb: Option<i64>,
+    #[serde(default)]
+    pub listed_season: Option<i64>,
+    #[serde(default)]
+    pub listed_tmdb: Option<i64>,
 }
 
 impl Candidate {
@@ -214,7 +263,7 @@ impl Candidate {
     }
 
     pub fn is_sequel(&self) -> bool {
-        !self.prequels.is_empty()
+        !self.prequels.is_empty() || self.listed_season.is_some_and(|s| s > 1)
     }
 }
 

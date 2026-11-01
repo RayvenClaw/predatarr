@@ -247,7 +247,7 @@ pub fn decide(c: &Candidate, action: Action, mapping: &Mapping, lib: Libs<'_>, e
                 _ => false,
             };
             // Fallback sources lack the data rules filter on: always a human call.
-            let auto = action == Action::Add && trusted && c.source == Source::Anilist;
+            let auto = action == Action::Add && trusted && !matches!(c.source, Source::Kitsu | Source::Jikan);
             Decision { state: State::Proposed, reason: None, plan: Some(plan), warnings, auto }
         }
     }

@@ -18,6 +18,7 @@ import { formatCount, label, plural, NO_VALUE } from "../../lib/format";
 import {
   CONFIDENCE_LABEL,
   FORMAT_LABEL,
+  SITE_NAME,
   NATIVE_LANG,
   STATE_LABEL,
   STATE_TONE,
@@ -333,18 +334,13 @@ function Body({ detail }: { detail: CandidateDetail }) {
           </span>
           {detail.studios.length > 0 && <span>{detail.studios.join(", ")}</span>}
           {detail.genres.length > 0 && <span>{detail.genres.join(", ")}</span>}
+          {detail.language && <span>{detail.language}</span>}
           {detail.source === "anilist" && (
             <span>{formatCount(detail.popularity)} AniList users</span>
           )}
           {detail.site_url && (
             <a href={detail.site_url} target="_blank" rel="noopener noreferrer">
-              Open on{" "}
-              {detail.source === "anilist"
-                ? "AniList"
-                : detail.source === "kitsu"
-                  ? "Kitsu"
-                  : "MyAnimeList"}{" "}
-              ↗
+              Open on {SITE_NAME[detail.source]} ↗
             </a>
           )}
         </div>

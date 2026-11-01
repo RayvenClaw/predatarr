@@ -1,0 +1,220 @@
+//! Discovery of series and movies beside anime (docs/specs/discovery-catalogs.md), against mock
+//! sources, a fake Sonarr and a fake Radarr.
+
+mod common;
+
+use axum::http::StatusCode;
+use common::discover::{self as d};
+use common::*;
+use predatarr::discover::model::{MOVIE_ID_BASE, SERIES_ID_BASE};
+use serde_json::{Value, json};
+
+struct Env {
+    app: TestApp,
+    sources: d::SharedSources,
+    sonarr: d::SharedSonarr,
+    radarr: d::SharedRadarr,
+    sonarr_id: i64,
+    radarr_id: i64,
+    _servers: (wiremock::MockServer, wiremock::MockServer, wiremock::MockServer),
+}
+
+async fn env() -> Env {
+    let app = app_with_user(&[]).await;
+    let (src_server, sources) = d::sources(&app.state).await;
+    let (sonarr_server, sonarr) = d::sonarr().await;
+    let (radarr_server, radarr) = d::radarr().await;
+    let sonarr_id = arr::add_instance(&app.state, "sonarr", &sonarr_server.uri()).await;
+    let radarr_id = arr::add_instance(&app.state, "radarr", &radarr_server.uri()).await;
+    Env { app, sources, sonarr, radarr, sonarr_id, radarr_id, _servers: (src_server, sonarr_server, radarr_server) }
+}
+
+/// A date inside the discovery window, whenever the test runs: soon.
+fn soon() -> String {
+    (predatarr::date::Date::today() + 20).to_string()
+}
+
+fn episode(show: i64, season: i64, tvdb: Option<i64>, patch: Value) -> Value {
+    let mut s = json!({
+        "id": show, "name": format!("Show {show}"), "type": "Scripted", "language": "English",
+        "genres": ["Drama"], "weight": 80, "externals": { "thetvdb": tvdb },
+        "network": { "country": { "code": "US" } }, "url": "https://www.tvmaze.com/shows/1/x",
+    });
+    for (k, v) in patch.as_object().unwrap() {
+        s[k] = v.clone();
+    }
+    json!({ "season": season, "number": 1, "airdate": soon(), "_embedded": { "show": s } })
+}
+
+fn film(tmdb: i64) -> Value {
+    let cell = |v: String| json!({ "value": v });
+    json!({
+        "film": cell("http://www.wikidata.org/entity/Q9".into()), "tmdb": cell(tmdb.to_string()),
+        "title": cell(format!("Film {tmdb}")), "first": cell(format!("{}T00:00:00Z", soon())),
+        "links": cell("30".into()), "iso": cell("US".into()), "lang": cell("English".into()),
+        "genres": cell("thriller film".into()),
+    })
+}
+
+fn series_rule(instance: i64, action: &str) -> Value {
+    json!({
+        "name": "Drama", "catalog": "series", "action": action,
+        "match": { "formats": ["TV"], "countries": [], "genres": { "include_any": ["Drama"] }, "sequels": "filter" },
+        "sonarr": { "instance_id": instance, "root_folder": "/tv", "quality_profile_id": 1 },
+    })
+}
+
+fn movies_rule(instance: i64, action: &str) -> Value {
+    json!({
+        "name": "Thrillers", "catalog": "movies", "action": action,
+        "match": { "formats": ["MOVIE"], "countries": [], "genres": { "include_any": ["Thriller"] } },
+        "radarr": { "instance_id": instance, "root_folder": "/movies/anime", "quality_profile_id": 4 },
+    })
+}
+
+fn series_id(show: i64, season: i64) -> i64 {
+    SERIES_ID_BASE + show * 10_000 + season
+}
+
+impl Env {
+    async fn run(&self) -> predatarr::discover::RunReport {
+        self.app.state.discover.run_once().await.unwrap()
+    }
+
+    async fn state(&self, id: i64) -> (String, Option<String>) {
+        d::decision(&self.app.state, id).await
+    }
+}
+
+#[tokio::test]
+async fn a_series_rule_adds_a_standard_series_by_its_tvdb_id() {
+    let e = env().await;
+    e.sources.lock().unwrap().tvmaze = vec![episode(5, 1, Some(77), json!({}))];
+    e.sonarr.lock().unwrap().known.insert(77, ("Show 5".to_owned(), vec![1]));
+    d::add_rule(&e.app.state, 0, series_rule(e.sonarr_id, "add")).await;
+    let report = e.run().await;
+    assert_eq!(report.fetched, 1, "{report:?}");
+    assert_eq!(e.state(series_id(5, 1)).await.0, "added");
+    let posts = e.sonarr.lock().unwrap().posts.clone();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["tvdbId"], 77);
+    assert_eq!(posts[0]["seriesType"], "standard", "not an anime series");
+}
+
+#[tokio::test]
+async fn a_movies_rule_adds_a_film_by_its_tmdb_id() {
+    let e = env().await;
+    e.sources.lock().unwrap().wikidata = vec![film(603)];
+    e.radarr.lock().unwrap().known.insert(603, "Film 603".to_owned());
+    d::add_rule(&e.app.state, 0, movies_rule(e.radarr_id, "add")).await;
+    e.run().await;
+    assert_eq!(e.state(MOVIE_ID_BASE + 603).await.0, "added");
+    let posts = e.radarr.lock().unwrap().posts.clone();
+    assert_eq!(posts[0]["tmdbId"], 603);
+}
+
+#[tokio::test]
+async fn each_catalog_answers_to_its_own_rules() {
+    let e = env().await;
+    {
+        let mut s = e.sources.lock().unwrap();
+        s.pages = vec![vec![d::media(1, "Anime Show")]];
+        s.map(1, Some(11), Some(1));
+        s.tvmaze = vec![episode(5, 1, Some(77), json!({}))];
+    }
+    // Rules for anime only: the series is not for them, and TVmaze is not even asked.
+    d::add_rule(&e.app.state, 0, d::spec_rule(e.sonarr_id, "propose")).await;
+    e.run().await;
+    assert_eq!(e.sources.lock().unwrap().tvmaze_calls, 0);
+    assert_eq!(e.sources.lock().unwrap().wikidata_calls, 0);
+
+    // A series rule sees the series; the anime rule keeps the anime.
+    d::add_rule(&e.app.state, 1, series_rule(e.sonarr_id, "propose")).await;
+    e.sonarr.lock().unwrap().known.insert(77, ("Show 5".to_owned(), vec![1]));
+    e.sonarr.lock().unwrap().known.insert(11, ("Anime Show".to_owned(), vec![1]));
+    e.run().await;
+    assert_eq!(e.state(series_id(5, 1)).await.0, "proposed");
+    assert_eq!(e.state(1).await.0, "proposed");
+
+    let cookie = e.app.login().await;
+    let list = |catalog: &'static str| {
+        let app = &e.app;
+        let cookie = cookie.clone();
+        async move {
+            let r = app.send(get(&format!("/api/v1/discovery/candidates?catalog={catalog}")).cookie(&cookie)).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+            r.body["items"].as_array().unwrap().iter().map(|c| c["title"].clone()).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(list("series").await, [json!("Show 5")]);
+    assert_eq!(list("anime").await, [json!("Anime Show")]);
+    assert_eq!(list("movies").await, Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_new_season_of_a_series_in_sonarr_is_monitored_and_a_stranger_waits_for_its_id() {
+    let e = env().await;
+    {
+        let mut s = e.sonarr.lock().unwrap();
+        s.series.push(d::series(40, 77, true, "standard", &[(1, true), (2, false)]));
+    }
+    e.sources.lock().unwrap().tvmaze = vec![episode(5, 2, Some(77), json!({})), episode(6, 1, None, json!({}))];
+    d::add_rule(&e.app.state, 0, series_rule(e.sonarr_id, "add")).await;
+    e.run().await;
+    assert_eq!(e.state(series_id(5, 2)).await.0, "season_monitored");
+    assert_eq!(e.state(series_id(6, 1)).await.0, "unmapped", "no title match, ever");
+}
+
+#[tokio::test]
+async fn a_failing_source_costs_only_its_catalog() {
+    let e = env().await;
+    {
+        let mut s = e.sources.lock().unwrap();
+        s.tvmaze_down = true;
+        s.wikidata = vec![film(603)];
+    }
+    e.radarr.lock().unwrap().known.insert(603, "Film 603".to_owned());
+    d::add_rule(&e.app.state, 0, series_rule(e.sonarr_id, "add")).await;
+    d::add_rule(&e.app.state, 1, movies_rule(e.radarr_id, "propose")).await;
+    let report = e.run().await;
+    assert_eq!(report.outcome, "partial");
+    assert!(report.errors.iter().any(|x| x.starts_with("tvmaze:")), "{:?}", report.errors);
+    assert_eq!(e.state(MOVIE_ID_BASE + 603).await.0, "proposed");
+}
+
+#[tokio::test]
+async fn a_stored_choice_survives_a_reevaluation_and_a_picked_id_wins() {
+    let e = env().await;
+    e.sources.lock().unwrap().tvmaze = vec![episode(6, 1, None, json!({}))];
+    d::add_rule(&e.app.state, 0, series_rule(e.sonarr_id, "propose")).await;
+    e.run().await;
+    assert_eq!(e.state(series_id(6, 1)).await.0, "unmapped");
+    predatarr::db::discover::set_manual_mapping(&e.app.state.db, series_id(6, 1), 88, None, "test", 1).await.unwrap();
+    e.sonarr.lock().unwrap().known.insert(88, ("Show 6".to_owned(), vec![1]));
+    e.app.state.discover.reevaluate().await.unwrap();
+    assert_eq!(e.state(series_id(6, 1)).await.0, "proposed");
+}
+
+#[tokio::test]
+async fn rules_are_checked_against_their_catalog() {
+    let e = env().await;
+    let cookie = e.app.login().await;
+    let save = async |rule: Value| {
+        e.app.send(post("/api/v1/discovery/rules", json!({ "definition": rule })).cookie(&cookie)).await
+    };
+    let mut wrong_dest = series_rule(e.sonarr_id, "add");
+    wrong_dest["catalog"] = json!("movies");
+    assert_eq!(save(wrong_dest).await.status, StatusCode::BAD_REQUEST);
+
+    let mut anime_genre = series_rule(e.sonarr_id, "add");
+    anime_genre["match"]["genres"]["include_any"] = json!(["Mecha"]);
+    assert_eq!(save(anime_genre).await.status, StatusCode::BAD_REQUEST, "Mecha is an AniList genre");
+
+    let mut tags = series_rule(e.sonarr_id, "add");
+    tags["match"]["tags"] = json!({ "include_any": ["Isekai"] });
+    assert_eq!(save(tags).await.status, StatusCode::BAD_REQUEST);
+
+    let mut languages = series_rule(e.sonarr_id, "add");
+    languages["match"]["languages"] = json!(["English"]);
+    assert_eq!(save(languages).await.status, StatusCode::CREATED);
+}

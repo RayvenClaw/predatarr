@@ -162,9 +162,9 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
     content: (
       <>
         <p>
-          Announced anime that match your discovery rules. Tick what you want and add it to Sonarr
-          or Radarr, or reject the rest. A sequel of a series you already have becomes "monitor the
-          new season" instead of a new series.
+          Announced anime, series and movies that match your discovery rules. Tick what you want and
+          add it to Sonarr or Radarr, or reject the rest. A sequel of a series you already have
+          becomes "monitor the new season" instead of a new series.
         </p>
         <p>Rules set to add automatically skip this list; what they added shows under Added.</p>
       </>
@@ -175,12 +175,13 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
     content: (
       <>
         <p>
-          A rule picks announced anime from AniList by format, genre, popularity and more, and says
-          what happens to a match:
+          A rule belongs to one catalog: anime from AniList, series from TVmaze or movies from
+          Wikidata. It picks titles there by genre, popularity and more, and says what happens to a
+          match:
         </p>
         <HelpTerms
           terms={[
-            ["Propose", "It waits on Upcoming anime for you to tick it. Best to start with."],
+            ["Propose", "It waits on Upcoming for you to tick it. Best to start with."],
             [
               "Add",
               "It goes to Sonarr or Radarr at once, within the limits under Settings on this page.",

@@ -16,6 +16,8 @@ pub mod rules;
 pub mod service;
 pub mod settings;
 pub mod sonarr;
+pub mod tvmaze;
+pub mod wikidata;
 pub mod window;
 
 pub use service::{Control, Discovery, RunReport};

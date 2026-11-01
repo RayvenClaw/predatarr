@@ -116,19 +116,19 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: "Adding anime",
+    label: "Adding titles",
     items: [
       {
         to: "/upcoming",
-        label: "Upcoming anime",
-        hint: "Announced anime that match your rules: pick what goes to Sonarr or Radarr.",
+        label: "Upcoming",
+        hint: "Announced titles that match your rules: pick what goes to Sonarr or Radarr.",
         icon: ICON.sparkle,
         end: false,
       },
       {
         to: "/discovery",
         label: "Discovery",
-        hint: "Rules that decide which announced anime you want.",
+        hint: "Rules that decide which announced anime, series and films you want.",
         icon: ICON.search,
         end: false,
       },

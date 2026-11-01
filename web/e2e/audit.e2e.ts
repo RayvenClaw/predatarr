@@ -208,7 +208,7 @@ test("every sub-page leads back up through its breadcrumb", async ({ page }) => 
     ["/titles", "Smart indexing flow", "/smart-indexing"],
     ["/indexers/filter", "Smart indexing flow", "/smart-indexing"],
     ["/smart-indexing/stats", "Smart indexing flow", "/smart-indexing"],
-    ["/discovery", "Upcoming anime", "/upcoming"],
+    ["/discovery", "Upcoming", "/upcoming"],
     ["/targets/new", "Targets", "/targets"],
     ["/instances/1", "Instances", "/instances"],
     ["/instances/1?tab=settings", "Instances", "/instances"],

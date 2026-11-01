@@ -45,7 +45,7 @@ export function useDiscoveryShown() {
 }
 
 /**
- * Upcoming-anime discovery at a glance. Hidden if its API isn't reachable. `className` places the
+ * Discovery at a glance. Hidden if its API isn't reachable. `className` places the
  * section: a cell of the instance grid, or a grid of its own when there are no instances.
  */
 export function DiscoveryCard({ className }: { className?: string }) {
@@ -69,7 +69,7 @@ export function DiscoveryCard({ className }: { className?: string }) {
         <div className={ui.cardHeader}>
           <div className={s.title}>
             <h2 id="discovery-card" className={s.name}>
-              <Link to="/upcoming">Upcoming anime</Link>
+              <Link to="/upcoming">Upcoming</Link>
             </h2>
             <span className={ui.hint}>
               {st.running ? (
@@ -101,8 +101,8 @@ export function DiscoveryCard({ className }: { className?: string }) {
         <div className={s.body}>
           {noRules ? (
             <p className={ui.hint}>
-              No discovery rules yet. A rule picks which announced anime you want and whether it
-              goes to Sonarr or Radarr automatically or waits for you here.
+              No discovery rules yet. A rule picks which announced anime, series or movies you want
+              and whether it goes to Sonarr or Radarr automatically or waits for you here.
             </p>
           ) : (
             <ul className={s.counts}>

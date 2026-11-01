@@ -68,7 +68,7 @@ describe("dashboard discovery card", () => {
   it("sits in the instance grid, so it takes a free column beside the instances", async () => {
     server([], undefined, [instance({ id: 1, name: "Movies" })]);
     renderApp("/");
-    const card = await screen.findByRole("region", { name: "Upcoming anime" });
+    const card = await screen.findByRole("region", { name: "Upcoming" });
     const movies = screen.getByRole("region", { name: "Movies" });
     expect(card.parentElement?.parentElement).toBe(movies.parentElement?.parentElement);
   });
@@ -99,8 +99,6 @@ describe("dashboard discovery card", () => {
     });
     renderApp("/");
     expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeTruthy();
-    await waitFor(() =>
-      expect(screen.queryByRole("heading", { name: "Upcoming anime" })).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Upcoming" })).toBeNull());
   });
 });
