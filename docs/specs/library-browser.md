@@ -42,7 +42,7 @@ All behind a session (or API key), like every other `/api/v1` route.
 
 | Route                                    | What it does |
 |------------------------------------------|--------------|
-| `GET /library`                           | A page of titles. Filters: `instance`, `media` (`movie`/`series`), `q`, `monitored`, `status` (comma list), `genre`, `files` (`complete`, `missing`, `none`), `profile`. `sort` = `title`, `added`, `year`, `released`, `size`, `rating`, `-` reverses. `offset`, `limit` (1–500). Answers `total`. |
+| `GET /library`                           | A page of titles. Filters: `instance`, `media` (`movie`/`series`), `q`, `monitored`, `status` (comma list), `genre`, `files` (`complete`, `missing`, `none`), `profile`. `sort` = `title`, `added`, `year`, `released`, `size`, `rating`, `-` reverses; `match` puts titles that start with `q` first, then by title, and has no reverse. `offset`, `limit` (1–500). Answers `total`. |
 | `GET /library/facets`                    | Counts over the whole library for the filter menus: per instance, status, genre, quality profile; monitored and missing totals. |
 | `GET /library/{id}`                      | One title: everything above, its seasons, episodes (from `item`, with the finding status), files, the profile and tag names, the *arr page URL. |
 | `GET /library/{id}/images/{cover}`       | `poster`, `fanart`, `banner` or `clearlogo`, from the image cache. |
@@ -69,6 +69,11 @@ to its media info. The page refreshes the title from the *arr when what it shows
 minutes, and on demand.
 
 Live events (`item.updated`) invalidate the library queries, throttled like the Findings list.
+
+The Ctrl+K palette finds titles too: from two typed characters it asks `GET /library` with
+`sort=match` for the best six, listed under its findings search with their type and instance, and
+offers the whole result in `/library?q=…` when more match. Enter on a fresh query stays on the same
+row however fast the answer comes; the highlight follows its row when the list changes.
 
 ## 4. Image cache
 

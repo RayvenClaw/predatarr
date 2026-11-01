@@ -53,6 +53,13 @@ async fn the_library_lists_filters_and_details_every_title() {
     assert_eq!(titles(&list("?q=die%20show").await.body), ["The Show"]);
     assert_eq!(titles(&list("?q=eng%20o").await.body), ["Eng Only"]);
     assert_eq!(list("?q=%25").await.body["total"], 0, "% is no wildcard");
+    // Best match: what starts with the search comes first, by sort title or by title.
+    assert_eq!(titles(&list("?q=show").await.body), ["Other Show", "The Show"]);
+    assert_eq!(titles(&list("?q=show&sort=match").await.body), ["The Show", "Other Show"]);
+    assert_eq!(titles(&list("?q=the%20s&sort=match").await.body), ["The Show"]);
+    assert_eq!(titles(&list("?q=other&sort=match&limit=1").await.body), ["Other Show"]);
+    assert_eq!(list("?sort=match").await.body["items"], all.body["items"], "no search: title order");
+    assert_eq!(list("?sort=-match").await.status, StatusCode::BAD_REQUEST, "match has no reverse");
 
     let missing = list(&format!("?instance={rid}&files=missing")).await;
     assert!(titles(&missing.body).contains(&"Missing"), "{}", missing.raw);

@@ -47,6 +47,7 @@ pub struct LibraryQuery {
     /// A quality profile id (with `instance`).
     pub profile: Option<i64>,
     /// `title` (default), `added`, `year`, `released`, `size`, `rating`; `-` before one reverses it.
+    /// `match` puts titles that start with `q` first and has no reverse.
     pub sort: Option<String>,
     pub offset: Option<i64>,
     /// 1–500, default 120.
@@ -112,6 +113,7 @@ impl LibraryQuery {
             "released" => Sort::Released,
             "size" => Sort::Size,
             "rating" => Sort::Rating,
+            "match" if !desc => Sort::Match,
             _ => return Err(ApiError::invalid("Unknown sort.")),
         };
         Ok((sort, desc))

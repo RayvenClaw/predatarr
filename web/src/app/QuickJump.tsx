@@ -2,7 +2,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEven
 import { useLocation, useNavigate } from "react-router";
 import { useInstances, useTargets } from "../api/queries";
 import { cx, Dialog } from "../components/ui";
-import { confirmLeave } from "../lib/hooks";
+import { confirmLeave, useDebounced } from "../lib/hooks";
+import type { LibraryEntry } from "../pages/library/model";
+import { useLibraryMatches } from "../pages/library/queries";
 import { NAV_PAGES } from "./nav";
 import s from "./QuickJump.module.css";
 
@@ -17,6 +19,8 @@ export interface Jump {
 }
 
 const MAX_RESULTS = 12;
+/** Library titles among them: enough to pick one, and the name search keeps its room. */
+const MAX_TITLES = 6;
 
 const ACTIONS: Jump[] = [
   { key: "a:instance", label: "Add an instance", kind: "Action", to: "/instances?add=1" },
@@ -44,9 +48,14 @@ const LINKED_PAGES: Jump[] = [
 /**
  * What the palette offers for `query`. With nothing typed: every page and action. Otherwise names
  * (pages, actions, instances, targets) that start with it, then a title search in Findings, then
+ * the Library's titles (`library`, which arrive later, so a fresh Enter never depends on them), then
  * names that merely contain it or pages whose description does, so "set" + Enter opens Settings and "matrix" + Enter searches.
  */
-export function jumpsFor(query: string, named: Jump[]): Jump[] {
+export function jumpsFor(
+  query: string,
+  named: Jump[],
+  library?: { items: LibraryEntry[]; total: number },
+): Jump[] {
   const q = query.trim().toLowerCase();
   const nav: Jump[] = NAV_PAGES.map((n) => ({
     key: `p:${n.to}`,
@@ -77,7 +86,22 @@ export function jumpsFor(query: string, named: Jump[]): Jump[] {
     kind: "Findings",
     to: `/findings?${new URLSearchParams({ q: query.trim().slice(0, 200) }).toString()}`,
   };
-  return [...starts, search, ...contains].slice(0, MAX_RESULTS);
+  const titles: Jump[] = (library?.items ?? []).map((t) => ({
+    key: `l:${t.id}`,
+    label: t.year ? `${t.title} (${t.year})` : t.title,
+    kind: t.media === "movie" ? "Movie" : "Series",
+    to: `/library/${t.id}`,
+    hint: t.instance_name,
+  }));
+  if (library && library.total > titles.length) {
+    titles.push({
+      key: "s:library",
+      label: `All ${library.total} matches in the Library`,
+      kind: "Library",
+      to: `/library?${new URLSearchParams({ q: query.trim().slice(0, 200) }).toString()}`,
+    });
+  }
+  return [...starts, search, ...titles, ...contains].slice(0, MAX_RESULTS);
 }
 
 /** Ctrl+K (⌘K on a Mac) opens the palette from anywhere. */
@@ -126,7 +150,8 @@ function Palette({ onDone }: { onDone: () => void }) {
   const instances = useInstances();
   const targets = useTargets();
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  // By key, not place: when titles arrive, the highlight (and Enter) stays on its option.
+  const [active, setActive] = useState<string | null>(null);
   const listId = useId();
 
   const named = useMemo<Jump[]>(
@@ -146,8 +171,14 @@ function Palette({ onDone }: { onDone: () => void }) {
     ],
     [instances.data, targets.data],
   );
-  const jumps = useMemo(() => jumpsFor(query, named), [query, named]);
-  const current = Math.min(active, Math.max(0, jumps.length - 1));
+  const settled = useDebounced(query.trim(), 250);
+  const matches = useLibraryMatches(settled, MAX_TITLES);
+  const library = query.trim().length >= 2 ? matches.data : undefined;
+  const jumps = useMemo(() => jumpsFor(query, named, library), [query, named, library]);
+  const current = Math.max(
+    0,
+    jumps.findIndex((j) => j.key === active),
+  );
 
   // The list scrolls on short screens: keep the highlighted option in sight.
   useLayoutEffect(() => {
@@ -171,7 +202,7 @@ function Palette({ onDone }: { onDone: () => void }) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const step = e.key === "ArrowDown" ? 1 : -1;
-      setActive((current + step + jumps.length) % Math.max(1, jumps.length));
+      setActive(jumps[(current + step + jumps.length) % Math.max(1, jumps.length)]?.key ?? null);
     } else if (e.key === "Enter") {
       e.preventDefault();
       go(jumps[current]);
@@ -188,14 +219,14 @@ function Palette({ onDone }: { onDone: () => void }) {
         aria-controls={listId}
         aria-activedescendant={jumps[current] ? `${listId}-${current}` : undefined}
         aria-autocomplete="list"
-        placeholder="Go to a page, instance or target, or search findings…"
+        placeholder="Go to a page, instance, target or title, or search findings…"
         autoComplete="off"
         spellCheck={false}
         maxLength={200}
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
-          setActive(0);
+          setActive(null);
         }}
         onKeyDown={onKeyDown}
       />
@@ -219,7 +250,7 @@ function Palette({ onDone }: { onDone: () => void }) {
             aria-describedby={j.hint ? `${listId}-${i}-hint` : undefined}
             aria-selected={i === current}
             className={cx(s.option, i === current && s.current)}
-            onMouseMove={() => setActive(i)}
+            onMouseMove={() => setActive(j.key)}
             onClick={() => go(j)}
           >
             <span className={s.text}>

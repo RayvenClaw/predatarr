@@ -6,9 +6,21 @@ import { useLeaveGuard } from "../lib/hooks";
 import { instance } from "../test/fixtures";
 import { mockApi } from "../test/mockApi";
 import { currentLocation, renderApp, renderPage } from "../test/render";
+import type { LibraryEntry } from "../pages/library/model";
 import { jumpsFor, QuickJump, type Jump } from "./QuickJump";
 
 const ME = { kind: "user", name: "admin" };
+
+const title = (id: number, name: string, over: Partial<LibraryEntry> = {}) =>
+  ({
+    id,
+    title: name,
+    year: 1999,
+    media: "movie",
+    instance_id: 1,
+    instance_name: "Radarr",
+    ...over,
+  }) as LibraryEntry;
 
 describe("quick jump", () => {
   it("offers names that start with the query, then a findings search, then other matches", () => {
@@ -52,6 +64,65 @@ describe("quick jump", () => {
       "Instances",
       "Search findings for “in”",
     ]);
+  });
+
+  it("lists library titles under the findings search, and the rest of a long result", () => {
+    const named: Jump[] = [{ key: "t:1", label: "Matrix fans", kind: "Target", to: "/targets/1" }];
+    const items = [
+      title(7, "The Matrix"),
+      title(8, "Matrix Show", { media: "series", year: null, instance_name: "Sonarr" }),
+    ];
+    const jumps = jumpsFor("matrix", named, { items, total: 2 });
+    expect(jumps.map((j) => j.label)).toEqual([
+      "Matrix fans",
+      "Search findings for “matrix”",
+      "The Matrix (1999)",
+      "Matrix Show",
+    ]);
+    expect(jumps[2]).toMatchObject({ kind: "Movie", hint: "Radarr", to: "/library/7" });
+    expect(jumps[3]).toMatchObject({ kind: "Series", hint: "Sonarr", to: "/library/8" });
+
+    const more = jumpsFor("a b", [], { items, total: 40 }).at(-1);
+    expect(more?.label).toBe("All 40 matches in the Library");
+    expect(more?.to).toBe("/library?q=a+b");
+  });
+
+  it("finds a library title and keeps the highlight on its option as titles arrive", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 3, name: "Azebra" })] },
+      "GET /targets": { status: 200, body: [] },
+      "GET /library": { status: 200, body: { items: [title(7, "Zebra")], total: 1, offset: 0 } },
+    });
+    renderPage(<QuickJump open onOpenChange={() => {}} />, { path: "/history" });
+    const box = await screen.findByRole("combobox", { name: "Go to" });
+    await screen.findByRole("option", { name: /Dashboard/ });
+    fireEvent.change(box, { target: { value: "zeb" } });
+    await screen.findByRole("option", { name: "Azebra" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("Azebra");
+
+    await screen.findByRole("option", { name: "Zebra (1999)" });
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("Azebra");
+    const asked = api.find("GET", "/library")[0]?.url.searchParams;
+    expect(asked?.get("q")).toBe("zeb");
+    expect(asked?.get("sort")).toBe("match");
+
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain("Zebra");
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(currentLocation()).toBe("/library/7"));
+  });
+
+  it("asks the library nothing for one character", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [] },
+    });
+    renderPage(<QuickJump open onOpenChange={() => {}} />, { path: "/history" });
+    const box = await screen.findByRole("combobox", { name: "Go to" });
+    fireEvent.change(box, { target: { value: "f" } });
+    await new Promise((done) => setTimeout(done, 300));
+    expect(api.find("GET", "/library")).toEqual([]);
   });
 
   it("opens with Ctrl+K and goes where Enter points, by keyboard alone", async () => {

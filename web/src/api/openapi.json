@@ -5236,7 +5236,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "`title` (default), `added`, `year`, `released`, `size`, `rating`; `-` before one reverses it.",
+            "description": "`title` (default), `added`, `year`, `released`, `size`, `rating`; `-` before one reverses it.\n`match` puts titles that start with `q` first and has no reverse.",
             "required": false,
             "schema": {
               "type": "string"

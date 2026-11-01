@@ -241,12 +241,14 @@ pub enum Sort {
     Released,
     Size,
     Rating,
+    /// Titles that start with the search first, then by title. Plain title order without one.
+    Match,
 }
 
 impl Sort {
     fn column(self) -> &'static str {
         match self {
-            Self::Title => "t.sort_title",
+            Self::Title | Self::Match => "t.sort_title",
             Self::Added => "t.added_at",
             Self::Year => "t.year",
             Self::Released => "t.released_at",
@@ -394,7 +396,12 @@ pub async fn list(
     let dir = if descending { "DESC" } else { "ASC" };
     // Titles without the value sort last either way; ties go by title. Every title has a sort
     // title, and leaving the rest out lets SQLite walk its index instead of sorting every match.
-    if sort == Sort::Title {
+    if let (Sort::Match, Some(text)) = (sort, &f.q) {
+        // "The Matrix" sorts as "Matrix": either spelling of its start counts.
+        let start = format!("{}%", like_escape(text));
+        q.push(" ORDER BY (t.sort_title LIKE ").push_bind(start.clone()).push(" ESCAPE '\\' OR t.title LIKE ");
+        q.push_bind(start).push(" ESCAPE '\\') DESC, t.sort_title ASC, t.id ASC");
+    } else if matches!(sort, Sort::Title | Sort::Match) {
         q.push(format!(" ORDER BY t.sort_title {dir}, t.id {dir}"));
     } else {
         q.push(format!(" ORDER BY {col} IS NULL, {col} {dir}, t.sort_title ASC, t.id ASC", col = sort.column()));

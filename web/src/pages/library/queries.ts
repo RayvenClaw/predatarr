@@ -10,6 +10,7 @@ export const libraryKeys = {
   all: ["library"] as const,
   list: (f: Filters) => ["library", "list", apiQuery(f)] as const,
   facets: ["library", "facets"] as const,
+  matches: (q: string) => ["library", "matches", q] as const,
   // A family of its own: item events refresh it, not the grid.
   title: (id: number) => ["library-title", id] as const,
   dubs: (id: number) => ["library-title", id, "dubs"] as const,
@@ -34,6 +35,21 @@ export function useLibrary(f: Filters) {
     placeholderData: keepPreviousData,
     // library.updated marks it stale when the titles change: Back from a title asks for nothing.
     staleTime: 5 * 60_000,
+  });
+}
+
+/** The titles that best match a search of at least two characters, for a short list of hits. */
+export function useLibraryMatches(q: string, limit: number) {
+  return useQuery({
+    queryKey: libraryKeys.matches(q),
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/library", { params: { query: { q, sort: "match", limit } }, signal }),
+      ),
+    enabled: q.length >= 2,
+    // The last hits stay up while the next ones load, so the list does not jump per keystroke.
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
 }
 

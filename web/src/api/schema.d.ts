@@ -11271,7 +11271,10 @@ export interface operations {
                 files?: string;
                 /** @description A quality profile id (with `instance`). */
                 profile?: number;
-                /** @description `title` (default), `added`, `year`, `released`, `size`, `rating`; `-` before one reverses it. */
+                /**
+                 * @description `title` (default), `added`, `year`, `released`, `size`, `rating`; `-` before one reverses it.
+                 *     `match` puts titles that start with `q` first and has no reverse.
+                 */
                 sort?: string;
                 offset?: number;
                 /** @description 1–500, default 120. */
