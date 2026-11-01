@@ -17,6 +17,10 @@ export type QueueAction = Schemas["ActionOut"];
 export type QueueEntry = Schemas["EntryOut"];
 export type HistoryDay = Schemas["HistoryDay"];
 export type Outcomes = Schemas["OutcomesOut"];
+export type Forecast = Schemas["ForecastOut"];
+export type InstanceForecast = Schemas["InstanceForecast"];
+export type ForecastEstimate = Schemas["ForecastEstimate"];
+export type ForecastScenario = Schemas["ForecastScenario"];
 
 export const keys = {
   instances: ["instances"] as const,
@@ -34,6 +38,7 @@ export const keys = {
   logs: ["logs"] as const,
   history: ["history"] as const,
   outcomes: ["outcomes"] as const,
+  forecast: ["forecast"] as const,
   preflight: (id: number) => ["preflight", id] as const,
   assignments: (id: number) => ["assignments", id] as const,
   indexerSync: (id: number) => ["indexer-sync", id] as const,

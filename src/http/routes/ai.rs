@@ -24,8 +24,8 @@ use serde_json::{Value, json};
 
 use super::hunts::LogQuery;
 use super::{
-    backup, discover, dubs, history, hunts, indexers, instances, items, keys, library, outcomes, queue, retention,
-    system, targets, titles,
+    backup, discover, dubs, forecast, history, hunts, indexers, instances, items, keys, library, outcomes, queue,
+    retention, system, targets, titles,
 };
 use crate::config::{AuthMode, Config, LogFormat, SecretSource, TlsMode};
 use crate::http::auth::{Principal, require_ai_key};
@@ -212,6 +212,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/stats", "", "Findings per instance."),
     ("/stats/history", "days=1-365 | hours=1-168, instance", "Findings, hunts and imports over time."),
     ("/stats/outcomes", "days=1-365, instance", "What hunts achieved."),
+    ("/stats/forecast", "instance", "How long the backlog takes, what holds it, what a change would do."),
     ("/hunts", "instance, item, state, before, limit=1-200", "Search and rescan commands predatarr sent."),
     (
         "/queue/actions",
@@ -344,6 +345,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/stats"), get(items::stats))
         .route(&format!("{BASE}/stats/history"), get(history::history))
         .route(&format!("{BASE}/stats/outcomes"), get(outcomes::outcomes))
+        .route(&format!("{BASE}/stats/forecast"), get(forecast::forecast))
         .route(&format!("{BASE}/hunts"), get(hunts::list_hunts))
         .route(&format!("{BASE}/queue/actions"), get(queue::list_actions))
         .route(&format!("{BASE}/queue/entries"), get(queue::list_entries))

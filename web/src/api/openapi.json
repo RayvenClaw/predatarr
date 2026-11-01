@@ -7814,6 +7814,55 @@
         }
       }
     },
+    "/api/v1/stats/forecast": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "operationId": "forecast",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForecastOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stats/history": {
       "get": {
         "tags": [
@@ -13227,6 +13276,166 @@
           "only"
         ]
       },
+      "ForecastEstimate": {
+        "type": "object",
+        "description": "One forecast's figures.",
+        "required": [
+          "searches_per_day",
+          "items_per_day",
+          "trend",
+          "limited_by"
+        ],
+        "properties": {
+          "clear_days": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Days until nothing waits, at the fixes seen so far. `null` when that cannot be told."
+          },
+          "fixes_per_day": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Findings fixed per day. `null` on too few fixes to tell."
+          },
+          "items_per_day": {
+            "type": "number",
+            "format": "double",
+            "description": "Items those searches cover per day."
+          },
+          "limited_by": {
+            "type": "string",
+            "description": "What holds the round: `daily_search_cap`, `hourly_search_cap`, `batch`, `daily_upgrade_cap`,\n`indexers`, `pace`, `cooldown` or `none`."
+          },
+          "round_days": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Days to search everything that waits once. `null` when nothing can be searched."
+          },
+          "searches_per_day": {
+            "type": "number",
+            "format": "double",
+            "description": "Searches per day while the round lasts."
+          },
+          "trend": {
+            "type": "string",
+            "description": "`clear`, `shrinking`, `growing`, `unknown` or `off`."
+          }
+        }
+      },
+      "ForecastHeld": {
+        "type": "object",
+        "description": "Open findings the hunt would not search, per reason. Nothing here enters the estimate.",
+        "required": [
+          "blocked",
+          "ignored",
+          "given_up",
+          "looping",
+          "no_release",
+          "not_hunted",
+          "batch_off"
+        ],
+        "properties": {
+          "batch_off": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In a lane whose batch size is 0."
+          },
+          "blocked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The *arr's profile cannot reach the target, or no release in the language exists."
+          },
+          "given_up": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Attempts used up."
+          },
+          "ignored": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ignored by a person."
+          },
+          "looping": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Imported again and again without a fix."
+          },
+          "no_release": {
+            "type": "integer",
+            "format": "int64",
+            "description": "A fresh release check found nothing a search could use."
+          },
+          "not_hunted": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of a kind this instance does not hunt, such as subtitles left to Bazarr or only reported."
+          }
+        }
+      },
+      "ForecastOut": {
+        "type": "object",
+        "required": [
+          "window_days",
+          "instances",
+          "targets"
+        ],
+        "properties": {
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InstanceForecast"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetBudget"
+            }
+          },
+          "window_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days the figures are measured over."
+          }
+        }
+      },
+      "ForecastScenario": {
+        "type": "object",
+        "description": "The estimate with one setting changed.",
+        "required": [
+          "setting",
+          "from",
+          "to",
+          "estimate"
+        ],
+        "properties": {
+          "estimate": {
+            "$ref": "#/components/schemas/ForecastEstimate"
+          },
+          "from": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "setting": {
+            "type": "string",
+            "description": "`daily_search_cap`, `hourly_search_cap`, `batch` (both batch sizes together),\n`daily_upgrade_cap`, `cycle_interval` or `item_cooldown`."
+          },
+          "to": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "Format": {
         "type": "string",
         "description": "AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.",
@@ -14878,6 +15087,112 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "InstanceForecast": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "name",
+          "open",
+          "waiting",
+          "missing",
+          "cooling",
+          "never_searched",
+          "held",
+          "cooldown_secs",
+          "items_per_search",
+          "new_per_day",
+          "other_fixes_per_day",
+          "recent_per_day",
+          "peak_per_day",
+          "estimate",
+          "scenarios"
+        ],
+        "properties": {
+          "cooldown_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds an item waits after a search.",
+            "minimum": 0
+          },
+          "cooling": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, items waiting out their cooldown now."
+          },
+          "estimate": {
+            "$ref": "#/components/schemas/ForecastEstimate"
+          },
+          "held": {
+            "$ref": "#/components/schemas/ForecastHeld"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "items_per_search": {
+            "type": "number",
+            "format": "double",
+            "description": "Items one search covers, measured."
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, items without a file."
+          },
+          "name": {
+            "type": "string"
+          },
+          "never_searched": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, items no search has covered yet."
+          },
+          "new_per_day": {
+            "type": "number",
+            "format": "double",
+            "description": "New findings on a usual day."
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings below target or without a file."
+          },
+          "other_fixes_per_day": {
+            "type": "number",
+            "format": "double",
+            "description": "Findings fixed per day other than by hunts."
+          },
+          "peak_per_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The busiest of the last 14 days."
+          },
+          "recent_per_day": {
+            "type": "number",
+            "format": "double",
+            "description": "Searches per day, averaged over the last 7 days."
+          },
+          "scenarios": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ForecastScenario"
+            }
+          },
+          "searches_per_fix": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Items searched per finding a hunt fixed. `null` on too few fixes."
+          },
+          "waiting": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Those a search would go out for, in cooldown or not."
           }
         }
       },
@@ -22073,6 +22388,51 @@
           }
         },
         "additionalProperties": false
+      },
+      "TargetBudget": {
+        "type": "object",
+        "required": [
+          "searches",
+          "share",
+          "fixed",
+          "open"
+        ],
+        "properties": {
+          "fixed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings hunts fixed in the same days."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for a target that was deleted."
+          },
+          "open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings open now."
+          },
+          "searches": {
+            "type": "number",
+            "format": "double",
+            "description": "Searches, each hunt's split evenly over its items."
+          },
+          "share": {
+            "type": "number",
+            "format": "double",
+            "description": "Its share of the searches, 0 – 1."
+          },
+          "target_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "TargetDef": {
         "type": "object",

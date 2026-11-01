@@ -97,7 +97,7 @@ The rest mirrors the GUI's read endpoints one to one: instances (with `preflight
 `languages`, indexers (with `usage`, `stats`, `answers`, `requests`, `cache`), items (with
 `facets`), the library (`/library`, its `facets` and one title with episodes and files,
 library-browser spec), the database snapshot schedule (`/backup/schedule`: last run, size, error,
-snapshots kept), stats, history, outcomes, hunts, queue actions and entries, quality claims and their
+snapshots kept), stats, history, outcomes, the backlog forecast, hunts, queue actions and entries, quality claims and their
 summary (queue-automation §10: what release names claimed against what the files were, the
 evidence for a future filter rule), discovery (settings, status, rules, candidates and their TVDB
 and TMDB suggestions, Sonarr and Radarr options), titles (with languages, sources,

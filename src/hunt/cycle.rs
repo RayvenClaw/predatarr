@@ -596,12 +596,17 @@ async fn refetch_with(
     Ok(n)
 }
 
+/// The violation kinds the cycle searches for on this instance.
+pub fn hunted_kinds(s: &InstanceSettings) -> u8 {
+    let on = |enabled: bool, kind: u8| if enabled { kind } else { 0 };
+    on(s.hunt_missing, kinds::MISSING)
+        | on(s.hunt_quality, kinds::QUALITY)
+        | on(s.hunt_audio, kinds::AUDIO)
+        | on(s.subtitle_fix == SubtitleFix::Search, kinds::SUBTITLE)
+}
+
 fn kind_enabled(kinds_mask: i64, s: &InstanceSettings) -> bool {
-    let k = kinds_mask as u8;
-    (k & kinds::MISSING != 0 && s.hunt_missing)
-        || (k & kinds::QUALITY != 0 && s.hunt_quality)
-        || (k & kinds::AUDIO != 0 && s.hunt_audio)
-        || (k & kinds::SUBTITLE != 0 && s.subtitle_fix == SubtitleFix::Search)
+    kinds_mask as u8 & hunted_kinds(s) != 0
 }
 
 fn shuffle<T>(v: &mut [T]) {

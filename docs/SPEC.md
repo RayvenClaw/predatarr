@@ -510,6 +510,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /hunts` · `GET /stats` · `GET /logs` | |
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
+| `GET /stats/forecast?instance=` | How long the backlog takes at the current limits, what holds it, what a change would do, and each target's share of the searches (§7.12). |
 | `GET /events` | SSE: `item.updated`, `library.updated`, `hunt.updated`, `queue.updated`, `sync.progress`, `instance.status`, `discovery.updated`, `log`, and `ping` (`{}`): first, then every 15 s whatever else is sent, so a client can tell a dead stream from a quiet one by 45 s without any event. Sent with `X-Accel-Buffering: no`. The stream ends on shutdown and once its session or API key no longer holds (re-checked every 60 s, without extending the session). |
 | `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
@@ -630,6 +631,64 @@ host. Link-local, unspecified and multicast addresses are refused, in the URL of
 - **Migration.** 0061 keeps the old per-indexer sealed URLs in `legacy_proxy_url_enc`; at start
   `proxy::adopt_legacy` turns them into saved proxies, one per address. Until then, or if one cannot be read,
   the indexer stays unusable rather than going direct.
+
+### 7.12 Backlog forecast
+
+The limits of §5.5 are hard to judge from their values: what counts is how long the backlog takes
+and which limit, if any, holds it. `GET /stats/forecast?instance=` (`src/hunt/forecast.rs`, pure, on
+top of `src/db/forecast.rs`) answers per instance. It reads and estimates, and changes nothing.
+
+**What waits.** Open findings (`violation`, `missing`) the cycle would search, by the same rules as
+§5.2: its kind is hunted, and it is not ignored, blocked, given up or an upgrade loop, has no fresh
+release check saying a search is futile, and its batch is not 0. Items in cooldown wait too. The
+rest is listed as `held`, per reason, and never enters the estimate.
+
+**How fast.** Every limit is turned into searches per day:
+
+| Limit | Searches per day |
+|---|---|
+| `daily_search_cap` | as set |
+| `hourly_search_cap` | × hours per day the schedule allows (§5.6) |
+| `batch_missing`, `batch_upgrade` | × cycles per day in those hours; per lane |
+| `daily_upgrade_cap` | ÷ grabs per upgrade item ÷ items per search; upgrade lane only. It counts real upgrades, not searches. 1 grab per item while fewer than 20 items were searched |
+| indexers | the largest `queries_per_day` of the linked indexers, none if one has no limit: each search costs at least one query, and the hunt stops only when all are spent |
+| recent pace | the busiest of the last 14 UTC days, when that is under 80 % of what the limits allow and could not have covered the backlog: something else held the searches (`max_queue`, one command at a time, a slow indexer, cooldown), so a higher limit will not help |
+
+Missing items and upgrades are two lanes that share the search limits, missing first, as in §5.2.
+Items per search is measured over 30 days: a season search covers several episodes for one unit.
+
+**How long.** `round_days` is the time to search everything that waits once. Then:
+
+```text
+searches per fix = items searched / findings hunts fixed, last 30 days (at least 5 fixes, else unknown)
+time for backlog = round + (searches per fix − 1) × max(round, item_cooldown)
+fixes per day    = waiting / time for backlog
+net per day      = fixes per day + fixed some other way − new per day
+clear_days       = waiting / net per day, when net per day > 0
+```
+
+New findings per day is the median of the observed days, so a first sync or a target edit that
+opens thousands at once does not count as a daily rate. `trend` is `clear` (nothing waits),
+`shrinking`, `growing` (new findings outrun fixes), `unknown` (too few fixes to tell) or `off`
+(hunting off, or nothing can be searched).
+
+`limited_by` names what holds the round: the limit whose removal shortens it most, or `cooldown`
+when a round ends before its first items may be searched again, in which case no search limit helps.
+
+**What a change would do.** `scenarios` recompute the same estimate with one setting changed:
+`daily_search_cap`, `hourly_search_cap`, the batches and `daily_upgrade_cap` doubled,
+`cycle_interval` and `item_cooldown` halved, each within its range. Each names the limit that then
+holds, so a change that does nothing reads as such. Indexer limits and the recent pace stay fixed.
+
+**Targets.** `targets` is the last 30 days of search units per target, largest first: a hunt's units
+are split evenly over its items, and an item counts under the target it has now.
+
+**Limits of the estimate.** Past results stand in for future ones. Findings that have no release at
+all look like slow ones, and upgrades are ordered by gain, so when a round outlasts the cooldown
+(`round_days` above it) the first items come back before the last are reached. Read it as an order
+of magnitude. The estimate shares nothing between instances, though they may share an indexer.
+
+The History page shows it under the charts, and the AI API serves it at `/stats/forecast`.
 
 ## 8. Security
 

@@ -371,6 +371,22 @@ it happens, so it starts when you upgrade: the time to fix of a finding counts f
 evaluation that saw it. A search goes to every indexer, so only grabs, not searches, can be
 attributed to one.
 
+### Backlog forecast
+
+Are the caps set well? Under the charts, **Backlog forecast** (`GET /api/v1/stats/forecast`,
+[§7.12](docs/SPEC.md)) answers per instance, going by the last 30 days whatever range is picked:
+how long one round of every waiting finding takes, how long the whole backlog takes at the fixes
+seen so far, and what holds it. That can be a search limit, a batch size, the upgrade limit, your
+indexers' daily limits, or the cooldown, in which case a higher search limit adds little. It can
+also be the recent pace: when the busiest of the last 14 days stayed far under the limits, something
+else held the searches. A table shows what one changed setting would do and names the limit that
+then takes over, so a change that does nothing reads as such. Findings the hunt would not search
+(blocked, ignored, given up, upgrade loops, no usable release) are listed apart and not counted.
+**Search budget by target** shows who spent the searches and what came of them.
+
+It is an estimate, and it changes nothing. Past results stand in for future ones, and findings with
+no release at all look like slow ones. With under 5 hunt fixes in 30 days it gives the round only.
+
 ## Backups
 
 In the GUI, **Settings → Backup** has all of it:

@@ -3,7 +3,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { describe, expect, it, vi } from "vitest";
-import { keys, type HistoryDay, type Instance, type Outcomes } from "../../api/queries";
+import {
+  keys,
+  type Forecast,
+  type HistoryDay,
+  type Instance,
+  type InstanceForecast,
+  type Outcomes,
+} from "../../api/queries";
 import { instance } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -119,6 +126,83 @@ const OUTCOMES: Outcomes = {
   ],
 };
 
+const ESTIMATE = {
+  searches_per_day: 200,
+  items_per_day: 200,
+  round_days: 40,
+  clear_days: 120,
+  fixes_per_day: 30,
+  trend: "shrinking",
+  limited_by: "daily_search_cap",
+};
+
+const INSTANCE_FORECAST: InstanceForecast = {
+  instance_id: 1,
+  name: "Radarr",
+  open: 8100,
+  waiting: 8000,
+  missing: 500,
+  cooling: 60,
+  never_searched: 1200,
+  held: {
+    blocked: 90,
+    ignored: 0,
+    given_up: 10,
+    looping: 0,
+    no_release: 0,
+    not_hunted: 0,
+    batch_off: 0,
+  },
+  cooldown_secs: 7 * 86_400,
+  items_per_search: 1,
+  searches_per_fix: 6.5,
+  new_per_day: 5,
+  other_fixes_per_day: 2,
+  recent_per_day: 180,
+  peak_per_day: 200,
+  estimate: ESTIMATE,
+  scenarios: [
+    {
+      setting: "daily_search_cap",
+      from: 200,
+      to: 400,
+      estimate: { ...ESTIMATE, round_days: 20, clear_days: 60, limited_by: "hourly_search_cap" },
+    },
+    { setting: "hourly_search_cap", from: 20, to: 40, estimate: ESTIMATE },
+    {
+      setting: "item_cooldown",
+      from: 604_800,
+      to: 302_400,
+      estimate: ESTIMATE,
+    },
+  ],
+};
+
+const FORECAST: Forecast = {
+  window_days: 30,
+  instances: [INSTANCE_FORECAST],
+  targets: [
+    { target_id: 1, name: "German household", searches: 4800.4, share: 0.8, fixed: 0, open: 7000 },
+    { target_id: 7, name: null, searches: 1200, share: 0.2, fixed: 80, open: 3 },
+  ],
+};
+
+const forecastFor = (...rows: Partial<InstanceForecast>[]): Forecast => ({
+  ...FORECAST,
+  instances: rows.map((r) => ({ ...INSTANCE_FORECAST, ...r })),
+});
+
+const renderForecast = (body: Forecast) => {
+  const api = mockApi({
+    "GET /instances": { status: 200, body: [instance()] },
+    "GET /stats/history": { status: 200, body: { days: FULL } },
+    "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+    "GET /stats/forecast": { status: 200, body },
+  });
+  renderPage(<HistoryPage />, { path: "/history", route: "/history" });
+  return api;
+};
+
 /** The first entry, failing the test when there is none. */
 function one<T>(list: readonly T[], i = 0): T {
   const v = list[i];
@@ -131,6 +215,7 @@ const render = (path = "/history", body: HistoryDay[] = FULL) => {
     "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
     "GET /stats/history": { status: 200, body: { days: body } },
     "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+    "GET /stats/forecast": { status: 200, body: FORECAST },
   });
   renderPage(<HistoryPage />, { path, route: "/history" });
   return api;
@@ -148,6 +233,7 @@ const renderWithBack = (path = "/history") => {
     "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
     "GET /stats/history": { status: 200, body: { days: FULL } },
     "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+    "GET /stats/forecast": { status: 200, body: FORECAST },
   });
   renderPage(
     <>
@@ -191,6 +277,7 @@ describe("history page", () => {
       "GET /instances": { status: 200, body: [instance()] },
       "GET /stats/history": { status: 200, body: { granularity: "hour", days: hourly } },
       "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+      "GET /stats/forecast": { status: 200, body: FORECAST },
     });
     renderPage(<HistoryPage />, { path: "/history", route: "/history" });
     await screen.findByRole("list", { name: "Summary" });
@@ -307,6 +394,7 @@ describe("history page", () => {
       "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
       "GET /stats/history": (call) => gone(call, { days: FULL }),
       "GET /stats/outcomes": (call) => gone(call, OUTCOMES),
+      "GET /stats/forecast": (call) => gone(call, FORECAST),
     });
     renderPage(<HistoryPage />, { path: "/history?days=90&instance=99", route: "/history" });
     await waitFor(() => expect(currentLocation()).toBe("/history?days=90"));
@@ -323,6 +411,7 @@ describe("history page", () => {
       "GET /instances": { status: 200, body: [instance(), instance({ id: 2, name: "Sonarr" })] },
       "GET /stats/history": { status: 200, body: { days: FULL } },
       "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+      "GET /stats/forecast": { status: 200, body: FORECAST },
     });
     // Fetched a second ago, before instance 2 was added: fresh to the app's 5 s staleTime, so
     // mounting the page alone would not fetch it again.
@@ -432,6 +521,7 @@ describe("history page", () => {
       },
       "GET /stats/history": { status: 200, body: { days: days(3) } },
       "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+      "GET /stats/forecast": { status: 200, body: FORECAST },
     });
     const queue = async () => {
       const state = (await screen.findByText("No queue actions in this period")).parentElement;
@@ -508,6 +598,7 @@ describe("history page", () => {
     mockApi({
       "GET /instances": { status: 200, body: [] },
       "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+      "GET /stats/forecast": { status: 200, body: FORECAST },
       "GET /stats/history": () =>
         fail
           ? {
@@ -577,6 +668,7 @@ describe("outcomes", () => {
       "GET /instances": { status: 200, body: [] },
       "GET /stats/history": { status: 500, body: apiError("internal", "Boom.") },
       "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+      "GET /stats/forecast": { status: 200, body: FORECAST },
     });
     renderPage(<HistoryPage />, { path: "/history", route: "/history" });
     expect(await screen.findByRole("list", { name: "Outcome figures" })).toBeTruthy();
@@ -663,5 +755,137 @@ describe("outcomes", () => {
     expect(screen.getByText("No findings in this period")).toBeTruthy();
     expect(screen.getByText("No grabs in this period")).toBeTruthy();
     expect(screen.getByText("Searches per hunt fix").nextSibling?.textContent).toBe("—");
+  });
+});
+
+describe("Backlog forecast", () => {
+  it("says how long the backlog takes and what holds it", async () => {
+    renderForecast(FORECAST);
+    const tiles = await screen.findByRole("list", { name: "Forecast for Radarr" });
+    expect(within(tiles).getByText("4 months")).toBeTruthy();
+    expect(within(tiles).getByText("40 days")).toBeTruthy();
+    expect(within(tiles).getByText("8,000")).toBeTruthy();
+    expect(within(tiles).getByText("Daily search limit")).toBeTruthy();
+    expect(tiles.textContent).toContain("About 32 fixed a day, 5 new.");
+    expect(tiles.textContent).toContain("60 in cooldown, 1,200 never searched.");
+    expect(tiles.textContent).toContain("200 searches a day allowed, 180 a day lately.");
+    expect(screen.getByText(/Not counted.*90 blocked, 10 given up\./)).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Backlog forecast" })).toBeTruthy();
+  });
+
+  it("shows what a changed limit would do, and which changes do nothing", async () => {
+    renderForecast(FORECAST);
+    const table = await screen.findByRole("table", {
+      name: "What one changed setting would do for Radarr",
+    });
+    expect(
+      within(table).getByRole("row", {
+        name: /Daily search limit 200 → 400 20 days 2 months Hourly search limit/,
+      }),
+    ).toBeTruthy();
+    expect(
+      within(table).getByRole("row", { name: /Hourly search limit 20 → 40 No change No change/ }),
+    ).toBeTruthy();
+    expect(
+      within(table).getByRole("row", { name: /Cooldown 7 days → 3 days 12 h No change/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "settings of Radarr" }).getAttribute("href")).toBe(
+      "/instances/1?tab=settings",
+    );
+  });
+
+  it("says so when no change would help", async () => {
+    const pace = { ...ESTIMATE, limited_by: "pace" };
+    renderForecast(
+      forecastFor({
+        estimate: pace,
+        peak_per_day: 90,
+        scenarios: [{ setting: "daily_search_cap", from: 200, to: 400, estimate: pace }],
+      }),
+    );
+    const tiles = await screen.findByRole("list", { name: "Forecast for Radarr" });
+    expect(within(tiles).getByText("Recent pace")).toBeTruthy();
+    expect(screen.getByText(/busiest recent day had 90 searches/)).toBeTruthy();
+    expect(screen.getByText(/None of these would change the estimate/)).toBeTruthy();
+  });
+
+  it("warns when items come back before a round ends", async () => {
+    renderForecast(forecastFor({ cooldown_secs: 3 * 86_400 }));
+    expect(await screen.findByText(/The first items come back after 3 days/)).toBeTruthy();
+  });
+
+  it("does not guess without enough fixes, nor when findings outrun them", async () => {
+    renderForecast(
+      forecastFor(
+        {
+          instance_id: 1,
+          name: "Few fixes",
+          searches_per_fix: null,
+          estimate: { ...ESTIMATE, trend: "unknown", clear_days: null, fixes_per_day: null },
+        },
+        {
+          instance_id: 2,
+          name: "Falling behind",
+          new_per_day: 400,
+          estimate: { ...ESTIMATE, trend: "growing", clear_days: null, fixes_per_day: 50 },
+        },
+      ),
+    );
+    const few = await screen.findByRole("list", { name: "Forecast for Few fixes" });
+    expect(few.textContent).toContain("Too few fixes in these days to tell.");
+    const behind = screen.getByRole("list", { name: "Forecast for Falling behind" });
+    expect(within(behind).getByText("Not shrinking")).toBeTruthy();
+    expect(behind.textContent).toContain("About 400 new findings a usual day, 52 fixed.");
+  });
+
+  it("keeps an instance with nothing to do, or hunting off, to a sentence", async () => {
+    renderForecast(
+      forecastFor(
+        {
+          instance_id: 1,
+          name: "Done",
+          waiting: 0,
+          estimate: { ...ESTIMATE, trend: "clear", round_days: 0, clear_days: null },
+          scenarios: [],
+        },
+        {
+          instance_id: 2,
+          name: "Stopped",
+          waiting: 1,
+          estimate: { ...ESTIMATE, trend: "off", round_days: null, clear_days: null },
+          scenarios: [],
+        },
+      ),
+    );
+    expect(await screen.findByText("Nothing waits for a search.")).toBeTruthy();
+    expect(screen.getByText(/Hunting is off, so 1 finding waits/)).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Forecast for Done" })).toBeNull();
+  });
+
+  it("ranks the targets by what they spent and flags spending without a fix", async () => {
+    renderForecast(FORECAST);
+    const table = await screen.findByRole("table", { name: "Share of the searches per target" });
+    const rows = within(table).getAllByRole("row");
+    expect(one(rows, 1).textContent).toContain("4,800");
+    expect(one(rows, 1).textContent).toContain("80%");
+    expect(
+      within(one(rows, 1)).getByRole("link", { name: "German household" }).getAttribute("href"),
+    ).toBe("/targets/1");
+    expect(one(rows, 2).textContent).toContain("Deleted target");
+    expect(one(rows, 2).textContent).toContain("15.0");
+  });
+
+  it("asks for the instance picked above, and fails on its own", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [instance()] },
+      "GET /stats/history": { status: 200, body: { days: FULL } },
+      "GET /stats/outcomes": { status: 200, body: OUTCOMES },
+      "GET /stats/forecast": { status: 500, body: apiError("internal", "Forecast broke.") },
+    });
+    renderPage(<HistoryPage />, { path: "/history?instance=1", route: "/history" });
+    expect((await screen.findByRole("alert")).textContent).toContain("Forecast broke.");
+    expect(one(api.find("GET", "/stats/forecast")).url.searchParams.get("instance")).toBe("1");
+    expect(await screen.findByRole("heading", { level: 2, name: "Outcomes" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Searches spent per target" })).toBeTruthy();
   });
 });

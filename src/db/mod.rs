@@ -13,6 +13,7 @@ pub mod auth;
 pub mod bazarr;
 pub mod discover;
 pub mod dubs;
+pub mod forecast;
 pub mod history;
 pub mod hunts;
 pub mod indexers;

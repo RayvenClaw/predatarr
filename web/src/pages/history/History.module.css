@@ -31,3 +31,10 @@
   display: grid;
   gap: var(--sp-1);
 }
+
+/* A limit's name in a tile: words, so it has to fit where a figure would. */
+.limit {
+  display: block;
+  font-size: var(--fs-lg);
+  overflow-wrap: anywhere;
+}

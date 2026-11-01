@@ -405,6 +405,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::library::refresh_library_title))
         .routes(routes!(routes::history::history))
         .routes(routes!(routes::outcomes::outcomes))
+        .routes(routes!(routes::forecast::forecast))
         .routes(routes!(routes::keys::list_audit))
         .routes(routes!(routes::backup::export_config, routes::backup::restore_config))
         .routes(routes!(routes::backup::download_database))

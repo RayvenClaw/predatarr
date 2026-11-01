@@ -2240,6 +2240,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/forecast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["forecast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/history": {
         parameters: {
             query?: never;
@@ -4025,6 +4041,101 @@ export interface components {
         };
         /** @enum {string} */
         Forced: "exclude" | "include" | "only";
+        /** @description One forecast's figures. */
+        ForecastEstimate: {
+            /**
+             * Format: double
+             * @description Days until nothing waits, at the fixes seen so far. `null` when that cannot be told.
+             */
+            clear_days?: number | null;
+            /**
+             * Format: double
+             * @description Findings fixed per day. `null` on too few fixes to tell.
+             */
+            fixes_per_day?: number | null;
+            /**
+             * Format: double
+             * @description Items those searches cover per day.
+             */
+            items_per_day: number;
+            /**
+             * @description What holds the round: `daily_search_cap`, `hourly_search_cap`, `batch`, `daily_upgrade_cap`,
+             *     `indexers`, `pace`, `cooldown` or `none`.
+             */
+            limited_by: string;
+            /**
+             * Format: double
+             * @description Days to search everything that waits once. `null` when nothing can be searched.
+             */
+            round_days?: number | null;
+            /**
+             * Format: double
+             * @description Searches per day while the round lasts.
+             */
+            searches_per_day: number;
+            /** @description `clear`, `shrinking`, `growing`, `unknown` or `off`. */
+            trend: string;
+        };
+        /** @description Open findings the hunt would not search, per reason. Nothing here enters the estimate. */
+        ForecastHeld: {
+            /**
+             * Format: int64
+             * @description In a lane whose batch size is 0.
+             */
+            batch_off: number;
+            /**
+             * Format: int64
+             * @description The *arr's profile cannot reach the target, or no release in the language exists.
+             */
+            blocked: number;
+            /**
+             * Format: int64
+             * @description Attempts used up.
+             */
+            given_up: number;
+            /**
+             * Format: int64
+             * @description Ignored by a person.
+             */
+            ignored: number;
+            /**
+             * Format: int64
+             * @description Imported again and again without a fix.
+             */
+            looping: number;
+            /**
+             * Format: int64
+             * @description A fresh release check found nothing a search could use.
+             */
+            no_release: number;
+            /**
+             * Format: int64
+             * @description Of a kind this instance does not hunt, such as subtitles left to Bazarr or only reported.
+             */
+            not_hunted: number;
+        };
+        ForecastOut: {
+            instances: components["schemas"]["InstanceForecast"][];
+            targets: components["schemas"]["TargetBudget"][];
+            /**
+             * Format: int64
+             * @description Days the figures are measured over.
+             */
+            window_days: number;
+        };
+        /** @description The estimate with one setting changed. */
+        ForecastScenario: {
+            estimate: components["schemas"]["ForecastEstimate"];
+            /** Format: int32 */
+            from: number;
+            /**
+             * @description `daily_search_cap`, `hourly_search_cap`, `batch` (both batch sizes together),
+             *     `daily_upgrade_cap`, `cycle_interval` or `item_cooldown`.
+             */
+            setting: string;
+            /** Format: int32 */
+            to: number;
+        };
         /**
          * @description AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.
          * @enum {string}
@@ -4690,6 +4801,74 @@ export interface components {
             /** @description `radarr` or `sonarr`. */
             kind: string;
             name: string;
+        };
+        InstanceForecast: {
+            /**
+             * Format: int32
+             * @description Seconds an item waits after a search.
+             */
+            cooldown_secs: number;
+            /**
+             * Format: int64
+             * @description Of those, items waiting out their cooldown now.
+             */
+            cooling: number;
+            estimate: components["schemas"]["ForecastEstimate"];
+            held: components["schemas"]["ForecastHeld"];
+            /** Format: int64 */
+            instance_id: number;
+            /**
+             * Format: double
+             * @description Items one search covers, measured.
+             */
+            items_per_search: number;
+            /**
+             * Format: int64
+             * @description Of those, items without a file.
+             */
+            missing: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Of those, items no search has covered yet.
+             */
+            never_searched: number;
+            /**
+             * Format: double
+             * @description New findings on a usual day.
+             */
+            new_per_day: number;
+            /**
+             * Format: int64
+             * @description Findings below target or without a file.
+             */
+            open: number;
+            /**
+             * Format: double
+             * @description Findings fixed per day other than by hunts.
+             */
+            other_fixes_per_day: number;
+            /**
+             * Format: int64
+             * @description The busiest of the last 14 days.
+             */
+            peak_per_day: number;
+            /**
+             * Format: double
+             * @description Searches per day, averaged over the last 7 days.
+             */
+            recent_per_day: number;
+            scenarios: components["schemas"]["ForecastScenario"][];
+            /**
+             * Format: double
+             * @description Items searched per finding a hunt fixed. `null` on too few fixes.
+             */
+            searches_per_fix?: number | null;
+            /**
+             * Format: int64
+             * @description Those a search would go out for, in cooldown or not.
+             */
+            waiting: number;
         };
         InstanceOut: {
             allow_http: boolean;
@@ -7500,6 +7679,32 @@ export interface components {
              * Format: int64
              * @description `null` excludes items with this tag.
              */
+            target_id?: number | null;
+        };
+        TargetBudget: {
+            /**
+             * Format: int64
+             * @description Findings hunts fixed in the same days.
+             */
+            fixed: number;
+            /** @description `null` for a target that was deleted. */
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description Findings open now.
+             */
+            open: number;
+            /**
+             * Format: double
+             * @description Searches, each hunt's split evenly over its items.
+             */
+            searches: number;
+            /**
+             * Format: double
+             * @description Its share of the searches, 0 – 1.
+             */
+            share: number;
+            /** Format: int64 */
             target_id?: number | null;
         };
         TargetDef: {
@@ -13493,6 +13698,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceStats"][];
+                };
+            };
+        };
+    };
+    forecast: {
+        parameters: {
+            query?: {
+                /** @description Only this instance; default all. */
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

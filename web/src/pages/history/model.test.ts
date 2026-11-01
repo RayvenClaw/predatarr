@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryDay } from "../../api/queries";
-import { daysOf, parseHistory, summarize, writeHistory } from "./model";
+import {
+  daysOf,
+  formatDays,
+  formatLever,
+  formatSetting,
+  heldNotes,
+  parseHistory,
+  sameEstimate,
+  summarize,
+  writeHistory,
+} from "./model";
 
 function day(over: Partial<HistoryDay> = {}): HistoryDay {
   return {
@@ -109,5 +119,52 @@ describe("hourly range", () => {
     expect(daysOf(f)).toBe(3);
     expect(parseHistory(new URLSearchParams("hours=5")).hours).toBeNull();
     expect(daysOf(parseHistory(new URLSearchParams("hours=24")))).toBe(1);
+  });
+});
+
+describe("forecast wording", () => {
+  it("gives a length no finer than it is known", () => {
+    expect(formatDays(0.4)).toBe("Under a day");
+    expect(formatDays(1.2)).toBe("1 day");
+    expect(formatDays(40.4)).toBe("40 days");
+    expect(formatDays(59.4)).toBe("59 days");
+    expect(formatDays(120)).toBe("4 months");
+    expect(formatDays(800)).toBe("2 years");
+  });
+
+  it("calls days that read alike no change", () => {
+    expect(
+      sameEstimate({ round_days: 40.1, clear_days: 300 }, { round_days: 39.8, clear_days: 301 }),
+    ).toBe(true);
+    expect(
+      sameEstimate({ round_days: 40, clear_days: null }, { round_days: 40, clear_days: 90 }),
+    ).toBe(false);
+    expect(
+      sameEstimate({ round_days: 20, clear_days: 90 }, { round_days: 40, clear_days: 90 }),
+    ).toBe(false);
+  });
+
+  it("shows time settings as times and the rest as counts", () => {
+    expect(formatSetting("item_cooldown", 302_400)).toBe("3 days 12 h");
+    expect(formatSetting("cycle_interval", 900)).toBe("15 min");
+    expect(formatSetting("daily_search_cap", 1000)).toBe("1,000");
+    expect(formatLever("batch")).toBe("Batch sizes together");
+  });
+
+  it("names only the reasons that apply", () => {
+    const none = {
+      blocked: 0,
+      ignored: 0,
+      given_up: 0,
+      looping: 0,
+      no_release: 0,
+      not_hunted: 0,
+      batch_off: 0,
+    };
+    expect(heldNotes(none)).toEqual([]);
+    expect(heldNotes({ ...none, blocked: 1200, batch_off: 3 })).toEqual([
+      "1,200 blocked",
+      "3 with a batch size of 0",
+    ]);
   });
 });

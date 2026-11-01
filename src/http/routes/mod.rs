@@ -8,6 +8,7 @@ pub mod discover;
 pub mod dubs;
 pub mod extra_files;
 pub mod filter;
+pub mod forecast;
 pub mod formats;
 pub mod health;
 pub mod history;

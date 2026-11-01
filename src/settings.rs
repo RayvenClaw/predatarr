@@ -440,6 +440,14 @@ impl InstanceSettings {
         self.hunting_enabled && self.schedule_allows(now)
     }
 
+    /// Share of a week hunting is allowed, 0 – 1, read off every quarter of an hour.
+    pub fn hunting_share(&self) -> f64 {
+        const SLOT: i64 = 900;
+        const SLOTS: i64 = 7 * 24 * 4;
+        let open = (0..SLOTS).filter(|i| self.hunting_allowed(i * SLOT)).count();
+        open as f64 / SLOTS as f64
+    }
+
     /// Does the schedule window alone allow hunting at `now`?
     pub fn schedule_allows(&self, now: i64) -> bool {
         match self.window_mode {

@@ -19,6 +19,7 @@ import {
   Table,
 } from "../../components/ui";
 import { ChartCard } from "./cards";
+import { ForecastSection } from "./Forecast";
 import s from "./History.module.css";
 import { OutcomesSection } from "./Outcomes";
 import { formatCount, plural, NO_VALUE } from "../../lib/format";
@@ -380,6 +381,7 @@ export function HistoryPage() {
       )}
       {/* Outside the history block: its own request starts at once, and shows even when the
           history fails. */}
+      <ForecastSection instance={f.instance} />
       <OutcomesSection days={daysOf(f)} instance={f.instance} />
     </>
   );
