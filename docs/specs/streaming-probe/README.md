@@ -39,6 +39,9 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 # 3e. Downloading the video (spec 20): the saved file, its name, the film playing on.
 #     Same docker run as 3c with `node /e2e/download.cjs`. Restart the demo first: one stream per user.
 
+# 3f. Posters of the NZB Library: a frame while paused, in full screen and on stopping, an uploaded file,
+#     the list, a phone. Same docker run as 3c with `node /e2e/poster.cjs`. Restart the demo first.
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh

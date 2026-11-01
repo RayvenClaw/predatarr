@@ -1,8 +1,9 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ShownError } from "../../api/client";
 import { mockApi, type Call } from "../../test/mockApi";
-import { renderPage } from "../../test/render";
+import { currentLocation, renderPage } from "../../test/render";
 import type { Ready, Supported } from "./codec";
 import { savePosition } from "./resume";
 import { progress } from "./steps.fixture";
@@ -17,6 +18,8 @@ vi.mock("./Player", () => ({
     initialAudio: number | null;
     startAt: number;
     onCanPlay?: () => void;
+    onVideo?: (v: HTMLVideoElement | null) => void;
+    onFrame?: () => void;
   }) => (
     <div
       role="region"
@@ -28,11 +31,29 @@ vi.mock("./Player", () => ({
       <button type="button" onClick={p.onCanPlay}>
         first picture
       </button>
+      <button type="button" onClick={() => p.onVideo?.(film.video as HTMLVideoElement)}>
+        video attached
+      </button>
+      {p.onFrame && (
+        <button type="button" onClick={p.onFrame}>
+          pause button
+        </button>
+      )}
     </div>
   ),
 }));
 
 const player = () => screen.findByRole("region", { name: "Player" });
+
+const film = vi.hoisted(() => ({
+  video: {} as unknown,
+  grab: vi.fn(),
+}));
+
+vi.mock("./frame", async (real) => ({
+  ...(await real<typeof import("./frame")>()),
+  grabFrame: film.grab,
+}));
 
 function ready(over: Partial<Ready> = {}): Ready {
   return {
@@ -86,6 +107,7 @@ const info = (
   failure: failure ?? null,
   saveable: false,
   library_id: null,
+  library_poster: false,
   file_name: null,
   download_stopped: false,
   progress: progress(),
@@ -293,6 +315,130 @@ describe("preparing and failing", () => {
     renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
     await user.click(await screen.findByRole("button", { name: "Save NZB" }));
     expect(await screen.findByText(/The NZB library is full/)).toBeTruthy();
+  });
+
+  describe("a frame as the poster", () => {
+    const frame = { blob: new Blob([new Uint8Array([0xab])]), url: "data:image/webp;base64,qw==" };
+    const running = () => ({
+      readyState: 4,
+      videoWidth: 1920,
+      videoHeight: 1080,
+      currentTime: 600,
+      paused: false,
+      pause: vi.fn(),
+      play: vi.fn(async () => {}),
+    });
+    const stop = () => screen.getByRole("link", { name: "Stop and go back" });
+
+    async function watching(over: Partial<StreamInfo>, routes = {}) {
+      const user = userEvent.setup();
+      const video = running();
+      film.video = video;
+      film.grab.mockReset();
+      film.grab.mockResolvedValue(frame);
+      const api = mockApi({
+        "GET /stream/{id}": { status: 200, body: { ...info("ready", ready()), ...over } },
+        "DELETE /stream/{id}": { status: 204 },
+        "POST /stream/{id}/save": { status: 201, body: { id: 7 } },
+        "PUT /nzb-library/{id}/poster": { status: 200, body: { id: 7 } },
+        ...routes,
+      });
+      renderPage(<WatchPage supported={yes} />, {
+        path: "/watch/s1?from=library",
+        route: "/watch/:id",
+      });
+      await player();
+      await user.click(screen.getByRole("button", { name: "video attached" }));
+      return { user, api, video };
+    }
+
+    it("asks on stopping an entry with no poster, and stores the frame before leaving", async () => {
+      const { user, api, video } = await watching({ library_id: 3 });
+      await user.click(stop());
+      const dialog = await screen.findByRole("dialog");
+      expect(video.pause).toHaveBeenCalled();
+      expect(currentLocation()).toContain("/watch/s1");
+      expect(within(dialog).getByRole("img", { name: "The frame on screen" })).toBeTruthy();
+      await user.click(within(dialog).getByRole("button", { name: "Use as poster and stop" }));
+      await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
+      expect(api.find("PUT", "/nzb-library/3/poster")[0]?.body).toEqual({ data: "ab" });
+      expect(api.find("POST", "/stream/s1/save")).toHaveLength(0);
+    });
+
+    it("can stop without one, or go on watching where it was", async () => {
+      const { user, api, video } = await watching({ library_id: 3 });
+      await user.click(stop());
+      await user.click(await screen.findByRole("button", { name: "Keep watching" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(video.play).toHaveBeenCalled();
+      expect(currentLocation()).toContain("/watch/s1");
+
+      await user.click(stop());
+      await user.click(await screen.findByRole("button", { name: "Stop without poster" }));
+      await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
+      expect(api.find("PUT", "/nzb-library/3/poster")).toHaveLength(0);
+    });
+
+    it("leaves at once when there is nothing to ask", async () => {
+      const { user } = await watching({ library_id: 3, library_poster: true });
+      await user.click(stop());
+      await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
+      expect(film.grab).not.toHaveBeenCalled();
+      cleanup();
+
+      // Trying out releases from the search must not ask each time.
+      await watching({ saveable: true });
+      await user.click(stop());
+      await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      cleanup();
+
+      const blackout = await watching({ library_id: 3 });
+      film.grab.mockRejectedValue(new Error("black"));
+      await blackout.user.click(stop());
+      await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
+    });
+
+    it("takes the frame while paused, saving a release that is not in the library yet", async () => {
+      const { user, api } = await watching({ saveable: true });
+      await user.click(screen.getByRole("button", { name: "pause button" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/saved to the library along with it/)).toBeTruthy();
+      await user.click(within(dialog).getByRole("button", { name: "Use as poster" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(api.find("POST", "/stream/s1/save")).toHaveLength(1);
+      expect(api.find("PUT", "/nzb-library/7/poster")).toHaveLength(1);
+      expect(await screen.findByText("Has a poster")).toBeTruthy();
+      expect(currentLocation()).toContain("/watch/s1");
+    });
+
+    it("offers no frame where there is nowhere to put it, and says why one failed", async () => {
+      await watching({ saveable: false });
+      expect(screen.queryByRole("button", { name: "pause button" })).toBeNull();
+      cleanup();
+
+      const { user } = await watching({ library_id: 3 });
+      film.grab.mockRejectedValue(new ShownError("This frame is black."));
+      await user.click(screen.getByRole("button", { name: "pause button" }));
+      expect(await screen.findByText(/This frame is black/)).toBeTruthy();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("keeps the dialog open when the poster cannot be stored", async () => {
+      const { user } = await watching(
+        { library_id: 3 },
+        {
+          "PUT /nzb-library/{id}/poster": {
+            status: 413,
+            body: { error: { code: "too_large", message: "Too large.", request_id: "r" } },
+          },
+        },
+      );
+      await user.click(stop());
+      await user.click(await screen.findByRole("button", { name: "Use as poster and stop" }));
+      expect(await screen.findByText(/Too large/)).toBeTruthy();
+      expect(currentLocation()).toContain("/watch/s1");
+    });
   });
 
   it("goes back to the library, and skips the indexer step, for a stream started there", async () => {

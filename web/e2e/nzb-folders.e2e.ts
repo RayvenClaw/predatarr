@@ -26,6 +26,7 @@ async function standInEntry(page: Page) {
     saved_at: 1_800_000_000,
     last_played_at: null,
     folder_id: folder,
+    poster_version: null,
   });
   await page.route(/\/api\/v1\/nzb-library$/, (route) => route.fulfill({ json: [entry()] }));
   await page.route(/\/api\/v1\/nzb-library\/77\/move$/, async (route) => {

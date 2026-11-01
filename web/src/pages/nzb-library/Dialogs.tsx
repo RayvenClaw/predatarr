@@ -1,14 +1,23 @@
-/** The dialogs of the NZB Library page: a name, a place, an icon. */
+/** The dialogs of the NZB Library page: a name, a place, an icon, a poster. */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type ChangeEvent, type FormEvent } from "react";
+import { useId, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
 import { Button, ErrorText, Field, Loading, Modal, Select, ui } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { FolderIcon, useIconLibrary } from "./FolderIcon";
-import { fitted, hex, IMAGE_TYPES } from "./image";
-import { childrenOf, MAX_DEPTH, NAME_MAX, NZB_LIBRARY_KEY, pathTo, type NzbFolder } from "./model";
+import { fitted, hex, IMAGE_TYPES, posterFrom, setPoster } from "./image";
+import {
+  childrenOf,
+  MAX_DEPTH,
+  NAME_MAX,
+  NZB_LIBRARY_KEY,
+  pathTo,
+  type NzbEntry,
+  type NzbFolder,
+} from "./model";
 import s from "./NzbLibrary.module.css";
+import { posterUrl } from "./Poster";
 
 /** Icons a search shows at once: past that, more words beat more scrolling. */
 const ICONS_SHOWN = 96;
@@ -151,6 +160,94 @@ export function MoveDialog({
         </Field>
       )}
       {run.error && <ErrorText error={run.error} />}
+    </Modal>
+  );
+}
+
+/** Shows an entry's poster large, takes a new one from a file, or removes it. */
+export function PosterDialog({ entry, onClose }: { entry: NzbEntry; onClose: () => void }) {
+  const queryClient = useQueryClient();
+  const [dropping, setDropping] = useState(false);
+  const fileId = useId();
+  const src = posterUrl(entry);
+  const change = useMutation({
+    mutationFn: async (file: File | null) => {
+      if (file) await setPoster(entry.id, await posterFrom(file));
+      else {
+        const params = { path: { id: entry.id } };
+        await unwrap(api.DELETE("/api/v1/nzb-library/{id}/poster", { params }));
+      }
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
+      onClose();
+    },
+  });
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) change.mutate(file);
+  };
+  const over = (e: DragEvent) => {
+    e.preventDefault();
+    setDropping(true);
+  };
+  const drop = (e: DragEvent) => {
+    e.preventDefault();
+    setDropping(false);
+    const file = e.dataTransfer.files[0];
+    if (file && !change.isPending) change.mutate(file);
+  };
+  return (
+    <Modal
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title="Poster"
+      description={entry.name}
+      busy={change.isPending}
+      footer={
+        <>
+          {src && (
+            <Button
+              className={s.posterRemove}
+              disabled={change.isPending}
+              onClick={() => change.mutate(null)}
+            >
+              Remove poster
+            </Button>
+          )}
+          <Button disabled={change.isPending} onClick={onClose}>
+            Close
+          </Button>
+          <label className={s.upload} htmlFor={fileId}>
+            {src ? "Replace image" : "Upload image"}
+            <input
+              id={fileId}
+              className="visually-hidden"
+              type="file"
+              accept={IMAGE_TYPES}
+              disabled={change.isPending}
+              onChange={pick}
+            />
+          </label>
+        </>
+      }
+    >
+      <div
+        className={s.posterDrop}
+        data-dropping={dropping}
+        onDragOver={over}
+        onDragLeave={() => setDropping(false)}
+        onDrop={drop}
+      >
+        {src ? (
+          <img className={s.posterLarge} src={src} alt="" />
+        ) : (
+          <p>Drop an image here, or pause a stream of this release and use its frame.</p>
+        )}
+      </div>
+      <p className={ui.hint}>The list shows the middle of the picture, in a poster's shape.</p>
+      {change.error && <ErrorText error={change.error} />}
     </Modal>
   );
 }

@@ -24,7 +24,7 @@ import {
   ui,
 } from "../../components/ui";
 import { formatBytes, formatCount, NO_VALUE, plural } from "../../lib/format";
-import { IconDialog, MoveDialog, NameDialog } from "./Dialogs";
+import { IconDialog, MoveDialog, NameDialog, PosterDialog } from "./Dialogs";
 import { DragProvider, takes, useDragSource, type Dragged } from "./dnd";
 import { FolderIcon } from "./FolderIcon";
 import { FolderPath, FolderTiles, FolderTree, type Go } from "./Folders";
@@ -45,13 +45,14 @@ import {
   type Sort,
 } from "./model";
 import s from "./NzbLibrary.module.css";
+import { posterUrl, PosterThumb } from "./Poster";
 
 /** Rows shown at first and added by "Load more". */
 const ROWS = 200;
 
 /** A dialog of the page: what it works on. */
 type Open =
-  | { what: "rename-entry" | "move-entry"; entry: NzbEntry }
+  | { what: "rename-entry" | "move-entry" | "poster"; entry: NzbEntry }
   | { what: "new-folder"; parent: number | null }
   | { what: "rename-folder" | "move-folder" | "icon"; folder: NzbFolder };
 
@@ -60,12 +61,14 @@ function Row({
   path,
   onRename,
   onMove,
+  onPoster,
 }: {
   entry: NzbEntry;
   /** Where it sits, when the list spans several folders. */
   path?: string;
   onRename: () => void;
   onMove: () => void;
+  onPoster: () => void;
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -77,6 +80,16 @@ function Row({
   const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
   return (
     <tr className={s.row} {...source}>
+      <td className={s.posterCell}>
+        <button
+          type="button"
+          className={s.posterButton}
+          onClick={onPoster}
+          aria-label={`Poster of ${entry.name}`}
+        >
+          <PosterThumb src={posterUrl(entry)} />
+        </button>
+      </td>
       <th scope="row" className={s.name}>
         {entry.name}
         {path && <span className={s.where}>{path}</span>}
@@ -91,44 +104,46 @@ function Row({
       </td>
       <td className={s.actions}>
         {watch.error && <ErrorText error={watch.error} />}
-        <Button
-          size="sm"
-          variant="primary"
-          busy={watch.isPending}
-          onClick={() => watch.mutate()}
-          aria-label={`Watch ${entry.name}`}
-        >
-          Watch
-        </Button>
-        <a
-          className={buttonClass("secondary", "sm")}
-          draggable={false}
-          href={`${baseUrl()}/api/v1/nzb-library/${entry.id}/download`}
-          download
-          aria-label={`Download ${entry.name}`}
-        >
-          Download
-        </a>
-        <Button size="sm" onClick={onMove} aria-label={`Move ${entry.name}`}>
-          Move
-        </Button>
-        <Button size="sm" onClick={onRename} aria-label={`Rename ${entry.name}`}>
-          Rename
-        </Button>
-        <Confirm
-          trigger={
-            <Button size="sm" variant="danger" aria-label={`Delete ${entry.name}`}>
-              Delete
-            </Button>
-          }
-          title="Delete this NZB?"
-          description={`${entry.name} leaves the library. You would have to find it on an indexer again.`}
-          confirmLabel="Delete"
-          onConfirm={async () => {
-            await unwrap(api.DELETE("/api/v1/nzb-library/{id}", params));
-            await queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
-          }}
-        />
+        <div className={s.actionButtons}>
+          <Button
+            size="sm"
+            variant="primary"
+            busy={watch.isPending}
+            onClick={() => watch.mutate()}
+            aria-label={`Watch ${entry.name}`}
+          >
+            Watch
+          </Button>
+          <a
+            className={buttonClass("secondary", "sm")}
+            draggable={false}
+            href={`${baseUrl()}/api/v1/nzb-library/${entry.id}/download`}
+            download
+            aria-label={`Download ${entry.name}`}
+          >
+            Download
+          </a>
+          <Button size="sm" onClick={onMove} aria-label={`Move ${entry.name}`}>
+            Move
+          </Button>
+          <Button size="sm" onClick={onRename} aria-label={`Rename ${entry.name}`}>
+            Rename
+          </Button>
+          <Confirm
+            trigger={
+              <Button size="sm" variant="danger" aria-label={`Delete ${entry.name}`}>
+                Delete
+              </Button>
+            }
+            title="Delete this NZB?"
+            description={`${entry.name} leaves the library. You would have to find it on an indexer again.`}
+            confirmLabel="Delete"
+            onConfirm={async () => {
+              await unwrap(api.DELETE("/api/v1/nzb-library/{id}", params));
+              await queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
+            }}
+          />
+        </div>
       </td>
     </tr>
   );
@@ -309,6 +324,9 @@ export function NzbLibraryPage() {
               <table className={cx(ui.table, s.list)} aria-label="Saved NZB files">
                 <thead>
                   <tr>
+                    <th scope="col">
+                      <span className="visually-hidden">Poster</span>
+                    </th>
                     <th scope="col">Name</th>
                     <th scope="col">Indexer</th>
                     <th scope="col">Size</th>
@@ -327,6 +345,7 @@ export function NzbLibraryPage() {
                       path={filtering ? pathName(e.folder_id) : undefined}
                       onRename={() => setOpen({ what: "rename-entry", entry: e })}
                       onMove={() => setOpen({ what: "move-entry", entry: e })}
+                      onPoster={() => setOpen({ what: "poster", entry: e })}
                     />
                   ))}
                 </tbody>
@@ -444,6 +463,7 @@ export function NzbLibraryPage() {
           }}
         />
       )}
+      {open?.what === "poster" && <PosterDialog entry={open.entry} onClose={close} />}
       {open?.what === "new-folder" && (
         <NameDialog
           title={open.parent === null ? "New folder" : "New subfolder"}

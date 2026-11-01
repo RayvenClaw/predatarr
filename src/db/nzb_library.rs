@@ -25,9 +25,14 @@ pub struct EntryRow {
     pub created_at: i64,
     pub last_played_at: Option<i64>,
     pub folder_id: i64,
+    pub poster_version: Option<String>,
 }
 
-const COLUMNS: &str = "id, name, indexer, files, posted_bytes, nzb_bytes, created_at, last_played_at, folder_id";
+/// Reads no sealed column and no image: the poster's version sits ahead of its bytes.
+const ENTRIES: &str =
+    "SELECT l.id, l.name, l.indexer, l.files, l.posted_bytes, l.nzb_bytes, l.created_at, l.last_played_at,
+        l.folder_id, p.image_version AS poster_version
+     FROM nzb_library l LEFT JOIN nzb_poster p ON p.entry_id = l.id";
 
 /// What a stream or a download needs of an entry.
 #[derive(sqlx::FromRow)]
@@ -61,9 +66,9 @@ pub struct FolderRow {
 
 const FOLDER_COLUMNS: &str = "id, parent_id, name, icon, image_version";
 
-/// An uploaded folder image, as it was checked on the way in.
+/// An uploaded image of a folder or an entry, as it was checked on the way in.
 #[derive(sqlx::FromRow)]
-pub struct FolderImage {
+pub struct StoredImage {
     pub image_type: String,
     pub image_version: String,
     pub image: Vec<u8>,
@@ -127,16 +132,11 @@ pub enum Inserted {
 
 /// Newest first.
 pub async fn list(db: &SqlitePool) -> Result<Vec<EntryRow>, sqlx::Error> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM nzb_library ORDER BY created_at DESC, id DESC")))
-        .fetch_all(db)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{ENTRIES} ORDER BY l.created_at DESC, l.id DESC"))).fetch_all(db).await
 }
 
 pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<EntryRow>, sqlx::Error> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM nzb_library WHERE id = ?")))
-        .bind(id)
-        .fetch_optional(db)
-        .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{ENTRIES} WHERE l.id = ?"))).bind(id).fetch_optional(db).await
 }
 
 pub async fn sealed(db: &SqlitePool, id: i64) -> Result<Option<SealedRow>, sqlx::Error> {
@@ -154,6 +154,17 @@ pub async fn digest(db: &SqlitePool, id: i64) -> Result<Option<Vec<u8>>, sqlx::E
 /// The entry holding the NZB with this digest.
 pub async fn id_of(db: &SqlitePool, digest: &[u8; 32]) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar("SELECT id FROM nzb_library WHERE digest = ?").bind(digest.as_slice()).fetch_optional(db).await
+}
+
+/// The entry holding the NZB with this digest, and whether it has a poster.
+pub async fn saved_as(db: &SqlitePool, digest: &[u8; 32]) -> Result<Option<(i64, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT l.id, p.entry_id IS NOT NULL FROM nzb_library l LEFT JOIN nzb_poster p ON p.entry_id = l.id
+         WHERE l.digest = ?",
+    )
+    .bind(digest.as_slice())
+    .fetch_optional(db)
+    .await
 }
 
 /// Stores an entry unless its NZB is already saved or the library is full, in one write transaction so
@@ -317,7 +328,7 @@ pub async fn set_icon(db: &SqlitePool, id: i64, icon: Option<&str>) -> Result<bo
 }
 
 /// Shows an uploaded image instead of an icon. Whether the folder existed.
-pub async fn set_image(db: &SqlitePool, id: i64, image: &FolderImage) -> Result<bool, sqlx::Error> {
+pub async fn set_image(db: &SqlitePool, id: i64, image: &StoredImage) -> Result<bool, sqlx::Error> {
     let done =
         sqlx::query("UPDATE nzb_folder SET icon = NULL, image = ?, image_type = ?, image_version = ? WHERE id = ?")
             .bind(&image.image)
@@ -329,8 +340,37 @@ pub async fn set_image(db: &SqlitePool, id: i64, image: &FolderImage) -> Result<
     Ok(done.rows_affected() > 0)
 }
 
-pub async fn image(db: &SqlitePool, id: i64) -> Result<Option<FolderImage>, sqlx::Error> {
+pub async fn image(db: &SqlitePool, id: i64) -> Result<Option<StoredImage>, sqlx::Error> {
     sqlx::query_as("SELECT image_type, image_version, image FROM nzb_folder WHERE id = ? AND image IS NOT NULL")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Sets or replaces an entry's poster. Whether the entry exists.
+pub async fn set_poster(db: &SqlitePool, id: i64, image: &StoredImage) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "INSERT INTO nzb_poster (entry_id, image_type, image_version, image)
+         SELECT id, ?, ?, ? FROM nzb_library WHERE id = ?
+         ON CONFLICT (entry_id) DO UPDATE SET
+             image_type = excluded.image_type, image_version = excluded.image_version, image = excluded.image",
+    )
+    .bind(&image.image_type)
+    .bind(&image.image_version)
+    .bind(&image.image)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+pub async fn clear_poster(db: &SqlitePool, id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM nzb_poster WHERE entry_id = ?").bind(id).execute(db).await?;
+    Ok(())
+}
+
+pub async fn poster(db: &SqlitePool, id: i64) -> Result<Option<StoredImage>, sqlx::Error> {
+    sqlx::query_as("SELECT image_type, image_version, image FROM nzb_poster WHERE entry_id = ?")
         .bind(id)
         .fetch_optional(db)
         .await

@@ -7,7 +7,7 @@
 import { HlsJsVideo } from "@videojs/react/media/hlsjs-video";
 import { VideoPlayer, VideoSkin } from "@videojs/react/video";
 import "@videojs/react/video/skin.css";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { baseUrl } from "../../api/client";
 import type { Ready } from "./codec";
 import { PlayerExtras, type Resume } from "./PlayerExtras";
@@ -23,6 +23,8 @@ export function Player({
   startAt,
   trying = false,
   onCanPlay,
+  onVideo,
+  onFrame,
 }: {
   id: string;
   ready: Ready;
@@ -31,7 +33,16 @@ export function Player({
   /** The film plays under another name ("Try anyway"): hls.js must not re-check the real one. */
   trying?: boolean;
   onCanPlay?: () => void;
+  /** The element playing the film, for taking a frame of it. */
+  onVideo?: (video: HTMLVideoElement | null) => void;
+  /** The picture on screen can become a poster: the button for it shows while paused. */
+  onFrame?: () => void;
 }) {
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    onVideo?.(stage.current?.querySelector("video") ?? null);
+    return () => onVideo?.(null);
+  }, [onVideo]);
   const [plan, setPlan] = useState<Plan>({ audio: initialAudio, startAt, autoPlay: true });
   const query = plan.audio === null ? "" : `?audio=${plan.audio}`;
   const src = `${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}/master.m3u8${query}`;
@@ -42,7 +53,7 @@ export function Player({
     setPlan({ audio, startAt: resume.time, autoPlay: !resume.paused });
 
   return (
-    <div className={s.stage}>
+    <div ref={stage} className={s.stage}>
       <VideoPlayer title={ready.release_name}>
         <VideoSkin className={s.skin}>
           <HlsJsVideo
@@ -68,6 +79,7 @@ export function Player({
             audio={plan.audio}
             onSwitchAudio={switchAudio}
             onCanPlay={onCanPlay}
+            onFrame={onFrame}
           />
         </VideoSkin>
       </VideoPlayer>

@@ -342,6 +342,11 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::nzb_library::move_nzb_folder))
         .routes(routes!(routes::nzb_library::set_nzb_folder_icon, routes::nzb_library::clear_nzb_folder_icon))
         .routes(routes!(routes::nzb_library::get_nzb_folder_image, routes::nzb_library::set_nzb_folder_image))
+        .routes(routes!(
+            routes::nzb_library::get_nzb_poster,
+            routes::nzb_library::set_nzb_poster,
+            routes::nzb_library::clear_nzb_poster
+        ))
         .routes(routes!(routes::prowlarr::inventory))
         .routes(routes!(routes::indexers::indexer_usage))
         .routes(routes!(routes::indexers::indexer_stats))
@@ -669,7 +674,7 @@ fn https_location(st: &AppState, req: &Request) -> Option<HeaderValue> {
 
 /// Every request body is capped before routing: at `MAX_BODY_BYTES`, `RESTORE_MAX_BYTES` for
 /// `POST {base}/api/v1/backup/config`, `HOOK_MAX_BYTES` for a webhook call, or
-/// `IMAGE_BODY_MAX_BYTES` for an NZB Library folder's image. A longer `Content-Length` is refused unread, a longer
+/// `IMAGE_BODY_MAX_BYTES` for an NZB Library image. A longer `Content-Length` is refused unread, a longer
 /// chunked body stops at the cap, and `Json`/`ApiJson` read no further either.
 async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let rest = req.uri().path().strip_prefix(st.cfg.base_path.trim_end_matches('/'));

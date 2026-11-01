@@ -1,11 +1,17 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { takes } from "./dnd";
 import { fits, pathTo, subtree, arrange, type NzbEntry, type NzbFolder } from "./model";
 import { NzbLibraryPage } from "./NzbLibraryPage";
+
+// jsdom has no canvas: image.test.ts covers the encoding, this file what the page does with it.
+vi.mock("./image", async (real) => ({
+  ...(await real<typeof import("./image")>()),
+  posterFrom: async (file: File) => new Blob([await file.arrayBuffer()], { type: "image/webp" }),
+}));
 
 const entry = (over: Partial<NzbEntry> = {}): NzbEntry => ({
   id: 1,
@@ -17,6 +23,7 @@ const entry = (over: Partial<NzbEntry> = {}): NzbEntry => ({
   saved_at: 1_800_000_000,
   last_played_at: null,
   folder_id: 1,
+  poster_version: null,
   ...over,
 });
 
@@ -422,6 +429,72 @@ describe("the NZB Library page", () => {
     const download = within(row).getByRole("link", { name: `Download ${entry().name}` });
     expect(download.getAttribute("href")).toMatch(/\/api\/v1\/nzb-library\/1\/download$/);
     expect(download.hasAttribute("download")).toBe(true);
+  });
+
+  it("shows a poster in its row, lazily, under a URL that names its version", async () => {
+    page({
+      "GET /nzb-library": {
+        status: 200,
+        body: [entry({ poster_version: "abc" }), entry({ id: 2, name: "Other.Film" })],
+      },
+    });
+    const button = await screen.findByRole("button", { name: `Poster of ${entry().name}` });
+    const image = button.querySelector("img") as HTMLImageElement;
+    expect(image.getAttribute("src")).toMatch(/\/api\/v1\/nzb-library\/1\/poster\?v=abc$/);
+    expect(image.getAttribute("loading")).toBe("lazy");
+    expect(image.getAttribute("draggable")).toBe("false");
+    const empty = screen.getByRole("button", { name: "Poster of Other.Film" });
+    expect(empty.querySelector("img")).toBeNull();
+  });
+
+  it("uploads a poster as hex and shows it in the list at once", async () => {
+    const user = userEvent.setup();
+    let poster: string | null = null;
+    const api = page({
+      "GET /nzb-library": () => ({ status: 200, body: [entry({ poster_version: poster })] }),
+      "PUT /nzb-library/{id}/poster": () => {
+        poster = "v2";
+        return { status: 200, body: entry({ poster_version: poster }) };
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: `Poster of ${entry().name}` }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(entry().name)).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Remove poster" })).toBeNull();
+    const file = new File([new Uint8Array([0xab, 0x01])], "p.png", { type: "image/png" });
+    await user.upload(within(dialog).getByLabelText("Upload image"), file);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(api.find("PUT", "/nzb-library/1/poster")[0]?.body).toEqual({ data: "ab01" });
+    const button = await screen.findByRole("button", { name: `Poster of ${entry().name}` });
+    await waitFor(() =>
+      expect(button.querySelector("img")?.getAttribute("src")).toMatch(/poster\?v=v2$/),
+    );
+  });
+
+  it("takes a poster dropped on the dialog", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry()] },
+      "PUT /nzb-library/{id}/poster": { status: 200, body: entry({ poster_version: "v" }) },
+    });
+    await user.click(await screen.findByRole("button", { name: `Poster of ${entry().name}` }));
+    const zone = screen.getByText(/Drop an image here/).parentElement as HTMLElement;
+    const file = new File([new Uint8Array([1])], "p.png", { type: "image/png" });
+    fireEvent.drop(zone, { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/1/poster")).toHaveLength(1));
+  });
+
+  it("removes a poster, and shows why a change failed", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry({ poster_version: "abc" })] },
+      "DELETE /nzb-library/{id}/poster": { status: 400, body: apiError("invalid", "Not now.") },
+    });
+    await user.click(await screen.findByRole("button", { name: `Poster of ${entry().name}` }));
+    await user.click(screen.getByRole("button", { name: "Remove poster" }));
+    expect(await screen.findByText(/Not now/)).toBeTruthy();
+    expect(api.find("DELETE", "/nzb-library/1/poster")).toHaveLength(1);
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
   it("starts a stream that knows it came from the library", async () => {

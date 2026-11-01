@@ -31,6 +31,7 @@ pub async fn nzb_library(State(st): State<AppState>) -> Result<Json<Value>, ApiE
                 "saved_at": r.created_at,
                 "last_played_at": r.last_played_at,
                 "folder_id": r.folder_id,
+                "poster": r.poster_version.is_some(),
             })
         })
         .collect();

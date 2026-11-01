@@ -196,7 +196,10 @@ export async function unwrap<T>(
 }
 
 /** The message to show for any thrown value. */
+/** A failure in the browser whose text is written for the person reading it. */
+export class ShownError extends Error {}
+
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) return e.message;
+  if (e instanceof ApiError || e instanceof ShownError) return e.message;
   return "Something went wrong.";
 }

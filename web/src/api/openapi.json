@@ -6280,7 +6280,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NzbFolderUpload"
+                "$ref": "#/components/schemas/NzbImageUpload"
               }
             }
           },
@@ -6538,6 +6538,159 @@
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/{id}/poster": {
+      "get": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "The poster of an entry.",
+        "operationId": "get_nzb_poster",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "description": "The version the URL names; such a URL is cached for good.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Sets or replaces the poster the list shows for an entry.",
+        "operationId": "set_nzb_poster",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NzbImageUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a PNG, JPEG, GIF or WebP file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Takes an entry's poster away.",
+        "operationId": "clear_nzb_poster",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -17060,6 +17213,13 @@
             "format": "int64",
             "description": "What the release weighs on Usenet."
           },
+          "poster_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The poster's version, when there is one: pass it as `v` to the poster route."
+          },
           "saved_at": {
             "type": "integer",
             "format": "int64"
@@ -17157,7 +17317,7 @@
         },
         "additionalProperties": false
       },
-      "NzbFolderUpload": {
+      "NzbImageUpload": {
         "type": "object",
         "required": [
           "data"
@@ -20982,6 +21142,7 @@
           "phase",
           "progress",
           "saveable",
+          "library_poster",
           "download_stopped"
         ],
         "properties": {
@@ -21016,6 +21177,10 @@
             ],
             "format": "int64",
             "description": "The NZB Library entry holding this NZB, if it is saved."
+          },
+          "library_poster": {
+            "type": "boolean",
+            "description": "That entry has a poster."
           },
           "phase": {
             "type": "string"

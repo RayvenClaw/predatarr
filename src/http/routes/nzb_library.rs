@@ -22,7 +22,7 @@ use super::torznab::served;
 use super::valid_id;
 use crate::db::auth::audit;
 use crate::db::nzb_library::{
-    self as db, EntryRow, FolderError, FolderImage, FolderRow, Inserted, NewEntry, SealedRow,
+    self as db, EntryRow, FolderError, FolderRow, Inserted, NewEntry, SealedRow, StoredImage,
 };
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
@@ -35,16 +35,17 @@ const NAME_MAX: usize = 255;
 const UNNAMED: &str = "Unnamed release";
 /// A name of the icon library the GUI uses: letters and digits.
 const ICON_MAX: usize = 64;
-/// What an uploaded folder image weighs at most. The GUI shrinks a larger one first.
+/// What an uploaded image weighs at most. The GUI shrinks a larger one first.
 pub const IMAGE_MAX_BYTES: usize = 1024 * 1024;
 /// A request carrying that image: it travels as hex in JSON, so the CSRF guard needs no exception.
 pub const IMAGE_BODY_MAX_BYTES: usize = 2 * IMAGE_MAX_BYTES + 256;
 
-/// Whether this is the route that takes a folder image, whose body is larger than the others'.
+/// Whether this is a route that takes an image, whose body is larger than the others'.
 pub fn is_image_path(path: &str) -> bool {
-    path.strip_prefix("/api/v1/nzb-library/folders/")
-        .and_then(|rest| rest.strip_suffix("/image"))
-        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    let Some(rest) = path.strip_prefix("/api/v1/nzb-library/") else { return false };
+    let folder = rest.strip_prefix("folders/").and_then(|r| r.strip_suffix("/image"));
+    let id = folder.or_else(|| rest.strip_suffix("/poster"));
+    id.is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[derive(Serialize, ToSchema)]
@@ -61,6 +62,8 @@ pub struct NzbEntry {
     pub saved_at: i64,
     pub last_played_at: Option<i64>,
     pub folder_id: i64,
+    /// The poster's version, when there is one: pass it as `v` to the poster route.
+    pub poster_version: Option<String>,
 }
 
 impl From<EntryRow> for NzbEntry {
@@ -75,6 +78,7 @@ impl From<EntryRow> for NzbEntry {
             saved_at: r.created_at,
             last_played_at: r.last_played_at,
             folder_id: r.folder_id,
+            poster_version: r.poster_version,
         }
     }
 }
@@ -137,13 +141,13 @@ pub struct NzbFolderIcon {
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
-pub struct NzbFolderUpload {
+pub struct NzbImageUpload {
     /// The file, in hex: PNG, JPEG, GIF or WebP, 1 MiB at most.
     pub data: String,
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
-pub struct FolderImageQuery {
+pub struct ImageQuery {
     /// The version the URL names; such a URL is cached for good.
     pub v: Option<String>,
 }
@@ -160,6 +164,28 @@ impl From<FolderError> for ApiError {
             FolderError::Full => refused("folders_full", "The library holds as many folders as it can."),
         }
     }
+}
+
+/// An image as it came in: hex in JSON, told by its bytes, and named by its digest.
+fn checked_image(data: &str) -> Result<StoredImage, ApiError> {
+    if data.len() > 2 * IMAGE_MAX_BYTES {
+        return Err(ApiError::PAYLOAD_TOO_LARGE);
+    }
+    let image = crate::hex::decode(data).ok_or(ApiError::INVALID_REQUEST)?;
+    let image_type = image_type(&image).ok_or(ApiError::invalid("Use a PNG, JPEG, GIF or WebP image."))?;
+    let image_version = crate::hex::encode(&Sha256::digest(&image)[..16]);
+    Ok(StoredImage { image_type: image_type.to_owned(), image_version, image })
+}
+
+/// An image on its way out. A URL naming the current version never changes; any other may.
+fn image_answer(image: StoredImage, asked: Option<&str>) -> Response {
+    let cache = if asked == Some(image.image_version.as_str()) {
+        "private, max-age=31536000, immutable"
+    } else {
+        "private, no-cache"
+    };
+    let etag = format!("\"{}\"", image.image_version);
+    ([(CONTENT_TYPE, image.image_type), (CACHE_CONTROL, cache.to_owned()), (ETAG, etag)], image.image).into_response()
 }
 
 /// The type of an image, from its first bytes. What the client calls it does not count: only these four
@@ -532,7 +558,7 @@ pub async fn clear_nzb_folder_icon(
 
 /// Shows an uploaded image instead of an icon.
 #[utoipa::path(
-    put, path = "/api/v1/nzb-library/folders/{id}/image", tag = "nzb-library", request_body = NzbFolderUpload,
+    put, path = "/api/v1/nzb-library/folders/{id}/image", tag = "nzb-library", request_body = NzbImageUpload,
     params(("id" = i64, Path)),
     responses(
         (status = 200, body = NzbFolder),
@@ -545,17 +571,10 @@ pub async fn set_nzb_folder_image(
     State(st): State<AppState>,
     p: Principal,
     Path(id): Path<i64>,
-    ApiJson(req): ApiJson<NzbFolderUpload>,
+    ApiJson(req): ApiJson<NzbImageUpload>,
 ) -> Result<Json<NzbFolder>, ApiError> {
     let id = valid_id(id)?;
-    if req.data.len() > 2 * IMAGE_MAX_BYTES {
-        return Err(ApiError::PAYLOAD_TOO_LARGE);
-    }
-    let image = crate::hex::decode(&req.data).ok_or(ApiError::INVALID_REQUEST)?;
-    let image_type = image_type(&image).ok_or(ApiError::invalid("Use a PNG, JPEG, GIF or WebP image."))?;
-    let image_version = crate::hex::encode(&Sha256::digest(&image)[..16]);
-    let row = FolderImage { image_type: image_type.to_owned(), image_version, image };
-    if !db::set_image(&st.db, id, &row).await? {
+    if !db::set_image(&st.db, id, &checked_image(&req.data)?).await? {
         return Err(ApiError::NOT_FOUND);
     }
     audit_folder(&st, &p, "nzb_library.folder_icon", id).await?;
@@ -565,28 +584,82 @@ pub async fn set_nzb_folder_image(
 /// The uploaded image of a folder.
 #[utoipa::path(
     get, path = "/api/v1/nzb-library/folders/{id}/image", tag = "nzb-library",
-    params(("id" = i64, Path), FolderImageQuery),
+    params(("id" = i64, Path), ImageQuery),
     responses((status = 200, content_type = "image/png"), (status = 404, body = ErrorBody)),
 )]
 pub async fn get_nzb_folder_image(
     State(st): State<AppState>,
     _: Principal,
     Path(id): Path<i64>,
-    Query(q): Query<FolderImageQuery>,
+    Query(q): Query<ImageQuery>,
 ) -> Result<Response, ApiError> {
     if q.v.as_ref().is_some_and(|v| v.len() > 32) {
         return Err(ApiError::NOT_FOUND);
     }
     let image = db::image(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
-    // A URL naming the current version never changes; any other may.
-    let cache = if q.v.as_deref() == Some(image.image_version.as_str()) {
-        "private, max-age=31536000, immutable"
-    } else {
-        "private, no-cache"
-    };
-    let etag = format!("\"{}\"", image.image_version);
-    Ok(([(CONTENT_TYPE, image.image_type), (CACHE_CONTROL, cache.to_owned()), (ETAG, etag)], image.image)
-        .into_response())
+    Ok(image_answer(image, q.v.as_deref()))
+}
+
+/// Sets or replaces the poster the list shows for an entry.
+#[utoipa::path(
+    put, path = "/api/v1/nzb-library/{id}/poster", tag = "nzb-library", request_body = NzbImageUpload,
+    params(("id" = i64, Path)),
+    responses(
+        (status = 200, body = NzbEntry),
+        (status = 400, body = ErrorBody, description = "Not a PNG, JPEG, GIF or WebP file"),
+        (status = 404, body = ErrorBody),
+        (status = 413, body = ErrorBody),
+    ),
+)]
+pub async fn set_nzb_poster(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<NzbImageUpload>,
+) -> Result<Json<NzbEntry>, ApiError> {
+    let id = valid_id(id)?;
+    if !db::set_poster(&st.db, id, &checked_image(&req.data)?).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    audit(&st.db, crate::now(), &p.actor(), "nzb_library.poster", Some(&id.to_string()), json!({})).await?;
+    Ok(Json(db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?.into()))
+}
+
+/// Takes an entry's poster away.
+#[utoipa::path(
+    delete, path = "/api/v1/nzb-library/{id}/poster", tag = "nzb-library",
+    params(("id" = i64, Path)),
+    responses((status = 200, body = NzbEntry), (status = 404, body = ErrorBody)),
+)]
+pub async fn clear_nzb_poster(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<NzbEntry>, ApiError> {
+    let id = valid_id(id)?;
+    db::clear_poster(&st.db, id).await?;
+    let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    audit(&st.db, crate::now(), &p.actor(), "nzb_library.poster", Some(&id.to_string()), json!({})).await?;
+    Ok(Json(row.into()))
+}
+
+/// The poster of an entry.
+#[utoipa::path(
+    get, path = "/api/v1/nzb-library/{id}/poster", tag = "nzb-library",
+    params(("id" = i64, Path), ImageQuery),
+    responses((status = 200, content_type = "image/webp"), (status = 404, body = ErrorBody)),
+)]
+pub async fn get_nzb_poster(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+    Query(q): Query<ImageQuery>,
+) -> Result<Response, ApiError> {
+    if q.v.as_ref().is_some_and(|v| v.len() > 32) {
+        return Err(ApiError::NOT_FOUND);
+    }
+    let image = db::poster(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    Ok(image_answer(image, q.v.as_deref()))
 }
 
 /// Starts a stream of an entry, or joins the one running. No search, no indexer, no grab.
@@ -649,10 +722,16 @@ mod tests {
     }
 
     #[test]
-    fn the_image_route_is_the_only_one_with_the_larger_body() {
+    fn the_image_routes_are_the_only_ones_with_the_larger_body() {
         assert!(is_image_path("/api/v1/nzb-library/folders/12/image"));
+        assert!(is_image_path("/api/v1/nzb-library/12/poster"));
         for other in [
             "/api/v1/nzb-library/folders/12",
+            "/api/v1/nzb-library/12",
+            "/api/v1/nzb-library//poster",
+            "/api/v1/nzb-library/folders/12/poster",
+            "/api/v1/nzb-library/1/image",
+            "/api/v1/stream/12/poster",
             "/api/v1/nzb-library/folders//image",
             "/api/v1/nzb-library/folders/1/2/image",
         ] {

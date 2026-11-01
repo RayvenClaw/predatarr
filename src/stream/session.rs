@@ -409,6 +409,8 @@ pub struct StreamInfo {
     pub saveable: bool,
     /// The NZB Library entry holding this NZB, if it is saved.
     pub library_id: Option<i64>,
+    /// That entry has a poster.
+    pub library_poster: bool,
     /// A download was cut because the provider could not deliver part of the file.
     pub download_stopped: bool,
 }
@@ -532,6 +534,7 @@ impl Session {
             progress,
             saveable,
             library_id: None,
+            library_poster: false,
             download_stopped: self.download_stopped.load(Ordering::Relaxed),
         };
         match &*phase {

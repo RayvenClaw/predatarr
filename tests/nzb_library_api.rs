@@ -505,6 +505,9 @@ async fn the_folder_limit_holds_and_every_folder_route_needs_a_login() {
         req(Method::DELETE, "/api/v1/nzb-library/folders/1/icon"),
         req(Method::PUT, "/api/v1/nzb-library/folders/1/image").body(json!({ "data": "00" }).to_string()),
         get("/api/v1/nzb-library/folders/1/image"),
+        req(Method::PUT, "/api/v1/nzb-library/1/poster").body(json!({ "data": "00" }).to_string()),
+        req(Method::DELETE, "/api/v1/nzb-library/1/poster"),
+        get("/api/v1/nzb-library/1/poster"),
     ];
     for call in anonymous {
         assert_eq!(r.app.send(call).await.status, StatusCode::UNAUTHORIZED);
@@ -568,4 +571,64 @@ async fn the_ai_api_shows_sizes_and_no_name_or_key() {
     assert_eq!(answer.body["folders"].as_array().unwrap().len(), 2);
     assert!(!answer.raw.contains("Some.Movie") && !answer.raw.contains("s3cr3t"), "{}", answer.raw);
     assert!(!answer.raw.contains("Secret Film") && !answer.raw.contains("Unsorted"), "{}", answer.raw);
+}
+
+#[tokio::test]
+async fn an_entry_gets_a_poster_that_the_list_and_the_stream_know_about() {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n a very small picture";
+    const WEBP: &[u8] = b"RIFF\0\0\0\0WEBPVP8 another picture";
+    let r = rig().await;
+    let stream = r.watch().await;
+    let id = r.saved(&stream).await;
+    let path = format!("/api/v1/nzb-library/{id}/poster");
+    let up = |data: &[u8]| json!({ "data": predatarr::hex::encode(data) });
+    let on_stream = || async { r.get(&format!("/api/v1/stream/{stream}")).await.body["library_poster"].clone() };
+
+    assert_eq!(r.get(&path).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get("/api/v1/nzb-library").await.body[0]["poster_version"], Value::Null);
+    assert_eq!(on_stream().await, json!(false));
+
+    let set = r.send(Method::PUT, &path, up(PNG)).await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.raw);
+    let first = set.body["poster_version"].as_str().unwrap().to_owned();
+    assert_eq!(r.get("/api/v1/nzb-library").await.body[0]["poster_version"], json!(first));
+    assert_eq!(on_stream().await, json!(true));
+    let shown = r.get(&format!("{path}?v={first}")).await;
+    assert_eq!((shown.status, shown.bytes.as_slice()), (StatusCode::OK, PNG));
+    assert_eq!(shown.headers["content-type"], "image/png");
+    assert_eq!(shown.headers["x-content-type-options"], "nosniff");
+    assert!(shown.headers["cache-control"].to_str().unwrap().contains("immutable"));
+    assert_eq!(r.get(&format!("{path}?v=old")).await.headers["cache-control"], "private, no-cache");
+    assert_eq!(r.get(&format!("{path}?v={}", "a".repeat(33))).await.status, StatusCode::NOT_FOUND);
+
+    // A second one replaces the first, under a URL of its own, so no browser keeps the old picture.
+    let swapped = r.send(Method::PUT, &path, up(WEBP)).await;
+    assert_ne!(swapped.body["poster_version"], json!(first));
+    assert_eq!(r.get(&path).await.headers["content-type"], "image/webp");
+
+    assert!(r.app.audit_actions().await.iter().any(|a| a == "nzb_library.poster"));
+
+    // Only what the bytes prove is an image comes in, up to 1 MiB.
+    let svg = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>";
+    assert_eq!(r.send(Method::PUT, &path, up(svg)).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.send(Method::PUT, &path, json!({ "data": "zz" })).await.status, StatusCode::BAD_REQUEST);
+    let mut large = PNG.to_vec();
+    large.resize(1024 * 1024, 0);
+    assert_eq!(r.send(Method::PUT, &path, up(&large)).await.status, StatusCode::OK, "1 MiB fits");
+    large.push(0);
+    assert_eq!(r.send(Method::PUT, &path, up(&large)).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let gone = "/api/v1/nzb-library/999/poster";
+    assert_eq!(r.send(Method::PUT, gone, up(PNG)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.send(Method::DELETE, gone, json!({})).await.status, StatusCode::NOT_FOUND);
+
+    let cleared = r.send(Method::DELETE, &path, json!({})).await;
+    assert_eq!((cleared.status, &cleared.body["poster_version"]), (StatusCode::OK, &Value::Null));
+    assert_eq!(r.get(&path).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(on_stream().await, json!(false));
+
+    // It goes with its entry.
+    assert_eq!(r.send(Method::PUT, &path, up(PNG)).await.status, StatusCode::OK);
+    assert_eq!(r.delete(&format!("/api/v1/nzb-library/{id}")).await.status, StatusCode::NO_CONTENT);
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nzb_poster").fetch_one(&r.app.state.db).await.unwrap();
+    assert_eq!(left, 0);
 }

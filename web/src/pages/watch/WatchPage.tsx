@@ -3,8 +3,8 @@
  * the codec check, offers to resume, and hands the playing part to the player.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router";
+import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import {
   buttonClass,
@@ -15,10 +15,13 @@ import {
   ErrorState,
   ErrorText,
   Loading,
+  Modal,
   PageHeader,
 } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
+import { setPoster } from "../nzb-library/image";
 import { NZB_LIBRARY_KEY } from "../nzb-library/model";
+import { PosterThumb } from "../nzb-library/Poster";
 import {
   acceptHigh10,
   browserSupports,
@@ -27,6 +30,7 @@ import {
   type Ready,
   type Supported,
 } from "./codec";
+import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
 import { clock, loadPosition } from "./resume";
 import type { Browser } from "./steps";
 import { StreamDetails, StreamSteps } from "./StreamSteps";
@@ -49,10 +53,10 @@ function useOrigin() {
     : { library, to: "/indexers/search", name: "search" };
 }
 
-function BackLink({ label }: { label?: string }) {
+function BackLink({ label, onClick }: { label?: string; onClick?: (e: MouseEvent) => void }) {
   const origin = useOrigin();
   return (
-    <Link to={origin.to} className={buttonClass()}>
+    <Link to={origin.to} className={buttonClass()} onClick={onClick}>
       {label ?? `Back to the ${origin.name}`}
     </Link>
   );
@@ -73,7 +77,12 @@ function SaveNzb({ info }: { info: StreamInfo }) {
     },
   });
   if (info.library_id !== null && info.library_id !== undefined) {
-    return <Chip tone="ok">Saved to the NZB library</Chip>;
+    return (
+      <>
+        <Chip tone="ok">Saved to the NZB library</Chip>
+        {info.library_poster && <Chip tone="ok">Has a poster</Chip>}
+      </>
+    );
   }
   if (!info.saveable) return null;
   return (
@@ -83,6 +92,85 @@ function SaveNzb({ info }: { info: StreamInfo }) {
         Save NZB
       </Button>
     </>
+  );
+}
+
+/** A frame on its way to being a poster, and what taking it interrupted. */
+type Taken = Frame & { stopping: boolean; wasPlaying: boolean };
+
+/**
+ * Asks whether this frame becomes the poster, showing it as the list will. A release not in the
+ * library yet is saved with it: a poster needs an entry to belong to.
+ */
+function FrameDialog({
+  info,
+  frame,
+  onDone,
+  onKeep,
+  onStop,
+}: {
+  info: StreamInfo;
+  frame: Taken;
+  onDone: () => void;
+  onKeep: () => void;
+  onStop: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const saved = info.library_id ?? null;
+  const use = useMutation({
+    mutationFn: async () => {
+      const params = { params: { path: { id: info.id } } };
+      const id = saved ?? (await unwrap(api.POST("/api/v1/stream/{id}/save", params))).id;
+      await setPoster(id, frame.blob);
+      return id;
+    },
+    onSuccess: (id) => {
+      queryClient.setQueryData<StreamInfo>(
+        streamKey(info.id),
+        (old) => old && { ...old, library_id: id, library_poster: true },
+      );
+      void queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
+      onDone();
+    },
+  });
+  const what =
+    saved === null
+      ? "The NZB is saved to the library along with it."
+      : info.library_poster
+        ? "It replaces the poster this release has."
+        : "The NZB library shows it beside this release.";
+  return (
+    <Modal
+      open
+      onOpenChange={(open) => !open && onKeep()}
+      title="Use this frame as the poster?"
+      description={what}
+      busy={use.isPending}
+      footer={
+        <>
+          <Button disabled={use.isPending} onClick={onKeep}>
+            {frame.stopping ? "Keep watching" : "Cancel"}
+          </Button>
+          {frame.stopping && (
+            <Button disabled={use.isPending} onClick={onStop}>
+              Stop without poster
+            </Button>
+          )}
+          <Button variant="primary" busy={use.isPending} onClick={() => use.mutate()}>
+            {frame.stopping ? "Use as poster and stop" : "Use as poster"}
+          </Button>
+        </>
+      }
+    >
+      <div className={s.framePreview}>
+        <img className={s.frameImage} src={frame.url} alt="The frame on screen" />
+        <figure className={s.frameList}>
+          <PosterThumb src={frame.url} />
+          <figcaption>In the list</figcaption>
+        </figure>
+      </div>
+      {use.error && <ErrorText error={use.error} />}
+    </Modal>
   );
 }
 
@@ -186,12 +274,16 @@ function Playable({
   supported,
   canPlay,
   onCanPlay,
+  onVideo,
+  onFrame,
 }: {
   info: StreamInfo;
   ready: Ready;
   supported: Supported;
   canPlay: boolean;
   onCanPlay: () => void;
+  onVideo: (video: HTMLVideoElement | null) => void;
+  onFrame: () => void;
 }) {
   const [play, setPlay] = useState<Playability | null>(null);
   // Set by "Try anyway": the name this browser accepts for a film it refused (§12.2).
@@ -297,6 +389,8 @@ function Playable({
           startAt={choice ?? 0}
           trying={tryAs !== null}
           onCanPlay={onCanPlay}
+          onVideo={onVideo}
+          onFrame={info.saveable || info.library_id != null ? onFrame : undefined}
         />
       </Suspense>
       {below}
@@ -312,8 +406,36 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
   const q = useStream(id, canPlay);
   useStopOnLeave(id);
   const origin = useOrigin();
+  const navigate = useNavigate();
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
+  const [taken, setTaken] = useState<Taken | null>(null);
+  const [frameError, setFrameError] = useState<unknown>(null);
 
   const info = q.data;
+  const leave = () => void navigate(origin.to);
+  const take = async (stopping: boolean) => {
+    if (!video) return;
+    setFrameError(null);
+    const wasPlaying = hold(video);
+    try {
+      setTaken({ ...(await grabFrame(video)), stopping, wasPlaying });
+    } catch (e) {
+      if (stopping) return leave();
+      if (wasPlaying) carryOn(video);
+      setFrameError(e);
+    }
+  };
+  // Stopping an entry that has no poster yet is the moment to give it one. An entry with a poster,
+  // or a release not saved, leaves at once: trying out releases must not ask each time.
+  const onStop = (e: MouseEvent) => {
+    if (!video || info?.library_id == null || info.library_poster || !showsFrame(video)) return;
+    e.preventDefault();
+    void take(true);
+  };
+  const keep = () => {
+    if (video && taken?.wasPlaying) carryOn(video);
+    setTaken(null);
+  };
   const title = info?.ready?.release_name ?? info?.file_name ?? "Watch";
 
   let body;
@@ -348,6 +470,8 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
           // The next regular answer is seconds away; the first segment's numbers are there now.
           void q.refetch();
         }}
+        onVideo={setVideo}
+        onFrame={() => void take(false)}
       />
     );
   } else {
@@ -363,7 +487,7 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
           <>
             {info && <DownloadVideo info={info} />}
             {info && <SaveNzb info={info} />}
-            <BackLink label="Stop and go back" />
+            <BackLink label="Stop and go back" onClick={onStop} />
           </>
         }
       />
@@ -373,7 +497,17 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
           incomplete. Save the NZB to fetch it with a downloader that can repair it.
         </p>
       )}
+      {frameError != null && <ErrorText error={frameError} />}
       {body}
+      {info && taken && (
+        <FrameDialog
+          info={info}
+          frame={taken}
+          onDone={() => (taken.stopping ? leave() : setTaken(null))}
+          onKeep={keep}
+          onStop={leave}
+        />
+      )}
     </>
   );
 }

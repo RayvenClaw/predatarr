@@ -1838,6 +1838,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nzb-library/{id}/poster": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The poster of an entry. */
+        get: operations["get_nzb_poster"];
+        /** Sets or replaces the poster the list shows for an entry. */
+        put: operations["set_nzb_poster"];
+        post?: never;
+        /** Takes an entry's poster away. */
+        delete: operations["clear_nzb_poster"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nzb-library/{id}/stream": {
         parameters: {
             query?: never;
@@ -5700,6 +5719,8 @@ export interface components {
              * @description What the release weighs on Usenet.
              */
             posted_bytes: number;
+            /** @description The poster's version, when there is one: pass it as `v` to the poster route. */
+            poster_version?: string | null;
             /** Format: int64 */
             saved_at: number;
         };
@@ -5739,7 +5760,7 @@ export interface components {
              */
             parent_id?: number | null;
         };
-        NzbFolderUpload: {
+        NzbImageUpload: {
             /** @description The file, in hex: PNG, JPEG, GIF or WebP, 1 MiB at most. */
             data: string;
         };
@@ -7192,6 +7213,8 @@ export interface components {
              * @description The NZB Library entry holding this NZB, if it is saved.
              */
             library_id?: number | null;
+            /** @description That entry has a poster. */
+            library_poster: boolean;
             phase: string;
             progress: components["schemas"]["StreamProgress"];
             ready?: components["schemas"]["StreamReady"] | null;
@@ -12337,7 +12360,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NzbFolderUpload"];
+                "application/json": components["schemas"]["NzbImageUpload"];
             };
         };
         responses: {
@@ -12529,6 +12552,117 @@ export interface operations {
                 "application/json": components["schemas"]["NzbMove"];
             };
         };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_nzb_poster: {
+        parameters: {
+            query?: {
+                /** @description The version the URL names; such a URL is cached for good. */
+                v?: string | null;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_nzb_poster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NzbImageUpload"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            /** @description Not a PNG, JPEG, GIF or WebP file */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    clear_nzb_poster: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: {
                 headers: {

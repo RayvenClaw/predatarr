@@ -133,12 +133,14 @@ export function PlayerExtras({
   audio,
   onSwitchAudio,
   onCanPlay,
+  onFrame,
 }: {
   ready: Ready;
   audio: number | null;
   onSwitchAudio: (audio: number, resume: Resume) => void;
   /** Enough of the film arrived to show a picture. */
   onCanPlay?: () => void;
+  onFrame?: () => void;
 }) {
   const time = usePlayer(selectTime);
   const playback = usePlayer(selectPlayback);
@@ -222,6 +224,11 @@ export function PlayerExtras({
           onPick={pick}
           onOpenChange={setMenuOpen}
         />
+      )}
+      {onFrame && paused && at > 0 && (
+        <button type="button" className={s.frameBtn} onClick={onFrame}>
+          Use this frame as poster
+        </button>
       )}
       {playback?.waiting && !paused && (
         <p role="status" className={s.waiting}>

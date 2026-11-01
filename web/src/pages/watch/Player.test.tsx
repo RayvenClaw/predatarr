@@ -137,6 +137,53 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("the poster button", () => {
+  const button = () => screen.queryByRole("button", { name: "Use this frame as poster" });
+  const at = (paused: boolean, currentTime: number) => {
+    player.reset(
+      freshState({
+        time: { currentTime, duration: 7200 },
+        playback: { paused, waiting: false },
+      }),
+    );
+  };
+
+  it("shows while the film is paused somewhere, and gives the frame's owner the element", async () => {
+    at(true, 90);
+    const onFrame = vi.fn();
+    const onVideo = vi.fn();
+    render(
+      <Player
+        id="s1"
+        ready={ready()}
+        initialAudio={0}
+        startAt={0}
+        onFrame={onFrame}
+        onVideo={onVideo}
+      />,
+    );
+    expect(onVideo).toHaveBeenCalledWith(screen.getByTestId("video"));
+    await userEvent.click(button() as HTMLElement);
+    expect(onFrame).toHaveBeenCalledOnce();
+  });
+
+  it("stays away while it plays, before it started, and without a place to put it", () => {
+    const onFrame = vi.fn();
+    const shown = (paused: boolean, time: number, frame?: () => void) => {
+      at(paused, time);
+      const r = render(
+        <Player id="s1" ready={ready()} initialAudio={0} startAt={0} onFrame={frame} />,
+      );
+      const there = button() !== null;
+      r.unmount();
+      return there;
+    };
+    expect(shown(false, 90, onFrame)).toBe(false);
+    expect(shown(true, 0, onFrame)).toBe(false);
+    expect(shown(true, 90)).toBe(false);
+  });
+});
+
 describe("the media", () => {
   it("plays the master playlist of the chosen audio track from the start position", () => {
     setup(ready(), 1, 2472);
