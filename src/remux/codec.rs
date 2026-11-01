@@ -527,6 +527,7 @@ mod tests {
             video: Some(VideoInfo { width: 640, height: 360, colour: Colour::default() }),
             audio: Some(AudioInfo { sample_rate: 48_000.0, channels: 2, bit_depth: None }),
             header_strip: None,
+            zlib: false,
             unsupported: None,
         };
         assert!(matches!(video_entry(&base("V_VP9", vec![], TrackKind::Video)), Err(CodecError::Unsupported(_))));
@@ -652,6 +653,7 @@ mod frame_size_tests {
             video: None,
             audio: Some(AudioInfo { sample_rate: 48_000.0, channels: 2, bit_depth: None }),
             header_strip: None,
+            zlib: false,
             unsupported: None,
         }
     }

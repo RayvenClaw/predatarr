@@ -2432,7 +2432,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A subtitle track: `<k>.m3u8` (its playlist) or `<k>.vtt` (the WebVTT document). */
+        /** A subtitle track: `<k>.m3u8` (its playlist) or `<k>-<n>.vtt` (the WebVTT document of segment `n`). */
         get: operations["subtitles"];
         put?: never;
         post?: never;
@@ -14174,7 +14174,7 @@ export interface operations {
             header?: never;
             path: {
                 id: string;
-                /** @description `<k>.m3u8` or `<k>.vtt` */
+                /** @description `<k>.m3u8` or `<k>-<n>.vtt` */
                 file: string;
             };
             cookie?: never;

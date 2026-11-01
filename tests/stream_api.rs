@@ -224,11 +224,13 @@ async fn a_release_from_the_search_plays_through_the_hls_routes() {
     assert_eq!(r.get(&format!("{base}/seg/x.m4s")).await.status, StatusCode::NOT_FOUND);
     assert_eq!(r.get(&format!("{base}/seg/0.m4s?audio=999")).await.status, StatusCode::BAD_REQUEST);
 
-    let subs = r.get(&format!("{base}/subs/0.vtt")).await;
+    let subs = r.get(&format!("{base}/subs/0-0.vtt")).await;
     assert_eq!(subs.headers["content-type"], "text/vtt; charset=utf-8");
     assert!(subs.raw.starts_with("WEBVTT") && subs.raw.contains("Hello <i>world</i>"), "{}", subs.raw);
-    assert!(r.get(&format!("{base}/subs/0.m3u8")).await.raw.contains("0.vtt"));
-    assert_eq!(r.get(&format!("{base}/subs/4.vtt")).await.status, StatusCode::NOT_FOUND);
+    assert!(r.get(&format!("{base}/subs/0.m3u8")).await.raw.contains("0-0.vtt"));
+    assert_eq!(r.get(&format!("{base}/subs/4-0.vtt")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/subs/0-9999.vtt")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/subs/0.vtt")).await.status, StatusCode::NOT_FOUND);
 
     // The grab went through the indexer's budget and the request log, as a manual download.
     let log = r.get("/api/v1/indexers/requests?source=manual&kind=grab").await;
@@ -342,7 +344,7 @@ async fn it_needs_a_login_a_provider_and_a_usenet_release() {
         "/api/v1/stream/abc",
         "/api/v1/stream/abc/index.m3u8",
         "/api/v1/stream/abc/seg/0.m4s",
-        "/api/v1/stream/abc/subs/0.vtt",
+        "/api/v1/stream/abc/subs/0-0.vtt",
     ] {
         assert_eq!(r.app.send(get(p)).await.status, StatusCode::UNAUTHORIZED, "{p}");
     }

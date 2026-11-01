@@ -386,8 +386,8 @@ profile 7 is out of scope.
   `CODECS`, `RESOLUTION`, `BANDWIDTH` (from the file size and duration), `VIDEO-RANGE`.
 - Segments are muxed (video + the chosen audio in one `moof`/`mdat` pair per track). Switching
   audio loads the playlist for the other track.
-- Text subtitles (SRT, ASS, WebVTT in Matroska) are converted to WebVTT, one file per track for the
-  whole film, referenced as `EXT-X-MEDIA TYPE=SUBTITLES`.
+- Text subtitles (SRT, ASS, WebVTT in Matroska) are converted to WebVTT, one file per track and
+  video segment, referenced as `EXT-X-MEDIA TYPE=SUBTITLES`.
 
 ### 8.6 Order of work
 
@@ -409,7 +409,9 @@ profile 7 is out of scope.
   make the player switch tracks by itself; instead the audio list is returned in the session JSON
   and the player loads `index.m3u8?audio=N` for the chosen track.
 - Text subtitles: `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME=…,LANGUAGE=…,URI="subs/k.m3u8"`
-  where each `subs/k.m3u8` is a one-segment playlist for `subs/k.vtt`.
+  where each `subs/k.m3u8` lists `subs/k-n.vtt` for every video segment `n`, with the video's
+  durations. A group holds at most one `DEFAULT=YES` (Matroska's flag defaults to on, so several
+  tracks often carry it: the first wins) and no name twice (the later one gets a number).
 - Every value that comes from the file (names, languages) is escaped for quoted strings.
 
 ### 9.2 Sessions (`stream::session`)
@@ -439,24 +441,45 @@ is sent). Players that seek inside a segment, ffmpeg and Safari's native HLS amo
 
 ## 10. Text subtitles (`remux::vtt`, written before the code)
 
-Each Matroska text track becomes one WebVTT document for the whole film, listed in the master
+Each Matroska text track becomes one WebVTT document per video segment, listed in the master
 playlist as `EXT-X-MEDIA TYPE=SUBTITLES`.
 
+A track is spread over the whole film, so one document for the whole film means reading every byte
+of it. On Usenet that took minutes, past hls.js's limit of 10 s to the first byte; each timeout
+dropped the request and the next try began at the start, so no real film ever got its subtitles
+while the reads starved the video (twice the film's size read before a third of it had
+played). Per segment, the text costs nothing extra:
+
+- Building video segment `n` passes the clusters that hold its subtitles, so the text blocks of
+  every track are kept then. `subs/k-n.vtt` answers from them at once, and reads the clusters of
+  segment `n` itself only if the video has not got there yet; that read is one segment long and
+  shares the fetcher's coalescing and cache with the video.
+- The request first gives the video up to 3 s to pass those clusters: subtitles and video move
+  through the film together, and reading them on both sides fetched the film a second time.
+- A subtitle can never stop the film. With one variant hls.js has nothing to switch to, so a
+  subtitle document it fails to load is fatal to the player. A segment that exists is therefore always
+  answered with `200` within 8 s, below hls.js's limit; if the text cannot be had by then the
+  document has no cues and `no-store`, and that segment's cues are lost, with a warning in the log.
+- A cue belongs to the segment its start falls in (segment 0 also takes what comes before the first
+  keyframe). After a seek, a cue that began in the previous segment is not shown; the next one is.
 - Codecs: `S_TEXT/UTF8` (SRT text), `S_TEXT/WEBVTT` and `D_WEBVTT/SUBTITLES` (the block holds the
   cue text, `BlockDuration` the length), `S_TEXT/ASS` and `S_TEXT/SSA` (the text is the last field
-  of the dialogue line; the `Format:` line in CodecPrivate says which field that is). Image tracks
-  (PGS, VobSub) are not text and are not offered.
-- Text is untrusted. Only `<i>`, `<b>` and `<u>` (and their closing tags) survive; `&`, `<` and `>`
-  are escaped otherwise; ASS override blocks `{...}` are removed and `\N`/`\n` become line breaks;
-  `-->` in a cue is broken so it cannot end the timing line; empty cues and cues without a
-  duration are dropped; control characters are removed.
+  of the dialogue line; the `Format:` line in CodecPrivate says which field that is). Blocks may be
+  zlib-compressed (`ContentCompAlgo` 0, text tracks only) or have their header stripped. Image
+  tracks (PGS, VobSub) are not text and are not offered.
+- Text is untrusted. Only `<i>`, `<b>` and `<u>` (and their closing tags) survive; the other tags
+  subtitle files use (`<font>`, `<c>`, `<v>`, `<span>`, `<ruby>`, `<rt>`, `<lang>`, `<br>`, `<s>`)
+  are removed so they do not appear as text; `&`, `<` and `>` are escaped otherwise; ASS override
+  blocks `{...}` and SRT's `{\an8}` kind are removed, ASS drawings (`\p1` to `\p0`) are dropped and
+  `\N`/`\n` become line breaks; `-->` in a cue is broken so it cannot end the timing line; empty
+  cues and cues without a duration are dropped; control characters are removed.
 - Times are `HH:MM:SS.mmm` from the track's timecode scale, plus the stream's video offset
   (`Stream::shift_ticks / 90` ms) which the caller passes in, so subtitles stay in step with the
-  shifted video timeline.
-- Bounds: at most 100 000 cues and 4 MiB of output; reading stops with an error once the text kept
-  passes 16 MiB. The clusters read are not limited (a track is spread over the whole film, so a
-  budget on them would fail every real film); each block's text is copied out so a cluster is freed
-  as soon as it is parsed.
+  shifted video timeline. Each document says so with
+  `X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0`: cue time 0 is time 0 of the fMP4 timeline.
+- Bounds: at most 100 000 cues and 4 MiB of output per document, 1 MiB per block once inflated. The
+  text kept for a session stays under 16 MiB: past that it is dropped and read again when asked
+  for. Each block's text is copied out so a cluster is freed as soon as it is parsed.
 
 ## 11. Health check in detail (`vfs::health`, written before the code)
 

@@ -8445,7 +8445,7 @@
         "tags": [
           "streaming"
         ],
-        "summary": "A subtitle track: `<k>.m3u8` (its playlist) or `<k>.vtt` (the WebVTT document).",
+        "summary": "A subtitle track: `<k>.m3u8` (its playlist) or `<k>-<n>.vtt` (the WebVTT document of segment `n`).",
         "operationId": "subtitles",
         "parameters": [
           {
@@ -8459,7 +8459,7 @@
           {
             "name": "file",
             "in": "path",
-            "description": "`<k>.m3u8` or `<k>.vtt`",
+            "description": "`<k>.m3u8` or `<k>-<n>.vtt`",
             "required": true,
             "schema": {
               "type": "string"

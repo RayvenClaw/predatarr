@@ -1,19 +1,29 @@
-//! Matroska text tracks to one WebVTT document for the whole film (docs/specs/streaming.md §10).
+//! Matroska text tracks to WebVTT documents, one per video segment (docs/specs/streaming.md §10).
 //! Subtitle text comes from the uploader, so only a few formatting tags survive and everything else
 //! is escaped.
 
-use bytes::Bytes;
+use std::io::Read;
 
-use super::blocks::{Frame, TrackRule, parse_cluster};
-use super::mkv::{self, MkvError, MkvIndex, Track, TrackKind};
-use crate::vfs::read::ReadAt;
+use bytes::Bytes;
+use flate2::read::ZlibDecoder;
+
+use super::blocks::Frame;
+use super::mkv::{Track, TrackKind};
 
 pub const MAX_CUES: usize = 100_000;
 pub const MAX_OUTPUT: usize = 4 << 20;
-/// Text bytes kept while collecting a track's blocks. The clusters themselves are not counted: a
-/// subtitle track is spread over the whole film, so reading it passes every video byte.
+/// Text bytes a session keeps; past this they are dropped and read again when asked for.
 pub const MAX_TEXT: usize = 16 << 20;
-const MAX_CLUSTERS: usize = 200_000;
+/// One block's text once inflated: a few kilobytes of file must not become gigabytes.
+const MAX_BLOCK: u64 = 1 << 20;
+/// Cue times are on the fMP4 timeline, which is what time 0 of the map means to a player.
+const HEADER: &str = "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n";
+/// A document without cues, for a segment whose text could not be had in time.
+pub const EMPTY: &str = HEADER;
+/// Tags subtitle files use that WebVTT should not show as text.
+const DROPPED_TAGS: [&str; 12] = ["font", "c", "v", "s", "span", "ruby", "rt", "lang", "br", "i", "b", "u"];
+/// Longest tag removed, attributes included.
+const MAX_TAG: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VttError {
@@ -47,36 +57,15 @@ pub fn is_supported(t: &Track) -> bool {
     t.kind == TrackKind::Text && t.unsupported.is_none() && format_of(&t.codec_id).is_some()
 }
 
-/// The text blocks of `track`, in file order. Reading fails once the text kept passes [`MAX_TEXT`].
-pub async fn read_frames(src: &dyn ReadAt, index: &MkvIndex, track: &Track) -> Result<Vec<Frame>, MkvError> {
-    read_frames_within(src, index, track, MAX_TEXT).await
-}
-
-async fn read_frames_within(
-    src: &dyn ReadAt,
-    index: &MkvIndex,
-    track: &Track,
-    max_text: usize,
-) -> Result<Vec<Frame>, MkvError> {
-    let rule = TrackRule { number: track.number, strip: track.header_strip.clone(), frame_units: None };
-    let mut frames = Vec::new();
-    let mut kept = 0usize;
-    let mut pos = mkv::next_cluster_pos(src, index, index.segment_start).await?;
-    for _ in 0..MAX_CLUSTERS {
-        let Some(at) = pos else { break };
-        let (cluster, next) = mkv::read_cluster(src, at).await?;
-        for mut f in parse_cluster(&cluster, std::slice::from_ref(&rule))? {
-            // A copy, so the frame does not keep its whole cluster (video included) alive.
-            f.data = Bytes::copy_from_slice(&f.data);
-            kept = kept.saturating_add(f.data.len());
-            frames.push(f);
-        }
-        if kept > max_text {
-            return Err(MkvError::Corrupt("subtitle text exceeds the size limit"));
-        }
-        pos = mkv::next_cluster_pos(src, index, next).await?;
+/// The text of one block as its own bytes, so it does not keep the whole cluster (video included)
+/// alive. `None` if a compressed block is damaged or inflates past [`MAX_BLOCK`].
+pub fn block_text(track: &Track, data: &Bytes) -> Option<Bytes> {
+    if !track.zlib {
+        return Some(Bytes::copy_from_slice(data));
     }
-    Ok(frames)
+    let mut out = Vec::new();
+    ZlibDecoder::new(data.as_ref()).take(MAX_BLOCK.saturating_add(1)).read_to_end(&mut out).ok()?;
+    (out.len() as u64 <= MAX_BLOCK).then(|| Bytes::from(out))
 }
 
 /// `HH:MM:SS.mmm`.
@@ -101,19 +90,11 @@ fn clean(payload: &[u8], format: Format) -> Option<String> {
         Format::Ass => {
             // ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text: the text may hold commas.
             let body = raw.splitn(9, ',').nth(8)?;
-            let mut out = String::with_capacity(body.len());
-            let mut in_override = false;
-            for c in body.chars() {
-                match c {
-                    '{' => in_override = true,
-                    '}' if in_override => in_override = false,
-                    _ if in_override => {}
-                    _ => out.push(c),
-                }
-            }
-            out.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
+            ass_text(body).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
         }
-        Format::Plain | Format::WebVtt => raw.into_owned(),
+        // SRT files borrow ASS's position codes, as in `{\an8}`.
+        Format::Plain => srt_text(&raw),
+        Format::WebVtt => raw.into_owned(),
     };
     let mut lines: Vec<String> = Vec::new();
     for line in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
@@ -124,6 +105,61 @@ fn clean(payload: &[u8], format: Format) -> Option<String> {
         }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// An ASS line without its override blocks, and without what they switch to drawing: the text
+/// between `\p1` and `\p0` is vector commands, not words.
+fn ass_text(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    let mut drawing = false;
+    while let Some((before, block)) = rest.split_once('{') {
+        if !drawing {
+            out.push_str(before);
+        }
+        // An override block that never ends hides the rest of the line in ASS too.
+        let Some((codes, after)) = block.split_once('}') else { return out };
+        for (at, _) in codes.match_indices("\\p") {
+            if let Some(level) =
+                codes.get(at.saturating_add(2)..).and_then(|s| s.chars().next()).filter(char::is_ascii_digit)
+            {
+                drawing = level != '0';
+            }
+        }
+        rest = after;
+    }
+    if !drawing {
+        out.push_str(rest);
+    }
+    out
+}
+
+/// SRT text without `{\...}` codes; other braces are the subtitle's own.
+fn srt_text(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some((before, after)) = rest.split_once("{\\") {
+        out.push_str(before);
+        let Some((_, tail)) = after.split_once('}') else {
+            out.push_str("{\\");
+            out.push_str(after);
+            return out;
+        };
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The length of a tag at the start of `text` that is removed instead of shown, if there is one.
+fn dropped_tag(text: &str) -> Option<usize> {
+    let name = text.strip_prefix("</").or_else(|| text.strip_prefix('<'))?;
+    let known = DROPPED_TAGS.iter().find(|t| {
+        name.get(..t.len()).is_some_and(|h| h.eq_ignore_ascii_case(t))
+            && name.get(t.len()..).and_then(|s| s.chars().next()).is_some_and(|c| !c.is_ascii_alphanumeric())
+    });
+    known?;
+    text.find('>').filter(|end| *end < MAX_TAG).map(|end| end.saturating_add(1))
 }
 
 /// Escapes one line, keeping `<i> <b> <u>` and their closing tags and the entities VTT defines.
@@ -140,6 +176,10 @@ fn escape_line(line: &str) -> String {
                 if let Some(t) = tag {
                     out.push_str(&t.to_ascii_lowercase());
                     rest = rest.get(t.len()..).unwrap_or_default();
+                    continue;
+                }
+                if let Some(len) = dropped_tag(rest) {
+                    rest = rest.get(len..).unwrap_or_default();
                     continue;
                 }
                 out.push_str("&lt;");
@@ -163,7 +203,7 @@ fn escape_line(line: &str) -> String {
     out
 }
 
-/// The whole track as WebVTT. `offset_ms` is added to every time (the video timeline's shift).
+/// `frames` as a WebVTT document. `offset_ms` is added to every time (the video timeline's shift).
 pub fn to_webvtt(frames: &[Frame], track: &Track, timecode_scale: u64, offset_ms: u64) -> Result<String, VttError> {
     let format = format_of(&track.codec_id).ok_or_else(|| VttError::NotText(track.codec_id.clone()))?;
     let mut cues: Vec<(u64, u64, String)> = Vec::new();
@@ -182,7 +222,7 @@ pub fn to_webvtt(frames: &[Frame], track: &Track, timecode_scale: u64, offset_ms
         cues.push((start, end, text));
     }
     cues.sort_by_key(|c| (c.0, c.1));
-    let mut out = String::from("WEBVTT\n\n");
+    let mut out = String::from(HEADER);
     for (start, end, text) in cues {
         out.push_str(&format!("{} --> {}\n{text}\n\n", timestamp(start), timestamp(end)));
         if out.len() > MAX_OUTPUT {
@@ -201,8 +241,10 @@ pub fn frame(track: u64, time: i64, duration: Option<u64>, data: &[u8]) -> Frame
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
-    use crate::remux::fixtures::H264;
-    use crate::vfs::read::MemFile;
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
 
     fn track(codec: &str) -> Track {
         Track {
@@ -219,6 +261,7 @@ mod tests {
             video: None,
             audio: None,
             header_strip: None,
+            zlib: false,
             unsupported: None,
         }
     }
@@ -227,40 +270,27 @@ mod tests {
         to_webvtt(frames, &track(codec), 1_000_000, 0).unwrap()
     }
 
-    #[tokio::test]
-    async fn the_real_track_gives_the_two_cues_of_the_source_srt() {
-        let src = MemFile(H264.to_vec());
-        let index = mkv::open(&src).await.unwrap();
-        let t = index.tracks.iter().find(|t| t.kind == TrackKind::Text).unwrap().clone();
-        assert!(is_supported(&t));
-        let frames = read_frames(&src, &index, &t).await.unwrap();
-        let out = to_webvtt(&frames, &t, index.timecode_scale, 0).unwrap();
-        let srt = include_str!("../../tests/fixtures/mkv/subs.srt");
-        // Same cues as the source file: timing lines (comma -> dot) and text.
-        let expected: String = "WEBVTT\n\n".to_owned()
-            + &srt
-                .split("\n\n")
-                .filter(|b| !b.trim().is_empty())
-                .map(|b| b.lines().skip(1).collect::<Vec<_>>().join("\n").replacen(',', ".", 1).replacen(',', ".", 1))
-                .collect::<Vec<_>>()
-                .join("\n\n")
-            + "\n\n";
-        assert_eq!(out, expected);
-        // The offset shifts every time.
-        let shifted = to_webvtt(&frames, &t, index.timecode_scale, 83).unwrap();
-        assert!(shifted.contains("00:00:00.583 --> 00:00:02.083"));
+    #[test]
+    fn times_take_the_scale_and_the_offset() {
+        let f = [frame(4, 500, Some(1500), b"x")];
+        let out = to_webvtt(&f, &track("S_TEXT/UTF8"), 1_000_000, 83).unwrap();
+        assert!(out.contains("00:00:00.583 --> 00:00:02.083"), "{out}");
     }
 
-    #[tokio::test]
-    async fn the_text_kept_is_bounded_but_the_video_read_is_not() {
-        let src = MemFile(H264.to_vec());
-        let index = mkv::open(&src).await.unwrap();
-        let t = index.tracks.iter().find(|t| t.kind == TrackKind::Text).unwrap().clone();
-        let all = read_frames(&src, &index, &t).await.unwrap();
-        let size: usize = all.iter().map(|f| f.data.len()).sum();
-        assert!(H264.len() > size, "the clusters hold more than the text");
-        assert!(read_frames_within(&src, &index, &t, size).await.is_ok());
-        assert!(read_frames_within(&src, &index, &t, size - 1).await.is_err());
+    #[test]
+    fn compressed_blocks_inflate_within_the_limit() {
+        let deflate = |data: &[u8]| {
+            let mut e = ZlibEncoder::new(Vec::new(), Compression::default());
+            e.write_all(data).unwrap();
+            Bytes::from(e.finish().unwrap())
+        };
+        let t = Track { zlib: true, ..track("S_TEXT/UTF8") };
+        assert_eq!(block_text(&t, &deflate(b"hello")).unwrap(), "hello");
+        assert_eq!(block_text(&t, &Bytes::from_static(b"not zlib")), None);
+        assert_eq!(block_text(&t, &deflate(&vec![b'a'; (MAX_BLOCK + 1) as usize])), None);
+        assert!(block_text(&t, &deflate(&vec![b'a'; MAX_BLOCK as usize])).is_some());
+        // Plain blocks come back as they are, in bytes of their own.
+        assert_eq!(block_text(&track("S_TEXT/UTF8"), &Bytes::from_static(b"\x78 raw")).unwrap(), "\x78 raw");
     }
 
     #[test]
@@ -269,7 +299,7 @@ mod tests {
         let out = vtt("S_TEXT/UTF8", &f);
         assert_eq!(
             out,
-            "WEBVTT\n\n00:00:01.000 --> 00:00:01.500\n<i>Hi</i> &amp; &lt;script&gt;x&lt;/script&gt; <b>b</b>\nline2 --&gt;\n\n"
+            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:01.000 --> 00:00:01.500\n<i>Hi</i> &amp; &lt;script&gt;x&lt;/script&gt; <b>b</b>\nline2 --&gt;\n\n"
         );
         assert!(!out.contains("-->\n") || out.matches("-->").count() == 1, "only the timing line has an arrow");
     }
@@ -277,15 +307,57 @@ mod tests {
     #[test]
     fn ass_lines_lose_override_blocks_and_break_on_n() {
         let f = [frame(4, 0, Some(2000), b"5,0,Default,,0,0,0,,{\\an8\\i1}Hello, there\\Nsecond{\\b0} line")];
-        assert_eq!(vtt("S_TEXT/ASS", &f), "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello, there\nsecond line\n\n");
+        assert_eq!(
+            vtt("S_TEXT/ASS", &f),
+            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:00.000 --> 00:00:02.000\nHello, there\nsecond line\n\n"
+        );
         // Too few fields: dropped, not a panic.
-        assert_eq!(vtt("S_TEXT/SSA", &[frame(4, 0, Some(10), b"1,2,3")]), "WEBVTT\n\n");
+        assert_eq!(
+            vtt("S_TEXT/SSA", &[frame(4, 0, Some(10), b"1,2,3")]),
+            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n"
+        );
+    }
+
+    #[test]
+    fn ass_drawings_are_not_text() {
+        let f = [frame(4, 0, Some(10), b"1,0,Sign,,0,0,0,,{\\p1}m 0 0 l 100 0 100 100{\\p0}Sign {\\pos(1,2)}text")];
+        assert_eq!(vtt("S_TEXT/ASS", &f), format!("{HEADER}00:00:00.000 --> 00:00:00.010\nSign text\n\n"));
+        let only = [frame(4, 0, Some(10), b"1,0,Sign,,0,0,0,,{\\p2\\fs3}m 0 0 l 1 1")];
+        assert_eq!(vtt("S_TEXT/ASS", &only), HEADER, "a drawing alone is no cue");
+    }
+
+    #[test]
+    fn styling_of_subtitle_files_is_removed_not_shown() {
+        let f = [frame(
+            4,
+            0,
+            Some(10),
+            b"{\\an8}<font color=\"#ffff00\">Top</font> <c.yellow>a</c> <v Bob>b</v> {plain} I <3 x <y> <Font>z</FONT>",
+        )];
+        assert_eq!(
+            vtt("S_TEXT/UTF8", &f),
+            format!("{HEADER}00:00:00.000 --> 00:00:00.010\nTop a b {{plain}} I &lt;3 x &lt;y&gt; z\n\n")
+        );
+        // Removing a tag cannot let another one through.
+        let f = [frame(4, 0, Some(10), b"<<font>script>x<font")];
+        assert_eq!(
+            vtt("S_TEXT/UTF8", &f),
+            format!("{HEADER}00:00:00.000 --> 00:00:00.010\n&lt;script&gt;x&lt;font\n\n")
+        );
+        let f = [frame(4, 0, Some(10), b"<scratch> {\\an8 open")];
+        assert_eq!(
+            vtt("S_TEXT/UTF8", &f),
+            format!("{HEADER}00:00:00.000 --> 00:00:00.010\n&lt;scratch&gt; {{\\an8 open\n\n")
+        );
     }
 
     #[test]
     fn webvtt_entities_are_kept_and_blank_lines_cannot_split_a_cue() {
         let f = [frame(4, 61_000, Some(1000), b"a &amp; b &lt;\n\n\nc")];
-        assert_eq!(vtt("D_WEBVTT/SUBTITLES", &f), "WEBVTT\n\n00:01:01.000 --> 00:01:02.000\na &amp; b &lt;\nc\n\n");
+        assert_eq!(
+            vtt("D_WEBVTT/SUBTITLES", &f),
+            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:01:01.000 --> 00:01:02.000\na &amp; b &lt;\nc\n\n"
+        );
     }
 
     #[test]
@@ -299,7 +371,10 @@ mod tests {
             frame(4, -5, Some(100), b"negative time"),
         ];
         let out = vtt("S_TEXT/UTF8", &f);
-        assert_eq!(out, "WEBVTT\n\n00:00:01.000 --> 00:00:01.100\nfirst\n\n00:00:05.000 --> 00:00:05.100\nlater\n\n");
+        assert_eq!(
+            out,
+            "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n00:00:01.000 --> 00:00:01.100\nfirst\n\n00:00:05.000 --> 00:00:05.100\nlater\n\n"
+        );
     }
 
     #[test]

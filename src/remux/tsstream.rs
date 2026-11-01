@@ -87,6 +87,7 @@ fn synthetic(number: u64, kind: TrackKind, codec_id: &str, private: Vec<u8>, lan
         video: None,
         audio: None,
         header_strip: None,
+        zlib: false,
         unsupported: None,
     }
 }

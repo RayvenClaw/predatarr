@@ -19,8 +19,8 @@ use crate::remux::codec::CodecError;
 use crate::remux::flv::FlvError;
 use crate::remux::mkv::{MkvError, Track};
 use crate::remux::mp4::Mp4Error as Mp4ReadError;
+use crate::remux::playlist;
 use crate::remux::segmenter::{OpenOptions, Stream, StreamError};
-use crate::remux::{playlist, vtt};
 use crate::usenet::cache::ByteLru;
 use crate::usenet::fetch::{FetchSnapshot, Fetcher};
 use crate::usenet::pool::Dialer;
@@ -33,6 +33,12 @@ use crate::vfs::release::{self, ReleaseError};
 /// Segments being built at this moment, in the whole process: a segment is built in memory (up to
 /// 384 MiB), so three at once bound what hostile content can make the server hold.
 static BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+/// How long a subtitle request may take. hls.js gives up after 10 s to the first byte, and a subtitle
+/// it gives up on ends the whole film (docs/specs/streaming.md §10).
+const SUBTITLE_LIMIT: Duration = Duration::from_secs(8);
+/// How long a subtitle request waits for the video to read its clusters before reading them itself.
+const VIDEO_HEAD_START: Duration = Duration::from_secs(3);
+const SUBTITLE_POLL: Duration = Duration::from_millis(50);
 
 /// Downloads at a time per session (docs/specs/streaming.md §20).
 const MAX_DOWNLOADS: usize = 2;
@@ -202,9 +208,8 @@ struct Ready {
     file_bytes: u64,
     gaps: Vec<Arc<Gaps>>,
     health: Health,
-    /// Text tracks that convert to WebVTT, and their documents once built.
+    /// Text tracks that convert to WebVTT.
     subs: Vec<Track>,
-    vtt: Vec<OnceCell<Result<Arc<String>, ()>>>,
 }
 
 type SegmentCell = Arc<OnceCell<Result<Arc<Vec<u8>>, ()>>>;
@@ -619,34 +624,43 @@ impl Session {
                 }
             })
             .collect();
+        let subs = playlist::distinct_renditions(subs);
         Some(playlist::master_playlist(&playlist::variant_for(&r.stream, r.file_bytes, audio), audio, &subs))
     }
 
-    /// The one-segment playlist of subtitle track `k`.
+    /// The playlist of subtitle track `k`, one document per video segment.
     pub fn subtitle_playlist(&self, k: usize) -> Option<String> {
         let r = self.ready()?;
-        (k < r.subs.len()).then(|| playlist::subtitle_playlist(r.stream.duration_ms(), &format!("{k}.vtt")))
+        let durations: Vec<u64> = (0..r.stream.segment_count()).filter_map(|n| r.stream.segment_ms(n)).collect();
+        (k < r.subs.len()).then(|| playlist::subtitle_playlist(&durations, k))
     }
 
-    /// Subtitle track `k` as a WebVTT document (built once).
-    pub async fn subtitle_vtt(&self, k: usize) -> Option<Result<Arc<String>, ()>> {
+    /// Subtitle track `k` over segment `n` as a WebVTT document, or `Err` if it cannot be had in
+    /// time. `None` if there is no such thing.
+    pub async fn subtitle_segment(&self, k: usize, n: usize) -> Option<Result<String, ()>> {
         let r = self.ready()?;
         let track = r.subs.get(k)?;
-        let cell = r.vtt.get(k)?;
-        let built = cell
-            .get_or_init(|| async {
-                let Some(index) = r.stream.mkv_index() else { return Err(()) };
-                let frames = vtt::read_frames(r.stream.source().as_ref(), index, track).await.map_err(|e| {
-                    tracing::warn!(session = %self.id, track = k, error = %e, "subtitle track unreadable");
-                })?;
-                let offset_ms = r.stream.shift_ticks() / 90;
-                vtt::to_webvtt(&frames, track, index.timecode_scale, offset_ms).map(Arc::new).map_err(|e| {
-                    tracing::warn!(session = %self.id, track = k, error = %e, "subtitle conversion failed");
-                })
-            })
-            .await
-            .clone();
-        Some(built)
+        if n >= r.stream.segment_count() {
+            return None;
+        }
+        let built = in_time(SUBTITLE_LIMIT, async {
+            // The video is usually on its way through the same clusters: reading them here too
+            // would fetch them twice.
+            let began = Instant::now();
+            while !r.stream.subtitle_ready(n) && began.elapsed() < VIDEO_HEAD_START {
+                tokio::time::sleep(SUBTITLE_POLL).await;
+            }
+            // Reading them counts as a build.
+            let _permit = if r.stream.subtitle_ready(n) {
+                None
+            } else {
+                Some(BUILDS.acquire().await.map_err(|e| e.to_string())?)
+            };
+            r.stream.subtitle_segment(track, n).await.map_err(|e| e.to_string())
+        });
+        Some(built.await.map_err(|error| {
+            tracing::warn!(session = %self.id, track = k, segment = n, error, "subtitle segment left out");
+        }))
     }
 
     pub fn media_playlist(&self, audio: Option<usize>) -> Option<String> {
@@ -697,6 +711,11 @@ impl Session {
         lock(&self.building).remove(&key);
         Some(built.map_err(|()| SegmentError::Failed))
     }
+}
+
+/// `work`'s result, or an error once `limit` has passed.
+async fn in_time<T>(limit: Duration, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::time::timeout(limit, work).await.unwrap_or_else(|_| Err("timed out".to_owned()))
 }
 
 /// One download of a stream's media file (docs/specs/streaming.md §20). While it lives the session
@@ -1081,7 +1100,6 @@ async fn prepare<D: Dialer, F, T>(
     match Stream::open_with(media, &opts).await {
         Ok(stream) => {
             let subs = stream.subtitle_tracks();
-            let vtt = subs.iter().map(|_| OnceCell::new()).collect();
             s.progress.enter(Stage::Idle, 0);
             s.set(Phase::Ready(Arc::new(Ready {
                 stream: Arc::new(stream),
@@ -1091,7 +1109,6 @@ async fn prepare<D: Dialer, F, T>(
                 gaps: release.gaps,
                 health,
                 subs,
-                vtt,
             })));
         }
         Err(e) => {
@@ -1404,13 +1421,26 @@ mod tests {
                 && master.contains("SUBTITLES=\"subs\""),
             "{master}"
         );
-        assert!(s.subtitle_playlist(0).unwrap().contains("0.vtt"));
+        assert!(s.subtitle_playlist(0).unwrap().contains("0-0.vtt"));
         assert!(s.subtitle_playlist(5).is_none());
-        let vtt = s.subtitle_vtt(0).await.unwrap().unwrap();
-        assert!(vtt.starts_with("WEBVTT"), "{vtt}");
-        assert!(vtt.contains("Hello <i>world</i>") && vtt.contains("Second line\nwith a break"), "{vtt}");
-        assert!(Arc::ptr_eq(&vtt, &s.subtitle_vtt(0).await.unwrap().unwrap()), "built once");
-        assert!(s.subtitle_vtt(3).await.is_none());
+        let mut text = String::new();
+        for n in 0..r.segments {
+            let vtt = s.subtitle_segment(0, n).await.unwrap().unwrap();
+            assert!(vtt.starts_with("WEBVTT"), "{vtt}");
+            text.push_str(&vtt);
+        }
+        assert!(text.contains("Hello <i>world</i>") && text.contains("Second line\nwith a break"), "{text}");
+        assert_eq!(text.matches("-->").count(), 2, "each cue in one segment: {text}");
+        assert!(s.subtitle_segment(3, 0).await.is_none());
+        assert!(s.subtitle_segment(0, r.segments).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_subtitle_that_takes_too_long_is_given_up() {
+        let stuck = in_time(Duration::from_millis(20), std::future::pending::<Result<String, String>>());
+        assert_eq!(stuck.await, Err("timed out".to_owned()));
+        assert_eq!(in_time(Duration::from_secs(5), async { Ok(1) }).await, Ok(1));
+        assert!(SUBTITLE_LIMIT < Duration::from_secs(10) && VIDEO_HEAD_START < SUBTITLE_LIMIT);
     }
 
     #[tokio::test]

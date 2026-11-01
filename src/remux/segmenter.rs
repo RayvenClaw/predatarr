@@ -1,7 +1,8 @@
 //! Matroska to HLS segments (docs/specs/streaming.md §8.2–8.3): the segment plan from the Cues, and
 //! each segment built on demand as a pure function of the file, the index and the audio track.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 
@@ -51,6 +52,8 @@ pub enum StreamError {
     Avi(#[from] super::avi::AviError),
     #[error(transparent)]
     Flv(#[from] super::flv::FlvError),
+    #[error(transparent)]
+    Subtitle(#[from] super::vtt::VttError),
 }
 
 /// One audio track the player can choose.
@@ -74,6 +77,10 @@ pub struct MkvStream {
     video: Track,
     video_entry: Entry,
     audio: Vec<AudioChoice>,
+    /// The text tracks that convert to WebVTT.
+    text: Vec<Track>,
+    /// Their blocks, kept when the clusters pass by (docs/specs/streaming.md §10).
+    text_kept: Mutex<TextKept>,
     plan: Vec<SegmentPlan>,
     /// Constant added to every time so decode times are never negative: the largest
     /// (display position − decode position) distance of the video, in video ticks.
@@ -84,6 +91,14 @@ pub struct MkvStream {
 struct Collected {
     video: Vec<Frame>,
     audio: Vec<Frame>,
+    text: Arc<Vec<Frame>>,
+}
+
+/// Text blocks of the segments read so far, each frame owning its bytes.
+#[derive(Default)]
+struct TextKept {
+    segments: HashMap<usize, Arc<Vec<Frame>>>,
+    bytes: usize,
 }
 
 impl MkvStream {
@@ -112,7 +127,9 @@ impl MkvStream {
             }
         }
 
-        let mut s = MkvStream { src, index, video, video_entry, audio: Vec::new(), plan, shift: 0 };
+        let text = index.tracks.iter().filter(|t| super::vtt::is_supported(t)).cloned().collect();
+        let text_kept = Mutex::default();
+        let mut s = MkvStream { src, index, video, video_entry, audio: Vec::new(), text, text_kept, plan, shift: 0 };
         s.audio = s.load_audio().await?;
         s.shift = s.measure_shift().await?;
         Ok(s)
@@ -159,7 +176,40 @@ impl MkvStream {
 
     /// The text tracks that convert to WebVTT.
     pub fn subtitle_tracks(&self) -> Vec<Track> {
-        self.index.tracks.iter().filter(|t| t.kind == TrackKind::Text && super::vtt::is_supported(t)).cloned().collect()
+        self.text.clone()
+    }
+
+    /// Whether the text of segment `n` is in memory, so asking for it reads nothing.
+    pub fn subtitle_ready(&self, n: usize) -> bool {
+        self.text_kept.lock().unwrap_or_else(PoisonError::into_inner).segments.contains_key(&n)
+    }
+
+    /// Text track `track` over segment `n` as a WebVTT document.
+    pub async fn subtitle_segment(&self, track: &Track, n: usize) -> Result<String, StreamError> {
+        let kept = self.text_kept.lock().unwrap_or_else(PoisonError::into_inner).segments.get(&n).cloned();
+        let text = match kept {
+            Some(text) => text,
+            None => self.collect(n, None).await?.text,
+        };
+        let frames: Vec<Frame> = text.iter().filter(|f| f.track == track.number).cloned().collect();
+        Ok(super::vtt::to_webvtt(&frames, track, self.index.timecode_scale, self.shift_ticks() / 90)?)
+    }
+
+    /// Keeps the text of segment `n`. Past the limit everything goes and comes back when asked for.
+    fn keep_text(&self, n: usize, frames: Vec<Frame>) -> Arc<Vec<Frame>> {
+        let frames = Arc::new(frames);
+        let size = frames.iter().map(|f| f.data.len()).fold(0usize, usize::saturating_add);
+        let mut kept = self.text_kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if kept.segments.contains_key(&n) {
+            return frames;
+        }
+        if kept.bytes.saturating_add(size) > super::vtt::MAX_TEXT {
+            kept.segments.clear();
+            kept.bytes = 0;
+        }
+        kept.bytes = kept.bytes.saturating_add(size);
+        kept.segments.insert(n, Arc::clone(&frames));
+        frames
     }
 
     pub fn index(&self) -> &MkvIndex {
@@ -228,7 +278,9 @@ impl MkvStream {
         if let Some(a) = audio {
             rules.push(self.rule(a));
         }
-        let mut out = Collected { video: Vec::new(), audio: Vec::new() };
+        rules.extend(self.text.iter().map(|t| self.rule(t)));
+        let mut out = Collected { video: Vec::new(), audio: Vec::new(), text: Arc::default() };
+        let mut text = Vec::new();
         let mut started = false;
         let mut video_done = false;
         let mut pos = Some(p.cluster_pos);
@@ -264,7 +316,16 @@ impl MkvStream {
                     }
                 } else if f.time >= 0 {
                     let time = f.time as u64;
-                    if time >= p.start && next_start.is_none_or(|end| time < end) {
+                    let within = next_start.is_none_or(|end| time < end);
+                    if let Some(t) = self.text.iter().find(|t| t.number == f.track) {
+                        // A cue before the first keyframe still has to show somewhere.
+                        if within
+                            && (time >= p.start || n == 0)
+                            && let Some(data) = super::vtt::block_text(t, &f.data)
+                        {
+                            text.push(Frame { data, ..f });
+                        }
+                    } else if time >= p.start && within {
                         out.audio.push(f);
                     }
                 }
@@ -274,6 +335,7 @@ impl MkvStream {
         if !started {
             return Err(StreamError::NotAtKeyframe);
         }
+        out.text = self.keep_text(n, text);
         Ok(out)
     }
 
@@ -411,13 +473,17 @@ pub trait StreamBackend: Send + Sync {
     fn segment<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<u8>, StreamError>>;
     /// The file the stream reads from.
     fn source(&self) -> &Arc<dyn ReadAt>;
-    /// The Matroska index, for the text tracks (other formats have none yet).
-    fn mkv_index(&self) -> Option<&MkvIndex> {
-        None
-    }
-    /// The text tracks that convert to WebVTT.
+    /// The text tracks that convert to WebVTT (only Matroska has them yet).
     fn subtitle_tracks(&self) -> Vec<Track> {
         Vec::new()
+    }
+    /// Whether asking for the text of segment `n` reads nothing.
+    fn subtitle_ready(&self, _n: usize) -> bool {
+        true
+    }
+    /// Text track `track` over segment `n` as a WebVTT document.
+    fn subtitle_segment<'a>(&'a self, _track: &'a Track, n: usize) -> BoxFuture<'a, Result<String, StreamError>> {
+        Box::pin(std::future::ready(Err(StreamError::NoSuchSegment(n))))
     }
     /// The constant a backend shifted its timeline by, in video ticks (0 when it keeps the file's own).
     fn shift_ticks(&self) -> u64 {
@@ -457,11 +523,14 @@ impl StreamBackend for MkvStream {
     fn source(&self) -> &Arc<dyn ReadAt> {
         MkvStream::source(self)
     }
-    fn mkv_index(&self) -> Option<&MkvIndex> {
-        Some(MkvStream::index(self))
-    }
     fn subtitle_tracks(&self) -> Vec<Track> {
         MkvStream::subtitle_tracks(self)
+    }
+    fn subtitle_ready(&self, n: usize) -> bool {
+        MkvStream::subtitle_ready(self, n)
+    }
+    fn subtitle_segment<'a>(&'a self, track: &'a Track, n: usize) -> BoxFuture<'a, Result<String, StreamError>> {
+        Box::pin(MkvStream::subtitle_segment(self, track, n))
     }
     fn shift_ticks(&self) -> u64 {
         MkvStream::shift_ticks(self)
@@ -656,16 +725,16 @@ impl Stream {
         self.inner.segment(n, audio).await
     }
 
-    pub fn mkv_index(&self) -> Option<&MkvIndex> {
-        self.inner.mkv_index()
-    }
-
-    pub fn source(&self) -> &Arc<dyn ReadAt> {
-        self.inner.source()
-    }
-
     pub fn subtitle_tracks(&self) -> Vec<Track> {
         self.inner.subtitle_tracks()
+    }
+
+    pub fn subtitle_ready(&self, n: usize) -> bool {
+        self.inner.subtitle_ready(n)
+    }
+
+    pub async fn subtitle_segment(&self, track: &Track, n: usize) -> Result<String, StreamError> {
+        self.inner.subtitle_segment(track, n).await
     }
 
     pub fn shift_ticks(&self) -> u64 {
@@ -935,5 +1004,80 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A file that counts the bytes read from it.
+    struct Counted(MemFile, std::sync::atomic::AtomicU64);
+
+    impl ReadAt for Counted {
+        fn len(&self) -> u64 {
+            self.0.len()
+        }
+
+        fn read_at<'a>(
+            &'a self,
+            off: u64,
+            buf: &'a mut [u8],
+        ) -> BoxFuture<'a, Result<usize, crate::vfs::read::ReadError>> {
+            self.1.fetch_add(buf.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            self.0.read_at(off, buf)
+        }
+    }
+
+    /// The stream of a fixture and how much has been read from it since it opened, with the text
+    /// kept during the open forgotten: the fixtures are so short that opening reads all of them.
+    async fn counted() -> (MkvStream, Track, impl Fn() -> u64) {
+        let file = Arc::new(Counted(MemFile(H264.to_vec()), Default::default()));
+        let s = MkvStream::open(Arc::clone(&file) as Arc<dyn ReadAt>).await.unwrap();
+        let track = s.subtitle_tracks().remove(0);
+        *s.text_kept.lock().unwrap() = TextKept::default();
+        let opened = file.1.load(std::sync::atomic::Ordering::Relaxed);
+        (s, track, move || file.1.load(std::sync::atomic::Ordering::Relaxed) - opened)
+    }
+
+    #[tokio::test]
+    async fn subtitles_need_no_more_of_the_file_than_their_segment() {
+        let (s, track, read) = counted().await;
+        let last = s.segment_count() - 1;
+        assert!(last > 0 && !s.subtitle_ready(last));
+        s.subtitle_segment(&track, last).await.unwrap();
+        let one = read();
+        assert!(one > 0 && one < H264.len() as u64, "{one} of {}", H264.len());
+        assert!(s.subtitle_ready(last));
+    }
+
+    #[tokio::test]
+    async fn the_video_build_keeps_the_text_so_subtitles_read_nothing() {
+        let (s, track, read) = counted().await;
+        let n = s.segment_count() - 1;
+        s.segment(n, None).await.unwrap();
+        let built = read();
+        assert!(s.subtitle_ready(n));
+        s.subtitle_segment(&track, n).await.unwrap();
+        assert_eq!(read(), built);
+    }
+
+    #[tokio::test]
+    async fn every_cue_lands_in_exactly_one_segment_on_the_video_timeline() {
+        let (s, track, _) = counted().await;
+        let mut all = String::new();
+        for n in 0..s.segment_count() {
+            all.push_str(&s.subtitle_segment(&track, n).await.unwrap());
+        }
+        assert_eq!(all.matches("-->").count(), 2, "{all}");
+        let shift = s.shift_ticks() / 90;
+        assert!(shift > 0, "the fixture has B-frames");
+        assert!(all.contains(&format!("00:00:00.{:03} -->", 500 + shift)), "{all}");
+    }
+
+    #[tokio::test]
+    async fn text_past_the_limit_is_dropped_and_read_again() {
+        let (s, track, read) = counted().await;
+        let big = Frame { track: 0, time: 0, keyframe: true, duration: None, data: vec![0u8; 9 << 20].into() };
+        s.keep_text(100, vec![big.clone()]);
+        s.keep_text(101, vec![big]);
+        assert!(!s.subtitle_ready(100) && s.subtitle_ready(101) && !s.subtitle_ready(0));
+        s.subtitle_segment(&track, 0).await.unwrap();
+        assert!(read() > 0 && s.subtitle_ready(0));
     }
 }

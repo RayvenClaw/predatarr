@@ -42,6 +42,12 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 # 3f. Posters of the NZB Library: a frame while paused, in full screen and on stopping, an uploaded file,
 #     the list, a phone. Same docker run as 3c with `node /e2e/poster.cjs`. Restart the demo first.
 
+# 3g. Subtitles while streaming (spec 10): the default track shows by itself at the right time, after a
+#     seek too, a zlib-compressed ASS track, and no second read of the film. The film comes from the real
+#     mkvmerge (subs_film.sh, its header has the docker run); start the demo with
+#     `-v <dir>:/film:ro,Z -e DEMO_FILM=/film/subs_film.mkv`. Same docker run as 3c with
+#     `node /e2e/subtitles.cjs`. Restart the demo first: one stream per user.
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh

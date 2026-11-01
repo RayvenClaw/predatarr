@@ -31,6 +31,7 @@ use crate::db::usenet::{self as db, password_aad};
 use crate::http::auth::{Principal, still_valid, stream_outlived};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::stats;
+use crate::remux::vtt;
 use crate::secrets::SecretString;
 use crate::stream::hub::HubError;
 use crate::stream::session::{
@@ -461,10 +462,10 @@ pub async fn media_segment(
     Ok(ranged(&headers, Bytes::from_owner(Segment(bytes)), "video/mp4", "private, max-age=3600"))
 }
 
-/// A subtitle track: `<k>.m3u8` (its playlist) or `<k>.vtt` (the WebVTT document).
+/// A subtitle track: `<k>.m3u8` (its playlist) or `<k>-<n>.vtt` (the WebVTT document of segment `n`).
 #[utoipa::path(
     get, path = "/api/v1/stream/{id}/subs/{file}", tag = "streaming",
-    params(("id" = String, Path), ("file" = String, Path, description = "`<k>.m3u8` or `<k>.vtt`")),
+    params(("id" = String, Path), ("file" = String, Path, description = "`<k>.m3u8` or `<k>-<n>.vtt`")),
     responses((status = 200), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
 )]
 pub async fn subtitles(
@@ -478,9 +479,20 @@ pub async fn subtitles(
         let text = s.subtitle_playlist(k).ok_or(ApiError::NOT_FOUND)?;
         return Ok(media(text, PLAYLIST, "no-store"));
     }
-    let k: usize = file.strip_suffix(".vtt").and_then(|k| k.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
-    let doc = s.subtitle_vtt(k).await.ok_or(ApiError::NOT_FOUND)?.map_err(|()| ApiError::NOT_FOUND)?;
-    Ok(ranged(&headers, Bytes::copy_from_slice(doc.as_bytes()), "text/vtt; charset=utf-8", "private, max-age=3600"))
+    let (k, n) = file.strip_suffix(".vtt").and_then(|f| f.split_once('-')).ok_or(ApiError::NOT_FOUND)?;
+    let (k, n): (usize, usize) = k.parse().ok().zip(n.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
+    let doc = s.subtitle_segment(k, n).await.ok_or(ApiError::NOT_FOUND)?;
+    Ok(subtitle_response(&headers, doc))
+}
+
+/// Always a document: hls.js ends the whole film over a subtitle it cannot load, and with one variant
+/// it has nothing to switch to (docs/specs/streaming.md §10).
+fn subtitle_response(headers: &HeaderMap, doc: Result<String, ()>) -> Response {
+    const VTT: &str = "text/vtt; charset=utf-8";
+    match doc {
+        Ok(doc) => ranged(headers, Bytes::from(doc), VTT, "private, max-age=3600"),
+        Err(()) => media(vtt::EMPTY, VTT, "no-store"),
+    }
 }
 
 /// The name a download is saved under: the indexer's title if there is one, since posted file names
@@ -632,6 +644,16 @@ mod tests {
         assert_eq!(video_name(Some("Film"), "a.b c", "ts"), "Film.ts");
         assert_eq!(video_name(Some("Film"), "a8f3", ""), "Film.bin");
         assert_eq!(video_name(None, "../../etc\"passwd.mkv", "mkv"), "etc_passwd.mkv");
+    }
+
+    #[test]
+    fn a_subtitle_that_failed_is_an_empty_document_nobody_keeps() {
+        let failed = subtitle_response(&HeaderMap::new(), Err(()));
+        assert_eq!(failed.status(), StatusCode::OK, "any error would end the film in hls.js");
+        assert_eq!(failed.headers()[CACHE_CONTROL], "no-store");
+        assert_eq!(failed.headers()[CONTENT_TYPE], "text/vtt; charset=utf-8");
+        let doc = subtitle_response(&HeaderMap::new(), Ok(vtt::EMPTY.to_owned()));
+        assert_eq!(doc.headers()[CACHE_CONTROL], "private, max-age=3600");
     }
 
     #[test]

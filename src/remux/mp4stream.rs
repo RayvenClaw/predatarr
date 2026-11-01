@@ -56,6 +56,7 @@ fn synthetic(t: &Mp4Track, kind: TrackKind, name: &str, default: bool) -> Track 
         video: None,
         audio: None,
         header_strip: None,
+        zlib: false,
         unsupported: None,
     }
 }
@@ -490,7 +491,7 @@ mod tests {
             let total = s.duration_ms();
             assert!((5_900..=6_100).contains(&total), "{}: {total}", f.name);
             assert_eq!(s.shift_ticks(), 0);
-            assert!(s.mkv_index().is_none() && s.subtitle_tracks().is_empty());
+            assert!(s.subtitle_tracks().is_empty());
         }
         assert_eq!(stream(MP4_H264_END).await.audio()[1].track.language, "deu");
     }

@@ -44,6 +44,29 @@ fn seconds(ms: u64) -> String {
     format!("{}.{:03}", ms.checked_div(1000).unwrap_or(0), ms.checked_rem(1000).unwrap_or(0))
 }
 
+/// No name twice in the group and at most one default, as HLS demands: Matroska's default flag is on
+/// unless a file turns it off, so several tracks often carry it.
+pub fn distinct_renditions(subs: Vec<SubRendition>) -> Vec<SubRendition> {
+    let mut seen: Vec<String> = Vec::with_capacity(subs.len());
+    let mut has_default = false;
+    subs.into_iter()
+        .map(|mut s| {
+            let name = quote(&s.name);
+            let mut unique = name.clone();
+            let mut count = 1usize;
+            while seen.contains(&unique) {
+                count = count.saturating_add(1);
+                unique = format!("{name} {count}");
+            }
+            seen.push(unique.clone());
+            s.name = unique;
+            s.default = s.default && !has_default;
+            has_default = has_default || s.default;
+            s
+        })
+        .collect()
+}
+
 /// The media playlist for audio choice `audio` (`None` = video only).
 pub fn media_playlist(durations_ms: &[u64], audio: Option<usize>) -> String {
     let query = audio.map_or(String::new(), |a| format!("?audio={a}"));
@@ -91,13 +114,17 @@ pub fn master_playlist(v: &Variant, audio: Option<usize>, subs: &[SubRendition])
     out
 }
 
-/// A one-segment playlist for a whole-film WebVTT file.
-pub fn subtitle_playlist(duration_ms: u64, vtt_uri: &str) -> String {
-    format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:{},\n{vtt_uri}\n#EXT-X-ENDLIST\n",
-        duration_ms.div_ceil(1000).max(1),
-        seconds(duration_ms),
-    )
+/// The playlist of subtitle track `k`: one WebVTT document per video segment.
+pub fn subtitle_playlist(durations_ms: &[u64], k: usize) -> String {
+    let target = durations_ms.iter().copied().max().unwrap_or(0).div_ceil(1000).max(1);
+    let mut out = format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+    );
+    for (n, ms) in durations_ms.iter().enumerate() {
+        out.push_str(&format!("#EXTINF:{},\n{k}-{n}.vtt\n", seconds(*ms)));
+    }
+    out.push_str("#EXT-X-ENDLIST\n");
+    out
 }
 
 /// The variant of `stream`, for a file of `file_bytes`, with audio choice `audio`.
@@ -180,13 +207,37 @@ mod tests {
     }
 
     #[test]
+    fn a_group_has_one_default_and_no_name_twice() {
+        let sub = |name: &str, default| SubRendition {
+            name: name.into(),
+            language: "en".into(),
+            default,
+            forced: false,
+            uri: String::new(),
+        };
+        let out = distinct_renditions(vec![
+            sub("English", false),
+            sub("English", true),
+            sub("English", true),
+            sub("German", true),
+            sub("A\"B", false),
+            sub("A'B", false),
+        ]);
+        let names: Vec<&str> = out.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["English", "English 2", "English 3", "German", "A'B", "A'B 2"]);
+        let defaults: Vec<bool> = out.iter().map(|s| s.default).collect();
+        assert_eq!(defaults, [false, true, false, false, false, false]);
+    }
+
+    #[test]
     fn ranges_and_the_subtitle_playlist() {
         assert_eq!(
             (video_range(Some(16)), video_range(Some(18)), video_range(Some(1)), video_range(None)),
             ("PQ", "HLG", "SDR", "SDR")
         );
-        let s = subtitle_playlist(5_500, "0.vtt");
-        assert!(s.contains("TARGETDURATION:6") && s.contains("#EXTINF:5.500,\n0.vtt\n"));
+        let s = subtitle_playlist(&[4_000, 5_500], 2);
+        assert!(s.contains("TARGETDURATION:6") && s.contains("#EXTINF:4.000,\n2-0.vtt\n#EXTINF:5.500,\n2-1.vtt\n"));
+        assert!(s.ends_with("#EXT-X-ENDLIST\n"));
     }
 
     #[tokio::test]

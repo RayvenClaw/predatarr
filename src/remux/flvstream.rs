@@ -88,6 +88,7 @@ fn audio_track(a: &FlvAudio) -> Track {
             bit_depth: None,
         }),
         header_strip: None,
+        zlib: false,
         unsupported: None,
     }
 }
@@ -128,6 +129,7 @@ impl FlvStream {
             video: Some(VideoInfo { width, height, colour: Colour::default() }),
             audio: None,
             header_strip: None,
+            zlib: false,
             unsupported: None,
         };
         let mut video_entry = codec::video_entry(&video)?;

@@ -204,13 +204,19 @@ async fn main() {
     let dual = post_film(&news, "dual-", "Demo.Film.AV1.Dual.mkv", AV1_DUAL);
     let xvid = post_film(&news, "xvid-", "Demo.Film.XviD.avi", XVID);
     let (news_port, ca) = serve_tls(&news).await;
-    let indexer = newznab(&[
+    let mut releases = vec![
         ("Demo.Film.2020.1080p.WEB.AV1-FLAC", av1),
         ("Demo.Film.2020.1080p.WEB.H264-AAC", h264),
         ("Demo.Film.2020.1080p.WEB.AV1-DUAL", dual),
         ("Demo.Film.2020.DVDRip.XviD-MP3", xvid),
-    ])
-    .await;
+    ];
+    // A longer film from outside the repository (docs/specs/streaming-probe/subs_film.sh).
+    if let Ok(path) = std::env::var("DEMO_FILM") {
+        let film = std::fs::read(path).expect("DEMO_FILM");
+        releases
+            .push(("Demo.Film.2020.1080p.WEB.AV1-LONG", post_film(&news, "long-", "Demo.Film.AV1.Long.mkv", &film)));
+    }
+    let indexer = newznab(&releases).await;
 
     let port: u16 = std::env::var("DEMO_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("bind");

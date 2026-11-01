@@ -79,6 +79,8 @@ pub struct Track {
     pub audio: Option<AudioInfo>,
     /// Bytes to put back in front of every frame (header stripping).
     pub header_strip: Option<Vec<u8>>,
+    /// Blocks are zlib-compressed. Only text tracks get here; see [`parse_track`].
+    pub zlib: bool,
     /// Why this track cannot be used (compression, encryption).
     pub unsupported: Option<&'static str>,
 }
@@ -345,6 +347,7 @@ fn parse_track(body: &[u8]) -> Result<Track, MkvError> {
         video: None,
         audio: None,
         header_strip: None,
+        zlib: false,
         unsupported: None,
     };
     let mut bcp47 = None;
@@ -384,6 +387,9 @@ fn parse_track(body: &[u8]) -> Result<Track, MkvError> {
     }
     if let Some(l) = bcp47.filter(|l| !l.is_empty()) {
         t.language = l;
+    }
+    if t.zlib && t.kind != TrackKind::Text {
+        t.unsupported = Some("compressed track");
     }
     Ok(t)
 }
@@ -437,7 +443,8 @@ fn language_tag(body: &[u8]) -> Option<String> {
     (tag.len() <= MAX_LANGUAGE && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then_some(tag)
 }
 
-/// Header stripping is supported; any other compression or encryption marks the track unusable.
+/// Header stripping is supported, and zlib on text tracks; any other compression or encryption
+/// marks the track unusable.
 fn parse_encodings(body: &[u8], t: &mut Track) -> Result<(), MkvError> {
     let encodings: Vec<_> =
         children(body).collect::<Result<Vec<_>, _>>()?.into_iter().filter(|e| e.id == ebml::CONTENT_ENCODING).collect();
@@ -471,6 +478,8 @@ fn parse_encodings(body: &[u8], t: &mut Track) -> Result<(), MkvError> {
         t.unsupported = Some("a long stripped header");
     } else if algo == 3 {
         t.header_strip = Some(settings);
+    } else if algo == 0 {
+        t.zlib = true;
     } else {
         t.unsupported = Some("compressed track");
     }
@@ -647,8 +656,11 @@ mod tests {
             ebml::CONTENT_ENCODINGS,
             &el(ebml::CONTENT_ENCODING, &el(ebml::CONTENT_COMPRESSION, &uint_el(ebml::CONTENT_COMP_ALGO, 0))),
         );
-        let t = parse_track(&[uint_el(ebml::TRACK_NUMBER, 1), zlib].concat()).unwrap();
+        let t = parse_track(&[uint_el(ebml::TRACK_NUMBER, 1), zlib.clone()].concat()).unwrap();
         assert_eq!(t.unsupported, Some("compressed track"));
+        let text = [uint_el(ebml::TRACK_NUMBER, 1), uint_el(ebml::TRACK_TYPE, 0x11), zlib].concat();
+        let t = parse_track(&text).unwrap();
+        assert_eq!((t.zlib, t.unsupported), (true, None));
         let enc = el(ebml::CONTENT_ENCODINGS, &el(ebml::CONTENT_ENCODING, &uint_el(ebml::CONTENT_ENCODING_TYPE, 1)));
         let t = parse_track(&[uint_el(ebml::TRACK_NUMBER, 1), enc].concat()).unwrap();
         assert_eq!(t.unsupported, Some("encrypted track"));

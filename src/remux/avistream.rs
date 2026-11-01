@@ -306,6 +306,7 @@ fn audio_choice(
         video: None,
         audio: Some(AudioInfo { sample_rate: f64::from(f.rate), channels: u32::from(f.channels), bit_depth: None }),
         header_strip: None,
+        zlib: false,
         unsupported: None,
     };
     let entry = codec::audio_entry(&track, first_frame).ok()?;
@@ -474,6 +475,7 @@ impl AviStream {
             video: Some(VideoInfo { width: vf.width, height: vf.height, colour: Colour::default() }),
             audio: None,
             header_strip: None,
+            zlib: false,
             unsupported: None,
         };
         let mut video_entry = codec::video_entry(&track)?;
@@ -550,6 +552,7 @@ impl AviStream {
             video: Some(VideoInfo { width: prepared.width, height: prepared.height, colour: Colour::default() }),
             audio: None,
             header_strip: None,
+            zlib: false,
             unsupported: None,
         };
         let mut video_entry = codec::video_entry(&track)?;
@@ -967,7 +970,7 @@ mod tests {
             let total = s.duration_ms();
             assert!((5_900..=6_100).contains(&total), "{}: {total}", f.name);
             assert!(s.shift_ticks() > 0, "{}: the file has B-frames", f.name);
-            assert!(s.mkv_index().is_none() && s.subtitle_tracks().is_empty());
+            assert!(s.subtitle_tracks().is_empty());
             assert_eq!(s.video_entry().timescale % 24, 0);
             assert!(s.video_entry().timescale >= 90_000);
         }
