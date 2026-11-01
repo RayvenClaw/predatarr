@@ -7,7 +7,7 @@ import { App, makeQueryClient } from "../../app/App";
 import { ui } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
-import { renderApp, renderPage } from "../../test/render";
+import { currentLocation, renderApp, renderPage } from "../../test/render";
 import { SettingsPage } from "./SettingsPage";
 
 // Vitest blanks CSS imports and the project has no Node types, so read stylesheets from disk.
@@ -1021,7 +1021,10 @@ describe("settings page", () => {
       seen.push(r);
       return new Promise<Response>(() => {});
     });
-    const view = renderPage(<SettingsPage />);
+    const view = renderPage(<SettingsPage />, {
+      path: "/settings/account",
+      route: "/settings/:group",
+    });
     const paths = ["/sessions"];
     const requests = () =>
       paths.map((p) => seen.find((r) => new URL(r.url).pathname.endsWith(`/api/v1${p}`)));
@@ -1052,10 +1055,50 @@ describe("settings navigation", () => {
     expect(await screen.findByRole("region", { name: "Two-factor sign-in" })).toBeTruthy();
   });
 
-  it("opens on the account, and on it for an unknown group too", async () => {
+  it.each(["/settings", "/settings/nonsense"])(
+    "sends %s to the account's address",
+    async (path) => {
+      server();
+      renderPage(<SettingsPage />, { path, route: "/settings/:group?" });
+      expect(await screen.findByRole("region", { name: "Password" })).toBeTruthy();
+      expect(currentLocation()).toBe("/settings/account");
+    },
+  );
+
+  it("marks the section it jumped to, and jumps again when clicked again", async () => {
     server();
-    renderApp("/settings/nonsense");
-    expect(await screen.findByRole("region", { name: "Password" })).toBeTruthy();
+    const jump = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = jump;
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+    renderApp("/settings/data");
+    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+    const link = within(nav).getByRole("link", { name: "Data retention" });
+    expect(link.getAttribute("aria-current")).toBeNull();
+
+    fireEvent.click(link);
+    await waitFor(() => expect(link.getAttribute("aria-current")).toBe("location"));
+    await waitFor(() => expect(jump).toHaveBeenCalledTimes(1));
+    expect(document.activeElement?.id).toBe("settings-retention");
+
+    fireEvent.click(link);
+    await waitFor(() => expect(jump).toHaveBeenCalledTimes(2));
+
+    // A section of another group is not marked, and opening it leaves the old mark behind.
+    fireEvent.click(within(nav).getByRole("link", { name: "Audit log" }));
+    await waitFor(() => expect(document.activeElement?.id).toBe("settings-audit"));
+    expect(within(nav).getByRole("link", { name: "Audit log" }).getAttribute("aria-current")).toBe(
+      "location",
+    );
+    expect(link.getAttribute("aria-current")).toBeNull();
+  });
+
+  // jsdom lays nothing out: on a low window a stuck nav must scroll, or its last links stay cut off.
+  it("lets the side nav scroll by itself", () => {
+    const css = fs.readFileSync("src/pages/settings/Settings.module.css", "utf8");
+    expect(css).toMatch(/\.nav \{[^}]*position: sticky;[^}]*max-height: [^}]*overflow-y: auto;/);
   });
 
   it("offers no second factor to who has no password here", async () => {

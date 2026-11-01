@@ -236,7 +236,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         to: "/settings",
         label: "Settings",
-        hint: "Your password, sessions, API keys and backups.",
+        hint: "Your account, Usenet providers and proxies, API keys, backups and the audit log.",
         icon: ICON.settings,
         end: false,
       },

@@ -3,6 +3,7 @@ import { LoadMore } from "../../components/LoadMore";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
 import { useMe } from "../../app/auth";
+import { SETTINGS_GROUPS, type SettingsGroup } from "../../app/settingsGroups";
 import {
   Alert,
   Button,
@@ -23,7 +24,7 @@ import {
 } from "../../components/ui";
 import { formatDateTime, NO_VALUE } from "../../lib/format";
 
-import { Link, useLocation, useParams } from "react-router";
+import { Link, Navigate, useLocation, useParams } from "react-router";
 import { BackupCard } from "./BackupCard";
 import { InstallCard } from "./InstallCard";
 import { ProxiesCard } from "./ProxiesCard";
@@ -700,80 +701,47 @@ interface Section {
   localOnly?: boolean;
 }
 
-/** What belongs together, each group on its own page. */
-interface Group {
-  id: string;
-  title: string;
-  description: string;
-  sections: Section[];
-}
+/** The cards of each group, in order. */
+const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
+  account: [
+    {
+      id: "password",
+      title: "Password",
+      render: (kind, name) => <PasswordSection kind={kind} name={name} />,
+    },
+    {
+      id: "two-factor",
+      title: "Two-factor sign-in",
+      render: () => <TwoFactorCard />,
+      localOnly: true,
+    },
+    { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
+  ],
+  connections: [
+    { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
+    { id: "proxies", title: "Proxies", render: () => <ProxiesCard /> },
+  ],
+  access: [
+    { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
+    { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
+  ],
+  data: [
+    { id: "backup", title: "Backup", render: () => <BackupCard /> },
+    { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
+    { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
+  ],
+  system: [
+    { id: "install", title: "Install as an app", render: () => <InstallCard /> },
+    { id: "audit", title: "Audit log", render: () => <AuditCard /> },
+  ],
+};
 
-const GROUPS: [Group, ...Group[]] = [
-  {
-    id: "account",
-    title: "Account",
-    description: "How you sign in, and where you are signed in.",
-    sections: [
-      {
-        id: "password",
-        title: "Password",
-        render: (kind, name) => <PasswordSection kind={kind} name={name} />,
-      },
-      {
-        id: "two-factor",
-        title: "Two-factor sign-in",
-        render: () => <TwoFactorCard />,
-        localOnly: true,
-      },
-      { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
-    ],
-  },
-  {
-    id: "connections",
-    title: "Connections",
-    description: "The Usenet servers predatarr reads from and the proxies it goes out through.",
-    sections: [
-      { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
-      { id: "proxies", title: "Proxies", render: () => <ProxiesCard /> },
-    ],
-  },
-  {
-    id: "access",
-    title: "API access",
-    description: "Keys for scripts and for AI agents.",
-    sections: [
-      { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
-      { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
-    ],
-  },
-  {
-    id: "data",
-    title: "Data",
-    description: "Backups, restores and how long records are kept.",
-    sections: [
-      { id: "backup", title: "Backup", render: () => <BackupCard /> },
-      { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
-      { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
-    ],
-  },
-  {
-    id: "system",
-    title: "System",
-    description: "This app on your devices, and the record of what changed.",
-    sections: [
-      { id: "install", title: "Install as an app", render: () => <InstallCard /> },
-      { id: "audit", title: "Audit log", render: () => <AuditCard /> },
-    ],
-  },
-];
-
-export function SettingsPage() {
+function SettingsGroupPage({ group }: { group: SettingsGroup }) {
   const me = useMe();
-  const { group: wanted } = useParams();
-  const { hash } = useLocation();
+  // key: a section link clicked again has the same hash, and scrolled away it must still jump.
+  const { hash, key } = useLocation();
   const kind = me.data?.kind;
   const shown = (section: Section) => !section.localOnly || kind === "user";
-  const group = GROUPS.find((g) => g.id === wanted) ?? GROUPS[0];
 
   // After the page is there: a section link may have come from another group.
   useEffect(() => {
@@ -782,7 +750,7 @@ export function SettingsPage() {
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     el?.scrollIntoView?.({ behavior: still ? "auto" : "smooth", block: "start" });
     el?.focus({ preventScroll: true });
-  }, [hash, group.id]);
+  }, [hash, key, group.id]);
 
   return (
     <>
@@ -790,19 +758,28 @@ export function SettingsPage() {
       <div className={s.frame}>
         <div className={s.layout}>
           <nav aria-label="Settings sections" className={s.nav}>
-            {GROUPS.map((g) => (
+            {SETTINGS_GROUPS.map((g) => (
               <div key={g.id} className={s.navGroup}>
                 <Link
                   to={`/settings/${g.id}`}
                   className={s.navTitle}
-                  aria-current={g === group ? "page" : undefined}
+                  aria-current={g.id === group.id ? "page" : undefined}
                 >
                   {g.title}
                 </Link>
                 <ul className={s.navSections}>
-                  {g.sections.filter(shown).map((section) => (
+                  {SECTIONS[g.id].filter(shown).map((section) => (
                     <li key={section.id}>
-                      <Link to={`/settings/${g.id}#settings-${section.id}`}>{section.title}</Link>
+                      <Link
+                        to={`/settings/${g.id}#settings-${section.id}`}
+                        aria-current={
+                          g.id === group.id && hash === `#settings-${section.id}`
+                            ? "location"
+                            : undefined
+                        }
+                      >
+                        {section.title}
+                      </Link>
                     </li>
                   ))}
                 </ul>
@@ -810,7 +787,7 @@ export function SettingsPage() {
             ))}
           </nav>
           <div className={s.grid}>
-            {group.sections.filter(shown).map(({ id, render }) => (
+            {SECTIONS[group.id].filter(shown).map(({ id, render }) => (
               <div key={id} id={`settings-${id}`} className={s.anchor} tabIndex={-1}>
                 {render(kind, me.data?.name ?? "")}
               </div>
@@ -820,4 +797,12 @@ export function SettingsPage() {
       </div>
     </>
   );
+}
+
+/** Every Settings page has its own address, so `/settings` and an unknown one lead to the first. */
+export function SettingsPage() {
+  const { group: wanted } = useParams();
+  const group = SETTINGS_GROUPS.find((g) => g.id === wanted);
+  if (!group) return <Navigate to={`/settings/${SETTINGS_GROUPS[0].id}`} replace />;
+  return <SettingsGroupPage group={group} />;
 }

@@ -45,6 +45,10 @@ describe("quick jump", () => {
     // Pages with no item in the navigation are found too.
     expect(jumpsFor("request", named)[0]?.to).toBe("/indexers/requests");
     expect(jumpsFor("prowlarr i", named)[0]?.to).toBe("/indexers/import");
+    // So are the pages of Settings, by name and by what is on them.
+    expect(jumpsFor("conn", named)[0]?.to).toBe("/settings/connections");
+    expect(jumpsFor("backups", named).map((j) => j.to)).toContain("/settings/data");
+    expect(jumpsFor("password", named).map((j) => j.to)).toContain("/settings/account");
     // A page whose description has a word starting with the query comes after the search.
     expect(jumpsFor("mov", named).map((j) => j.label)).toEqual([
       "Movies 4K",

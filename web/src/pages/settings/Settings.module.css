@@ -11,7 +11,7 @@
   max-width: 28rem;
 }
 
-/* A section's jump target: clear of the sticky nav, and its card fills the column. */
+/* A section's jump target: clear of a phone's sticky top bar, and its card fills the column. */
 .anchor {
   display: grid;
   min-width: 0;
@@ -211,11 +211,14 @@ dialog .form {
   align-items: start;
 }
 
+/* Taller than a low window, it scrolls by itself: stuck in place, its last links would be cut off. */
 .nav {
   position: sticky;
   top: var(--sp-3);
   display: grid;
   gap: var(--sp-3);
+  max-height: calc(100dvh - 2 * var(--sp-3));
+  overflow-y: auto;
 }
 
 .navGroup {
@@ -262,6 +265,11 @@ dialog .form {
   color: inherit;
 }
 
+.navSections a[aria-current="location"] {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
 /* Too narrow for two columns: the groups become one row it scrolls, without their sections. */
 @container (max-width: 44rem) {
   .layout {
@@ -273,6 +281,7 @@ dialog .form {
     position: static;
     display: flex;
     gap: var(--sp-1);
+    max-height: none;
     overflow-x: auto;
   }
 

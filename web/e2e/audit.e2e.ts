@@ -27,7 +27,11 @@ const routes = [
   "/logs",
   "/upcoming",
   "/discovery",
-  "/settings",
+  "/settings/account",
+  "/settings/connections",
+  "/settings/access",
+  "/settings/data",
+  "/settings/system",
   "/no-such-page",
 ];
 

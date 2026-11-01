@@ -6,6 +6,7 @@ import { confirmLeave, useDebounced } from "../lib/hooks";
 import type { LibraryEntry } from "../pages/library/model";
 import { useLibraryMatches } from "../pages/library/queries";
 import { NAV_PAGES } from "./nav";
+import { SETTINGS_GROUPS } from "./settingsGroups";
 import s from "./QuickJump.module.css";
 
 export interface Jump {
@@ -27,7 +28,7 @@ const ACTIONS: Jump[] = [
   { key: "a:target", label: "New target", kind: "Action", to: "/targets/new" },
 ];
 
-/** Pages reached from the indexer list, with no item of their own in the navigation. */
+/** Pages with no item of their own in the navigation: reached from the indexer list or Settings. */
 const LINKED_PAGES: Jump[] = [
   {
     key: "p:/indexers/requests",
@@ -43,6 +44,13 @@ const LINKED_PAGES: Jump[] = [
     to: "/indexers/import",
     hint: "See which of Prowlarr's indexers predatarr can take over.",
   },
+  ...SETTINGS_GROUPS.map((g) => ({
+    key: `p:/settings/${g.id}`,
+    label: g.title,
+    kind: "Settings",
+    to: `/settings/${g.id}`,
+    hint: g.description,
+  })),
 ];
 
 /**
