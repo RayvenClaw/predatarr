@@ -180,3 +180,21 @@ dialog .form {
 .install {
   margin-top: var(--sp-3);
 }
+
+/* Fixed size: a scanner needs the modules sharp, and the white ground stays in dark mode. */
+.qr {
+  display: block;
+  width: 13rem;
+  height: 13rem;
+  margin-inline: auto;
+  border-radius: var(--radius-sm);
+}
+
+.recovery {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

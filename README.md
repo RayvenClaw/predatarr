@@ -428,6 +428,23 @@ a log line is replaced by `[redacted]`). Details: [docs/specs/ai-api.md](docs/sp
 curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:8080/api/v1/ai/overview
 ```
 
+## Two-factor sign-in
+
+**Settings → Two-factor sign-in** adds a code from an authenticator app after the password. Turn it on, confirm
+your password, scan the QR code (or type the key), and enter the six digits the app shows. predatarr then shows
+ten recovery codes, once: each signs you in a single time if you lose the app. Turning it on signs out your
+other sessions. Keep the server's clock right: a code is good for about a minute around its time.
+
+Five wrong codes in a row stop codes for that account for 15 minutes, whichever address they came from. Having
+lost both the app and the recovery codes, run this on the server:
+
+```sh
+docker compose exec predatarr /predatarr user reset-2fa admin
+```
+
+API keys keep working with two-factor sign-in on. With `PREDATARR_AUTH_MODE=proxy`, second factors belong to
+your proxy.
+
 ## HTTPS
 
 The session cookie is `Secure`, so browsers on other machines need https. predatarr serves it

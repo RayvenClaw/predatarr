@@ -1,4 +1,4 @@
-//! `/auth/*`: login, logout, whoami, password change.
+//! `/auth/*`: login, logout, whoami, password change. The second factor is in `two_factor`.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -14,6 +14,7 @@ use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
+use super::two_factor;
 use crate::db::auth as db;
 use crate::http::auth::{Noted, PeerIp, Principal, SESSION_ABSOLUTE_SECS, SESSION_COOKIE, throttle_bucket};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
@@ -95,7 +96,7 @@ async fn argon2<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) ->
 }
 
 /// Check `password` against `hash` on a blocking thread (argon2 is CPU-bound).
-async fn verify(password: String, hash: String) -> Result<bool, ApiError> {
+pub(super) async fn verify(password: String, hash: String) -> Result<bool, ApiError> {
     let password = Zeroizing::new(password);
     argon2(move || users::verify_password(&password, &hash)).await
 }
@@ -106,6 +107,7 @@ async fn verify(password: String, hash: String) -> Result<bool, ApiError> {
     request_body = LoginRequest,
     responses(
         (status = 200, body = Me),
+        (status = 202, description = "The password was right; a code comes next", body = two_factor::TwoFactorChallenge),
         (status = 401, body = ErrorBody),
         (status = 429, body = ErrorBody),
     ),
@@ -149,12 +151,31 @@ pub async fn login(
     };
     attempt.succeeded();
 
-    let token = Zeroizing::new(random_token());
-    db::insert_session(&st.db, &sha256(token.as_bytes()), user.id, now, now + SESSION_ABSOLUTE_SECS).await?;
-    db::audit(&st.db, now, &format!("user:{}", user.username), "login", None, json!({ "ip": ip.to_string() })).await?;
+    if let Some(challenge) = two_factor::begin_challenge(&st, user.id, now).await? {
+        return Ok((StatusCode::ACCEPTED, Json(challenge)).into_response());
+    }
+    establish_session(&st, user.id, user.username, ip, None, now).await
+}
 
-    let me = Me { kind: PrincipalKind::User, name: user.username };
-    Ok(([(SET_COOKIE, session_cookie(&st, &token, SESSION_ABSOLUTE_SECS))], Json(me)).into_response())
+/// Open a session for a user who passed every check, and audit how.
+pub(super) async fn establish_session(
+    st: &AppState,
+    user_id: i64,
+    username: String,
+    ip: std::net::IpAddr,
+    second_factor: Option<&str>,
+    now: i64,
+) -> Result<Response, ApiError> {
+    let token = Zeroizing::new(random_token());
+    db::insert_session(&st.db, &sha256(token.as_bytes()), user_id, now, now + SESSION_ABSOLUTE_SECS).await?;
+    let mut detail = json!({ "ip": ip.to_string() });
+    if let Some(factor) = second_factor {
+        detail["second_factor"] = json!(factor);
+    }
+    db::audit(&st.db, now, &format!("user:{username}"), "login", None, detail).await?;
+
+    let me = Me { kind: PrincipalKind::User, name: username };
+    Ok(([(SET_COOKIE, session_cookie(st, &token, SESSION_ABSOLUTE_SECS))], Json(me)).into_response())
 }
 
 /// End the current session and clear the cookie.

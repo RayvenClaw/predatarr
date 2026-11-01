@@ -42,9 +42,16 @@ fn help_version_and_usage_errors() {
     let help = run(&["--help"], &[], "");
     assert!(help.status.success());
     let text = String::from_utf8(help.stdout).unwrap();
-    for command in
-        ["serve", "healthcheck", "user add <NAME>", "user passwd <NAME>", "gen-key", "gen-cert --out", "openapi"]
-    {
+    for command in [
+        "serve",
+        "healthcheck",
+        "user add <NAME>",
+        "user passwd <NAME>",
+        "user reset-2fa <NAME>",
+        "gen-key",
+        "gen-cert --out",
+        "openapi",
+    ] {
         assert!(text.contains(command), "{command} is missing from the help: {text}");
     }
     let version = run(&["-V"], &[], "");

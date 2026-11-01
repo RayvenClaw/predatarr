@@ -255,12 +255,18 @@ impl Modify for SecurityAddon {
 fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
     let (public, public_doc) = OpenApiRouter::new()
         .routes(routes!(routes::auth::login))
+        .routes(routes!(routes::two_factor::login_code))
         .routes(routes!(routes::system::health))
         .split_for_parts();
     let (protected, protected_doc) = OpenApiRouter::new()
         .routes(routes!(routes::auth::logout))
         .routes(routes!(routes::auth::me))
         .routes(routes!(routes::auth::change_password))
+        .routes(routes!(routes::two_factor::two_factor_status))
+        .routes(routes!(routes::two_factor::two_factor_setup))
+        .routes(routes!(routes::two_factor::two_factor_enable))
+        .routes(routes!(routes::two_factor::two_factor_disable))
+        .routes(routes!(routes::two_factor::two_factor_recovery_codes))
         .routes(routes!(routes::system::status))
         .routes(routes!(routes::system::certificate))
         .routes(routes!(routes::system::certificate_download))

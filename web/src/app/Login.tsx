@@ -1,8 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { api, unwrap } from "../api/client";
+import { api, ApiError, unwrap } from "../api/client";
 import { Alert, Button, ErrorText, Field, ui, useDocumentTitle } from "../components/ui";
-import { ME_KEY } from "./auth";
+import { ME_KEY, type Me } from "./auth";
 import { Logo } from "../components/Logo";
 import s from "./Login.module.css";
 
@@ -50,28 +50,100 @@ export function Unreachable({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+/** The second step: the password was right, and the account wants a code. */
+function CodeStep({
+  challenge,
+  onSignedIn,
+  onRestart,
+}: {
+  challenge: string;
+  onSignedIn: (me: Me) => void;
+  onRestart: (error: unknown) => void;
+}) {
+  const [code, setCode] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    unwrap(api.POST("/api/v1/auth/login/2fa", { body: { challenge, code } }), { authCall: true })
+      .then(onSignedIn, (err: unknown) => {
+        if (err instanceof ApiError && err.code === "two_factor_expired") onRestart(err);
+        setError(err);
+        setCode("");
+      })
+      .finally(() => setBusy(false));
+  }
+
+  return (
+    <Frame title="Sign in">
+      <h1 className={s.title}>Enter your code</h1>
+      <form className={s.form} onSubmit={submit} aria-label="Enter your code">
+        <Field label="Code" hint="From your authenticator app, or a recovery code.">
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              name="code"
+              autoComplete="one-time-code"
+              autoFocus
+              required
+              maxLength={32}
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+            />
+          )}
+        </Field>
+        <ErrorText error={error} />
+        <Button type="submit" variant="primary" busy={busy}>
+          Sign in
+        </Button>
+        <Button onClick={() => onRestart(null)}>Back</Button>
+      </form>
+    </Frame>
+  );
+}
+
 export function Login() {
   const qc = useQueryClient();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<string | null>(null);
 
-  async function submit(e: FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    try {
-      const me = await unwrap(api.POST("/api/v1/auth/login", { body: { username, password } }), {
-        authCall: true,
-      });
-      qc.setQueryData(ME_KEY, me);
-    } catch (err) {
-      setError(err);
-      setPassword("");
-    } finally {
-      setBusy(false);
-    }
+    unwrap(api.POST("/api/v1/auth/login", { body: { username, password } }), { authCall: true })
+      .then(
+        (answer) => {
+          setPassword("");
+          if ("challenge" in answer) setChallenge(answer.challenge);
+          else qc.setQueryData(ME_KEY, answer);
+        },
+        (err: unknown) => {
+          setError(err);
+          setPassword("");
+        },
+      )
+      .finally(() => setBusy(false));
+  }
+
+  if (challenge) {
+    return (
+      <CodeStep
+        challenge={challenge}
+        onSignedIn={(me) => qc.setQueryData(ME_KEY, me)}
+        onRestart={(why) => {
+          setChallenge(null);
+          setError(why);
+        }}
+      />
+    );
   }
 
   return (
@@ -85,7 +157,7 @@ export function Login() {
           https (its built-in TLS or your reverse proxy).
         </Alert>
       )}
-      <form className={s.form} onSubmit={(e) => void submit(e)} aria-label="Sign in">
+      <form className={s.form} onSubmit={submit} aria-label="Sign in">
         <Field label="Username">
           {(p) => (
             <input

@@ -47,6 +47,15 @@ impl ApiError {
         Self::new(StatusCode::UNAUTHORIZED, "invalid_credentials", "Invalid username or password.");
     pub const WRONG_PASSWORD: Self =
         Self::new(StatusCode::FORBIDDEN, "invalid_credentials", "The current password is wrong.");
+    pub const WRONG_LOGIN_CODE: Self = Self::new(StatusCode::UNAUTHORIZED, "invalid_code", "That code is not right.");
+    pub const WRONG_CODE: Self = Self::new(StatusCode::FORBIDDEN, "invalid_code", "That code is not right.");
+    pub const TWO_FACTOR_EXPIRED: Self =
+        Self::new(StatusCode::UNAUTHORIZED, "two_factor_expired", "This sign-in ran out. Start again.");
+    pub const TWO_FACTOR_ON: Self =
+        Self::new(StatusCode::CONFLICT, "two_factor_on", "Two-factor sign-in is already on.");
+    pub const TWO_FACTOR_OFF: Self = Self::new(StatusCode::CONFLICT, "two_factor_off", "Two-factor sign-in is off.");
+    pub const TWO_FACTOR_NO_SETUP: Self =
+        Self::new(StatusCode::CONFLICT, "two_factor_no_setup", "Start the setup first.");
     pub const NOT_LOCAL_USER: Self =
         Self::new(StatusCode::FORBIDDEN, "not_a_local_user", "Only users signed in with a password can do this.");
     pub const CSRF: Self = Self::new(

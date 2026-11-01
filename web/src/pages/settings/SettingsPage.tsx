@@ -27,6 +27,7 @@ import { BackupCard } from "./BackupCard";
 import { InstallCard } from "./InstallCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
+import { TwoFactorCard } from "./TwoFactorCard";
 import { UsenetCard } from "./UsenetCard";
 import { auditAction, auditField, auditTarget } from "./audit";
 import { AUDIT } from "./queries";
@@ -698,6 +699,11 @@ const SECTIONS: {
     id: "password",
     title: "Password",
     render: (kind, name) => <PasswordSection kind={kind} name={name} />,
+  },
+  {
+    id: "two-factor",
+    title: "Two-factor sign-in",
+    render: (kind) => (kind === "user" ? <TwoFactorCard /> : null),
   },
   { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
   { id: "install", title: "Install as an app", render: () => <InstallCard /> },

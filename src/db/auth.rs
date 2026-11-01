@@ -284,3 +284,188 @@ pub async fn list_audit(db: &SqlitePool, before: Option<i64>, limit: i64) -> Res
         .fetch_all(db)
         .await
 }
+
+#[derive(sqlx::FromRow)]
+pub struct TotpRow {
+    pub secret: Vec<u8>,
+    pub enabled_at: Option<i64>,
+    pub last_step: i64,
+    pub failed: i64,
+    pub locked_until: i64,
+}
+
+pub async fn totp(db: &SqlitePool, user_id: i64) -> Result<Option<TotpRow>, sqlx::Error> {
+    sqlx::query_as("SELECT secret, enabled_at, last_step, failed, locked_until FROM user_totp WHERE user_id = ?")
+        .bind(user_id)
+        .fetch_optional(db)
+        .await
+}
+
+/// Start a setup, replacing one that was never finished. An enabled row stays as it is.
+pub async fn begin_totp(db: &SqlitePool, user_id: i64, secret: &[u8], now: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO user_totp (user_id, secret, created_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT (user_id) DO UPDATE SET secret = ?2, created_at = ?3 WHERE enabled_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(secret)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// Move `last_step` forward; false when a parallel request already used this step or a later one.
+pub async fn claim_totp_step(db: &SqlitePool, user_id: i64, step: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("UPDATE user_totp SET last_step = ?, failed = 0 WHERE user_id = ? AND last_step < ?")
+        .bind(step)
+        .bind(user_id)
+        .bind(step)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// Count a wrong code. The `limit`-th in a row locks the account's codes until `locked_until`.
+/// True when this one did.
+pub async fn totp_failed(db: &SqlitePool, user_id: i64, limit: i64, locked_until: i64) -> Result<bool, sqlx::Error> {
+    let failed: Option<i64> = sqlx::query_scalar(
+        "UPDATE user_totp SET
+             locked_until = CASE WHEN failed + 1 >= ?1 THEN ?2 ELSE locked_until END,
+             failed = CASE WHEN failed + 1 >= ?1 THEN 0 ELSE failed + 1 END
+         WHERE user_id = ?3 RETURNING failed",
+    )
+    .bind(limit)
+    .bind(locked_until)
+    .bind(user_id)
+    .fetch_optional(db)
+    .await?;
+    Ok(failed == Some(0))
+}
+
+/// Finish a setup: turn the secret on and store the recovery codes, in one step.
+pub async fn enable_totp(
+    db: &SqlitePool,
+    user_id: i64,
+    step: i64,
+    code_tags: &[String],
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    let res = sqlx::query(
+        "UPDATE user_totp SET enabled_at = ?, last_step = ?, failed = 0 WHERE user_id = ? AND enabled_at IS NULL",
+    )
+    .bind(now)
+    .bind(step)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() != 1 {
+        return Ok(false);
+    }
+    store_recovery_codes(&mut tx, user_id, code_tags).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn store_recovery_codes(
+    tx: &mut sqlx::SqliteConnection,
+    user_id: i64,
+    code_tags: &[String],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM user_recovery_code WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+    for tag in code_tags {
+        sqlx::query("INSERT INTO user_recovery_code (user_id, code_tag) VALUES (?, ?)")
+            .bind(user_id)
+            .bind(tag)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Replace every recovery code of the user.
+pub async fn replace_recovery_codes(db: &SqlitePool, user_id: i64, code_tags: &[String]) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    store_recovery_codes(&mut tx, user_id, code_tags).await?;
+    tx.commit().await
+}
+
+/// Turn two-factor sign-in off for the user. False if it was not on.
+pub async fn delete_two_factor(db: &SqlitePool, user_id: i64) -> Result<bool, sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("DELETE FROM user_recovery_code WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM login_challenge WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+    let res = sqlx::query("DELETE FROM user_totp WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// `(row id, keyed digest)` of each unused recovery code.
+pub async fn recovery_codes(db: &SqlitePool, user_id: i64) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, code_tag FROM user_recovery_code WHERE user_id = ?").bind(user_id).fetch_all(db).await
+}
+
+pub async fn count_recovery_codes(db: &SqlitePool, user_id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM user_recovery_code WHERE user_id = ?").bind(user_id).fetch_one(db).await
+}
+
+/// Use up a recovery code. False if a parallel request already did.
+pub async fn take_recovery_code(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM user_recovery_code WHERE id = ?").bind(id).execute(db).await?;
+    Ok(res.rows_affected() == 1)
+}
+
+pub async fn insert_challenge(
+    db: &SqlitePool,
+    token_sha256: &[u8; 32],
+    user_id: i64,
+    expires_at: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO login_challenge (token_sha256, user_id, expires_at) VALUES (?, ?, ?)")
+        .bind(&token_sha256[..])
+        .bind(user_id)
+        .bind(expires_at)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The user waiting behind a challenge that has not run out.
+pub async fn challenge_user(
+    db: &SqlitePool,
+    token_sha256: &[u8; 32],
+    now: i64,
+) -> Result<Option<UserRow>, sqlx::Error> {
+    let row: Option<(i64, String, String)> = sqlx::query_as(
+        r#"SELECT u.id, u.username, u.password_hash FROM login_challenge c JOIN "user" u ON u.id = c.user_id
+           WHERE c.token_sha256 = ? AND c.expires_at > ?"#,
+    )
+    .bind(&token_sha256[..])
+    .bind(now)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(|(id, username, password_hash)| UserRow { id, username, password_hash }))
+}
+
+/// Use up a challenge. False if a parallel request already did.
+pub async fn take_challenge(db: &SqlitePool, token_sha256: &[u8; 32]) -> Result<bool, sqlx::Error> {
+    let res =
+        sqlx::query("DELETE FROM login_challenge WHERE token_sha256 = ?").bind(&token_sha256[..]).execute(db).await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// Drop run-out challenges and setups never finished by `setup_before`.
+pub async fn purge_two_factor(db: &SqlitePool, now: i64, setup_before: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM login_challenge WHERE expires_at <= ?").bind(now).execute(db).await?;
+    sqlx::query("DELETE FROM user_totp WHERE enabled_at IS NULL AND created_at <= ?")
+        .bind(setup_before)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+pub async fn clear_totp_failures(db: &SqlitePool, user_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE user_totp SET failed = 0 WHERE user_id = ?").bind(user_id).execute(db).await?;
+    Ok(())
+}

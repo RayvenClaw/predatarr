@@ -1,4 +1,4 @@
-//! CLI: serve | healthcheck | user add|passwd <name> | gen-key | gen-cert --out <dir> <host>... | openapi
+//! CLI: serve | healthcheck | user add|passwd|reset-2fa <name> | gen-key | gen-cert --out <dir> <host>... | openapi
 #![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
@@ -34,6 +34,7 @@ Commands:
   healthcheck         Exit 0 if the local server answers /api/v1/health (container HEALTHCHECK).
   user add <NAME>     Create a user. The password is read from stdin (no echo on a terminal).
   user passwd <NAME>  Set a user's password and revoke all their sessions.
+  user reset-2fa <NAME>  Turn two-factor sign-in off for a user who lost their codes.
   gen-key             Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY (or a file for PREDATARR_SECRET_KEY_FILE).
   gen-cert --out <DIR> <HOST>...
                       Write a self-signed cert.pem and key.pem (key mode 0600) for PREDATARR_TLS_CERT_FILE/_KEY_FILE.
@@ -47,7 +48,7 @@ Options:
 ";
 const USAGE: &str = "\
 Usage: predatarr serve | healthcheck | gen-key | openapi
-       predatarr user add|passwd <NAME>
+       predatarr user add|passwd|reset-2fa <NAME>
        predatarr gen-cert --out <DIR> <HOST>...
 Try `predatarr --help` for more information.";
 
@@ -67,6 +68,7 @@ enum Command {
 enum UserCommand {
     Add { name: String },
     Passwd { name: String },
+    ResetTwoFactor { name: String },
 }
 
 /// Parse the arguments after the program name. `Err` is a usage error for stderr (exit 2).
@@ -86,12 +88,14 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         Some("gen-key") => Command::GenKey,
         Some("openapi") => Command::Openapi,
         Some("user") => {
-            let action = args.next().ok_or("`user` needs `add` or `passwd`")?;
-            if action != "add" && action != "passwd" {
-                return Err(format!("unrecognized user command {action:?}"));
-            }
-            let name = positional(args.next(), "<NAME>")?;
-            Command::User(if action == "add" { UserCommand::Add { name } } else { UserCommand::Passwd { name } })
+            let action = args.next().ok_or("`user` needs `add`, `passwd` or `reset-2fa`")?;
+            let make: fn(String) -> UserCommand = match action.to_str() {
+                Some("add") => |name| UserCommand::Add { name },
+                Some("passwd") => |name| UserCommand::Passwd { name },
+                Some("reset-2fa") => |name| UserCommand::ResetTwoFactor { name },
+                _ => return Err(format!("unrecognized user command {action:?}")),
+            };
+            Command::User(make(positional(args.next(), "<NAME>")?))
         }
         Some("gen-cert") => {
             let mut out = None;
@@ -358,8 +362,12 @@ async fn purge_sessions(pool: sqlx::SqlitePool) {
     let mut tick = tokio::time::interval(Duration::from_secs(3600));
     loop {
         tick.tick().await;
-        if let Err(e) = db_auth::purge_sessions(&pool, predatarr::now(), http::auth::SESSION_IDLE_SECS).await {
+        let now = predatarr::now();
+        if let Err(e) = db_auth::purge_sessions(&pool, now, http::auth::SESSION_IDLE_SECS).await {
             tracing::warn!(error = %e, "purging expired sessions failed");
+        }
+        if let Err(e) = db_auth::purge_two_factor(&pool, now, now - http::routes::two_factor::SETUP_SECS).await {
+            tracing::warn!(error = %e, "purging two-factor challenges failed");
         }
     }
 }
@@ -434,6 +442,25 @@ async fn user_command(command: UserCommand) -> Result<()> {
             )
             .await?;
             eprintln!("Password changed for `{}`; {revoked} session(s) revoked.", user.username);
+        }
+        UserCommand::ResetTwoFactor { name } => {
+            let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;
+            let was_on = db_auth::delete_two_factor(&pool, user.id).await?;
+            let target = format!("user:{}", user.username);
+            db_auth::audit(
+                &pool,
+                predatarr::now(),
+                "cli",
+                "two_factor_reset",
+                Some(&target),
+                json!({ "was_on": was_on }),
+            )
+            .await?;
+            if was_on {
+                eprintln!("Two-factor sign-in is off for `{}`.", user.username);
+            } else {
+                eprintln!("`{}` had no two-factor sign-in.", user.username);
+            }
         }
     }
     Ok(())

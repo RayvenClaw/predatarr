@@ -152,6 +152,7 @@ pub async fn snapshot_to(db: &SqlitePool, dest: &Path) -> Result<(), sqlx::Error
     sqlx::query("VACUUM INTO ?").bind(dest_str).execute(db).await?;
     let mut conn = SqliteConnectOptions::new().filename(dest).connect().await?;
     sqlx::query("DELETE FROM session").execute(&mut conn).await?;
+    sqlx::query("DELETE FROM login_challenge").execute(&mut conn).await?;
     sqlx::query("DELETE FROM api_key").execute(&mut conn).await?;
     sqlx::query("DELETE FROM ai_key").execute(&mut conn).await?;
     sqlx::query("DELETE FROM cache_body").execute(&mut conn).await?;

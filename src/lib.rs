@@ -31,6 +31,7 @@ pub mod stream;
 pub mod testutil;
 pub mod titles;
 pub mod tls;
+pub mod totp;
 pub mod usenet;
 pub mod users;
 pub mod vfs;

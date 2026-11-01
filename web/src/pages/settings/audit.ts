@@ -8,6 +8,14 @@ const ACTION: Record<string, string> = {
   ai_key_created: "AI key created",
   ai_key_revoked: "AI key revoked",
   instance_exhausted_reset: "Exhausted items reset",
+  two_factor_enabled: "Two-factor sign-in turned on",
+  two_factor_disabled: "Two-factor sign-in turned off",
+  two_factor_reset: "Two-factor sign-in reset from the command line",
+  two_factor_failed: "Wrong two-factor code",
+  two_factor_locked: "Two-factor codes locked",
+  two_factor_change_failed: "Wrong password for a two-factor change",
+  recovery_codes_replaced: "Recovery codes replaced",
+  recovery_code_used: "Recovery code used",
 };
 
 const TARGET: Record<string, string> = {

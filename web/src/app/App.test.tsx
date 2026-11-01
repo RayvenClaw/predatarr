@@ -107,6 +107,47 @@ describe("auth gating", () => {
     expect(login?.body).toEqual({ username: "admin", password: "long password" });
   });
 
+  it("asks for a code when the account has a second factor", async () => {
+    const api = mockApi({
+      "GET /auth/me": { status: 401, body: apiError("unauthorized") },
+      "POST /auth/login": { status: 202, body: { challenge: "ticket", expires_in: 300 } },
+      "POST /auth/login/2fa": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+    });
+    renderApp();
+    fireEvent.change(await screen.findByLabelText("Username"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "long password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    expect(api.find("POST", "/auth/login/2fa")[0]?.body).toEqual({
+      challenge: "ticket",
+      code: "123456",
+    });
+  });
+
+  it("goes back to the password when the code step ran out", async () => {
+    mockApi({
+      "GET /auth/me": { status: 401, body: apiError("unauthorized") },
+      "POST /auth/login": { status: 202, body: { challenge: "ticket", expires_in: 300 } },
+      "POST /auth/login/2fa": {
+        status: 401,
+        body: apiError("two_factor_expired", "This sign-in ran out. Start again."),
+      },
+    });
+    renderApp();
+    fireEvent.change(await screen.findByLabelText("Username"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "long password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    fireEvent.change(await screen.findByLabelText("Code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("ran out");
+    expect(screen.getByLabelText<HTMLInputElement>("Password").value).toBe("");
+  });
+
   it("shows the server's message and request id, and clears the password", async () => {
     mockApi({
       "GET /auth/me": { status: 401, body: apiError("unauthorized") },

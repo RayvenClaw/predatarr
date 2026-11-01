@@ -21,7 +21,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases itself (§6.3) |
-| Auth | local users (all admin), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
+| Auth | local users (all admin), optional TOTP with recovery codes, reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5) | notifications, Prometheus `/metrics`, declarative instance config | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime → Sonarr ([feature spec](specs/anime-discovery.md), M4) | auto-adding by title match |
@@ -629,6 +629,23 @@ and the indexers table.
   uses `subtle::ConstantTimeEq`.
 - **AI keys:** `pdai_<id>_<secret>`, stored and compared like API keys, but valid only on `/api/v1/ai` (read-only);
   API keys, sessions and the proxy header are not accepted there. See [specs/ai-api.md](specs/ai-api.md).
+- **Two-factor sign-in:** optional per local user, under Settings → Two-factor sign-in. TOTP (RFC 6238:
+  HMAC-SHA-1, 30 s, 6 digits, a step either side). `POST /auth/login` answers 202 with a challenge instead
+  of a session when the password is right and the user has it on; `POST /auth/login/2fa` (public) swaps the
+  challenge and a code for the session. A challenge lasts 5 minutes, only its SHA-256 is stored, and it
+  ends with the sign-in. The secret is sealed under the instance key (AAD `user_totp:<id>`) and is on only
+  once a code proved the app works; a setup nobody finished is dropped after an hour. Turning it on signs out
+  every other session.
+  - Each accepted code raises `last_step`, so no code works twice, even in parallel.
+  - Five wrong codes in a row lock the account's codes for 15 minutes, from any address and through a right
+    password: the per-(user, IP) login throttle alone would let a botnet with the password try far more of
+    a million codes.
+  - Ten recovery codes (`ABCDE-FGHIJ`, 50 random bits), shown once, stored as keyed digests, each good once,
+    typed in any case or spacing. They take the same lockout.
+  - Turning it off and replacing the recovery codes take the password and a code, not just a session.
+  - API keys are unaffected (a signed-in user made them on purpose), and proxy users have their proxy's login.
+  - Locked out with no recovery code: `predatarr user reset-2fa <name>` on the server. It is audited.
+  - Database snapshots keep the sealed secret and the digests, so a restore keeps 2FA on, and drop challenges.
 - **Proxy mode:** the user header is honoured only from `PREDATARR_TRUSTED_PROXIES`. The same
   header from any other peer → 401 and an audit entry.
 - **Authorization:** every authenticated principal is admin in v1. Roles come later, still behind

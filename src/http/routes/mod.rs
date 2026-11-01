@@ -29,6 +29,7 @@ pub mod system;
 pub mod targets;
 pub mod titles;
 pub mod torznab;
+pub mod two_factor;
 pub mod usenet;
 pub mod webhook;
 
