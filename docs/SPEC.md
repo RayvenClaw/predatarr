@@ -621,6 +621,10 @@ multicast addresses are refused, in the URL of every scheme and for every VPN se
 - **Fail closed.** A proxy that is down or cannot be read fails the connection. Nothing falls back to direct.
   A proxy in use cannot be deleted (409 `proxy_in_use`), and changing the Usenet proxy ends running streams,
   so none keeps the old path.
+- **The stored key.** Over https a proxy carries a verified tunnel and cannot read an indexer's key, so
+  choosing one needs no key. An indexer with `allow_http` on is another matter: a plain request, or a release
+  link fetched in the clear, shows the proxy the key, so a new proxy (or `allow_http` switched on under one)
+  asks for the key again. Taking a proxy away never does: that sends the key to no one new.
 - **NNTP.** reqwest serves HTTP; NNTP needs its own tunnel, so `src/proxy.rs` has HTTP CONNECT (over TLS for an
   `https` proxy, verified) and SOCKS5 with RFC 1929 login. TLS to the provider runs inside the tunnel and is
   verified as on a direct connection: a proxy sees ciphertext. `socks5` resolves names here, `socks5h` at the

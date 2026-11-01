@@ -138,9 +138,10 @@ export function IndexerForm({
   // a test, the stored proxy may clear the indexer's backoff.
   const proxyChanged = draft.proxy !== (indexer?.proxy_id ?? null);
   const proxyChange = proxyChanged ? { proxy_id: draft.proxy } : {};
-  // Nor to a proxy it never went through, which would see a plain-http request whole. Going direct
-  // sends the key to no one new.
-  const reproxied = !!indexer && proxyChanged && draft.proxy !== null;
+  // Nor to a proxy it never went through, which would see a plain-http request whole. Over https
+  // the proxy cannot read the key, and going direct sends it to no one new.
+  const reproxied =
+    !!indexer && draft.http && draft.proxy !== null && (proxyChanged || !indexer.allow_http);
   const errors = {
     name: !name || name.length > NAME_MAX ? `Use 1–${NAME_MAX} characters.` : undefined,
     url: !/^https?:\/\/[^\s/?#]+/i.test(url)
@@ -160,7 +161,7 @@ export function IndexerForm({
           ? moved
             ? "Changing the address, API path or protocol needs the API key again."
             : indexer
-              ? "Going through another proxy needs the API key again."
+              ? "A proxy can read the key over plain HTTP, so enter it again."
               : "Enter the indexer's API key."
           : undefined,
     priority: wholeError(draft.priority, 1, 50),

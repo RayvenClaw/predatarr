@@ -246,7 +246,7 @@ pub struct IndexerIn {
     pub base_url: String,
     #[serde(default = "default_api_path")]
     pub api_path: String,
-    /// Write-only. Required for a new indexer and whenever the URL, API path, protocol or saved proxy changes; going direct needs none.
+    /// Write-only. Required for a new indexer, whenever the URL, API path or protocol changes, and for a new saved proxy under `allow_http`. A proxy over https or going direct needs none.
     pub api_key: Option<String>,
     #[serde(default)]
     pub allow_http: bool,
@@ -343,7 +343,7 @@ fn key_required() -> ApiError {
     ApiError::new(
         StatusCode::BAD_REQUEST,
         "api_key_required",
-        "Enter the indexer's API key (it is needed for a new indexer and when the address or proxy changes).",
+        "Enter the indexer's API key (it is needed for a new indexer, when the address changes, and for a new proxy with plain HTTP allowed).",
     )
 }
 
@@ -447,9 +447,11 @@ pub async fn update_indexer(
         return Err(name_taken());
     }
     let moved = row.base_url != c.base_url || row.api_path != c.api_path || row.protocol != req.protocol.as_str();
-    // A new proxy sees the whole request of a plain-http indexer, the key included. Only setting
-    // one counts: taking a proxy away sends the key to no one new.
-    let reproxied = matches!(c.proxy, Some(Some(new)) if row.proxy_id != Some(new));
+    // A proxy reads a plain-http request whole, the key included; over https it carries a verified
+    // tunnel. `allow_http` decides, not the URL: with it an https indexer may still hand out a
+    // link fetched in the clear. Only gaining a reader counts: going direct sends the key to no one new.
+    let proxy = c.proxy.unwrap_or(row.proxy_id);
+    let reproxied = req.allow_http && proxy.is_some() && (proxy != row.proxy_id || !row.allow_http);
     let enc = match req.api_key.as_deref() {
         Some(k) => {
             validate_key(k)?;
@@ -526,7 +528,7 @@ pub struct IndexerTest {
     pub base_url: String,
     #[serde(default = "default_api_path")]
     pub api_path: String,
-    /// Omit to test with the stored key of `indexer_id` (same URL and API path, and no new proxy).
+    /// Omit to test with the stored key of `indexer_id` (same URL and API path, and no new proxy under `allow_http`).
     pub api_key: Option<String>,
     #[serde(default)]
     pub allow_http: bool,
@@ -595,8 +597,9 @@ pub async fn test_indexer(
     };
     let saved_proxy = existing.as_ref().and_then(|r| r.proxy_id);
     // The saved key goes only where it went before: through a new proxy, which sees the whole request
-    // of a plain-http indexer, it needs to be typed again (as a new URL does).
+    // of a plain-http indexer, it needs to be typed again (as a new URL does). Over https it cannot.
     if let Some(Some(new)) = req.proxy_id
+        && req.allow_http
         && stored.is_some()
         && saved_proxy != Some(new)
     {

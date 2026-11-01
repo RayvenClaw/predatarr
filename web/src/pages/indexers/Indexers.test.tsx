@@ -1900,17 +1900,56 @@ describe("limits, proxy and tags", () => {
     expect(sent).not.toHaveProperty("proxy_id");
   });
 
-  it("asks for the key again when the indexer moves to another proxy, not to Direct", async () => {
+  it("takes a proxy on an https indexer without the key", async () => {
     const api = mockApi({
       "GET /proxies": { status: 200, body: [PROXY] },
       "POST /indexers/test": { status: 200, body: { ok: true } },
       "PUT /indexers/{id}": { status: 200, body: indexer() },
       "GET /indexers": { status: 200, body: [] },
     });
-    renderPage(<IndexerForm indexer={indexer()} open onOpenChange={() => {}} />);
+    const secure = indexer({ base_url: "https://indexer.example.com/", allow_http: false });
+    renderPage(<IndexerForm indexer={secure} open onOpenChange={() => {}} />);
     fireEvent.click(await screen.findByRole("radio", { name: /VPN gateway/ }));
     fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
-    const why = "Going through another proxy needs the API key again.";
+    await waitFor(() => expect(api.find("POST", "/indexers/test")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    const sent = api.find("PUT", "/indexers/1")[0]?.body;
+    expect(sent).toMatchObject({ proxy_id: 3 });
+    expect(sent).not.toHaveProperty("api_key");
+  });
+
+  it("asks for the key when plain HTTP is allowed under a proxy", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    const secure = indexer({
+      base_url: "https://indexer.example.com/",
+      allow_http: false,
+      proxy_id: 3,
+    });
+    renderPage(<IndexerForm indexer={secure} open onOpenChange={() => {}} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Allow plain HTTP/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByText("A proxy can read the key over plain HTTP, so enter it again."),
+    ).toBeTruthy();
+    expect(api.find("PUT", "/indexers/1")).toHaveLength(0);
+  });
+
+  it("asks for the key again when a plain-http indexer moves to another proxy, not to Direct", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "POST /indexers/test": { status: 200, body: { ok: true } },
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    const plain = indexer({ base_url: "http://indexer.local/", allow_http: true });
+    renderPage(<IndexerForm indexer={plain} open onOpenChange={() => {}} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /VPN gateway/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
+    const why = "A proxy can read the key over plain HTTP, so enter it again.";
     expect(await screen.findByText(why)).toBeTruthy();
     expect(screen.getByLabelText("Indexer API key").getAttribute("aria-invalid")).toBe("true");
     expect(api.find("POST", "/indexers/test")).toHaveLength(0);

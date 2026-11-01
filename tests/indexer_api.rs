@@ -799,3 +799,55 @@ async fn saving_an_indexer_changes_its_connection_only_when_the_proxy_really_cha
     assert_eq!(r.body["proxy_id"], json!(null));
     assert_eq!(health().await.0, None);
 }
+
+#[tokio::test]
+async fn a_proxy_needs_the_key_again_only_where_it_could_read_it() {
+    let s = setup().await;
+    let c = &s.cookie;
+    let db = &s.app.state.db;
+    let first = s.app.add_proxy(c, "first", "http://127.0.0.1:3128").await;
+    let second = s.app.add_proxy(c, "second", "http://127.0.0.1:3129").await;
+    let url = "https://indexer.invalid/";
+    sqlx::query("UPDATE indexer SET base_url = ?, allow_http = 0 WHERE id = ?")
+        .bind(url)
+        .bind(s.indexer)
+        .execute(db)
+        .await
+        .unwrap();
+    let sealed = || async {
+        sqlx::query_scalar::<_, Vec<u8>>("SELECT api_key_enc FROM indexer WHERE id = ?")
+            .bind(s.indexer)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    };
+    let key = sealed().await;
+    let path = format!("/api/v1/indexers/{}", s.indexer);
+    let edit = |proxy: i64, allow_http: bool| {
+        let body = json!({ "name": "mock", "protocol": "torrent", "base_url": url, "allow_http": allow_http, "proxy_id": proxy });
+        put(&path, body).cookie(c)
+    };
+
+    // Over https the proxy carries a tunnel: saving and testing use the stored key.
+    let r = s.app.send(edit(first, false)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["proxy_id"], json!(first));
+    let r = s.app.send(edit(second, false)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(sealed().await, key, "the stored key stays");
+    let test = |allow_http: bool| {
+        let body = json!({ "base_url": url, "allow_http": allow_http, "indexer_id": s.indexer, "proxy_id": first, "timeout_s": 5 });
+        post("/api/v1/indexers/test", body).cookie(c)
+    };
+    let r = s.app.send(test(false)).await;
+    assert_eq!((r.status, r.body["ok"].clone()), (StatusCode::OK, json!(false)), "{}", r.raw);
+
+    // Allowing plain http gives the proxy a way to read it, with or without a new proxy.
+    let r = s.app.send(test(true)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "api_key_required"), "{}", r.raw);
+    for proxy in [second, first] {
+        let r = s.app.send(edit(proxy, true)).await;
+        assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "api_key_required"), "{}", r.raw);
+    }
+    assert_eq!(sealed().await, key);
+}

@@ -4451,7 +4451,7 @@ export interface components {
         };
         IndexerIn: {
             allow_http?: boolean;
-            /** @description Write-only. Required for a new indexer and whenever the URL, API path, protocol or saved proxy changes; going direct needs none. */
+            /** @description Write-only. Required for a new indexer, whenever the URL, API path or protocol changes, and for a new saved proxy under `allow_http`. A proxy over https or going direct needs none. */
             api_key?: string | null;
             api_path?: string;
             base_url: string;
@@ -4756,7 +4756,7 @@ export interface components {
         };
         IndexerTest: {
             allow_http?: boolean;
-            /** @description Omit to test with the stored key of `indexer_id` (same URL and API path, and no new proxy). */
+            /** @description Omit to test with the stored key of `indexer_id` (same URL and API path, and no new proxy under `allow_http`). */
             api_key?: string | null;
             api_path?: string;
             base_url: string;
