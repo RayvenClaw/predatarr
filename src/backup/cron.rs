@@ -72,8 +72,8 @@ impl Cron {
     }
 
     fn day_matches(&self, unix_day: i64) -> bool {
-        let Ok(date) = time::Date::from_julian_day((unix_day + 2_440_588) as i32) else { return false };
-        if self.months & (1 << u8::from(date.month())) == 0 {
+        let Some(date) = crate::date::Date::from_unix_day(unix_day) else { return false };
+        if self.months & (1 << date.month()) == 0 {
             return false;
         }
         let by_day = self.days & (1 << date.day()) != 0;
@@ -159,8 +159,9 @@ mod tests {
 
     #[test]
     fn the_reference_day_is_a_thursday() {
-        let d = time::OffsetDateTime::from_unix_timestamp(THU).unwrap();
-        assert_eq!((d.year(), u8::from(d.month()), d.day(), d.weekday()), (2026, 10, 29, time::Weekday::Thursday));
+        let d = crate::date::DateTime::from_unix(THU).unwrap().date;
+        assert_eq!((d.year(), d.month(), d.day()), (2026, 10, 29));
+        assert_eq!((THU.div_euclid(86_400) + 4).rem_euclid(7), 4, "days since a Thursday");
     }
 
     #[test]

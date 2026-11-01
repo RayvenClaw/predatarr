@@ -56,7 +56,7 @@ pub async fn insert(
     seal: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
 ) -> Result<i64, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let id = sqlx::query(
         "INSERT INTO proxy_server (name, scheme, host, port, username, url_enc, has_password, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, x'', ?, ?, ?)",

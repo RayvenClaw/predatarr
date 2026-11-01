@@ -18,10 +18,7 @@ use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 fn rfc3339(ts: i64) -> String {
-    time::OffsetDateTime::from_unix_timestamp(ts)
-        .unwrap()
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap()
+    predatarr::date::format_rfc3339(ts).unwrap()
 }
 
 /// What the mock Radarr remembers between requests.
@@ -2059,13 +2056,11 @@ async fn a_search_is_held_back_while_every_linked_indexer_is_down() {
 
 #[tokio::test]
 async fn the_log_ring_keeps_failed_requests_under_their_request_id() {
-    use predatarr::logs::{ACCESS_TARGET, BufferLayer, LogBuffer};
-    use tracing_subscriber::filter::LevelFilter;
-    use tracing_subscriber::layer::SubscriberExt;
+    use predatarr::logger::{Filter, Logger};
+    use predatarr::logs::{ACCESS_TARGET, LogBuffer};
     // The server's subscriber, for the whole test binary: one set for this thread only
     // misses the callsites another test's thread reached first.
-    let subscriber = tracing_subscriber::registry().with(LevelFilter::INFO).with(BufferLayer);
-    tracing::subscriber::set_global_default(subscriber).unwrap();
+    Logger::new(Filter::parse("info").unwrap(), None).init().unwrap();
     let app = common::app_with_user(&[]).await;
     let cookie = app.login().await;
     let logged = |r: &common::Resp| {

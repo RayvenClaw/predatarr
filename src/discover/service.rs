@@ -28,6 +28,7 @@ use super::sonarr::{self, ActError, AddOutcome, Lookup, Options};
 use super::{fallback, window};
 use crate::BoxError;
 use crate::arr::{ArrClient, ArrKind};
+use crate::date::Date;
 use crate::db::auth::audit;
 use crate::db::discover::{self as db, DecisionRow, MappingRow};
 use crate::db::library::{get_instance, list_instances};
@@ -230,12 +231,8 @@ pub fn parse_rules(rows: Vec<db::RuleRow>) -> Vec<(db::RuleRow, RuleDef)> {
         .collect()
 }
 
-fn today() -> time::Date {
-    time::OffsetDateTime::now_utc().date()
-}
-
-fn expired(c: &Candidate, s: &DiscoverySettings, today: time::Date) -> bool {
-    c.start.latest_day().is_some_and(|d| d + time::Duration::days(i64::from(s.unmapped_give_up_days)) < today)
+fn expired(c: &Candidate, s: &DiscoverySettings, today: Date) -> bool {
+    c.start.latest_day().is_some_and(|d| d + i64::from(s.unmapped_give_up_days) < today)
 }
 
 impl Discovery {
@@ -552,7 +549,7 @@ impl Discovery {
         let s = self.settings().await?;
         let e = self.endpoints();
         let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
-        let (from, to) = window::window(today(), s.seasons_ahead, s.lookback_days);
+        let (from, to) = window::window(Date::today(), s.seasons_ahead, s.lookback_days);
 
         self.refresh_lists(&s, &e, now, &mut report).await;
         let mut anilist = AniList::new(&self.deps.http, &e, s.anilist_rpm);
@@ -574,7 +571,7 @@ impl Discovery {
         let now = crate::now();
         let s = self.settings().await?;
         let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
-        let (from, _) = window::window(today(), s.seasons_ahead, s.lookback_days);
+        let (from, _) = window::window(Date::today(), s.seasons_ahead, s.lookback_days);
         let candidates = db::candidates_since(&self.deps.db, from).await?;
         self.map_offline(&candidates, now).await?;
         self.decide(&s, &candidates, now, &mut report).await?;
@@ -866,7 +863,7 @@ impl Discovery {
         let stored = db::mappings(&self.deps.db).await?;
         let manual = db::manual_mappings(&self.deps.db).await?;
         let manual_movies = db::manual_movie_mappings(&self.deps.db).await?;
-        let today = today();
+        let today = Date::today();
         let fresh = |id: i64| {
             stored
                 .get(&id)
@@ -1080,7 +1077,7 @@ impl Discovery {
                 }
             }
         }
-        let today = today();
+        let today = Date::today();
         let mut auto = 0u32;
         for c in candidates {
             let previous = existing.get(&c.anilist_id);

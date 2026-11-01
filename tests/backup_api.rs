@@ -543,8 +543,9 @@ async fn the_snapshot_schedule_is_validated_and_saved() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(r.body["settings"]["cron"], "30 4 * * sun");
     let next = r.body["next_run_at"].as_i64().unwrap();
-    let local = time::OffsetDateTime::from_unix_timestamp(next + 7200).unwrap();
-    assert_eq!((local.weekday(), local.hour(), local.minute()), (time::Weekday::Sunday, 4, 30));
+    let local = next + 7200;
+    assert_eq!((local.div_euclid(86_400) + 4).rem_euclid(7), 0, "a Sunday");
+    assert_eq!((local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60), (4, 30));
     assert!(next > now && next <= now + 7 * 86_400);
     assert_eq!(c.get("/api/v1/backup/schedule").await.body["settings"]["keep_days"], 30);
 

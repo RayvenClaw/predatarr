@@ -6,18 +6,14 @@ use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, SanType,
-};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
-use time::{Duration, OffsetDateTime};
-use x509_parser::certificate::X509Certificate;
-use x509_parser::extensions::GeneralName;
+
+use crate::date;
+use crate::x509::{self, Certificate, Host, Key, Params, Role, canonical};
 
 pub const MAX_HOSTS: usize = 16;
 const MAX_HOST_LEN: usize = 253;
@@ -30,131 +26,95 @@ const SERVER_DAYS: i64 = 800;
 /// A server certificate is replaced at a start this close to its end. A running server is restarted
 /// by upgrades far more often than that.
 const RENEW_DAYS: i64 = 60;
+const DAY_SECS: i64 = 86_400;
+/// A self-signed certificate is for clients told to trust it, so its dates play no part: 1975 to 4096.
+const SELF_SIGNED_FROM: i64 = 157_766_400;
+const SELF_SIGNED_UNTIL: i64 = 67_090_118_400;
 
 /// Install the `ring` crypto provider process-wide. Idempotent.
 pub fn install_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
-fn subject_alt_names(hosts: &[String]) -> Result<Vec<SanType>, String> {
+fn parsed_hosts(hosts: &[String]) -> Result<Vec<Host>, String> {
     if hosts.is_empty() || hosts.len() > MAX_HOSTS {
         return Err(format!("give 1–{MAX_HOSTS} host names or IP addresses"));
     }
-    let mut sans = Vec::with_capacity(hosts.len());
+    let mut names = Vec::with_capacity(hosts.len());
     for host in hosts {
         if host.is_empty() || host.len() > MAX_HOST_LEN || !host.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("host names must be 1–253 printable ASCII characters".into());
         }
-        sans.push(match host.parse::<IpAddr>() {
-            Ok(ip) => SanType::IpAddress(ip),
-            Err(_) => {
-                SanType::DnsName(host.as_str().try_into().map_err(|_| format!("`{host}` is not a valid DNS name"))?)
-            }
-        });
+        names.push(host.parse::<IpAddr>().map_or_else(|_| Host::Dns(host.clone()), Host::Ip));
     }
-    Ok(sans)
-}
-
-fn common_name(host: &str) -> DistinguishedName {
-    let mut name = DistinguishedName::new();
-    name.push(DnType::CommonName, host);
-    name
+    Ok(names)
 }
 
 /// A self-signed certificate (PEM) and its private key (PEM) valid for `hosts`
 /// (DNS names or IP addresses). The first host becomes the common name.
 pub fn generate(hosts: &[String]) -> Result<(String, String), String> {
-    let mut params = CertificateParams::default();
-    params.subject_alt_names = subject_alt_names(hosts)?;
-    params.distinguished_name = common_name(&hosts[0]);
-    let key = KeyPair::generate().map_err(|e| e.to_string())?;
-    let cert = params.self_signed(&key).map_err(|e| e.to_string())?;
-    Ok((cert.pem(), key.serialize_pem()))
-}
-
-/// What the CA may vouch for. Its key sits on the server, and a device that trusts it trusts what it
-/// signs, so it may sign for these hosts and nothing else: a stolen key cannot impersonate a bank.
-fn permitted(hosts: &[String]) -> Vec<GeneralSubtree> {
-    hosts
-        .iter()
-        .map(|host| match host.parse::<IpAddr>() {
-            Ok(ip) => GeneralSubtree::IpAddress(CidrSubnet::from_addr_prefix(ip, if ip.is_ipv4() { 32 } else { 128 })),
-            Err(_) => GeneralSubtree::DnsName(host.clone()),
-        })
-        .collect()
+    let names = parsed_hosts(hosts)?;
+    let key = Key::generate()?;
+    let params = Params {
+        common_name: &hosts[0],
+        hosts: &names,
+        not_before: SELF_SIGNED_FROM,
+        not_after: SELF_SIGNED_UNTIL,
+        role: Role::SelfSigned,
+    };
+    Ok((x509::pem("CERTIFICATE", &x509::issue(&params, &key)?), key.pem()))
 }
 
 /// A new CA for `hosts`: certificate and private key, PEM. Named apart from any earlier one, because
 /// a device tells two CAs of the same name apart badly.
+///
+/// Its key sits on the server, and a device that trusts it trusts what it signs, so it may sign for
+/// these hosts and nothing else: a stolen key cannot impersonate a bank.
 fn new_ca(hosts: &[String]) -> Result<(String, String), String> {
-    let now = OffsetDateTime::now_utc();
-    let mut params = CertificateParams::default();
-    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
-    params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-    params.name_constraints =
-        Some(NameConstraints { permitted_subtrees: permitted(hosts), excluded_subtrees: Vec::new() });
+    let now = date::now();
+    let permitted = parsed_hosts(hosts)?;
     let tag = crate::hex::encode(crate::secrets::random_bytes::<4>());
-    params.distinguished_name = common_name(&format!("predatarr local CA {tag}"));
-    params.not_before = now - Duration::days(1);
-    params.not_after = now + Duration::days(CA_DAYS);
-    let key = KeyPair::generate().map_err(|e| e.to_string())?;
-    let cert = params.self_signed(&key).map_err(|e| e.to_string())?;
-    Ok((cert.pem(), key.serialize_pem()))
+    let key = Key::generate()?;
+    let params = Params {
+        common_name: &format!("predatarr local CA {tag}"),
+        hosts: &[],
+        not_before: now - DAY_SECS,
+        not_after: now + CA_DAYS * DAY_SECS,
+        role: Role::Ca { permitted: &permitted },
+    };
+    Ok((x509::pem("CERTIFICATE", &x509::issue(&params, &key)?), key.pem()))
 }
 
 /// A certificate for `hosts` and `key`, signed by the CA, PEM.
-fn new_server_cert(hosts: &[String], ca_pem: &str, ca_key_pem: &str, key: &KeyPair) -> Result<String, String> {
-    let now = OffsetDateTime::now_utc();
-    let mut params = CertificateParams::default();
-    params.subject_alt_names = subject_alt_names(hosts)?;
-    params.distinguished_name = common_name(&hosts[0]);
-    params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    params.use_authority_key_identifier_extension = true;
-    params.not_before = now - Duration::days(1);
-    params.not_after = now + Duration::days(SERVER_DAYS);
-    let ca_key = KeyPair::from_pem(ca_key_pem).map_err(|e| e.to_string())?;
-    let issuer = Issuer::from_ca_cert_pem(ca_pem, ca_key).map_err(|e| e.to_string())?;
-    let cert = params.signed_by(key, &issuer).map_err(|e| e.to_string())?;
-    Ok(cert.pem())
+fn new_server_cert(hosts: &[String], ca_pem: &str, ca_key_pem: &str, key: &Key) -> Result<String, String> {
+    let now = date::now();
+    let names = parsed_hosts(hosts)?;
+    let ca_der = x509::der_of_pem(ca_pem).ok_or("ca.pem cannot be read")?;
+    let issuer = Certificate::parse(&ca_der).ok_or("ca.pem cannot be read")?;
+    let issuer_key = Key::from_pem(ca_key_pem).ok_or("ca-key.pem cannot be read")?;
+    let params = Params {
+        common_name: &hosts[0],
+        hosts: &names,
+        not_before: now - DAY_SECS,
+        not_after: now + SERVER_DAYS * DAY_SECS,
+        role: Role::Server { issuer: &issuer, issuer_key: &issuer_key },
+    };
+    Ok(x509::pem("CERTIFICATE", &x509::issue(&params, key)?))
 }
 
 /// `read` applied to a certificate. None when it cannot be parsed or `read` finds nothing.
-fn inspect<R>(pem: &str, read: impl FnOnce(&X509Certificate<'_>) -> Option<R>) -> Option<R> {
-    let (_, pem) = x509_parser::pem::parse_x509_pem(pem.as_bytes()).ok()?;
-    read(&pem.parse_x509().ok()?)
-}
-
-/// A host in one spelling, for comparing with what a certificate holds.
-fn canonical(host: &str) -> String {
-    host.parse::<IpAddr>().map_or_else(|_| host.to_owned(), |ip| ip.to_string())
-}
-
-/// The host in a certificate's name; a constraint's IP address is followed by its mask.
-fn host_of(name: &GeneralName<'_>) -> Option<String> {
-    match name {
-        GeneralName::DNSName(host) => Some(canonical(host)),
-        GeneralName::IPAddress(ip) => {
-            let bytes = &ip[..if ip.len() == 8 || ip.len() == 32 { ip.len() / 2 } else { ip.len() }];
-            match bytes.len() {
-                4 => Some(IpAddr::from(<[u8; 4]>::try_from(bytes).ok()?).to_string()),
-                16 => Some(IpAddr::from(<[u8; 16]>::try_from(bytes).ok()?).to_string()),
-                _ => None,
-            }
-        }
-        _ => None,
-    }
+fn inspect<R>(pem: &str, read: impl FnOnce(&Certificate<'_>) -> Option<R>) -> Option<R> {
+    let der = x509::der_of_pem(pem)?;
+    read(&Certificate::parse(&der)?)
 }
 
 /// Whether this CA can still sign what `hosts` needs: every host is in its constraints, and it
 /// outlives a server certificate issued today.
 fn ca_serves(pem: &str, hosts: &[String]) -> Result<bool, String> {
     inspect(pem, |ca| {
-        let permitted = ca.name_constraints().ok().flatten().and_then(|c| c.value.permitted_subtrees.as_ref());
-        let allowed: Vec<_> = permitted?.iter().filter_map(|subtree| host_of(&subtree.base)).collect();
+        let allowed = ca.permitted()?;
         let covered = hosts.iter().all(|host| allowed.contains(&canonical(host)));
-        let remaining = ca.validity().not_after.to_datetime() - OffsetDateTime::now_utc();
-        Some(covered && remaining > Duration::days(SERVER_DAYS))
+        Some(covered && ca.not_after - date::now() > SERVER_DAYS * DAY_SECS)
     })
     .ok_or_else(|| "ca.pem cannot be read; remove it and ca-key.pem to generate a new CA".to_owned())
 }
@@ -163,13 +123,11 @@ fn ca_serves(pem: &str, hosts: &[String]) -> Result<bool, String> {
 /// gets replaced.
 fn server_cert_serves(pem: &str, hosts: &[String]) -> bool {
     inspect(pem, |cert| {
-        let names = cert.subject_alternative_name().ok().flatten()?;
-        let mut held: Vec<_> = names.value.general_names.iter().filter_map(host_of).collect();
+        let mut held = cert.hosts()?;
         let mut wanted: Vec<_> = hosts.iter().map(|host| canonical(host)).collect();
         held.sort();
         wanted.sort();
-        let remaining = cert.validity().not_after.to_datetime() - OffsetDateTime::now_utc();
-        Some(held == wanted && remaining > Duration::days(RENEW_DAYS))
+        Some(held == wanted && cert.not_after - date::now() > RENEW_DAYS * DAY_SECS)
     })
     .unwrap_or(false)
 }
@@ -231,12 +189,12 @@ pub fn ensure_generated(dir: &Path, hosts: &[String]) -> std::io::Result<(PathBu
     if reissue || !std::fs::read_to_string(&cert_path).is_ok_and(|pem| server_cert_serves(&pem, hosts)) {
         let ca_key = std::fs::read_to_string(&ca_key_path)?;
         // The key outlives its certificates: a client that pins it keeps working through any of this.
-        let kept = std::fs::read_to_string(&key_path).ok().and_then(|pem| KeyPair::from_pem(&pem).ok());
+        let kept = std::fs::read_to_string(&key_path).ok().and_then(|pem| Key::from_pem(&pem));
         let key = match kept {
             Some(key) => key,
             None => {
-                let key = KeyPair::generate().map_err(std::io::Error::other)?;
-                replace(&key_path, 0o600, &key.serialize_pem())?;
+                let key = Key::generate().map_err(std::io::Error::other)?;
+                replace(&key_path, 0o600, &key.pem())?;
                 key
             }
         };
@@ -260,8 +218,24 @@ pub fn fingerprint(der: &[u8]) -> String {
 }
 
 /// Load and validate the certificate chain and key for the listener.
-pub async fn load(cert: &Path, key: &Path) -> std::io::Result<axum_server::tls_rustls::RustlsConfig> {
-    axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await
+pub async fn load(cert: &Path, key: &Path) -> std::io::Result<Arc<rustls::ServerConfig>> {
+    let (cert, key) = (tokio::fs::read(cert).await?, tokio::fs::read(key).await?);
+    from_pem(&cert, &key)
+}
+
+/// The listener's TLS settings for a PEM certificate chain and key: the TLS versions rustls calls
+/// safe, HTTP/2 offered first.
+pub fn from_pem(cert: &[u8], key: &[u8]) -> std::io::Result<Arc<rustls::ServerConfig>> {
+    let chain = CertificateDer::pem_slice_iter(cert).collect::<Result<Vec<_>, _>>().map_err(std::io::Error::other)?;
+    let key = PrivateKeyDer::from_pem_slice(key).map_err(std::io::Error::other)?;
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(std::io::Error::other)?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .map_err(std::io::Error::other)?;
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
 }
 
 /// Client config for the container HEALTHCHECK, which probes the server's own loopback listener.
@@ -396,7 +370,7 @@ mod tests {
         let (ca, ca_key) = (read(tmp.path(), "ca.pem"), read(tmp.path(), "ca-key.pem"));
         for name in ["bank.example", "192.0.2.1"] {
             // What an attacker holding the CA's key would sign.
-            let forged = new_server_cert(&hosts(&[name]), &ca, &ca_key, &KeyPair::generate().unwrap()).unwrap();
+            let forged = new_server_cert(&hosts(&[name]), &ca, &ca_key, &Key::generate().unwrap()).unwrap();
             assert!(verify(&ca, &forged, name).is_err(), "{name}");
         }
     }
@@ -409,9 +383,8 @@ mod tests {
         assert_eq!(inspect(&ca, |c| Some(c.is_ca())), Some(true), "Android installs nothing else as a CA");
         inspect(&read(tmp.path(), "cert.pem"), |cert| {
             assert!(!cert.is_ca());
-            assert!(cert.extended_key_usage().unwrap().unwrap().value.server_auth);
-            let validity = cert.validity();
-            assert!(validity.not_after.to_datetime() - validity.not_before.to_datetime() <= Duration::days(825));
+            assert!(cert.server_auth());
+            assert!(cert.not_after - cert.not_before <= 825 * DAY_SECS);
             Some(())
         })
         .unwrap();
@@ -466,19 +439,24 @@ mod tests {
         ensure_generated(tmp.path(), &hosts(&["localhost"])).unwrap();
         std::fs::write(tmp.path().join("key.pem"), "not a key").unwrap();
         ensure_generated(tmp.path(), &hosts(&["localhost", "a.lan"])).unwrap();
-        assert!(KeyPair::from_pem(&read(tmp.path(), "key.pem")).is_ok());
+        assert!(Key::from_pem(&read(tmp.path(), "key.pem")).is_some());
     }
+
     #[test]
     fn a_certificate_near_its_end_is_replaced() {
         let tmp = crate::testutil::tempdir().unwrap();
         let hosts = hosts(&["localhost"]);
         ensure_generated(tmp.path(), &hosts).unwrap();
-        let mut old = CertificateParams::default();
-        old.subject_alt_names = subject_alt_names(&hosts).unwrap();
-        old.not_after = OffsetDateTime::now_utc() + Duration::days(RENEW_DAYS - 1);
-        let key = KeyPair::generate().unwrap();
-        assert!(!server_cert_serves(&old.self_signed(&key).unwrap().pem(), &hosts));
-        assert!(!server_cert_serves(&old.self_signed(&key).unwrap().pem(), &hosts));
+        let names = parsed_hosts(&hosts).unwrap();
+        let params = Params {
+            common_name: "localhost",
+            hosts: &names,
+            not_before: 0,
+            not_after: date::now() + (RENEW_DAYS - 1) * DAY_SECS,
+            role: Role::SelfSigned,
+        };
+        let old = x509::issue(&params, &Key::generate().unwrap()).unwrap();
+        assert!(!server_cert_serves(&x509::pem("CERTIFICATE", &old), &hosts));
         assert!(server_cert_serves(&read(tmp.path(), "cert.pem"), &hosts));
     }
 
@@ -490,6 +468,25 @@ mod tests {
         assert_eq!(der_form, der(&read(tmp.path(), "ca.pem")).to_vec());
         assert_eq!(fingerprint(b"abc").len(), 32 * 3 - 1);
         assert!(fingerprint(b"abc").starts_with("BA:78:16:BF:"), "the SHA-256 of abc");
+    }
+
+    #[test]
+    fn a_pem_pair_becomes_listener_settings_or_a_clear_refusal() {
+        let (cert, key) = generate(&hosts(&["localhost"])).unwrap();
+        let config = from_pem(cert.as_bytes(), key.as_bytes()).unwrap();
+        assert_eq!(config.alpn_protocols, [b"h2".to_vec(), b"http/1.1".to_vec()]);
+        let (_, other) = generate(&hosts(&["localhost"])).unwrap();
+        assert!(from_pem(cert.as_bytes(), other.as_bytes()).is_err(), "a key of another certificate");
+        assert!(from_pem(b"not a certificate", key.as_bytes()).is_err());
+        assert!(from_pem(cert.as_bytes(), b"not a key").is_err());
+    }
+
+    #[test]
+    fn a_self_signed_certificate_runs_from_1975_to_4096() {
+        assert_eq!(SELF_SIGNED_FROM, date::Date::new(1975, 1, 1).unwrap().at(0, 0, 0));
+        assert_eq!(SELF_SIGNED_UNTIL, date::Date::new(4096, 1, 1).unwrap().at(0, 0, 0));
+        let (cert, _) = generate(&hosts(&["localhost"])).unwrap();
+        assert_eq!(inspect(&cert, |c| Some((c.not_before, c.not_after))), Some((SELF_SIGNED_FROM, SELF_SIGNED_UNTIL)));
     }
 
     #[test]

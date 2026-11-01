@@ -19,6 +19,8 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, SqlitePool};
 use utoipa::ToSchema;
 
+use crate::date::{Date, DateTime};
+
 use self::cron::Cron;
 use crate::secrets::random_token;
 
@@ -199,22 +201,21 @@ pub fn created_at(name: &str) -> Option<i64> {
         return None;
     }
     let num = |r: std::ops::Range<usize>| stamp[r].parse::<u32>().ok();
-    let month = time::Month::try_from(num(4..6)? as u8).ok()?;
-    let date = time::Date::from_calendar_date(num(0..4)? as i32, month, num(6..8)? as u8).ok()?;
-    let time = time::Time::from_hms(num(9..11)? as u8, num(11..13)? as u8, num(13..15)? as u8).ok()?;
-    Some(time::PrimitiveDateTime::new(date, time).assume_utc().unix_timestamp())
+    let date = Date::new(num(0..4)? as i32, num(4..6)? as u8, num(6..8)? as u8)?;
+    let (hour, minute, second) = (num(9..11)?, num(11..13)?, num(13..15)?);
+    (hour <= 23 && minute <= 59 && second <= 59).then(|| date.at(hour as u8, minute as u8, second as u8))
 }
 
 fn name_for(at: i64, n: u32) -> Option<String> {
-    let t = time::OffsetDateTime::from_unix_timestamp(at).ok()?;
+    let t = DateTime::from_unix(at)?;
     let stamp = format!(
         "{:04}{:02}{:02}-{:02}{:02}{:02}Z",
-        t.year(),
-        u8::from(t.month()),
-        t.day(),
-        t.hour(),
-        t.minute(),
-        t.second()
+        t.date.year(),
+        t.date.month(),
+        t.date.day(),
+        t.hour,
+        t.minute,
+        t.second
     );
     Some(if n < 2 { format!("{PREFIX}{stamp}{SUFFIX}") } else { format!("{PREFIX}{stamp}-{n}{SUFFIX}") })
 }

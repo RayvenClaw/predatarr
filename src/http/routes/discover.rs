@@ -587,8 +587,7 @@ pub async fn preview_rule(
 ) -> Result<Json<RulePreview>, ApiError> {
     req.definition.validate().map_err(ApiError::invalid)?;
     let s = st.discover.settings().await?;
-    let today = time::OffsetDateTime::now_utc().date();
-    let (from, _) = window::window(today, s.seasons_ahead, s.lookback_days);
+    let (from, _) = window::window(crate::date::Date::today(), s.seasons_ahead, s.lookback_days);
     let candidates = db::candidates_since(&st.db, from).await?;
     let mappings = db::mappings(&st.db).await?;
     let def = &req.definition;

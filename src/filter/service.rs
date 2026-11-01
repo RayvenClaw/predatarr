@@ -630,7 +630,7 @@ fn day_of(t: i64) -> i64 {
 
 /// Unix seconds of an RSS `pubDate`, if it parses.
 fn pub_time(s: Option<&str>) -> Option<i64> {
-    time::OffsetDateTime::parse(s?, &time::format_description::well_known::Rfc2822).ok().map(|t| t.unix_timestamp())
+    crate::date::parse_rfc2822(s?)
 }
 
 impl Filter {

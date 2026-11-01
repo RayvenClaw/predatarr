@@ -426,7 +426,7 @@ async fn anilist_rate_limit_waits_and_errors_fail_the_page() {
 async fn kitsu_fallback_after_failover_and_never_auto_added() {
     let e = env().await;
     e.rule("add").await;
-    let start = time::OffsetDateTime::now_utc().date() + time::Duration::days(20);
+    let start = predatarr::date::Date::today() + 20;
     e.sources.lock().unwrap().kitsu = vec![json!({ "id": "49217", "type": "anime", "attributes": {
         "canonicalTitle": "Roshidere 2", "titles": { "en": "Alya S2" }, "startDate": start.to_string(),
         "subtype": "TV", "status": "upcoming", "ageRating": "PG", "nsfw": false, "userCount": 10,
@@ -453,7 +453,7 @@ async fn forced_backup_search_adds_kitsu_beside_a_working_anilist() {
     let e = env().await;
     e.page(vec![media(1060, "On AniList")]);
     e.rule("propose").await;
-    let start = time::OffsetDateTime::now_utc().date() + time::Duration::days(20);
+    let start = predatarr::date::Date::today() + 20;
     e.sources.lock().unwrap().kitsu = vec![json!({ "id": "49217", "type": "anime", "attributes": {
         "canonicalTitle": "Only On Kitsu", "titles": { "en": "Only On Kitsu" }, "startDate": start.to_string(),
         "subtype": "TV", "status": "upcoming", "ageRating": "PG", "nsfw": false, "userCount": 10,

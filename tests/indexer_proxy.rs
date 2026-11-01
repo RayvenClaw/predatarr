@@ -302,8 +302,7 @@ async fn without_an_older_answer_a_failure_backs_the_indexer_off_and_the_arr_nev
 
 /// Route this binary's tracing events into the log ring the AI API and the GUI read.
 fn capture_logs() {
-    use tracing_subscriber::prelude::*;
-    let _ = tracing_subscriber::registry().with(predatarr::logs::BufferLayer).try_init();
+    let _ = predatarr::logger::Logger::ring().init();
 }
 
 #[tokio::test]

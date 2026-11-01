@@ -10,7 +10,7 @@ use std::time::Duration;
 use common::TestApp;
 use common::indexer::setup;
 use ipnet::IpNet;
-use predatarr::listener::SniffAcceptor;
+use predatarr::listener::{Limits, SniffAcceptor};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Server {
@@ -26,15 +26,11 @@ async fn serve(app: &TestApp, nets: Vec<IpNet>, plain: bool) -> Server {
     std::fs::write(dir.path().join("k.pem"), key).unwrap();
     let config = predatarr::tls::load(&dir.path().join("c.pem"), &dir.path().join("k.pem")).await.unwrap();
     let acceptor = SniffAcceptor::new(config, plain.then(|| (nets, app.state.plain_conns.clone())));
-    let std_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    std_listener.set_nonblocking(true).unwrap();
-    let addr = std_listener.local_addr().unwrap();
-    let service = app.router.clone().into_make_service_with_connect_info::<SocketAddr>();
-    tokio::spawn(async move {
-        let mut server = axum_server::from_tcp(std_listener).unwrap().acceptor(acceptor);
-        predatarr::listener::harden(server.http_builder(), HEADER_READ);
-        server.serve(service).await.unwrap();
-    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let limits = Limits { header_read: HEADER_READ, ..Limits::new(Duration::ZERO) };
+    let router = app.router.clone();
+    tokio::spawn(predatarr::listener::serve(listener, Some(acceptor), router, limits, std::future::pending()));
     Server { addr, _dir: dir }
 }
 

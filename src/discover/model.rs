@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::date::{Date, month_length};
+
 pub const TITLE_MAX: usize = 512;
 pub const MAX_SYNONYMS: usize = 32;
 pub const MAX_GENRES: usize = 32;
@@ -108,10 +110,9 @@ impl PartialDate {
         if !(1..=12).contains(&month) {
             return Err("start month out of range");
         }
-        let m = time::Month::try_from(month as u8).map_err(|_| "start month out of range")?;
         let day = match day {
             None => None,
-            Some(d) if d >= 1 && d <= i64::from(m.length(year)) => Some(d as u8),
+            Some(d) if d >= 1 && d <= i64::from(month_length(year, month as u8)) => Some(d as u8),
             Some(_) => return Err("start day out of range"),
         };
         Ok(Self { year: Some(year), month: Some(month as u8), day })
@@ -144,11 +145,10 @@ impl PartialDate {
     }
 
     /// The latest day the date can mean (for "give up N days after start").
-    pub fn latest_day(&self) -> Option<time::Date> {
+    pub fn latest_day(&self) -> Option<Date> {
         let year = self.year?;
-        let month = time::Month::try_from(self.month.unwrap_or(12)).ok()?;
-        let day = self.day.unwrap_or(month.length(year));
-        time::Date::from_calendar_date(year, month, day).ok()
+        let month = self.month.unwrap_or(12);
+        Date::new(year, month, self.day.unwrap_or(month_length(year, month)))
     }
 }
 
@@ -285,10 +285,10 @@ mod tests {
         assert_eq!(PartialDate::parse_iso("2026-10-01T00:00:00+00:00").unwrap().key(), 20261001);
         assert_eq!(PartialDate::parse_iso("").unwrap().key(), 0);
         let latest = PartialDate::new(Some(2027), Some(2), None).unwrap().latest_day().unwrap();
-        assert_eq!(latest, time::macros::date!(2027 - 02 - 28));
+        assert_eq!(latest, Date::new(2027, 2, 28).unwrap());
         assert_eq!(
             PartialDate::new(Some(2027), None, None).unwrap().latest_day().unwrap(),
-            time::macros::date!(2027 - 12 - 31)
+            Date::new(2027, 12, 31).unwrap()
         );
     }
 

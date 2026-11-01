@@ -399,13 +399,13 @@ back; the *arr's own automatic search stays the only thing that grabs.
 | Concern | Choice |
 |---|---|
 | Language | Rust stable, edition 2024, single binary crate |
-| HTTP server | `axum` + `tower-http` (limits, timeouts, request-id, trace, `ServeDir` with SPA fallback); optional in-process TLS via `axum-server` + rustls. The GUI is compressed at image build time (`web/scripts/precompress.mjs`, brotli + gzip) and `ServeDir` sends those copies; hashed `assets/` files are `Cache-Control: public, max-age=31536000, immutable` and a missing one is a 404, everything else `no-cache` |
+| HTTP server | `axum` + `tower-http` (limits, timeouts, request-id, trace, `ServeDir` with SPA fallback); optional in-process TLS with our own accept loop (`src/listener.rs`) over hyper and rustls. The GUI is compressed at image build time (`web/scripts/precompress.mjs`, brotli + gzip) and `ServeDir` sends those copies; hashed `assets/` files are `Cache-Control: public, max-age=31536000, immutable` and a missing one is a 404, everything else `no-cache` |
 | Outbound | `reqwest`, `rustls-tls` only, `redirect::Policy::none()`, https-only unless the instance opts in |
 | Storage | SQLite via `sqlx` (WAL, `foreign_keys=ON`, embedded migrations, offline query data committed) |
 | Serialization | `serde`, `serde_json` |
 | OpenAPI | `utoipa`; the frontend's types are generated from it |
 | Crypto | `argon2` (argon2id), `chacha20poly1305` (XChaCha20-Poly1305), `subtle`, `secrecy`, OS RNG |
-| Logs | `tracing` + `tracing-subscriber` (JSON) + in-memory ring buffer (10 000 entries) for the UI |
+| Logs | `tracing` with our own subscriber (`src/logger.rs`: JSON lines) + in-memory ring buffer (10 000 entries) for the UI |
 
 ### 7.2 Layout
 
@@ -482,7 +482,7 @@ hunts, open actions and open outcomes are never deleted. Hourly statistics keep 
 | `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither; unset → a local CA and a server certificate are generated into `<data dir>/tls/` and reused (§8.3) |
 | `PREDATARR_TLS` / `PREDATARR_TLS_HOSTS` | `auto` / unset | `off` serves plain http (behind a TLS proxy); hosts: extra names (≤16) for the generated certificates |
 | `PREDATARR_EXTRA_CA_FILE` | unset | PEM bundle added to the trust store; verification never turns off |
-| `PREDATARR_LOG` / `PREDATARR_LOG_FORMAT` | `info` / `json` | tracing filter / `json`, `pretty` |
+| `PREDATARR_LOG` / `PREDATARR_LOG_FORMAT` | `info` / `json` | comma-separated `level`, `target` or `target=level` (longest target wins; anything else logs at `info`) / `json`, `pretty` |
 
 ### 7.5 HTTP API (`/api/v1`, JSON)
 

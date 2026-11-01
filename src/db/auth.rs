@@ -351,7 +351,7 @@ pub async fn enable_totp(
     code_tags: &[String],
     now: i64,
 ) -> Result<bool, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     let res = sqlx::query(
         "UPDATE user_totp SET enabled_at = ?, last_step = ?, failed = 0 WHERE user_id = ? AND enabled_at IS NULL",
     )
@@ -386,14 +386,14 @@ async fn store_recovery_codes(
 
 /// Replace every recovery code of the user.
 pub async fn replace_recovery_codes(db: &SqlitePool, user_id: i64, code_tags: &[String]) -> Result<(), sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     store_recovery_codes(&mut tx, user_id, code_tags).await?;
     tx.commit().await
 }
 
 /// Turn two-factor sign-in off for the user. False if it was not on.
 pub async fn delete_two_factor(db: &SqlitePool, user_id: i64) -> Result<bool, sqlx::Error> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::begin_write(db).await?;
     sqlx::query("DELETE FROM user_recovery_code WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM login_challenge WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
     let res = sqlx::query("DELETE FROM user_totp WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;

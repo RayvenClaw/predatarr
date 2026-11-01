@@ -9,6 +9,7 @@ use std::time::Duration;
 use axum::http::{Method, StatusCode};
 use common::arr::{self, ARR_KEY};
 use common::*;
+use predatarr::logger::{Filter, Format, Logger, Output};
 use serde_json::{Value, json};
 use wiremock::matchers::path;
 use wiremock::{Mock, ResponseTemplate};
@@ -19,11 +20,8 @@ fn logs() -> &'static Arc<Mutex<Vec<u8>>> {
     LOGS.get_or_init(|| {
         let buf = Arc::new(Mutex::new(Vec::new()));
         let writer = buf.clone();
-        tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_writer(move || LogWriter(writer.clone()))
-            .json()
-            .init();
+        let output = Output::new(Format::Json, LogWriter(writer));
+        Logger::new(Filter::everything(), Some(output)).init().unwrap();
         buf
     })
 }

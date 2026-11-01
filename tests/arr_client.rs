@@ -147,16 +147,17 @@ fn extra_ca_must_be_pem() {
 async fn https_trusts_the_extra_ca_and_refuses_an_unknown_issuer() {
     predatarr::tls::install_provider();
     let (cert, key) = predatarr::tls::generate(&["127.0.0.1".into()]).unwrap();
-    let tls =
-        axum_server::tls_rustls::RustlsConfig::from_pem(cert.clone().into_bytes(), key.into_bytes()).await.unwrap();
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
+    let tls = predatarr::tls::from_pem(cert.as_bytes(), key.as_bytes()).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let app = axum::Router::new().route(
         "/api/v3/system/status",
         axum::routing::get(|| async { axum::Json(serde_json::json!({"version": "5.14.0"})) }),
     );
-    tokio::spawn(axum_server::from_tcp_rustls(listener, tls).unwrap().serve(app.into_make_service()));
+    let acceptor = predatarr::listener::SniffAcceptor::new(tls, None);
+    let limits = predatarr::listener::Limits::new(std::time::Duration::ZERO);
+    let serve = predatarr::listener::serve(listener, Some(acceptor), app, limits, std::future::pending());
+    tokio::spawn(serve);
     let base = validate_base_url(&format!("https://127.0.0.1:{port}"), false).unwrap();
 
     let untrusted =

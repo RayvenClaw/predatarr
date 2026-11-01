@@ -5,11 +5,10 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::{Query, State};
 use serde::{Deserialize, Serialize};
-use time::OffsetDateTime;
-use time::macros::format_description;
 use utoipa::{IntoParams, ToSchema};
 
 use super::valid_id;
+use crate::date::DateTime;
 use crate::db::history::{self as hdb, Counts, DAY_SECS, HOUR_SECS};
 use crate::db::library as lib;
 use crate::http::auth::Principal;
@@ -101,17 +100,11 @@ pub struct HistoryOut {
 }
 
 pub(crate) fn date_of(day: i64) -> String {
-    OffsetDateTime::from_unix_timestamp(day * DAY_SECS)
-        .ok()
-        .and_then(|t| t.date().format(format_description!("[year]-[month]-[day]")).ok())
-        .unwrap_or_default()
+    DateTime::from_unix(day * DAY_SECS).map(|t| t.date.to_string()).unwrap_or_default()
 }
 
 pub(crate) fn hour_of(hour: i64) -> String {
-    OffsetDateTime::from_unix_timestamp(hour * HOUR_SECS)
-        .ok()
-        .and_then(|t| t.format(format_description!("[year]-[month]-[day]T[hour]")).ok())
-        .unwrap_or_default()
+    DateTime::from_unix(hour * HOUR_SECS).map(|t| format!("{}T{:02}", t.date, t.hour)).unwrap_or_default()
 }
 
 #[utoipa::path(

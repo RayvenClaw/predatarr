@@ -1,23 +1,19 @@
 //! The in-memory log ring buffer behind the Logs page (SPEC §7.1: 10 000
-//! entries). A `tracing` layer copies every event that passes the log filter,
+//! entries). `crate::logger` hands it every event that passes the log filter,
 //! together with the fields of the spans it happened in (a request's
 //! `request_id`, `method` and `path`), except the access lines of requests that
 //! succeeded. predatarr never logs secrets, so nothing here needs scrubbing.
 
 use std::collections::VecDeque;
-use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::Serialize;
 use tokio::sync::broadcast;
-use tracing::field::{Field, Visit};
-use tracing::span::{Attributes, Id};
-use tracing::{Event, Level, Subscriber};
-use tracing_subscriber::Layer;
-use tracing_subscriber::layer::Context;
-use tracing_subscriber::registry::LookupSpan;
+use tracing::Level;
 use utoipa::ToSchema;
+
+use crate::logger::Span;
 
 pub const CAPACITY: usize = 10_000;
 const MESSAGE_MAX: usize = 2000;
@@ -70,6 +66,51 @@ impl LogBuffer {
         }
         entries.push_back(entry.clone());
         let _ = self.tx.send(entry);
+    }
+
+    /// Files an event: its message and own fields first, then the fields of the spans it happened
+    /// in, innermost first. The access line of a request that succeeded stays out.
+    pub fn record(
+        &self,
+        ts: i64,
+        level: Level,
+        target: &str,
+        fields: &[(&'static str, serde_json::Value)],
+        scope: Option<&Arc<Span>>,
+    ) {
+        let mut message = String::new();
+        let mut kept = serde_json::Map::new();
+        for (name, value) in fields {
+            if *name == "message" {
+                message = match value {
+                    serde_json::Value::String(s) => clip(s),
+                    other => clip(&other.to_string()),
+                };
+            } else if kept.len() < FIELDS_MAX {
+                kept.insert((*name).to_owned(), clipped(value));
+            }
+        }
+        if target == ACCESS_TARGET && kept.get("status").and_then(|s| s.as_u64()).is_some_and(|s| s < 400) {
+            return;
+        }
+        let mut span = scope;
+        while let Some(current) = span {
+            for (name, value) in current.fields().iter().filter(|(name, _)| *name != "message") {
+                if kept.len() >= FIELDS_MAX {
+                    break;
+                }
+                kept.entry((*name).to_owned()).or_insert_with(|| clipped(value));
+            }
+            span = current.parent();
+        }
+        self.push(LogEntry {
+            seq: 0,
+            ts,
+            level: level.as_str().to_ascii_lowercase(),
+            target: target.to_owned(),
+            message,
+            fields: kept,
+        });
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<LogEntry> {
@@ -146,95 +187,14 @@ pub fn parse_level(name: &str) -> Option<Level> {
     matches!(name, "error" | "warn" | "info" | "debug" | "trace").then(|| level_of(name))
 }
 
-#[derive(Default)]
-struct Collect {
-    message: String,
-    fields: serde_json::Map<String, serde_json::Value>,
+fn clip(text: &str) -> String {
+    text.chars().take(MESSAGE_MAX).collect()
 }
 
-impl Collect {
-    fn put(&mut self, field: &Field, value: serde_json::Value) {
-        if field.name() == "message" {
-            let s = match value {
-                serde_json::Value::String(s) => s,
-                other => other.to_string(),
-            };
-            self.message = s.chars().take(MESSAGE_MAX).collect();
-        } else if self.fields.len() < FIELDS_MAX {
-            self.fields.insert(field.name().to_owned(), value);
-        }
-    }
-}
-
-impl Visit for Collect {
-    fn record_str(&mut self, field: &Field, value: &str) {
-        self.put(field, serde_json::Value::String(value.chars().take(MESSAGE_MAX).collect()));
-    }
-
-    fn record_i64(&mut self, field: &Field, value: i64) {
-        self.put(field, value.into());
-    }
-
-    fn record_u64(&mut self, field: &Field, value: u64) {
-        self.put(field, value.into());
-    }
-
-    fn record_bool(&mut self, field: &Field, value: bool) {
-        self.put(field, value.into());
-    }
-
-    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
-        let mut s = String::new();
-        let _ = write!(s, "{value:?}");
-        self.put(field, serde_json::Value::String(s.chars().take(MESSAGE_MAX).collect()));
-    }
-}
-
-/// Copies events into [`LogBuffer::global`].
-pub struct BufferLayer;
-
-/// A span's own fields, kept for the events logged inside it.
-struct SpanFields(serde_json::Map<String, serde_json::Value>);
-
-impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for BufferLayer {
-    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: Context<'_, S>) {
-        let mut c = Collect::default();
-        attrs.record(&mut c);
-        if let Some(span) = ctx.span(id) {
-            span.extensions_mut().insert(SpanFields(c.fields));
-        }
-    }
-
-    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
-        let meta = event.metadata();
-        let mut c = Collect::default();
-        event.record(&mut c);
-        if meta.target() == ACCESS_TARGET && c.fields.get("status").and_then(|s| s.as_u64()).is_some_and(|s| s < 400) {
-            return;
-        }
-        // The event's own fields win, then the innermost span's.
-        for span in ctx.event_scope(event).into_iter().flatten() {
-            if let Some(SpanFields(fields)) = span.extensions().get::<SpanFields>() {
-                for (k, v) in fields {
-                    if c.fields.len() >= FIELDS_MAX {
-                        break;
-                    }
-                    c.fields.entry(k.clone()).or_insert_with(|| v.clone());
-                }
-            }
-        }
-        let ts = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        LogBuffer::global().push(LogEntry {
-            seq: 0,
-            ts,
-            level: meta.level().as_str().to_ascii_lowercase(),
-            target: meta.target().to_owned(),
-            message: c.message,
-            fields: c.fields,
-        });
+fn clipped(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(s) => serde_json::Value::String(clip(s)),
+        other => other.clone(),
     }
 }
 
@@ -307,8 +267,7 @@ mod tests {
 
     #[test]
     fn events_carry_their_spans_fields_and_successful_requests_stay_out() {
-        use tracing_subscriber::layer::SubscriberExt;
-        tracing::subscriber::with_default(tracing_subscriber::registry().with(BufferLayer), || {
+        tracing::subscriber::with_default(crate::logger::Logger::ring(), || {
             let span = tracing::info_span!("request", request_id = "rid-span-test", method = "GET", path = "/x");
             let _in = span.enter();
             tracing::error!(error = "boom", "internal error");

@@ -7,6 +7,7 @@ pub mod backup;
 pub mod bazarr;
 pub mod codec;
 pub mod config;
+pub mod date;
 pub mod db;
 pub mod discover;
 pub mod dub;
@@ -17,6 +18,7 @@ pub mod hunt;
 pub mod indexers;
 pub mod lang;
 pub mod listener;
+pub mod logger;
 pub mod logs;
 pub mod media;
 pub mod panics;
@@ -37,6 +39,7 @@ pub mod usenet;
 pub mod users;
 pub mod vfs;
 pub mod webhook;
+pub mod x509;
 
 /// The error of work whose failure is only logged or reported as a 500. `?` converts any error
 /// type, and a `String` or `&str` message, into it.

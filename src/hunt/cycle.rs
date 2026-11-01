@@ -140,14 +140,11 @@ pub struct Planned {
 }
 
 fn arr_time(ts: i64) -> String {
-    time::OffsetDateTime::from_unix_timestamp(ts)
-        .ok()
-        .and_then(|t| t.format(&time::format_description::well_known::Rfc3339).ok())
-        .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
+    crate::date::format_rfc3339(ts).unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
 fn parse_time(s: Option<&str>) -> Option<i64> {
-    time::OffsetDateTime::parse(s?, &time::format_description::well_known::Rfc3339).ok().map(|t| t.unix_timestamp())
+    crate::date::parse_rfc3339(s?)
 }
 
 /// What a tracking pass changed (for logs and events).

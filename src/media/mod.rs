@@ -4,9 +4,6 @@
 pub mod images;
 
 use serde::{Deserialize, Serialize};
-use time::format_description::well_known::Rfc3339;
-use time::macros::format_description;
-use time::{Date, OffsetDateTime};
 use utoipa::ToSchema;
 
 use crate::arr::models::{Episode, MediaFile, Movie, Series, TitleInfo, cover};
@@ -173,10 +170,7 @@ fn text(s: Option<&str>, max: usize) -> Option<String> {
 /// RFC 3339, or a bare `YYYY-MM-DD` (UTC midnight).
 pub fn parse_time(s: Option<&str>) -> Option<i64> {
     let s = s?;
-    if let Ok(t) = OffsetDateTime::parse(s, &Rfc3339) {
-        return Some(t.unix_timestamp());
-    }
-    Date::parse(s, format_description!("[year]-[month]-[day]")).ok().map(|d| d.midnight().assume_utc().unix_timestamp())
+    crate::date::parse_rfc3339(s).or_else(|| crate::date::parse_ymd(s))
 }
 
 fn images(images: &[crate::arr::models::Image]) -> Vec<CoverRef> {

@@ -4,9 +4,6 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc2822;
-
 use super::params::{Mode, Query};
 use super::xml::{Caps, Category, Mode as CapsMode, Page, Release, Sub};
 
@@ -160,10 +157,7 @@ pub fn unite(all: &[Option<Caps>]) -> Caps {
 }
 
 pub fn published(r: &Release) -> i64 {
-    r.pub_date
-        .as_deref()
-        .and_then(|d| OffsetDateTime::parse(d, &Rfc2822).ok())
-        .map_or(0, OffsetDateTime::unix_timestamp)
+    r.pub_date.as_deref().and_then(crate::date::parse_rfc2822).unwrap_or(0)
 }
 
 /// One page from the indexers' answers (`(indexer id, page)`, in indexer order): newest first,

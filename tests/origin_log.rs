@@ -6,17 +6,17 @@ mod common;
 
 use axum::http::StatusCode;
 use common::*;
-use predatarr::logs::{BufferLayer, LogBuffer};
+use predatarr::logger::Logger;
+use predatarr::logs::LogBuffer;
 use serde_json::json;
 use tracing::Level;
-use tracing_subscriber::layer::SubscriberExt;
 
 #[tokio::test]
 async fn a_rejected_origin_logs_what_was_compared() {
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;
 
-    let logs = tracing::subscriber::set_default(tracing_subscriber::registry().with(BufferLayer));
+    let logs = tracing::subscriber::set_default(Logger::ring());
     let request = post("/api/v1/api-keys", json!({ "name": "k" })).cookie(&cookie);
     let evil = app.send(request.header("origin", "https://evil.example")).await;
     drop(logs);

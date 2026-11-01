@@ -791,7 +791,7 @@ hands the connection to the TLS acceptor or straight to the HTTP service.
 | Cookies | unchanged: `Secure`, so nothing session-related can ride on plain http |
 | Healthcheck | `predatarr healthcheck` keeps using https where TLS is on |
 
-Implementation (`src/listener.rs`): a custom `axum-server` acceptor peeks one byte with a 5 s timeout (a client that sends nothing is dropped) without consuming it. Plain connections register their peer address in a set for as long as they live; the `plain_guard` middleware asks that set whether a request arrived in clear, so the service types stay untouched. No second listener was needed.
+Implementation (`src/listener.rs`): the accept loop peeks one byte with a 5 s timeout (a client that sends nothing is dropped) without consuming it. Plain connections register their peer address in a set for as long as they live; the `plain_guard` middleware asks that set whether a request arrived in clear, so the service types stay untouched. No second listener was needed.
 The CA route stays supported and documented: put predatarr's `<data dir>/tls/ca.pem` where the *arr's OS
 trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Disable for Local Addresses*.
 

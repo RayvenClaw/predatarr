@@ -23,6 +23,8 @@ use zeroize::Zeroizing;
 /// The image ships the GUI here (SPEC §10).
 const WEB_DIR: &str = "/web";
 const MAX_PASSWORD_FILE: u64 = 1024;
+/// How long open connections may finish after a stop signal.
+const SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
 
 const HELP: &str = "\
 Language-aware hunting for Radarr and Sonarr
@@ -219,23 +221,19 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 fn init_tracing(cfg: &Config) {
-    use tracing_subscriber::layer::SubscriberExt;
-    use tracing_subscriber::util::SubscriberInitExt;
-    use tracing_subscriber::{Layer, fmt};
+    use predatarr::logger::{Filter, Format, Logger, Output};
 
-    let filter = tracing_subscriber::EnvFilter::try_new(&cfg.log_filter).unwrap_or_else(|_| "info".into());
-    let output = match cfg.log_format {
-        LogFormat::Json => fmt::layer()
-            .json()
-            .flatten_event(true)
-            .with_current_span(true)
-            .with_span_list(false)
-            .with_writer(std::io::stderr)
-            .boxed(),
-        LogFormat::Pretty => fmt::layer().with_writer(std::io::stderr).boxed(),
+    let parsed = Filter::parse(&cfg.log_filter);
+    let unreadable = parsed.is_none();
+    let filter = parsed.or_else(|| Filter::parse("info")).expect("a plain level is a filter");
+    let format = match cfg.log_format {
+        LogFormat::Json => Format::Json,
+        LogFormat::Pretty => Format::Pretty,
     };
-    // The ring buffer sees the same filtered events as stderr.
-    tracing_subscriber::registry().with(filter).with(output).with(predatarr::logs::BufferLayer).init();
+    Logger::new(filter, Some(Output::stderr(format))).init().expect("nothing set a logger before this");
+    if unreadable {
+        tracing::warn!("PREDATARR_LOG cannot be read; logging at info");
+    }
 }
 
 fn gen_cert(out: &Path, hosts: &[String]) -> Result<()> {
@@ -314,15 +312,12 @@ async fn serve() -> Result<()> {
     let last = state.clone();
     let app = http::router(state, web_dir.is_dir().then_some(web_dir));
 
-    let service = app.into_make_service_with_connect_info::<SocketAddr>();
-    let handle = axum_server::Handle::new();
-    let stop = handle.clone();
-    tokio::spawn(async move {
+    let stop = async move {
         shutdown_signal().await;
         st.shutdown();
-        stop.graceful_shutdown(Some(Duration::from_secs(10)));
-    });
-    let header_read = predatarr::listener::HEADER_READ_TIMEOUT;
+    };
+    let limits = predatarr::listener::Limits::new(SHUTDOWN_DRAIN);
+    let listener = tokio::net::TcpListener::bind(bind).await.context(format!("binding {bind}"))?;
     if let Some((cert, key)) = tls {
         predatarr::tls::install_provider();
         let config = predatarr::tls::load(&cert, &key)
@@ -330,18 +325,11 @@ async fn serve() -> Result<()> {
             .context("PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE: cannot load a PEM certificate chain and key")?;
         let plain = plain.then_some((plain_nets, plain_conns));
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = true, plain_http = plain.is_some(), "listening");
-        let mut server =
-            axum_server::bind(bind).acceptor(predatarr::listener::SniffAcceptor::new(config, plain)).handle(handle);
-        predatarr::listener::harden(server.http_builder(), header_read);
-        server.serve(service).await.context(format!("serving {bind}"))?;
+        let acceptor = predatarr::listener::SniffAcceptor::new(config, plain);
+        predatarr::listener::serve(listener, Some(acceptor), app, limits, stop).await;
     } else {
-        let listener = std::net::TcpListener::bind(bind).context(format!("binding {bind}"))?;
-        listener.set_nonblocking(true)?;
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
-        let mut server =
-            axum_server::from_tcp(listener)?.acceptor(axum_server::accept::NoDelayAcceptor::new()).handle(handle);
-        predatarr::listener::harden(server.http_builder(), header_read);
-        server.serve(service).await.context(format!("serving {bind}"))?;
+        predatarr::listener::serve(listener, None, app, limits, stop).await;
     }
     tracing::info!("server stopped; writing out pending counters");
     last.finish().await;

@@ -8,8 +8,6 @@ use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
 use super::{Deps, Resolved, Resolver, SeriesType};
@@ -172,7 +170,7 @@ fn to_json<T: Serialize>(v: &T) -> String {
 }
 
 fn parse_time(s: Option<&str>) -> Option<i64> {
-    OffsetDateTime::parse(s?, &Rfc3339).ok().map(|t| t.unix_timestamp())
+    crate::date::parse_rfc3339(s?)
 }
 
 fn lang_column(langs: &[Lang]) -> String {
