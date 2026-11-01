@@ -14967,9 +14967,7 @@
             },
             "description": "Languages to keep titles in, as ISO 639-1 codes (`GET /titles/languages` lists them):\nat least one, each once.",
             "default": [
-              "de",
-              "en",
-              "ja"
+              "en"
             ],
             "maxItems": 64,
             "minItems": 1

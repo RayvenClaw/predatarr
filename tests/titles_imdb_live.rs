@@ -42,7 +42,12 @@ async fn the_real_dataset_gives_german_titles_in_bounded_time_and_memory() {
     let app = common::app_with_user(&[]).await;
     let server = arr::radarr().await;
     let id = arr::add_instance(&app.state, "radarr", &server.uri()).await;
-    let settings = InstanceSettings { titles_enabled: true, titles_imdb: true, ..InstanceSettings::default() };
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        titles_imdb: true,
+        ..InstanceSettings::default()
+    };
     sqlx::query("UPDATE instance SET settings_json = ?")
         .bind(serde_json::to_string(&settings).unwrap())
         .execute(&app.state.db)

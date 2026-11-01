@@ -548,7 +548,7 @@ export const SETTING_GROUPS: {
     section: "hunting",
     title: "Upgrade loops",
     description:
-      "An item the *arr imports again and again without fixing it (the release claims German but brings only a commentary track, a bad parse) is no longer searched for a while. The item says what the imports lacked and where they came from.",
+      "An item the *arr imports again and again without fixing it (the release claims English but brings only a commentary track, a bad parse) is no longer searched for a while. The item says what the imports lacked and where they came from.",
     specs: [
       {
         key: "loop_imports",
@@ -570,9 +570,9 @@ export const SETTING_GROUPS: {
   },
   {
     section: "hunting",
-    title: "Dubs",
+    title: "Audio languages",
     description:
-      "An audio upgrade nobody released cannot happen, so searching for it spends indexer budget for nothing. Searches and feeds through the proxy show which languages are out there, per season, and one release ends it. This needs the release filter (recording is enough) and language titles with “Also search by these titles”. A title's page in the Library shows what is known and lets you overrule it.",
+      "Audio in a language nobody released cannot be found, so searching for it spends indexer budget for nothing. Searches and feeds through the proxy show which languages are out there, per season, and one release ends it. This needs the release filter (recording is enough) and language titles with “Also search by these titles”. A title's page in the Library shows what is known and lets you overrule it.",
     specs: [
       {
         key: "dub_mode",
@@ -726,7 +726,7 @@ export const SETTING_GROUPS: {
         key: "titles_languages",
         kind: "languages",
         label: "Title languages",
-        hint: "Which languages to keep titles in. The *arr lists titles without a language, so others would pile up; pick at least one.",
+        hint: "Which languages to keep titles in, best first: the first is searched first. The *arr lists titles without a language, so others would pile up; pick at least one.",
       },
       {
         key: "titles_rewrite",
@@ -796,7 +796,7 @@ export const SETTING_GROUPS: {
     section: "formats",
     title: "Language formats",
     description:
-      "One custom format per wanted language, named “German Audio (predatarr)”, scored in the quality profiles whose items want that language. This changes how the *arr ranks every release in those profiles.",
+      "One custom format per wanted language, named “English Audio (predatarr)”, scored in the quality profiles whose items want that language. This changes how the *arr ranks every release in those profiles.",
     specs: [
       {
         key: "formats_mode",
@@ -834,7 +834,7 @@ export const SETTING_GROUPS: {
         kind: "bool",
         only: "radarr",
         label: "Set a Radarr profile's Language to Any",
-        hint: "Radarr's default “Original” rejects a German release of an English movie outright.",
+        hint: "Radarr's default “Original” rejects an English release of a Japanese movie outright.",
       },
     ],
   },

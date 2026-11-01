@@ -9,10 +9,10 @@ type Report = components["schemas"]["DubReport"];
 type Scope = components["schemas"]["DubScope"];
 type Language = components["schemas"]["DubLanguage"];
 const STATE: Record<Language["state"], ["ok" | "warn" | "danger" | "neutral", string]> = {
-  marked_available: ["ok", "Marked as dubbed"],
+  marked_available: ["ok", "Marked as available"],
   on_disk: ["ok", "On disk"],
   seen: ["ok", "Release seen"],
-  marked_none: ["danger", "Marked as not dubbed"],
+  marked_none: ["danger", "Marked as not available"],
   none_found: ["warn", "None found"],
   unknown: ["neutral", "Not known yet"],
 };
@@ -49,8 +49,8 @@ function ScopeRow({
                 onChange={(e) => onMark(l.lang, VALUE[e.target.value as keyof typeof VALUE])}
               >
                 <option value="auto">Go by what is found</option>
-                <option value="yes">It has a dub</option>
-                <option value="no">It has no dub</option>
+                <option value="yes">Available in this language</option>
+                <option value="no">Not available in this language</option>
               </Select>
             </li>
           ))}
@@ -92,15 +92,15 @@ export function DubsPanel({ id }: { id: number }) {
   const scopes = report.scopes.filter((scope) => scope.languages.length > 0);
   if (scopes.length === 0) return null;
   return (
-    <Card aria-label="Dubs">
-      <h2 className={ui.cardTitle}>Dubs</h2>
+    <Card aria-label="Audio languages">
+      <h2 className={ui.cardTitle}>Audio languages</h2>
       <p className={s.muted}>
-        A language counts as not dubbed once searches on {report.search_days} days brought no
+        A language counts as not available once searches on {report.search_days} days brought no
         release in it{report.mode === "log" ? ". This only warns for now" : ""}. One release ends
         that.
       </p>
       <div className={ui.tableWrap}>
-        <Table aria-label="Dubs by part">
+        <Table aria-label="Audio languages by part">
           <thead>
             <tr>
               <th scope="col">Part</th>

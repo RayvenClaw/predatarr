@@ -92,7 +92,7 @@ both need a registered key, which this feature must not require.
 | `title_stat` | `(instance_id, indexer_id, day)` PK: `expanded` (searches expanded), `extra_queries`, `renamed`, `would_rename` (log mode), `ambiguous` (skipped). Same flush rule as `indexer_usage` |
 
 Per-instance settings (in `settings_json`, SPEC §7.3): `titles.enabled` (default **false**, so an
-upgrade changes nothing), `titles.languages` (default `["de"]`), `titles.expand` (bool, default true),
+upgrade changes nothing), `titles.languages` (default `["en"]`), `titles.expand` (bool, default true),
 `titles.rewrite` (`off`/`log`/`on`, default `log` once enabled), `titles.max_extra_queries` (0–6, default 3),
 `titles.sources` (`arr`, `imdb`, `wikidata`; default `arr`, `imdb`). Per link (`indexer_link`): `titles_expand`
 (default true) so a tightly capped indexer can opt out of expansion and still get renames.
@@ -179,9 +179,9 @@ For each non-blocked alias, after the normaliser (§6.3), add these keys, de-dup
 | Variant | Example for `Für Immer Kiosk` |
 |---|---|
 | as written | `für immer kiosk` |
-| umlauts transliterated (`ä→ae ö→oe ü→ue ß→ss`) | `fuer immer kiosk` |
-| umlaut dots dropped (`ä→a ö→o ü→u ß→s`) | `fur immer kiosk` |
-| without leading article (`der die das the a an`) | `immer kiosk` (only when ≥ 2 tokens remain) |
+| transliterated (`ä→ae ö→oe ü→ue ß→ss å→aa ø→oe`) | `fuer immer kiosk` |
+| marks dropped (`ä→a ö→o ü→u ß→ss å→a ø→o`) | `fur immer kiosk` |
+| without leading article (`normalize::ARTICLES`: German, English, French, Spanish, Italian, Portuguese, Dutch, Nordic) | `immer kiosk` (only when ≥ 2 tokens remain, or one long word) |
 | `:` and ` - ` interchangeable (already one token break) | `star trek discovery` |
 | trailing `(DE)`/`Germany` ⇄ `German` handling and a trailing year, as UmlautAdaptarr does | `good luck guys`, `avatar 2024` |
 
@@ -192,7 +192,7 @@ instance is kept (`SmallVec`) and treated as ambiguous at match time (§6.5).
 
 One function, used for aliases at build time and for release names at request time, so both sides agree:
 Unicode lower-case; separators `. _ - + : , ; ! ?` and ` ` → one space; apostrophes, `'`, `’`, `` ` `` removed;
-`&` → `and` (also `und`); `é è ê` etc. folded to the base letter **except** `ä ö ü ß`, which are kept for the
+`&` → `and` (also `und`, `et`, `y`, `e`, `en`, `i`, `och`, `og`, `ja`, `ve`); accents folded to the base letter, every Latin alphabet plus Greek tonos and Cyrillic `ё`, **except** `ä ö ü ß å ø`, which are kept for the
 "as written" key and folded only through the variants above. No regex; one pass over the bytes into a reusable
 `String` buffer. Language is a parameter (`de` in v1): another language adds a table of folds and article
 lists, not code paths.
@@ -203,7 +203,7 @@ lists, not code paths.
 2. For `k = min(max_tokens, n) … 1`: probe `by_title[instance]` with the key `t0…t(k-1)` (the key is built
    incrementally from the same buffer; no allocation per probe). The **longest** key that hits is the match.
 3. Accept only if the token after the match is a **title boundary**: a year (`19xx`/`20xx`), `Sdd`, `SddEdd`,
-   a resolution (`720p 1080p 2160p 4k`), or a known tag (`german deutsch multi dl ml dubbed bluray web hdtv …`),
+   a resolution (`720p 1080p 2160p 4k`), a season word of any language (`staffel saison temporada stagione …`), a known tag (`german deutsch multi dl ml dubbed bluray web hdtv …`), a language word another tag follows (`FRENCH.1080p`, but not `The.Great.French.Food.Fight`, §6.7),
    or the end. This generalises UmlautAdaptarr's "the expected title starts with the variation" guard
    (`Frieren` vs `Frieren: Beyond Journey's End`).
 4. If the match is the expected title itself (any variant of it) the release is already fine: no rename.
@@ -233,6 +233,15 @@ with the separator the release used (`.`, `_`, ` `), and keep the suffix byte fo
 is not invented, except the one in a series title (§6.5: only in a search for that item). The unmodified title goes into a `torznab:attr` named `predatarr_original_title` (the *arr ignores
 unknown attributes) and into the GUI log. `rewrite = log` computes everything, counts `would_rename`, changes nothing.
 
+### 6.7 Every language, not only German
+
+German set the shape of this spec; none of the rules stop at it.
+
+- **Order:** an instance's `titles_languages` is a preference. Aliases rank by the place of their language in that list, then by the language's region table (`src/titles/lang.rs`: home region first, `DE` `AT` `CH`, `FR` `CA`), then by source. The first title is what extra searches use first.
+- **Rows per language:** the IMDb pass keeps 48 titles per item *and language*, so a heavily translated title cannot crowd a small language out.
+- **Switzerland:** a `CH` row is German unless it says `fr` or `it`. `DE` and `AT` rows stay German whatever they say.
+- **Language words as boundaries:** they are ordinary title words too, so one ends a title only when another tag, or nothing, follows it. German's `german deutsch dl ml` keep their older, unconditional behaviour.
+
 ## 7. Query expansion (`src/titles/plan.rs`, `src/indexers/service.rs`)
 
 ### 7.1 Which searches expand
@@ -250,10 +259,10 @@ and `search` has none either (the plan degrades to renaming only).
 | # | Query | When |
 |---|---|---|
 | 0 | the *arr's query, exactly as received | always |
-| 1 | `q = German title`, `season`/`ep` kept, ids removed | the item has a German title different from `title` |
-| 2 | `q = German title, umlauts transliterated` | the title has `ä ö ü ß` |
+| 1 | `q = first title`, `season`/`ep` kept, ids removed | the item has a title in one of the instance's languages different from `title`; the first language in `titles_languages` wins, then its home region (§6.7) |
+| 2 | `q = first title, plain spelling` (`Fuer`, `Amelie`, `Nino`) | the title has `ä ö ü ß å ø` or any accent |
 | 3 | `q = original/expected title` | `titles.rewrite` is not `off` and the item has any German alias (indexers often lack ids; the original tool forces this too) |
-| 4 | `q = German title, dots dropped` | umlaut title, and the budget allows more |
+| 4 | `q = first title, marks dropped` | `ä ö ü ß å ø` title, and the budget allows more |
 | 5+ | best remaining `official` alias | only when `max_extra_queries` > 4 |
 
 `max_extra_queries` (default 3) cuts the list. Queries whose normalised, indexer-token-equal text duplicates an
@@ -411,7 +420,7 @@ SPEC.md's feature table gets a row pointing here.
 | D3 | Renaming for torrents if P4 shows the import breaks | Usenet only until a fix exists; the setting is per instance and the tester warns |
 | D4 | Extra-query default (3) | Ship 3; revisit after T5 with real per-indexer hit data |
 | D5 | L1 `Arc<Page>` cache in front of SQLite for all hits, not only expanded ones | Decide from the bench; it is independent of this feature |
-| D6 | Languages beyond German | Any of the ~50 languages in `src/titles/lang.rs::LANGUAGES` (instance setting `titles_languages`, ISO 639-1 codes, default `["de", "en", "ja"]`, at least one; `GET /api/v1/titles/languages` lists them for the GUI's searchable picker). IMDb rows carry their language, or are judged by region when they have none (a multilingual region such as BE or IN counts for no language); the IMDb pass keeps only the languages some instance asks for, and the set is part of its `wanted_hash`, so a change downloads again. Wikidata is asked for the same languages. *arr alternates, which have none, are judged by script (a non-Latin script counts when a chosen language is written in it), and Latin ones are kept only while a Latin language is chosen and no IMDb or Wikidata data exists for the item. The Titles page counts, ranks and classifies (`resolved`/`gap`) an item by the same filtered titles its dialog lists. Folds for other languages are still not built (the normaliser folds accents to the base letter) |
+| D6 | Languages beyond German | Any of the ~50 languages in `src/titles/lang.rs::LANGUAGES` (instance setting `titles_languages`, ISO 639-1 codes, default `["en"]`, at least one; `GET /api/v1/titles/languages` lists them for the GUI's searchable picker). IMDb rows carry their language, or are judged by region when they have none (a multilingual region such as BE or IN counts for no language); the IMDb pass keeps only the languages some instance asks for, and the set is part of its `wanted_hash`, so a change downloads again. Wikidata is asked for the same languages. *arr alternates, which have none, are judged by script (a non-Latin script counts when a chosen language is written in it), and Latin ones are kept only while a Latin language is chosen and no IMDb or Wikidata data exists for the item. The Titles page counts, ranks and classifies (`resolved`/`gap`) an item by the same filtered titles its dialog lists. Folds for other languages are still not built (the normaliser folds accents to the base letter) |
 
 ## 16. Milestones
 

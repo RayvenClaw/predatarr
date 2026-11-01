@@ -132,12 +132,14 @@ impl Titles {
     /// left out, so a library that did not ask for this costs nothing.
     pub async fn rebuild(&self) -> Result<(), sqlx::Error> {
         let mut instances = HashMap::new();
+        let mut ids = Vec::new();
         for inst in lib_db::list_instances(&self.db).await? {
             let s = InstanceSettings::from_db(&inst.settings_json);
             if !inst.enabled || !s.titles_enabled {
                 continue;
             }
             let kind = if inst.kind == "radarr" { MediaKind::Movie } else { MediaKind::Series };
+            ids.push((inst.id, s.titles_languages.clone()));
             instances.insert(
                 inst.id,
                 InstSettings {
@@ -149,7 +151,6 @@ impl Titles {
                 },
             );
         }
-        let ids: Vec<(i64, Langs)> = instances.iter().map(|(id, s)| (*id, s.langs)).collect();
         let inputs = db::load_inputs(&self.db, &ids).await?;
         let index = tokio::task::spawn_blocking(move || {
             let mut idx = TitleIndex::build(inputs);

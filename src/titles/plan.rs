@@ -30,7 +30,7 @@ pub fn extra_queries(item: &ItemData, base: &Query, caps: Option<&Caps>, max_ext
     if max_extra == 0 || !matches!(base.mode, Mode::Movie | Mode::TvSearch | Mode::Search) {
         return Vec::new();
     }
-    let Some(german) = item.search_titles.first() else {
+    let Some(first) = item.search_titles.first() else {
         return Vec::new();
     };
     // Which mode carries the text: the *arr's own if the indexer takes `q` there, else plain search.
@@ -41,26 +41,28 @@ pub fn extra_queries(item: &ItemData, base: &Query, caps: Option<&Caps>, max_ext
     } else {
         return Vec::new();
     };
-    let g = clean(german);
+    let g = clean(first);
+    let two_spellings = normalize::has_two_spellings(&g);
     let mut texts: Vec<String> = vec![g.clone()];
-    if normalize::has_umlaut(&g) {
-        texts.push(normalize::transliterate_cased(&g));
-    }
+    // The spelling a release most likely has comes right after the title itself.
+    texts.push(normalize::plain_cased(&if two_spellings { normalize::transliterate_cased(&g) } else { g.clone() }));
     texts.push(clean(&item.expected));
-    if normalize::has_umlaut(&g) {
-        texts.push(normalize::drop_dots_cased(&g));
+    if two_spellings {
+        texts.push(normalize::plain_cased(&normalize::drop_dots_cased(&g)));
     }
     for alt in item.search_titles.iter().skip(1).take(2) {
         texts.push(clean(alt));
     }
-    let mut seen: Vec<String> = Vec::new();
+    // `Amélie` and `Amelie` are one title to [`normalize`], but two searches to an indexer.
+    let mut seen: Vec<(String, bool)> = Vec::new();
     let mut out = Vec::new();
     for t in texts {
         let Some(n) = normalize::normalize(&t) else { continue };
-        if t.is_empty() || seen.contains(&n) {
+        let key = (n, t.is_ascii());
+        if t.is_empty() || seen.contains(&key) {
             continue;
         }
-        seen.push(n);
+        seen.push(key);
         if let Some(q) = text_query(base, mode, &t) {
             out.push(q);
         }
@@ -123,7 +125,7 @@ mod tests {
                     title: (*g).into(),
                     source: "imdb".into(),
                     role: "official".into(),
-                    region: Some("DE".into()),
+                    rank: 0,
                     blocked: false,
                 })
                 .collect(),
@@ -161,6 +163,46 @@ mod tests {
             assert_eq!(q.mode, Mode::TvSearch);
             assert_eq!(q.owner.as_deref(), Some("imdb:0903747 tvdb:5"), "a hunt can purge it by id");
         }
+    }
+
+    #[test]
+    fn an_accented_title_adds_its_plain_spelling_then_the_original_title() {
+        let b = base("t=movie&tmdbid=1");
+        let it = item("Amelie", &["Le Fabuleux Destin d'Amélie Poulain"]);
+        assert_eq!(
+            texts(&extra_queries(&it, &b, None, 6)),
+            vec!["Le Fabuleux Destin dAmélie Poulain", "Le Fabuleux Destin dAmelie Poulain", "Amelie"]
+        );
+        let it = item("Pan's Labyrinth", &["El Laberinto del Niño"]);
+        assert_eq!(
+            texts(&extra_queries(&it, &b, None, 2)),
+            vec!["El Laberinto del Niño", "El Laberinto del Nino"],
+            "the budget keeps the spelling a release most likely has"
+        );
+        let it = item("Sørens Film", &["Soerens Film", "Søren Kierkegaard"]);
+        assert_eq!(
+            texts(&extra_queries(&it, &b, None, 6)),
+            vec!["Soerens Film", "Sørens Film", "Søren Kierkegaard"],
+            "a title without accents adds nothing"
+        );
+    }
+
+    #[test]
+    fn a_nordic_title_gets_both_spellings() {
+        let it = item("The Hunt", &["Jagten på Søren"]);
+        assert_eq!(
+            texts(&extra_queries(&it, &base("t=movie&tmdbid=1"), None, 6)),
+            vec!["Jagten på Søren", "Jagten paa Soeren", "The Hunt", "Jagten pa Soren"]
+        );
+    }
+
+    #[test]
+    fn an_umlaut_and_an_accent_lose_both_in_the_spellings() {
+        let it = item("Cafe", &["Schönes Café"]);
+        assert_eq!(
+            texts(&extra_queries(&it, &base("t=movie&tmdbid=1"), None, 6)),
+            vec!["Schönes Café", "Schoenes Cafe", "Cafe", "Schones Cafe"]
+        );
     }
 
     #[test]

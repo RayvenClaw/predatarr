@@ -71,7 +71,7 @@ export const HELP: Record<string, { id: string; content: ReactNode }> = {
       <>
         <p>
           A target describes a good file: which audio and subtitle languages it needs, and its
-          quality. For example: German audio, or else English audio with German subtitles.
+          quality. For example: English audio, or else Japanese audio with English subtitles.
         </p>
         <ul>
           <li>

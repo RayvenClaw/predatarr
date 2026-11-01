@@ -21,7 +21,8 @@ pub const MAX_COMPRESSED: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_DECOMPRESSED: u64 = 16 * 1024 * 1024 * 1024;
 /// A longer line is skipped.
 pub const MAX_LINE: usize = 4096;
-/// Aliases kept per item, best first.
+/// Aliases kept per item and language, best first: a language with many titles leaves the others
+/// their room.
 const PER_ITEM: usize = 48;
 /// Original-language titles kept per item.
 const ORIGINALS_PER_ITEM: usize = 3;
@@ -132,7 +133,7 @@ fn read_line(r: &mut impl BufRead, buf: &mut Vec<u8>, total: &mut u64) -> Result
 }
 
 struct Row {
-    rank: (u8, u8, u8),
+    rank: (u16, u8, u16),
     alias: FoundAlias,
 }
 
@@ -193,18 +194,8 @@ pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>, keep: La
         } else {
             ("alternative", 1)
         };
-        let region_rank = match region {
-            Some("DE") => 0,
-            Some("AT") => 1,
-            Some("CH") => 2,
-            _ => 3,
-        };
-        let lang_rank = match found_lang {
-            Some(lang::GERMAN) => 0,
-            Some(lang::ENGLISH) => 1,
-            Some(_) => 2,
-            None => 3,
-        };
+        let region_rank = found_lang.map_or(u16::MAX, |l| lang::region_rank(l, region));
+        let lang_rank = found_lang.map_or(u16::MAX, lang::position);
         // Only a kept language's region says something: an original title elsewhere goes without.
         let region = region
             .filter(|r| found_lang.is_some() && (2..=4).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_uppercase()))
@@ -226,13 +217,14 @@ pub fn parse(mut reader: impl BufRead, wanted: &HashMap<u64, Vec<i64>>, keep: La
     let mut seen: HashSet<(i64, String)> = HashSet::new();
     for (_, mut rows) in per_item {
         rows.sort_by_key(|r| r.rank);
-        let (mut kept, mut originals) = (HashMap::<i64, usize>::new(), HashMap::<i64, usize>::new());
+        let mut kept = HashMap::<(i64, &str), usize>::new();
+        let mut originals = HashMap::<i64, usize>::new();
         for r in rows {
             let media = r.alias.media_id;
             if !seen.insert((media, r.alias.title.to_lowercase())) {
                 continue;
             }
-            let n = kept.entry(media).or_default();
+            let n = kept.entry((media, r.alias.lang)).or_default();
             if r.alias.role == "original" {
                 let o = originals.entry(media).or_default();
                 if *o >= ORIGINALS_PER_ITEM {
@@ -300,7 +292,7 @@ mod tests {
         HashMap::from([(68646, vec![1]), (5753856, vec![2, 3])])
     }
 
-    /// The default languages.
+    /// Three languages, for the tests that are not about which.
     fn keep() -> Langs {
         Langs::of(&["de", "en", "ja"])
     }
@@ -399,6 +391,30 @@ mod tests {
         let p = run(&refs);
         assert_eq!(titles(&p, 1).len(), PER_ITEM);
         assert_eq!(p.found.iter().filter(|a| a.media_id == 1 && a.title.eq_ignore_ascii_case("der pate")).count(), 1);
+    }
+
+    #[test]
+    fn a_heavily_translated_title_keeps_room_for_every_language() {
+        let mut lines = Vec::new();
+        for i in 0..PER_ITEM + 10 {
+            lines.push(format!("tt0068646\t{i}\tTitel {i}\tDE\tde\t\\N\t\\N\t0"));
+            lines.push(format!("tt0068646\t{i}\tTitle {i}\tUS\ten\t\\N\t\\N\t0"));
+        }
+        lines.push("tt0068646\t1\tLe Parrain\tFR\tfr\t\\N\t\\N\t0".to_owned());
+        lines.push("tt0068646\t2\tThe Godfather Italiano\tIT\tit\t\\N\t\\N\t0".to_owned());
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let p = run_with(&refs, Langs::of(&["de", "en", "fr", "it"]));
+        let count = |l: &str| p.found.iter().filter(|a| a.lang == l).count();
+        assert_eq!((count("de"), count("en")), (PER_ITEM, PER_ITEM), "German keeps all it had");
+        assert_eq!((count("fr"), count("it")), (1, 1), "the big languages leave the others their rows");
+    }
+
+    #[test]
+    fn a_title_of_a_swiss_row_is_french_when_the_row_says_so() {
+        let p = run_with(&["tt0068646\t1\tLe Parrain\tCH\tfr\t\\N\t\\N\t0"], Langs::of(&["fr"]));
+        assert_eq!(p.found.iter().map(|a| a.lang).collect::<Vec<_>>(), ["fr"]);
+        let p = run_with(&["tt0068646\t1\tLe Parrain\tCH\tfr\t\\N\t\\N\t0"], Langs::of(&["de"]));
+        assert!(p.found.is_empty(), "no longer a German title");
     }
 
     #[test]

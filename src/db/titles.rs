@@ -146,15 +146,16 @@ struct MediaRow {
     original_title: Option<String>,
 }
 
-/// The index input for the given instances: every item with its aliases. A manual block removes
+/// The index input for the given instances, each with its title languages in the order it lists
+/// them: every item with its aliases. A manual block removes
 /// the same title (compared after normalising) from every other source.
 /// An alias is left out when its language is not one the instance asked for
 /// ([`lang::wanted`]).
-pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Langs)]) -> Result<Vec<MediaInput>, sqlx::Error> {
+pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Vec<String>)]) -> Result<Vec<MediaInput>, sqlx::Error> {
     if instances.is_empty() {
         return Ok(Vec::new());
     }
-    let wanted: HashMap<i64, Langs> = instances.iter().copied().collect();
+    let wanted: HashMap<i64, &Vec<String>> = instances.iter().map(|(id, codes)| (*id, codes)).collect();
     let media: Vec<MediaRow> = sqlx::query_as(
         "SELECT id, instance_id, kind, tvdb_id, tmdb_id, imdb_id, title, year, original_title FROM media_title",
     )
@@ -163,31 +164,35 @@ pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Langs)]) -> Result<
     let rows = sqlx::query("SELECT media_id, title, source, role, region, blocked, lang FROM title_alias")
         .fetch_all(db)
         .await?;
-    let mut aliases: HashMap<i64, Vec<(AliasInput, String)>> = HashMap::new();
+    let mut aliases: HashMap<i64, Vec<(AliasInput, String, Option<String>)>> = HashMap::new();
     for r in rows {
         aliases.entry(r.get(0)).or_default().push((
             AliasInput {
                 title: r.get(1),
                 source: r.get(2),
                 role: r.get(3),
-                region: r.get(4),
+                rank: u32::MAX,
                 blocked: r.get::<i64, _>(5) != 0,
             },
             r.get(6),
+            r.get(4),
         ));
     }
     let mut out = Vec::new();
     for m in media {
-        let Some(&langs) = wanted.get(&m.instance_id) else { continue };
+        let Some(codes) = wanted.get(&m.instance_id) else { continue };
+        let langs = Langs::of(codes.as_slice());
         let Some(kind) = MediaKind::parse(&m.kind) else { continue };
         let mut kept = aliases.remove(&m.id).unwrap_or_default();
-        lang::retain(langs, &mut kept, |(a, l)| lang::Judged {
+        lang::retain(langs, &mut kept, |(a, l, _)| lang::Judged {
             title: &a.title,
             source: &a.source,
             role: &a.role,
             lang: l,
         });
-        let mut list: Vec<AliasInput> = kept.into_iter().map(|(a, _)| a).collect();
+        let rank = |l: &str, r: Option<&str>| lang::alias_rank(codes.as_slice(), l, r);
+        let list = kept.into_iter().map(|(a, l, r)| AliasInput { rank: rank(&l, r.as_deref()), ..a });
+        let mut list: Vec<AliasInput> = list.collect();
         let blocks: HashSet<String> =
             list.iter().filter(|a| a.blocked).filter_map(|a| normalize::normalize(&a.title)).collect();
         // A manual block row is a block, never an alias.
@@ -200,7 +205,7 @@ pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Langs)]) -> Result<
                 title: o,
                 source: "arr".into(),
                 role: "original".into(),
-                region: None,
+                rank: u32::MAX,
                 blocked: false,
             });
         }
@@ -340,7 +345,7 @@ pub async fn put_source_state(db: &SqlitePool, s: &SourceState) -> Result<(), sq
     Ok(())
 }
 
-/// Items a Wikidata pass should ask about: they have a public id and no German title from the IMDb
+/// Items a Wikidata pass should ask about: they have a public id and no title from the IMDb
 /// data or the user, and were not asked lately (30 days after "nothing", 7 after an error).
 pub async fn wikidata_candidates(
     db: &SqlitePool,
@@ -445,8 +450,9 @@ fn judge(a: &AliasRow) -> lang::Judged<'_> {
 }
 
 /// How many alternative titles an item shows (the original-language title, blocks and whatever a
-/// block suppresses are not counted) and the best of them: the user's own, else an official German
-/// one. `aliases` are what [`aliases_of`] returns, already reduced to the instance's languages.
+/// block suppresses are not counted) and the best of them: the user's own, else an official
+/// one from a home region. `aliases` are what [`aliases_of`] returns, already reduced to the
+/// instance's languages.
 pub fn summarize(aliases: &[AliasRow]) -> (i64, Option<String>) {
     // A block keeps a title of any source from matching (`title_alias`, 0015), so it must not count
     // here either, or the list calls an item resolved by a title it will never use.
@@ -455,13 +461,9 @@ pub fn summarize(aliases: &[AliasRow]) -> (i64, Option<String>) {
         .iter()
         .filter(|a| !a.blocked && a.role != "original" && !blocked.contains(&a.title.to_lowercase()))
         .collect();
-    let region = |a: &AliasRow| match a.region.as_deref() {
-        Some("DE") => 0,
-        Some("AT") => 1,
-        Some("CH") => 2,
-        _ => 3,
-    };
-    shown.sort_by_key(|a| (a.source != "manual", a.role != "official", region(a), a.id));
+    shown.sort_by_key(|a| {
+        (a.source != "manual", a.role != "official", lang::region_rank(&a.lang, a.region.as_deref()), a.id)
+    });
     (shown.len() as i64, shown.first().map(|a| a.title.clone()))
 }
 

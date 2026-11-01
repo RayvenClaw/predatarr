@@ -426,7 +426,7 @@ describe("dubs", () => {
       "PUT /library/2/dubs": { status: 200, body: report("marked_available") },
     });
     renderTitle();
-    const panel = await screen.findByRole("region", { name: "Dubs" });
+    const panel = await screen.findByRole("region", { name: "Audio languages" });
     expect(within(panel).getByText("None found")).toBeTruthy();
     expect(within(panel).getByText(/Searched on 3 days/)).toBeTruthy();
     const select = within(panel).getByRole("combobox", { name: "German, Season 2" });
@@ -437,7 +437,7 @@ describe("dubs", () => {
       lang: "deu",
       available: true,
     });
-    expect(await within(panel).findByText("Marked as dubbed")).toBeTruthy();
+    expect(await within(panel).findByText("Marked as available")).toBeTruthy();
   });
 
   it("calls season 0 Specials, as the episode list does", async () => {
@@ -450,7 +450,7 @@ describe("dubs", () => {
       },
     });
     renderTitle();
-    const panel = await screen.findByRole("region", { name: "Dubs" });
+    const panel = await screen.findByRole("region", { name: "Audio languages" });
     expect(within(panel).getByRole("rowheader", { name: "Specials" })).toBeTruthy();
   });
 
@@ -461,6 +461,6 @@ describe("dubs", () => {
     });
     renderTitle();
     expect(await screen.findByRole("heading", { level: 1, name: "The Show" })).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Dubs" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Audio languages" })).toBeNull();
   });
 });

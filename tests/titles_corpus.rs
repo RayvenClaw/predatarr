@@ -67,7 +67,7 @@ fn index() -> TitleIndex {
                         title: (*a).into(),
                         source: "imdb".into(),
                         role: "official".into(),
-                        region: Some("DE".into()),
+                        rank: 0,
                         blocked: false,
                     })
                     .collect(),

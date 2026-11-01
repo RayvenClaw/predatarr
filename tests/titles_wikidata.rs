@@ -34,6 +34,7 @@ async fn setup(wikidata: bool) -> (common::TestApp, MockServer) {
     std::mem::forget(arr_server);
     let settings = InstanceSettings {
         titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
         titles_imdb: false,
         titles_wikidata: wikidata,
         ..InstanceSettings::default()

@@ -373,8 +373,12 @@ async fn enable_language(s: &Setup, indexers: serde_json::Value) {
     .await
     .unwrap();
     // Title lookups name the item of an RSS release.
-    let settings =
-        InstanceSettings { filter_mode: FilterMode::On, titles_enabled: true, ..InstanceSettings::default() };
+    let settings = InstanceSettings {
+        filter_mode: FilterMode::On,
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        ..InstanceSettings::default()
+    };
     sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
         .bind(serde_json::to_string(&settings).unwrap())
         .bind(s.instance)

@@ -1,7 +1,7 @@
 //! One normaliser for aliases (at index build) and release names (per request), so both sides
 //! agree (docs/specs/language-titles.md §6.3). No regex: one pass over the characters.
 //!
-//! A title becomes lower-case tokens joined by single spaces. `ä ö ü ß` survive (the variants of
+//! A title becomes lower-case tokens joined by single spaces. `ä ö ü ß å ø` survive (the variants of
 //! [`variants`] decide how they are spelled); other accents are folded to the base letter.
 
 /// Most tokens a key or a release prefix may have. Longer aliases are not indexed.
@@ -44,7 +44,50 @@ impl Scratch {
     }
 }
 
-/// Fold one character to its normalised form, appended to `out`. `None` means "separator".
+/// The plain letters of an accented lower-case letter, if it has any. The letters of
+/// [`has_two_spellings`] are not here: how they are spelled is up to [`variants`].
+fn plain(c: char) -> Option<&'static str> {
+    Some(match c {
+        'à' | 'á' | 'â' | 'ã' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ạ' | 'ả' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ắ' | 'ằ' | 'ẳ'
+        | 'ẵ' | 'ặ' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'č' | 'ĉ' | 'ċ' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'ẹ' | 'ẻ' | 'ẽ' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' => {
+            "e"
+        }
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ỉ' | 'ị' => "i",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ō' | 'ŏ' | 'ő' | 'ơ' | 'ǒ' | 'ọ' | 'ỏ' | 'ố' | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ớ' | 'ờ'
+        | 'ở' | 'ỡ' | 'ợ' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => "s",
+        'ţ' | 'ť' | 'ŧ' | 'ț' => "t",
+        'þ' => "th",
+        'ù' | 'ú' | 'û' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ư' | 'ǔ' | 'ụ' | 'ủ' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => {
+            "u"
+        }
+        'ý' | 'ÿ' | 'ŷ' | 'ỳ' | 'ỵ' | 'ỷ' | 'ỹ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        'ё' => "е",
+        'ά' => "α",
+        'έ' => "ε",
+        'ή' => "η",
+        'ί' | 'ϊ' | 'ΐ' => "ι",
+        'ό' => "ο",
+        'ύ' | 'ϋ' | 'ΰ' => "υ",
+        'ώ' => "ω",
+        _ => return None,
+    })
+}
+
+/// Fold one character to its normalised form, appended to `out`. `false` means "separator".
 fn fold(c: char, out: &mut String) -> bool {
     if c.is_ascii_alphanumeric() {
         out.push(c.to_ascii_lowercase());
@@ -53,41 +96,22 @@ fn fold(c: char, out: &mut String) -> bool {
     if c.is_ascii() {
         return false;
     }
-    match c {
-        'ä' | 'Ä' => out.push('ä'),
-        'ö' | 'Ö' => out.push('ö'),
-        'ü' | 'Ü' => out.push('ü'),
-        'ß' | 'ẞ' => out.push('ß'),
-        'à' | 'á' | 'â' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' | 'À' | 'Á' | 'Â' | 'Ã' | 'Å' | 'Ā' => {
-            out.push('a')
-        }
-        'æ' | 'Æ' => out.push_str("ae"),
-        'ç' | 'ć' | 'č' | 'Ç' | 'Ć' | 'Č' => out.push('c'),
-        'ď' | 'đ' | 'Ď' | 'Đ' => out.push('d'),
-        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' | 'È' | 'É' | 'Ê' | 'Ë' | 'Ē' | 'Ě' => {
-            out.push('e')
-        }
-        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' | 'Ì' | 'Í' | 'Î' | 'Ï' | 'İ' => out.push('i'),
-        'ł' | 'Ł' => out.push('l'),
-        'ñ' | 'ń' | 'ň' | 'Ñ' | 'Ń' | 'Ň' => out.push('n'),
-        'ò' | 'ó' | 'ô' | 'õ' | 'ø' | 'ō' | 'ő' | 'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ø' | 'Ō' | 'Ő' => {
-            out.push('o')
-        }
-        'œ' | 'Œ' => out.push_str("oe"),
-        'ř' | 'Ř' => out.push('r'),
-        'ś' | 'š' | 'ş' | 'Ś' | 'Š' | 'Ş' => out.push('s'),
-        'ť' | 'ț' | 'Ť' | 'Ț' => out.push('t'),
-        'ù' | 'ú' | 'û' | 'ū' | 'ů' | 'ű' | 'Ù' | 'Ú' | 'Û' | 'Ū' | 'Ů' | 'Ű' => out.push('u'),
-        'ý' | 'ÿ' | 'Ý' | 'Ÿ' => out.push('y'),
-        'ź' | 'ż' | 'ž' | 'Ź' | 'Ż' | 'Ž' => out.push('z'),
-        c if c.is_alphanumeric() => out.extend(c.to_lowercase()),
-        _ => return false,
+    let lower = c.to_lowercase().next().unwrap_or(c);
+    match plain(lower) {
+        Some(p) => out.push_str(p),
+        None if lower.is_alphanumeric() => out.push(lower),
+        None => return false,
     }
     true
 }
 
 fn is_apostrophe(c: char) -> bool {
-    matches!(c, '\'' | '’' | '‘' | '`' | '´')
+    matches!(c, '\'' | '’' | '‘' | '`' | '´' | 'ʼ')
+}
+
+/// A combining accent: a title in decomposed form must read like the same title composed.
+fn is_mark(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}')
 }
 
 /// Tokenise `s` into `scratch`. Apostrophes vanish, `&` is the token `and`, every other
@@ -104,7 +128,7 @@ fn tokenize_limited(s: &str, scratch: &mut Scratch, limit: usize) {
         if scratch.ends.len() >= limit {
             break;
         }
-        if is_apostrophe(c) {
+        if is_apostrophe(c) || is_mark(c) {
             continue;
         }
         if c == '&' {
@@ -154,28 +178,29 @@ pub fn normalize(s: &str) -> Option<String> {
     (!sc.is_empty() && sc.len() <= MAX_TOKENS).then_some(sc.norm)
 }
 
-/// `ä→ae ö→oe ü→ue ß→ss`.
+/// `ä→ae ö→oe ü→ue ß→ss å→aa ø→oe`.
 pub fn transliterate(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     for c in s.chars() {
         match c {
             'ä' => o.push_str("ae"),
-            'ö' => o.push_str("oe"),
+            'ö' | 'ø' => o.push_str("oe"),
             'ü' => o.push_str("ue"),
             'ß' => o.push_str("ss"),
+            'å' => o.push_str("aa"),
             c => o.push(c),
         }
     }
     o
 }
 
-/// `ä→a ö→o ü→u ß→ss`: the dots dropped.
+/// `ä→a ö→o ü→u ß→ss å→a ø→o`: the marks dropped.
 pub fn drop_dots(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
-            'ä' => o.push('a'),
-            'ö' => o.push('o'),
+            'ä' | 'å' => o.push('a'),
+            'ö' | 'ø' => o.push('o'),
             'ü' => o.push('u'),
             'ß' => o.push_str("ss"),
             c => o.push(c),
@@ -184,8 +209,10 @@ pub fn drop_dots(s: &str) -> String {
     o
 }
 
-pub fn has_umlaut(s: &str) -> bool {
-    s.chars().any(|c| matches!(c, 'ä' | 'ö' | 'ü' | 'ß' | 'Ä' | 'Ö' | 'Ü' | 'ẞ'))
+/// Whether `s` has a letter releases spell in two ways: `Ärzte` is `Aerzte` or `Arzte`, `Søren` is
+/// `Soeren` or `Soren`. An `é` or `ñ` only ever loses its accent.
+pub fn has_two_spellings(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, 'ä' | 'ö' | 'ü' | 'ß' | 'å' | 'ø' | 'Ä' | 'Ö' | 'Ü' | 'ẞ' | 'Å' | 'Ø'))
 }
 
 /// Like [`transliterate`], for text that keeps its case (`Ärzte` → `Aerzte`): a search term.
@@ -194,11 +221,13 @@ pub fn transliterate_cased(s: &str) -> String {
     for c in s.chars() {
         match c {
             'ä' => o.push_str("ae"),
-            'ö' => o.push_str("oe"),
+            'ö' | 'ø' => o.push_str("oe"),
             'ü' => o.push_str("ue"),
+            'å' => o.push_str("aa"),
             'Ä' => o.push_str("Ae"),
-            'Ö' => o.push_str("Oe"),
+            'Ö' | 'Ø' => o.push_str("Oe"),
             'Ü' => o.push_str("Ue"),
+            'Å' => o.push_str("Aa"),
             'ß' | 'ẞ' => o.push_str("ss"),
             c => o.push(c),
         }
@@ -211,11 +240,11 @@ pub fn drop_dots_cased(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
-            'ä' => o.push('a'),
-            'ö' => o.push('o'),
+            'ä' | 'å' => o.push('a'),
+            'ö' | 'ø' => o.push('o'),
             'ü' => o.push('u'),
-            'Ä' => o.push('A'),
-            'Ö' => o.push('O'),
+            'Ä' | 'Å' => o.push('A'),
+            'Ö' | 'Ø' => o.push('O'),
             'Ü' => o.push('U'),
             'ß' | 'ẞ' => o.push_str("ss"),
             c => o.push(c),
@@ -224,7 +253,32 @@ pub fn drop_dots_cased(s: &str) -> String {
     o
 }
 
-const ARTICLES: [&str; 6] = ["der ", "die ", "das ", "the ", "a ", "an "];
+/// `Amélie` → `Amelie`, `Niño` → `Nino`: the accents gone, the case kept. A search term, because
+/// an indexer's text search does not fold accents the way [`normalize`] does.
+pub fn plain_cased(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    for c in s.chars() {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        match plain(lower) {
+            Some(p) if lower != c => {
+                let mut letters = p.chars();
+                o.extend(letters.next().into_iter().flat_map(char::to_uppercase));
+                o.push_str(letters.as_str());
+            }
+            Some(p) => o.push_str(p),
+            None => o.push(c),
+        }
+    }
+    o
+}
+
+/// Leading articles of the languages titles are kept in: a release may drop or add one.
+pub const ARTICLES: &[&str] = &[
+    "the", "a", "an", "der", "die", "das", "ein", "eine", "le", "la", "les", "un", "une", "el", "los", "las", "una",
+    "il", "lo", "gli", "uno", "o", "os", "as", "um", "uma", "de", "het", "een", "en", "ett", "et", "den", "det",
+];
+/// "and" in other languages. `&` is always the token `and`, whatever language the title is in.
+const AND_WORDS: &[&str] = &["und", "et", "y", "e", "en", "i", "och", "og", "ja", "ve"];
 const COUNTRY_TAILS: [&str; 3] = [" de", " germany", " german"];
 
 fn is_year(t: &str) -> bool {
@@ -233,7 +287,7 @@ fn is_year(t: &str) -> bool {
 
 /// Every key an alias is indexed under (spec §6.2), de-duplicated, each within [`MAX_TOKENS`].
 /// `norm` is the output of [`normalize`]; `expected_year` is the year the *arr's own title ends
-/// with, if it does ("Avatar (2024)"), which a German alias often lacks.
+/// with, if it does ("Avatar (2024)"), which an alias often lacks.
 pub fn variants(norm: &str, expected_year: Option<&str>) -> Vec<String> {
     let mut bases = vec![norm.to_owned()];
     // "good luck guys de" / "... germany" is also released without the country.
@@ -247,19 +301,22 @@ pub fn variants(norm: &str, expected_year: Option<&str>) -> Vec<String> {
         let with_year = format!("{norm} {y}");
         bases.push(with_year);
     }
-    // "und" ⇄ "and".
+    // "und", "et", "y" … → "and", and "and" → "und": German releases translate it.
     for b in bases.clone() {
-        if b.split(' ').any(|t| t == "und") {
-            bases.push(b.split(' ').map(|t| if t == "und" { "and" } else { t }).collect::<Vec<_>>().join(" "));
+        let tokens: Vec<&str> = b.split(' ').collect();
+        if tokens.iter().any(|t| AND_WORDS.contains(t)) {
+            let joined: Vec<&str> = tokens.iter().map(|t| if AND_WORDS.contains(t) { "and" } else { t }).collect();
+            bases.push(joined.join(" "));
         }
-        if b.split(' ').any(|t| t == "and") {
-            bases.push(b.split(' ').map(|t| if t == "and" { "und" } else { t }).collect::<Vec<_>>().join(" "));
+        if tokens.contains(&"and") {
+            bases.push(tokens.iter().map(|t| if *t == "and" { "und" } else { t }).collect::<Vec<_>>().join(" "));
         }
     }
     // Leading article dropped, only when something meaningful is left.
     for b in bases.clone() {
         for art in ARTICLES {
-            if let Some(rest) = b.strip_prefix(art).filter(|r| r.contains(' ') || r.len() >= 8) {
+            let rest = b.strip_prefix(art).and_then(|r| r.strip_prefix(' '));
+            if let Some(rest) = rest.filter(|r| r.contains(' ') || r.len() >= 8) {
                 bases.push(rest.to_owned());
             }
         }
@@ -267,7 +324,7 @@ pub fn variants(norm: &str, expected_year: Option<&str>) -> Vec<String> {
     let mut out = Vec::with_capacity(bases.len() * 3);
     for b in bases {
         out.push(b.clone());
-        if has_umlaut(&b) {
+        if has_two_spellings(&b) {
             out.push(transliterate(&b));
             out.push(drop_dots(&b));
         }
@@ -284,7 +341,8 @@ pub fn trailing_year(norm: &str) -> Option<&str> {
     (is_year(tail) && !head.is_empty()).then_some(tail)
 }
 
-/// Single words that are never an alias on their own.
+/// Single words that are never an alias on their own, and titles that say nothing. Anything under
+/// four letters needs no entry: [`usable`] refuses it anyway.
 const STOPWORDS: &[&str] = &[
     "der",
     "die",
@@ -310,6 +368,46 @@ const STOPWORDS: &[&str] = &[
     "von",
     "ohne",
     "teil",
+    "with",
+    "from",
+    "dans",
+    "avec",
+    "pour",
+    "sans",
+    "para",
+    "como",
+    "pelicula",
+    "peliculas",
+    "filmi",
+    "serien",
+    "episode",
+    "episodio",
+    "saison",
+    "partie",
+    "temporada",
+    "parte",
+    "stagione",
+    "sezon",
+    "seizoen",
+    "english",
+    "french",
+    "francais",
+    "spanish",
+    "espanol",
+    "castellano",
+    "italian",
+    "italiano",
+    "portuguese",
+    "portugues",
+    "polish",
+    "polski",
+    "russian",
+    "le film",
+    "la pelicula",
+    "el film",
+    "il film",
+    "o filme",
+    "the series",
 ];
 
 /// Whether `norm` is specific enough to be an alias: ≥ 4 characters (spaces excluded) or ≥ 2
@@ -326,7 +424,7 @@ pub fn release_form(expected: &str, sep: char) -> String {
     let mut out = String::with_capacity(expected.len());
     let mut pending_sep = false;
     for c in expected.chars() {
-        if is_apostrophe(c) {
+        if is_apostrophe(c) || is_mark(c) {
             continue;
         }
         if c.is_alphanumeric() || c == '-' {
@@ -453,9 +551,84 @@ mod tests {
     }
 
     #[test]
+    fn letters_of_every_latin_alphabet_lose_their_accents() {
+        for (accented, plain) in [
+            ("Amélie", "amelie"),
+            ("Niño", "nino"),
+            ("ÉTÉ ÀÇÑ", "ete acn"),
+            ("Ağustos", "agustos"),
+            ("Șoferul", "soferul"),
+            ("Phở Việt", "pho viet"),
+            ("Ąę", "ae"),
+            ("Þór", "thor"),
+            ("Ёлки", "елки"),
+            ("Ο Νονός", "ο νονος"),
+            ("Ame\u{301}lie", "amelie"),
+        ] {
+            assert_eq!(norm(accented), plain, "{accented}");
+        }
+    }
+
+    #[test]
+    fn nordic_letters_have_both_spellings() {
+        let v = variants("søren og åse", None);
+        for k in ["søren og åse", "soeren og aase", "soren og ase", "soeren and aase", "soren and ase"] {
+            assert!(v.contains(&k.to_owned()), "{k}: {v:?}");
+        }
+    }
+
+    #[test]
+    fn an_umlaut_survives_as_it_always_did() {
+        assert_eq!(norm("Mädchen Für Größe"), "mädchen für größe");
+        assert_eq!(norm("STRASSE ẞ"), "strasse ß");
+    }
+
+    #[test]
+    fn leading_articles_of_other_languages_are_dropped() {
+        for (title, key) in [
+            ("la casa de papel", "casa de papel"),
+            ("le fabuleux destin", "fabuleux destin"),
+            ("el laberinto del fauno", "laberinto del fauno"),
+            ("il buono il brutto il cattivo", "buono il brutto il cattivo"),
+            ("o poderoso chefao", "poderoso chefao"),
+            ("de kleine zeemeermin", "kleine zeemeermin"),
+            ("les miserables", "miserables"),
+        ] {
+            assert!(variants(title, None).contains(&key.to_owned()), "{title}");
+        }
+        assert!(!variants("la haine", None).contains(&"haine".to_owned()), "a lone short word is not left over");
+    }
+
+    #[test]
+    fn and_in_any_language_matches_the_ampersand() {
+        for title in ["tom et jerry", "tom y jerry", "tom e jerry", "tom en jerry", "tom och jerry", "tom og jerry"] {
+            assert!(variants(title, None).contains(&"tom and jerry".to_owned()), "{title}");
+        }
+        assert!(variants("tom and jerry", None).contains(&"tom und jerry".to_owned()));
+    }
+
+    #[test]
+    fn generic_words_of_other_languages_are_no_alias() {
+        for w in ["saison", "temporada", "stagione", "pelicula", "french", "espanol", "le film", "la pelicula"] {
+            assert!(!usable(w), "{w}");
+        }
+        assert!(usable("amelie"));
+    }
+
+    #[test]
+    fn search_terms_lose_their_accents_and_keep_their_case() {
+        assert_eq!(plain_cased("Amélie"), "Amelie");
+        assert_eq!(plain_cased("Niño"), "Nino");
+        assert_eq!(plain_cased("ÉTÉ"), "ETE");
+        assert_eq!(plain_cased("Œuvre"), "Oeuvre");
+        assert_eq!(plain_cased("Der Pate"), "Der Pate");
+        assert_eq!(plain_cased("千と千尋"), "千と千尋");
+    }
+
+    #[test]
     fn dotless_and_transliterated_spellings() {
         assert_eq!(transliterate("schön größer"), "schoen groesser");
         assert_eq!(drop_dots("schön größer"), "schon grosser");
-        assert!(has_umlaut("ß") && !has_umlaut("ae"));
+        assert!(has_two_spellings("ß") && !has_two_spellings("ae"));
     }
 }

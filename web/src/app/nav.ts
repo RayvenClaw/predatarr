@@ -209,7 +209,7 @@ export const NAV_GROUPS: NavGroup[] = [
         {
           to: "/titles",
           label: "Language titles",
-          hint: "German and other titles, so releases named by them are found.",
+          hint: "English and other titles, so releases named by them are found.",
           icon: ICON.titles,
           end: false,
         },

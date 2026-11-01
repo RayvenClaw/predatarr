@@ -46,7 +46,7 @@ fn library(items: usize, aliases: usize) -> Vec<MediaInput> {
                     title: format!("{} {i}", title(i, a)),
                     source: "imdb".into(),
                     role: "alternative".into(),
-                    region: None,
+                    rank: 0,
                     blocked: false,
                 })
                 .collect(),
@@ -198,8 +198,12 @@ async fn an_expanded_cache_hit_costs_at_most_two_milliseconds_more() {
         })
         .collect();
     tdb::replace_library(&s.app.state.db, s.instance, &titles, 1).await.unwrap();
-    let settings =
-        InstanceSettings { titles_enabled: true, titles_rewrite: TitleRewrite::On, ..InstanceSettings::default() };
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        titles_rewrite: TitleRewrite::On,
+        ..InstanceSettings::default()
+    };
     sqlx::query("UPDATE instance SET settings_json = ?")
         .bind(serde_json::to_string(&settings).unwrap())
         .execute(&s.app.state.db)

@@ -84,7 +84,7 @@ export function GettingStarted({ onHide }: { onHide: () => void }) {
     {
       title: "Say what a good file has",
       done: (targets.data?.length ?? 0) > 0,
-      why: "A target lists the audio and subtitle languages and the quality you want, for example German audio, or English audio with German subtitles.",
+      why: "A target lists the audio and subtitle languages and the quality you want, for example English audio, or Japanese audio with English subtitles.",
       action: { label: "New target", to: "/targets/new" },
     },
     {

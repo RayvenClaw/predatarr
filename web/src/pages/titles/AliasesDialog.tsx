@@ -150,7 +150,7 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
       <form onSubmit={submit} className={s.stack}>
         <Field
           label="Add a title"
-          hint="As a release would carry it, for example the German title."
+          hint="As a release would carry it, for example the English title."
         >
           {(p) => (
             <input

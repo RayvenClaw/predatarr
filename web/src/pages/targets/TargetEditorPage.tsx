@@ -27,7 +27,7 @@ import {
   effectiveUpgradeUntil,
   emptyAlt,
   fromDef,
-  GERMAN_HOUSEHOLD,
+  ENGLISH_HOUSEHOLD,
   hasProblems,
   MAX_ALTERNATIVES,
   NAME_MAX,
@@ -71,7 +71,7 @@ function Editor({ target }: { target?: Target }) {
   const navigate = useNavigate();
   const languages = useLanguages();
   const [model, setModel] = useState<TargetModel>(() =>
-    fromDef(target?.definition ?? GERMAN_HOUSEHOLD),
+    fromDef(target?.definition ?? ENGLISH_HOUSEHOLD),
   );
   const [touched, setTouched] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -127,7 +127,7 @@ function Editor({ target }: { target?: Target }) {
   const untilId = useId();
   // What was loaded or last saved, to tell unsaved edits apart.
   const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(toDef(fromDef(target?.definition ?? GERMAN_HOUSEHOLD))),
+    JSON.stringify(toDef(fromDef(target?.definition ?? ENGLISH_HOUSEHOLD))),
   );
   const dirty = JSON.stringify(def) !== baseline;
   useLeaveGuard(dirty);

@@ -175,7 +175,7 @@ async fn radarr_finds_and_accepts_a_release_named_by_its_german_title() {
     p.ok(
         PATCH,
         &format!("/api/v1/instances/{instance}"),
-        Some(json!({ "settings": { "titles_enabled": true, "titles_rewrite": "on", "titles_imdb": false } })),
+        Some(json!({ "settings": { "titles_enabled": true, "titles_languages": ["de", "en", "ja"], "titles_rewrite": "on", "titles_imdb": false } })),
     )
     .await;
     p.ok(POST, &format!("/api/v1/instances/{instance}/sync"), Some(json!({}))).await;

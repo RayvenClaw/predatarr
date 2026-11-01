@@ -4966,9 +4966,7 @@ export interface components {
              * @description Languages to keep titles in, as ISO 639-1 codes (`GET /titles/languages` lists them):
              *     at least one, each once.
              * @default [
-             *       "de",
-             *       "en",
-             *       "ja"
+             *       "en"
              *     ]
              */
             titles_languages: string[];

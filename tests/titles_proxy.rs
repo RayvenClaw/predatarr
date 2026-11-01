@@ -87,7 +87,12 @@ async fn enable(s: &Setup, rewrite: TitleRewrite, library: &[LibraryTitle]) {
         lang: "de",
     }];
     tdb::replace_source_aliases(&s.app.state.db, "imdb", &[id], &found, now).await.unwrap();
-    let settings = InstanceSettings { titles_enabled: true, titles_rewrite: rewrite, ..InstanceSettings::default() };
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        titles_rewrite: rewrite,
+        ..InstanceSettings::default()
+    };
     sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
         .bind(serde_json::to_string(&settings).unwrap())
         .bind(s.instance)

@@ -56,8 +56,12 @@ async fn fx(titles_on: bool) -> Fx {
         lang: "de",
     }];
     tdb::replace_source_aliases(db, "imdb", &[godfather], &found, 1).await.unwrap();
-    let settings =
-        InstanceSettings { titles_enabled: titles_on, titles_rewrite: TitleRewrite::On, ..InstanceSettings::default() };
+    let settings = InstanceSettings {
+        titles_enabled: titles_on,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        titles_rewrite: TitleRewrite::On,
+        ..InstanceSettings::default()
+    };
     sqlx::query("UPDATE instance SET settings_json = ?")
         .bind(serde_json::to_string(&settings).unwrap())
         .execute(db)
@@ -171,7 +175,14 @@ async fn the_list_counts_only_the_titles_in_the_instances_languages() {
     );
 
     sqlx::query("UPDATE instance SET settings_json = ?")
-        .bind(serde_json::to_string(&InstanceSettings { titles_enabled: true, ..InstanceSettings::default() }).unwrap())
+        .bind(
+            serde_json::to_string(&InstanceSettings {
+                titles_enabled: true,
+                titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+                ..InstanceSettings::default()
+            })
+            .unwrap(),
+        )
         .execute(db)
         .await
         .unwrap();

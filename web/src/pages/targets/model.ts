@@ -61,16 +61,10 @@ export function emptyAlt(): AltModel {
   };
 }
 
-/** SPEC §4.1 example, offered as the starting point for a new target. */
-export const GERMAN_HOUSEHOLD: TargetDef = {
-  name: "German household",
-  accept: [
-    { audio: { any_of: ["deu"] } },
-    {
-      audio: { any_of: [ORIGINAL] },
-      subtitles: { any_of: ["deu"], source: "any", forced: "exclude", sdh: "include" },
-    },
-  ],
+/** The starting point for a new target. */
+export const ENGLISH_HOUSEHOLD: TargetDef = {
+  name: "English household",
+  accept: [{ audio: { any_of: ["eng"] } }],
   quality: { use_arr_cutoff: true, min_resolution: null },
   undetermined_audio: "unknown",
 };

@@ -45,7 +45,8 @@ pub struct AliasInput {
     pub source: String,
     /// `official`, `alternative` or `original`.
     pub role: String,
-    pub region: Option<String>,
+    /// [`super::lang::alias_rank`]: lower is better.
+    pub rank: u32,
     pub blocked: bool,
 }
 
@@ -156,15 +157,6 @@ fn role_rank(r: &str) -> u8 {
     }
 }
 
-fn region_rank(r: Option<&str>) -> u8 {
-    match r {
-        Some("DE") => 0,
-        Some("AT") => 1,
-        Some("CH") => 2,
-        _ => 3,
-    }
-}
-
 impl TitleIndex {
     pub fn build(media: Vec<MediaInput>) -> Self {
         let mut idx = Self::default();
@@ -181,14 +173,7 @@ impl TitleIndex {
         let year_suffix = normalize::trailing_year(&expected_norm).map(str::to_owned);
         let item = self.items.len() as u32;
         let mut aliases: Vec<&AliasInput> = m.aliases.iter().filter(|a| !a.blocked).collect();
-        aliases.sort_by_key(|a| {
-            (
-                u8::from(a.source != "manual"),
-                role_rank(&a.role),
-                region_rank(a.region.as_deref()),
-                source_rank(&a.source),
-            )
-        });
+        aliases.sort_by_key(|a| (u8::from(a.source != "manual"), role_rank(&a.role), a.rank, source_rank(&a.source)));
         let mut search_titles: Vec<String> = Vec::new();
         let mut seen = vec![expected_norm.clone()];
         let keys = self.by_key.entry(m.instance_id).or_default();
@@ -292,7 +277,7 @@ impl TitleIndex {
             let Some(cands) = keys.get(sc.prefix(k)) else {
                 continue;
             };
-            if k < n && !is_boundary(sc.token(k)) {
+            if k < n && !ends_title(sc.token(k), (k + 1 < n).then(|| sc.token(k + 1))) {
                 continue;
             }
             let year = if k < n { release_year(sc.token(k)) } else { None };
@@ -441,15 +426,126 @@ const TAGS: &[&str] = &[
     "4k",
     "staffel",
     "season",
+    "saison",
+    "temporada",
+    "stagione",
+    "sezon",
+    "sezona",
+    "seizoen",
+    "sasong",
+    "säsong",
+    "sesong",
+    "saeson",
+    "kausi",
     "folge",
     "episode",
+    "episodio",
+    "capitulo",
+    "odcinek",
     "limited",
     "retail",
     "sub",
     "subbed",
     "nf",
     "amzn",
+    "bdremux",
+    "hdrip",
+    "hdlight",
 ];
+
+/// What a release says about its language. Unlike [`TAGS`] these are ordinary words of many titles
+/// (`The.Great.French.Food.Fight`, `The.Italian.Job`), so one ends a title only where more tags
+/// follow it, or nothing does: see [`ends_title`].
+const LANGUAGE_WORDS: &[&str] = &[
+    "english",
+    "eng",
+    "french",
+    "francais",
+    "fre",
+    "fra",
+    "truefrench",
+    "subfrench",
+    "vff",
+    "vfq",
+    "vfi",
+    "vf",
+    "vf2",
+    "vo",
+    "vost",
+    "vostfr",
+    "spanish",
+    "espanol",
+    "castellano",
+    "latino",
+    "spa",
+    "esp",
+    "italian",
+    "italiano",
+    "ita",
+    "portuguese",
+    "portugues",
+    "brazilian",
+    "dublado",
+    "por",
+    "dutch",
+    "flemish",
+    "nederlands",
+    "nld",
+    "swedish",
+    "svenska",
+    "swe",
+    "danish",
+    "dansk",
+    "norwegian",
+    "norsk",
+    "finnish",
+    "suomi",
+    "nordic",
+    "polish",
+    "polski",
+    "lektor",
+    "pol",
+    "russian",
+    "rus",
+    "ukrainian",
+    "czech",
+    "cesky",
+    "slovak",
+    "hungarian",
+    "magyar",
+    "greek",
+    "turkish",
+    "tur",
+    "romanian",
+    "bulgarian",
+    "croatian",
+    "serbian",
+    "hebrew",
+    "arabic",
+    "persian",
+    "hindi",
+    "hin",
+    "tamil",
+    "telugu",
+    "malayalam",
+    "japanese",
+    "jpn",
+    "korean",
+    "kor",
+    "chinese",
+    "mandarin",
+    "cantonese",
+    "thai",
+    "vietnamese",
+    "indonesian",
+];
+
+/// Whether the token `t`, with `next` after it, ends a title in a release name: a marker of
+/// [`is_boundary`], or a word naming a language that more tags follow.
+pub(crate) fn ends_title(t: &str, next: Option<&str>) -> bool {
+    is_boundary(t)
+        || (LANGUAGE_WORDS.contains(&t) && next.is_none_or(|n| is_boundary(n) || LANGUAGE_WORDS.contains(&n)))
+}
 
 /// Whether `t` (a normalised token) can follow a title in a release name: a year, a season or
 /// episode marker, a resolution or a quality or language tag.
@@ -512,9 +608,13 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
         let k = norm.split(' ').count();
         k <= n
             && sc.prefix(k) == norm
-            && (k >= 2 || k == n || is_boundary(sc.token(k)) || sc.token(k).bytes().all(|b| b.is_ascii_digit()))
+            && (k >= 2
+                || k == n
+                || ends_title(sc.token(k), (k + 1 < n).then(|| sc.token(k + 1)))
+                || sc.token(k).bytes().all(|b| b.is_ascii_digit()))
     };
-    names.iter().filter_map(|t| normalize::normalize(t)).any(|norm| {
+    // Every spelling of a title: `Søren` is released as `Soeren` too.
+    names.iter().filter_map(|t| normalize::normalize(t)).flat_map(|norm| normalize::variants(&norm, None)).any(|norm| {
         starts_with(&norm)
             || normalize::trailing_year(&norm).is_some_and(|y| starts_with(norm[..norm.len() - y.len()].trim_end()))
     })
@@ -523,6 +623,7 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::titles::lang;
 
     #[test]
     fn a_release_names_its_item_by_any_title_after_its_group_tags() {
@@ -563,7 +664,7 @@ mod tests {
             title: title.into(),
             source: source.into(),
             role: role.into(),
-            region: region.map(Into::into),
+            rank: lang::alias_rank(&["de"], "de", region),
             blocked: false,
         }
     }
@@ -653,6 +754,104 @@ mod tests {
             renamed(&idx, "Raumschiff.Enterprise.S01E01.German.DL.720p").as_deref(),
             Some("Star.Trek.S01E01.German.DL.720p")
         );
+    }
+
+    fn parrain() -> TitleIndex {
+        TitleIndex::build(vec![media(
+            1,
+            MediaKind::Movie,
+            "The Godfather",
+            Some(1972),
+            vec![alias("Le Parrain", "imdb", "official", Some("FR"))],
+        )])
+        .finish()
+    }
+
+    #[test]
+    fn a_language_word_ends_a_title_where_more_tags_follow() {
+        let idx = parrain();
+        for (release, want) in [
+            ("Le.Parrain.FRENCH.1080p.BluRay.x264-GROUP", "The.Godfather.FRENCH.1080p.BluRay.x264-GROUP"),
+            ("Le.Parrain.TRUEFRENCH.DVDRip", "The.Godfather.TRUEFRENCH.DVDRip"),
+            ("Le.Parrain.VOSTFR.BDRip", "The.Godfather.VOSTFR.BDRip"),
+            ("Le.Parrain.FRENCH", "The.Godfather.FRENCH"),
+            ("Parrain.Le.1972.FRENCH", ""),
+        ] {
+            let got = renamed(&idx, release).unwrap_or_default();
+            assert_eq!(got, want, "{release}");
+        }
+        // A title word is not a language tag: nothing says the title ended there.
+        assert_eq!(find(&idx, "Le.Parrain.French.Connection.S01E01"), Verdict::NoMatch);
+    }
+
+    #[test]
+    fn season_words_of_other_languages_end_a_title() {
+        let idx = parrain();
+        for (word, release) in [
+            ("saison", "Le.Parrain.Saison.1.FRENCH"),
+            ("temporada", "Le.Parrain.Temporada.1"),
+            ("stagione", "Le.Parrain.Stagione.1"),
+            ("sezon", "Le.Parrain.Sezon.1"),
+            ("seizoen", "Le.Parrain.Seizoen.1"),
+            ("säsong", "Le.Parrain.Säsong.1"),
+            ("sasong", "Le.Parrain.Sasong.1"),
+        ] {
+            assert!(is_boundary(word), "{word}");
+            assert!(matches!(find(&idx, release), Verdict::Rename { .. }), "{release}");
+        }
+    }
+
+    #[test]
+    fn german_tags_still_end_a_title_whatever_follows() {
+        let idx = lib();
+        assert!(matches!(find(&idx, "Der.Pate.German.Rache"), Verdict::Rename { .. }));
+    }
+
+    #[test]
+    fn a_release_names_its_item_by_any_spelling() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(release_names("Die.Aerzte.S01E01.1080p", &names(&["Die Ärzte"])));
+        assert!(release_names("Soeren.S01E01.1080p", &names(&["Søren"])));
+        assert!(release_names("Soren.S01E01.1080p", &names(&["Søren"])));
+        assert!(release_names("Amelie.2001.FRENCH.1080p", &names(&["Amélie"])));
+    }
+
+    #[test]
+    fn the_first_language_of_the_instance_is_searched_first() {
+        let with = |code, title: &str, region| AliasInput {
+            rank: lang::alias_rank(&["fr", "de"], code, region),
+            ..alias(title, "imdb", "official", region)
+        };
+        let idx = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Movie,
+            "The Godfather",
+            Some(1972),
+            vec![
+                with("de", "Der Pate", Some("DE")),
+                with("fr", "Le Parrain", Some("FR")),
+                with("fr", "Le Parrain Quebec", Some("CA")),
+            ],
+        )])
+        .finish();
+        assert_eq!(idx.item(0).search_titles, ["Le Parrain", "Le Parrain Quebec", "Der Pate"]);
+    }
+
+    #[test]
+    fn a_title_keeps_its_home_region_first_in_every_language() {
+        let idx = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Movie,
+            "The Godfather",
+            Some(1972),
+            vec![
+                alias("Der Pate Schweiz", "imdb", "official", Some("CH")),
+                alias("Der Pate Oesterreich", "imdb", "official", Some("AT")),
+                alias("Der Pate", "imdb", "official", Some("DE")),
+            ],
+        )])
+        .finish();
+        assert_eq!(idx.item(0).search_titles, ["Der Pate", "Der Pate Oesterreich", "Der Pate Schweiz"]);
     }
 
     #[test]

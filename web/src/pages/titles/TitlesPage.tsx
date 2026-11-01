@@ -209,7 +209,7 @@ function Tester() {
                     className={ui.input}
                     value={release}
                     maxLength={512}
-                    placeholder="Der.Pate.1972.German.DL.1080p.BluRay.x264-GROUP"
+                    placeholder="The.Godfather.1972.English.1080p.BluRay.x264-GROUP"
                     onChange={(e) => {
                       check.reset();
                       setRelease(e.target.value);
@@ -445,7 +445,7 @@ export function TitlesPage() {
       <PageHeader
         crumbs={[{ label: "Smart indexing flow", to: "/smart-indexing" }]}
         title="Language titles"
-        description="German and other titles of your library, so releases named by them are found and recognised."
+        description="English and other titles of your library, so releases named by them are found and recognised."
       />
       <Sources />
       <Tester />

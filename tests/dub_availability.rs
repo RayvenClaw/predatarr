@@ -99,8 +99,13 @@ fn file(audio: &str, cutoff_not_met: bool) -> String {
 }
 
 async fn settings(s: &Setup, dub_mode: DubMode) {
-    let settings =
-        InstanceSettings { filter_mode: FilterMode::On, titles_enabled: true, dub_mode, ..InstanceSettings::default() };
+    let settings = InstanceSettings {
+        filter_mode: FilterMode::On,
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        dub_mode,
+        ..InstanceSettings::default()
+    };
     sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
         .bind(serde_json::to_string(&settings).unwrap())
         .bind(s.instance)
@@ -268,6 +273,7 @@ async fn searches_only_count_when_german_titles_were_searched_too() {
     let settings = InstanceSettings {
         filter_mode: FilterMode::On,
         titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
         titles_expand: false,
         ..InstanceSettings::default()
     };
@@ -487,8 +493,12 @@ async fn a_lookup_learns_about_a_title_no_hunt_will_ever_search() {
         ],
     )
     .await;
-    let settings: InstanceSettings =
-        InstanceSettings { filter_mode: FilterMode::On, titles_enabled: true, ..InstanceSettings::default() };
+    let settings: InstanceSettings = InstanceSettings {
+        filter_mode: FilterMode::On,
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        ..InstanceSettings::default()
+    };
     let now = predatarr::now();
     let looked = predatarr::http::dub_checks::run_one(&s.app.state, s.instance, &settings, now).await.unwrap();
     assert!(looked);

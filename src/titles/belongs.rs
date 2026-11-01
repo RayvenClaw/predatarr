@@ -12,7 +12,7 @@
 //! (`Mahoutsukai` = `Mahou Tsukai`, `Shingeki no Kyojin` = `Shingeki no Kyoujin`, `Shimbun` =
 //! `Shinbun`). Anything unclear belongs.
 
-use super::index::is_boundary;
+use super::index::{ends_title, is_boundary};
 use super::normalize::{self, Scratch};
 
 /// What a release's name says about the searched item.
@@ -38,9 +38,6 @@ struct Form {
 pub struct ItemNames {
     forms: Vec<Form>,
 }
-
-/// Leading articles a release may drop or add.
-const ARTICLES: &[&str] = &["the", "a", "an", "der", "die", "das", "le", "la", "les", "el", "los", "il"];
 
 /// Words too common to carry a name in the token comparison.
 const FILLER: &[&str] =
@@ -98,7 +95,7 @@ impl ItemNames {
         // no telling where its title ends. Numbers it starts with belong to it ("40 Day …",
         // "9-1-1", "24"): a bare number only ends a title once words precede it.
         let lead = tokens.iter().take_while(|t| t.bytes().all(|b| b.is_ascii_digit())).count();
-        let Some(end) = tokens[lead..].iter().position(|t| is_marker(t)).map(|p| p + lead) else {
+        let Some(end) = (lead..tokens.len()).find(|&i| is_marker(tokens[i], tokens.get(i + 1).copied())) else {
             return Belongs::Unclear;
         };
         let title = &tokens[..end];
@@ -138,15 +135,16 @@ fn strip_tags(release: &str) -> &str {
 
 fn without_article<T: AsRef<str>>(tokens: &[T]) -> &[T] {
     match tokens.split_first() {
-        Some((first, rest)) if !rest.is_empty() && ARTICLES.contains(&first.as_ref()) => rest,
+        Some((first, rest)) if !rest.is_empty() && normalize::ARTICLES.contains(&first.as_ref()) => rest,
         _ => tokens,
     }
 }
 
 /// A token that ends a release's title: a season or episode marker (also a split one, `S02E07b`),
-/// a year, a resolution or tag, or a bare number (an anime episode, `Show - 05`).
-fn is_marker(t: &str) -> bool {
-    if is_boundary(t) || t.bytes().all(|b| b.is_ascii_digit()) {
+/// a year, a resolution or tag, or a bare number (an anime episode, `Show - 05`). `next` is the
+/// token after it.
+fn is_marker(t: &str, next: Option<&str>) -> bool {
+    if ends_title(t, next) || t.bytes().all(|b| b.is_ascii_digit()) {
         return true;
     }
     let head = t.trim_end_matches(|c: char| c.is_ascii_lowercase());
@@ -166,7 +164,7 @@ fn starts_with(tokens: &[&str], f: &Form) -> bool {
         }
         if folded == f.compact {
             let next = tokens.get(k + 1);
-            return f.tokens.len() >= 2 || k + 1 >= 2 || next.is_none_or(|n| is_marker(n));
+            return f.tokens.len() >= 2 || k + 1 >= 2 || next.is_none_or(|n| is_marker(n, tokens.get(k + 2).copied()));
         }
     }
     false

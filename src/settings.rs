@@ -326,7 +326,7 @@ impl Default for InstanceSettings {
             titles_max_extra_queries: 3,
             titles_imdb: true,
             titles_wikidata: false,
-            titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+            titles_languages: vec!["en".into()],
             filter_mode: FilterMode::Off,
             filter_upgrades: true,
             formats_mode: ArrWriteMode::Off,
@@ -646,6 +646,11 @@ mod tests {
         assert_eq!(ok.unwrap().window_mode, WindowMode::NeverWithin);
         let langs = base.patched(&json!({ "titles_languages": ["fr", "ko"] })).unwrap();
         assert_eq!(langs.titles_languages, ["fr", "ko"]);
+    }
+
+    #[test]
+    fn titles_start_in_english_only() {
+        assert_eq!(InstanceSettings::default().titles_languages, ["en"]);
     }
 
     #[test]

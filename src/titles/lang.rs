@@ -5,7 +5,6 @@
 use crate::settings::InstanceSettings;
 
 pub const GERMAN: &str = "de";
-pub const ENGLISH: &str = "en";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Script {
@@ -124,6 +123,25 @@ pub fn find(code: &str) -> Option<&'static TitleLang> {
     LANGUAGES.iter().find(|l| l.code == code)
 }
 
+/// How preferred a title in `code` from `region` is among that language's titles: the table lists
+/// each language's home region first, so `DE` goes before `AT` before `CH`, and a French title
+/// from `FR` before one from `CA`. A region outside the language's own comes last.
+pub fn region_rank(code: &str, region: Option<&str>) -> u16 {
+    find(code).zip(region).and_then(|(l, r)| l.regions.iter().position(|c| *c == r)).map_or(u16::MAX, |i| i as u16)
+}
+
+/// How preferred an alias is for an instance that lists `codes`: by the place of its language in
+/// the list, then by [`region_rank`]. Lower is better.
+pub fn alias_rank<S: AsRef<str>>(codes: &[S], code: &str, region: Option<&str>) -> u32 {
+    let place = codes.iter().position(|c| c.as_ref() == code).map_or(u16::MAX, |i| i as u16);
+    u32::from(place) << 16 | u32::from(region_rank(code, region))
+}
+
+/// Where a language stands in [`LANGUAGES`]: a stable order, not a preference.
+pub fn position(code: &str) -> u16 {
+    LANGUAGES.iter().position(|l| l.code == code).map_or(u16::MAX, |i| i as u16)
+}
+
 /// A set of [`LANGUAGES`], one bit per entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Langs(u64);
@@ -173,11 +191,13 @@ fn bit(code: &str) -> Option<u64> {
     LANGUAGES.iter().position(|l| l.code == code).map(|i| 1 << i)
 }
 
-/// The language of an IMDb `akas` row, when it is one we keep. A German-speaking region wins over
-/// the row's language (Swiss rows are German titles more often than not); otherwise the language
+/// The language of an IMDb `akas` row, when it is one we keep. Germany and Austria win over the
+/// row's language, and so does Switzerland unless the row says French or Italian (Swiss rows are
+/// German titles more often than not); otherwise the language
 /// decides, and a row without one is judged by its region.
 pub fn imdb_lang(region: Option<&str>, language: Option<&str>) -> Option<&'static str> {
-    if matches!(region, Some("DE" | "AT" | "CH")) || language == Some(GERMAN) {
+    let swiss_other = region == Some("CH") && matches!(language, Some("fr" | "it"));
+    if !swiss_other && (matches!(region, Some("DE" | "AT" | "CH")) || language == Some(GERMAN)) {
         return Some(GERMAN);
     }
     match (language, region) {
@@ -318,7 +338,12 @@ mod tests {
     #[test]
     fn imdb_rows() {
         assert_eq!(imdb_lang(Some("AT"), None), Some("de"));
-        assert_eq!(imdb_lang(Some("CH"), Some("fr")), Some("de"));
+        assert_eq!(imdb_lang(Some("CH"), Some("fr")), Some("fr"));
+        assert_eq!(imdb_lang(Some("CH"), Some("it")), Some("it"));
+        assert_eq!(imdb_lang(Some("CH"), Some("de")), Some("de"));
+        assert_eq!(imdb_lang(Some("CH"), Some("en")), Some("de"));
+        assert_eq!(imdb_lang(Some("CH"), None), Some("de"));
+        assert_eq!(imdb_lang(Some("DE"), Some("en")), Some("de"));
         assert_eq!(imdb_lang(Some("US"), Some("en")), Some("en"));
         assert_eq!(imdb_lang(Some("XWW"), None), Some("en"));
         assert_eq!(imdb_lang(Some("JP"), Some("ja")), Some("ja"));
@@ -332,6 +357,19 @@ mod tests {
         assert_eq!(imdb_lang(Some("IN"), Some("hi")), Some("hi"));
         assert_eq!(imdb_lang(Some("XX"), Some("qbn")), None);
         assert_eq!(imdb_lang(None, None), None);
+    }
+
+    #[test]
+    fn regions_rank_within_their_language() {
+        let r = |code, region| region_rank(code, Some(region));
+        assert!(r("de", "DE") < r("de", "AT") && r("de", "AT") < r("de", "CH"), "German stays as it was");
+        assert!(r("es", "ES") < r("es", "MX"));
+        assert!(r("fr", "FR") < r("fr", "CA"), "another language's region says nothing here");
+        assert_eq!(r("xx", "FR"), u16::MAX);
+        assert_eq!(region_rank("fr", None), u16::MAX);
+        let codes = ["fr", "de"];
+        assert!(alias_rank(&codes, "fr", None) < alias_rank(&codes, "de", Some("DE")), "the language comes first");
+        assert!(alias_rank(&codes, "de", Some("AT")) < alias_rank(&codes, "und", Some("DE")));
     }
 
     #[test]

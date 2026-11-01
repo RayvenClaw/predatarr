@@ -1,14 +1,32 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { Link, Route, Routes, useNavigate } from "react-router";
 import { renderPage } from "../../test/render";
 import { stubResizeObserver, watching } from "../../test/resizeObserver";
 import { formatDateTime } from "../../lib/format";
-import { fromDef, GERMAN_HOUSEHOLD, MAX_LANGS, toDef, validate } from "./model";
+import { fromDef, ENGLISH_HOUSEHOLD, MAX_LANGS, toDef, validate } from "./model";
 import { instance } from "../../test/fixtures";
 import { TargetEditorPage } from "./TargetEditorPage";
 import { TargetsPage } from "./TargetsPage";
+
+// The shipped example has one alternative; the editor's tests need two to fall back, reorder and
+// remove, and a language that is not the one the form starts with.
+vi.mock("./model", async (original) => ({
+  ...(await original<typeof import("./model")>()),
+  ENGLISH_HOUSEHOLD: {
+    name: "English household",
+    accept: [
+      { audio: { any_of: ["deu"] } },
+      {
+        audio: { any_of: ["$original"] },
+        subtitles: { any_of: ["deu"], source: "any", forced: "exclude", sdh: "include" },
+      },
+    ],
+    quality: { use_arr_cutoff: true, min_resolution: null },
+    undetermined_audio: "unknown",
+  },
+}));
 
 const LANGUAGES = [
   { code: "deu", name: "German" },
@@ -47,7 +65,7 @@ function routes(extra: Record<string, (c: Call) => { status: number; body?: unkn
     }),
     "GET /targets/{id}": {
       status: 200,
-      body: { id: 5, name: "x", definition: GERMAN_HOUSEHOLD, updated_at: 1, used_by: [] },
+      body: { id: 5, name: "x", definition: ENGLISH_HOUSEHOLD, updated_at: 1, used_by: [] },
     },
     ...extra,
   });
@@ -84,19 +102,22 @@ function pickLanguage(scope: HTMLElement, label: string, query: string, option: 
 
 describe("target model", () => {
   it("round-trips the SPEC §4.1 example", () => {
-    expect(toDef(fromDef(GERMAN_HOUSEHOLD))).toEqual(GERMAN_HOUSEHOLD);
+    expect(toDef(fromDef(ENGLISH_HOUSEHOLD))).toEqual(ENGLISH_HOUSEHOLD);
   });
 
   it("keeps upgrade_until only while a later alternative is left to fall back on", () => {
-    const def = { ...GERMAN_HOUSEHOLD, upgrade_until: 1 };
+    const def = { ...ENGLISH_HOUSEHOLD, upgrade_until: 1 };
     const m = fromDef(def);
     expect(toDef(m)).toEqual(def);
     m.alternatives.pop();
-    expect(toDef(m)).toEqual({ ...GERMAN_HOUSEHOLD, accept: GERMAN_HOUSEHOLD.accept.slice(0, 1) });
+    expect(toDef(m)).toEqual({
+      ...ENGLISH_HOUSEHOLD,
+      accept: ENGLISH_HOUSEHOLD.accept.slice(0, 1),
+    });
   });
 
   it("reports the server's schema limits", () => {
-    const m = fromDef(GERMAN_HOUSEHOLD);
+    const m = fromDef(ENGLISH_HOUSEHOLD);
     const [a, b] = m.alternatives;
     if (!a || !b) throw new Error("two alternatives expected");
     m.name = " ";
@@ -112,7 +133,7 @@ describe("target model", () => {
   });
 
   it("names both rules in one problem about both when both are wrong", () => {
-    const m = fromDef(GERMAN_HOUSEHOLD);
+    const m = fromDef(ENGLISH_HOUSEHOLD);
     const alt = m.alternatives[1];
     if (!alt) throw new Error("two alternatives expected");
     const problem = () => validate(m).alts[1];
@@ -147,24 +168,30 @@ describe("target builder", () => {
       "GET /languages": { status: 200, body: [] },
     });
     renderPage(<TargetEditorPage />, { path: "/targets/new", route: "/targets/new" });
-    const name = await screen.findByDisplayValue("German household");
+    const name = await screen.findByDisplayValue("English household");
     expect(screen.getByText("No changes")).toBeTruthy();
     const discard = screen.getByRole("button", { name: "Discard" });
     expect(discard.getAttribute("aria-disabled")).toBe("true");
     fireEvent.change(name, { target: { value: "Mine" } });
     expect(screen.getByText("Unsaved changes")).toBeTruthy();
     fireEvent.click(discard);
-    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    expect(await screen.findByDisplayValue("English household")).toBeTruthy();
     expect(screen.getByText("No changes")).toBeTruthy();
   });
 
-  it("seeds a new target with the German household example", async () => {
+  it("ships an example that asks for English audio only", async () => {
+    const real = await vi.importActual<typeof import("./model")>("./model");
+    expect(real.ENGLISH_HOUSEHOLD.name).toBe("English household");
+    expect(real.ENGLISH_HOUSEHOLD.accept).toEqual([{ audio: { any_of: ["eng"] } }]);
+  });
+
+  it("seeds a new target with the English household example", async () => {
     const api = routes();
     renderNew();
-    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    expect(await screen.findByDisplayValue("English household")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
-    expect(api.find("POST", "/targets")[0]?.body).toEqual(GERMAN_HOUSEHOLD);
+    expect(api.find("POST", "/targets")[0]?.body).toEqual(ENGLISH_HOUSEHOLD);
   });
 
   it("shows a failed save in the save bar and clears it on the next edit", async () => {
@@ -175,7 +202,7 @@ describe("target builder", () => {
       }),
     });
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const create = screen.getByRole("button", { name: "Create target" });
     fireEvent.click(create);
     const bar = create.parentElement?.parentElement as HTMLElement;
@@ -190,7 +217,7 @@ describe("target builder", () => {
     const observed = stubResizeObserver();
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const create = screen.getByRole("button", { name: "Create target" });
     const bar = create.parentElement?.parentElement as HTMLElement;
     const form = bar.parentElement as HTMLElement;
@@ -209,7 +236,7 @@ describe("target builder", () => {
       }),
     });
     renderNew();
-    const name = await screen.findByDisplayValue("German household");
+    const name = await screen.findByDisplayValue("English household");
     const create = screen.getByRole("button", { name: "Create target" });
     fireEvent.click(create);
     await waitFor(() => expect(name.getAttribute("aria-invalid")).toBe("true"));
@@ -222,14 +249,14 @@ describe("target builder", () => {
     expect(
       within(create.parentElement?.parentElement as HTMLElement).queryByRole("alert"),
     ).toBeNull();
-    fireEvent.change(name, { target: { value: "German household 2" } });
+    fireEvent.change(name, { target: { value: "English household 2" } });
     expect(name.getAttribute("aria-invalid")).toBeNull();
   });
 
   it("keeps the saved confirmation after creating moves to /targets/:id", async () => {
     routes();
     renderNew();
-    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    expect(await screen.findByDisplayValue("English household")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     expect(await screen.findByText("Saved “x”.")).toBeTruthy();
     // The editor at /targets/5 may render a moment later on a busy machine, and says it a moment
@@ -243,7 +270,7 @@ describe("target builder", () => {
   it("says it created the target once the new editor is in place, with focus on Save", async () => {
     routes();
     renderNew();
-    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    expect(await screen.findByDisplayValue("English household")).toBeTruthy();
     // A browser focuses the button it clicks.
     const create = screen.getByRole("button", { name: "Create target" });
     create.focus();
@@ -280,7 +307,7 @@ describe("target builder", () => {
       </>,
       { path: "/targets/new" },
     );
-    expect(await screen.findByDisplayValue("German household")).toBeTruthy();
+    expect(await screen.findByDisplayValue("English household")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     expect(await screen.findByText("Saved “x”.")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
@@ -299,7 +326,7 @@ describe("target builder", () => {
   it("builds the definition from alternatives, modes, $original and subtitle options", async () => {
     const api = routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     await waitFor(() => expect(within(alternative(1)).getByText("German")).toBeTruthy());
 
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Custom" } });
@@ -351,14 +378,14 @@ describe("target builder", () => {
   it("sets which alternatives the hunt keeps searching for", async () => {
     const api = routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const until = screen.getByLabelText("Keep hunting until");
     expect((until as HTMLSelectElement).value).toBe("");
     fireEvent.change(until, { target: { value: "1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
     expect(api.find("POST", "/targets")[0]?.body).toEqual({
-      ...GERMAN_HOUSEHOLD,
+      ...ENGLISH_HOUSEHOLD,
       upgrade_until: 1,
     });
 
@@ -371,7 +398,7 @@ describe("target builder", () => {
   it("marks which alternatives end the hunt and which are only fallbacks", async () => {
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     expect(within(alternative(1)).queryByText("Goal")).toBeNull();
     fireEvent.change(screen.getByLabelText("Keep hunting until"), { target: { value: "1" } });
     expect(within(alternative(1)).getByText("Goal")).toBeTruthy();
@@ -381,7 +408,7 @@ describe("target builder", () => {
   it("reorders alternatives and keeps focus on the moved one's arrow", async () => {
     const api = routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     await waitFor(() => expect(within(alternative(1)).getByText("German")).toBeTruthy());
     expect(
       within(alternative(1)).getByRole("button", { name: "Move alternative 1 up" }),
@@ -397,14 +424,14 @@ describe("target builder", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
     expect(
-      (api.find("POST", "/targets")[0]?.body as typeof GERMAN_HOUSEHOLD | undefined)?.accept,
-    ).toEqual([GERMAN_HOUSEHOLD.accept[1], GERMAN_HOUSEHOLD.accept[0]]);
+      (api.find("POST", "/targets")[0]?.body as typeof ENGLISH_HOUSEHOLD | undefined)?.accept,
+    ).toEqual([ENGLISH_HOUSEHOLD.accept[1], ENGLISH_HOUSEHOLD.accept[0]]);
   });
 
   it("moves focus on to what followed a removed alternative", async () => {
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     fireEvent.click(screen.getByRole("button", { name: "Add alternative" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove alternative 1" }));
     await waitFor(() =>
@@ -421,7 +448,7 @@ describe("target builder", () => {
   it("takes focus to the first problem when a save is blocked", async () => {
     const api = routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const alt1 = alternative(1);
     await waitFor(() => expect(within(alt1).getByText("German")).toBeTruthy());
     const audio = within(alt1).getByRole("combobox", { name: "Audio languages" });
@@ -446,7 +473,7 @@ describe("target builder", () => {
   it("describes an alternative's Require boxes by its error while it shows", async () => {
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const alt2 = alternative(2);
     const audio = within(alt2).getByRole("checkbox", { name: "Require audio" });
     expect(audio.getAttribute("aria-describedby")).toBeNull();
@@ -464,7 +491,7 @@ describe("target builder", () => {
   it("describes a language picker by its alternative's error while it shows", async () => {
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const alt1 = alternative(1);
     await waitFor(() => expect(within(alt1).getByText("German")).toBeTruthy());
     const audio = within(alt1).getByRole("combobox", { name: "Audio languages" });
@@ -484,7 +511,7 @@ describe("target builder", () => {
   it("describes by an alternative's error only the rule it is about", async () => {
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const alt2 = alternative(2);
     await waitFor(() => expect(within(alt2).getByText("German")).toBeTruthy());
     const said = (el: HTMLElement) =>
@@ -521,7 +548,7 @@ describe("target builder", () => {
         body: {
           id: 5,
           name: "x",
-          definition: { ...GERMAN_HOUSEHOLD, accept: [{ audio: { any_of: many } }] },
+          definition: { ...ENGLISH_HOUSEHOLD, accept: [{ audio: { any_of: many } }] },
           updated_at: 1,
           used_by: [],
         },
@@ -537,7 +564,7 @@ describe("target builder", () => {
   it("describes both language pickers by one error when neither has a language", async () => {
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const alt2 = alternative(2);
     await waitFor(() => expect(within(alt2).getByText("German")).toBeTruthy());
     const said = (el: HTMLElement) =>
@@ -561,7 +588,7 @@ describe("target builder", () => {
   it("operates the language picker from the keyboard", async () => {
     routes();
     renderNew();
-    await screen.findByDisplayValue("German household");
+    await screen.findByDisplayValue("English household");
     const alt1 = alternative(1);
     await waitFor(() => expect(within(alt1).getByText("German")).toBeTruthy());
     const input = within(alt1).getByRole("combobox", { name: "Audio languages" });
@@ -596,7 +623,7 @@ describe("target builder", () => {
     expect(screen.getByText("Heat")).toBeTruthy();
     const first = api.find("POST", "/targets/preview")[0];
     expect(first?.body).toEqual({
-      definition: { ...GERMAN_HOUSEHOLD, name: "Preview" },
+      definition: { ...ENGLISH_HOUSEHOLD, name: "Preview" },
       instance_id: null,
     });
 
@@ -671,7 +698,7 @@ describe("target builder", () => {
 
   it("keeps the editor when the refresh after a save fails", async () => {
     let loads = 0;
-    const stored = { id: 5, name: "x", definition: GERMAN_HOUSEHOLD, updated_at: 1, used_by: [] };
+    const stored = { id: 5, name: "x", definition: ENGLISH_HOUSEHOLD, updated_at: 1, used_by: [] };
     routes({
       "GET /targets/{id}": () =>
         ++loads === 1 ? { status: 200, body: stored } : { status: 502, body: apiError("internal") },
@@ -720,7 +747,7 @@ describe("target builder", () => {
 });
 
 describe("target usage", () => {
-  const used = { id: 5, name: "German household", definition: GERMAN_HOUSEHOLD, updated_at: 1 };
+  const used = { id: 5, name: "English household", definition: ENGLISH_HOUSEHOLD, updated_at: 1 };
   const server = () =>
     mockApi({
       "GET /languages": { status: 200, body: LANGUAGES },
@@ -742,7 +769,7 @@ describe("target usage", () => {
   it("gives the exact time behind a target's last update", async () => {
     server();
     const { container } = renderPage(<TargetsPage />, { path: "/targets" });
-    await screen.findByRole("link", { name: "German household" });
+    await screen.findByRole("link", { name: "English household" });
     expect(container.querySelector("time")?.title).toBe(formatDateTime(1));
   });
 
@@ -766,12 +793,12 @@ describe("target usage", () => {
       </>,
       { path: "/targets" },
     );
-    expect(await screen.findByRole("link", { name: "German household" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "English household" })).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
     fireEvent.click(await screen.findByRole("link", { name: "Targets" }));
     await waitFor(() => expect(lists).toBe(2));
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.getByRole("link", { name: "German household" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "English household" })).toBeTruthy();
     expect(screen.queryByText("Could not load this")).toBeNull();
   });
 
@@ -785,7 +812,7 @@ describe("target usage", () => {
           {
             ...used,
             definition: {
-              ...GERMAN_HOUSEHOLD,
+              ...ENGLISH_HOUSEHOLD,
               quality: { use_arr_cutoff: true, min_resolution: 1080 },
             },
             used_by: [],

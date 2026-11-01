@@ -147,6 +147,10 @@ jobs:
             echo "::error::Repository secret REGISTRY_TOKEN is not set (needs a personal access token with write:package)"
             exit 1
           fi
+          if [ -z "$REGISTRY" ]; then
+            echo "::error::Repository variable REGISTRY is not set (the registry's public host name)"
+            exit 1
+          fi
           version=$VERSION
           printf '%s' "$version" | grep -Eq '^v[0-9A-Za-z._-]{1,120}$' || { echo "bad version tag" >&2; exit 1; }
           printf '%s' "$REGISTRY" | grep -Eq '^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$' || { echo "bad REGISTRY host" >&2; exit 1; }

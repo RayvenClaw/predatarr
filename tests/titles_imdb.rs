@@ -46,7 +46,12 @@ async fn setup(imdb: bool) -> (common::TestApp, i64, MockServer) {
     let arr_server = arr::radarr().await;
     let id = arr::add_instance(&app.state, "radarr", &arr_server.uri()).await;
     std::mem::forget(arr_server);
-    let settings = InstanceSettings { titles_enabled: true, titles_imdb: imdb, ..InstanceSettings::default() };
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into(), "ja".into()],
+        titles_imdb: imdb,
+        ..InstanceSettings::default()
+    };
     sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
         .bind(serde_json::to_string(&settings).unwrap())
         .bind(id)

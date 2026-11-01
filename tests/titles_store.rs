@@ -127,7 +127,7 @@ async fn titles_in_languages_nobody_asked_for_are_left_out() {
     let de_en = Langs::of(&["de", "en"]);
     assert_eq!(titles(de_en).await, ["(T)Raumschiff Karneval", "Dreamship Carnival"]);
 
-    let inputs = tdb::load_inputs(db, &[(id, Langs::of(&["ja"]))]).await.unwrap();
+    let inputs = tdb::load_inputs(db, &[(id, vec!["ja".to_owned()])]).await.unwrap();
     let mut got: Vec<_> = inputs[0].aliases.iter().map(|a| a.title.as_str()).collect();
     got.sort();
     assert_eq!(got, ["ドリーム", "ドリームシップ"]);
