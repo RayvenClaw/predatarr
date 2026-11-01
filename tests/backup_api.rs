@@ -159,6 +159,18 @@ async fn restore_rejects_bad_input_and_changes_nothing() {
 }
 
 #[tokio::test]
+async fn an_older_backup_still_names_the_removed_discovery_fallbacks() {
+    let c = Ctx::new().await;
+    let backup = json!({ "format": "predatarr-config", "version": 1, "exported_at": 0, "targets": [], "instances": [],
+        "discovery_settings": { "max_pages": 7, "source_failover_after": 86_400, "kitsu_fallback": true, "jikan_fallback": false } });
+    let r = c.send(Method::POST, "/api/v1/backup/config", backup).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let s = c.get("/api/v1/discovery/settings").await.body;
+    assert_eq!(s["max_pages"], 7);
+    assert!(s.get("kitsu_fallback").is_none(), "{s}");
+}
+
+#[tokio::test]
 async fn a_backup_past_the_general_body_cap_still_restores() {
     let c = Ctx::new().await;
     let mut backup = c.get("/api/v1/backup/config").await.body;

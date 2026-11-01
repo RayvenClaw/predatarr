@@ -6,6 +6,8 @@ use utoipa::ToSchema;
 
 const HOUR: u32 = 3600;
 const DAY: u32 = 86_400;
+/// Settings that are gone, still named by older config backups.
+const RETIRED: [&str; 3] = ["source_failover_after", "kitsu_fallback", "jikan_fallback"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -22,10 +24,6 @@ pub struct DiscoverySettings {
     pub max_pages: u32,
     /// AniList requests per minute (1 – 30; the API currently allows 30).
     pub anilist_rpm: u32,
-    /// Seconds AniList must fail before Kitsu/Jikan are used (3 600 – 604 800).
-    pub source_failover_after: u32,
-    pub kitsu_fallback: bool,
-    pub jikan_fallback: bool,
     /// Seconds between id-list downloads (86 400 – 2 592 000).
     pub mapping_list_refresh: u32,
     /// Days after the start date an unmapped show stops being retried (1 – 365).
@@ -45,9 +43,6 @@ impl Default for DiscoverySettings {
             lookback_days: 14,
             max_pages: 20,
             anilist_rpm: 20,
-            source_failover_after: DAY,
-            kitsu_fallback: true,
-            jikan_fallback: false,
             mapping_list_refresh: 7 * DAY,
             unmapped_give_up_days: 30,
             max_adds_per_run: 10,
@@ -67,7 +62,6 @@ impl DiscoverySettings {
         range(self.lookback_days, 0, 60, "lookback_days must be 0 – 60.")?;
         range(self.max_pages, 1, 100, "max_pages must be 1 – 100.")?;
         range(self.anilist_rpm, 1, 30, "anilist_rpm must be 1 – 30.")?;
-        range(self.source_failover_after, HOUR, 7 * DAY, "source_failover_after must be 1 h – 7 d.")?;
         range(self.mapping_list_refresh, DAY, 30 * DAY, "mapping_list_refresh must be 1 d – 30 d.")?;
         range(self.unmapped_give_up_days, 1, 365, "unmapped_give_up_days must be 1 – 365.")?;
         range(self.max_adds_per_run, 0, 100, "max_adds_per_run must be 0 – 100.")?;
@@ -91,6 +85,15 @@ impl DiscoverySettings {
         Ok(next)
     }
 
+    /// An older backup's settings without the ones that are gone, which [`Self::patched`] refuses.
+    pub fn without_retired(backup: &serde_json::Value) -> serde_json::Value {
+        let mut kept = backup.clone();
+        if let Some(obj) = kept.as_object_mut() {
+            RETIRED.iter().for_each(|k| drop(obj.remove(*k)));
+        }
+        kept
+    }
+
     /// Stored settings; defaults if absent or somehow invalid.
     pub fn from_db(json: Option<&str>) -> Self {
         json.and_then(|j| serde_json::from_str::<Self>(j).ok()).filter(|s| s.validate().is_ok()).unwrap_or_default()
@@ -106,7 +109,7 @@ mod tests {
     fn defaults_validate_and_patches_are_checked() {
         let d = DiscoverySettings::default();
         assert!(d.validate().is_ok());
-        assert!(!d.discovery_enabled && d.kitsu_fallback && !d.jikan_fallback);
+        assert!(!d.discovery_enabled);
         let p = d.patched(&json!({ "discovery_enabled": true, "max_adds_per_run": 0 })).unwrap();
         assert!(p.discovery_enabled);
         assert_eq!(p.max_adds_per_run, 0);
@@ -123,5 +126,14 @@ mod tests {
         }
         assert_eq!(DiscoverySettings::from_db(Some("{\"anilist_rpm\": 99}")), d);
         assert_eq!(DiscoverySettings::from_db(None), d);
+    }
+
+    #[test]
+    fn only_older_backups_may_name_the_retired_settings() {
+        let d = DiscoverySettings::default();
+        let old =
+            json!({ "kitsu_fallback": true, "jikan_fallback": false, "source_failover_after": 86_400, "max_pages": 7 });
+        assert!(d.patched(&old).is_err());
+        assert_eq!(d.patched(&DiscoverySettings::without_retired(&old)).unwrap().max_pages, 7);
     }
 }

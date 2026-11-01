@@ -15,17 +15,17 @@ use tokio::sync::{broadcast, mpsc};
 use utoipa::ToSchema;
 
 use super::anilist::AniList;
-use super::arm::{Arm, IdKind};
+use super::arm::Arm;
 use super::idlists::{self, IdList, ListName};
 use super::mapping::{self, Answer, Confidence, Evidence, Mapping, WALK_MAX_HOPS, WALK_MAX_NODES};
-use super::model::{Candidate, Catalog, Source};
+use super::model::{Candidate, Catalog};
 use super::net::{self, Endpoints, LIST_CAP, LIST_TIMEOUT, SourceError};
 use super::plan::{self, Library, Libs, MovieLibrary, Plan, Resolution, State};
 use super::radarr;
 use super::rules::{self, RuleDef};
 use super::settings::DiscoverySettings;
 use super::sonarr::{self, ActError, AddOutcome, Lookup, Options};
-use super::{fallback, tvmaze, wikidata, window};
+use super::{tvmaze, wikidata, window};
 use crate::BoxError;
 use crate::arr::{ArrClient, ArrKind};
 use crate::date::Date;
@@ -38,13 +38,13 @@ const DAY: i64 = 86_400;
 /// Cached AniList relations are trusted this long.
 const RELATION_TTL: i64 = 30 * DAY;
 /// The sources [`SourcesHealth`] tracks, by name.
-const SOURCES: [&str; 8] = ["anilist", "kitsu", "jikan", "arm", "kometa", "fribb", "tvmaze", "wikidata"];
+const SOURCES: [&str; 6] = ["anilist", "arm", "kometa", "fribb", "tvmaze", "wikidata"];
 /// The id lists' content unchanged this long → freshness warning.
 pub const LIST_STALE_AFTER: i64 = 30 * DAY;
 
 pub enum Control {
-    /// Fetch, map, decide, act. `backups` also searches the fallback sources.
-    Run { backups: bool },
+    /// Fetch, map, decide, act.
+    Run,
     /// Decide and act on stored candidates (rules or mappings changed).
     Reevaluate,
     /// Act on approved decisions only.
@@ -64,8 +64,6 @@ pub struct SourceHealth {
 #[derive(Debug, Clone, Default, Serialize, ToSchema)]
 pub struct SourcesHealth {
     pub anilist: SourceHealth,
-    pub kitsu: SourceHealth,
-    pub jikan: SourceHealth,
     pub arm: SourceHealth,
     pub kometa: SourceHealth,
     pub fribb: SourceHealth,
@@ -79,8 +77,6 @@ impl SourcesHealth {
     fn entry(&mut self, name: &str) -> &mut SourceHealth {
         match name {
             "anilist" => &mut self.anilist,
-            "kitsu" => &mut self.kitsu,
-            "jikan" => &mut self.jikan,
             "arm" => &mut self.arm,
             "kometa" => &mut self.kometa,
             "fribb" => &mut self.fribb,
@@ -93,7 +89,7 @@ impl SourcesHealth {
 /// What one run did (stored with the run, shown on the dashboard).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 pub struct RunReport {
-    /// `anilist`, `kitsu`, `jikan`, or none (re-evaluation only).
+    /// `anilist`, or none (re-evaluation only).
     pub source: Option<String>,
     /// `ok`, `partial`, `truncated` or `failed`.
     pub outcome: String,
@@ -293,12 +289,6 @@ impl Discovery {
         lock(&self.health).clone()
     }
 
-    /// Backdate the start of an AniList outage (tests; also lets an operator
-    /// force the fallback sources through a debugger-free code path).
-    pub fn mark_anilist_failing_since(&self, at: i64) {
-        lock(&self.health).anilist_failing_since = Some(at);
-    }
-
     fn ok(&self, source: &str) {
         let mut h = lock(&self.health);
         h.entry(source).last_ok_at = Some(crate::now());
@@ -387,11 +377,6 @@ impl Discovery {
         self.lists.read().unwrap_or_else(|e| e.into_inner()).get(&name)?.movie_by_anilist.get(&anilist_id).copied()
     }
 
-    fn mal_to_anilist(&self, mal_id: i64) -> Option<i64> {
-        let lists = self.lists.read().unwrap_or_else(|e| e.into_inner());
-        ListName::ALL.iter().find_map(|n| lists.get(n)?.mal_to_anilist.get(&mal_id).copied())
-    }
-
     /// The last library snapshot of an instance (rule previews).
     pub fn cached_library(&self, instance_id: i64) -> Option<Arc<Library>> {
         lock(&self.libraries).get(&instance_id).cloned()
@@ -434,7 +419,7 @@ impl Discovery {
         let me = self.clone();
         tokio::spawn(async move {
             let r = match c {
-                Control::Run { backups } => me.run_once_with(backups).await,
+                Control::Run => me.run_once().await,
                 Control::Reevaluate => me.reevaluate().await,
                 Control::Act => me.act().await,
                 Control::Wake => return,
@@ -497,7 +482,7 @@ impl Discovery {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(wait as u64)) => {}
                 msg = rx.recv() => match msg {
-                    Some(Control::Run { backups }) => self.log_outcome(self.run_once_with(backups).await),
+                    Some(Control::Run) => self.log_outcome(self.run_once().await),
                     Some(Control::Reevaluate) => self.log_outcome(self.reevaluate().await),
                     Some(Control::Act) => self.log_outcome(self.act().await),
                     Some(Control::Wake) => {}
@@ -519,12 +504,6 @@ impl Discovery {
 
     /// Fetch, map, decide, act. Runs never overlap.
     pub async fn run_once(&self) -> Result<RunReport, BoxError> {
-        self.run_once_with(false).await
-    }
-
-    /// A run that, with `backups`, also searches Kitsu and Jikan whatever AniList
-    /// answered and whether or not their fallback settings are on.
-    pub async fn run_once_with(&self, backups: bool) -> Result<RunReport, BoxError> {
         let _guard = self.run_lock.lock().await;
         self.running.store(true, Ordering::Relaxed);
         self.emit("run_started", None);
@@ -538,7 +517,7 @@ impl Discovery {
                 return Err(e.into());
             }
         };
-        let result = self.run_inner(now, backups).await;
+        let result = self.run_inner(now).await;
         let mut report = match result {
             Ok(r) => r,
             Err(e) => {
@@ -558,7 +537,7 @@ impl Discovery {
         Ok(report)
     }
 
-    async fn run_inner(&self, now: i64, backups: bool) -> Result<RunReport, BoxError> {
+    async fn run_inner(&self, now: i64) -> Result<RunReport, BoxError> {
         let s = self.settings().await?;
         let e = self.endpoints();
         let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
@@ -566,7 +545,7 @@ impl Discovery {
 
         self.refresh_lists(&s, &e, now, &mut report).await;
         let mut anilist = AniList::new(&self.deps.http, &e, s.anilist_rpm);
-        let candidates = self.fetch(&s, &e, &mut anilist, from, to, now, backups, &mut report).await?;
+        let candidates = self.fetch(&s, &mut anilist, from, to, &mut report).await;
         report.fetched = candidates.len();
         for c in &candidates {
             db::upsert_candidate(&self.deps.db, c, now).await?;
@@ -749,20 +728,14 @@ impl Discovery {
 
     // ---- fetch -------------------------------------------------------------
 
-    #[allow(clippy::too_many_arguments)]
     async fn fetch(
         &self,
         s: &DiscoverySettings,
-        e: &Endpoints,
         anilist: &mut AniList<'_>,
         from: i64,
         to: i64,
-        now: i64,
-        backups: bool,
         report: &mut RunReport,
-    ) -> Result<Vec<Candidate>, BoxError> {
-        let mut found = Vec::new();
-        let mut anilist_ok = false;
+    ) -> Vec<Candidate> {
         match anilist.fetch_window(from, to, s.max_pages).await {
             Ok(f) => {
                 self.ok("anilist");
@@ -774,116 +747,14 @@ impl Discovery {
                 } else if f.truncated {
                     report.outcome = "truncated".into();
                 }
-                if !backups {
-                    return Ok(f.candidates);
-                }
-                found = f.candidates;
-                anilist_ok = true;
+                f.candidates
             }
-            Err(err) => self.fail("anilist", &err, report),
-        }
-        if !anilist_ok && !backups {
-            let since = self.health().anilist_failing_since.unwrap_or(now);
-            if now - since < i64::from(s.source_failover_after) {
+            Err(err) => {
+                self.fail("anilist", &err, report);
                 report.outcome = "failed".into();
-                return Ok(vec![]);
+                vec![]
             }
         }
-        let attempts: [(bool, Source); 2] = [(s.kitsu_fallback, Source::Kitsu), (s.jikan_fallback, Source::Jikan)];
-        for (enabled, source) in attempts {
-            if !enabled && !backups {
-                continue;
-            }
-            let fetched = match source {
-                Source::Kitsu => fallback::kitsu(&self.deps.http, e, from, to, s.max_pages).await,
-                _ => fallback::jikan(&self.deps.http, e, from, to, s.max_pages).await,
-            };
-            match fetched {
-                Ok(f) => {
-                    self.ok(source.as_str());
-                    let outcome = if f.partial {
-                        "partial"
-                    } else if f.truncated {
-                        "truncated"
-                    } else {
-                        "ok"
-                    };
-                    if !backups {
-                        report.source = Some(source.as_str().into());
-                        report.skipped = f.skipped;
-                        report.outcome = outcome.into();
-                        return self.resolve_fallback(e, f.items, report).await;
-                    }
-                    // A forced search adds to AniList's list: the first source to answer
-                    // names the run when AniList did not, and a cut-short backup is told.
-                    if !anilist_ok && report.source.is_none() {
-                        report.source = Some(source.as_str().into());
-                        report.outcome = outcome.into();
-                    } else if outcome != "ok" && report.outcome == "ok" {
-                        report.outcome = outcome.into();
-                    }
-                    report.skipped += f.skipped;
-                    for c in self.resolve_fallback(e, f.items, report).await? {
-                        if !found.iter().any(|x| x.anilist_id == c.anilist_id) {
-                            found.push(c);
-                        }
-                    }
-                }
-                Err(err) => self.fail(source.as_str(), &err, report),
-            }
-        }
-        if found.is_empty() && !anilist_ok {
-            report.outcome = "failed".into();
-        }
-        Ok(found)
-    }
-
-    /// Give fallback records their AniList id (ARM, then the lists); prefer
-    /// the richer stored AniList record when there is one.
-    async fn resolve_fallback(
-        &self,
-        e: &Endpoints,
-        items: Vec<fallback::Partial>,
-        report: &mut RunReport,
-    ) -> Result<Vec<Candidate>, BoxError> {
-        let arm = Arm::new(&self.deps.http, e);
-        let mut out = Vec::new();
-        let (kitsu, jikan): (Vec<_>, Vec<_>) = items.into_iter().partition(|p| p.candidate.kitsu_id.is_some());
-        let groups = [(IdKind::Kitsu, kitsu), (IdKind::Myanimelist, jikan)];
-        for (kind, group) in groups {
-            if group.is_empty() {
-                continue;
-            }
-            let ids: Vec<i64> = group
-                .iter()
-                .map(|p| if kind == IdKind::Kitsu { p.candidate.kitsu_id } else { p.candidate.mal_id }.unwrap_or(0))
-                .collect();
-            let answers = match arm.lookup(kind, &ids).await {
-                Ok(a) => a,
-                Err(err) => {
-                    self.fail("arm", &err, report);
-                    vec![None; ids.len()]
-                }
-            };
-            for (p, answer) in group.into_iter().zip(answers) {
-                let mut c = p.candidate;
-                let anilist = answer.and_then(|a| a.anilist).or_else(|| c.mal_id.and_then(|m| self.mal_to_anilist(m)));
-                let Some(id) = anilist else {
-                    report.skipped += 1;
-                    continue;
-                };
-                match db::get_candidate(&self.deps.db, id).await? {
-                    Some(stored) if stored.source == Source::Anilist => out.push(stored),
-                    _ => {
-                        c.anilist_id = id;
-                        c.mal_id = c.mal_id.or(answer.and_then(|a| a.myanimelist));
-                        c.kitsu_id = c.kitsu_id.or(answer.and_then(|a| a.kitsu));
-                        out.push(c);
-                    }
-                }
-            }
-        }
-        Ok(out)
     }
 
     // ---- mapping -----------------------------------------------------------
@@ -950,7 +821,7 @@ impl Discovery {
         let mut arm_movies: HashMap<i64, Option<i64>> = HashMap::new();
         let mut arm_ok = true;
         if !need.is_empty() {
-            match arm.lookup(IdKind::Anilist, &need).await {
+            match arm.lookup(&need).await {
                 Ok(answers) => {
                     self.ok("arm");
                     for (id, a) in need.iter().zip(answers) {
@@ -1020,7 +891,7 @@ impl Discovery {
             visited.extend(&frontier);
             let missing: Vec<i64> = frontier.iter().copied().filter(|id| !arm_cache.contains_key(id)).collect();
             if *arm_ok && !missing.is_empty() {
-                match arm.lookup(IdKind::Anilist, &missing).await {
+                match arm.lookup(&missing).await {
                     Ok(answers) => {
                         arm_cache.extend(missing.iter().zip(answers).map(|(id, a)| (*id, a.and_then(|a| a.tvdb))))
                     }
@@ -1195,7 +1066,7 @@ impl Discovery {
                 }
                 Some((row, def, target)) => {
                     report.matched += 1;
-                    let out = plan::decide(c, def.action, &mapping, target.libs(), expired(c, s, today));
+                    let out = plan::decide(def.action, &mapping, target.libs(), expired(c, s, today));
                     d.rule_id = Some(row.id);
                     d.instance_id = Some(def.instance_id());
                     d.reason = out.reason.clone();

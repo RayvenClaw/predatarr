@@ -231,7 +231,6 @@ pub fn normalize(raw: &Value) -> Result<Candidate, &'static str> {
     Ok(Candidate {
         anilist_id,
         mal_id: model::opt_id(raw["idMal"].as_i64()),
-        kitsu_id: None,
         source: Source::Anilist,
         title_romaji: text(&title["romaji"])?,
         title_english: text(&title["english"])?,

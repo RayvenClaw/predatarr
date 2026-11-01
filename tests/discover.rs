@@ -423,56 +423,69 @@ async fn anilist_rate_limit_waits_and_errors_fail_the_page() {
 }
 
 #[tokio::test]
-async fn kitsu_fallback_after_failover_and_never_auto_added() {
+async fn a_long_anilist_outage_fails_the_run_and_keeps_what_is_stored() {
     let e = env().await;
-    e.rule("add").await;
-    let start = predatarr::date::Date::today() + 20;
-    e.sources.lock().unwrap().kitsu = vec![json!({ "id": "49217", "type": "anime", "attributes": {
-        "canonicalTitle": "Roshidere 2", "titles": { "en": "Alya S2" }, "startDate": start.to_string(),
-        "subtype": "TV", "status": "upcoming", "ageRating": "PG", "nsfw": false, "userCount": 10,
-        "posterImage": { "small": "https://media.kitsu.app/anime/49217/poster_image/small.jpg" }, "slug": "roshidere-2" } })];
-    e.sources.lock().unwrap().arm.insert(("kitsu".into(), 49217), d::arm_entry(181641, Some(432531), Some(2)));
-    e.map(181641, Some(432531), Some(2));
-    e.known(432531, &[1, 2]);
+    e.page(vec![media(1070, "Kept")]);
+    e.rule("propose").await;
+    e.run().await;
     for _ in 0..3 {
         e.sources.lock().unwrap().anilist_first.push_back(ResponseTemplate::new(400));
     }
-    // AniList has been failing for longer than source_failover_after.
-    e.app.state.discover.mark_anilist_failing_since(predatarr::now() - 2 * 86_400);
-
     let r = e.run().await;
-    assert_eq!((r.source.as_deref(), r.fetched), (Some("kitsu"), 1), "{r:?}");
-    let c = ddb::get_candidate(&e.app.state.db, 181641).await.unwrap().unwrap();
-    assert_eq!((c.kitsu_id, c.source), (Some(49217), predatarr::discover::model::Source::Kitsu));
-    assert_eq!(e.decision(181641).await.0, "proposed", "fallback candidates need a human");
+    assert_eq!((r.source.as_deref(), r.fetched, r.outcome.as_str()), (None, 0, "failed"), "{r:?}");
+    assert!(ddb::get_candidate(&e.app.state.db, 1070).await.unwrap().is_some());
     assert!(e.posts().is_empty());
 }
 
 #[tokio::test]
-async fn forced_backup_search_adds_kitsu_beside_a_working_anilist() {
+async fn the_migration_keeps_the_settings_and_drops_the_old_sources_shows() {
     let e = env().await;
-    e.page(vec![media(1060, "On AniList")]);
+    let db = &e.app.state.db;
+    let old = json!({ "discovery_enabled": true, "max_pages": 7, "max_adds_per_day": 40,
+        "source_failover_after": 86_400, "kitsu_fallback": false, "jikan_fallback": false });
+    sqlx::query(
+        "INSERT INTO discovery_settings (id, settings_json) VALUES (1, ?)
+                 ON CONFLICT (id) DO UPDATE SET settings_json = excluded.settings_json",
+    )
+    .bind(old.to_string())
+    .execute(db)
+    .await
+    .unwrap();
+    let before = e.app.state.discover.settings().await.unwrap();
+    assert!(!before.discovery_enabled, "without the migration a stored file with these keys reads as the defaults");
+
+    e.page(vec![media(1080, "On AniList"), media(1081, "From Kitsu")]);
     e.rule("propose").await;
-    let start = predatarr::date::Date::today() + 20;
-    e.sources.lock().unwrap().kitsu = vec![json!({ "id": "49217", "type": "anime", "attributes": {
-        "canonicalTitle": "Only On Kitsu", "titles": { "en": "Only On Kitsu" }, "startDate": start.to_string(),
-        "subtype": "TV", "status": "upcoming", "ageRating": "PG", "nsfw": false, "userCount": 10,
-        "slug": "only-on-kitsu" } })];
-    e.sources.lock().unwrap().arm.insert(("kitsu".into(), 49217), d::arm_entry(181641, Some(432531), Some(2)));
-    e.map(181641, Some(432531), Some(2));
-    e.known(432531, &[1, 2]);
+    e.run().await;
+    let row = |id: i64| ddb::get_candidate(db, id);
+    assert!(row(1081).await.unwrap().is_some());
+    for (id, source) in [(1081, "kitsu"), (1082, "jikan")] {
+        let payload = json!({ "source": source }).to_string();
+        sqlx::query(
+            "INSERT INTO anime_candidate (anilist_id, source, payload_json, start_key, title, format, first_seen_at, fetched_at)
+             VALUES (?, ?, ?, 0, 't', 'TV', 0, 0)
+             ON CONFLICT (anilist_id) DO UPDATE SET source = excluded.source, payload_json = excluded.payload_json",
+        )
+        .bind(id)
+        .bind(source)
+        .bind(&payload)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    sqlx::raw_sql(include_str!("../migrations/0066_drop_kitsu_jikan.sql")).execute(db).await.unwrap();
 
-    // A plain run leaves the backups alone while AniList answers.
-    let r = e.run().await;
-    assert_eq!((r.source.as_deref(), r.fetched), (Some("anilist"), 1), "{r:?}");
-    assert!(ddb::get_candidate(&e.app.state.db, 181641).await.unwrap().is_none());
-
-    // A forced one searches Kitsu too, and AniList's record stays the run's source.
-    let r = e.app.state.discover.run_once_with(true).await.unwrap();
-    assert_eq!((r.source.as_deref(), r.fetched, r.outcome.as_str()), (Some("anilist"), 2, "ok"), "{r:?}");
-    let c = ddb::get_candidate(&e.app.state.db, 181641).await.unwrap().unwrap();
-    assert_eq!((c.kitsu_id, c.source), (Some(49217), predatarr::discover::model::Source::Kitsu));
-    assert_eq!(e.decision(181641).await.0, "proposed", "backup candidates need a human");
+    let after = e.app.state.discover.settings().await.unwrap();
+    assert!(after.discovery_enabled);
+    assert_eq!((after.max_pages, after.max_adds_per_day), (7, 40));
+    let left: Vec<i64> =
+        sqlx::query_scalar("SELECT anilist_id FROM anime_candidate ORDER BY anilist_id").fetch_all(db).await.unwrap();
+    assert_eq!(left, [1080]);
+    let orphans: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM discovery_decision WHERE anilist_id = 1081")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(orphans, 0);
 }
 
 #[tokio::test]

@@ -12,8 +12,6 @@ function failingSources(sources: Record<string, unknown>): string[] {
     arm: "ARM",
     kometa: "Kometa",
     fribb: "Fribb",
-    kitsu: "Kitsu",
-    jikan: "Jikan",
     tvmaze: "TVmaze",
     wikidata: "Wikidata",
   };

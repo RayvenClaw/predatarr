@@ -1,6 +1,6 @@
 //! Normalized upcoming-anime candidates (anime-discovery spec §4.2).
 //!
-//! Every source (AniList, Kitsu, Jikan) is turned into a `Candidate`. Values
+//! Every source is turned into a `Candidate`. Values
 //! are bounded here, at the trust boundary: a record with an out-of-range id
 //! or date is rejected; over-long lists are cut to their limit.
 
@@ -27,7 +27,7 @@ pub const MOVIE_ID_BASE: i64 = 1 << 46;
 pub const CANDIDATE_ID_MAX: i64 = MOVIE_ID_BASE + ID_MAX;
 const _: () = assert!(SERIES_ID_BASE + ID_MAX * 10_000 + 9_999 < MOVIE_ID_BASE);
 
-/// AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.
+/// AniList `MediaFormat`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum Format {
@@ -112,8 +112,6 @@ impl Catalog {
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Anilist,
-    Kitsu,
-    Jikan,
     Tvmaze,
     Wikidata,
 }
@@ -122,8 +120,6 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Anilist => "anilist",
-            Self::Kitsu => "kitsu",
-            Self::Jikan => "jikan",
             Self::Tvmaze => "tvmaze",
             Self::Wikidata => "wikidata",
         }
@@ -159,7 +155,7 @@ impl PartialDate {
         Ok(Self { year: Some(year), month: Some(month as u8), day })
     }
 
-    /// Parse `YYYY-MM-DD` (Kitsu, Jikan); anything else is an unknown date.
+    /// Parse `YYYY-MM-DD`; anything else is an unknown date.
     pub fn parse_iso(s: &str) -> Result<Self, &'static str> {
         let s = s.get(..10).unwrap_or(s);
         let mut parts = s.split('-').map(|p| p.parse::<i64>().ok());
@@ -208,7 +204,6 @@ pub struct TagRank {
 pub struct Candidate {
     pub anilist_id: i64,
     pub mal_id: Option<i64>,
-    pub kitsu_id: Option<i64>,
     pub source: Source,
     #[serde(default)]
     pub catalog: Catalog,
@@ -231,7 +226,7 @@ pub struct Candidate {
     pub studios: Vec<String>,
     pub start: PartialDate,
     pub episodes: Option<u32>,
-    /// AniList: users with the show on a list. Kitsu/Jikan: their member count.
+    /// AniList: users with the show on a list.
     pub popularity: u32,
     pub cover_url: Option<String>,
     pub site_url: Option<String>,

@@ -90,7 +90,6 @@ fn candidate(row: &serde_json::Value) -> Result<Candidate, &'static str> {
     Ok(Candidate {
         anilist_id: MOVIE_ID_BASE + tmdb,
         mal_id: None,
-        kitsu_id: None,
         source: Source::Wikidata,
         catalog: Catalog::Movies,
         title_romaji: None,

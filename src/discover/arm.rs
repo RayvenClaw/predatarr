@@ -1,4 +1,4 @@
-//! ARM (anime relations mapper, arm.haglund.dev): AniList/Kitsu/MAL id →
+//! ARM (anime relations mapper, arm.haglund.dev): AniList id →
 //! TheTVDB series and season, and for movies the TMDB movie (spec §3.2).
 
 use reqwest::Method;
@@ -11,29 +11,9 @@ use crate::arr::HttpClient;
 
 pub const BATCH: usize = 50;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum IdKind {
-    Anilist,
-    Kitsu,
-    Myanimelist,
-}
-
-impl IdKind {
-    fn key(self) -> &'static str {
-        match self {
-            Self::Anilist => "anilist",
-            Self::Kitsu => "kitsu",
-            Self::Myanimelist => "myanimelist",
-        }
-    }
-}
-
 /// The fields of an ARM entry predatarr uses.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ArmEntry {
-    pub anilist: Option<i64>,
-    pub myanimelist: Option<i64>,
-    pub kitsu: Option<i64>,
     pub tvdb: Option<Answer>,
     /// TMDB movie id. ARM's `themoviedb` is a TV id for shows, so it is kept
     /// only for entries whose `media` is `MOVIE`.
@@ -52,12 +32,12 @@ impl<'a> Arm<'a> {
         Self { http, endpoints, pacer: Pacer::per_minute(60, endpoints.pace) }
     }
 
-    /// Look up `ids` (in batches of 50). The result has one slot per id, in
+    /// Look up AniList `ids` (in batches of 50). The result has one slot per id, in
     /// order; `None` where ARM knows nothing.
-    pub async fn lookup(&self, kind: IdKind, ids: &[i64]) -> Result<Vec<Option<ArmEntry>>, SourceError> {
+    pub async fn lookup(&self, ids: &[i64]) -> Result<Vec<Option<ArmEntry>>, SourceError> {
         let mut out = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(BATCH) {
-            let body: Value = chunk.iter().map(|id| json!({ kind.key(): id })).collect();
+            let body: Value = chunk.iter().map(|id| json!({ "anilist": id })).collect();
             self.pacer.wait().await;
             let resp = net::with_retries(self.endpoints.pace, || {
                 net::send(
@@ -88,9 +68,6 @@ pub fn parse(body: &[u8], expected: usize) -> Result<Vec<Option<ArmEntry>>, Sour
         .iter()
         .map(|e| {
             e.as_object().map(|o| ArmEntry {
-                anilist: model::opt_id(int(o.get("anilist"))),
-                myanimelist: model::opt_id(int(o.get("myanimelist"))),
-                kitsu: model::opt_id(int(o.get("kitsu"))),
                 tvdb: Answer::new(int(o.get("thetvdb")), int(o.get("thetvdb-season"))),
                 tmdb_movie: model::opt_id(int(o.get("themoviedb")))
                     .filter(|_| o.get("media").and_then(Value::as_str) == Some("MOVIE")),
@@ -112,9 +89,7 @@ mod tests {
         ]"#;
         let got = parse(body, 3).unwrap();
         assert_eq!(got[0].unwrap().tvdb, Some(Answer { tvdb_id: 424536, season: Some(3) }));
-        assert_eq!(got[0].unwrap().kitsu, Some(50629));
         assert_eq!(got[1].unwrap().tvdb, None);
-        assert_eq!(got[1].unwrap().anilist, Some(198966));
         assert_eq!(got[2], None);
         assert!(parse(body, 2).is_err());
         assert!(parse(b"{}", 1).is_err());

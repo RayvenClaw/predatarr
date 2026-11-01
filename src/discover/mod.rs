@@ -5,7 +5,6 @@
 
 pub mod anilist;
 pub mod arm;
-pub mod fallback;
 pub mod idlists;
 pub mod mapping;
 pub mod model;

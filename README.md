@@ -34,9 +34,7 @@ Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly t
 | `graphql.anilist.co` | Upcoming shows (primary) |
 | `arm.haglund.dev` | AniList → TheTVDB (shows) and TMDB (films) mapping |
 | `raw.githubusercontent.com` | Offline mapping lists (Kometa Anime-IDs, Fribb anime-lists) |
-| `kitsu.io` | Fallback source while AniList is down |
-| `api.jikan.moe` | Optional second fallback (off by default) |
-| `s4.anilist.co`, `media.kitsu.app`, `cdn.myanimelist.net` | Cover images, proxied through predatarr |
+| `s4.anilist.co` | Cover images, proxied through predatarr |
 | `api.tvmaze.com`, `static.tvmaze.com` | Upcoming series and their covers, only with a series rule |
 | `query.wikidata.org` | Upcoming films, only with a movies rule |
 

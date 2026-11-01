@@ -7,7 +7,6 @@
 #     sh /probe/anime-discovery-probe.sh
 #
 # Exits non-zero if a required source (AniList, ARM, Kometa, Fribb) fails.
-# Kitsu and Jikan are fallbacks: their failures are reported, not fatal.
 set -u
 apk add --no-cache curl jq >/dev/null 2>&1 || { echo "FAIL: apk add curl jq"; exit 1; }
 
@@ -55,24 +54,6 @@ if get -o /tmp/fribb.json https://raw.githubusercontent.com/Fribb/anime-lists/ma
   ok "Fribb anime-lists: $n entries, $(wc -c </tmp/fribb.json) bytes, last commit $updated"
 else
   bad "Fribb anime-lists"
-fi
-
-# Fallbacks.
-if get -o /tmp/kitsu.json -H 'Accept: application/vnd.api+json' \
-     'https://kitsu.io/api/edge/anime?filter%5Bstatus%5D=upcoming&filter%5Bsubtype%5D=TV&page%5Blimit%5D=20' \
-   && [ "$(jq '(.data | length) > 0' /tmp/kitsu.json)" = true ]; then
-  stray=$(jq '[.data[] | select(.attributes.status != "upcoming")] | length' /tmp/kitsu.json)
-  hosts=$(jq -r '[.data[].attributes.posterImage.small // empty | split("/")[2]] | unique | join(",")' /tmp/kitsu.json)
-  ok "Kitsu: $(jq '.data|length' /tmp/kitsu.json) entries, $stray not 'upcoming' despite the filter, cover hosts: $hosts"
-else
-  warn "Kitsu (fallback) unavailable"
-fi
-if get -o /tmp/jikan.json 'https://api.jikan.moe/v4/seasons/upcoming?filter=tv&limit=5' \
-   && [ "$(jq '(.data | length) > 0' /tmp/jikan.json)" = true ]; then
-  hosts=$(jq -r '[.data[].images.jpg.image_url // empty | split("/")[2]] | unique | join(",")' /tmp/jikan.json)
-  ok "Jikan: $(jq '.data|length' /tmp/jikan.json) entries, cover hosts: $hosts"
-else
-  warn "Jikan (opt-in fallback) unavailable"
 fi
 
 [ "$failed" -eq 0 ] && echo "probe: required sources ok" || echo "probe: a required source failed"

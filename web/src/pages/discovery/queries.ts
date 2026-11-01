@@ -164,8 +164,7 @@ export function useDiscoveryAction() {
 export function useRunNow() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (backups: boolean) =>
-      unwrap(api.POST("/api/v1/discovery/run", { params: { query: { backups } } })),
+    mutationFn: () => unwrap(api.POST("/api/v1/discovery/run")),
     onSettled: () => qc.invalidateQueries({ queryKey: dkeys.status }),
   });
 }

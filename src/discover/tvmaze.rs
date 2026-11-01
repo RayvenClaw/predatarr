@@ -114,7 +114,6 @@ fn candidate(show: Show, season: i64, airdate: &str) -> Result<Candidate, &'stat
     Ok(Candidate {
         anilist_id: id,
         mal_id: None,
-        kitsu_id: None,
         source: Source::Tvmaze,
         catalog: Catalog::Series,
         title_romaji: None,

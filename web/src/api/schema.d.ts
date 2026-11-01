@@ -3252,7 +3252,7 @@ export interface components {
             origin?: string | null;
             /** Format: int32 */
             popularity: number;
-            /** @description AniList (or Kitsu/MAL) page. */
+            /** @description AniList page. */
             site_url?: string | null;
             source: components["schemas"]["Source"];
             start: components["schemas"]["PartialDate"];
@@ -3564,10 +3564,6 @@ export interface components {
              * @default 43200
              */
             fetch_interval: number;
-            /** @default false */
-            jikan_fallback: boolean;
-            /** @default true */
-            kitsu_fallback: boolean;
             /**
              * Format: int32
              * @description Days back from today a start date may lie (0 – 60).
@@ -3604,12 +3600,6 @@ export interface components {
              * @default 1
              */
             seasons_ahead: number;
-            /**
-             * Format: int32
-             * @description Seconds AniList must fail before Kitsu/Jikan are used (3 600 – 604 800).
-             * @default 86400
-             */
-            source_failover_after: number;
             /**
              * Format: int32
              * @description Days after the start date an unmapped show stops being retried (1 – 365).
@@ -4137,7 +4127,7 @@ export interface components {
             to: number;
         };
         /**
-         * @description AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.
+         * @description AniList `MediaFormat`.
          * @enum {string}
          */
         Format: "TV" | "TV_SHORT" | "ONA" | "OVA" | "SPECIAL" | "MOVIE" | "MUSIC" | "OTHER";
@@ -6894,7 +6884,7 @@ export interface components {
             proposed: number;
             season_monitored: number;
             skipped: number;
-            /** @description `anilist`, `kitsu`, `jikan`, or none (re-evaluation only). */
+            /** @description `anilist`, or none (re-evaluation only). */
             source?: string | null;
             unmapped: number;
             /** @description Approved writes left waiting for the daily cap. */
@@ -7188,7 +7178,7 @@ export interface components {
          * @description Where a candidate came from.
          * @enum {string}
          */
-        Source: "anilist" | "kitsu" | "jikan" | "tvmaze" | "wikidata";
+        Source: "anilist" | "tvmaze" | "wikidata";
         SourceHealth: {
             /** @description Stable error code (no bodies, no URLs). */
             last_error?: string | null;
@@ -7221,8 +7211,6 @@ export interface components {
             anilist_failing_since?: number | null;
             arm: components["schemas"]["SourceHealth"];
             fribb: components["schemas"]["SourceHealth"];
-            jikan: components["schemas"]["SourceHealth"];
-            kitsu: components["schemas"]["SourceHealth"];
             kometa: components["schemas"]["SourceHealth"];
             tvmaze: components["schemas"]["SourceHealth"];
             wikidata: components["schemas"]["SourceHealth"];
@@ -9385,13 +9373,7 @@ export interface operations {
     };
     discovery_run_now: {
         parameters: {
-            query?: {
-                /**
-                 * @description Also search the backup sources (Kitsu and Jikan), even with AniList up and their
-                 *     fallback settings off.
-                 */
-                backups?: boolean;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;

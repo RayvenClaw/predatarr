@@ -676,7 +676,13 @@ pub async fn restore_config(
     ApiJson(backup): ApiJson<ConfigBackup>,
 ) -> Result<Json<RestoreReport>, ApiError> {
     let settings = match &backup.discovery_settings {
-        Some(patch) => Some(st.discover.settings().await?.patched(patch).map_err(ApiError::invalid)?),
+        Some(patch) => Some(
+            st.discover
+                .settings()
+                .await?
+                .patched(&DiscoverySettings::without_retired(patch))
+                .map_err(ApiError::invalid)?,
+        ),
         None => None,
     };
     let rules_ignored = backup.discovery_rules.len();

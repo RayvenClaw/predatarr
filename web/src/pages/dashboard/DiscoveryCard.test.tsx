@@ -14,8 +14,6 @@ const STATUS = {
     arm: { last_ok_at: 1_600_000_000, last_error_at: 1_700_000_000, last_error: "source_error" },
     kometa: {},
     fribb: {},
-    kitsu: {},
-    jikan: {},
   },
   lists: [],
   writes_last_24h: 3,

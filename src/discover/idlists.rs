@@ -45,19 +45,14 @@ pub struct IdList {
     pub by_anilist: HashMap<i64, Answer>,
     /// AniList id → TMDB movie id (Fribb only: Kometa's list has no TMDB field).
     pub movie_by_anilist: HashMap<i64, i64>,
-    /// MAL id → AniList id (Jikan fallback).
-    pub mal_to_anilist: HashMap<i64, i64>,
     /// Entries in the file, mapped or not (the truncation guard compares these).
     pub entries: usize,
 }
 
 impl IdList {
-    fn add(&mut self, anilist: Option<i64>, mal: Option<i64>, tvdb: Option<i64>, season: Option<i64>) {
+    fn add(&mut self, anilist: Option<i64>, tvdb: Option<i64>, season: Option<i64>) {
         self.entries += 1;
         let anilist = model::opt_id(anilist);
-        if let (Some(a), Some(m)) = (anilist, model::opt_id(mal)) {
-            self.mal_to_anilist.entry(m).or_insert(a);
-        }
         if let (Some(a), Some(answer)) = (anilist, Answer::new(tvdb, season)) {
             self.by_anilist.entry(a).or_insert(answer);
         }
@@ -71,8 +66,6 @@ struct KometaEntry {
     #[serde(default)]
     tvdb_season: Option<Value>,
     #[serde(default)]
-    mal_id: Option<Value>,
-    #[serde(default)]
     anilist_id: Option<Value>,
 }
 
@@ -84,8 +77,6 @@ struct FribbEntry {
     themoviedb_id: Option<Value>,
     #[serde(default)]
     anilist_id: Option<Value>,
-    #[serde(default)]
-    mal_id: Option<Value>,
     #[serde(default)]
     tvdb_id: Option<Value>,
     #[serde(default)]
@@ -114,7 +105,7 @@ pub fn parse(name: ListName, bytes: &[u8]) -> Result<IdList, String> {
             let map: HashMap<String, KometaEntry> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
             for e in map.values() {
                 let season = int(e.tvdb_season.as_ref());
-                list.add(int(e.anilist_id.as_ref()), int(e.mal_id.as_ref()), int(e.tvdb_id.as_ref()), season);
+                list.add(int(e.anilist_id.as_ref()), int(e.tvdb_id.as_ref()), season);
             }
         }
         // `[ { "anilist_id": …, "tvdb_id": …, "season": { "tvdb": … }, … }, … ]`
@@ -122,7 +113,7 @@ pub fn parse(name: ListName, bytes: &[u8]) -> Result<IdList, String> {
             let arr: Vec<FribbEntry> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
             for e in &arr {
                 let season = e.season.as_ref().and_then(|s| int(s.get("tvdb")));
-                list.add(int(e.anilist_id.as_ref()), int(e.mal_id.as_ref()), int(e.tvdb_id.as_ref()), season);
+                list.add(int(e.anilist_id.as_ref()), int(e.tvdb_id.as_ref()), season);
                 if let (Some(a), Some(tmdb)) = (model::opt_id(int(e.anilist_id.as_ref())), fribb_movie(e)) {
                     list.movie_by_anilist.entry(a).or_insert(tmdb);
                 }
@@ -190,7 +181,6 @@ mod tests {
         assert_eq!(k.by_anilist[&154587], Answer { tvdb_id: 424536, season: Some(1) });
         assert!(!k.by_anilist.contains_key(&198966));
         assert_eq!(k.by_anilist[&290], Answer { tvdb_id: 72025, season: None });
-        assert_eq!(k.mal_to_anilist[&62516], 198966);
 
         let fribb = br#"[
             {"type":"TV","anidb_id":19977,"anilist_id":209939,"mal_id":63816,"tvdb_id":424536,"season":{"tvdb":3,"tmdb":1}},

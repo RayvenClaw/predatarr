@@ -405,7 +405,7 @@ async fn source_health_survives_a_restart() {
     sqlx::query(
         "INSERT INTO discovery_run (started_at, finished_at, source, outcome, report_json) VALUES (100, 160, 'anilist', 'partial', ?)",
     )
-    .bind(json!({ "source": "anilist", "outcome": "partial", "errors": ["kitsu:timeout", "sonarr:auth"] }).to_string())
+    .bind(json!({ "source": "anilist", "outcome": "partial", "errors": ["tvmaze:timeout", "kitsu:timeout", "sonarr:auth"] }).to_string())
     .execute(db)
     .await
     .unwrap();
@@ -420,8 +420,11 @@ async fn source_health_survives_a_restart() {
     let s = app.send(get("/api/v1/discovery/status").cookie(&cookie)).await.body["sources"].clone();
     assert_eq!(s["anilist"]["last_ok_at"], 160);
     assert_eq!(s["fribb"]["last_ok_at"], 90);
-    assert_eq!((s["kitsu"]["last_error"].clone(), s["kitsu"]["last_error_at"].clone()), (json!("timeout"), json!(160)));
-    // An error of something that is not a source is not pinned on one.
+    assert_eq!(
+        (s["tvmaze"]["last_error"].clone(), s["tvmaze"]["last_error_at"].clone()),
+        (json!("timeout"), json!(160))
+    );
+    // An error of something that is not a source (or no longer one) is not pinned on one.
     assert_eq!(s["kometa"]["last_error"], Value::Null, "{s}");
 }
 

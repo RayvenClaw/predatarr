@@ -22,7 +22,7 @@ the same way to Radarr: a movie rule maps each one to a TMDB movie and proposes 
 
 | | M4 | Later | Never |
 |---|---|---|---|
-| Sources | AniList (primary), Kitsu (fallback), Jikan (opt-in fallback) | TVmaze air-date cross-check | Scraping sites with no API (LiveChart, AnimeSchedule web); AniDB HTTP API (§3.3) |
+| Sources | AniList | TVmaze air-date cross-check | Kitsu and Jikan (removed: unreliable); scraping sites with no API (LiveChart, AnimeSchedule web); AniDB HTTP API (§3.3) |
 | Media | TV, TV_SHORT, ONA, OVA, SPECIAL → Sonarr; MOVIE → Radarr (2026-10-29) | — | Adult entries (`isAdult`) |
 | ID mapping | ARM API, then the Kometa and Fribb offline lists, then a prequel walk | User-submitted mapping overrides exported upstream | Title-search auto-add |
 | Actions | Add series; monitor a new season of an existing series; add a movie; approval queue | Notifications on new proposals | Delete, unmonitor or retype anything in Sonarr or Radarr; grab releases |
@@ -50,8 +50,6 @@ sources needs an API key, so predatarr stores no third-party secret.
 | Source | Endpoint | Limit | Use |
 |---|---|---|---|
 | **AniList** GraphQL | `POST https://graphql.anilist.co` | 90 req/min documented. **30 req/min observed** (`X-RateLimit-Limit: 30`, a documented degraded state). Going over it gives 429 plus `Retry-After` and a 1-min lockout. | Primary. One query per page of 50 (≈ 65 KB). It returns MAL id, titles, format, status, country, adult flag, source, genres, ranked tags, main studio, partial start date, popularity, cover and relations in one call. |
-| **Kitsu** JSON:API | `GET https://kitsu.io/api/edge/anime?filter[status]=upcoming&filter[subtype]=TV&page[limit]=20` | None documented; self-limited to 1 req/s | Fallback when AniList has failed for `source_failover_after`. In the probe, 3 of 17 rows returned for `filter[status]=upcoming` had a different status, so status and dates are **re-checked client-side**. Kitsu ids are mapped through ARM (`source=kitsu`). |
-| **Jikan** v4 (unofficial MAL) | `GET https://api.jikan.moe/v4/seasons/upcoming`, `/v4/seasons/{year}/{season}` | 3 req/s and 60 req/min documented; responses cached upstream for 24 h | Opt-in fallback, **off by default**. It timed out twice (20 s and 45 s) in the probe, and the service is unofficial. |
 
 ### 3.2 ID mapping and Sonarr
 
@@ -74,7 +72,7 @@ Probe results that shape the design:
 
 | Source | Why not |
 |---|---|
-| MAL official API | Needs a registered client id, which is one more secret to manage. Jikan covers the same data. |
+| MAL official API | Needs a registered client id, which is one more secret to manage. |
 | AniDB HTTP/UDP API | Needs client registration, has strict flood bans, and has no "upcoming" query. |
 | TheTVDB v4, TMDB | Both need an API key. Sonarr's lookup already resolves TVDB metadata without one. |
 | AnimeSchedule.net API | Needs a token. |
@@ -124,19 +122,14 @@ query Upcoming($page: Int!, $from: FuzzyDateInt!, $to: FuzzyDateInt!) {
 - **Rate:** a token bucket at `anilist_rpm`, kept below the observed 30/min. A 429 sleeps for
   `Retry-After` (clamped to 1–300 s) and resumes. Three 429s in one run end the run as `partial`.
 - **GraphQL errors:** a non-empty `errors` array fails the page, even with HTTP 200.
-- **Failover:** if AniList has failed every attempt for `source_failover_after`, the run uses
-  Kitsu (and then Jikan, if enabled) for the same window. Fallback records get their AniList id
-  from ARM (`kitsu` or `myanimelist` key), or for MAL ids from the offline lists; records that
-  can't be resolved are dropped and counted as skipped. If the AniList record is already stored,
-  the richer stored record is used. Fallback candidates lack country, tags and AniList popularity,
-  so an unknown country passes, popularity isn't checked, and they are **never auto-added**: they
-  always become proposals.
+- **AniList down:** the run fails and stored candidates stay as they are. Kitsu and Jikan were
+  fallbacks until they were removed: both failed too often to be worth their code.
 
 ### 4.2 Normalize (`src/discover/model.rs`)
 
 | Field | From | Rule |
 |---|---|---|
-| `anilist_id`, `mal_id`, `kitsu_id` | `id`, `idMal`, ARM | 1 – 2³¹−1 |
+| `anilist_id`, `mal_id` | `id`, `idMal` | 1 – 2³¹−1 |
 | `titles` | `title.*`, `synonyms` | Each ≤ 512 chars, ≤ 32 synonyms; control characters stripped |
 | `format`, `status`, `source`, `season` | enums | Unknown enum values become `other`; the record is kept |
 | `country` | `countryOfOrigin` | ISO 3166-1 alpha-2, uppercase |
@@ -442,8 +435,6 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | `lookback_days` | 14 | 0 – 60 |
 | `max_pages` | 20 | 1 – 100 |
 | `anilist_rpm` | 20 | 1 – 30 |
-| `source_failover_after` | 24 h | 1 h – 7 d |
-| `kitsu_fallback` / `jikan_fallback` | on / off | bool |
 | `mapping_list_refresh` | 7 d | 1 d – 30 d |
 | `unmapped_give_up_days` | 30 | 1 – 365 |
 | `max_adds_per_run` | 10 | 0 – 100. Auto-add only; 0 disables auto-add. |
@@ -505,9 +496,9 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | Rule | Discovery |
 |---|---|
 | Input (rules, actions) | DTO limits in §4.3 and §7.3, `deny_unknown_fields`, a 64 KiB body cap, and Sonarr ids re-validated against the live instance at save time **and** at act time |
-| Input (third-party responses) | Typed serde with the §4.2 bounds; GraphQL `errors` means failure. Body caps: AniList and Kitsu pages 2 MiB, Jikan 2 MiB, ARM 1 MiB, id lists 32 MiB, covers 5 MiB. Over the cap, the request fails. |
+| Input (third-party responses) | Typed serde with the §4.2 bounds; GraphQL `errors` means failure. Body caps: AniList pages 2 MiB, ARM 1 MiB, id lists 32 MiB, covers 5 MiB. Over the cap, the request fails. |
 | Input (id lists) | A full JSON parse into typed structs before swapping, rejected if `entries < 80 %` of the previous load (truncation or poisoning guard). The old list stays in use, and `sha256` and ETag are recorded. |
-| SSRF | Outbound hosts form a **fixed allowlist** in code: `graphql.anilist.co`, `kitsu.io`, `api.jikan.moe`, `arm.haglund.dev`, `raw.githubusercontent.com` (`src/discover/net.rs`). The cover proxy fetches only https URLs on `s4.anilist.co`, `media.kitsu.app` (both seen in the probe) and `cdn.myanimelist.net`, with no port or userinfo. URLs found in responses (`siteUrl`, `externalLinks`) are rendered as links, never fetched. Redirects are not followed, the same as the *arr client. |
+| SSRF | Outbound hosts form a **fixed allowlist** in code: `graphql.anilist.co`, `arm.haglund.dev`, `raw.githubusercontent.com` (`src/discover/net.rs`). The cover proxy fetches only https URLs on `s4.anilist.co` and `static.tvmaze.com`, with no port or userinfo. URLs found in responses (`siteUrl`, `externalLinks`) are rendered as links, never fetched. Redirects are not followed, the same as the *arr client. |
 | Injection | The GraphQL document is a `const`, and user input only reaches it as typed `variables`. Query strings are built with `url::Url::query_pairs_mut`, never by `format!`. SQL uses `sqlx` binds only. No subprocess and no regex from users (`title_exclude` is a plain substring). React escaping only; no `dangerouslySetInnerHTML`. |
 | Secrets | No third-party keys exist. The Sonarr key is handled as in SPEC §8.2. `User-Agent: predatarr/<version>` carries no host or user data. |
 | Auth | Every new route sits behind the existing deny-by-default layer, and the route-enumeration test (SPEC §8.1) covers it automatically. Approve, reject, map and every Sonarr write are audited. |
@@ -522,7 +513,7 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | Failure | Behaviour |
 |---|---|
 | AniList 429 | Wait `Retry-After` (clamped 1 – 300 s). Three in one run → `partial`. |
-| AniList down | Retry the GET 3× with jitter (SPEC §7.6). After `source_failover_after` → Kitsu, then Jikan if enabled. |
+| AniList down | Retry the GET 3× with jitter (SPEC §7.6). After that the run fails; the next one tries again. |
 | ARM down | Use the offline lists. Entries mapped only by an offline list get `confirmed` only if both lists agree; otherwise `inferred`. |
 | GitHub raw down | Keep the current lists; the status endpoint shows their age and the source's last error. |
 | Sonarr unreachable or 401 | Same as SPEC §7.6 (401 pauses the instance). Planned adds stay `approved` and run when the instance is back. |
@@ -567,8 +558,8 @@ Default rule from §4.3 unless stated. "Library" is the Sonarr state served by w
 
 | Layer | What it proves | Command | Status |
 |---|---|---|---|
-| Unit | §4.4 rule table, partial dates and window maths (quarters, year wrap), §5 mapping merge and confidence, plan/decide table, settings ranges, AniList/Kitsu/Jikan/ARM/id-list parsing and bounds, cover-host allowlist, PUT diff check | `docker compose run --rm dev cargo test --lib discover` | done |
-| Integration | §10.1 rows against mock AniList/ARM/id lists and a stateful fake Sonarr: proposals, auto-add body, season monitoring and new-items PUTs, exclusions, prequel walk with relation fetch and cache, conflicts, expiry, caps, unknown POST outcome reconciled (one POST), 400 "already added", type-mismatch warning, rejection stickiness, a run never overwriting a decision made meanwhile, 429 + `Retry-After`, GraphQL `errors` with HTTP 200, Kitsu failover, id lists when ARM is down, truncated list refused | `docker compose run --rm dev cargo test --test discover` | done |
+| Unit | §4.4 rule table, partial dates and window maths (quarters, year wrap), §5 mapping merge and confidence, plan/decide table, settings ranges, AniList/ARM/id-list parsing and bounds, cover-host allowlist, PUT diff check | `docker compose run --rm dev cargo test --lib discover` | done |
+| Integration | §10.1 rows against mock AniList/ARM/id lists and a stateful fake Sonarr: proposals, auto-add body, season monitoring and new-items PUTs, exclusions, prequel walk with relation fetch and cache, conflicts, expiry, caps, unknown POST outcome reconciled (one POST), 400 "already added", type-mismatch warning, rejection stickiness, a run never overwriting a decision made meanwhile, 429 + `Retry-After`, GraphQL `errors` with HTTP 200, id lists when ARM is down, truncated list refused | `docker compose run --rm dev cargo test --test discover` | done |
 | Network layer | Body caps, redirects never followed, ETag → 304, `Retry-After` captured | `docker compose run --rm dev cargo test --test discover_net` | done |
 | Movies | §10.1 film rows against a stateful fake Radarr shaped like the 2026-10-29 probe of Radarr 6.4.4 (lookup `id: null`, `MovieExistsValidator` 400, `/exclusions`), plus a fake Sonarr for franchises | `docker compose run --rm dev cargo test --test discover_movies` | done |
 | API | Rules validated against the live Sonarr or Radarr (movie rules: films only, Radarr options, wrong-kind instances refused), TMDB suggestions and `map` with `tmdb_id`, both user flows (auto-add, pick from the list), approve/reject/reset/map, TVDB suggestions (1/s), preview counts, listing filters and keyset paging, input bounds, cover proxy refuses non-allowlisted hosts, the Sonarr key never appears in a response | `docker compose run --rm dev cargo test --test discover_api` | done |

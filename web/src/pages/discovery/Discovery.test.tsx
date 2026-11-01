@@ -83,8 +83,6 @@ const STATUS = {
   last_run: { started_at: 1_700_000_000, finished_at: 1_700_000_100, outcome: "ok", report: null },
   sources: {
     anilist: { last_ok_at: 1_700_000_000 },
-    kitsu: {},
-    jikan: {},
     arm: {},
     kometa: {},
     fribb: {},
@@ -131,9 +129,6 @@ const SETTINGS = {
   lookback_days: 14,
   max_pages: 20,
   anilist_rpm: 20,
-  source_failover_after: 86_400,
-  kitsu_fallback: true,
-  jikan_fallback: false,
   mapping_list_refresh: 604_800,
   unmapped_give_up_days: 30,
   max_adds_per_run: 10,
@@ -304,7 +299,7 @@ describe("wording", () => {
         body: {
           items: [
             candidate(1, "Alpha Show"),
-            candidate(2, "Beta Show", { source: "kitsu", episodes: 1 }),
+            candidate(2, "Beta Show", { source: "tvmaze", episodes: 1 }),
           ],
           next_cursor: null,
         },
@@ -325,7 +320,7 @@ describe("wording", () => {
     expect(
       screen.getByText(/1,200 of 2,500 Sonarr and Radarr changes in the last 24 hours/),
     ).toBeTruthy();
-    expect(screen.getByText("Via Kitsu")).toBeTruthy();
+    expect(screen.getByText("Via TVmaze (series)")).toBeTruthy();
     expect(screen.getByText(/12 episodes · Madhouse · 50,000 AniList users/)).toBeTruthy();
     expect(screen.getByText(/TV · 1 episode · Madhouse$/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Rules and settings" })).toBeTruthy();
@@ -343,9 +338,9 @@ describe("relative times", () => {
           ...STATUS,
           sources: {
             ...STATUS.sources,
-            kitsu: { last_error: "source_rate_limited", last_error_at: 1_700_000_900 },
+            tvmaze: { last_error: "source_rate_limited", last_error_at: 1_700_000_900 },
             // A code this page has no words for yet is still readable.
-            jikan: { last_error: "some_new_code", last_error_at: 1_700_000_900 },
+            wikidata: { last_error: "some_new_code", last_error_at: 1_700_000_900 },
           },
           lists: [{ name: "ARM", entries: 1234, fetched_at: 1_700_000_500, stale: false }],
         },
@@ -444,17 +439,12 @@ describe("upcoming page", () => {
     await waitFor(() => expect(screen.queryByText(/Rejected 1 title/)).toBeNull());
   });
 
-  it("checks now, and with the box ticked also searches the backup sources", async () => {
+  it("checks now", async () => {
     const api = server({ "POST /discovery/run": { status: 202 } });
     renderUpcoming();
     await screen.findByRole("button", { name: "Alpha Show" });
     fireEvent.click(screen.getByRole("button", { name: "Check now" }));
     await waitFor(() => expect(api.find("POST", "/discovery/run")).toHaveLength(1));
-    expect(api.find("POST", "/discovery/run")[0]?.url.searchParams.get("backups")).toBe("false");
-    fireEvent.click(screen.getByLabelText("Also search backup sources"));
-    fireEvent.click(screen.getByRole("button", { name: "Check now" }));
-    await waitFor(() => expect(api.find("POST", "/discovery/run")).toHaveLength(2));
-    expect(api.find("POST", "/discovery/run")[1]?.url.searchParams.get("backups")).toBe("true");
   });
 
   it("keeps focus on the list when the selection bar goes with its focused button", async () => {
@@ -1369,22 +1359,14 @@ describe("discovery page", () => {
     await set("Refresh the ID lists every (days)", "3", { mapping_list_refresh: 259_200 }, 4);
   });
 
-  it("saves how long AniList must fail, and when mapping stops", async () => {
+  it("saves when mapping stops", async () => {
     const api = server({ "PATCH /discovery/settings": { status: 200, body: SETTINGS } });
     renderApp("/discovery");
-    const hours = await screen.findByLabelText("Use the fallbacks after (hours)");
-    expect((hours as HTMLInputElement).value).toBe("24");
-    fireEvent.change(hours, { target: { value: "6" } });
-    fireEvent.blur(hours);
-    await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(1));
-    expect(api.find("PATCH", "/discovery/settings")[0]?.body).toEqual({
-      source_failover_after: 21_600,
-    });
-    const days = screen.getByLabelText("Stop trying to map a show after (days)");
+    const days = await screen.findByLabelText("Stop trying to map a show after (days)");
     fireEvent.change(days, { target: { value: "90" } });
     fireEvent.blur(days);
-    await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(2));
-    expect(api.find("PATCH", "/discovery/settings")[1]?.body).toEqual({
+    await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(1));
+    expect(api.find("PATCH", "/discovery/settings")[0]?.body).toEqual({
       unmapped_give_up_days: 90,
     });
   });

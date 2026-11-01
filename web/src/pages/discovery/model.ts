@@ -160,8 +160,6 @@ export const SOURCE_LABEL: Record<string, string> = {
   arm: "ARM (TVDB and TMDB mapping)",
   kometa: "Kometa Anime-IDs",
   fribb: "Fribb anime-lists",
-  kitsu: "Kitsu",
-  jikan: "Jikan (MyAnimeList)",
   tvmaze: "TVmaze (series)",
   wikidata: "Wikidata (movies)",
 };
@@ -537,8 +535,6 @@ export function toDraft(def: RuleDef): RuleDraft {
 /** Whose page a candidate's link opens. */
 export const SITE_NAME: Record<Schemas["Source"], string> = {
   anilist: "AniList",
-  kitsu: "Kitsu",
-  jikan: "MyAnimeList",
   tvmaze: "TVmaze",
   wikidata: "Wikidata",
 };

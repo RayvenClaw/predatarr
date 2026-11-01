@@ -7,7 +7,7 @@ candidates of its own catalog, so an anime rule cannot pick up a drama, and a se
 
 | Catalog | Source | Goes to | Added by | Sonarr type |
 |---|---|---|---|---|
-| Anime | AniList, Kitsu, Jikan (anime-discovery.md) | Sonarr or Radarr | ARM and the id lists | `anime` |
+| Anime | AniList (anime-discovery.md) | Sonarr or Radarr | ARM and the id lists | `anime` |
 | Series | TVmaze | Sonarr | the TVDB id TVmaze lists | `standard` |
 | Movies | Wikidata | Radarr | the TMDB id Wikidata lists | |
 

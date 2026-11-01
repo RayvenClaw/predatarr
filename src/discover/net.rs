@@ -22,14 +22,12 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Image hosts the cover proxy may fetch from (seen in the source probe).
-pub const COVER_HOSTS: &[&str] = &["s4.anilist.co", "media.kitsu.app", "cdn.myanimelist.net", "static.tvmaze.com"];
+pub const COVER_HOSTS: &[&str] = &["s4.anilist.co", "static.tvmaze.com"];
 
 /// Where each source lives.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
     pub anilist: Url,
-    pub kitsu: Url,
-    pub jikan: Url,
     pub arm: Url,
     pub kometa: Url,
     pub fribb: Url,
@@ -49,8 +47,6 @@ impl Endpoints {
     pub fn production() -> Self {
         Self {
             anilist: url("https://graphql.anilist.co/"),
-            kitsu: url("https://kitsu.io/api/edge/anime"),
-            jikan: url("https://api.jikan.moe/v4/seasons/upcoming"),
             arm: url("https://arm.haglund.dev/api/v2/ids"),
             kometa: url("https://raw.githubusercontent.com/Kometa-Team/Anime-IDs/master/anime_ids.json"),
             fribb: url("https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-mini.json"),
@@ -66,8 +62,6 @@ impl Endpoints {
         let b = base.trim_end_matches('/');
         Self {
             anilist: url(&format!("{b}/anilist")),
-            kitsu: url(&format!("{b}/kitsu/api/edge/anime")),
-            jikan: url(&format!("{b}/jikan/v4/seasons/upcoming")),
             arm: url(&format!("{b}/arm/api/v2/ids")),
             kometa: url(&format!("{b}/lists/anime_ids.json")),
             fribb: url(&format!("{b}/lists/anime-list-mini.json")),
@@ -128,22 +122,8 @@ pub async fn send(
     cap: usize,
     timeout: Duration,
 ) -> Result<Response, SourceError> {
-    send_accepting("application/json", http, method, url, json, etag, cap, timeout).await
-}
-
-/// [`send`] for a source that insists on its own media type (Kitsu answers 406 to plain JSON).
-#[allow(clippy::too_many_arguments)]
-pub async fn send_accepting(
-    accept: &'static str,
-    http: &HttpClient,
-    method: Method,
-    url: Url,
-    json: Option<&serde_json::Value>,
-    etag: Option<&str>,
-    cap: usize,
-    timeout: Duration,
-) -> Result<Response, SourceError> {
-    let mut req = http.reqwest().request(method, url).header(reqwest::header::ACCEPT, accept).timeout(timeout);
+    let mut req =
+        http.reqwest().request(method, url).header(reqwest::header::ACCEPT, "application/json").timeout(timeout);
     if let Some(body) = json {
         req = req.json(body);
     }
@@ -290,11 +270,10 @@ mod tests {
     #[test]
     fn production_endpoints_are_https_on_the_allowlist() {
         let e = Endpoints::production();
-        for u in [&e.anilist, &e.kitsu, &e.jikan, &e.arm, &e.kometa, &e.fribb] {
+        for u in [&e.anilist, &e.arm, &e.kometa, &e.fribb] {
             assert_eq!(u.scheme(), "https", "{u}");
             assert!(
-                ["graphql.anilist.co", "kitsu.io", "api.jikan.moe", "arm.haglund.dev", "raw.githubusercontent.com"]
-                    .contains(&u.host_str().unwrap()),
+                ["graphql.anilist.co", "arm.haglund.dev", "raw.githubusercontent.com"].contains(&u.host_str().unwrap()),
                 "{u}"
             );
         }
@@ -304,7 +283,7 @@ mod tests {
     #[test]
     fn cover_allowlist() {
         assert!(cover_allowed("https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.jpg"));
-        assert!(cover_allowed("https://media.kitsu.app/anime/1/poster_image/small.jpg"));
+        assert!(!cover_allowed("https://media.kitsu.app/anime/1/poster_image/small.jpg"));
         for bad in [
             "http://s4.anilist.co/a.jpg",
             "https://s4.anilist.co:8443/a.jpg",

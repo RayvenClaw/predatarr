@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use predatarr::discover::net::Endpoints;
 use predatarr::http::AppState;
 use serde_json::{Value, json};
-use wiremock::matchers::{header, method, path, path_regex};
+use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 /// An AniList `Media` record shaped like the live API's (2026-10-18 probe).
@@ -42,12 +42,11 @@ pub struct Sources {
     /// Responses served before the normal ones (429s, errors).
     pub anilist_first: VecDeque<ResponseTemplate>,
     pub anilist_calls: usize,
-    /// `("anilist" | "kitsu" | "myanimelist", id)` → ARM entry.
+    /// `("anilist", id)` → ARM entry.
     pub arm: HashMap<(String, i64), Value>,
     pub arm_down: bool,
     pub kometa: Value,
     pub fribb: Value,
-    pub kitsu: Vec<Value>,
     /// TVmaze's schedule and Wikidata's result rows.
     pub tvmaze: Vec<Value>,
     pub wikidata: Vec<Value>,
@@ -173,13 +172,6 @@ pub async fn sources(state: &AppState) -> (MockServer, SharedSources) {
     Mock::given(method("GET"))
         .and(path("/lists/anime-list-mini.json"))
         .respond_with(Fixed(shared.clone(), |s| s.fribb.clone()))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/kitsu/api/edge/anime"))
-        // The real Kitsu answers 406 to anything but its JSON:API media type.
-        .and(header("accept", "application/vnd.api+json"))
-        .respond_with(Fixed(shared.clone(), |s| json!({ "data": s.kitsu, "links": {} })))
         .mount(&server)
         .await;
     Mock::given(method("GET"))

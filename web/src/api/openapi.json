@@ -1671,17 +1671,6 @@
           "discovery"
         ],
         "operationId": "discovery_run_now",
-        "parameters": [
-          {
-            "name": "backups",
-            "in": "query",
-            "description": "Also search the backup sources (Kitsu and Jikan), even with AniList up and their\nfallback settings off.",
-            "required": false,
-            "schema": {
-              "type": "boolean"
-            }
-          }
-        ],
         "responses": {
           "202": {},
           "400": {
@@ -11015,7 +11004,7 @@
               "string",
               "null"
             ],
-            "description": "AniList (or Kitsu/MAL) page."
+            "description": "AniList page."
           },
           "source": {
             "$ref": "#/components/schemas/Source"
@@ -11959,14 +11948,6 @@
             "default": 43200,
             "minimum": 0
           },
-          "jikan_fallback": {
-            "type": "boolean",
-            "default": false
-          },
-          "kitsu_fallback": {
-            "type": "boolean",
-            "default": true
-          },
           "lookback_days": {
             "type": "integer",
             "format": "int32",
@@ -12007,13 +11988,6 @@
             "format": "int32",
             "description": "Broadcast quarters to look ahead (0 – 4; 0 = the current quarter only).",
             "default": 1,
-            "minimum": 0
-          },
-          "source_failover_after": {
-            "type": "integer",
-            "format": "int32",
-            "description": "Seconds AniList must fail before Kitsu/Jikan are used (3 600 – 604 800).",
-            "default": 86400,
             "minimum": 0
           },
           "unmapped_give_up_days": {
@@ -13438,7 +13412,7 @@
       },
       "Format": {
         "type": "string",
-        "description": "AniList `MediaFormat`. Kitsu and Jikan types are mapped onto it.",
+        "description": "AniList `MediaFormat`.",
         "enum": [
           "TV",
           "TV_SHORT",
@@ -20251,7 +20225,7 @@
               "string",
               "null"
             ],
-            "description": "`anilist`, `kitsu`, `jikan`, or none (re-evaluation only)."
+            "description": "`anilist`, or none (re-evaluation only)."
           },
           "unmapped": {
             "type": "integer",
@@ -21003,8 +20977,6 @@
         "description": "Where a candidate came from.",
         "enum": [
           "anilist",
-          "kitsu",
-          "jikan",
           "tvmaze",
           "wikidata"
         ]
@@ -21086,8 +21058,6 @@
         "type": "object",
         "required": [
           "anilist",
-          "kitsu",
-          "jikan",
           "arm",
           "kometa",
           "fribb",
@@ -21110,12 +21080,6 @@
             "$ref": "#/components/schemas/SourceHealth"
           },
           "fribb": {
-            "$ref": "#/components/schemas/SourceHealth"
-          },
-          "jikan": {
-            "$ref": "#/components/schemas/SourceHealth"
-          },
-          "kitsu": {
             "$ref": "#/components/schemas/SourceHealth"
           },
           "kometa": {

@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::model::{Candidate, Catalog, Format, NAME_MAX, Source};
+use super::model::{Candidate, Catalog, Format, NAME_MAX};
 use crate::arr::ArrKind;
 
 pub const MAX_RULES: usize = 32;
@@ -490,8 +490,7 @@ pub fn evaluate(m: &Match, c: &Candidate, in_library: bool) -> Result<(), Miss> 
     if c.catalog == Catalog::Anime && !m.formats.contains(&c.format) {
         return Err("format");
     }
-    // Kitsu and Jikan don't report a country; unknown passes (and such
-    // candidates are never auto-added).
+    // A source that reports no country passes.
     if !m.countries.is_empty() && c.country.as_ref().is_some_and(|cc| !m.countries.contains(cc)) {
         return Err("country");
     }
@@ -540,8 +539,7 @@ fn taste(m: &Match, c: &Candidate) -> Result<(), Miss> {
     if has_any(&origin, &m.sources.exclude_any) {
         return Err("sources");
     }
-    // Fallback sources measure popularity differently; they skip this check.
-    if !matches!(c.source, Source::Kitsu | Source::Jikan) && c.popularity < m.min_popularity {
+    if c.popularity < m.min_popularity {
         return Err("popularity");
     }
     if let (Some(min), Some(eps)) = (m.min_episodes, c.episodes)
@@ -555,7 +553,7 @@ fn taste(m: &Match, c: &Candidate) -> Result<(), Miss> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::discover::model::{AiringStatus, PartialDate, TagRank};
+    use crate::discover::model::{AiringStatus, PartialDate, Source, TagRank};
 
     pub fn candidate(id: i64) -> Candidate {
         Candidate {
@@ -566,7 +564,6 @@ pub(crate) mod tests {
             listed_season: None,
             listed_tmdb: None,
             mal_id: None,
-            kitsu_id: None,
             source: Source::Anilist,
             title_romaji: Some(format!("Show {id}")),
             title_english: None,
@@ -672,12 +669,6 @@ pub(crate) mod tests {
         m.min_episodes = Some(13);
         assert_eq!(evaluate(&m, &c, false), Err("episodes"));
         c.episodes = None;
-        assert_eq!(evaluate(&m, &c, false), Ok(()));
-        // Fallback sources skip the popularity check.
-        m.sequels = SequelMode::LibraryOnly;
-        c.prequels.clear();
-        m.min_popularity = 1_000_000;
-        c.source = Source::Kitsu;
         assert_eq!(evaluate(&m, &c, false), Ok(()));
     }
 

@@ -176,29 +176,7 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           onEdit={edited}
         />
       </div>
-      <Checkbox
-        label="Fall back to Kitsu while AniList is down"
-        hint="Once AniList has failed for the time below."
-        checked={settings.kitsu_fallback}
-        onChange={(kitsu_fallback) => toggle({ kitsu_fallback })}
-      />
-      <Checkbox
-        label="Fall back to Jikan (MyAnimeList) as a last resort"
-        hint="Unofficial and often slow. Also after the time below."
-        checked={settings.jikan_fallback}
-        onChange={(jikan_fallback) => toggle({ jikan_fallback })}
-      />
       <div className={s.editorRow}>
-        <NumberSetting
-          label="Use the fallbacks after (hours)"
-          hint="How long AniList must fail first."
-          value={settings.source_failover_after}
-          min={1}
-          max={168}
-          scale={HOUR}
-          onSave={(source_failover_after) => save({ source_failover_after })}
-          onEdit={edited}
-        />
         <NumberSetting
           label="Stop trying to map a show after (days)"
           hint="Counted from its start date."
