@@ -223,6 +223,25 @@ export const GENRES = [
   "Thriller",
 ] as const;
 
+/** AniList's source material, by the value the server takes (it rejects anything else). */
+export const SOURCE_MATERIAL_LABEL: Record<string, string> = {
+  ORIGINAL: "Original",
+  MANGA: "Manga",
+  LIGHT_NOVEL: "Light novel",
+  VISUAL_NOVEL: "Visual novel",
+  VIDEO_GAME: "Video game",
+  GAME: "Game",
+  NOVEL: "Novel",
+  WEB_NOVEL: "Web novel",
+  DOUJINSHI: "Doujinshi",
+  COMIC: "Comic",
+  PICTURE_BOOK: "Picture book",
+  ANIME: "Anime",
+  LIVE_ACTION: "Live action",
+  MULTIMEDIA_PROJECT: "Multimedia project",
+  OTHER: "Other",
+};
+
 export const MIN_AVAILABILITY_LABEL: Record<RadarrDest["minimum_availability"], string> = {
   announced: "Announced",
   inCinemas: "In cinemas",

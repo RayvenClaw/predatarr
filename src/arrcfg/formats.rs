@@ -131,6 +131,9 @@ pub struct Plan {
     /// Wanted languages predatarr cannot make a format for, with why.
     #[serde(skip)]
     pub skipped: Vec<String>,
+    /// Something predatarr wrote is still in the *arr, so Remove has work to do.
+    #[serde(skip)]
+    pub managed: bool,
 }
 
 impl Plan {
@@ -235,6 +238,8 @@ pub fn plan(inp: &Inputs<'_>) -> Plan {
             _ => {}
         }
     }
+
+    out.managed = !managed_ids.is_empty() || !inp.recorded.is_empty();
 
     let wanted: BTreeSet<Lang> = if inp.remove { BTreeSet::new() } else { inp.wanted.iter().map(|w| w.lang).collect() };
     let mut usable: BTreeSet<Lang> = BTreeSet::new();

@@ -753,6 +753,73 @@ describe("instances pages", () => {
     });
   });
 
+  describe("switching off a section that wrote into the *arr", () => {
+    const ON = { ...INST, settings: { ...INST.settings, delay_mode: "auto" } };
+    async function switchOff(managed: boolean, remove: Reply = { status: 200, body: {} }) {
+      let stored = ON;
+      const api = mockApi({
+        "GET /instances": () => ({ status: 200, body: [stored] }),
+        "GET /instances/{id}/delay": { status: 200, body: { managed } },
+        "PATCH /instances/{id}": () => {
+          stored = INST;
+          return { status: 200, body: INST };
+        },
+        "POST /instances/{id}/delay/remove": remove,
+      });
+      renderPage(<InstanceDetailPage />, {
+        path: "/instances/7?tab=settings",
+        route: "/instances/:id",
+      });
+      fireEvent.click(await screen.findByLabelText("Manage the delay profile"));
+      fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+      return api;
+    }
+    const SENT = { settings: { delay_mode: "off" } };
+
+    it("saves at once when nothing is there", async () => {
+      const api = await switchOff(false);
+      await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
+      expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual(SENT);
+      expect(screen.queryByRole("dialog", { name: /Keep what predatarr wrote/ })).toBeNull();
+    });
+
+    it("keeps it when asked to, and saves", async () => {
+      const api = await switchOff(true);
+      const dialog = await screen.findByRole("dialog", { name: /Keep what predatarr wrote/ });
+      expect(api.find("PATCH", "/instances/7")).toHaveLength(0);
+      fireEvent.click(within(dialog).getByRole("button", { name: "Keep it" }));
+      await waitFor(() => expect(api.find("PATCH", "/instances/7")).toHaveLength(1));
+      expect(api.find("POST", "/instances/7/delay/remove")).toHaveLength(0);
+    });
+
+    it("saves, then removes it", async () => {
+      const api = await switchOff(true);
+      const dialog = await screen.findByRole("dialog", { name: /Keep what predatarr wrote/ });
+      expect(within(dialog).getByText("predatarr's delay profile")).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove it" }));
+      await waitFor(() => expect(api.find("POST", "/instances/7/delay/remove")).toHaveLength(1));
+      expect(api.find("PATCH", "/instances/7")[0]?.body).toEqual(SENT);
+      expect(await screen.findByText(/what predatarr wrote removed/)).toBeTruthy();
+    });
+
+    it("changes nothing on Cancel", async () => {
+      const api = await switchOff(true);
+      const dialog = await screen.findByRole("dialog", { name: /Keep what predatarr wrote/ });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: /Keep what predatarr wrote/ })).toBeNull(),
+      );
+      expect(api.find("PATCH", "/instances/7")).toHaveLength(0);
+    });
+
+    it("says so when the settings saved but the removal failed", async () => {
+      await switchOff(true, { status: 502, body: { error: { code: "arr_rejected" } } });
+      const dialog = await screen.findByRole("dialog", { name: /Keep what predatarr wrote/ });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Remove it" }));
+      expect(await screen.findByText(/could not be removed/)).toBeTruthy();
+    });
+  });
+
   it('leaves "off" to a section\'s switch, in every mode select', async () => {
     const settings = {
       ...INST.settings,
@@ -2357,6 +2424,44 @@ describe("Delay panel", () => {
     expect(
       within(panel).queryAllByRole("button", { name: "Remove predatarr's delay" }),
     ).toHaveLength(count);
+  });
+
+  it("keeps showing a failed write, and when the last one worked", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: [], rows: [] },
+      },
+      "GET /instances/{id}/delay": {
+        status: 200,
+        body: {
+          mode: "auto",
+          minutes: 360,
+          default_profile: false,
+          plan_hash: "d1",
+          in_sync: false,
+          blocked: null,
+          bypass_score: 500,
+          action: "update",
+          changes: [],
+          tags: [],
+          default_uncovered: false,
+          left: [],
+          managed: true,
+          last_applied_at: 1_700_000_000,
+          last_error: "instance_unreachable",
+        },
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    const panel = await screen.findByRole("region", { name: "Delay for the wanted language" });
+    expect(await within(panel).findByText("The last change failed")).toBeTruthy();
+    expect(within(panel).queryByText("instance_unreachable")).toBeNull();
+    expect(within(panel).getByText(/Last changed in the \*arr/)).toBeTruthy();
   });
 
   it.each([

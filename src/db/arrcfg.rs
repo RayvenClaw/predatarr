@@ -107,6 +107,50 @@ pub async fn formats_failed(db: &SqlitePool, instance_id: i64, error: &str, now:
     Ok(())
 }
 
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct DelayState {
+    pub last_applied_at: Option<i64>,
+    pub last_error: Option<String>,
+}
+
+pub async fn delay_state(db: &SqlitePool, instance_id: i64) -> Result<DelayState, sqlx::Error> {
+    Ok(sqlx::query_as("SELECT last_applied_at, last_error FROM arr_delay WHERE instance_id = ?")
+        .bind(instance_id)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or_default())
+}
+
+/// A write that worked, or found nothing to write (`wrote` false): either way, no error any more.
+pub async fn delay_applied(db: &SqlitePool, instance_id: i64, wrote: bool, now: i64) -> Result<(), sqlx::Error> {
+    let at = wrote.then_some(now);
+    sqlx::query(
+        "INSERT INTO arr_delay (instance_id, last_applied_at, last_error, updated_at) VALUES (?, ?, NULL, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET
+           last_applied_at = COALESCE(excluded.last_applied_at, last_applied_at),
+           last_error = NULL, updated_at = excluded.updated_at",
+    )
+    .bind(instance_id)
+    .bind(at)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn delay_failed(db: &SqlitePool, instance_id: i64, error: &str, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO arr_delay (instance_id, last_error, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET last_error = excluded.last_error, updated_at = excluded.updated_at",
+    )
+    .bind(instance_id)
+    .bind(error)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// `(quality profile id, tags JSON, series type, items)` of the instance, for working out which profiles' items
 /// want which languages.
 pub async fn profile_tag_counts(

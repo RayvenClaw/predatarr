@@ -68,6 +68,8 @@ pub struct FormatsOut {
     pub unmanaged: Vec<String>,
     /// Wanted languages without a format, and why.
     pub skipped: Vec<String>,
+    /// predatarr's formats or profile edits are in the *arr, whatever the mode.
+    pub managed: bool,
     pub last_applied_at: Option<i64>,
     pub last_error: Option<String>,
 }
@@ -138,6 +140,7 @@ async fn out(st: &AppState, settings: &InstanceSettings, id: i64, r: arrcfg::Rep
         left: p.left,
         unmanaged: p.unmanaged,
         skipped: p.skipped,
+        managed: p.managed,
         last_applied_at: state.last_applied_at,
         last_error: state.last_error,
     })

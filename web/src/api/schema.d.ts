@@ -3174,6 +3174,13 @@ export interface components {
             /** @description Untagged items want another language, and the default profile is left to the user. */
             default_uncovered: boolean;
             in_sync: boolean;
+            /**
+             * Format: int64
+             * @description When predatarr last changed the *arr's delay profiles.
+             */
+            last_applied_at?: number | null;
+            /** @description Why the last write failed; gone once one works. An `auto` write has nobody watching. */
+            last_error?: string | null;
             /** @description Changes someone made since; left as they are. */
             left: string[];
             /** @description predatarr's profile or edits are in the *arr, whatever the mode: Remove has work to do. */
@@ -3793,6 +3800,8 @@ export interface components {
             last_error?: string | null;
             /** @description Changes predatarr made that someone changed since; they stay as they are. */
             left: string[];
+            /** @description predatarr's formats or profile edits are in the *arr, whatever the mode. */
+            managed: boolean;
             mode: components["schemas"]["ArrWriteMode"];
             /** @description Send it back with Apply. */
             plan_hash: string;

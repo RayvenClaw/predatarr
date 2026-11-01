@@ -1301,6 +1301,72 @@ describe("discovery page", () => {
     expect(body.definition.match?.min_episodes).toBe(13);
   });
 
+  it("sends the genres, tags and source material a rule asks for", async () => {
+    const api = server({
+      "POST /discovery/rules": (c: Call) => ({
+        status: 201,
+        body: {
+          id: 1,
+          position: 0,
+          definition: (c.body as { definition: unknown }).definition,
+          updated_at: 1,
+        },
+      }),
+    });
+    renderApp("/discovery");
+    const newRule = await screen.findByRole("button", { name: "New rule" });
+    await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(newRule);
+    const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    await within(dialog).findByRole("option", { name: "/tv/anime" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Picky" } });
+    const tick = (group: string, name: string) =>
+      fireEvent.click(
+        within(within(dialog).getByRole("group", { name: group })).getByLabelText(name),
+      );
+    tick("Only these genres", "Romance");
+    tick("Only this source material", "Light novel");
+    tick("Exclude source material", "Video game");
+    fireEvent.change(within(dialog).getByLabelText("Only with these tags"), {
+      target: { value: "Isekai, Time Skip" },
+    });
+    const rank = within(dialog).getByLabelText("Lowest tag rank");
+    fireEvent.change(rank, { target: { value: "101" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    expect(await within(dialog).findByText(/0 to 100/)).toBeTruthy();
+    expect(api.find("POST", "/discovery/rules")).toHaveLength(0);
+    fireEvent.change(rank, { target: { value: "80" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create rule" }));
+    await waitFor(() => expect(api.find("POST", "/discovery/rules")).toHaveLength(1));
+    const body = api.find("POST", "/discovery/rules")[0]?.body as { definition: RuleDef };
+    expect(body.definition.match?.genres?.include_any).toEqual(["Romance"]);
+    expect(body.definition.match?.sources).toEqual({
+      include_any: ["LIGHT_NOVEL"],
+      exclude_any: ["VIDEO_GAME"],
+    });
+    expect(body.definition.match?.tags).toEqual({
+      include_any: ["Isekai", "Time Skip"],
+      exclude_any: [],
+      min_rank: 80,
+    });
+  });
+
+  it("saves the check's reach and its pace towards AniList", async () => {
+    const api = server({ "PATCH /discovery/settings": { status: 200, body: SETTINGS } });
+    renderApp("/discovery");
+    const set = async (name: string, value: string, sent: object, n: number) => {
+      const field = await screen.findByLabelText(name);
+      fireEvent.change(field, { target: { value } });
+      fireEvent.blur(field);
+      await waitFor(() => expect(api.find("PATCH", "/discovery/settings")).toHaveLength(n));
+      expect(api.find("PATCH", "/discovery/settings")[n - 1]?.body).toEqual(sent);
+    };
+    await set("Look back (days)", "30", { lookback_days: 30 }, 1);
+    await set("AniList pages per check", "5", { max_pages: 5 }, 2);
+    await set("AniList requests per minute", "10", { anilist_rpm: 10 }, 3);
+    await set("Refresh the ID lists every (days)", "3", { mapping_list_refresh: 259_200 }, 4);
+  });
+
   it("saves how long AniList must fail, and when mapping stops", async () => {
     const api = server({ "PATCH /discovery/settings": { status: 200, body: SETTINGS } });
     renderApp("/discovery");

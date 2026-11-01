@@ -10517,6 +10517,21 @@
           "in_sync": {
             "type": "boolean"
           },
+          "last_applied_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When predatarr last changed the *arr's delay profiles."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last write failed; gone once one works. An `auto` write has nobody watching."
+          },
           "left": {
             "type": "array",
             "items": {
@@ -12210,7 +12225,8 @@
           "profiles",
           "left",
           "unmanaged",
-          "skipped"
+          "skipped",
+          "managed"
         ],
         "properties": {
           "formats": {
@@ -12242,6 +12258,10 @@
               "type": "string"
             },
             "description": "Changes predatarr made that someone changed since; they stay as they are."
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "predatarr's formats or profile edits are in the *arr, whatever the mode."
           },
           "mode": {
             "$ref": "#/components/schemas/ArrWriteMode"

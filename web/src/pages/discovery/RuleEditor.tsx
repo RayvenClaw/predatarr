@@ -13,6 +13,7 @@ import {
 import { formatCount } from "../../lib/format";
 import {
   GENRES,
+  SOURCE_MATERIAL_LABEL,
   MIN_AVAILABILITY_LABEL,
   MONITOR_LABEL,
   SERIES_FORMATS,
@@ -56,6 +57,7 @@ const wholeIn = (n: number, min: number, max: number) =>
 const COUNTRIES_MAX = 16;
 const TAGS_MAX = 8;
 const LIST_MAX = 32;
+const RANK_MAX = 100;
 const POPULARITY_MAX = 10_000_000;
 const EPISODES_MAX = 10_000;
 
@@ -90,8 +92,11 @@ export function ruleErrors(def: RuleDraft): Record<string, string> {
   if (dest.tags.length > TAGS_MAX) e.tags = `Use at most ${TAGS_MAX} tags.`;
   else if (dest.tags.some((t) => !/^[a-z0-9-]{1,32}$/.test(t)))
     e.tags = "Tags use a–z, 0–9 and hyphens only.";
-  const lists = listError(def.match.tags.exclude_any) ?? listError(def.match.tags.include_any);
+  if (!wholeIn(def.match.tags.min_rank, 0, RANK_MAX)) e.rank = wholeText(0, RANK_MAX);
+  const lists = listError(def.match.tags.exclude_any);
   if (lists) e.lists = lists;
+  const included = listError(def.match.tags.include_any);
+  if (included) e.included = included;
   const titles = listError(def.match.title_exclude);
   if (titles) e.titles = titles;
   return e;
@@ -115,6 +120,8 @@ export function RuleEditor({
   const [popularity, setPopularity] = useState(String(def.match.min_popularity));
   const [titleExclude, setTitleExclude] = useState(def.match.title_exclude.join(", "));
   const [tagExclude, setTagExclude] = useState(def.match.tags.exclude_any.join(", "));
+  const [tagInclude, setTagInclude] = useState(def.match.tags.include_any.join(", "));
+  const [tagRank, setTagRank] = useState(String(def.match.tags.min_rank));
   const [countries, setCountries] = useState(def.match.countries.join(", "));
   const [minEpisodes, setMinEpisodes] = useState(String(def.match.min_episodes ?? ""));
   // Tags per destination, so switching between shows and movies keeps both.
@@ -129,6 +136,8 @@ export function RuleEditor({
     popularity,
     titleExclude,
     tagExclude,
+    tagInclude,
+    tagRank,
     countries,
     minEpisodes,
     sonarrTags,
@@ -175,7 +184,11 @@ export function RuleEditor({
       min_popularity: numberOf(popularity),
       // A movie has one episode: a minimum left from a show rule would refuse them all.
       min_episodes: kind === "radarr" || minEpisodes.trim() === "" ? null : numberOf(minEpisodes),
-      tags: { ...def.match.tags, exclude_any: splitList(tagExclude) },
+      tags: {
+        include_any: splitList(tagInclude),
+        exclude_any: splitList(tagExclude),
+        min_rank: numberOf(tagRank),
+      },
     },
     sonarr: { ...def.sonarr, tags: splitList(sonarrTags), ...(kind === "sonarr" ? chosen : {}) },
     radarr: { ...def.radarr, tags: splitList(radarrTags), ...(kind === "radarr" ? chosen : {}) },
@@ -198,7 +211,7 @@ export function RuleEditor({
     root_folder?: string;
     quality_profile_id?: number;
   }) => (kind === "radarr" ? setRadarr(patch) : setSonarr(patch));
-  const exclude = def.match.genres.exclude_any;
+  const { genres, sources } = def.match;
 
   const submit = () => {
     setTouched(true);
@@ -595,20 +608,96 @@ export function RuleEditor({
               )}
             </Field>
           </div>
+          <div className={s.checkRow} role="group" aria-label="Only these genres">
+            <span className={ui.label}>Only these genres (none ticked: any)</span>
+            {GENRES.map((g) => (
+              <Checkbox
+                key={g}
+                label={g}
+                checked={genres.include_any.includes(g)}
+                onChange={() =>
+                  setMatch({ genres: { ...genres, include_any: toggle(genres.include_any, g) } })
+                }
+              />
+            ))}
+          </div>
           <div className={s.checkRow} role="group" aria-label="Exclude genres">
             <span className={ui.label}>Exclude genres</span>
             {GENRES.map((g) => (
               <Checkbox
                 key={g}
                 label={g}
-                checked={exclude.includes(g)}
+                checked={genres.exclude_any.includes(g)}
                 onChange={() =>
-                  setMatch({ genres: { ...def.match.genres, exclude_any: toggle(exclude, g) } })
+                  setMatch({ genres: { ...genres, exclude_any: toggle(genres.exclude_any, g) } })
+                }
+              />
+            ))}
+          </div>
+          <div className={s.checkRow} role="group" aria-label="Only this source material">
+            <span className={ui.label}>
+              Only this source material (none ticked: any; an unknown source passes)
+            </span>
+            {Object.entries(SOURCE_MATERIAL_LABEL).map(([value, name]) => (
+              <Checkbox
+                key={value}
+                label={name}
+                checked={sources.include_any.includes(value)}
+                onChange={() =>
+                  setMatch({
+                    sources: { ...sources, include_any: toggle(sources.include_any, value) },
+                  })
+                }
+              />
+            ))}
+          </div>
+          <div className={s.checkRow} role="group" aria-label="Exclude source material">
+            <span className={ui.label}>Exclude source material</span>
+            {Object.entries(SOURCE_MATERIAL_LABEL).map(([value, name]) => (
+              <Checkbox
+                key={value}
+                label={name}
+                checked={sources.exclude_any.includes(value)}
+                onChange={() =>
+                  setMatch({
+                    sources: { ...sources, exclude_any: toggle(sources.exclude_any, value) },
+                  })
                 }
               />
             ))}
           </div>
           <div className={s.editorRow}>
+            <Field
+              label="Only with these tags"
+              hint="AniList tags, comma-separated. Empty = any."
+              error={show("included")}
+            >
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  value={tagInclude}
+                  onChange={(e) => setTagInclude(e.target.value)}
+                />
+              )}
+            </Field>
+            <Field
+              label="Lowest tag rank"
+              hint="How well a tag fits a show, 0 – 100. Tags ranked lower are ignored."
+              error={show("rank")}
+            >
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  type="number"
+                  min={0}
+                  max={RANK_MAX}
+                  value={tagRank}
+                  onChange={(e) => setTagRank(e.target.value)}
+                />
+              )}
+            </Field>
             <Field
               label="Exclude tags"
               hint="AniList tags, comma-separated (e.g. Isekai)."

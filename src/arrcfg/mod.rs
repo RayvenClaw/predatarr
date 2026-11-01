@@ -454,6 +454,28 @@ fn bypass_score(r: &Read, langs: &BTreeSet<Lang>) -> Option<i64> {
 
 /// Preview, apply or remove the delay profile of an instance. The caller holds the worker lock.
 pub async fn delay_profiles(deps: &Deps, inst: &InstanceRow, run: Run<'_>, actor: &str) -> Result<DelayReport, Error> {
+    let result = delay_profiles_inner(deps, inst, run, actor).await;
+    match &result {
+        _ if run == Run::Preview => {}
+        Ok(r) => db::delay_applied(&deps.db, inst.id, !r.plan.is_empty(), crate::now()).await?,
+        Err(Error::PlanChanged) => {}
+        Err(e) => {
+            let msg = match e {
+                Error::Rejected(m) => m.clone(),
+                other => other.code().to_owned(),
+            };
+            db::delay_failed(&deps.db, inst.id, &msg, crate::now()).await?;
+        }
+    }
+    result
+}
+
+async fn delay_profiles_inner(
+    deps: &Deps,
+    inst: &InstanceRow,
+    run: Run<'_>,
+    actor: &str,
+) -> Result<DelayReport, Error> {
     let settings = InstanceSettings::from_db(&inst.settings_json);
     let client = crate::hunt::sync::client_for(deps, inst)?;
     let (rules, default_wants_other, langs) = delay_rules(deps, inst.id).await?;

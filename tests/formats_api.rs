@@ -210,6 +210,7 @@ async fn propose_shows_the_plan_and_apply_writes_exactly_it() {
     assert_eq!(back["language"]["id"], -2);
     assert!(back["formatItems"].as_array().unwrap().iter().all(|i| i["format"] != 11));
     assert!(s.arr.0.lock().unwrap().formats.iter().all(|f| f["name"] != "German Audio (predatarr)"));
+    assert_eq!(s.plan().await["managed"], false);
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM arr_change").fetch_one(&s.app.state.db).await.unwrap();
     assert_eq!(left, 0);
     assert_eq!(s.blocked("French").await.as_deref(), Some("profile_ignores_language"));

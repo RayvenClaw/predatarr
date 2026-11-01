@@ -2,8 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, ApiError, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
-import { Button, Chip, Confirm, cx, ErrorState, ui } from "../../components/ui";
-import { formatCount, formatDuration, NO_VALUE } from "../../lib/format";
+import { Alert, Button, Chip, Confirm, cx, ErrorState, RelTime, ui } from "../../components/ui";
+import { arrErrorText, formatCount, formatDuration, NO_VALUE } from "../../lib/format";
 import s from "./Instances.module.css";
 
 /**
@@ -100,6 +100,18 @@ export function DelayPanel({ inst }: { inst: Instance }) {
             onConfirm={() => apply.mutateAsync(p.plan_hash)}
           />
         </div>
+      )}
+      {/* An automatic write runs after a sync with nobody watching: this is where it shows. */}
+      {p.last_error && (
+        <Alert tone="danger" icon="✕">
+          <strong>The last change failed</strong>
+          <span>{arrErrorText(p.last_error)}</span>
+        </Alert>
+      )}
+      {p.last_applied_at != null && (
+        <p className={ui.hint}>
+          Last changed in the *arr <RelTime at={p.last_applied_at} />.
+        </p>
       )}
       {/* The dialog shows the failure; a stale plan also needs the reload explained here. */}
       {stale && (

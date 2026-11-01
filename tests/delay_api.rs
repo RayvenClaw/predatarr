@@ -19,6 +19,8 @@ struct State {
     profiles: Vec<Value>,
     next: i64,
     writes: Vec<(String, String, Value)>,
+    /// Refuse every write, as a *arr that went away between its read and the write would fail.
+    refuse: bool,
 }
 
 #[derive(Clone, Default)]
@@ -33,6 +35,9 @@ impl Respond for Arr {
         let id: Option<i64> = p.rsplit('/').next().and_then(|i| i.parse().ok());
         if m != "GET" {
             s.writes.push((m.clone(), p.clone(), body.clone()));
+        }
+        if s.refuse && m != "GET" {
+            return ResponseTemplate::new(500);
         }
         match (m.as_str(), p.as_str()) {
             ("GET", "/api/v3/tag") => ResponseTemplate::new(200).set_body_json(&s.tags),
@@ -200,6 +205,36 @@ async fn the_language_tags_get_a_marked_delay_profile_bypassed_by_the_score() {
     for a in ["delay_profile_created", "delay_default_changed", "delay_profile_deleted"] {
         assert!(audit.iter().any(|x| x == a), "{a} in {audit:?}");
     }
+}
+
+#[tokio::test]
+async fn a_failed_write_stays_visible_until_one_works() {
+    let s = setup().await;
+    s.settings(json!({ "delay_mode": "auto" })).await;
+    let plan = s.plan().await;
+    assert_eq!(plan["last_error"], Value::Null);
+    assert_eq!(plan["last_applied_at"], Value::Null);
+
+    s.arr.0.lock().unwrap().refuse = true;
+    let r = s.apply().await;
+    assert_ne!(r.status, StatusCode::OK, "{}", r.raw);
+    let failed = s.plan().await;
+    assert!(failed["last_error"].is_string(), "{failed}");
+    assert_eq!(failed["last_applied_at"], Value::Null);
+
+    s.arr.0.lock().unwrap().refuse = false;
+    let r = s.apply().await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["last_error"], Value::Null);
+    assert!(r.body["last_applied_at"].is_i64(), "{}", r.body);
+    let applied = r.body["last_applied_at"].clone();
+
+    // A write with nothing to do clears an error too, and leaves the time of the last real one.
+    sqlx::query("UPDATE arr_delay SET last_error = 'x', last_applied_at = 5").execute(&s.app.state.db).await.unwrap();
+    let r = s.apply().await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["last_error"], Value::Null);
+    assert_eq!(r.body["last_applied_at"], 5, "was {applied}");
 }
 
 #[tokio::test]

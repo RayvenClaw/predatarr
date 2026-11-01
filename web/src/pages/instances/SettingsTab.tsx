@@ -10,6 +10,7 @@ import {
   Chip,
   ErrorText,
   Field,
+  Modal,
   Select,
   trackSaveBarHeight,
   ui,
@@ -38,6 +39,41 @@ import {
 import s from "./Instances.module.css";
 
 type Draft = Record<SettingKey, unknown>;
+
+/**
+ * The sections that write into the *arr. Switching one off leaves what it wrote, so the person
+ * says what happens to it. The delay goes first: its bypass score comes from the formats.
+ */
+const ARR_WRITERS = [
+  { key: "delay_mode", what: "predatarr's delay profile", path: "delay" },
+  {
+    key: "formats_mode",
+    what: "predatarr's language formats and profile changes",
+    path: "formats",
+  },
+] as const;
+type ArrWriter = (typeof ARR_WRITERS)[number];
+
+/** Whether anything of this section is in the *arr. A failed read counts: better to ask. */
+async function hasWritten(instance: number, writer: ArrWriter): Promise<boolean> {
+  const params = { params: { path: { id: instance } } };
+  try {
+    const plan =
+      writer.path === "delay"
+        ? await unwrap(api.GET("/api/v1/instances/{id}/delay", params))
+        : await unwrap(api.GET("/api/v1/instances/{id}/formats", params));
+    return plan.managed;
+  } catch {
+    return true;
+  }
+}
+
+function removeWritten(instance: number, writer: ArrWriter) {
+  const params = { params: { path: { id: instance } } };
+  return writer.path === "delay"
+    ? unwrap(api.POST("/api/v1/instances/{id}/delay/remove", params))
+    : unwrap(api.POST("/api/v1/instances/{id}/formats/remove", params));
+}
 
 /** Whether two setting values are equal: lists by their items, not by identity. */
 function same(a: unknown, b: unknown): boolean {
@@ -468,10 +504,46 @@ export function SettingsTab({ inst }: { inst: Instance }) {
     },
   });
 
+  // Sections this save switches off that left something in the *arr: asked about before saving.
+  const [leftBehind, setLeftBehind] = useState<ArrWriter[]>([]);
+  const [removeFailed, setRemoveFailed] = useState(false);
+  const check = useMutation({
+    mutationFn: async () => {
+      const off = ARR_WRITERS.filter((w) => changed.includes(w.key) && draft[w.key] === "off");
+      const written = await Promise.all(off.map((w) => hasWritten(inst.id, w)));
+      return off.filter((_, i) => written[i]);
+    },
+    onSuccess: (writers) => {
+      if (writers.length > 0) setLeftBehind(writers);
+      else save.mutate();
+    },
+  });
+  const decide = useMutation({
+    mutationFn: async (remove: boolean) => {
+      await save.mutateAsync();
+      if (!remove) return;
+      // A failed save shows in the bar; a failed removal leaves the settings saved.
+      try {
+        for (const w of leftBehind) await removeWritten(inst.id, w);
+        setSaved("Settings saved, and what predatarr wrote removed.");
+      } catch {
+        setRemoveFailed(true);
+      }
+    },
+    onSettled: () => {
+      setLeftBehind([]);
+      void qc.invalidateQueries({ queryKey: ["delay", inst.id] });
+      void qc.invalidateQueries({ queryKey: ["formats", inst.id] });
+      void qc.invalidateQueries({ queryKey: keys.preflight(inst.id) });
+    },
+  });
+  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+
   function submit(e: FormEvent) {
     e.preventDefault();
     setSaved("");
-    if (!invalid && changed.length > 0) save.mutate();
+    setRemoveFailed(false);
+    if (!invalid && changed.length > 0) check.mutate();
   }
 
   return (
@@ -588,6 +660,12 @@ export function SettingsTab({ inst }: { inst: Instance }) {
           below the form, out of view. A disabled Save says what holds it back. */}
       <div ref={trackSaveBarHeight} className={s.stickyBar}>
         <ErrorText error={save.error} />
+        {removeFailed && (
+          <p className={ui.errorText} role="alert">
+            Settings saved, but what predatarr wrote could not be removed. Use Remove on the
+            Preflight tab.
+          </p>
+        )}
         <span className={ui.hint} role="status">
           {(changed.length === 0 && saved) ||
             (invalid
@@ -613,13 +691,45 @@ export function SettingsTab({ inst }: { inst: Instance }) {
             type="submit"
             variant="primary"
             keepFocus
-            busy={save.isPending}
+            busy={save.isPending || check.isPending}
             disabled={invalid || changed.length === 0}
           >
             Save settings
           </Button>
         </div>
       </div>
+      <Modal
+        open={leftBehind.length > 0}
+        onOpenChange={(open) => {
+          if (!open) setLeftBehind([]);
+        }}
+        busy={decide.isPending}
+        title={`Keep what predatarr wrote in ${app}?`}
+        description="Switched off, predatarr stops changing it. Kept, it stays in use and is picked up again when you switch this on. Removed, it goes, and what it replaced comes back unless someone changed it since."
+        footer={
+          <>
+            <Button disabled={decide.isPending} onClick={() => setLeftBehind([])}>
+              Cancel
+            </Button>
+            <Button disabled={decide.isPending} onClick={() => decide.mutate(false)}>
+              Keep it
+            </Button>
+            <Button
+              variant="danger"
+              busy={decide.isPending && decide.variables}
+              onClick={() => decide.mutate(true)}
+            >
+              Remove it
+            </Button>
+          </>
+        }
+      >
+        <ul className={ui.flush}>
+          {leftBehind.map((w) => (
+            <li key={w.key}>{w.what}</li>
+          ))}
+        </ul>
+      </Modal>
     </form>
   );
 }

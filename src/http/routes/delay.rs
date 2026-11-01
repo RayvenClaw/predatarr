@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 
 use super::instances::load;
 use crate::arrcfg::{self, Error, Run};
+use crate::db::arrcfg::DelayState;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::settings::{ArrWriteMode, InstanceSettings};
@@ -44,13 +45,17 @@ pub struct DelayOut {
     pub left: Vec<String>,
     /// predatarr's profile or edits are in the *arr, whatever the mode: Remove has work to do.
     pub managed: bool,
+    /// When predatarr last changed the *arr's delay profiles.
+    pub last_applied_at: Option<i64>,
+    /// Why the last write failed; gone once one works. An `auto` write has nobody watching.
+    pub last_error: Option<String>,
 }
 
 fn show(v: &serde_json::Value) -> String {
     v.to_string()
 }
 
-fn out(settings: &InstanceSettings, r: arrcfg::DelayReport) -> DelayOut {
+fn out(settings: &InstanceSettings, r: arrcfg::DelayReport, state: DelayState) -> DelayOut {
     let p = r.plan;
     let mut changes = Vec::new();
     if p.create_marker {
@@ -90,6 +95,8 @@ fn out(settings: &InstanceSettings, r: arrcfg::DelayReport) -> DelayOut {
         default_uncovered: p.default_uncovered,
         left: p.left,
         managed: p.managed,
+        last_applied_at: state.last_applied_at,
+        last_error: state.last_error,
     }
 }
 
@@ -119,7 +126,8 @@ async fn run(st: &AppState, id: i64, run: Run<'_>, actor: &str) -> Result<Json<D
             arrcfg::delay_profiles(st.hunt.deps(), &inst, Run::Preview, actor).await.map_err(error)?
         }
     };
-    Ok(Json(out(&settings, report)))
+    let state = crate::db::arrcfg::delay_state(&st.db, id).await?;
+    Ok(Json(out(&settings, report, state)))
 }
 
 #[utoipa::path(

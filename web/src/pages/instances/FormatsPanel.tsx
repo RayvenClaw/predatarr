@@ -193,7 +193,7 @@ export function FormatsPanel({ inst }: { inst: Instance }) {
           The *arr or the settings changed meanwhile. Check the new plan above, then apply again.
         </p>
       )}
-      {p.mode !== "off" || p.last_applied_at ? (
+      {p.mode !== "off" || p.managed ? (
         <div className={ui.actions}>
           <Confirm
             trigger={<Button variant="danger">Remove predatarr&apos;s formats</Button>}

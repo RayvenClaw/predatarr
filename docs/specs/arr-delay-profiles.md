@@ -76,16 +76,21 @@ applier refuses to `PUT` a profile without the marker unless it is the default p
 
 ## 5. Data model, API, GUI
 
-- Table `arr_delay` (`instance_id` PK, `arr_delay_profile_id`, `marker_tag_id`, `pushed_hash`,
-  `last_synced_at`, `last_error`); default-profile changes in `arr_change`.
+- Table `arr_delay` (`instance_id` PK, `last_applied_at`, `last_error`, `updated_at`): how the last write
+  went. A failed write stays until one works, or until an apply finds nothing to write. The profile itself
+  is found by its marker tag on every read, so no id is stored. Default-profile changes in `arr_change`.
 - Settings in `InstanceSettings`: `delay_mode`, `delay_minutes`, `delay_default_profile`. A restore keeps the
   local `delay_mode`.
-- `GET /instances/{id}/delay` → `{mode, minutes, default_profile, plan_hash, blocked?, profile: {before,
-  after}, default: {before, after}?, tags: [{label, target, covered, why_not?}], unmanaged: [ids]}`;
+- `GET /instances/{id}/delay` → `{mode, minutes, default_profile, plan_hash, in_sync, blocked?, bypass_score?,
+  action, changes, tags: [{label, target, covered, why_not?}], default_uncovered, left, managed,
+  last_applied_at?, last_error?}`; `managed` says, live from the read, that something of predatarr's is in
+  the *arr, whatever the mode;
   `POST /instances/{id}/delay/apply {plan_hash}`; `POST /instances/{id}/delay/remove`. Audit-logged.
 - GUI: Settings tab, section *Delay for the wanted language*: mode, minutes, the default-profile switch.
   The plan (tags covered and why others are not, the bypass score, the changes) with Apply and Remove is on
-  the Preflight tab, below the language formats it depends on.
+  the Preflight tab, below the language formats it depends on, with the last failed write. Saving the section
+  switched off while `managed` asks Keep or Remove (the settings save first, then the delay goes before the
+  formats, whose score it depends on); a read that fails asks too.
 
 ## 6. Tests
 

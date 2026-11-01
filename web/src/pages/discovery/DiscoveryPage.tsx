@@ -43,6 +43,7 @@ import s from "./Discovery.module.css";
 import { HELP } from "../../app/help";
 
 const HOUR = 3600;
+const DAY = 86_400;
 
 function NumberSetting({
   label,
@@ -204,6 +205,43 @@ function SettingsCard({ settings }: { settings: DiscoverySettings }) {
           min={1}
           max={365}
           onSave={(unmapped_give_up_days) => save({ unmapped_give_up_days })}
+          onEdit={edited}
+        />
+        <NumberSetting
+          label="Look back (days)"
+          hint="A show that started this long ago still counts."
+          value={settings.lookback_days}
+          min={0}
+          max={60}
+          onSave={(lookback_days) => save({ lookback_days })}
+          onEdit={edited}
+        />
+        <NumberSetting
+          label="AniList pages per check"
+          hint="50 shows a page."
+          value={settings.max_pages}
+          min={1}
+          max={100}
+          onSave={(max_pages) => save({ max_pages })}
+          onEdit={edited}
+        />
+        <NumberSetting
+          label="AniList requests per minute"
+          hint="AniList allows 30."
+          value={settings.anilist_rpm}
+          min={1}
+          max={30}
+          onSave={(anilist_rpm) => save({ anilist_rpm })}
+          onEdit={edited}
+        />
+        <NumberSetting
+          label="Refresh the ID lists every (days)"
+          hint="The lists that link AniList to TVDB and TMDB."
+          value={settings.mapping_list_refresh}
+          min={1}
+          max={30}
+          scale={DAY}
+          onSave={(mapping_list_refresh) => save({ mapping_list_refresh })}
           onEdit={edited}
         />
       </div>
