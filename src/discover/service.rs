@@ -39,6 +39,8 @@ const DAY: i64 = 86_400;
 const RELATION_TTL: i64 = 30 * DAY;
 /// The sources [`SourcesHealth`] tracks, by name.
 const SOURCES: [&str; 6] = ["anilist", "arm", "kometa", "fribb", "tvmaze", "wikidata"];
+/// A failed series or movie source is asked again this soon, alone: a run is a day away.
+const LISTED_RETRY: i64 = 3600;
 /// The id lists' content unchanged this long → freshness warning.
 pub const LIST_STALE_AFTER: i64 = 30 * DAY;
 
@@ -478,7 +480,18 @@ impl Discovery {
                 self.log_outcome(self.run_once().await);
                 continue;
             }
-            let wait = if s.discovery_enabled { (due - now).clamp(1, 3600) } else { 3600 };
+            let retry = if s.discovery_enabled { self.listed_retry_at().await.ok().flatten() } else { None };
+            if retry.is_some_and(|at| now >= at) {
+                let r = self.retry_listed().await;
+                if r.is_err() {
+                    // Health did not move, so this retry is still due.
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+                self.log_outcome(r);
+                continue;
+            }
+            let next = retry.map_or(due, |at| at.min(due));
+            let wait = if s.discovery_enabled { (next - now).clamp(1, 3600) } else { 3600 };
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(wait as u64)) => {}
                 msg = rx.recv() => match msg {
@@ -551,25 +564,73 @@ impl Discovery {
             db::upsert_candidate(&self.deps.db, c, now).await?;
         }
         self.map_online(&s, &e, &mut anilist, &candidates, now, &mut report).await?;
-        let listed = self.fetch_listed(&e, from, to, now, &mut report).await?;
+        let listed = self.fetch_listed(&e, &[Catalog::Series, Catalog::Movies], from, to, now, &mut report).await?;
         let all: Vec<Candidate> = candidates.into_iter().chain(listed).collect();
         self.decide(&s, &all, now, &mut report).await?;
         self.act_inner(&s, now, &mut report).await?;
         Ok(report)
     }
 
+    /// The catalogs whose source failed on its last ask, with when that was.
+    fn failed_catalogs(&self) -> Vec<(Catalog, i64)> {
+        let h = lock(&self.health);
+        [(Catalog::Series, &h.tvmaze), (Catalog::Movies, &h.wikidata)]
+            .into_iter()
+            .filter_map(|(catalog, source)| {
+                let at = source.last_error_at?;
+                source.last_ok_at.is_none_or(|ok| ok < at).then_some((catalog, at))
+            })
+            .collect()
+    }
+
+    /// When a failed source of a catalog some enabled rule wants may be asked again. Read from
+    /// health, so a restart keeps it: `seed_health` restores the last run's errors.
+    pub async fn listed_retry_at(&self) -> Result<Option<i64>, sqlx::Error> {
+        let failed = self.failed_catalogs();
+        if failed.is_empty() {
+            return Ok(None);
+        }
+        let rules = parse_rules(db::list_rules(&self.deps.db).await?);
+        let wanted = |catalog| rules.iter().any(|(_, d)| d.enabled && d.catalog == catalog);
+        Ok(failed.into_iter().filter(|(c, _)| wanted(*c)).map(|(_, at)| at + LISTED_RETRY).min())
+    }
+
+    /// Ask the failed series and movie sources again, then decide what they listed. Not a run: it
+    /// leaves the daily schedule alone, and AniList and the mapping services are not asked.
+    pub async fn retry_listed(&self) -> Result<RunReport, BoxError> {
+        let _guard = self.run_lock.lock().await;
+        let started = Instant::now();
+        let now = crate::now();
+        let s = self.settings().await?;
+        let e = self.endpoints();
+        let mut report = RunReport { outcome: "ok".into(), ..Default::default() };
+        let (from, to) = window::window(Date::today(), s.seasons_ahead, s.lookback_days);
+        let catalogs: Vec<Catalog> = self.failed_catalogs().into_iter().map(|(c, _)| c).collect();
+        self.fetch_listed(&e, &catalogs, from, to, now, &mut report).await?;
+        let candidates = db::candidates_since(&self.deps.db, from).await?;
+        self.map_offline(&candidates, now).await?;
+        self.decide(&s, &candidates, now, &mut report).await?;
+        self.act_inner(&s, now, &mut report).await?;
+        report.duration_ms = started.elapsed().as_millis() as u64;
+        self.emit("decisions", None);
+        Ok(report)
+    }
+
     /// Series and movies, from their sources, stored and mapped: those sources name the ids. Each
-    /// is asked only while an enabled rule wants its catalog. A failed one costs its own catalog.
+    /// of `catalogs` is asked only while an enabled rule wants it. A failed one costs its own
+    /// catalog.
     async fn fetch_listed(
         &self,
         e: &Endpoints,
+        catalogs: &[Catalog],
         from: i64,
         to: i64,
         now: i64,
         report: &mut RunReport,
     ) -> Result<Vec<Candidate>, BoxError> {
         let rules = parse_rules(db::list_rules(&self.deps.db).await?);
-        let wanted = |catalog| rules.iter().any(|(_, d)| d.enabled && d.catalog == catalog);
+        let wanted =
+            |catalog| catalogs.contains(&catalog) && rules.iter().any(|(_, d)| d.enabled && d.catalog == catalog);
         let mut listed = Vec::new();
         if wanted(Catalog::Series) {
             match tvmaze::fetch(&self.deps.http, e, from, to).await {
@@ -592,6 +653,9 @@ impl Discovery {
                     listed.extend(found.candidates);
                 }
                 Err(err) => {
+                    if matches!(err, SourceError::RateLimited(_)) && !e.agent.contains('(') {
+                        tracing::warn!("Wikimedia limits clients it cannot contact: set PREDATARR_CONTACT");
+                    }
                     self.fail("wikidata", &err, report);
                     report.outcome = "partial".into();
                 }

@@ -53,6 +53,8 @@ pub struct Sources {
     pub tvmaze_down: bool,
     pub tvmaze_calls: usize,
     pub wikidata_calls: usize,
+    /// Responses served before the normal ones (429s).
+    pub wikidata_first: VecDeque<ResponseTemplate>,
 }
 
 pub type SharedSources = Arc<Mutex<Sources>>;
@@ -142,6 +144,9 @@ impl Respond for WikidataResponder {
     fn respond(&self, _: &Request) -> ResponseTemplate {
         let mut s = self.0.lock().unwrap();
         s.wikidata_calls += 1;
+        if let Some(r) = s.wikidata_first.pop_front() {
+            return r;
+        }
         ResponseTemplate::new(200).set_body_json(json!({ "results": { "bindings": s.wikidata } }))
     }
 }

@@ -133,8 +133,7 @@ pub async fn send(
     let mut resp = req.send().await.map_err(map_reqwest)?;
     let status = resp.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
-        let after = resp.headers().get(RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok());
-        return Err(SourceError::RateLimited(after));
+        return Err(SourceError::RateLimited(retry_after(&resp)));
     }
     if status == StatusCode::NOT_MODIFIED {
         return Ok(Response { status, etag: None, body: Vec::new() });
@@ -156,12 +155,17 @@ pub async fn send(
     Ok(Response { status, etag, body })
 }
 
+/// The seconds a limited response asks for. A date there counts as naming none.
+fn retry_after(resp: &reqwest::Response) -> Option<u64> {
+    resp.headers().get(RETRY_AFTER).and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse().ok())
+}
+
 /// Send a built request; its body, capped at `cap`. For a source that needs headers of its own.
 pub async fn read_capped(request: reqwest::RequestBuilder, cap: usize) -> Result<Vec<u8>, SourceError> {
     let mut resp = request.send().await.map_err(map_reqwest)?;
     let status = resp.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
-        return Err(SourceError::RateLimited(None));
+        return Err(SourceError::RateLimited(retry_after(&resp)));
     }
     if !status.is_success() {
         return Err(SourceError::Status(status.as_u16()));

@@ -16,6 +16,7 @@
 # Optional, in .env:
 #   PREDATARR_PUBLIC_ORIGIN=https://predatarr.lan:9797  (unset: derived from the Host header)
 #   PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE    (your own certificate; mount it below)
+#   PREDATARR_CONTACT=you@example.org                   (Wikimedia's policy asks for one)
 services:
   predatarr:
     image: predatarr:local
@@ -33,6 +34,7 @@ services:
       PREDATARR_TLS_KEY_FILE: ${PREDATARR_TLS_KEY_FILE:-}
       PREDATARR_PUBLIC_ORIGIN: ${PREDATARR_PUBLIC_ORIGIN:-}
       PREDATARR_TLS_HOSTS: ${PREDATARR_HOST_IP:-}
+      PREDATARR_CONTACT: ${PREDATARR_CONTACT:-}
     volumes:
       - predatarr-data:/data
 

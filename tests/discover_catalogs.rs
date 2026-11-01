@@ -113,6 +113,87 @@ async fn a_movies_rule_adds_a_film_by_its_tmdb_id() {
     assert_eq!(posts[0]["tmdbId"], 603);
 }
 
+fn limited(after: &str) -> wiremock::ResponseTemplate {
+    wiremock::ResponseTemplate::new(429).insert_header("Retry-After", after)
+}
+
+#[tokio::test]
+async fn a_short_limit_is_waited_out_within_the_run() {
+    let e = env().await;
+    {
+        let mut s = e.sources.lock().unwrap();
+        s.wikidata = vec![film(603)];
+        s.wikidata_first.extend([limited("1"), limited("1")]);
+    }
+    e.radarr.lock().unwrap().known.insert(603, "Film 603".to_owned());
+    d::add_rule(&e.app.state, 0, movies_rule(e.radarr_id, "add")).await;
+    let report = e.run().await;
+    assert_eq!(report.outcome, "ok", "{report:?}");
+    assert_eq!(e.sources.lock().unwrap().wikidata_calls, 3);
+    assert_eq!(e.state(MOVIE_ID_BASE + 603).await.0, "added");
+    assert_eq!(e.app.state.discover.listed_retry_at().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_limit_that_outlasts_the_tries_stops_asking() {
+    let e = env().await;
+    e.sources.lock().unwrap().wikidata_first.extend([limited("1"), limited("1"), limited("1"), limited("1")]);
+    d::add_rule(&e.app.state, 0, movies_rule(e.radarr_id, "add")).await;
+    let report = e.run().await;
+    assert_eq!(report.outcome, "partial", "{report:?}");
+    assert_eq!(e.sources.lock().unwrap().wikidata_calls, 3);
+}
+
+/// A limit too long to sit through ends the ask at once, and the catalog gets its own retry instead
+/// of waiting for tomorrow's run. The retry asks nobody else and leaves the schedule alone.
+#[tokio::test]
+async fn a_long_limit_is_retried_alone_an_hour_later() {
+    let e = env().await;
+    {
+        let mut s = e.sources.lock().unwrap();
+        s.wikidata = vec![film(603)];
+        s.wikidata_first.push_back(limited("900"));
+        s.tvmaze = vec![episode(5, 1, Some(77), json!({}))];
+    }
+    e.radarr.lock().unwrap().known.insert(603, "Film 603".to_owned());
+    e.sonarr.lock().unwrap().known.insert(77, ("Show 5".to_owned(), vec![1]));
+    d::add_rule(&e.app.state, 0, movies_rule(e.radarr_id, "add")).await;
+    d::add_rule(&e.app.state, 1, series_rule(e.sonarr_id, "propose")).await;
+    let discover = &e.app.state.discover;
+
+    let report = e.run().await;
+    assert_eq!(report.errors, ["wikidata:source_rate_limited"], "{report:?}");
+    assert_eq!(e.sources.lock().unwrap().wikidata_calls, 1, "no asking before the time it named");
+    let failed_at = discover.health().wikidata.last_error_at.unwrap();
+    assert_eq!(discover.listed_retry_at().await.unwrap(), Some(failed_at + 3600));
+
+    let settings = discover.settings().await.unwrap();
+    let next_run = discover.next_run_at(&settings).await.unwrap();
+    let (anilist, tvmaze) = {
+        let s = e.sources.lock().unwrap();
+        (s.anilist_calls, s.tvmaze_calls)
+    };
+    let again = discover.retry_listed().await.unwrap();
+    assert_eq!(again.outcome, "ok", "{again:?}");
+    assert_eq!(e.state(MOVIE_ID_BASE + 603).await.0, "added");
+    assert!(discover.health().wikidata.last_ok_at.is_some());
+    assert_eq!(discover.listed_retry_at().await.unwrap(), None);
+    assert_eq!(discover.next_run_at(&settings).await.unwrap(), next_run);
+    let s = e.sources.lock().unwrap();
+    assert_eq!((s.anilist_calls, s.tvmaze_calls), (anilist, tvmaze));
+}
+
+#[tokio::test]
+async fn a_failed_catalog_no_rule_wants_is_not_retried() {
+    let e = env().await;
+    e.sources.lock().unwrap().wikidata_first.push_back(limited("900"));
+    d::add_rule(&e.app.state, 0, movies_rule(e.radarr_id, "add")).await;
+    e.run().await;
+    assert!(e.app.state.discover.listed_retry_at().await.unwrap().is_some());
+    sqlx::query("DELETE FROM discovery_rule").execute(&e.app.state.db).await.unwrap();
+    assert_eq!(e.app.state.discover.listed_retry_at().await.unwrap(), None);
+}
+
 #[tokio::test]
 async fn each_catalog_answers_to_its_own_rules() {
     let e = env().await;

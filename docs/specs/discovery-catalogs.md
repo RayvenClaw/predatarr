@@ -36,12 +36,28 @@ secret, as before.
 | Source | Request | Measured | Use |
 |---|---|---|---|
 | TVmaze | `GET https://api.tvmaze.com/schedule/full`, cached by them 24 h | 12 MB, 1.2 s, 6052 episodes to 2028; 334 season premieres, 121 of them new series | TVDB id on 57 %, language on 99 %, genres on 62 %, country on 71 % |
-| Wikidata | `GET https://query.wikidata.org/sparql` | about 45 s against their 60 s limit (the date filter must come first: the other order always timed out); 232 films for nine months | TMDB id on all by construction, genres on 82 %, language on 90 %; `sitelinks` stands in for popularity |
+| Wikidata | `GET https://query.wikidata.org/sparql` | 3–7 s against their 60 s limit, with the order forced (below); 387 films for a year | TMDB id on all by construction, genres on 82 %, language on 90 %; `sitelinks` stands in for popularity |
 
 TMDB would be the fuller film source, but needs an API key per install, which anime-discovery.md §3.3 rejected
 for the same reason. Radarr's own `api.radarr.video` lists popular films, not upcoming ones, and is not a
 public API. Wikidata lists fewer films than TMDB, mostly the ones with an article, which suits a rule asking
 for what is worth adding; films have no covers, since Wikidata's images are not posters.
+
+The film query must stay well under that limit, because a client gets 60 s of query time a minute: a query
+that takes most of it, retried after a timeout, ends in a 429. Filtering on the date and then joining left the
+optimizer to run the film joins on everything released in the window, and a year took 21–54 s or a 504 after
+65 s. Splitting the window into quarters or `hint:rangeSafe` alone did not help (still 504). What does is
+choosing the dated items with a TMDB id in a `WITH` block (1–2 s) and keeping that order with
+`hint:optimizer "None"`. Two steps, ids and then `VALUES`, were as fast but are two requests.
+
+A wait a 429 names of up to 5 minutes (30 s when it names none) is sat out, twice at most, because asking early
+risks a ban; longer ones end the ask. Since runs are a day apart, a failed series or movie source is then asked
+again every hour, alone: AniList and the mapping services are left out, no run is recorded, and the daily
+schedule stays. The source's health decides this, so a restart keeps the retry.
+
+Wikimedia's User-Agent policy asks for a contact, so set `PREDATARR_CONTACT`. Their 2026 limits give a compliant
+client 200 requests a minute against 10 for an unidentified one; the page does not say whether the query service
+counts.
 
 ## 4. Rules
 
