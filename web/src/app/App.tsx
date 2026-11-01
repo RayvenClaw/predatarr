@@ -5,7 +5,7 @@ import { ApiError, basePath, isTransient, onUnauthorized } from "../api/client";
 import { Button, buttonClass, Card, EmptyState, Loading, PageHeader } from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
-import { deepList, LiveEvents } from "../lib/events";
+import { deepList, LiveEvents, STALE_MS } from "../lib/events";
 import { Shell } from "./Shell";
 
 /**
@@ -284,7 +284,7 @@ export function makeQueryClient() {
         // Coming back to a list scrolled deep would ask for every page it holds, in turn, and the
         // scroll position it restores needs none of them unless a live event changed something.
         refetchOnMount: (q) => !deepList(q) || q.state.isInvalidated,
-        staleTime: 5_000,
+        staleTime: STALE_MS,
       },
       mutations: {
         networkMode: "always",

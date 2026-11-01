@@ -212,6 +212,12 @@ async fn the_user_adds_an_alias_and_it_renames_at_once() {
     assert_eq!(added.body["aliases"][0]["source"], "manual");
     // The coverage tiles are cached: a user's alias must count on the very next read.
     assert_eq!(f.resolved().await, resolved + 1);
+    // So is what a status filter reads; it pages the kept answer, and still counts them all.
+    let past = f.get("/api/v1/titles?status=resolved&limit=1&offset=1000").await;
+    assert_eq!(past.body["items"].as_array().unwrap().len(), 0, "{}", past.raw);
+    assert_eq!(past.body["total"].as_i64().unwrap(), resolved + 1, "{}", past.raw);
+    let other = f.get(&format!("/api/v1/titles?status=resolved&instance_id={}", f.instance + 1)).await;
+    assert_eq!(other.body["total"], 0, "{}", other.raw);
     f.app.state.titles.rebuild().await.unwrap();
     let m = f.matches("Matrix.Reloaded.Deutsch.1999.German.DL.1080p-GRP").await;
     assert_eq!(m.body["result"], "rename", "{}", m.raw);

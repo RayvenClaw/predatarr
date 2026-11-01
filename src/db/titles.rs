@@ -775,7 +775,7 @@ pub async fn rename_log(db: &SqlitePool, instance_id: Option<i64>, limit: i64) -
     .await
 }
 
-/// Moves whenever a row [`coverage`] reads changes: any write adds or removes an id or stamps
+/// Moves whenever a row [`judged_media`] reads changes: any write adds or removes an id or stamps
 /// `fetched_at`, and a block flips `blocked`. Read from one pass over the alias table, so asking is
 /// far cheaper than the count itself, and no writer can forget to announce a change.
 pub type CoverageVersion = (i64, i64, i64, i64, i64, i64);
@@ -790,14 +790,26 @@ pub async fn coverage_version(db: &SqlitePool) -> Result<CoverageVersion, sqlx::
     .await
 }
 
-/// (items, items with an alternative title in their instance's languages), of one instance or all.
-pub async fn coverage(
-    db: &SqlitePool,
-    langs: &HashMap<i64, Langs>,
+/// Every item of the Titles page with its counts: what a status filter and the coverage tiles read.
+pub async fn judged_media(db: &SqlitePool, langs: &HashMap<i64, Langs>) -> Result<Vec<MediaListRow>, sqlx::Error> {
+    shown_media(db, langs, None, None).await
+}
+
+/// One page of [`judged_media`] by status (`resolved` has an alias, `gap` has none), with the total.
+pub fn page_by_status(
+    all: &[MediaListRow],
     instance_id: Option<i64>,
-) -> Result<(i64, i64), sqlx::Error> {
-    let rows = shown_media(db, langs, instance_id, None).await?;
-    Ok((rows.len() as i64, rows.iter().filter(|m| m.alias_count > 0).count() as i64))
+    status: &str,
+    limit: i64,
+    offset: i64,
+) -> (Vec<MediaListRow>, i64) {
+    let shown: Vec<&MediaListRow> = all
+        .iter()
+        .filter(|m| instance_id.is_none_or(|id| id == m.instance_id) && (status == "resolved") == (m.alias_count > 0))
+        .collect();
+    let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+    let take = usize::try_from(limit).unwrap_or(0);
+    (shown.iter().skip(skip).take(take).map(|m| (*m).clone()).collect(), shown.len() as i64)
 }
 
 // ---- backup ---------------------------------------------------------------------------------------

@@ -13,7 +13,7 @@ import { installEventSource, MockEventSource } from "../test/mockEventSource";
 import { apiError, mockApi } from "../test/mockApi";
 import { renderApp } from "../test/render";
 import { onUnauthorized } from "../api/client";
-import { connectEvents, liveConnected, onLiveLog, type LogEntry } from "./events";
+import { connectEvents, liveConnected, liveStaleTime, onLiveLog, type LogEntry } from "./events";
 
 let stop: (() => void) | undefined;
 afterEach(() => {
@@ -41,6 +41,28 @@ const count = (spy: { mock: { calls: unknown[][] } }, family: string) =>
   families(spy).filter((f) => f === family).length;
 
 describe("SSE events", () => {
+  it("keeps an answer current longer while the stream can say when it changes", async () => {
+    const { es, qc } = setup();
+    const stale = () =>
+      new QueryObserver(qc, {
+        queryKey: ["items"],
+        queryFn: () => [],
+        staleTime: liveStaleTime,
+      }).getCurrentResult().isStale;
+    qc.setQueryData(["items"], [], { updatedAt: Date.now() - 6_000 });
+    expect(stale()).toBe(true);
+
+    es.open();
+    expect(stale()).toBe(false);
+    es.emit("item.updated", {});
+    await waitFor(() => expect(stale()).toBe(true));
+
+    qc.setQueryData(["items"], [], { updatedAt: Date.now() - 6_000 });
+    expect(stale()).toBe(false);
+    es.fail();
+    expect(stale()).toBe(true);
+  });
+
   it("opens one stream relative to <base href> and reports connected", () => {
     const { es } = setup();
     expect(es.url).toBe("api/v1/events");

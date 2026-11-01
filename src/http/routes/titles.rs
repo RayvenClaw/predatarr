@@ -100,10 +100,27 @@ pub async fn list_titles(
     if !(1..=200).contains(&limit) || !(0..=1_000_000).contains(&offset) {
         return Err(ApiError::invalid("The limit must be 1 – 200 and the offset 0 or more."));
     }
-    let (rows, total) =
-        db::list_media(&st.db, &instance_langs(&st).await?, q.instance_id, text, q.status.as_deref(), limit, offset)
-            .await?;
+    let langs = instance_langs(&st).await?;
+    let (rows, total) = match (q.status.as_deref(), text) {
+        // A write a user just made has to show, so a running pass gets no leeway here.
+        (Some(status), None) => {
+            db::page_by_status(&judged(&st, &langs, false).await?, q.instance_id, status, limit, offset)
+        }
+        (status, text) => db::list_media(&st.db, &langs, q.instance_id, text, status, limit, offset).await?,
+    };
     Ok(Json(TitleList { total, items: rows.into_iter().map(Into::into).collect() }))
+}
+
+/// Every item with its alias counts, kept while the aliases and the languages stay the same.
+async fn judged(
+    st: &AppState,
+    langs: &HashMap<i64, Langs>,
+    passing: bool,
+) -> Result<std::sync::Arc<Vec<db::MediaListRow>>, ApiError> {
+    let mut asked: Vec<(i64, Langs)> = langs.iter().map(|(id, l)| (*id, *l)).collect();
+    asked.sort_by_key(|(id, _)| *id);
+    let key = (db::coverage_version(&st.db).await?, asked);
+    Ok(st.counts.judged(key, passing, db::judged_media(&st.db, langs)).await?)
 }
 
 /// The languages each instance asks for, which decide what an item's counts include.
@@ -351,12 +368,9 @@ pub async fn title_sources(State(st): State<AppState>, _: Principal) -> Result<J
             rows_kept: s.rows_kept,
         });
     }
-    let langs = instance_langs(&st).await?;
-    let mut asked: Vec<(i64, Langs)> = langs.iter().map(|(id, l)| (*id, *l)).collect();
-    asked.sort_by_key(|(id, _)| *id);
-    let key = (db::coverage_version(&st.db).await?, asked);
     let passing = sources.iter().any(|s| s.running);
-    let (items, resolved) = st.counts.coverage(key, passing, db::coverage(&st.db, &langs, None)).await?;
+    let all = judged(&st, &instance_langs(&st).await?, passing).await?;
+    let (items, resolved) = (all.len() as i64, all.iter().filter(|m| m.alias_count > 0).count() as i64);
     Ok(Json(SourcesOut { sources, items, resolved, indexed: st.titles.snapshot().index.len() as i64 }))
 }
 

@@ -188,16 +188,22 @@ impl Upgrades {
     }
 }
 
-/// Upgrades grabbed since `since`; failed and stalled downloads don't count.
-pub async fn upgrades_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<Upgrades, sqlx::Error> {
-    let (imported, downloading): (i64, i64) = sqlx::query_as(
+/// Upgrade grabs since `since`, as (imported, downloading): [`upgrades_since`] without the
+/// searches, a join over the running items that `GET /instances` would pay on every read.
+pub async fn upgrade_grabs(db: &SqlitePool, instance_id: i64, since: i64) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
         "SELECT COALESCE(SUM(result IN ('fixed', 'no_fix')), 0), COALESCE(SUM(result IS NULL), 0)
          FROM grab WHERE instance_id = ? AND upgrade = 1 AND grabbed_at > ?",
     )
     .bind(instance_id)
     .bind(since)
     .fetch_one(db)
-    .await?;
+    .await
+}
+
+/// Upgrades grabbed since `since`; failed and stalled downloads don't count.
+pub async fn upgrades_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<Upgrades, sqlx::Error> {
+    let (imported, downloading) = upgrade_grabs(db, instance_id, since).await?;
     let searching: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM item_hunt ih
          JOIN item i ON i.id = ih.item_id

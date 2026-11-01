@@ -35,6 +35,16 @@ function setStatus(next: LiveStatus) {
 
 export const liveConnected = () => status === "open";
 
+/** How long a fetched answer counts as current without a live stream to say otherwise. */
+export const STALE_MS = 5_000;
+
+/**
+ * The staleTime of a query an event marks stale when it changes. With the stream up, coming back
+ * to a page need not ask again; 30 s still covers what changes without an event (an ignore that
+ * runs out, as src/http/counts.rs expires its counts for).
+ */
+export const liveStaleTime = () => (liveConnected() ? 30_000 : STALE_MS);
+
 export function useLiveStatus(): LiveStatus {
   return useSyncExternalStore(
     (cb) => {

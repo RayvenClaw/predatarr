@@ -34,6 +34,7 @@ import {
   STATUSES,
   plural,
 } from "../../lib/format";
+import { liveStaleTime } from "../../lib/events";
 import { NARROW, useMediaQuery } from "../../lib/hooks";
 import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } from "./actions";
 import {
@@ -489,6 +490,7 @@ export function FindingsPage() {
     initialPageParam: "",
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     placeholderData: keepPreviousData,
+    staleTime: liveStaleTime,
   });
   const facetQuery = useMemo(() => {
     const { sort: _sort, ...rest } = query;
@@ -500,6 +502,7 @@ export function FindingsPage() {
     queryFn: ({ signal }) =>
       unwrap(api.GET("/api/v1/items/facets", { params: { query: facetQuery }, signal })),
     placeholderData: keepPreviousData,
+    staleTime: liveStaleTime,
   });
 
   const rows = useMemo(() => items.data?.pages.flatMap((p) => p.items) ?? [], [items.data]);

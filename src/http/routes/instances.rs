@@ -225,14 +225,14 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
     let hcp = hunts::hunt_checkpoint(&st.db, row.id).await?;
     let oldest_open = hunts::open_hunts(&st.db, row.id).await?.into_iter().take(1).collect();
     let outstanding = hunt_out(st, oldest_open, super::hunts::ITEMS_SHOWN).await?.into_iter().next();
-    let upgrades = crate::db::outcomes::upgrades_since(&st.db, row.id, now - 86_400).await?;
+    let (imported, downloading) = crate::db::outcomes::upgrade_grabs(&st.db, row.id, now - 86_400).await?;
     let hunt = HuntStatus {
         units_last_hour: hunts::units_since(&st.db, row.id, now - 3600).await?,
         units_last_day: hunts::units_since(&st.db, row.id, now - 86_400).await?,
         hourly_cap: settings.hourly_search_cap,
         daily_cap: settings.daily_search_cap,
-        upgrades_last_day: upgrades.done(),
-        upgrades_downloading: upgrades.downloading,
+        upgrades_last_day: imported + downloading,
+        upgrades_downloading: downloading,
         daily_upgrade_cap: settings.daily_upgrade_cap,
         queue_total: hcp.queue_total,
         queue_checked_at: hcp.queue_checked_at,

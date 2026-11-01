@@ -1,5 +1,5 @@
 //! The library counts behind `/stats` (the navigation's badges, on every page), `/items/facets`,
-//! `/library/facets` and the Titles page's coverage, kept until what they count changes. Each is a
+//! `/library/facets` and the Titles page's judged items, kept until what they count changes. Each is a
 //! pass over a whole table: about 270 ms at 200 000 items, asked again by every tab, every page that
 //! shows them and every filter toggled back.
 //!
@@ -10,9 +10,9 @@
 //! receiver that fell behind counts as every change. Entries also expire after [`MAX_AGE`]: an
 //! ignore that runs out changes a status with no event, as can a write that announces nothing.
 //!
-//! Coverage has no event: aliases change from many places, so a cheap fingerprint of the table
-//! tells whether the answer still holds. A source pass moves it all the time, which is when the
-//! page polls every 2 s, so during one the count is redone only every [`PASS_GAP`].
+//! The judged items have no event: aliases change from many places, so a cheap fingerprint of the
+//! table tells whether the answer still holds. A source pass moves it all the time, which is when
+//! the page polls every 2 s, so during one its coverage is redone only every [`PASS_GAP`].
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -22,14 +22,14 @@ use std::time::{Duration, Instant};
 use tokio::sync::broadcast::{self, error::TryRecvError};
 
 use crate::db::items::Facets;
-use crate::db::titles::CoverageVersion;
+use crate::db::titles::{CoverageVersion, MediaListRow};
 use crate::http::routes::library::LibraryFacets;
 use crate::hunt::Event;
 use crate::titles::lang::Langs;
 
 /// The longest an entry is used.
 pub const MAX_AGE: Duration = Duration::from_secs(30);
-/// How long a coverage count stands while a source pass keeps changing the aliases.
+/// How long the judged items stand while a source pass keeps changing the aliases.
 pub const PASS_GAP: Duration = Duration::from_secs(10);
 /// Facet answers kept at once (one per filter): past that the oldest generation is dropped whole.
 const MAX_FACETS: usize = 64;
@@ -57,13 +57,13 @@ struct Generations {
     library: u64,
 }
 
-/// What a coverage count depends on: the aliases, and each instance's languages.
+/// What the judged items depend on: the aliases, and each instance's languages.
 pub type CoverageKey = (CoverageVersion, Vec<(i64, Langs)>);
 
 struct CoverageEntry {
     key: CoverageKey,
     at: Instant,
-    value: (i64, i64),
+    value: Arc<Vec<MediaListRow>>,
 }
 
 struct Inner {
@@ -163,21 +163,22 @@ impl Counts {
         Ok(value)
     }
 
-    /// The Titles page's (items, resolved), from the cache or from `compute`. `passing`: a source
-    /// pass is running, so `key` moving does not mean much yet.
-    pub async fn coverage<E, F>(&self, key: CoverageKey, passing: bool, compute: F) -> Result<(i64, i64), E>
+    /// Every Titles item with its alias counts, from the cache or from `compute`, which judges all
+    /// the aliases in Rust. `passing`: a source pass is running and the caller can live with the
+    /// answer from before its latest writes, as `key` moving does not mean much yet.
+    pub async fn judged<E, F>(&self, key: CoverageKey, passing: bool, compute: F) -> Result<Arc<Vec<MediaListRow>>, E>
     where
-        F: Future<Output = Result<(i64, i64), E>>,
+        F: Future<Output = Result<Vec<MediaListRow>, E>>,
     {
         if let Some(e) = &self.lock().coverage {
             let same = e.key == key && e.at.elapsed() < MAX_AGE;
             if same || (passing && e.key.1 == key.1 && e.at.elapsed() < PASS_GAP) {
-                return Ok(e.value);
+                return Ok(e.value.clone());
             }
         }
         // Stored under the key read before it ran: a change while it ran makes it stale at once.
-        let value = compute.await?;
-        self.lock().coverage = Some(CoverageEntry { key, at: Instant::now(), value });
+        let value = Arc::new(compute.await?);
+        self.lock().coverage = Some(CoverageEntry { key, at: Instant::now(), value: value.clone() });
         Ok(value)
     }
 
@@ -264,19 +265,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn coverage_is_kept_until_its_fingerprint_moves() {
+    async fn judged_items_are_kept_until_their_fingerprint_moves() {
         let (_tx, rx) = broadcast::channel(16);
         let counts = Counts::new(rx);
         let key = |v: i64, l: Langs| ((v, 0, 0, 0, 0, 0), vec![(1, l)]);
-        let f = |n| async move { Ok::<_, ()>((n, n)) };
+        let row = |id| MediaListRow {
+            id,
+            instance_id: 1,
+            kind: "movie".into(),
+            title: String::new(),
+            year: None,
+            tvdb_id: None,
+            tmdb_id: None,
+            imdb_id: None,
+            alias_count: 0,
+            best: None,
+        };
+        let f = |n| async move { Ok::<_, ()>(vec![row(n)]) };
         let (de, all) = (Langs::NONE, Langs::ALL);
-        assert_eq!(counts.coverage(key(1, de), false, f(1)).await.unwrap().0, 1);
-        assert_eq!(counts.coverage(key(1, de), false, f(2)).await.unwrap().0, 1, "kept");
-        assert_eq!(counts.coverage(key(2, de), false, f(3)).await.unwrap().0, 3, "an alias changed");
-        assert_eq!(counts.coverage(key(3, de), true, f(4)).await.unwrap().0, 3, "a pass is running: not yet");
-        assert_eq!(counts.coverage(key(3, all), true, f(5)).await.unwrap().0, 5, "languages count at once");
-        assert!(counts.coverage(key(9, all), false, async { Err::<(i64, i64), _>(()) }).await.is_err());
-        assert_eq!(counts.coverage(key(9, all), false, f(6)).await.unwrap().0, 6, "a failure is not kept");
+        assert_eq!(counts.judged(key(1, de), false, f(1)).await.unwrap()[0].id, 1);
+        assert_eq!(counts.judged(key(1, de), false, f(2)).await.unwrap()[0].id, 1, "kept");
+        assert_eq!(counts.judged(key(2, de), false, f(3)).await.unwrap()[0].id, 3, "an alias changed");
+        assert_eq!(counts.judged(key(3, de), true, f(4)).await.unwrap()[0].id, 3, "a pass is running: not yet");
+        assert_eq!(counts.judged(key(3, all), true, f(5)).await.unwrap()[0].id, 5, "languages count at once");
+        assert!(counts.judged(key(9, all), false, async { Err::<Vec<MediaListRow>, _>(()) }).await.is_err());
+        assert_eq!(counts.judged(key(9, all), false, f(6)).await.unwrap()[0].id, 6, "a failure is not kept");
     }
 
     #[tokio::test]

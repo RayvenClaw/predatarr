@@ -1161,6 +1161,7 @@ async fn the_daily_upgrade_cap_counts_real_upgrades_not_searches() {
     h.tick(false).await;
     let u = upgrades(&h).await;
     assert_eq!((u.imported, u.downloading, u.searching), (1, 0, 0), "{u:?}");
+    assert_eq!(outcomes::upgrade_grabs(&h.app.state.db, h.id, 0).await.unwrap(), (1, 0), "the instance list's half");
 
     // Manual hunts are explicit requests: the cap doesn't limit them, and their grabs don't use it.
     let manual = h.item("Missing").await;
