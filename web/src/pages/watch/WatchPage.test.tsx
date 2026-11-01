@@ -87,6 +87,7 @@ const info = (
   saveable: false,
   library_id: null,
   file_name: null,
+  download_stopped: false,
   progress: progress(),
 });
 
@@ -483,6 +484,31 @@ describe("banners and live counters", () => {
     expect(
       await screen.findByText(/So far 3 articles were missing and 1 could not be fetched/),
     ).toBeTruthy();
+  });
+});
+
+describe("downloading the video", () => {
+  it("links the file once the stream is ready, not before", async () => {
+    setup((n) => (n === 0 ? info("opening") : info("ready", ready())));
+    await screen.findByText("Preparing the stream…");
+    expect(screen.queryByRole("link", { name: "Download video" })).toBeNull();
+    const link = await screen.findByRole("link", { name: "Download video" });
+    expect(link.getAttribute("href")).toMatch(/\/api\/v1\/stream\/s1\/download$/);
+    expect(link.hasAttribute("download")).toBe(true);
+  });
+
+  it("offers it to a browser that cannot play the film", async () => {
+    setup(
+      info("ready", ready({ video_codec: "hvc1.1.6.L120.90" })),
+      async (t) => !t.includes("hvc1"),
+    );
+    await screen.findByRole("heading", { name: "This browser cannot play this video" });
+    expect(screen.getByRole("link", { name: "Download video" })).toBeTruthy();
+  });
+
+  it("says when a download stopped short, and why", async () => {
+    setup({ ...info("ready", ready()), download_stopped: true });
+    expect((await screen.findByRole("alert")).textContent).toContain("the file is incomplete");
   });
 });
 

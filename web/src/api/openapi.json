@@ -6916,6 +6916,69 @@
         }
       }
     },
+    "/api/v1/stream/{id}/download": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The media file itself, unpacked but not converted (docs/specs/streaming.md §20).",
+        "operationId": "download_video",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The stream is not ready yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range lies outside the file"
+          },
+          "429": {
+            "description": "The stream already has as many downloads as it allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/index.m3u8": {
       "get": {
         "tags": [
@@ -19549,9 +19612,14 @@
           "id",
           "phase",
           "progress",
-          "saveable"
+          "saveable",
+          "download_stopped"
         ],
         "properties": {
+          "download_stopped": {
+            "type": "boolean",
+            "description": "A download was cut because the provider could not deliver part of the file."
+          },
           "failure": {
             "oneOf": [
               {

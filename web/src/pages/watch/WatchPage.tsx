@@ -5,7 +5,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { api, unwrap } from "../../api/client";
+import { api, baseUrl, unwrap } from "../../api/client";
 import {
   buttonClass,
   Button,
@@ -83,6 +83,21 @@ function SaveNzb({ info }: { info: StreamInfo }) {
         Save NZB
       </Button>
     </>
+  );
+}
+
+/** The file behind the film, also for a browser that cannot play it. The browser runs the download,
+ * so it goes on when this page is left. */
+function DownloadVideo({ info }: { info: StreamInfo }) {
+  if (info.phase !== "ready") return null;
+  return (
+    <a
+      className={buttonClass()}
+      href={`${baseUrl()}/api/v1/stream/${encodeURIComponent(info.id)}/download`}
+      download
+    >
+      Download video
+    </a>
   );
 }
 
@@ -346,11 +361,18 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
         documentTitle="Watch"
         actions={
           <>
+            {info && <DownloadVideo info={info} />}
             {info && <SaveNzb info={info} />}
             <BackLink label="Stop and go back" />
           </>
         }
       />
+      {info?.download_stopped && (
+        <p role="alert" className={s.banner}>
+          The download stopped: your providers could not deliver part of this video, so the file is
+          incomplete. Save the NZB to fetch it with a downloader that can repair it.
+        </p>
+      )}
       {body}
     </>
   );

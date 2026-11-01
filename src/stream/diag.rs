@@ -163,6 +163,10 @@ pub struct Counters {
     pub segments_building: usize,
     /// How long the last segment took, queueing included.
     pub last_build_ms: u64,
+    /// Downloads of the file running now.
+    pub downloads: usize,
+    /// Whether a download was cut because a gap appeared.
+    pub download_stopped: bool,
 }
 
 /// One session as the AI API shows it. The list view leaves out the long lists.

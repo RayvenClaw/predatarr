@@ -25,6 +25,12 @@ pub trait ReadAt: Send + Sync {
     }
 
     fn read_at<'a>(&'a self, off: u64, buf: &'a mut [u8]) -> BoxFuture<'a, Result<usize, ReadError>>;
+
+    /// The same bytes for a reader that goes its own way through the file, for a source that has a
+    /// position to share (a sequential decoder). The others can be read by anyone as they are.
+    fn own_reader(&self) -> Option<Arc<dyn ReadAt>> {
+        None
+    }
 }
 
 /// How many bytes a read at `off` of up to `want` bytes returns from a source of `len` bytes.

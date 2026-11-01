@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use axum::http::{Method, StatusCode};
 use common::*;
-use predatarr::usenet::mock::{MockServer as News, serve_tls};
+use http_body_util::BodyExt;
+use predatarr::usenet::mock::{Fault, MockServer as News, serve_tls};
 use serde_json::{Value, json};
+use tower::ServiceExt;
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -240,6 +242,80 @@ async fn a_release_from_the_search_plays_through_the_hls_routes() {
 }
 
 #[tokio::test]
+async fn the_video_downloads_whole_and_in_ranges_under_the_release_title() {
+    let r = rig(true).await;
+    let started = r.start(&r.tokens[0]).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    let url = format!("/api/v1/stream/{id}/download");
+
+    let file = r.get(&url).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.bytes, FILM);
+    assert_eq!(file.headers["content-type"], "application/octet-stream");
+    assert_eq!(file.headers["content-length"].to_str().unwrap(), FILM.len().to_string());
+    assert_eq!(file.headers["content-disposition"], "attachment; filename=\"Some.Movie.2020.1080p.WEB.x264-GRP0.mkv\"");
+    assert_eq!(file.headers["accept-ranges"], "bytes");
+    assert!(file.headers.get("content-encoding").is_none());
+
+    let etag = file.headers["etag"].to_str().unwrap().to_owned();
+    let ranged = |range: &'static str, if_range: &str| {
+        let mut q = get(&url).cookie(&r.cookie).header("range", range);
+        if !if_range.is_empty() {
+            q = q.header("if-range", if_range);
+        }
+        r.app.send(q)
+    };
+    let part = ranged("bytes=100-199", "").await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.bytes, FILM[100..200]);
+    assert_eq!(part.headers["content-range"].to_str().unwrap(), format!("bytes 100-199/{}", FILM.len()));
+    assert_eq!(part.headers["content-length"], "100");
+    let tail = ranged("bytes=150000-", &etag).await;
+    assert_eq!((tail.status, tail.bytes.as_slice()), (StatusCode::PARTIAL_CONTENT, &FILM[150_000..]));
+    let other = ranged("bytes=100-199", "\"another\"").await;
+    assert_eq!((other.status, other.bytes.len()), (StatusCode::OK, FILM.len()), "another file is sent whole");
+    let past = ranged("bytes=99999999-", "").await;
+    assert_eq!(past.status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(past.headers["content-range"].to_str().unwrap(), format!("bytes */{}", FILM.len()));
+
+    // It stays with its owner, and the name stays in that one header.
+    r.app.add_user("other", "other-password-1").await;
+    let other = r.app.login_as("other", "other-password-1").await;
+    assert_eq!(r.app.send(get(&url)).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.app.send(get(&url).cookie(&other)).await.status, StatusCode::NOT_FOUND);
+    let diag = ai_streams(&r, &id).await;
+    assert_eq!(diag["session"]["counters"]["downloads"], 0, "{diag}");
+    assert!(!diag.to_string().contains("Some.Movie"), "{diag}");
+}
+
+#[tokio::test]
+async fn a_download_is_cut_where_the_provider_has_nothing_and_the_page_can_tell() {
+    // Padding after the film's end: nothing plays it, so no article of it is cached before the download.
+    let mut padded = FILM.to_vec();
+    padded.resize(FILM.len() + 20 * PART, 7);
+    let r = rig_for([("Film.A.mkv", &padded), ("Film.B.mkv", FILM)]).await;
+    let started = r.start(&r.tokens[0]).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    for n in 15..=25 {
+        r.news.fault(&format!("a-{n}@t"), Fault::Missing);
+    }
+
+    let request = axum::http::Request::get(format!("/api/v1/stream/{id}/download"))
+        .header("cookie", &r.cookie)
+        .extension(axum::extract::ConnectInfo("127.0.0.1:1".parse::<std::net::SocketAddr>().unwrap()))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = r.app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "the head is out before the gap is known");
+    assert!(resp.into_body().collect().await.is_err(), "a body that errors never reaches its length");
+
+    let info = r.get(&format!("/api/v1/stream/{id}")).await;
+    assert_eq!(info.body["download_stopped"], true, "{}", info.raw);
+}
+
+#[tokio::test]
 async fn starting_the_same_release_again_joins_it_and_a_second_one_is_limited() {
     let r = rig(true).await;
     let first = r.start(&r.tokens[0]).await;
@@ -316,6 +392,13 @@ async fn an_unusable_release_fails_with_a_code_and_no_internal_detail() {
 }
 
 // ---- the read-only AI API's view of the streaming flow (docs/specs/streaming.md §13) ----
+
+/// The AI API's view of one stream.
+async fn ai_streams(r: &Rig, id: &str) -> Value {
+    let key = r.app.send(post("/api/v1/ai-keys", json!({ "name": "t" })).cookie(&r.cookie)).await;
+    assert_eq!(key.status, StatusCode::CREATED, "{}", key.raw);
+    ai(r, key.body["key"].as_str().unwrap(), &format!("/streams/{id}")).await.body
+}
 
 async fn ai(r: &Rig, key: &str, path: &str) -> Resp {
     r.app.send(get(&format!("/api/v1/ai{path}")).header("authorization", &format!("Bearer {key}"))).await

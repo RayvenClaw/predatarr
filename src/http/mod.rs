@@ -321,6 +321,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::stream::init_segment))
         .routes(routes!(routes::stream::media_segment))
         .routes(routes!(routes::stream::subtitles))
+        .routes(routes!(routes::stream::download_video))
         .routes(routes!(routes::nzb_library::list_saved_nzbs))
         .routes(routes!(routes::nzb_library::save_nzb))
         .routes(routes!(routes::nzb_library::rename_saved_nzb, routes::nzb_library::delete_saved_nzb))

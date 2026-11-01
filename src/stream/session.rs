@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,9 @@ use crate::vfs::release::{self, ReleaseError};
 /// Segments being built at this moment, in the whole process: a segment is built in memory (up to
 /// 384 MiB), so three at once bound what hostile content can make the server hold.
 static BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+
+/// Downloads at a time per session (docs/specs/streaming.md §20).
+const MAX_DOWNLOADS: usize = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -193,6 +196,8 @@ impl Phase {
 
 struct Ready {
     stream: Arc<Stream>,
+    /// The media file itself, for a download.
+    media: Arc<dyn ReadAt>,
     release_name: String,
     file_bytes: u64,
     gaps: Vec<Arc<Gaps>>,
@@ -228,6 +233,14 @@ pub struct Session {
     /// The media file, once the release is assembled.
     file: Mutex<Option<(String, StreamFile)>>,
     last_build_ms: AtomicU64,
+    /// Downloads running now.
+    downloads: AtomicUsize,
+    /// Stopped by its user while a download ran: it ends with the last download.
+    leaving: AtomicBool,
+    /// Stopped for good: a running download ends too.
+    ended: AtomicBool,
+    /// A download was cut because a gap appeared.
+    download_stopped: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -396,6 +409,8 @@ pub struct StreamInfo {
     pub saveable: bool,
     /// The NZB Library entry holding this NZB, if it is saved.
     pub library_id: Option<i64>,
+    /// A download was cut because the provider could not deliver part of the file.
+    pub download_stopped: bool,
 }
 
 impl Session {
@@ -453,6 +468,8 @@ impl Session {
                 segment_cache_entries: self.cache.len(),
                 segments_building: lock(&self.building).len(),
                 last_build_ms: self.last_build_ms.load(Ordering::Relaxed),
+                downloads: self.downloads.load(Ordering::Relaxed),
+                download_stopped: self.download_stopped.load(Ordering::Relaxed),
             },
         };
         if full { d } else { d.trimmed() }
@@ -490,6 +507,12 @@ impl Session {
         self.last_access.store(crate::now(), Ordering::Relaxed);
     }
 
+    /// Somebody asked for it: a stop that waited for a download is off.
+    fn resume(&self) {
+        self.leaving.store(false, Ordering::Release);
+        self.touch();
+    }
+
     /// The NZB behind this stream, once it arrived.
     pub fn source(&self) -> Option<Arc<NzbSource>> {
         lock(&self.source).clone()
@@ -509,6 +532,7 @@ impl Session {
             progress,
             saveable,
             library_id: None,
+            download_stopped: self.download_stopped.load(Ordering::Relaxed),
         };
         match &*phase {
             Phase::Failed(f) => info.failure = Some(f.clone()),
@@ -672,6 +696,97 @@ impl Session {
     }
 }
 
+/// One download of a stream's media file (docs/specs/streaming.md §20). While it lives the session
+/// outlives a stop by its user.
+pub struct Download {
+    session: Arc<Session>,
+    media: Arc<dyn ReadAt>,
+    gaps: Vec<Arc<Gaps>>,
+    gap_bytes: u64,
+    /// The file's name inside the release, and its container.
+    pub file_name: String,
+    pub container: String,
+}
+
+/// Why a download was not started or could not go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadError {
+    /// The session allows no more at a time.
+    Limit,
+    /// The file has a part nobody can deliver.
+    Gap,
+    /// The source is damaged.
+    Failed,
+    /// The session ended for good.
+    Ended,
+}
+
+fn gap_bytes(gaps: &[Arc<Gaps>]) -> u64 {
+    gaps.iter().map(|g| g.bytes.load(Ordering::Relaxed)).sum()
+}
+
+impl Session {
+    /// A download of the media file, once the stream is ready. Holding it is holding a slot.
+    pub fn download(self: &Arc<Self>) -> Option<Result<Download, DownloadError>> {
+        let r = self.ready()?;
+        let free = self
+            .downloads
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_DOWNLOADS).then_some(n.saturating_add(1)));
+        if free.is_err() {
+            return Some(Err(DownloadError::Limit));
+        }
+        let (file_name, container) =
+            lock(&self.file).as_ref().map(|(name, f)| (name.clone(), f.container.clone())).unwrap_or_default();
+        Some(Ok(Download {
+            session: Arc::clone(self),
+            media: r.media.own_reader().unwrap_or_else(|| Arc::clone(&r.media)),
+            gap_bytes: gap_bytes(&r.gaps),
+            gaps: r.gaps.clone(),
+            file_name,
+            container,
+        }))
+    }
+}
+
+impl Download {
+    pub fn len(&self) -> u64 {
+        self.media.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Fills `buf` from `off`. Bytes the provider could not deliver are never handed out as a
+    /// film: they end the download, which the browser then reports as failed.
+    pub async fn read(&self, off: u64, buf: &mut [u8]) -> Result<usize, DownloadError> {
+        if self.session.ended.load(Ordering::Relaxed) {
+            return Err(DownloadError::Ended);
+        }
+        let read = self.media.read_at(off, buf).await.map_err(|e| {
+            tracing::warn!(session = %self.session.id, error = %e, "a download read failed");
+            DownloadError::Failed
+        })?;
+        if gap_bytes(&self.gaps) != self.gap_bytes {
+            self.session.download_stopped.store(true, Ordering::Relaxed);
+            tracing::warn!(session = %self.session.id, off, "a download stopped at a gap in the file");
+            return Err(DownloadError::Gap);
+        }
+        self.session.touch();
+        Ok(read)
+    }
+}
+
+impl Drop for Download {
+    fn drop(&mut self) {
+        let s = &self.session;
+        // The last download of a stopped session: the next reap takes it.
+        if s.downloads.fetch_sub(1, Ordering::AcqRel) == 1 && s.leaving.load(Ordering::Acquire) {
+            s.last_access.store(0, Ordering::Relaxed);
+        }
+    }
+}
+
 /// Why a segment was not served.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentError {
@@ -747,7 +862,7 @@ impl<D: Dialer> Sessions<D> {
         let mut map = lock(&self.map);
         if let Some(existing) = map.values().find(|s| s.owner == owner && s.key == key).cloned() {
             if !existing.is_failed() {
-                existing.touch();
+                existing.resume();
                 return Ok(existing);
             }
             // A failed one is not handed out again: after fixing a provider or an indexer the same
@@ -755,9 +870,11 @@ impl<D: Dialer> Sessions<D> {
             map.remove(&existing.id);
             self.retire(&existing, "retried");
         }
-        // A failed session holds nothing, so it does not count toward the limits.
+        // A failed session holds nothing, so it does not count toward the limits. One that only
+        // finishes its downloads is the user's no longer, but it still loads the server.
         let live = |s: &&Arc<Session>| !s.is_failed();
-        if map.values().filter(live).filter(|s| s.owner == owner).count() >= self.limits.per_user {
+        let kept = |s: &&Arc<Session>| !s.leaving.load(Ordering::Acquire);
+        if map.values().filter(live).filter(kept).filter(|s| s.owner == owner).count() >= self.limits.per_user {
             return Err(CreateError::UserLimit);
         }
         if map.values().filter(live).count() >= self.limits.total {
@@ -786,6 +903,10 @@ impl<D: Dialer> Sessions<D> {
             progress: Arc::new(Progress::default()),
             file: Mutex::new(None),
             last_build_ms: AtomicU64::new(0),
+            downloads: AtomicUsize::new(0),
+            leaving: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            download_stopped: AtomicBool::new(false),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
@@ -815,15 +936,21 @@ impl<D: Dialer> Sessions<D> {
     /// The session `id`, if it belongs to `owner`.
     pub fn get(&self, id: &str, owner: &str) -> Option<Arc<Session>> {
         let s = lock(&self.map).get(id).filter(|s| s.owner == owner).cloned()?;
-        s.touch();
+        s.resume();
         Some(s)
     }
 
-    /// Stops a session at once.
+    /// Stops a session at once, or with its last download: a page that is left must not break what
+    /// the browser shows as running.
     pub fn remove(&self, id: &str, owner: &str) -> bool {
         let removed = {
             let mut map = lock(&self.map);
-            if map.get(id).is_some_and(|s| s.owner == owner) { map.remove(id) } else { None }
+            let Some(s) = map.get(id).filter(|s| s.owner == owner) else { return false };
+            s.leaving.store(true, Ordering::Release);
+            if s.downloads.load(Ordering::Acquire) > 0 {
+                return true;
+            }
+            map.remove(id)
         };
         match removed {
             Some(s) => {
@@ -887,6 +1014,7 @@ fn stop(s: &Session) {
     if let Some(h) = lock(&s.worker).take() {
         h.abort();
     }
+    s.ended.store(true, Ordering::Relaxed);
     s.cache.clear();
     *lock(&s.source) = None;
 }
@@ -952,6 +1080,7 @@ async fn prepare<D: Dialer, F, T>(
             s.progress.enter(Stage::Idle, 0);
             s.set(Phase::Ready(Arc::new(Ready {
                 stream: Arc::new(stream),
+                media: release.media,
                 release_name: release.name,
                 file_bytes,
                 gaps: release.gaps,
@@ -1169,6 +1298,87 @@ mod tests {
         wait_ready(&s).await;
         assert_eq!(sessions.reap(), 1);
         assert!(sessions.is_empty() && sessions.get(&s.id, "u").is_none());
+    }
+
+    async fn whole(d: &Download) -> Vec<u8> {
+        let mut out = vec![0u8; usize::try_from(d.len()).unwrap()];
+        assert_eq!(d.read(0, &mut out).await.unwrap(), out.len());
+        out
+    }
+
+    #[tokio::test]
+    async fn a_download_is_the_posted_file_and_only_two_run_at_once() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        assert!(s.download().is_none(), "nothing to send before the stream is ready");
+        wait_ready(&s).await;
+        let one = s.download().unwrap().unwrap();
+        assert_eq!((one.file_name.as_str(), one.container.as_str()), ("Film.2020.mkv", "ebml"));
+        assert_eq!(whole(&one).await, H264);
+        let two = s.download().unwrap().unwrap();
+        assert_eq!(s.download().unwrap().err(), Some(DownloadError::Limit));
+        assert_eq!(s.diag(false).counters.downloads, 2);
+        drop(one);
+        assert!(s.download().unwrap().is_ok(), "a slot comes back with its download");
+        drop(two);
+    }
+
+    #[tokio::test]
+    async fn a_stop_waits_for_the_download_and_lets_the_user_go_on() {
+        let (srv, sessions) = rig(Limits { idle: Duration::from_secs(60), ..Limits::default() });
+        let (a, b) = (film_nzb(&srv, "a-"), film_nzb(&srv, "b-"));
+        let s = sessions.create("u", 1, "a", async move { Ok(a) }).unwrap();
+        wait_ready(&s).await;
+        let d = s.download().unwrap().unwrap();
+        assert!(sessions.remove(&s.id, "u"));
+        assert_eq!(sessions.reap(), 0);
+        assert_eq!(whole(&d).await, H264, "the page was left, the download goes on");
+        let next = sessions.create("u", 1, "b", async move { Ok(b) });
+        assert!(next.is_ok(), "only the server's limit counts a stream that only finishes a download");
+        drop(d);
+        assert_eq!(sessions.reap(), 1, "the last download takes the stream with it");
+        assert_eq!(sessions.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn coming_back_calls_off_the_stop() {
+        let (srv, sessions) = rig(Limits { idle: Duration::from_secs(60), ..Limits::default() });
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        wait_ready(&s).await;
+        let d = s.download().unwrap().unwrap();
+        assert!(sessions.remove(&s.id, "u"));
+        assert!(sessions.get(&s.id, "u").is_some(), "the page was reloaded");
+        drop(d);
+        assert_eq!(sessions.reap(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_gap_ends_a_download_instead_of_reaching_the_file() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        wait_ready(&s).await;
+        let d = s.download().unwrap().unwrap();
+        let mut buf = [0u8; 100];
+        assert_eq!(d.read(0, &mut buf).await, Ok(100));
+        s.ready().unwrap().gaps[0].bytes.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(d.read(100, &mut buf).await, Err(DownloadError::Gap));
+        assert!(s.info().download_stopped && s.diag(false).counters.download_stopped);
+        assert_eq!(s.download().unwrap().unwrap().read(0, &mut buf).await, Ok(100), "a new one may try again");
+    }
+
+    #[tokio::test]
+    async fn ending_every_stream_ends_the_downloads() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        wait_ready(&s).await;
+        let d = s.download().unwrap().unwrap();
+        sessions.stop_all("settings_changed");
+        let mut buf = [0u8; 100];
+        assert_eq!(d.read(0, &mut buf).await, Err(DownloadError::Ended));
     }
 
     #[tokio::test]

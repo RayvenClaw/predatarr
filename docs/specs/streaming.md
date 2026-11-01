@@ -1366,3 +1366,69 @@ track, so it can exceed the film's segment count.
 Not verified: a real provider with a real RAR set (volumes, compressed and encrypted flags are tested
 on fixtures and the mock server only), and the stuck note in a browser against a really dead provider
 (tested on the model and the page with mocked answers).
+
+## 20. Downloading the video (written before the code)
+
+A viewer may want to keep what they are streaming. The watch page gets a Download video link once the
+stream is ready, also when this browser cannot play the film.
+
+**What is sent.** The media file as it was posted: unpacked, decrypted and joined, not remuxed and not
+converted. The fMP4 segments only exist for one audio choice at a time and drop the tracks a browser
+cannot use, while the file has them all. `Session::download` hands out the file behind the stream, so
+no second release is assembled, no second grab is spent and no temporary file is written. A compressed
+archive gets its own decoder (`ReadAt::own_reader`), because the player and a download at different
+places would otherwise restart the one decoder from the start of the film on every turn.
+
+**Route.** `GET /api/v1/stream/{id}/download`, the owner only like every stream route.
+`application/octet-stream`, so it is not gzipped and no browser opens it inline, with `Content-Disposition:
+attachment`, `Content-Length`, `Accept-Ranges`, and `ETag`. It answers `Range` as in §9.3, and `If-Range` so a
+browser can resume. 409 until the stream is ready. Read 4 MiB at a time, pulled by the client, so a
+slow client holds at most one chunk per download; a chunk is big enough to ask for many articles at
+once, which the player's readahead window cannot be relied on for: the player moves it around.
+
+**The name.** The release title from the indexer, with the extension of the file inside; obfuscated
+posts have useless file names. Without a title, the file's name. Without a usable extension, the
+container's. Only `search::file_name`'s safe characters reach the header. The name goes to the owner in
+that one header and nowhere else (the anonymity rule): the logged path holds the session id, the logs
+and the AI API hold counts.
+
+**A finished download is complete.** Playback zero-fills what cannot be had (§7). A download must not:
+the browser would report success on a film with holes, and during a provider outage every remaining
+article would turn into zeros at full speed. So when any gap appears, the response is cut. The declared
+length is not reached, the browser reports a failed download, and the page says why
+(`StreamInfo.download_stopped`) while it is open. A gap the player hits while a download runs cuts it too:
+the counters are per file, not per reader, and the download would most likely hit the same one. Rejected:
+carrying on and counting (a hole nobody sees), and retrying inside the route (the fetcher has already
+tried every provider). For a release with articles that are really gone, Save NZB hands it to a
+downloader that can repair it.
+
+**Lifetime.** The download keeps its session alive by touching it per chunk, so a download paused for
+longer than the idle time ends with the session. Leaving the page must not break a download the browser
+is showing as running, so a `DELETE` during a download only marks the session as leaving: it answers 204,
+stays registered until the last download ends, and is then reaped. Such a session counts toward the
+server's limit and not the user's, so the user can go on to the next film. It takes a request on the
+session to bring it back (reloading the page). Stopping streams for good (settings changed, shutdown) ends
+downloads too: a graceful shutdown waits for every response.
+
+Credentials are rechecked between chunks at the event stream's interval with the same `still_valid` and
+`stream_outlived`, so signing out ends a download. For a proxy user that means 15 minutes, after which a
+browser can resume through the proxy. Two downloads at a time per session (a resume can overlap its dead
+predecessor), then `429 download_limit`: a download manager's many ranges would compete with the player.
+
+The download and the player share the provider's connections. Nothing holds the download back for the
+player's sake; that is the user's own choice, and a slow film is what the page's stall note is for.
+
+**Not done.** A download of a file that cannot be streamed at all: only a ready stream has one, and an
+unplayable container fails before that.
+
+### 20.1 As built (2026-11-01)
+
+Verified with `docs/specs/streaming-probe/download.cjs` in real Chromium against the demo server: the
+browser saves `Demo.Film.2020.1080p.WEB.AV1-DUAL.mkv`, the page stays and the film plays on, the bytes
+are the Matroska file the route sends, no Content Security Policy violation. `tests/stream_api.rs` covers
+whole file, ranges, `If-Range`, the owner check, a body cut at a gap on a mock news server, and that the AI
+API shows counts and no name.
+
+Not verified: a real provider or a real film of many gigabytes, speed beside a running player, a browser's
+resume after a broken connection (the server side of it is tested), and iPhone Safari or the installed
+app. `Kind` cannot tell WebM from Matroska, so a file without an extension of its own is named `.mkv`.

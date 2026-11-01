@@ -144,6 +144,10 @@ impl ReadAt for SeqFile {
             Ok(n)
         })
     }
+
+    fn own_reader(&self) -> Option<Arc<dyn ReadAt>> {
+        Some(Arc::new(SeqFile::with_window(self.len, Arc::clone(&self.inner.make), self.inner.window)))
+    }
 }
 
 #[cfg(test)]
@@ -170,6 +174,21 @@ mod tests {
 
     fn byte(i: usize) -> u8 {
         (i * 7 + i / 251) as u8
+    }
+
+    #[tokio::test]
+    async fn an_own_reader_does_not_restart_the_other_one() {
+        let starts = Arc::new(AtomicUsize::new(0));
+        let total = 200_000;
+        let player: Arc<dyn ReadAt> = Arc::new(file(total, 1000, &starts));
+        let download = player.own_reader().unwrap();
+        let mut buf = [0u8; 100];
+        for round in 0..20 {
+            player.read_at(100_000 + round * 100, &mut buf).await.unwrap();
+            download.read_at(round * 100, &mut buf).await.unwrap();
+            assert_eq!(buf[7], byte(round as usize * 100 + 7));
+        }
+        assert_eq!(starts.load(Ordering::SeqCst), 2, "one decoder each, started once");
     }
 
     fn file(total: usize, window: usize, starts: &Arc<AtomicUsize>) -> SeqFile {

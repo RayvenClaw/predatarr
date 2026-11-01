@@ -7,25 +7,35 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Instant;
 
+use bytes::Bytes;
+use futures_util::stream;
+use tokio::sync::watch;
+
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::header::{ACCEPT_RANGES, CACHE_CONTROL, CONTENT_RANGE, CONTENT_TYPE, RANGE};
+use axum::http::header::{
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_RANGE,
+    RANGE,
+};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
+use super::search::file_name;
 use super::torznab::grab;
 use super::valid_id;
 use crate::db::indexers::{self as indexer_db, IndexerRow, RequestAdd};
 use crate::db::usenet::{self as db, password_aad};
-use crate::http::auth::Principal;
+use crate::http::auth::{Principal, still_valid, stream_outlived};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::stats;
 use crate::secrets::SecretString;
 use crate::stream::hub::HubError;
-use crate::stream::session::{CreateError, SegmentError, Session, StreamFailure, StreamInfo, StreamProvider};
+use crate::stream::session::{
+    CreateError, Download, DownloadError, SegmentError, Session, StreamFailure, StreamInfo, StreamProvider,
+};
 use crate::stream::source::{Fetched, NzbSource};
 use crate::usenet::dialer::ProviderConfig;
 use crate::usenet::nzb;
@@ -35,6 +45,10 @@ const MAX_TOKEN: usize = 4096;
 const MAX_AUDIO_INDEX: usize = 255;
 
 const PLAYLIST: &str = "application/vnd.apple.mpegurl";
+/// Read per step of a download: at most this much of a film sits here per client.
+const DOWNLOAD_CHUNK: u64 = 4 << 20;
+/// The longest extension taken from a file's name.
+const MAX_EXTENSION: usize = 8;
 
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -449,9 +463,156 @@ pub async fn subtitles(
     Ok(ranged(&headers, doc.as_bytes().to_vec(), "text/vtt; charset=utf-8", "private, max-age=3600"))
 }
 
+/// The name a download is saved under: the indexer's title if there is one, since posted file names
+/// are often obfuscated, with the extension of the file itself.
+fn video_name(title: Option<&str>, file: &str, container: &str) -> String {
+    let stem_and_extension = file.rsplit_once('.').filter(|(stem, ext)| {
+        !stem.is_empty() && ext.len() <= MAX_EXTENSION && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+    });
+    let (stem, ext) = stem_and_extension.unwrap_or((file, container));
+    // Matroska and WebM share a kind; the first is what nearly every release is.
+    let ext = if ext == "ebml" { "mkv".to_owned() } else { ext.to_ascii_lowercase() };
+    let ext = if ext.is_empty() || !ext.bytes().all(|b| b.is_ascii_alphanumeric()) { "bin" } else { &ext };
+    file_name(Some(title.unwrap_or(stem)), ext)
+}
+
+/// What one response of a download reads from.
+struct Sending {
+    file: Download,
+    next: u64,
+    /// One past the last byte to send.
+    end: u64,
+    shutdown: watch::Receiver<bool>,
+    opened: Instant,
+    checked: Instant,
+    st: AppState,
+    headers: HeaderMap,
+    principal: Principal,
+}
+
+impl Sending {
+    /// The next chunk; `None` at the end. An error cuts the response short of its length, which is
+    /// how the browser learns that the file is not whole.
+    async fn chunk(&mut self) -> Option<Result<Bytes, std::io::Error>> {
+        let left = self.end.saturating_sub(self.next);
+        if left == 0 {
+            return None;
+        }
+        if self.checked.elapsed() >= self.st.stream_recheck {
+            self.checked = Instant::now();
+            let valid = still_valid(&self.st, &self.headers, &self.principal).await;
+            if !matches!(valid, Ok(true)) || stream_outlived(&self.principal, self.opened.elapsed()) {
+                return Some(Err(std::io::Error::other("the credentials no longer hold")));
+            }
+        }
+        let want = usize::try_from(left.min(DOWNLOAD_CHUNK)).unwrap_or(0);
+        let mut buf = vec![0u8; want];
+        let read = tokio::select! {
+            r = self.file.read(self.next, &mut buf) => r,
+            // A graceful shutdown waits for every response to finish, this one included.
+            _ = async { self.shutdown.wait_for(|down| *down).await.is_ok() } => Err(DownloadError::Ended),
+        };
+        match read {
+            Ok(n) if n == want => {
+                self.next = self.next.saturating_add(n as u64);
+                Some(Ok(Bytes::from(buf)))
+            }
+            Ok(_) | Err(_) => Some(Err(std::io::Error::other("the download stopped"))),
+        }
+    }
+}
+
+/// The media file itself, unpacked but not converted (docs/specs/streaming.md §20).
+#[utoipa::path(
+    get, path = "/api/v1/stream/{id}/download", tag = "streaming",
+    params(("id" = String, Path)),
+    responses(
+        (status = 200, content_type = "application/octet-stream"),
+        (status = 206, content_type = "application/octet-stream"),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "The stream is not ready yet"),
+        (status = 416, description = "The range lies outside the file"),
+        (status = 429, body = ErrorBody, description = "The stream already has as many downloads as it allows"),
+    ),
+)]
+pub async fn download_video(
+    State(st): State<AppState>,
+    principal: Principal,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Response, ApiError> {
+    let s = session_of(&st, &principal, &id).await?;
+    let file = s.download().ok_or_else(not_ready)?.map_err(|_| {
+        ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "download_limit",
+            "This video is already downloading. Wait for that download first.",
+        )
+    })?;
+    let len = file.len();
+    let etag = format!("\"{}\"", s.id);
+    // A file that may have changed would need sending whole; this one cannot change.
+    let same = headers.get(IF_RANGE).is_none_or(|v| v.as_bytes() == etag.as_bytes());
+    let asked = headers.get(RANGE).filter(|_| same).and_then(|v| v.to_str().ok());
+    let (start, end, partial) = match parse_range(asked, len) {
+        Slice::Whole => (0, len, false),
+        Slice::Part(a, b) => (a, b.saturating_add(1), true),
+        Slice::Unsatisfiable => {
+            let mut resp = Response::new(Body::empty());
+            *resp.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes */{len}")) {
+                resp.headers_mut().insert(CONTENT_RANGE, v);
+            }
+            return Ok(resp);
+        }
+    };
+    let name = video_name(s.source().and_then(|n| n.title.clone()).as_deref(), &file.file_name, &file.container);
+    let sending = Sending {
+        file,
+        next: start,
+        end,
+        shutdown: st.on_shutdown(),
+        opened: Instant::now(),
+        checked: Instant::now(),
+        st,
+        headers,
+        principal,
+    };
+    let body = stream::unfold(sending, |mut d| async move { d.chunk().await.map(|c| (c, d)) });
+    let mut resp = Response::new(Body::from_stream(body));
+    let h = resp.headers_mut();
+    h.insert(CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+    h.insert(CONTENT_LENGTH, HeaderValue::from(end.saturating_sub(start)));
+    h.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+    h.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    if let Ok(v) = HeaderValue::from_str(&etag) {
+        h.insert(ETAG, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+        h.insert(CONTENT_DISPOSITION, v);
+    }
+    if partial {
+        *resp.status_mut() = StatusCode::PARTIAL_CONTENT;
+        if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{}/{len}", end.saturating_sub(1))) {
+            resp.headers_mut().insert(CONTENT_RANGE, v);
+        }
+    }
+    Ok(resp)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_takes_the_title_and_the_extension_of_the_file() {
+        assert_eq!(video_name(Some("Film (2020) 1080p"), "a8f3.mkv", "mkv"), "Film_2020_1080p.mkv");
+        assert_eq!(video_name(None, "Film.2020.MP4", "mp4"), "Film.2020.mp4");
+        assert_eq!(video_name(Some("Film"), "a8f3", "ebml"), "Film.mkv");
+        assert_eq!(video_name(Some("Film"), "a.b c", "ts"), "Film.ts");
+        assert_eq!(video_name(Some("Film"), "a8f3", ""), "Film.bin");
+        assert_eq!(video_name(None, "../../etc\"passwd.mkv", "mkv"), "etc_passwd.mkv");
+    }
 
     #[test]
     fn single_ranges_are_understood_and_everything_else_is_ignored() {
