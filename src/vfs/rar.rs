@@ -26,6 +26,8 @@ const MAX_HEADER: usize = 1 << 20;
 /// Most blocks read from one volume.
 const MAX_BLOCKS: usize = 10_000;
 const MAX_NAME: usize = 4096;
+/// Why a key was not derived: its cost alone, or what the release's keys cost together.
+const KDF_REFUSED: &str = "encrypted archive with too costly a key derivation";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RarError {
@@ -470,10 +472,10 @@ async fn decrypt(key: &[u8], iv: [u8; 16], ct: Vec<u8>) -> Result<Vec<u8>, RarEr
 
 /// Runs a key derivation on the blocking pool.
 async fn derive<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'static) -> Result<T, RarError> {
-    tokio::task::spawn_blocking(f)
+    crate::panics::blocking(f)
         .await
-        .map_err(|_| RarError::Corrupt("key derivation"))?
-        .ok_or(RarError::Unsupported("encrypted archive with a key derivation above 2^22 iterations"))
+        .ok_or(RarError::Corrupt("key derivation"))?
+        .ok_or(RarError::Unsupported(KDF_REFUSED))
 }
 
 /// `n` rounded up to a whole AES block.
@@ -773,12 +775,12 @@ impl LazyCbc {
                 let index = self.ring.chosen().ok_or(ReadError::Corrupt("no password was chosen"))?;
                 let ring = Arc::clone(&self.ring);
                 let crypt = self.crypt;
-                let (key, iv): (Vec<u8>, [u8; 16]) = tokio::task::spawn_blocking(move || match crypt {
+                let (key, iv): (Vec<u8>, [u8; 16]) = crate::panics::blocking(move || match crypt {
                     Crypt::V5 { kdf, salt, iv, .. } => ring.key5(index, &salt, kdf).map(|k| (k.key.to_vec(), iv)),
                     Crypt::V4 { salt } => ring.key4(index, &salt).map(|k| (k.key.to_vec(), k.iv)),
                 })
                 .await
-                .map_err(|_| ReadError::Corrupt("key derivation"))?
+                .flatten()
                 .ok_or(ReadError::Corrupt("key derivation"))?;
                 let key = zeroize::Zeroizing::new(key);
                 CbcRead::new(Arc::clone(&self.ciphertext), key.as_slice(), iv, self.len)
@@ -1036,10 +1038,10 @@ async fn try_candidate(
         // RAR 5 with a check value: the header alone decides.
         if let Some(Crypt::V5 { kdf, salt, check: Some(stored), .. }) = f.pieces.first().and_then(|p| p.crypt) {
             let r = Arc::clone(ring);
-            let key = tokio::task::spawn_blocking(move || r.key5(index, &salt, kdf))
+            let key = crate::panics::blocking(move || r.key5(index, &salt, kdf))
                 .await
-                .map_err(|_| RarError::Corrupt("key derivation"))?
-                .ok_or(RarError::Unsupported("encrypted archive with a key derivation above 2^22 iterations"))?;
+                .ok_or(RarError::Corrupt("key derivation"))?
+                .ok_or(RarError::Unsupported(KDF_REFUSED))?;
             return Ok(stored.get(..8) == Some(&key.check[..]) && stored.get(8..) == Some(&check_sum(&key.check)[..]));
         }
         // Otherwise read the start of the file as it would be played.

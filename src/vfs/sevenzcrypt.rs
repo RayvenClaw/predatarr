@@ -125,9 +125,9 @@ impl Keys {
             return Ok(Arc::clone(k));
         }
         let (info, password) = (info.clone(), password.clone());
-        let key = tokio::task::spawn_blocking(move || derive_key(&info, &password))
+        let key = crate::panics::blocking(move || derive_key(&info, &password))
             .await
-            .map_err(|_| SevenZipError::Corrupt("key derivation was cancelled"))??;
+            .ok_or(SevenZipError::Corrupt("key derivation was cancelled"))??;
         let key = Arc::new(key);
         self.map.lock().unwrap_or_else(PoisonError::into_inner).insert(id, Arc::clone(&key));
         Ok(key)

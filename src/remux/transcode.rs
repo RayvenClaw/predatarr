@@ -83,6 +83,25 @@ fn encoder(width: u32, height: u32, fps_num: u32, fps_den: u32) -> Result<H264En
         .map_err(|e| ConvertError::Encode(e.to_string()))
 }
 
+/// The decoded pictures a segment needs. The ones before it are only counted: a file of tiny skipped
+/// pictures decodes each to a full copy, gigabytes for a few kilobytes of input.
+struct Wanted<T> {
+    skip: usize,
+    seen: usize,
+    frames: Vec<T>,
+}
+
+impl<T> Wanted<T> {
+    fn add(&mut self, pictures: impl IntoIterator<Item = T>) {
+        for picture in pictures {
+            if self.seen >= self.skip {
+                self.frames.push(picture);
+            }
+            self.seen = self.seen.saturating_add(1);
+        }
+    }
+}
+
 /// Decodes `packets` (the first is a keyframe) and encodes the pictures `skip .. skip + take` as
 /// H.264, each as a length-prefixed access unit; the first is an IDR picture. Pictures the decoder
 /// could not produce repeat the last one, so there are always `take`.
@@ -95,25 +114,25 @@ fn convert_blocking(
 ) -> Result<Vec<Vec<u8>>, ConvertError> {
     let want = skip.saturating_add(take);
     let mut dec = Mpeg4Decoder::with_config(&p.config).map_err(|e| ConvertError::Decode(e.to_string()))?;
-    let mut frames: Vec<Frame> = Vec::with_capacity(want.min(MAX_DECODED));
+    let mut wanted = Wanted { skip, seen: 0, frames: Vec::with_capacity(take.min(MAX_DECODED)) };
     for packet in packets {
         // A damaged picture is skipped: the decoder repeats the last one for the next packet.
         if let Ok(out) = dec.decode(packet) {
-            frames.extend(out);
+            wanted.add(out);
         }
-        if frames.len() >= want {
+        if wanted.seen >= want {
             break;
         }
     }
-    if frames.len() < want && at_end {
-        frames.extend(dec.flush());
+    if wanted.seen < want && at_end {
+        wanted.add(dec.flush());
     }
+    let frames = wanted.frames;
     let mut enc = encoder(p.width, p.height, p.fps_num, p.fps_den)?;
     let mut out = Vec::with_capacity(take);
     let mut last: Option<&Frame> = None;
     for k in 0..take {
-        let frame =
-            frames.get(skip.saturating_add(k)).or(last).ok_or(ConvertError::Decode("no picture decoded".into()))?;
+        let frame = frames.get(k).or(last).ok_or(ConvertError::Decode("no picture decoded".into()))?;
         if frame.width != p.width || frame.height != p.height || !frame.is_consistent() {
             return Err(ConvertError::Decode("the picture size changed".into()));
         }
@@ -136,14 +155,32 @@ pub async fn convert(
     if packets.len() > MAX_DECODED || take == 0 || take > MAX_DECODED {
         return Err(ConvertError::Unsupported("a segment with too many pictures"));
     }
-    let _slot = jobs().acquire().await.map_err(|_| ConvertError::Encode("shutting down".into()))?;
+    let slot = jobs().acquire().await.map_err(|_| ConvertError::Encode("shutting down".into()))?;
     let p = p.clone();
-    tokio::task::spawn_blocking(move || convert_blocking(&p, &packets, skip, take, at_end))
-        .await
-        .map_err(|_| ConvertError::Encode("the conversion was cancelled".into()))?
+    crate::panics::blocking(move || {
+        // Held by the work: a client that leaves does not stop it, so the slot must not free up.
+        let _slot = slot;
+        convert_blocking(&p, &packets, skip, take, at_end)
+    })
+    .await
+    .ok_or_else(|| ConvertError::Encode("the conversion failed".into()))?
 }
 
 /// How many extra packets to feed past the last wanted picture so reordered ones come out.
 pub fn lag() -> usize {
     LAG
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Wanted;
+
+    #[test]
+    fn pictures_before_the_segment_are_counted_not_kept() {
+        let mut w = Wanted { skip: 3, seen: 0, frames: Vec::new() };
+        w.add([0, 1]);
+        w.add([2, 3]);
+        w.add([4]);
+        assert_eq!((w.seen, w.frames), (5, vec![3, 4]));
+    }
 }

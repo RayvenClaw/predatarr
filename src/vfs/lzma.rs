@@ -537,6 +537,10 @@ impl Lzma2 {
                     let mut limited = Limited { inner: src, left: packed_left };
                     self.lzma.decode(&mut limited, out, want_now)?;
                     let produced = out.len() - before;
+                    // An end marker inside a chunk: nothing more can come, and the loop would spin.
+                    if produced == 0 {
+                        return Err(LzmaError::Corrupt);
+                    }
                     let packed_left = limited.left;
                     let unpacked_left = unpacked_left - produced;
                     if unpacked_left == 0 {
@@ -690,6 +694,106 @@ mod tests {
         assert_eq!(Lzma::new(&[93, 0, 0, 0, 0x80], None).err(), Some(LzmaError::DictTooLarge));
         assert_eq!(lzma2_dict_size(41), Err(LzmaError::BadProps));
         assert_eq!(lzma2_dict_size(0), Ok(4096));
+    }
+
+    /// The range coder's writing side, for symbols whose probabilities are all still at their start.
+    struct RangeEncoder {
+        low: u64,
+        range: u32,
+        cache: u8,
+        cache_size: u64,
+        out: Vec<u8>,
+    }
+
+    impl RangeEncoder {
+        fn new() -> Self {
+            RangeEncoder { low: 0, range: u32::MAX, cache: 0, cache_size: 1, out: Vec::new() }
+        }
+
+        fn shift_low(&mut self) {
+            if self.low < 0xFF00_0000 || self.low > 0xFFFF_FFFF {
+                let carry = (self.low >> 32) as u8;
+                let mut byte = self.cache;
+                for _ in 0..self.cache_size {
+                    self.out.push(byte.wrapping_add(carry));
+                    byte = 0xFF;
+                }
+                self.cache_size = 0;
+                self.cache = (self.low >> 24) as u8;
+            }
+            self.cache_size += 1;
+            self.low = (self.low & 0x00FF_FFFF) << 8;
+        }
+
+        fn normalize(&mut self) {
+            while self.range < 1 << 24 {
+                self.range <<= 8;
+                self.shift_low();
+            }
+        }
+
+        /// One bit under a probability that has not moved from 1/2.
+        fn bit(&mut self, bit: u32) {
+            let bound = (self.range >> 11) * 1024;
+            if bit == 0 {
+                self.range = bound;
+            } else {
+                self.low += u64::from(bound);
+                self.range -= bound;
+            }
+            self.normalize();
+        }
+
+        fn direct(&mut self, bit: u32) {
+            self.range >>= 1;
+            if bit == 1 {
+                self.low += u64::from(self.range);
+            }
+            self.normalize();
+        }
+
+        fn finish(mut self) -> Vec<u8> {
+            for _ in 0..5 {
+                self.shift_low();
+            }
+            self.out
+        }
+    }
+
+    /// An LZMA end marker as the first symbol of a stream.
+    fn end_marker() -> Vec<u8> {
+        let mut rc = RangeEncoder::new();
+        for bit in [1, 0] {
+            rc.bit(bit); // a match with a new distance
+        }
+        for _ in 0..4 {
+            rc.bit(0); // the shortest length
+        }
+        for _ in 0..6 {
+            rc.bit(1); // distance slot 63
+        }
+        for _ in 0..26 {
+            rc.direct(1);
+        }
+        for _ in 0..4 {
+            rc.bit(1); // together the distance 0xFFFF_FFFF
+        }
+        rc.finish()
+    }
+
+    #[test]
+    fn an_end_marker_inside_an_lzma2_chunk_is_corrupt_rather_than_endless() {
+        let packed = end_marker();
+        let mut data = vec![0xE0, 0, 0xFF];
+        data.extend(u16::try_from(packed.len() - 1).unwrap().to_be_bytes());
+        data.push(93);
+        data.extend(packed);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(lzma2(&data, 8, 1024));
+        });
+        let result = finished.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(result, Ok(Err(LzmaError::Corrupt)), "the decoder has to return");
     }
 
     #[test]

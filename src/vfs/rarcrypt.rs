@@ -6,6 +6,7 @@
 //! header alone. RAR 3/4 stores none: the caller decides by what the decrypted bytes look like.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hmac::{Hmac, KeyInit, Mac};
@@ -123,10 +124,17 @@ pub fn derive4(password: &str, salt: &[u8; 8]) -> Key4 {
 /// blocking pool.
 pub struct KeyRing {
     passwords: Vec<Password>,
+    /// Hash rounds spent on keys so far, against [`MAX_ROUNDS_SPENT`].
+    spent: AtomicU64,
     chosen: Mutex<Option<usize>>,
     cache5: Mutex<HashMap<Id5, Arc<Key5>>>,
     cache4: Mutex<HashMap<Id4, Arc<Key4>>>,
 }
+
+/// Hash rounds one release may spend on keys: eight keys at the highest cost, or thousands at the
+/// usual one. A real archive has one salt; thousands of files each with their own and the highest
+/// cost would pin a core for hours.
+const MAX_ROUNDS_SPENT: u64 = 1 << 25;
 
 /// What a derived key depends on: the password (by index), the salt, and for RAR 5 the iteration count.
 type Id5 = (usize, [u8; 16], u8);
@@ -136,6 +144,7 @@ impl KeyRing {
     pub fn new(passwords: &[Password]) -> Arc<KeyRing> {
         Arc::new(KeyRing {
             passwords: passwords.to_vec(),
+            spent: AtomicU64::new(0),
             chosen: Mutex::new(None),
             cache5: Mutex::new(HashMap::new()),
             cache4: Mutex::new(HashMap::new()),
@@ -144,6 +153,15 @@ impl KeyRing {
 
     pub fn is_empty(&self) -> bool {
         self.passwords.is_empty()
+    }
+
+    /// Books `rounds` hash rounds; false when that goes over the release's budget.
+    fn spend(&self, rounds: u64) -> bool {
+        self.spent
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |s| {
+                s.checked_add(rounds).filter(|t| *t <= MAX_ROUNDS_SPENT)
+            })
+            .is_ok()
     }
 
     pub fn len(&self) -> usize {
@@ -169,6 +187,9 @@ impl KeyRing {
             return Some(Arc::clone(k));
         }
         let pw = self.passwords.get(index)?;
+        if !self.spend(1u64.checked_shl(u32::from(log2))?) {
+            return None;
+        }
         let k = Arc::new(derive5(pw.as_str().as_bytes(), salt, log2)?);
         self.cache5.lock().unwrap_or_else(PoisonError::into_inner).insert(id, Arc::clone(&k));
         Some(k)
@@ -180,6 +201,9 @@ impl KeyRing {
             return Some(Arc::clone(k));
         }
         let pw = self.passwords.get(index)?;
+        if !self.spend(u64::from(ROUNDS4)) {
+            return None;
+        }
         let k = Arc::new(derive4(pw.as_str(), salt));
         self.cache4.lock().unwrap_or_else(PoisonError::into_inner).insert(id, Arc::clone(&k));
         Some(k)
@@ -192,6 +216,17 @@ mod tests {
     use std::time::Instant;
 
     use super::*;
+
+    #[test]
+    fn the_keys_of_a_release_share_one_budget() {
+        let ring = KeyRing::new(&[Password::new("pw").unwrap()]);
+        assert!(ring.key5(0, &[1; 16], 10).is_some());
+        ring.spent.store(MAX_ROUNDS_SPENT - 1024, Ordering::Relaxed);
+        assert!(ring.key5(0, &[1; 16], 10).is_some(), "a known key costs nothing");
+        assert!(ring.key5(0, &[2; 16], 10).is_some(), "the last rounds are spent");
+        assert!(ring.key5(0, &[3; 16], 1).is_none());
+        assert!(ring.key4(0, &[3; 8]).is_none());
+    }
 
     // Salt and stored check value of tests/fixtures/rar-enc/rar5_p_m0.rar (`rar` 7.23, password
     // "correct-horse-1", 2^15 iterations).

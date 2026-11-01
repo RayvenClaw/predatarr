@@ -4,6 +4,13 @@
 
 use bytes::Bytes;
 
+/// What a cluster may cost beyond its own bytes: its frames' bookkeeping and the stripped headers
+/// put back, at most this many times its size. Laced empty blocks and a long stripped header would
+/// otherwise turn a megabyte of file into gigabytes of frames.
+const MAX_GROWTH: usize = 2;
+/// Allowance for the smallest clusters, where bookkeeping can exceed the data honestly.
+const GROWTH_FLOOR: usize = 64 << 10;
+
 use super::ebml::{self, children, read_head, read_vint, uint};
 use super::mkv::MkvError;
 
@@ -40,6 +47,8 @@ pub fn parse_cluster(cluster: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>,
     let end = head.head_len.checked_add(size).ok_or(MkvError::Corrupt("cluster size"))?;
     let body = cluster.get(head.head_len..end).ok_or(MkvError::Corrupt("cluster is cut short"))?;
 
+    let budget = cluster.len().saturating_mul(MAX_GROWTH).saturating_add(GROWTH_FLOOR);
+    let mut copied = 0usize;
     let mut base: i64 = 0;
     let mut out = Vec::new();
     for el in children(body) {
@@ -49,7 +58,9 @@ pub fn parse_cluster(cluster: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>,
                 base = i64::try_from(uint(el.body).ok_or(MkvError::Corrupt("cluster timecode"))?)
                     .map_err(|_| MkvError::Corrupt("cluster timecode"))?
             }
-            ebml::SIMPLE_BLOCK => parse_block(cluster, el.body, base, None, None, rules, &mut out)?,
+            ebml::SIMPLE_BLOCK => {
+                copied = copied.saturating_add(parse_block(cluster, el.body, base, None, None, rules, &mut out)?);
+            }
             ebml::BLOCK_GROUP => {
                 let mut block = None;
                 let mut duration = None;
@@ -65,16 +76,21 @@ pub fn parse_cluster(cluster: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>,
                 }
                 if let Some(b) = block {
                     // A block that references no other is a keyframe.
-                    parse_block(cluster, b, base, Some(!has_reference), duration, rules, &mut out)?;
+                    let keyframe = Some(!has_reference);
+                    copied = copied.saturating_add(parse_block(cluster, b, base, keyframe, duration, rules, &mut out)?);
                 }
             }
             _ => {}
+        }
+        if out.len().saturating_mul(size_of::<Frame>()).saturating_add(copied) > budget {
+            return Err(MkvError::Unsupported("a cluster that expands too far"));
         }
     }
     Ok(out)
 }
 
 /// `keyframe`: `Some` for a `Block` inside a group; a `SimpleBlock` carries the flag itself.
+/// Returns the bytes copied rather than sliced out of the cluster.
 fn parse_block(
     cluster: &Bytes,
     block: &[u8],
@@ -83,9 +99,9 @@ fn parse_block(
     duration: Option<u64>,
     rules: &[TrackRule],
     out: &mut Vec<Frame>,
-) -> Result<(), MkvError> {
+) -> Result<usize, MkvError> {
     let (track, n) = read_vint(block)?;
-    let Some(rule) = rules.iter().find(|r| r.number == track) else { return Ok(()) };
+    let Some(rule) = rules.iter().find(|r| r.number == track) else { return Ok(0) };
     let rest = block.get(n..).ok_or(MkvError::Corrupt("block is cut short"))?;
     let rel = rest.get(..2).ok_or(MkvError::Corrupt("block is cut short"))?;
     let rel = i16::from_be_bytes([rel.first().copied().unwrap_or(0), rel.get(1).copied().unwrap_or(0)]);
@@ -94,10 +110,14 @@ fn parse_block(
     let key = keyframe.unwrap_or(flags & 0x80 != 0);
     let time = base.checked_add(i64::from(rel)).ok_or(MkvError::Corrupt("block time"))?;
     let frames = split_lacing((flags >> 1) & 0x3, payload)?;
+    let mut copied = 0usize;
     for (i, f) in frames.into_iter().enumerate() {
         let part = payload.get(f.0..f.1).ok_or(MkvError::Corrupt("lace sizes"))?;
         let data = match &rule.strip {
-            Some(prefix) => Bytes::from([prefix.as_slice(), part].concat()),
+            Some(prefix) => {
+                copied = copied.saturating_add(prefix.len()).saturating_add(part.len());
+                Bytes::from([prefix.as_slice(), part].concat())
+            }
             None => cluster.slice_ref(part),
         };
         let step = rule
@@ -115,7 +135,7 @@ fn parse_block(
             data,
         });
     }
-    Ok(())
+    Ok(copied)
 }
 
 /// The `(start, end)` of each frame in `payload` for lacing mode 0 (none), 1 (Xiph), 2 (fixed),
@@ -299,6 +319,31 @@ mod tests {
         let r = TrackRule { number: 1, strip: Some(vec![9, 9]), frame_units: None };
         let f = parse_cluster(&cluster(0, &[simple_block(1, 0, 0x80, b"rest")]), &[r]).unwrap();
         assert_eq!(&f[0].data[..], &[9, 9, b'r', b'e', b's', b't']);
+    }
+
+    #[test]
+    fn a_cluster_cannot_expand_without_limit() {
+        // Empty blocks, each repeating a stripped header.
+        let r = TrackRule { number: 1, strip: Some(vec![9; 4096]), frame_units: None };
+        let blocks = vec![simple_block(1, 0, 0, b""); 100_000];
+        assert_eq!(
+            parse_cluster(&cluster(0, &blocks), &[r]),
+            Err(MkvError::Unsupported("a cluster that expands too far"))
+        );
+        // 256 empty frames from every laced block, without any stripping.
+        let blocks = vec![simple_block(1, 0, 0b100, &[255]); 100_000];
+        let c = cluster(0, &blocks);
+        assert_eq!(parse_cluster(&c, &[rule(1)]), Err(MkvError::Unsupported("a cluster that expands too far")));
+        // The other track's blocks cost nothing.
+        assert_eq!(parse_cluster(&c, &[rule(2)]), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn small_frames_stay_within_the_budget() {
+        // Five seconds of 20 ms audio frames of 40 bytes, with a short stripped header.
+        let r = TrackRule { number: 1, strip: Some(vec![0x0F, 0xFF]), frame_units: None };
+        let c = cluster(0, &vec![simple_block(1, 0, 0x80, &[7; 40]); 250]);
+        assert_eq!(parse_cluster(&c, &[r]).unwrap().len(), 250);
     }
 
     #[test]

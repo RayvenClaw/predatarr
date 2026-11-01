@@ -12,6 +12,10 @@ const MAX_EBML_HEADER: u64 = 1 << 10;
 /// Top-level elements walked before the first cluster.
 const MAX_TOP_LEVEL: usize = 1000;
 const MAX_TRACKS_COUNT: usize = 256;
+/// The longest language tag: RFC 5646's own bound.
+const MAX_LANGUAGE: usize = 35;
+/// A stripped header is a few bytes the codec repeats in every frame.
+const MAX_HEADER_STRIP: usize = 4 << 10;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MkvError {
@@ -360,8 +364,12 @@ fn parse_track(body: &[u8]) -> Result<Track, MkvError> {
             ebml::CODEC_ID => t.codec_id = text(e.body),
             ebml::CODEC_PRIVATE => t.codec_private = e.body.to_vec(),
             ebml::DEFAULT_DURATION => t.default_duration_ns = uint(e.body).filter(|d| *d > 0),
-            ebml::LANGUAGE => t.language = text(e.body),
-            ebml::LANGUAGE_BCP47 => bcp47 = Some(text(e.body)),
+            ebml::LANGUAGE => {
+                if let Some(l) = language_tag(e.body) {
+                    t.language = l;
+                }
+            }
+            ebml::LANGUAGE_BCP47 => bcp47 = language_tag(e.body),
             ebml::NAME => t.name = text(e.body),
             ebml::FLAG_DEFAULT => t.default = uint(e.body) != Some(0),
             ebml::FLAG_FORCED => t.forced = uint(e.body) == Some(1),
@@ -422,6 +430,13 @@ fn parse_audio(body: &[u8]) -> Result<AudioInfo, MkvError> {
     Ok(a)
 }
 
+/// A language tag as the format defines it. Anything else is free text, which could hold a title,
+/// and languages go where a stream's names may not: the diagnostics keep them.
+fn language_tag(body: &[u8]) -> Option<String> {
+    let tag = text(body);
+    (tag.len() <= MAX_LANGUAGE && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then_some(tag)
+}
+
 /// Header stripping is supported; any other compression or encryption marks the track unusable.
 fn parse_encodings(body: &[u8], t: &mut Track) -> Result<(), MkvError> {
     let encodings: Vec<_> =
@@ -452,6 +467,8 @@ fn parse_encodings(body: &[u8], t: &mut Track) -> Result<(), MkvError> {
     }
     if kind == 1 {
         t.unsupported = Some("encrypted track");
+    } else if algo == 3 && settings.len() > MAX_HEADER_STRIP {
+        t.unsupported = Some("a long stripped header");
     } else if algo == 3 {
         t.header_strip = Some(settings);
     } else {
@@ -597,6 +614,13 @@ mod tests {
             bad[at] ^= (s >> 20) as u8 | 1;
             let _ = open(&MemFile(bad)).await;
         }
+    }
+
+    #[test]
+    fn language_tags_are_tags_and_nothing_else() {
+        assert_eq!(language_tag(b"pt-BR").as_deref(), Some("pt-BR"));
+        assert_eq!(language_tag(b"The Film (2027)"), None);
+        assert_eq!(language_tag(&[b'a'; 36]), None);
     }
 
     #[test]

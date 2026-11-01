@@ -29,6 +29,11 @@ const SKIPPED_EXTENSIONS: &[&str] =
 const MAX_PROBED_FILES: usize = 2000;
 /// Entries of a 7z archive looked into when searching for the film.
 const MAX_7Z_PROBED: usize = 200;
+/// File headers of a whole RAR release. A volume holds thousands, and a release can name the same
+/// small article as every one of its volumes.
+const MAX_RAR_FILES: usize = 100_000;
+/// Files of a RAR release looked into, the largest first. Each costs a read.
+const MAX_RAR_PROBED: usize = 2000;
 
 fn skipped_by_name(f: &NzbFile) -> bool {
     f.name_from_subject()
@@ -466,6 +471,14 @@ fn rar_error(e: RarError) -> ReleaseError {
     }
 }
 
+/// Cuts a list longer than `keep` down to its `keep` largest entries. A shorter one stays in order.
+fn largest_first<T>(list: &mut Vec<T>, keep: usize, size: impl Fn(&T) -> u64) {
+    if list.len() > keep {
+        list.sort_by_key(|t| std::cmp::Reverse(size(t)));
+        list.truncate(keep);
+    }
+}
+
 async fn from_rar<'a, D: Dialer>(
     rars: &[&'a Probed<D>],
     passwords: &[Password],
@@ -478,9 +491,16 @@ async fn from_rar<'a, D: Dialer>(
     // The indexer's passwords, the one that fits is found once and used for every volume.
     let ring = KeyRing::new(passwords);
     let mut volumes: Vec<(&Probed<D>, Volume)> = Vec::with_capacity(ordered.len());
+    let mut files = 0usize;
     for p in ordered {
         match rar::read_volume_with(p.file.as_ref(), &ring).await {
-            Ok(v) => volumes.push((p, v)),
+            Ok(v) => {
+                files = files.saturating_add(v.files.len());
+                if files > MAX_RAR_FILES {
+                    return Err(ReleaseError::Unsupported("a RAR release with this many files".into()));
+                }
+                volumes.push((p, v));
+            }
             Err(e @ (RarError::Unsupported(_) | RarError::NeedsPassword | RarError::WrongPassword)) => {
                 return Err(rar_error(e));
             }
@@ -493,7 +513,8 @@ async fn from_rar<'a, D: Dialer>(
         volumes.sort_by_key(|(p, v)| (v.number.unwrap_or(0), p.nzb_index));
     }
     let headers: Vec<Volume> = volumes.iter().map(|(_, v)| v.clone()).collect();
-    let inner = rar::assemble(&headers).map_err(rar_error)?;
+    let mut inner = rar::assemble(&headers).map_err(rar_error)?;
+    largest_first(&mut inner, MAX_RAR_PROBED, |f| f.size);
 
     let sources: Vec<Arc<dyn ReadAt>> = volumes.iter().map(|(p, _)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
     // Encrypted files: settle which password opens them before anything is read.
@@ -530,6 +551,16 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn only_a_long_list_is_cut_and_the_largest_stay() {
+        let mut short = vec![1u64, 3, 2];
+        largest_first(&mut short, 3, |n| *n);
+        assert_eq!(short, [1, 3, 2]);
+        let mut long = vec![1u64, 4, 2, 3];
+        largest_first(&mut long, 2, |n| *n);
+        assert_eq!(long, [4, 3]);
+    }
     use crate::usenet::fetch::{FetchConfig, ProviderSlot};
     use crate::usenet::mock::{Fault, MockDialer, MockServer};
     use crate::usenet::pool::{Pool, PoolConfig};

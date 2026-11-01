@@ -431,6 +431,9 @@ fn read_substreams(c: &mut Cur, folders: &[RawFolder]) -> Result<Subs> {
         for n in &mut counts {
             *n = c.count()?;
         }
+        if counts.iter().try_fold(0usize, |sum, n| sum.checked_add(*n)).is_none_or(|sum| sum > MAX_ITEMS) {
+            return Err(SevenZipError::Unsupported("too many files"));
+        }
         id = c.byte()?;
     }
     let mut out: Vec<Vec<(u64, Option<u32>)>> = Vec::with_capacity(folders.len());
@@ -552,10 +555,17 @@ async fn decode_header_folder(
     let packed = read_exact(src, f.pack_off, f.pack_size).await?;
     let want = usize::try_from(f.unpack_size).unwrap_or(usize::MAX);
     let Some(aes) = f.aes() else {
-        let mut dec = Decoder::new(SliceBytes::new(packed), f)?;
-        let mut out = Vec::new();
-        dec.produce_detailed(want, &mut out)
-            .map_err(|_| SevenZipError::Corrupt("the encoded header does not decode"))?;
+        let folder = f.clone();
+        // Up to 64 MiB of decompression: not on the runtime's threads.
+        let out = crate::panics::blocking(move || {
+            let mut dec = Decoder::new(SliceBytes::new(packed), &folder)?;
+            let mut out = Vec::new();
+            dec.produce_detailed(want, &mut out)
+                .map_err(|_| SevenZipError::Corrupt("the encoded header does not decode"))?;
+            Ok::<_, SevenZipError>(out)
+        })
+        .await
+        .ok_or(SevenZipError::Corrupt("the encoded header does not decode"))??;
         if f.crc.is_some_and(|crc| crc32(&out) != crc) {
             return Err(SevenZipError::Corrupt("encoded header checksum"));
         }
@@ -1049,6 +1059,16 @@ impl<S: ByteSource + Send> Decoder<S> {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn substream_counts_add_up_to_the_file_limit_at_most() {
+        let folder = RawFolder { coders: vec![], bind: vec![], packed: vec![], unpack_sizes: vec![], crc: None };
+        // One number, 100 001 in 7z's variable length form, then bytes enough for `count`.
+        let mut h = vec![NUM_UNPACK_STREAM, 0xC1, 0xA1, 0x86];
+        h.resize(200_000, 0);
+        let r = read_substreams(&mut Cur::new(&h), &[folder]);
+        assert!(matches!(r, Err(SevenZipError::Unsupported("too many files"))));
+    }
     use crate::vfs::read::MemFile;
     use crate::vfs::sevenzcrypt::derive_key;
 

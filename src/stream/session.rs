@@ -918,14 +918,16 @@ impl<D: Dialer> Sessions<D> {
         let readahead = self.readahead;
         let worker = Arc::clone(&session);
         let opts = OpenOptions { convert_video: self.convert_video.load(Ordering::Relaxed) };
-        let job = tokio::spawn(async move { prepare(&worker, &fetcher, readahead, nzb, opts).await });
+        // Caught here: a task does not inherit the request's catch, and the panic hook would exit.
+        let job =
+            tokio::spawn(crate::panics::catch_async(
+                async move { prepare(&worker, &fetcher, readahead, nzb, opts).await },
+            ));
         *lock(&session.worker) = Some(job.abort_handle());
         // A panic in the job fails this session only.
         let watched = Arc::clone(&session);
         tokio::spawn(async move {
-            if let Err(e) = job.await
-                && e.is_panic()
-            {
+            if matches!(job.await, Ok(None)) {
                 tracing::error!(session = %watched.id, "stream preparation panicked");
                 watched.set(Phase::Failed(
                     StreamFailure::new("internal", "Something went wrong preparing the stream.")

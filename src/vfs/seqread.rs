@@ -134,9 +134,9 @@ impl ReadAt for SeqFile {
             let flag = Arc::new(AtomicBool::new(false));
             let _abandon = Abandon(Arc::clone(&flag));
             let handle = Handle::current();
-            let data = tokio::task::spawn_blocking(move || inner.read(handle, off, n, &flag))
+            let data = crate::panics::blocking(move || inner.read(handle, off, n, &flag))
                 .await
-                .map_err(|_| ReadError::Corrupt("decoder task"))??;
+                .ok_or(ReadError::Corrupt("decoder task"))??;
             if data.len() != n {
                 return Err(ReadError::Corrupt("short decode"));
             }

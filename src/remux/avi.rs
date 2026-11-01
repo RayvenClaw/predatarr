@@ -36,6 +36,8 @@ const MAX_HOPS: usize = 64;
 const MAX_STREAMS: usize = 100;
 /// Index chunks read at the same time.
 const IX_PARALLEL: usize = 32;
+/// An index chunk this size holds some 100 000 entries, more than a real one.
+const IX_SMALL: u32 = 1 << 20;
 
 /// One data chunk of a stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,7 +410,9 @@ pub async fn open(src: &dyn ReadAt) -> Result<AviFile, AviError> {
     for ti in 0..tracks.len() {
         let entries = tracks.get(ti).map(|t| t.super_index.clone()).unwrap_or_default();
         let mut chunks: Vec<Chunk> = Vec::new();
-        for group in entries.chunks(IX_PARALLEL) {
+        // Large ones one at a time, so the chunk limit stops the reads before they all add up.
+        let parallel = if entries.iter().any(|(_, size)| *size > IX_SMALL) { 1 } else { IX_PARALLEL };
+        for group in entries.chunks(parallel) {
             let parts = join_all(group.iter().map(|(off, size)| read_ix(src, *off, *size))).await;
             for part in parts {
                 chunks.extend(part?);

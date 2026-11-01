@@ -55,6 +55,12 @@ pub fn catch<R>(f: impl FnOnce() -> R) -> Option<R> {
     panic::catch_unwind(AssertUnwindSafe(f)).ok()
 }
 
+/// Runs `f` on the blocking pool, turning a panic into `None`. For work on untrusted bytes, whose
+/// failure must stay the failure of that one stream.
+pub async fn blocking<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> Option<R> {
+    tokio::task::spawn_blocking(move || catch(f)).await.ok().flatten()
+}
+
 /// Runs a request's future, turning a panic into `None`. Only the future's own polls count: work it
 /// hands to another task or a blocking thread still exits the process on a panic.
 pub async fn catch_async<F: Future>(f: F) -> Option<F::Output> {
@@ -74,6 +80,19 @@ mod tests {
         assert!(!recoverable(), "the depth is back to zero");
         assert_eq!(catch(|| catch(|| -> u8 { panic!("inner") })), Some(None));
         assert!(!recoverable());
+    }
+
+    #[tokio::test]
+    async fn blocking_work_comes_back_or_reports_its_panic() {
+        assert_eq!(blocking(|| 7).await, Some(7));
+        assert_eq!(blocking(recoverable).await, Some(true));
+        assert_eq!(blocking(|| -> u8 { panic!("boom") }).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_task_can_keep_its_panic_to_itself() {
+        let job = tokio::spawn(catch_async(async { panic!("boom") }));
+        assert!(matches!(job.await, Ok(None::<()>)));
     }
 
     #[tokio::test]

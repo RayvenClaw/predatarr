@@ -49,11 +49,14 @@ impl FileLayout {
             return Err(LayoutError::TooManyParts);
         }
         let parts = parts as u32;
-        let mut ids: Vec<Option<String>> = vec![None; parts as usize];
+        if let Some(s) = segments.iter().find(|s| s.number == 0 || s.number > parts) {
+            return Err(LayoutError::SegmentBeyondEnd(s.number));
+        }
+        // As long as the NZB's list, not the size an article claims: one small article can claim
+        // the most parts for every file of a release.
+        let listed = segments.iter().map(|s| s.number as usize).max().unwrap_or(0);
+        let mut ids: Vec<Option<String>> = vec![None; listed];
         for s in segments {
-            if s.number == 0 || s.number > parts {
-                return Err(LayoutError::SegmentBeyondEnd(s.number));
-            }
             if let Some(slot) = ids.get_mut((s.number as usize).saturating_sub(1)) {
                 *slot = Some(s.id.clone());
             }
@@ -139,6 +142,14 @@ mod tests {
 
     fn segs(numbers: &[u32]) -> Vec<Segment> {
         numbers.iter().map(|&n| Segment { number: n, bytes: 1, id: format!("s{n}@t") }).collect()
+    }
+
+    #[test]
+    fn the_list_costs_what_the_nzb_lists_not_what_an_article_claims() {
+        let l = FileLayout::new(100_000, 1, &segs(&[1])).unwrap();
+        assert_eq!((l.parts(), l.ids.len()), (100_000, 1));
+        assert_eq!((l.id(1), l.id(2), l.id(100_000)), (Some("s1@t"), None, None));
+        assert_eq!(l.ids_between(1, 100_000).count(), 1);
     }
 
     #[test]
