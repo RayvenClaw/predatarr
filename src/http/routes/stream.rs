@@ -319,7 +319,7 @@ impl AsRef<[u8]> for Segment {
 }
 
 /// A media response honouring a single `Range`.
-fn ranged(headers: &HeaderMap, body: Bytes, content_type: &'static str, cache: &'static str) -> Response {
+pub(super) fn ranged(headers: &HeaderMap, body: Bytes, content_type: &'static str, cache: &'static str) -> Response {
     let len = body.len() as u64;
     let asked = headers.get(RANGE).and_then(|v| v.to_str().ok());
     match parse_range(asked, len) {

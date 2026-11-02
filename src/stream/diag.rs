@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use super::session::StreamReady;
 use crate::usenet::nzb::Nzb;
+use crate::vfs::contents::Contents;
 use crate::vfs::health::{Health, Verdict};
 use crate::vfs::progress::Work;
 use crate::vfs::release::Release;
@@ -169,6 +170,26 @@ pub struct Counters {
     pub download_stopped: bool,
 }
 
+/// What a release holds, by class; no name.
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowseSummary {
+    pub videos: usize,
+    pub images: usize,
+    pub books: usize,
+    pub others: usize,
+    /// The release holds more files than were looked into.
+    pub truncated: bool,
+    /// Pictures and parts of books handed to the page.
+    pub viewed: u64,
+}
+
+impl BrowseSummary {
+    pub fn of(c: &Contents, viewed: u64) -> Self {
+        let [videos, images, books, others] = c.counts();
+        BrowseSummary { videos, images, books, others, truncated: c.truncated, viewed }
+    }
+}
+
 /// One session as the AI API shows it. The list view leaves out the long lists.
 #[derive(Debug, Serialize)]
 pub struct SessionDiag {
@@ -193,6 +214,8 @@ pub struct SessionDiag {
     pub quiet_ms: u64,
     pub nzb: Option<NzbSummary>,
     pub release: Option<ReleaseSummary>,
+    /// The files of the release by class, once it is read.
+    pub browse: Option<BrowseSummary>,
     pub health: Option<HealthSummary>,
     /// What the player got, with the release and track names left empty.
     pub ready: Option<StreamReady>,

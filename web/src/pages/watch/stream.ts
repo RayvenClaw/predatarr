@@ -35,6 +35,8 @@ export function useStream(id: string, playing = false) {
       if (streamGone(q.state.error)) return false;
       const phase = q.state.data?.phase;
       if (phase === "failed") return false;
+      // A list of files may stay open for hours: asking keeps the reaper away.
+      if (phase === "browse") return PLAYING_MS;
       if (phase !== "ready") return PREPARING_MS;
       // A screen with no player yet (a resume question, a browser that cannot play it) may stay open
       // for hours: once nothing is being built and nothing moves, the steps have nothing to show.

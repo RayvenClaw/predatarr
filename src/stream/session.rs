@@ -12,7 +12,9 @@ use serde::Serialize;
 use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
 
-use super::diag::{Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag};
+use super::diag::{
+    BrowseSummary, Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag,
+};
 use super::source::{Fetched, NzbSource};
 use crate::remux::avi::AviError;
 use crate::remux::codec::CodecError;
@@ -26,11 +28,14 @@ use crate::usenet::fetch::{FetchSnapshot, Fetcher};
 use crate::usenet::nzb::Nzb;
 use crate::usenet::pool::Dialer;
 use crate::vfs::article_file::Gaps;
+use crate::vfs::contents::{Class, Contents, OpenError};
+use crate::vfs::detect::Image;
+use crate::vfs::epub::{Epub, EpubChapter, EpubError, EpubInfo};
 use crate::vfs::health::{self, Health, Target, Verdict};
 use crate::vfs::progress::{Counted, Progress, Stage, Work};
 use crate::vfs::read::ReadAt;
 use crate::vfs::recall::{Recall, Taped};
-use crate::vfs::release::{self, ReleaseError};
+use crate::vfs::release::{self, Outcome, Release, ReleaseError};
 
 /// Segments being built at this moment, in the whole process: a segment is built in memory (up to
 /// 384 MiB), so three at once bound what hostile content can make the server hold.
@@ -44,6 +49,18 @@ const SUBTITLE_POLL: Duration = Duration::from_millis(50);
 
 /// Downloads at a time per session (docs/specs/streaming.md §20).
 const MAX_DOWNLOADS: usize = 2;
+/// Pictures and book parts being read at this moment, in the whole process (§22).
+static VIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+/// The largest picture opened in the page; it is read into memory whole.
+pub const MAX_IMAGE: u64 = 32 << 20;
+/// The largest book opened in the page. Only the parts asked for are read, but a book inside a
+/// compressed archive is unpacked from its start to reach them.
+const MAX_BOOK: u64 = 256 << 20;
+const MAX_BOOK_COMPRESSED: u64 = 64 << 20;
+/// How long reading a picture or a part of a book may take.
+const VIEW_LIMIT: Duration = Duration::from_secs(60);
+/// Books kept open per session.
+const MAX_BOOKS: usize = 4;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -187,6 +204,9 @@ enum Phase {
     Opening,
     Ready(Arc<Ready>),
     Failed(StreamFailure),
+    /// The release holds no video, or the user asked for its files (docs/specs/streaming.md §22).
+    /// The failure of the last file the user tried to play, if any.
+    Browsing(Option<StreamFailure>),
 }
 
 impl Phase {
@@ -198,6 +218,7 @@ impl Phase {
             Phase::Opening => "opening",
             Phase::Ready(_) => "ready",
             Phase::Failed(_) => "failed",
+            Phase::Browsing(_) => "browse",
         }
     }
 }
@@ -252,6 +273,12 @@ pub struct Session {
     remembered: AtomicBool,
     /// What this start learned, once it is known to be clean.
     recall: Mutex<Option<Arc<Recall>>>,
+    /// Every file of the release, once it is read.
+    contents: Mutex<Option<Arc<Contents>>>,
+    /// Books opened, by entry.
+    books: Mutex<Vec<(usize, Arc<Epub>)>>,
+    /// Pictures and book parts handed out.
+    viewed: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -428,12 +455,79 @@ pub struct StreamInfo {
     pub library_poster: bool,
     /// A download was cut because the provider could not deliver part of the file.
     pub download_stopped: bool,
+    /// The release was read, so its files can be listed (`GET /files`) and one of them played.
+    pub browsable: bool,
+    /// While browsing: why the file the user tried last did not play.
+    pub notice: Option<StreamFailure>,
+}
+
+/// One file of a release as the page lists it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamEntry {
+    pub id: usize,
+    /// The path inside the release, `/` between folders.
+    pub name: String,
+    pub size: u64,
+    /// `false` when the size is the encoded size of the file's articles, not the file's own.
+    pub size_exact: bool,
+    /// `video` (play it), `image` or `epub` (open it), `other` (listed only).
+    pub kind: &'static str,
+    /// Posted files it is made of (volumes of an archive, pieces of a split file).
+    pub parts: usize,
+    /// `file`, `split`, `rar` or `7z`.
+    pub packing: &'static str,
+    pub encrypted: bool,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct StreamFiles {
+    pub entries: Vec<StreamEntry>,
+    /// The release holds more files than are listed.
+    pub truncated: bool,
+}
+
+/// Why a file could not be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewError {
+    /// The release has not been read yet.
+    NotReady,
+    /// No such file.
+    Missing,
+    /// The file is not what was asked for (not a picture, not a book).
+    WrongKind,
+    TooLarge,
+    /// No provider has the file, or it came with parts missing.
+    Incomplete,
+    /// The file is damaged or built in a way this reader does not handle.
+    Damaged,
+    /// Took too long.
+    Slow,
+}
+
+impl From<OpenError> for ViewError {
+    fn from(e: OpenError) -> Self {
+        match e {
+            OpenError::Missing => ViewError::Missing,
+            OpenError::Unavailable => ViewError::Incomplete,
+        }
+    }
+}
+
+impl From<EpubError> for ViewError {
+    fn from(e: EpubError) -> Self {
+        match e {
+            EpubError::NotEpub | EpubError::NotPicture => ViewError::WrongKind,
+            EpubError::TooLarge => ViewError::TooLarge,
+            EpubError::Missing => ViewError::Missing,
+            EpubError::Read => ViewError::Incomplete,
+            EpubError::Unsupported(_) | EpubError::Corrupt(_) => ViewError::Damaged,
+        }
+    }
 }
 
 impl Session {
     fn set(&self, p: Phase) {
-        let at_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        lock(&self.timeline).push(PhaseStamp { phase: p.name(), at_ms });
+        self.stamp(&p);
         *lock(&self.phase) = p;
     }
 
@@ -479,6 +573,7 @@ impl Session {
             health: lock(&self.health_summary).clone(),
             ready,
             plan_ms,
+            browse: lock(&self.contents).as_ref().map(|c| BrowseSummary::of(c, self.viewed.load(Ordering::Relaxed))),
             counters: Counters {
                 segments_served: self.served.load(Ordering::Relaxed),
                 build_failures: self.build_failures.load(Ordering::Relaxed),
@@ -558,8 +653,13 @@ impl Session {
             library_id: None,
             library_poster: false,
             download_stopped: self.download_stopped.load(Ordering::Relaxed),
+            browsable: false,
+            notice: None,
         };
+        info.browsable = lock(&self.contents).is_some()
+            && matches!(&*phase, Phase::Browsing(_) | Phase::Ready(_) | Phase::Failed(_));
         match &*phase {
+            Phase::Browsing(notice) => info.notice = notice.clone(),
             Phase::Failed(f) => info.failure = Some(f.clone()),
             Phase::Ready(r) => {
                 let v = r.stream.video().video.as_ref();
@@ -614,6 +714,114 @@ impl Session {
             _ => {}
         }
         info
+    }
+
+    /// The release's files for the page, or `None` until it is read.
+    pub fn files(&self) -> Option<StreamFiles> {
+        let contents = lock(&self.contents).clone()?;
+        Some(StreamFiles {
+            entries: contents
+                .entries
+                .iter()
+                .take(crate::vfs::contents::MAX_LISTED)
+                .enumerate()
+                .map(|(id, e)| StreamEntry {
+                    id,
+                    name: e.name.clone(),
+                    size: e.size,
+                    size_exact: e.exact,
+                    kind: e.class.name(),
+                    parts: e.parts,
+                    packing: e.packed.packing.name(),
+                    encrypted: e.packed.encrypted,
+                })
+                .collect(),
+            truncated: contents.truncated || contents.len() > crate::vfs::contents::MAX_LISTED,
+        })
+    }
+
+    fn contents(&self) -> Result<Arc<Contents>, ViewError> {
+        lock(&self.contents).clone().ok_or(ViewError::NotReady)
+    }
+
+    /// Entry `id` of class `class`, opened for reading.
+    async fn opened(
+        &self,
+        id: usize,
+        class: Class,
+        limit: u64,
+        compressed_limit: u64,
+    ) -> Result<crate::vfs::contents::Opened, ViewError> {
+        let contents = self.contents()?;
+        let entry = contents.get(id).ok_or(ViewError::Missing)?;
+        if entry.class != class {
+            return Err(ViewError::WrongKind);
+        }
+        if entry.size > limit || (entry.packed.compressed && entry.size > compressed_limit) {
+            return Err(ViewError::TooLarge);
+        }
+        let opened = contents.open(id).await?;
+        // A file not looked into has its real size only now.
+        if opened.reader.len() > limit || (entry.packed.compressed && opened.reader.len() > compressed_limit) {
+            return Err(ViewError::TooLarge);
+        }
+        self.touch();
+        Ok(opened)
+    }
+
+    /// The picture `id`, whole. A picture with a part missing is never handed out.
+    pub async fn image(&self, id: usize) -> Result<(Vec<u8>, Image), ViewError> {
+        let _permit = VIEWS.acquire().await.map_err(|_| ViewError::Slow)?;
+        let opened = self.opened(id, Class::Image, MAX_IMAGE, MAX_IMAGE).await?;
+        let before = opened.gap_bytes();
+        let mut bytes = vec![0u8; usize::try_from(opened.reader.len()).map_err(|_| ViewError::TooLarge)?];
+        let read = tokio::time::timeout(VIEW_LIMIT, opened.reader.read_at(0, &mut bytes))
+            .await
+            .map_err(|_| ViewError::Slow)?
+            .map_err(|_| ViewError::Damaged)?;
+        if read != bytes.len() || opened.gap_bytes() != before {
+            return Err(ViewError::Incomplete);
+        }
+        let kind = crate::vfs::detect::sniff_image(&bytes).ok_or(ViewError::WrongKind)?;
+        self.viewed.fetch_add(1, Ordering::Relaxed);
+        Ok((bytes, kind))
+    }
+
+    /// The book `id`, opened once and kept for its chapters.
+    async fn book(&self, id: usize) -> Result<Arc<Epub>, ViewError> {
+        if let Some((_, b)) = lock(&self.books).iter().find(|(i, _)| *i == id) {
+            return Ok(Arc::clone(b));
+        }
+        let opened = self.opened(id, Class::Epub, MAX_BOOK, MAX_BOOK_COMPRESSED).await?;
+        let epub = tokio::time::timeout(VIEW_LIMIT, Epub::open(opened.reader)).await.map_err(|_| ViewError::Slow)??;
+        let epub = Arc::new(epub);
+        let mut books = lock(&self.books);
+        if books.len() >= MAX_BOOKS {
+            books.remove(0);
+        }
+        books.push((id, Arc::clone(&epub)));
+        Ok(epub)
+    }
+
+    pub async fn book_info(&self, id: usize) -> Result<EpubInfo, ViewError> {
+        let _permit = VIEWS.acquire().await.map_err(|_| ViewError::Slow)?;
+        Ok(self.book(id).await?.info())
+    }
+
+    pub async fn book_chapter(&self, id: usize, n: usize) -> Result<EpubChapter, ViewError> {
+        let _permit = VIEWS.acquire().await.map_err(|_| ViewError::Slow)?;
+        let book = self.book(id).await?;
+        let chapter = tokio::time::timeout(VIEW_LIMIT, book.chapter(n)).await.map_err(|_| ViewError::Slow)??;
+        self.viewed.fetch_add(1, Ordering::Relaxed);
+        Ok(chapter)
+    }
+
+    pub async fn book_picture(&self, id: usize, r: usize) -> Result<(Vec<u8>, Image), ViewError> {
+        let _permit = VIEWS.acquire().await.map_err(|_| ViewError::Slow)?;
+        let book = self.book(id).await?;
+        let picture = tokio::time::timeout(VIEW_LIMIT, book.picture(r)).await.map_err(|_| ViewError::Slow)??;
+        self.viewed.fetch_add(1, Ordering::Relaxed);
+        Ok(picture)
     }
 
     fn ready(&self) -> Option<Arc<Ready>> {
@@ -949,6 +1157,9 @@ impl<D: Dialer> Sessions<D> {
             download_stopped: AtomicBool::new(false),
             remembered: AtomicBool::new(false),
             recall: Mutex::new(None),
+            contents: Mutex::new(None),
+            books: Mutex::new(Vec::new()),
+            viewed: AtomicU64::new(0),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
@@ -1054,6 +1265,130 @@ impl<D: Dialer> Sessions<D> {
     }
 }
 
+/// Why a video of the list could not be started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayError {
+    /// The session is not showing its files.
+    NotBrowsing,
+    Missing,
+    /// The file is not a video the player opens.
+    NotVideo,
+}
+
+/// Why a session could not go back to its files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowseError {
+    /// The release was not read, or it is being opened right now.
+    NotSettled,
+    Limit(CreateError),
+}
+
+impl<D: Dialer> Sessions<D> {
+    /// Starts opening the video `id` of a session that shows its files.
+    pub fn play(self: &Arc<Self>, s: &Arc<Session>, id: usize) -> Result<(), PlayError> {
+        let contents = lock(&s.contents).clone().ok_or(PlayError::NotBrowsing)?;
+        let entry = contents.get(id).ok_or(PlayError::Missing)?;
+        if entry.class != crate::vfs::contents::Class::Video {
+            return Err(PlayError::NotVideo);
+        }
+        let release = release::playable(&contents, id).ok_or(PlayError::NotVideo)?;
+        if !s.leave_browsing(Phase::Checking) {
+            return Err(PlayError::NotBrowsing);
+        }
+        *lock(&s.recall) = None;
+        let fetcher = Arc::clone(&self.fetcher);
+        let opts = OpenOptions { convert_video: self.convert_video.load(Ordering::Relaxed) };
+        let worker = Arc::clone(s);
+        let job = tokio::spawn(crate::panics::catch_async(async move {
+            match open_release(&worker, &fetcher, release, Arc::default(), &opts, false).await {
+                Opening::Ready => {}
+                Opening::Stopped(f) | Opening::Failed(f) => {
+                    *lock(&worker.file) = None;
+                    worker.progress.enter(Stage::Idle, 0);
+                    worker.set(Phase::Browsing(Some(f)));
+                }
+            }
+        }));
+        if let Some(old) = lock(&s.worker).replace(job.abort_handle()) {
+            old.abort();
+        }
+        let watched = Arc::clone(s);
+        tokio::spawn(async move {
+            if matches!(job.await, Ok(None)) {
+                tracing::error!(session = %watched.id, "opening a file panicked");
+                watched.set(Phase::Browsing(Some(
+                    StreamFailure::new("internal", "Something went wrong opening the file.")
+                        .with_detail("the opening task panicked"),
+                )));
+            }
+        });
+        Ok(())
+    }
+
+    /// Takes a stream that is ready, failed or already listing back to the list of its files.
+    pub fn browse(&self, s: &Arc<Session>) -> Result<(), BrowseError> {
+        if lock(&s.contents).is_none() {
+            return Err(BrowseError::NotSettled);
+        }
+        if s.is_failed() {
+            // A failed stream holds nothing and counts toward no limit; listing makes it live again.
+            let map = lock(&self.map);
+            let live = |o: &&Arc<Session>| !o.is_failed() && o.id != s.id;
+            let kept = |o: &&Arc<Session>| !o.leaving.load(Ordering::Acquire);
+            if map.values().filter(live).filter(kept).filter(|o| o.owner == s.owner).count() >= self.limits.per_user {
+                return Err(BrowseError::Limit(CreateError::UserLimit));
+            }
+            if map.values().filter(live).count() >= self.limits.total {
+                return Err(BrowseError::Limit(CreateError::TotalLimit));
+            }
+        }
+        if !s.back_to_browsing() {
+            return Err(BrowseError::NotSettled);
+        }
+        if let Some(old) = lock(&s.worker).take() {
+            old.abort();
+        }
+        s.cache.clear();
+        lock(&s.building).clear();
+        *lock(&s.file) = None;
+        *lock(&s.recall) = None;
+        Ok(())
+    }
+}
+
+impl Session {
+    /// Moves from the file list to `next` in one step; `false` when the session is not listing.
+    fn leave_browsing(&self, next: Phase) -> bool {
+        let mut phase = lock(&self.phase);
+        if !matches!(&*phase, Phase::Browsing(_)) {
+            return false;
+        }
+        self.stamp(&next);
+        *phase = next;
+        true
+    }
+
+    /// Moves from a ready or failed stream to its file list in one step.
+    fn back_to_browsing(&self) -> bool {
+        let mut phase = lock(&self.phase);
+        let notice = match &*phase {
+            Phase::Ready(_) => None,
+            Phase::Failed(f) => Some(f.clone()),
+            Phase::Browsing(n) => n.clone(),
+            _ => return false,
+        };
+        let next = Phase::Browsing(notice);
+        self.stamp(&next);
+        *phase = next;
+        true
+    }
+
+    fn stamp(&self, p: &Phase) {
+        let at_ms = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        lock(&self.timeline).push(PhaseStamp { phase: p.name(), at_ms });
+    }
+}
+
 fn stop(s: &Session) {
     if let Some(h) = lock(&s.worker).take() {
         h.abort();
@@ -1062,6 +1397,8 @@ fn stop(s: &Session) {
     s.cache.clear();
     *lock(&s.source) = None;
     *lock(&s.recall) = None;
+    *lock(&s.contents) = None;
+    lock(&s.books).clear();
 }
 
 async fn prepare<D: Dialer, F, T>(
@@ -1116,14 +1453,51 @@ async fn attempt<D: Dialer>(
     opts: &OpenOptions,
     recall: Arc<Recall>,
 ) -> Result<(), StreamFailure> {
-    let release = match release::assemble_recalled(nzb, fetcher, readahead, &s.progress, &recall).await {
-        Ok(r) => r,
+    let release = match release::assemble_outcome(nzb, fetcher, readahead, &s.progress, &recall).await {
+        Ok(Outcome::Playable(r)) => r,
+        Ok(Outcome::Browse(contents)) => {
+            tracing::info!(session = %s.id, files = contents.len(), "release holds no video, listing its files");
+            *lock(&s.contents) = Some(contents);
+            s.progress.enter(Stage::Idle, 0);
+            s.set(Phase::Browsing(None));
+            return Ok(());
+        }
         Err(e) => {
             tracing::info!(session = %s.id, error = %e, "release cannot be streamed");
             return Err((&e).into());
         }
     };
     recall.seal_files();
+    *lock(&s.contents) = Some(Arc::clone(&release.contents));
+    match open_release(s, fetcher, release, Arc::clone(&recall), opts, true).await {
+        Opening::Ready => Ok(()),
+        Opening::Stopped(f) => {
+            s.set(Phase::Failed(f));
+            Ok(())
+        }
+        Opening::Failed(f) => Err(f),
+    }
+}
+
+/// How opening a release's video ended.
+enum Opening {
+    Ready,
+    /// The release cannot be played and starting over would not help.
+    Stopped(StreamFailure),
+    /// The video could not be opened; what was remembered may be at fault.
+    Failed(StreamFailure),
+}
+
+/// The steps from a chosen video to a stream that is ready: the check of its articles, then its index.
+/// `remember`: what this learned is kept for the next start of the same NZB.
+async fn open_release<D: Dialer>(
+    s: &Arc<Session>,
+    fetcher: &Arc<Fetcher<D>>,
+    release: Release,
+    recall: Arc<Recall>,
+    opts: &OpenOptions,
+    remember: bool,
+) -> Opening {
     let summary = ReleaseSummary::of(&release);
     let file = StreamFile {
         container: summary.kind.clone(),
@@ -1152,15 +1526,16 @@ async fn attempt<D: Dialer>(
     *lock(&s.health_summary) = Some(HealthSummary::of(&health));
     if health.verdict == Verdict::Failed {
         tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
-        s.set(Phase::Failed(StreamFailure::new(
-            "incomplete",
-            format!(
-                "The release is incomplete on your Usenet providers ({} of {} checked articles are missing). Try another result.",
-                health.missing, health.sampled
-            ),
-        )
-        .with_detail(health.reasons.join("; "))));
-        return Ok(());
+        return Opening::Stopped(
+            StreamFailure::new(
+                "incomplete",
+                format!(
+                    "The release is incomplete on your Usenet providers ({} of {} checked articles are missing). Try another result.",
+                    health.missing, health.sampled
+                ),
+            )
+            .with_detail(health.reasons.join("; ")),
+        );
     }
     s.progress.enter(Stage::Index, 0);
     s.set(Phase::Opening);
@@ -1174,7 +1549,7 @@ async fn attempt<D: Dialer>(
             let clean = gap_bytes(&release.gaps) == 0;
             let subs = stream.subtitle_tracks();
             s.progress.enter(Stage::Idle, 0);
-            if clean {
+            if clean && remember {
                 *lock(&s.recall) = Some(recall);
             }
             s.set(Phase::Ready(Arc::new(Ready {
@@ -1186,11 +1561,11 @@ async fn attempt<D: Dialer>(
                 health,
                 subs,
             })));
-            Ok(())
+            Opening::Ready
         }
         Err(e) => {
             tracing::info!(session = %s.id, error = %e, "video cannot be streamed");
-            Err((&e).into())
+            Opening::Failed((&e).into())
         }
     }
 }
@@ -1234,7 +1609,7 @@ mod tests {
     async fn wait_ready(s: &Session) -> StreamInfo {
         for _ in 0..400 {
             let i = s.info();
-            if i.phase == "ready" || i.phase == "failed" {
+            if matches!(i.phase, "ready" | "failed" | "browse") {
                 return i;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1480,15 +1855,24 @@ mod tests {
 
         let text = Nzb::new(vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)]);
         let s = sessions.create("v", 1, "2", async move { Ok(text) }).unwrap();
-        let f = wait_ready(&s).await.failure.unwrap();
-        assert_eq!(f.code, "no_media");
-        assert!(!f.message.contains("readme"), "no file names or internals in the message");
+        // No video is no failure any more: the files are listed (docs/specs/streaming.md §22).
+        let i = wait_ready(&s).await;
+        assert_eq!((i.phase, i.failure.is_none(), i.browsable), ("browse", true, true));
+        assert!(!serde_json::to_string(&i).unwrap().contains("readme"), "no file names in the stream info");
 
         let mut broken = H264.to_vec();
         broken[0] = 0; // not Matroska any more
         let nzb = Nzb::new(vec![post_file(&srv, "x-", "Film.mkv", &broken, 20_000)]);
         let s = sessions.create("w", 1, "3", async move { Ok(nzb) }).unwrap();
-        assert_eq!(wait_ready(&s).await.failure.unwrap().code, "no_media");
+        let files = {
+            assert_eq!(wait_ready(&s).await.phase, "browse");
+            s.files().unwrap()
+        };
+        assert_eq!(
+            (files.entries.len(), files.entries[0].kind),
+            (1, "other"),
+            "a file that is no video is only listed"
+        );
     }
 
     #[tokio::test]
@@ -1551,6 +1935,163 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(bad.info().failure.unwrap().code, "internal");
         assert_eq!(wait_ready(&good).await.phase, "ready");
+    }
+
+    /// A release of a book, a picture, a text and a file nobody can open.
+    fn library_nzb(srv: &Arc<MockServer>, prefix: &str) -> Nzb {
+        let png = crate::vfs::epub::tests::PNG;
+        Nzb::new(vec![
+            post_file(srv, &format!("{prefix}b-"), "Shelf/book.epub", &crate::vfs::epub::tests::book(), 700),
+            post_file(srv, &format!("{prefix}c-"), "cover.png", png, 700),
+            post_file(srv, &format!("{prefix}r-"), "readme.txt", b"just words here", 700),
+            post_file(srv, &format!("{prefix}d-"), "data.bin", &[7u8; 3000], 700),
+            post_file(srv, &format!("{prefix}p-"), "repair.par2", b"PAR2\0PKT and so on", 700),
+        ])
+    }
+
+    #[tokio::test]
+    async fn a_release_without_video_lists_its_files_and_opens_pictures_and_books() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = library_nzb(&srv, "l-");
+        let s = sessions.create("alice", 1, "lib", async move { Ok(nzb) }).unwrap();
+        assert!(s.files().is_none(), "nothing to list before the release is read");
+        let info = wait_ready(&s).await;
+        assert_eq!((info.phase, info.browsable, info.failure.is_none()), ("browse", true, true));
+
+        let files = s.files().unwrap();
+        let rows: Vec<(&str, &str, bool)> =
+            files.entries.iter().map(|e| (e.name.as_str(), e.kind, e.size_exact)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("cover.png", "image", false),
+                ("data.bin", "other", true),
+                ("readme.txt", "other", false),
+                ("repair.par2", "other", false),
+                ("Shelf/book.epub", "epub", true),
+            ],
+            "sorted by name, a name decides the class only for files nobody read"
+        );
+        assert!(!files.truncated);
+
+        // The picture, whole; a text is no picture; a missing number is nothing.
+        let (id_png, id_txt, id_epub) = (0, 2, 4);
+        let (bytes, kind) = s.image(id_png).await.unwrap();
+        assert_eq!((bytes.as_slice(), kind), (crate::vfs::epub::tests::PNG, Image::Png));
+        assert_eq!(s.image(id_txt).await.err(), Some(ViewError::WrongKind));
+        assert_eq!(s.image(id_epub).await.err(), Some(ViewError::WrongKind));
+        assert_eq!(s.image(99).await.err(), Some(ViewError::Missing));
+
+        // The book, chapter by chapter, and its picture.
+        let book = s.book_info(id_epub).await.unwrap();
+        assert_eq!(book.title, "The & Book");
+        assert_eq!(book.chapters.len(), 2);
+        let chapter = s.book_chapter(id_epub, 0).await.unwrap();
+        assert_eq!(chapter.blocks.iter().map(|b| b.kind).collect::<Vec<_>>(), ["h1", "p", "image"]);
+        let (_, kind) = s.book_picture(id_epub, chapter.blocks[2].resource.unwrap()).await.unwrap();
+        assert_eq!(kind, Image::Png);
+        assert_eq!(s.book_chapter(id_epub, 9).await.err(), Some(ViewError::Missing));
+        assert_eq!(s.book_info(id_png).await.err(), Some(ViewError::WrongKind), "a picture is no book");
+
+        // Nothing here plays.
+        assert_eq!(sessions.play(&s, id_png), Err(PlayError::NotVideo));
+        assert_eq!(sessions.play(&s, 99), Err(PlayError::Missing));
+
+        // The AI API sees counts and no names.
+        let d = s.diag(true);
+        let b = d.browse.as_ref().unwrap();
+        assert_eq!((b.videos, b.images, b.books, b.others, b.viewed), (0, 1, 1, 3, 3));
+        let shown = serde_json::to_string(&d).unwrap();
+        assert!(!shown.contains("cover") && !shown.contains("book.epub") && !shown.contains("Shelf"), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn a_picture_with_a_missing_article_is_never_handed_out_half() {
+        let (srv, sessions) = rig(Limits::default());
+        let png = [crate::vfs::epub::tests::PNG, &[1u8; 2000]].concat();
+        let nzb = Nzb::new(vec![post_file(&srv, "g-", "picture.png", &png, 700)]);
+        srv.fault("g-2@t", crate::usenet::mock::Fault::Missing);
+        let s = sessions.create("alice", 1, "pic", async move { Ok(nzb) }).unwrap();
+        assert_eq!(wait_ready(&s).await.phase, "browse");
+        assert_eq!(s.image(0).await.err(), Some(ViewError::Incomplete));
+    }
+
+    #[tokio::test]
+    async fn the_user_picks_which_video_plays_and_can_go_back_to_the_list() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = Nzb::new(vec![
+            post_file(&srv, "a-", "Film.A.mkv", H264, 20_000),
+            post_file(&srv, "b-", "Film.B.mkv", H264, 20_000),
+            post_file(&srv, "n-", "notes.txt", b"hello", 700),
+        ]);
+        let s = sessions.create("alice", 1, "two", async move { Ok(nzb) }).unwrap();
+        let info = wait_ready(&s).await;
+        assert_eq!(info.phase, "ready", "a release with a video plays at once");
+        assert!(info.browsable);
+        let files = s.files().unwrap();
+        let kinds: Vec<(&str, &str)> = files.entries.iter().map(|e| (e.name.as_str(), e.kind)).collect();
+        assert_eq!(kinds, [("Film.A.mkv", "video"), ("Film.B.mkv", "video"), ("notes.txt", "other")]);
+
+        // Back to the list, then the other film.
+        assert_eq!(s.info().file_name.as_deref(), Some("Film.A.mkv"));
+        sessions.browse(&s).unwrap();
+        let i = s.info();
+        assert_eq!((i.phase, i.ready.is_none(), i.file_name), ("browse", true, None));
+        assert_eq!(sessions.play(&s, 2), Err(PlayError::NotVideo));
+        sessions.play(&s, 1).unwrap();
+        assert_eq!(sessions.play(&s, 1), Err(PlayError::NotBrowsing), "it is opening now");
+        let i = wait_ready(&s).await;
+        assert_eq!((i.phase, i.file_name.as_deref()), ("ready", Some("Film.B.mkv")), "{:?}", i.notice);
+        assert!(s.master_playlist(Some(0)).is_some());
+        // Nothing of this is remembered for the NZB library.
+        assert!(s.recall().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_video_that_cannot_be_opened_sends_the_user_back_to_the_list_with_the_reason() {
+        let (srv, sessions) = rig(Limits::default());
+        let mut broken = H264.to_vec();
+        broken.truncate(60); // a Matroska header and nothing else
+        let nzb = Nzb::new(vec![
+            post_file(&srv, "a-", "Film.A.mkv", H264, 20_000),
+            post_file(&srv, "b-", "Film.B.mkv", &broken, 20_000),
+        ]);
+        let s = sessions.create("alice", 1, "bad", async move { Ok(nzb) }).unwrap();
+        assert_eq!(wait_ready(&s).await.phase, "ready");
+        sessions.browse(&s).unwrap();
+        sessions.play(&s, 1).unwrap();
+        let i = wait_ready(&s).await;
+        assert_eq!(i.phase, "browse", "{:?}", i.failure);
+        assert!(i.notice.is_some() && i.failure.is_none());
+        assert!(!serde_json::to_string(&i.notice).unwrap().contains("detail"));
+        // And the good one still plays.
+        sessions.play(&s, 0).unwrap();
+        assert_eq!(wait_ready(&s).await.phase, "ready");
+    }
+
+    #[tokio::test]
+    async fn a_failed_stream_can_be_browsed_unless_the_user_has_another() {
+        let (srv, sessions) = rig(Limits::default());
+        let mut broken = H264.to_vec();
+        broken.truncate(60);
+        let nzb = Nzb::new(vec![post_file(&srv, "a-", "Film.A.mkv", &broken, 20_000)]);
+        let s = sessions.create("alice", 1, "f1", async move { Ok(nzb) }).unwrap();
+        let i = wait_ready(&s).await;
+        assert_eq!(i.phase, "failed");
+        assert!(i.browsable, "the release was read");
+        // Another stream of the same user is running.
+        let other = film_nzb(&srv, "o-");
+        let o = sessions.create("alice", 1, "f2", async move { Ok(other) }).unwrap();
+        assert_eq!(wait_ready(&o).await.phase, "ready");
+        assert_eq!(sessions.browse(&s), Err(BrowseError::Limit(CreateError::UserLimit)));
+        sessions.remove(&o.id, "alice");
+        sessions.browse(&s).unwrap();
+        let i = s.info();
+        assert_eq!(i.phase, "browse");
+        assert!(i.notice.is_some(), "the failure is the notice");
+        // A stream still being read cannot be browsed.
+        let slow = sessions.create("bob", 1, "f3", std::future::pending::<Result<Nzb, StreamFailure>>()).unwrap();
+        assert_eq!(sessions.browse(&slow), Err(BrowseError::NotSettled));
     }
 
     #[tokio::test]
@@ -1784,17 +2325,32 @@ mod tests {
             short.nzb.unwrap().listed.is_empty() && short.release.unwrap().files.is_empty() && short.plan_ms.is_none()
         );
 
-        // A failure keeps its internal detail for the AI API and never shows it in the normal one.
+        // A release without video shows as counts, never as names.
         let text = Nzb::new(vec![post_file(&srv, "t-", "readme.txt", b"just words here, no video", 700)]);
         let f = sessions.create("bob", 2, "txt", async move { Ok(text) }).unwrap();
         wait_ready(&f).await;
         let d = f.diag(true);
-        let failure = d.failure.unwrap();
-        assert_eq!(failure.code, "no_media");
-        assert!(!failure.detail.as_deref().unwrap().contains("readme.txt"), "{failure:?}");
+        assert_eq!((d.phase, d.failure.is_none()), ("browse", true));
+        let browse = d.browse.as_ref().unwrap();
+        assert_eq!((browse.videos, browse.images, browse.books, browse.others), (0, 0, 0, 1));
         assert!(d.nzb.is_some() && d.release.is_none(), "the NZB is shown even though no media was found");
+        let shown = serde_json::to_string(&d).unwrap();
+        assert!(!shown.contains("readme"), "{shown}");
         let public = serde_json::to_string(&f.info()).unwrap();
         assert!(!public.contains("readme.txt") && !public.contains("detail"), "{public}");
+
+        // A failure keeps its internal detail for the AI API and never shows it in the normal one.
+        let nothing = Nzb::new(vec![post_file(&srv, "gone-", "Film.mkv", H264, 20_000)]);
+        for n in 1..=H264.len().div_ceil(20_000) {
+            srv.fault(&format!("gone-{n}@t"), crate::usenet::mock::Fault::Missing);
+        }
+        let f = sessions.create("carol", 2, "gone", async move { Ok(nothing) }).unwrap();
+        wait_ready(&f).await;
+        let failure = f.diag(true).failure.unwrap();
+        assert_eq!(failure.code, "incomplete");
+        assert!(failure.detail.is_some() && !failure.detail.as_deref().unwrap().contains("Film.mkv"), "{failure:?}");
+        let public = serde_json::to_string(&f.info()).unwrap();
+        assert!(!public.contains("Film.mkv") && !public.contains("detail"), "{public}");
     }
 
     #[tokio::test]

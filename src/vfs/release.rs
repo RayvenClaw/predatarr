@@ -4,9 +4,12 @@
 
 use std::sync::Arc;
 
-use futures_util::future::join_all;
+use std::collections::HashSet;
+
+use futures_util::future::{BoxFuture, join_all};
 
 use super::article_file::{ArticleFile, Gaps};
+use super::contents::{Class, Contents, Entry, Posted, PostedFile, Source, classify, classify_by_name};
 use super::detect::{self, Kind};
 use super::layout::FileLayout;
 use super::progress::{Progress, Stage};
@@ -41,6 +44,8 @@ fn skipped_by_name(f: &NzbFile) -> bool {
         .map(str::to_ascii_lowercase)
         .is_some_and(|n| SKIPPED_EXTENSIONS.iter().any(|e| n.ends_with(e)))
 }
+/// The longest file name shown.
+const MAX_NAME_SHOWN: usize = 1024;
 /// Bytes of a file kept to recognise it.
 const HEAD_LEN: usize = 1024;
 /// Segments tried to learn a file's size and part size.
@@ -123,6 +128,8 @@ pub struct Release {
     /// The posted files the media bytes come from (the file itself, every RAR volume, every split
     /// piece), for the health check.
     pub media_files: Vec<MediaFile>,
+    /// Every file of the release, for the file browser (docs/specs/streaming.md §22).
+    pub contents: Arc<Contents>,
 }
 
 /// A posted file that carries part of the media.
@@ -135,9 +142,6 @@ pub struct MediaFile {
 /// An archive source and the posted files it is made of.
 type ArchiveSet<'a, D> = (Arc<dyn ReadAt>, Vec<&'a Probed<D>>);
 
-/// The best media member of an archive so far.
-type Member = (u64, String, Kind, Arc<dyn ReadAt>, Packed);
-
 /// A split file: its name without the number, and its pieces by number.
 type SplitSet<'a, D> = (String, Vec<(u64, &'a Probed<D>)>);
 
@@ -147,6 +151,8 @@ struct Probed<D: Dialer> {
     names: Vec<String>,
     size: u64,
     kind: Kind,
+    /// The picture format its first bytes show.
+    image: Option<detect::Image>,
     file: Arc<ArticleFile<D>>,
 }
 
@@ -200,6 +206,7 @@ fn probed_from<D: Dialer>(
         names: names_of(file, &known.yenc_name),
         size: layout.size(),
         kind: detect::sniff(&known.tape.head(HEAD_LEN)),
+        image: detect::sniff_image(&known.tape.head(HEAD_LEN)),
         file: Arc::new(ArticleFile::new(Arc::clone(fetcher), layout, readahead).with_tape(known.tape)),
     })
 }
@@ -247,8 +254,17 @@ async fn probe<D: Dialer>(
         names: names_of(file, &yenc_name),
         size,
         kind: detect::sniff(&head),
+        image: detect::sniff_image(&head),
         file: Arc::new(ArticleFile::new(Arc::clone(fetcher), layout, readahead).with_tape(tape)),
     })
+}
+
+/// What reading a release came to.
+pub enum Outcome {
+    /// A video the player can open, picked for the user.
+    Playable(Release),
+    /// No video: the files of the release, for the user to look at (docs/specs/streaming.md §22).
+    Browse(Arc<Contents>),
 }
 
 /// Finds the playable media file of `nzb`.
@@ -270,7 +286,9 @@ pub async fn assemble_with<D: Dialer>(
     assemble_recalled(nzb, fetcher, readahead, progress, &Recall::default()).await
 }
 
-/// [`assemble_with`], using what `recall` knows and adding what it learns.
+/// [`assemble_with`], using what `recall` knows and adding what it learns. A release without a
+/// video is an error here, as it was before the file browser; the stream session asks
+/// [`assemble_outcome`] instead.
 pub async fn assemble_recalled<D: Dialer>(
     nzb: &Nzb,
     fetcher: &Arc<Fetcher<D>>,
@@ -278,9 +296,132 @@ pub async fn assemble_recalled<D: Dialer>(
     progress: &Progress,
     recall: &Recall,
 ) -> Result<Release, ReleaseError> {
+    match assemble_outcome(nzb, fetcher, readahead, progress, recall).await? {
+        Outcome::Playable(release) => Ok(release),
+        Outcome::Browse(contents) => {
+            if let Some(what) = contents.entries.iter().find_map(|e| e.kind.unsupported_name()) {
+                return Err(ReleaseError::Unsupported(format!("the release is a {what}")));
+            }
+            Err(ReleaseError::NoMedia(contents.entries.iter().filter(|e| e.kind != Kind::Par2).count()))
+        }
+    }
+}
+
+/// Opens the files that were not looked into while the release was read.
+struct PostedFiles<D: Dialer> {
+    fetcher: Arc<Fetcher<D>>,
+    readahead: u32,
+    /// Only the files worth opening: the ones named like a picture.
+    files: std::collections::HashMap<usize, NzbFile>,
+}
+
+impl<D: Dialer> Posted for PostedFiles<D> {
+    fn open(&self, index: usize) -> BoxFuture<'_, Option<PostedFile>> {
+        Box::pin(async move {
+            let file = self.files.get(&index)?;
+            let probed = probe(&self.fetcher, index, file, self.readahead, &Recall::default()).await?;
+            let gaps = Arc::clone(&probed.file.gaps);
+            Some((probed.file as Arc<dyn ReadAt>, gaps))
+        })
+    }
+}
+
+/// The name of a file as the page shows it: `/` between folders, nothing leading, no control or
+/// direction-changing characters (one can make `gnp.exe` read as `exe.png`), bounded.
+fn shown_name(name: &str) -> String {
+    let n = name.replace('\\', "/");
+    let plain = |c: &char| {
+        !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    n.trim_start_matches('/').chars().filter(plain).take(MAX_NAME_SHOWN).collect()
+}
+
+fn entry_of(
+    name: &str,
+    size: u64,
+    (kind, image): (Kind, Option<detect::Image>),
+    packed: Packed,
+    parts: usize,
+    reader: Arc<dyn ReadAt>,
+    files: &Arc<Vec<MediaFile>>,
+) -> Entry {
+    let name = shown_name(name);
+    let class = classify(&name, kind, image);
+    Entry {
+        name,
+        size,
+        exact: true,
+        class,
+        kind,
+        packed,
+        parts,
+        source: Source::Open { reader, files: Arc::clone(files) },
+    }
+}
+
+/// A file nobody looked into; its size is the size of its articles.
+fn unread_entry(index: usize, file: &NzbFile) -> Entry {
+    let name = shown_name(file.name_from_subject().unwrap_or("(unnamed)"));
+    Entry {
+        class: classify_by_name(&name),
+        name,
+        size: file.encoded_bytes(),
+        exact: false,
+        kind: Kind::Other,
+        packed: Packed::plain(Packing::File),
+        parts: 1,
+        source: Source::Posted(index),
+    }
+}
+
+/// The video of most bytes.
+fn best_video(entries: &[Entry]) -> Option<&Entry> {
+    let mut best: Option<&Entry> = None;
+    for e in entries.iter().filter(|e| e.class == Class::Video) {
+        if best.is_none_or(|b| e.size > b.size) {
+            best = Some(e);
+        }
+    }
+    best
+}
+
+/// A release made of an entry that can be played.
+fn release_of(
+    entry: &Entry,
+    gaps: &[Arc<Gaps>],
+    files: &[FileInfo],
+    contents: &Arc<Contents>,
+) -> Result<Release, ReleaseError> {
+    let media = entry.reader().ok_or_else(|| ReleaseError::Corrupt("the file was not opened".into()))?;
+    Ok(Release {
+        name: entry.name.clone(),
+        kind: entry.kind,
+        packed: entry.packed,
+        media,
+        gaps: gaps.to_vec(),
+        files: files.to_vec(),
+        media_files: entry.media_files().to_vec(),
+        contents: Arc::clone(contents),
+    })
+}
+
+/// The release for playing the video `id` of `contents`, when that is a video that was opened.
+pub fn playable(contents: &Arc<Contents>, id: usize) -> Option<Release> {
+    let entry = contents.get(id).filter(|e| e.class == Class::Video)?;
+    let files: Vec<FileInfo> =
+        contents.entries.iter().map(|e| FileInfo { name: e.name.clone(), size: e.size, kind: e.kind }).collect();
+    release_of(entry, contents.gaps(), &files, contents).ok()
+}
+
+/// [`assemble_recalled`], and a release without video is a list of its files instead of an error.
+pub async fn assemble_outcome<D: Dialer>(
+    nzb: &Nzb,
+    fetcher: &Arc<Fetcher<D>>,
+    readahead: u32,
+    progress: &Progress,
+    recall: &Recall,
+) -> Result<Outcome, ReleaseError> {
     let (wanted, skipped): (Vec<_>, Vec<_>) = nzb.files.iter().enumerate().partition(|(_, f)| !skipped_by_name(f));
-    let skipped_names: Vec<String> =
-        skipped.iter().filter_map(|(_, f)| f.name_from_subject().map(str::to_owned)).collect();
     if wanted.len() > MAX_PROBED_FILES {
         return Err(ReleaseError::Unsupported(format!("the release has more than {MAX_PROBED_FILES} files")));
     }
@@ -291,35 +432,31 @@ pub async fn assemble_recalled<D: Dialer>(
             join_all(chunk.iter().map(|(i, f)| probe_counted(fetcher, *i, f, readahead, progress, recall))).await;
         probed.extend(results.into_iter().flatten());
     }
-    if probed.is_empty() && !skipped_names.is_empty() && wanted.is_empty() {
-        return Err(ReleaseError::NoMedia(skipped_names.len()));
-    }
-    if probed.is_empty() {
+    if probed.is_empty() && !(wanted.is_empty() && !skipped.is_empty()) {
         return Err(ReleaseError::Incomplete("no file of the release could be read from any provider".into()));
     }
     let files: Vec<FileInfo> =
         probed.iter().map(|p| FileInfo { name: p.name().to_owned(), size: p.size, kind: p.kind }).collect();
     let gaps: Vec<Arc<Gaps>> = probed.iter().map(|p| Arc::clone(&p.file.gaps)).collect();
-    let done = |name: String, kind: Kind, packed: Packed, media: Arc<dyn ReadAt>, media_files: Vec<MediaFile>| {
-        Release { name, kind, packed, media, gaps: gaps.clone(), files: files.clone(), media_files }
-    };
     let media_file = |p: &Probed<D>| MediaFile { name: p.name().to_owned(), layout: p.file.layout().clone() };
 
-    let mut found: Vec<String> = Vec::new();
+    // Files nobody looked into: the ones skipped by name, and the ones no provider could show.
+    let probed_at: HashSet<usize> = probed.iter().map(|p| p.nzb_index).collect();
+    let unread: Vec<Entry> =
+        nzb.files.iter().enumerate().filter(|(i, _)| !probed_at.contains(i)).map(|(i, f)| unread_entry(i, f)).collect();
+    let posted: Arc<dyn Posted> = Arc::new(PostedFiles {
+        fetcher: Arc::clone(fetcher),
+        readahead,
+        files: nzb
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| !probed_at.contains(i) && f.name_from_subject().is_some_and(detect::image_by_name))
+            .map(|(i, f)| (i, f.clone()))
+            .collect(),
+    });
 
-    // A RAR set holds the film; a plain media file next to it is a sample.
-    let rars: Vec<&Probed<D>> = probed.iter().filter(|p| p.kind == Kind::Rar).collect();
-    if !rars.is_empty() {
-        match from_rar(&rars, &nzb.passwords, progress).await? {
-            Ok(((_, name, kind, media, packed), volumes)) => {
-                let media_files = volumes.iter().map(|p| media_file(p)).collect();
-                return Ok(done(name, kind, packed, media, media_files));
-            }
-            Err(inner) => found.extend(inner),
-        }
-    }
-
-    // Split pieces of a media file: movie.mkv.001, .002, …
+    // Split pieces of a file: movie.mkv.001, .002, …
     let mut sets: Vec<SplitSet<D>> = Vec::new();
     for p in &probed {
         if let Some((stem, n)) = p.names.iter().find_map(|n| detect::split_part(n)) {
@@ -329,87 +466,127 @@ pub async fn assemble_recalled<D: Dialer>(
             }
         }
     }
+    for (_, pieces) in &mut sets {
+        pieces.sort_by_key(|(n, p)| (*n, p.nzb_index));
+    }
+    let mut consumed: HashSet<usize> = HashSet::new();
+    let mut joined_sets: Vec<Entry> = Vec::new();
+    for (stem, pieces) in &sets {
+        let first = pieces.first().map(|(_, p)| *p);
+        // The pieces of an archive are read as the archive.
+        if first.is_some_and(|p| matches!(p.kind, Kind::Rar | Kind::SevenZip)) {
+            continue;
+        }
+        consumed.extend(pieces.iter().map(|(_, p)| p.nzb_index));
+        let sources: Vec<Arc<dyn ReadAt>> =
+            pieces.iter().map(|(_, p)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
+        let joined = Composite::concat(sources).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+        let files: Arc<Vec<MediaFile>> = Arc::new(pieces.iter().map(|(_, p)| media_file(p)).collect());
+        let (kind, image) = first.map_or((Kind::Other, None), |p| (p.kind, p.image));
+        let size = joined.len();
+        joined_sets.push(entry_of(
+            stem,
+            size,
+            (kind, image),
+            Packed::plain(Packing::Split),
+            pieces.len(),
+            Arc::new(joined),
+            &files,
+        ));
+    }
+
+    // Every file of the release, for the browser: what the archives hold, the files as posted that
+    // are not part of something else, the joined pieces and the files nobody looked into.
+    let catalog = |archived: &[Entry], consumed: &HashSet<usize>, truncated: bool| -> Arc<Contents> {
+        let mut entries: Vec<Entry> = archived.to_vec();
+        entries.extend(joined_sets.iter().cloned());
+        entries.extend(unread.iter().cloned());
+        for p in probed.iter().filter(|p| !consumed.contains(&p.nzb_index)) {
+            let files = Arc::new(vec![media_file(p)]);
+            entries.push(entry_of(
+                p.name(),
+                p.size,
+                (p.kind, p.image),
+                Packed::plain(Packing::File),
+                1,
+                Arc::clone(&p.file) as Arc<dyn ReadAt>,
+                &files,
+            ));
+        }
+        Arc::new(Contents::new(entries, truncated, gaps.clone(), Arc::clone(&posted)))
+    };
+
+    let mut archived: Vec<Entry> = Vec::new();
+    let mut truncated = false;
+
+    // A RAR set holds the film; a plain media file next to it is a sample.
+    let rars: Vec<&Probed<D>> = probed.iter().filter(|p| p.kind == Kind::Rar).collect();
+    if !rars.is_empty() {
+        let unpacked = from_rar(&rars, &nzb.passwords, progress).await?;
+        consumed.extend(unpacked.volumes.iter().map(|p| p.nzb_index));
+        truncated |= unpacked.truncated;
+        archived.extend(unpacked.members);
+        if let Some(best) = best_video(&archived) {
+            let contents = catalog(&archived, &consumed, truncated);
+            return Ok(Outcome::Playable(release_of(best, &gaps, &files, &contents)?));
+        }
+    }
+
     // A 7z archive (one file or split volumes) holds the film; it beats loose media next to it.
-    let mut archives: Vec<ArchiveSet<D>> = Vec::new();
+    let mut sevenz_sets: Vec<ArchiveSet<D>> = Vec::new();
     for p in
         probed.iter().filter(|p| p.kind == Kind::SevenZip && !p.names.iter().any(|n| detect::split_part(n).is_some()))
     {
-        archives.push((Arc::clone(&p.file) as Arc<dyn ReadAt>, vec![p]));
+        sevenz_sets.push((Arc::clone(&p.file) as Arc<dyn ReadAt>, vec![p]));
     }
-    for (_, pieces) in &mut sets {
-        pieces.sort_by_key(|(n, p)| (*n, p.nzb_index));
+    for (_, pieces) in &sets {
         if pieces.first().is_some_and(|(_, p)| p.kind == Kind::SevenZip) {
             let parts: Vec<Arc<dyn ReadAt>> =
                 pieces.iter().map(|(_, p)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
             let joined = Composite::concat(parts).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
-            archives.push((Arc::new(joined), pieces.iter().map(|(_, p)| *p).collect()));
+            sevenz_sets.push((Arc::new(joined), pieces.iter().map(|(_, p)| *p).collect()));
         }
     }
-    for (source, volumes) in &archives {
-        match from_sevenz(source, &nzb.passwords, progress).await? {
-            Ok((_, name, kind, media, packed)) => {
-                let media_files = volumes.iter().map(|p| media_file(p)).collect();
-                return Ok(done(name, kind, packed, media, media_files));
-            }
-            Err(inner) => found.extend(inner),
-        }
-    }
-
-    let mut best: Option<(u64, Release)> = None;
-    for (stem, mut pieces) in sets {
-        pieces.sort_by_key(|(n, p)| (*n, p.nzb_index));
-        if pieces.first().is_some_and(|(_, p)| p.kind.is_media()) {
-            let kind = pieces.first().map_or(Kind::Other, |(_, p)| p.kind);
-            let sources: Vec<Arc<dyn ReadAt>> =
-                pieces.iter().map(|(_, p)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
-            let joined = Composite::concat(sources).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
-            let size = joined.len();
-            if best.as_ref().is_none_or(|(s, _)| size > *s) {
-                let media_files = pieces.iter().map(|(_, p)| media_file(p)).collect();
-                best = Some((size, done(stem, kind, Packed::plain(Packing::Split), Arc::new(joined), media_files)));
-            }
+    for (source, volumes) in &sevenz_sets {
+        let volume_files: Arc<Vec<MediaFile>> = Arc::new(volumes.iter().map(|p| media_file(p)).collect());
+        let unpacked = from_sevenz(source, &nzb.passwords, progress, &volume_files, volumes.len()).await?;
+        consumed.extend(volumes.iter().map(|p| p.nzb_index));
+        truncated |= unpacked.truncated;
+        archived.extend(unpacked.members);
+        if let Some(best) = best_video(&archived) {
+            let contents = catalog(&archived, &consumed, truncated);
+            return Ok(Outcome::Playable(release_of(best, &gaps, &files, &contents)?));
         }
     }
 
-    // Plain media files.
-    for p in probed.iter().filter(|p| p.kind.is_media()) {
-        if best.as_ref().is_none_or(|(s, _)| p.size > *s) {
-            best = Some((
-                p.size,
-                done(
-                    p.name().to_owned(),
-                    p.kind,
-                    Packed::plain(Packing::File),
-                    Arc::clone(&p.file) as Arc<dyn ReadAt>,
-                    vec![media_file(p)],
-                ),
-            ));
-        }
+    let contents = catalog(&archived, &consumed, truncated);
+    if let Some(best) = best_video(&contents.entries) {
+        return Ok(Outcome::Playable(release_of(best, &gaps, &files, &contents)?));
     }
-    if let Some((_, release)) = best {
-        return Ok(release);
-    }
-
-    if let Some(what) = probed.iter().find_map(|p| p.kind.unsupported_name()) {
-        return Err(ReleaseError::Unsupported(format!("the release is a {what}")));
-    }
-    found.extend(probed.iter().filter(|p| !matches!(p.kind, Kind::Par2 | Kind::Rar)).map(|p| p.name().to_owned()));
-    found.extend(skipped_names);
-    Err(ReleaseError::NoMedia(found.len()))
+    Ok(Outcome::Browse(contents))
 }
 
-/// The media file inside a 7z archive. The inner `Err` carries the names of what it holds when
-/// none of it is playable.
+/// What an archive holds: a row for each member that was looked into.
+struct Listed {
+    members: Vec<Entry>,
+    /// The archive holds more files than were looked into.
+    truncated: bool,
+}
+
+/// The members of a 7z archive. A video among them ends the search, as it did; without one the
+/// members are the answer, unless some of them could not be opened at all.
 async fn from_sevenz(
     source: &Arc<dyn ReadAt>,
     passwords: &[Password],
     progress: &Progress,
-) -> Result<Result<Member, Vec<String>>, ReleaseError> {
+    files: &Arc<Vec<MediaFile>>,
+    parts: usize,
+) -> Result<Listed, ReleaseError> {
     progress.enter(Stage::Password, 0);
     let archive = sevenz::read_archive(source.as_ref(), passwords).await.map_err(seven_error)?;
-    progress.enter(Stage::Contents, archive.entries.iter().filter(|e| !e.is_dir).take(MAX_7Z_PROBED).count());
-    let mut names = Vec::new();
-    let mut best: Option<Member> = None;
+    let candidates = archive.entries.iter().filter(|e| !e.is_dir).count();
+    progress.enter(Stage::Contents, candidates.min(MAX_7Z_PROBED));
+    let mut members: Vec<Entry> = Vec::new();
     let mut refusal: Option<ReleaseError> = None;
     // The password that worked so far (the one that opened an encrypted header, else the first to
     // open a file): tried first on the next encrypted file.
@@ -419,7 +596,6 @@ async fn from_sevenz(
     // Each opened entry may cost a packed read: look at a bounded number only.
     for (i, e) in archive.entries.iter().enumerate().filter(|(_, e)| !e.is_dir).take(MAX_7Z_PROBED) {
         progress.advance();
-        names.push(e.name.clone());
         let opened = if let Some(aes) = archive.aes_of(i) {
             if passwords.is_empty() {
                 return Err(ReleaseError::NeedsPassword);
@@ -448,21 +624,28 @@ async fn from_sevenz(
         };
         let mut head = [0u8; HEAD_LEN];
         let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
-        let kind = detect::sniff(head.get(..got).unwrap_or_default());
-        if kind.is_media() && best.as_ref().is_none_or(|(s, ..)| e.size > *s) {
-            let packed = Packed {
-                packing: Packing::SevenZip,
-                compressed: archive.is_compressed(i),
-                encrypted: archive.aes_of(i).is_some(),
-            };
-            best = Some((e.size, e.name.clone(), kind, opened, packed));
-        }
+        let head = head.get(..got).unwrap_or_default();
+        let packed = Packed {
+            packing: Packing::SevenZip,
+            compressed: archive.is_compressed(i),
+            encrypted: archive.aes_of(i).is_some(),
+        };
+        members.push(entry_of(
+            &e.name,
+            e.size,
+            (detect::sniff(head), detect::sniff_image(head)),
+            packed,
+            parts,
+            opened,
+            files,
+        ));
     }
-    match (best, refusal) {
-        (Some(member), _) => Ok(Ok(member)),
-        (None, Some(r)) => Err(r),
-        (None, None) if unconfirmed => Err(ReleaseError::WrongPassword),
-        (None, None) => Ok(Err(names)),
+    let listed = Listed { members, truncated: candidates > MAX_7Z_PROBED };
+    match (listed.members.iter().any(|m| m.class == Class::Video), refusal) {
+        (true, _) => Ok(listed),
+        (false, Some(r)) => Err(r),
+        (false, None) if unconfirmed => Err(ReleaseError::WrongPassword),
+        (false, None) => Ok(listed),
     }
 }
 
@@ -504,10 +687,12 @@ async fn open_encrypted(
     Ok(None)
 }
 
-/// The media file inside a set of RAR volumes. The inner `Err` carries the names of what the
-/// archive holds when none of it is playable.
-/// The volumes are returned too: they are the posted files the media comes from.
-type RarMedia<'a, D> = (Member, Vec<&'a Probed<D>>);
+/// What a set of RAR volumes holds, and the volumes: they are the posted files the media comes from.
+struct Unpacked<'a, D: Dialer> {
+    members: Vec<Entry>,
+    volumes: Vec<&'a Probed<D>>,
+    truncated: bool,
+}
 
 /// What a RAR failure means for the release: the password outcomes are the player's own messages.
 fn rar_error(e: RarError) -> ReleaseError {
@@ -532,7 +717,7 @@ async fn from_rar<'a, D: Dialer>(
     rars: &[&'a Probed<D>],
     passwords: &[Password],
     progress: &Progress,
-) -> Result<Result<RarMedia<'a, D>, Vec<String>>, ReleaseError> {
+) -> Result<Unpacked<'a, D>, ReleaseError> {
     let mut ordered: Vec<&Probed<D>> = rars.to_vec();
     ordered.sort_by_key(|p| (p.rank().unwrap_or(u64::MAX), p.nzb_index));
     progress.enter(Stage::Volumes, ordered.len());
@@ -563,6 +748,7 @@ async fn from_rar<'a, D: Dialer>(
     }
     let headers: Vec<Volume> = volumes.iter().map(|(_, v)| v.clone()).collect();
     let mut inner = rar::assemble(&headers).map_err(rar_error)?;
+    let truncated = inner.len() > MAX_RAR_PROBED;
     largest_first(&mut inner, MAX_RAR_PROBED, |f| f.size);
 
     let sources: Vec<Arc<dyn ReadAt>> = volumes.iter().map(|(p, _)| Arc::clone(&p.file) as Arc<dyn ReadAt>).collect();
@@ -570,28 +756,32 @@ async fn from_rar<'a, D: Dialer>(
     progress.enter(Stage::Password, 0);
     rar::choose_password(&inner, &sources, &ring).await.map_err(rar_error)?;
     progress.enter(Stage::Contents, inner.len());
-    let mut names = Vec::new();
-    let mut best: Option<Member> = None;
+    let media_files: Arc<Vec<MediaFile>> = Arc::new(
+        volumes.iter().map(|(p, _)| MediaFile { name: p.name().to_owned(), layout: p.file.layout().clone() }).collect(),
+    );
+    let mut members = Vec::with_capacity(inner.len());
     for file in inner {
         progress.advance();
-        names.push(file.name.clone());
         let opened = file.open(&sources, &ring).map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
         let mut head = [0u8; HEAD_LEN];
         let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
-        let kind = detect::sniff(head.get(..got).unwrap_or_default());
-        if kind.is_media() && best.as_ref().is_none_or(|(s, ..)| file.size > *s) {
-            let packed = Packed {
-                packing: Packing::Rar,
-                compressed: file.comp.is_some(),
-                encrypted: file.pieces.iter().any(|p| p.crypt.is_some()),
-            };
-            best = Some((file.size, file.name.clone(), kind, opened, packed));
-        }
+        let head = head.get(..got).unwrap_or_default();
+        let packed = Packed {
+            packing: Packing::Rar,
+            compressed: file.comp.is_some(),
+            encrypted: file.pieces.iter().any(|p| p.crypt.is_some()),
+        };
+        members.push(entry_of(
+            &file.name,
+            file.size,
+            (detect::sniff(head), detect::sniff_image(head)),
+            packed,
+            volumes.len(),
+            opened,
+            &media_files,
+        ));
     }
-    Ok(match best {
-        Some(member) => Ok((member, volumes.iter().map(|(p, _)| *p).collect())),
-        None => Err(names),
-    })
+    Ok(Unpacked { members, volumes: volumes.iter().map(|(p, _)| *p).collect(), truncated })
 }
 
 #[cfg(test)]
@@ -600,6 +790,13 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn a_shown_name_has_folders_and_no_controls() {
+        assert_eq!(shown_name("\\Dir\\sub/file.txt"), "Dir/sub/file.txt");
+        assert_eq!(shown_name("/a\u{202e}b\0c\n.txt"), "abc.txt");
+        assert_eq!(shown_name(&"x".repeat(5000)).len(), MAX_NAME_SHOWN);
+    }
 
     #[test]
     fn only_a_long_list_is_cut_and_the_largest_stay() {

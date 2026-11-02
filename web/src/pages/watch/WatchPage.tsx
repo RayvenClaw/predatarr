@@ -30,6 +30,7 @@ import {
   type Ready,
   type Supported,
 } from "./codec";
+import { FileBrowser } from "./Files";
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
 import { clock, loadPosition } from "./resume";
 import type { Browser } from "./steps";
@@ -90,6 +91,25 @@ function SaveNzb({ info }: { info: StreamInfo }) {
       {save.error && <ErrorText error={save.error} />}
       <Button busy={save.isPending} onClick={() => save.mutate()}>
         Save NZB
+      </Button>
+    </>
+  );
+}
+
+/** Back to the list of the release's files, from a film that plays or one that did not. */
+function BrowseFiles({ info }: { info: StreamInfo }) {
+  const queryClient = useQueryClient();
+  const browse = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/stream/{id}/browse", { params: { path: { id: info.id } } })),
+    onSuccess: (next) => queryClient.setQueryData<StreamInfo>(streamKey(info.id), next),
+  });
+  if (!info.browsable || (info.phase !== "ready" && info.phase !== "failed")) return null;
+  return (
+    <>
+      {browse.error && <ErrorText error={browse.error} />}
+      <Button busy={browse.isPending} onClick={() => browse.mutate()}>
+        Browse files
       </Button>
     </>
   );
@@ -437,6 +457,13 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
     setTaken(null);
   };
   const title = info?.ready?.release_name ?? info?.file_name ?? "Watch";
+  // Back at the list (or on a new video): the next film starts its first picture over.
+  const phase = info?.phase;
+  const [lastPhase, setLastPhase] = useState(phase);
+  if (phase !== lastPhase) {
+    setLastPhase(phase);
+    if (phase !== "ready") setPlaying(null);
+  }
 
   let body;
   if (streamGone(q.error)) {
@@ -457,6 +484,8 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
     body = <Loading label="Opening the stream…" />;
   } else if (info.phase === "failed") {
     body = <Failed info={info} />;
+  } else if (info.phase === "browse") {
+    body = <FileBrowser info={info} />;
   } else if (info.phase === "ready" && info.ready) {
     body = (
       <Playable
@@ -485,6 +514,7 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
         documentTitle="Watch"
         actions={
           <>
+            {info && <BrowseFiles info={info} />}
             {info && <DownloadVideo info={info} />}
             {info && <SaveNzb info={info} />}
             <BackLink label="Stop and go back" onClick={onStop} />

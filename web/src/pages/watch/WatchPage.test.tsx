@@ -112,6 +112,8 @@ const info = (
   library_poster: false,
   file_name: null,
   download_stopped: false,
+  browsable: false,
+  notice: null,
   progress: progress(),
 });
 
@@ -751,5 +753,78 @@ describe("the way back to the library", () => {
     setup(info("probing"), yes, "/watch/s1?back=%2Fnzb-library%3Ffolder%3D7");
     const link = await screen.findByRole("link", { name: "Stop and go back" });
     expect(link.getAttribute("href")).toBe("/indexers/search");
+  });
+});
+
+describe("the files of a release", () => {
+  const files = { entries: [], truncated: false };
+  const browsable = (phase: string, r?: Ready, failure?: { code: string; message: string }) => ({
+    ...info(phase, r, failure),
+    browsable: true,
+  });
+
+  function withFiles(get: StreamInfo | ((n: number) => StreamInfo)) {
+    let n = 0;
+    const api = mockApi({
+      "GET /stream/{id}": () => ({ status: 200, body: typeof get === "function" ? get(n++) : get }),
+      "GET /stream/{id}/files": { status: 200, body: files },
+      "POST /stream/{id}/browse": () => ({ status: 200, body: browsable("browse") }),
+      "DELETE /stream/{id}": { status: 204 },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    return api;
+  }
+
+  it("shows the list of a release that has no video, with no failure and no player", async () => {
+    withFiles(browsable("browse"));
+    expect(await screen.findByText("Files in this release")).toBeTruthy();
+    expect(screen.queryByText("This release cannot be streamed")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
+    // Nothing to browse again from the list itself.
+    expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull();
+  });
+
+  it("can be saved to the NZB library from its list, and opens as its list from there", async () => {
+    const saved = { ...browsable("browse"), saveable: true };
+    const api = mockApi({
+      "GET /stream/{id}": { status: 200, body: saved },
+      "GET /stream/{id}/files": { status: 200, body: files },
+      "POST /stream/{id}/save": { status: 201, body: { id: 7 } },
+      "DELETE /stream/{id}": { status: 204 },
+    });
+    renderPage(<WatchPage supported={yes} />, {
+      path: "/watch/s1?from=library",
+      route: "/watch/:id",
+    });
+    expect(await screen.findByText("Files in this release")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /back/i })[0]?.getAttribute("href")).toBe(
+      "/nzb-library",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save NZB" }));
+    await waitFor(() => expect(api.find("POST", "/stream/s1/save")).toHaveLength(1));
+    expect(await screen.findByText("Saved to the NZB library")).toBeTruthy();
+  });
+
+  it("offers the list on a film that plays and on a release that failed", async () => {
+    const api = withFiles(browsable("ready", ready()));
+    expect(await player()).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: "Browse files" }));
+    await waitFor(() => expect(api.find("POST", "/stream/s1/browse")).toHaveLength(1));
+    cleanup();
+
+    withFiles(browsable("failed", undefined, { code: "unsupported", message: "No." }));
+    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Browse files" })).toBeTruthy();
+  });
+
+  it("does not offer a list nobody read, or one while the film is still being prepared", async () => {
+    withFiles(info("failed", undefined, { code: "incomplete", message: "No." }));
+    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull();
+    cleanup();
+
+    withFiles(browsable("probing"));
+    await screen.findByRole("list", { name: "Getting the stream ready" });
+    expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull();
   });
 });

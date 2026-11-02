@@ -6,8 +6,11 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 pub mod article_file;
+pub mod contents;
 pub mod crypt;
 pub mod detect;
+pub mod epub;
+pub mod epubtext;
 pub mod filters;
 pub mod health;
 pub mod layout;
@@ -27,3 +30,4 @@ pub mod sevenz;
 pub mod sevenzcrypt;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod zip;

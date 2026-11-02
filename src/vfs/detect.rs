@@ -67,6 +67,119 @@ pub fn sniff(head: &[u8]) -> Kind {
     }
 }
 
+/// A picture a browser shows in an `<img>` (docs/specs/streaming.md §22). SVG is one too: in an
+/// `<img>` a browser runs none of its script and loads none of its links. It is never served as a
+/// page (see `Image::attachment`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Image {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Bmp,
+    Avif,
+    Svg,
+}
+
+impl Image {
+    pub fn mime(self) -> &'static str {
+        match self {
+            Image::Png => "image/png",
+            Image::Jpeg => "image/jpeg",
+            Image::Gif => "image/gif",
+            Image::Webp => "image/webp",
+            Image::Bmp => "image/bmp",
+            Image::Avif => "image/avif",
+            Image::Svg => "image/svg+xml",
+        }
+    }
+
+    /// A format that is text a browser would run as a document if the address were opened: it is
+    /// sent as a download, which an `<img>` does not mind.
+    pub fn attachment(self) -> bool {
+        self == Image::Svg
+    }
+}
+
+/// How far into a file the markup before an SVG's root element may reach.
+const SVG_PROLOGUE: usize = 64 << 10;
+
+/// Whether `head` is an SVG document: after a byte order mark, white space, an XML declaration,
+/// comments and a DOCTYPE, the root element is `<svg`.
+fn is_svg(head: &[u8]) -> bool {
+    let mut rest = head.get(..SVG_PROLOGUE).unwrap_or(head);
+    rest = rest.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(rest);
+    let after = |rest: &[u8], end: &[u8]| -> Option<usize> {
+        rest.windows(end.len()).position(|w| w == end).and_then(|p| p.checked_add(end.len()))
+    };
+    loop {
+        rest = rest.trim_ascii_start();
+        let skip = if rest.starts_with(b"<?") {
+            after(rest, b"?>")
+        } else if rest.starts_with(b"<!--") {
+            after(rest, b"-->")
+        } else if rest.starts_with(b"<!") {
+            // A DOCTYPE; its internal subset (in brackets) may hold `>`.
+            let open = rest.iter().position(|b| *b == b'[');
+            let close = rest.iter().position(|b| *b == b'>');
+            match (open, close) {
+                (Some(o), Some(c)) if o < c => after(rest, b"]>"),
+                (_, Some(c)) => c.checked_add(1),
+                _ => None,
+            }
+        } else {
+            break;
+        };
+        match skip.and_then(|n| rest.get(n..)) {
+            Some(r) => rest = r,
+            None => return false,
+        }
+    }
+    rest.starts_with(b"<svg") && rest.get(4).is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
+}
+
+/// The picture format a file's first bytes show (at least 30 are useful; an SVG may need more).
+pub fn sniff_image(head: &[u8]) -> Option<Image> {
+    if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some(Image::Png)
+    } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some(Image::Jpeg)
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        // The signature is followed by the logical screen size, so a shorter file is no picture.
+        (head.len() >= 10).then_some(Image::Gif)
+    } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+        Some(Image::Webp)
+    } else if head.starts_with(b"BM")
+        && head.get(6..10) == Some(&[0, 0, 0, 0])
+        && head.get(14..18).is_some_and(|h| matches!(h, [12 | 40 | 52 | 56 | 64 | 108 | 124, 0, 0, 0]))
+    {
+        Some(Image::Bmp)
+    } else if head.get(4..8) == Some(b"ftyp") && matches!(head.get(8..12), Some(b"avif" | b"avis")) {
+        Some(Image::Avif)
+    } else if is_svg(head) {
+        Some(Image::Svg)
+    } else {
+        None
+    }
+}
+
+/// What a file name alone suggests, for files that are not downloaded to look at: a picture's
+/// extension. The open step checks the bytes.
+pub fn image_by_name(name: &str) -> bool {
+    let n = base(name);
+    [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".avif", ".svg"].iter().any(|e| n.ends_with(e))
+}
+
+/// An SVG by its name: text has no magic number, and its first 1 KiB may be all comment.
+pub fn svg_by_name(name: &str) -> bool {
+    base(name).ends_with(".svg")
+}
+
+/// An EPUB by its name (the open step looks inside).
+pub fn epub_by_name(name: &str) -> bool {
+    base(name).ends_with(".epub")
+}
+
 fn base(name: &str) -> String {
     name.rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase()
 }
@@ -158,6 +271,76 @@ mod tests {
         let mut names = ["m.r01", "m.rar", "m.r00", "m.r02"];
         names.sort_by_key(|n| r(n));
         assert_eq!(names, ["m.rar", "m.r00", "m.r01", "m.r02"]);
+    }
+
+    #[test]
+    fn pictures_are_told_by_their_first_bytes() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13];
+        assert_eq!(sniff_image(&png), Some(Image::Png));
+        assert_eq!(sniff_image(&[0xFF, 0xD8, 0xFF, 0xE0, 0, 16]), Some(Image::Jpeg));
+        assert_eq!(sniff_image(b"GIF89a\x10\0\x10\0\xF7\0\0"), Some(Image::Gif));
+        assert_eq!(sniff_image(b"GIF89a text"), Some(Image::Gif), "the screen size is there");
+        assert_eq!(sniff_image(b"GIF89a"), None);
+        assert_eq!(sniff_image(b"RIFF\x24\0\0\0WEBPVP8 "), Some(Image::Webp));
+        assert_eq!(sniff_image(b"RIFF\x24\0\0\0AVI LIST"), None);
+        let bmp = [b"BM".as_slice(), &[0u8; 12], &[40, 0, 0, 0], &[0u8; 12]].concat();
+        assert_eq!(sniff_image(&bmp), Some(Image::Bmp));
+        assert_eq!(sniff_image(b"BM is a text that starts with two letters"), None);
+        assert_eq!(sniff_image(b"<html><svg xmlns='x'/></html>"), None, "a page with an svg in it is no svg");
+        assert_eq!(sniff_image(b""), None);
+        assert_eq!(Image::Webp.mime(), "image/webp");
+        assert!(image_by_name("dir/Cover.JPG") && image_by_name("a.webp") && image_by_name("a.SVG"));
+        assert!(!image_by_name("a.svg.txt") && !image_by_name("a.ico"));
+        let avif = [&[0u8, 0, 0, 0x1c][..], b"ftypavif", &[0u8; 8]].concat();
+        assert_eq!(sniff_image(&avif), Some(Image::Avif));
+        let heic = [&[0u8, 0, 0, 0x1c][..], b"ftypheic", &[0u8; 8]].concat();
+        assert_eq!(sniff_image(&heic), None, "no browser but Safari shows it");
+    }
+
+    /// Files a real encoder wrote (ffmpeg, in a throwaway container).
+    #[test]
+    fn real_pictures_are_told_by_their_bytes_whatever_their_names() {
+        let files: [(&[u8], Option<Image>); 7] = [
+            (include_bytes!("../../tests/fixtures/images/sample.png"), Some(Image::Png)),
+            (include_bytes!("../../tests/fixtures/images/sample.jpg"), Some(Image::Jpeg)),
+            (include_bytes!("../../tests/fixtures/images/sample.gif"), Some(Image::Gif)),
+            (include_bytes!("../../tests/fixtures/images/sample.webp"), Some(Image::Webp)),
+            (include_bytes!("../../tests/fixtures/images/sample.bmp"), Some(Image::Bmp)),
+            (include_bytes!("../../tests/fixtures/images/sample.avif"), Some(Image::Avif)),
+            (include_bytes!("../../tests/fixtures/images/sample.svg"), Some(Image::Svg)),
+        ];
+        for (bytes, want) in files {
+            // As the probe sees them (the first kilobyte) and as the open step does (the whole file).
+            assert_eq!(sniff_image(bytes.get(..1024).unwrap_or(bytes)), want, "{want:?} by its first kilobyte");
+            assert_eq!(sniff_image(bytes), want, "{want:?} whole");
+        }
+        let avif = include_bytes!("../../tests/fixtures/images/sample.avif");
+        assert_eq!(sniff(avif), Kind::Mp4, "an AVIF starts like an MP4, so a picture is looked for first");
+    }
+
+    #[test]
+    fn an_svg_is_found_behind_its_prologue_and_only_as_the_root() {
+        let svg = |s: &str| sniff_image(s.as_bytes());
+        assert_eq!(svg("<svg xmlns='http://www.w3.org/2000/svg' width='1'/>"), Some(Image::Svg));
+        assert_eq!(svg("<svg>"), Some(Image::Svg));
+        assert_eq!(
+            svg("\u{feff}\n  <?xml version='1.0'?>\n<!-- made by a tool -->\n<svg viewBox='0 0 1 1'/>"),
+            Some(Image::Svg)
+        );
+        assert_eq!(
+            svg("<?xml version='1.0'?><!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'x.dtd' [<!ENTITY a 'b'>]><svg/>"),
+            Some(Image::Svg)
+        );
+        assert_eq!(svg("<!DOCTYPE svg PUBLIC '-//W3C//DTD SVG 1.1//EN' 'x.dtd'>\n<svg/>"), Some(Image::Svg));
+        assert_eq!(svg("<svgfoo/>"), None);
+        assert_eq!(svg("<?xml version='1.0'?><html><svg/></html>"), None);
+        assert_eq!(svg("<!-- never closed <svg/>"), None);
+        assert_eq!(svg("<?xml never closed <svg/>"), None);
+        assert_eq!(svg("just text <svg>"), None);
+        assert!(Image::Svg.attachment() && !Image::Png.attachment());
+        assert_eq!(Image::Svg.mime(), "image/svg+xml");
+        assert!(epub_by_name("Book.EPUB") && !epub_by_name("book.epub.nfo"));
+        assert!(svg_by_name("x/Logo.SVG") && !svg_by_name("logo.svgz"));
     }
 
     #[test]

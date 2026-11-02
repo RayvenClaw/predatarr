@@ -934,3 +934,311 @@ async fn encrypted_releases_play_with_the_key_from_the_nzb_or_the_title_and_say_
     assert_eq!(failed["failure"]["code"], "needs_password");
     assert!(failed["failure"]["message"].as_str().unwrap().contains("offered no password"), "{failed}");
 }
+
+// ---- the files of a release: a list to pick from, pictures and books (docs/specs/streaming.md §22) ----
+
+/// An NZB listing several files, each posted under its own prefix.
+fn post_many(news: &std::sync::Arc<News>, prefix: &str, files: &[(&str, &[u8])]) -> String {
+    let mut elements = String::new();
+    for (k, (name, data)) in files.iter().enumerate() {
+        let total = data.len().div_ceil(PART).max(1);
+        let mut segs = String::new();
+        for n in 1..=total {
+            let (start, end) = ((n - 1) * PART, (n * PART).min(data.len()));
+            let id = format!("{prefix}{k}-{n}@t");
+            news.add_part(&id, name, data.len() as u64, (n as u32, total as u32), start as u64, &data[start..end]);
+            segs += &format!(r#"<segment bytes="{}" number="{n}">{id}</segment>"#, end - start);
+        }
+        elements += &format!(
+            r#"<file poster="p" date="1" subject="[{k}/9] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.x</group></groups><segments>{segs}</segments></file>"#
+        );
+    }
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">{elements}</nzb>"#
+    )
+}
+
+/// A ZIP with stored entries, enough for a book.
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use predatarr::usenet::crc32::crc32;
+    let (mut out, mut dir) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend(crc.to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend((name.len() as u16).to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(*data);
+        dir.extend(0x0201_4b50u32.to_le_bytes());
+        dir.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        dir.extend(crc.to_le_bytes());
+        dir.extend((data.len() as u32).to_le_bytes());
+        dir.extend((data.len() as u32).to_le_bytes());
+        dir.extend((name.len() as u16).to_le_bytes());
+        dir.extend([0u8; 12]);
+        dir.extend(offset.to_le_bytes());
+        dir.extend(name.as_bytes());
+    }
+    let dir_at = out.len() as u32;
+    out.extend(&dir);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0, 0, 0, 0]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((dir.len() as u32).to_le_bytes());
+    out.extend(dir_at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+
+fn book() -> Vec<u8> {
+    stored_zip(&[
+        ("mimetype", b"application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            br#"<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#,
+        ),
+        (
+            "c.opf",
+            br#"<package><metadata xmlns:dc="x"><dc:title>Tale</dc:title><dc:creator>Someone</dc:creator></metadata>
+<manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="p" href="p.png" media-type="image/png"/></manifest>
+<spine><itemref idref="a"/></spine></package>"#,
+        ),
+        ("a.xhtml", b"<html><body><h1>One</h1><p>Hello <b>reader</b></p><img src=\"p.png\"/><script>x()</script></body></html>"),
+        ("p.png", PNG),
+    ])
+}
+
+#[tokio::test]
+async fn a_release_without_video_is_a_list_of_files_with_pictures_and_books_to_open() {
+    let news = News::new();
+    let lib = post_many(
+        &news,
+        "l",
+        &[("Shelf/tale.epub", &book()), ("cover.png", PNG), ("readme.txt", b"words words"), ("blob.bin", &[9u8; 500])],
+    );
+    let other = post_film(&news, "o-", "Film.mkv", FILM);
+    let r = rig_nzbs(news, [lib, other], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let started = r.start(&r.tokens[0]).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let base = format!("/api/v1/stream/{id}");
+
+    let mut info = Value::Null;
+    for _ in 0..600 {
+        info = r.get(&base).await.body;
+        if matches!(info["phase"].as_str(), Some("browse" | "failed" | "ready")) {
+            break;
+        }
+        // Until the release is read there is no list; it may be read between the two requests.
+        let early = r.get(&format!("{base}/files")).await.status;
+        assert!(matches!(early, StatusCode::CONFLICT | StatusCode::OK), "{early}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!((info["phase"].as_str(), info["browsable"].as_bool()), (Some("browse"), Some(true)), "{info}");
+    assert!(info["failure"].is_null() && info["notice"].is_null());
+
+    let list = r.get(&format!("{base}/files")).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    let rows: Vec<(&str, &str)> = list.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["name"].as_str().unwrap(), e["kind"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        rows,
+        [("blob.bin", "other"), ("cover.png", "image"), ("readme.txt", "other"), ("Shelf/tale.epub", "epub")]
+    );
+    assert_eq!(list.body["truncated"], false);
+
+    // The picture comes with the type its bytes show, ranges work, and the list's other rows do not open.
+    let picture = r.get(&format!("{base}/files/1/image")).await;
+    assert_eq!((picture.status, picture.headers["content-type"].to_str().unwrap()), (StatusCode::OK, "image/png"));
+    assert_eq!(picture.bytes, PNG);
+    assert_eq!(picture.headers["x-content-type-options"], "nosniff");
+    let part = r.app.send(get(&format!("{base}/files/1/image")).cookie(&r.cookie).header("range", "bytes=1-3")).await;
+    assert_eq!((part.status, part.bytes.as_slice()), (StatusCode::PARTIAL_CONTENT, &PNG[1..4]));
+    assert_eq!(r.get(&format!("{base}/files/2/image")).await.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(r.get(&format!("{base}/files/9/image")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/files/x/image")).await.status, StatusCode::BAD_REQUEST);
+
+    // The book.
+    let epub = r.get(&format!("{base}/files/3/epub")).await;
+    assert_eq!(epub.status, StatusCode::OK, "{}", epub.raw);
+    assert_eq!((epub.body["title"].as_str(), epub.body["authors"][0].as_str()), (Some("Tale"), Some("Someone")));
+    assert_eq!(epub.body["chapters"].as_array().unwrap().len(), 1);
+    let chapter = r.get(&format!("{base}/files/3/epub/chapters/0")).await;
+    assert_eq!(chapter.status, StatusCode::OK, "{}", chapter.raw);
+    let kinds: Vec<&str> =
+        chapter.body["blocks"].as_array().unwrap().iter().map(|b| b["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["h1", "p", "image"]);
+    assert!(!chapter.raw.contains("script") && !chapter.raw.contains("x()"), "{}", chapter.raw);
+    let resource = chapter.body["blocks"][2]["resource"].as_u64().unwrap();
+    let pic = r.get(&format!("{base}/files/3/epub/resources/{resource}")).await;
+    assert_eq!((pic.status, pic.bytes.as_slice()), (StatusCode::OK, PNG));
+    assert_eq!(r.get(&format!("{base}/files/3/epub/chapters/5")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/files/0/epub")).await.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    // Nothing in the list plays, and the stream is not ready for the media routes.
+    let play = r.app.send(post(&format!("{base}/files/1/play"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(play.status, StatusCode::BAD_REQUEST, "{}", play.raw);
+    assert_eq!(r.get(&format!("{base}/index.m3u8")).await.status, StatusCode::CONFLICT);
+
+    // Another user sees none of it, and the AI API sees counts, never names.
+    r.app.add_user("eve", "eve-password-1").await;
+    let eve = r.app.login_as("eve", "eve-password-1").await;
+    assert_eq!(r.app.send(get(&format!("{base}/files")).cookie(&eve)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.app.send(get(&format!("{base}/files/1/image")).cookie(&eve)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.app.send(get(&format!("{base}/files"))).await.status, StatusCode::UNAUTHORIZED);
+    let d = ai_streams(&r, &id).await;
+    let d = &d["session"];
+    assert_eq!(d["phase"], "browse", "{d}");
+    assert_eq!(
+        (d["browse"]["images"].as_u64(), d["browse"]["books"].as_u64(), d["browse"]["others"].as_u64()),
+        (Some(1), Some(1), Some(2))
+    );
+    let shown = d.to_string();
+    for name in ["cover", "tale", "Shelf", "readme", "blob"] {
+        assert!(!shown.contains(name), "{name} in the AI API: {shown}");
+    }
+}
+
+#[tokio::test]
+async fn the_user_picks_the_video_and_a_failed_pick_goes_back_to_the_list() {
+    let news = News::new();
+    let two = post_many(&news, "t", &[("Film.A.mkv", FILM), ("Film.B.mkv", FILM), ("notes.txt", b"hi")]);
+    let other = post_film(&news, "o-", "Film.mkv", FILM);
+    let r = rig_nzbs(news, [two, other], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let started = r.start(&r.tokens[0]).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let base = format!("/api/v1/stream/{id}");
+    let info = r.until_done(&id).await;
+    assert_eq!((info["phase"].as_str(), info["browsable"].as_bool()), (Some("ready"), Some(true)), "{info}");
+
+    // Playing needs the list first.
+    let early = r.app.send(post(&format!("{base}/files/1/play"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(early.status, StatusCode::CONFLICT, "{}", early.raw);
+    let back = r.app.send(post(&format!("{base}/browse"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!((back.status, back.body["phase"].as_str()), (StatusCode::OK, Some("browse")), "{}", back.raw);
+    assert_eq!(r.get(&format!("{base}/index.m3u8")).await.status, StatusCode::CONFLICT, "the player has nothing now");
+
+    let kinds: Vec<String> = r.get(&format!("{base}/files")).await.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["video", "video", "other"]);
+    let not_video = r.app.send(post(&format!("{base}/files/2/play"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(not_video.status, StatusCode::BAD_REQUEST);
+    let missing = r.app.send(post(&format!("{base}/files/99/play"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    let play = r.app.send(post(&format!("{base}/files/1/play"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(play.status, StatusCode::OK, "{}", play.raw);
+    let info = r.until_done(&id).await;
+    assert_eq!((info["phase"].as_str(), info["file_name"].as_str()), (Some("ready"), Some("Film.B.mkv")), "{info}");
+    assert_eq!(r.get(&format!("{base}/index.m3u8?audio=0")).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn every_picture_format_a_browser_shows_is_listed_and_served_with_its_own_type() {
+    let formats: [(&str, &[u8], &str); 7] = [
+        ("a.png", include_bytes!("fixtures/images/sample.png"), "image/png"),
+        ("b.jpg", include_bytes!("fixtures/images/sample.jpg"), "image/jpeg"),
+        ("c.gif", include_bytes!("fixtures/images/sample.gif"), "image/gif"),
+        ("d.webp", include_bytes!("fixtures/images/sample.webp"), "image/webp"),
+        ("e.bmp", include_bytes!("fixtures/images/sample.bmp"), "image/bmp"),
+        ("f.avif", include_bytes!("fixtures/images/sample.avif"), "image/avif"),
+        ("g.svg", include_bytes!("fixtures/images/sample.svg"), "image/svg+xml"),
+    ];
+    let news = News::new();
+    // The names lie in two files: a JPEG called .png and a text called .jpg.
+    let mut files: Vec<(&str, &[u8])> = formats.iter().map(|(n, d, _)| (*n, *d)).collect();
+    files.push(("liar.png", formats[1].1));
+    files.push(("words.jpg", b"not a picture at all"));
+    let lib = post_many(&news, "p", &files);
+    let other = post_film(&news, "o-", "Film.mkv", FILM);
+    let r = rig_nzbs(news, [lib, other], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let base = format!("/api/v1/stream/{id}");
+    let mut info = Value::Null;
+    for _ in 0..600 {
+        info = r.get(&base).await.body;
+        if info["phase"] != "probing" && info["phase"] != "fetching_nzb" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(info["phase"], "browse", "{info}");
+    let list = r.get(&format!("{base}/files")).await;
+    let entries = list.body["entries"].as_array().unwrap();
+    for (name, data, mime) in formats {
+        let e = entries.iter().find(|e| e["name"] == name).unwrap_or_else(|| panic!("{name} in {}", list.raw));
+        assert_eq!(e["kind"], "image", "{name}");
+        let got = r.get(&format!("{base}/files/{}/image", e["id"])).await;
+        assert_eq!((got.status, got.bytes.as_slice()), (StatusCode::OK, data), "{name}");
+        assert_eq!(got.headers["content-type"], mime, "{name}");
+        assert_eq!(got.headers["x-content-type-options"], "nosniff");
+        // Text a browser would run as a page is a download; the rest shows inline.
+        assert_eq!(got.headers.get("content-disposition").is_some(), name.ends_with(".svg"), "{name}");
+    }
+    // A name is no proof: the JPEG called .png is served as a JPEG, the text called .jpg is refused.
+    let liar = entries.iter().find(|e| e["name"] == "liar.png").unwrap();
+    let got = r.get(&format!("{base}/files/{}/image", liar["id"])).await;
+    assert_eq!((got.status, got.headers["content-type"].to_str().unwrap()), (StatusCode::OK, "image/jpeg"));
+    let words = entries.iter().find(|e| e["name"] == "words.jpg").unwrap();
+    assert_eq!(r.get(&format!("{base}/files/{}/image", words["id"])).await.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn a_book_written_by_a_real_tool_is_read_through_the_routes() {
+    let news = News::new();
+    let lib = post_many(
+        &news,
+        "q",
+        &[
+            ("three.epub", include_bytes!("fixtures/epub/pandoc.epub")),
+            ("two.epub", include_bytes!("fixtures/epub/pandoc2.epub")),
+        ],
+    );
+    let other = post_film(&news, "o-", "Film.mkv", FILM);
+    let r = rig_nzbs(news, [lib, other], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let base = format!("/api/v1/stream/{id}");
+    for _ in 0..600 {
+        if r.get(&base).await.body["phase"] == "browse" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let list = r.get(&format!("{base}/files")).await;
+    for e in list.body["entries"].as_array().unwrap() {
+        assert_eq!(e["kind"], "epub");
+        let n = e["id"].as_u64().unwrap();
+        let book = r.get(&format!("{base}/files/{n}/epub")).await;
+        assert_eq!(book.status, StatusCode::OK, "{}", book.raw);
+        assert_eq!(book.body["title"], "The Pandoc Tale");
+        let mut pictures = 0;
+        for c in book.body["chapters"].as_array().unwrap() {
+            let ch = r.get(&format!("{base}/files/{n}/epub/chapters/{}", c["index"])).await;
+            assert_eq!(ch.status, StatusCode::OK, "{}", ch.raw);
+            for b in ch.body["blocks"].as_array().unwrap() {
+                if let Some(res) = b["resource"].as_u64() {
+                    let pic = r.get(&format!("{base}/files/{n}/epub/resources/{res}")).await;
+                    assert_eq!(pic.status, StatusCode::OK, "{}", pic.raw);
+                    assert!(pic.headers["content-type"].to_str().unwrap().starts_with("image/"));
+                    pictures += 1;
+                }
+            }
+        }
+        assert!(pictures >= 2, "{pictures}");
+    }
+}

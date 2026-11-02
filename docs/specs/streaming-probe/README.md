@@ -52,6 +52,10 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 # 3g. AC-3 sound in a browser without an AC-3 decoder (spec 21): the tone measured after the decoder, before
 #     and after a seek. Same docker run as 3c with `node /e2e/ac3.cjs`. Restart the demo first.
 
+# 3h. The files of a release (spec 22): a shelf of a book, pictures and files nobody opens is listed, a
+#     picture opens and steps on, the book is read as text, and of two films the second is picked from the
+#     list. Same docker run as 3c with `node /e2e/files.cjs`. Restart the demo first.
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh

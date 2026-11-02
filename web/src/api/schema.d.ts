@@ -2323,6 +2323,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/{id}/browse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes the stream back to the list of its files. */
+        post: operations["browse_files"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/{id}/download": {
         parameters: {
             query?: never;
@@ -2334,6 +2351,108 @@ export interface paths {
         get: operations["download_video"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The files of the release, or 409 until it has been read. */
+        get: operations["list_files"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/files/{n}/epub": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The title, authors and chapters of a book of the release. */
+        get: operations["file_epub"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/files/{n}/epub/chapters/{c}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One chapter of a book, as blocks of text. */
+        get: operations["file_epub_chapter"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/files/{n}/epub/resources/{r}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A picture of a book. */
+        get: operations["file_epub_resource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/files/{n}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A picture of the release. */
+        get: operations["file_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/files/{n}/play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts playing a video of the list. */
+        post: operations["play_file"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3721,6 +3840,47 @@ export interface components {
             /** @description The *arr's status: downloading, completed, failed… */
             status: string;
             title: string;
+        };
+        /** @description One block of a chapter. */
+        EpubBlock: {
+            alt: string;
+            /**
+             * Format: int32
+             * @description How far a list item or quote is nested.
+             */
+            depth: number;
+            /** @description `p`, `h1` to `h6`, `quote`, `li`, `pre`, `hr` or `image`. */
+            kind: string;
+            /** @description A list item's bullet or number; empty on the follow-up paragraphs of an item. */
+            marker: string;
+            /** @description An image's place in the book's manifest (`/epub/resources/{n}`). */
+            resource?: number | null;
+            runs: components["schemas"]["EpubRun"][];
+        };
+        EpubChapter: {
+            blocks: components["schemas"]["EpubBlock"][];
+            /** @description The chapter was longer than what is shown. */
+            cut: boolean;
+            title: string;
+        };
+        EpubChapterRef: {
+            index: number;
+            title: string;
+        };
+        EpubInfo: {
+            authors: string[];
+            chapters: components["schemas"]["EpubChapterRef"][];
+            language: string;
+            title: string;
+        };
+        /** @description A piece of text with one style. */
+        EpubRun: {
+            bold: boolean;
+            code: boolean;
+            italic: boolean;
+            sub: boolean;
+            sup: boolean;
+            text: string;
         };
         ErrorBody: {
             error: components["schemas"]["ErrorDetail"];
@@ -7355,6 +7515,23 @@ export interface components {
             /** @description `ok`, `degraded` or `failed`. */
             verdict: string;
         };
+        /** @description One file of a release as the page lists it. */
+        StreamEntry: {
+            encrypted: boolean;
+            id: number;
+            /** @description `video` (play it), `image` or `epub` (open it), `other` (listed only). */
+            kind: string;
+            /** @description The path inside the release, `/` between folders. */
+            name: string;
+            /** @description `file`, `split`, `rar` or `7z`. */
+            packing: string;
+            /** @description Posted files it is made of (volumes of an archive, pieces of a split file). */
+            parts: number;
+            /** Format: int64 */
+            size: number;
+            /** @description `false` when the size is the encoded size of the file's articles, not the file's own. */
+            size_exact: boolean;
+        };
         /** @description Why a session failed: a fixed code for programs and a text for people. */
         StreamFailure: {
             code: string;
@@ -7373,6 +7550,11 @@ export interface components {
             posted_files: number;
             /** Format: int64 */
             size: number;
+        };
+        StreamFiles: {
+            entries: components["schemas"]["StreamEntry"][];
+            /** @description The release holds more files than are listed. */
+            truncated: boolean;
         };
         /** @description What the pre-playback check found, for the player to show. */
         StreamHealth: {
@@ -7394,6 +7576,8 @@ export interface components {
             verdict: string;
         };
         StreamInfo: {
+            /** @description The release was read, so its files can be listed (`GET /files`) and one of them played. */
+            browsable: boolean;
             /** @description A download was cut because the provider could not deliver part of the file. */
             download_stopped: boolean;
             failure?: components["schemas"]["StreamFailure"] | null;
@@ -7407,6 +7591,7 @@ export interface components {
             library_id?: number | null;
             /** @description That entry has a poster. */
             library_poster: boolean;
+            notice?: components["schemas"]["StreamFailure"] | null;
             phase: string;
             progress: components["schemas"]["StreamProgress"];
             ready?: components["schemas"]["StreamReady"] | null;
@@ -13925,6 +14110,53 @@ export interface operations {
             };
         };
     };
+    browse_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamInfo"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The release has not been read yet, or a file is being opened */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The user has another stream running */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     download_video: {
         parameters: {
             query?: never;
@@ -13978,6 +14210,261 @@ export interface operations {
             };
             /** @description The stream already has as many downloads as it allows */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamFiles"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    file_epub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpubInfo"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    file_epub_chapter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+                c: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpubChapter"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    file_epub_resource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+                r: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    file_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    play_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamInfo"];
+                };
+            };
+            /** @description The file is not a video the player opens */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The stream is not showing its files */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

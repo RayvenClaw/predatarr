@@ -714,3 +714,50 @@ async fn an_entry_gets_a_poster_that_the_list_and_the_stream_know_about() {
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nzb_poster").fetch_one(&r.app.state.db).await.unwrap();
     assert_eq!(left, 0);
 }
+
+/// Until the stream shows its files (or ends some other way).
+async fn until_browse(r: &Rig, id: &str) -> Value {
+    for _ in 0..600 {
+        let info = r.get(&format!("/api/v1/stream/{id}")).await;
+        assert_eq!(info.status, StatusCode::OK, "{}", info.raw);
+        if matches!(info.body["phase"].as_str(), Some("browse" | "ready" | "failed")) {
+            return info.body;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the stream did not finish preparing");
+}
+
+#[tokio::test]
+async fn a_release_without_video_is_saved_and_shows_its_files_when_opened_again() {
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+    let r = rig_with("cover.png", PNG, "", TITLE).await;
+    let started =
+        r.app.send(post("/api/v1/stream", json!({ "indexer": r.indexer, "token": r.token })).cookie(&r.cookie)).await;
+    let stream = started.body["id"].as_str().unwrap().to_owned();
+    let info = until_browse(&r, &stream).await;
+    assert_eq!((&info["phase"], &info["saveable"], &info["browsable"]), (&json!("browse"), &json!(true), &json!(true)));
+
+    // Saving needs no video.
+    let id = r.saved(&stream).await;
+    assert_eq!(r.get(&format!("/api/v1/stream/{stream}")).await.body["library_id"], id);
+    assert_eq!(r.delete(&format!("/api/v1/stream/{stream}")).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.delete(&format!("/api/v1/indexers/{}", r.indexer)).await.status, StatusCode::NO_CONTENT);
+
+    // Opened from the library: the files again, with what can be done with them, and no indexer.
+    let grabs = r.grabs().await;
+    let again = r.post(&format!("/api/v1/nzb-library/{id}/stream")).await;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.raw);
+    let replay = again.body["id"].as_str().unwrap().to_owned();
+    let info = until_browse(&r, &replay).await;
+    assert_eq!((&info["phase"], &info["library_id"]), (&json!("browse"), &json!(id)), "{info}");
+    let list = r.get(&format!("/api/v1/stream/{replay}/files")).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    assert_eq!(
+        (&list.body["entries"][0]["name"], &list.body["entries"][0]["kind"]),
+        (&json!("cover.png"), &json!("image"))
+    );
+    let picture = r.get(&format!("/api/v1/stream/{replay}/files/0/image")).await;
+    assert_eq!((picture.status, picture.bytes.as_slice()), (StatusCode::OK, PNG));
+    assert_eq!(r.grabs().await, grabs, "a saved release does not touch the indexer");
+}

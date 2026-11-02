@@ -1,0 +1,225 @@
+/* The files of a release (docs/specs/streaming.md §22). */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.head h2 {
+  margin: 0;
+}
+
+.hint {
+  margin: 0 0 var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.list,
+.list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list ul {
+  margin-inline-start: var(--sp-3);
+  padding-inline-start: var(--sp-2);
+  border-inline-start: 1px solid var(--border);
+}
+
+.folder > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.row[data-kind="other"] {
+  color: var(--text-muted);
+}
+
+.name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.size {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.none {
+  min-width: 4.5rem;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-align: end;
+}
+
+@container (max-width: 34rem) {
+  .row {
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  }
+
+  .size {
+    display: none;
+  }
+}
+
+/* A picture in a dialog. */
+.picture {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.pictureMissing {
+  padding: var(--sp-4);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.pictureNav {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+/* A book: plain text in the reader's own typography, whatever the publisher wrote. */
+.book {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.bookBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.bookBar select {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.page {
+  max-width: 42rem;
+  margin: 0 auto;
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.page h2,
+.page h3,
+.page h4,
+.page h5,
+.page h6 {
+  margin: var(--sp-4) 0 var(--sp-2);
+  line-height: 1.25;
+}
+
+.page p {
+  margin: 0 0 var(--sp-2);
+}
+
+.page pre {
+  margin: 0 0 var(--sp-2);
+  padding: var(--sp-2);
+  overflow-x: auto;
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+}
+
+.page blockquote {
+  margin: 0 0 var(--sp-2);
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 3px solid var(--border-strong);
+  color: var(--text-muted);
+}
+
+.page blockquote[data-depth="2"] {
+  margin-inline-start: var(--sp-3);
+}
+
+.page blockquote[data-depth="3"],
+.page blockquote[data-depth="4"],
+.page blockquote[data-depth="5"],
+.page blockquote[data-depth="6"],
+.page blockquote[data-depth="7"],
+.page blockquote[data-depth="8"] {
+  margin-inline-start: var(--sp-5);
+}
+
+.item {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-2);
+  margin: 0 0 var(--sp-1);
+}
+
+.item[data-depth="1"] {
+  margin-inline-start: var(--sp-3);
+}
+
+.item[data-depth="2"],
+.item[data-depth="3"],
+.item[data-depth="4"],
+.item[data-depth="5"],
+.item[data-depth="6"],
+.item[data-depth="7"],
+.item[data-depth="8"] {
+  margin-inline-start: var(--sp-5);
+}
+
+.marker {
+  min-width: 1.25rem;
+  color: var(--text-muted);
+  text-align: end;
+}
+
+.illustration {
+  display: block;
+  max-width: 100%;
+  max-height: 80vh;
+  margin: var(--sp-3) auto;
+}
+
+.cut {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.browser {
+  container-type: inline-size;
+}

@@ -25,6 +25,8 @@ const H264: &[u8] = include_bytes!("../tests/fixtures/mkv/h264_aac_ac3_srt.mkv")
 const AV1_DUAL: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_two_audio_srt.mkv");
 const AV1_AC3: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_ac3.mkv");
 const XVID: &[u8] = include_bytes!("../tests/fixtures/avi/xvid_mp3.avi");
+/// The first bytes of a PNG file: the browser is not asked to draw it, only the server to type it.
+const PICTURE: &[u8] = include_bytes!("../tests/fixtures/images/demo.png");
 const PASSWORD: &str = "demo-password-123";
 const UPSTREAM_KEY: &str = "UPSTREAMKEY123";
 const PART: usize = 20_000;
@@ -41,6 +43,92 @@ fn post_film(news: &Arc<News>, prefix: &str, name: &str, data: &[u8]) -> String 
     format!(
         r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="[1/1] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.demo</group></groups><segments>{segs}</segments></file></nzb>"#
     )
+}
+
+/// An NZB of several files, each posted under its own prefix.
+fn post_files(news: &Arc<News>, prefix: &str, files: &[(&str, &[u8])]) -> String {
+    let mut elements = String::new();
+    for (k, (name, data)) in files.iter().enumerate() {
+        let total = data.len().div_ceil(PART).max(1);
+        let mut segs = String::new();
+        for n in 1..=total {
+            let (start, end) = ((n - 1) * PART, (n * PART).min(data.len()));
+            let id = format!("{prefix}{k}-{n}@demo");
+            news.add_part(&id, name, data.len() as u64, (n as u32, total as u32), start as u64, &data[start..end]);
+            segs += &format!(r#"<segment bytes="{}" number="{n}">{id}</segment>"#, end - start);
+        }
+        elements += &format!(
+            r#"<file poster="p" date="1" subject="[{k}/9] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.demo</group></groups><segments>{segs}</segments></file>"#
+        );
+    }
+    format!(r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">{elements}</nzb>"#)
+}
+
+/// A ZIP with stored entries: enough for a book.
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use predatarr::usenet::crc32::crc32;
+    let (mut out, mut dir) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        out.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend(crc.to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend((name.len() as u16).to_le_bytes());
+        out.extend([0, 0]);
+        out.extend(name.as_bytes());
+        out.extend(*data);
+        dir.extend(0x0201_4b50u32.to_le_bytes());
+        dir.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        dir.extend(crc.to_le_bytes());
+        dir.extend((data.len() as u32).to_le_bytes());
+        dir.extend((data.len() as u32).to_le_bytes());
+        dir.extend((name.len() as u16).to_le_bytes());
+        dir.extend([0u8; 12]);
+        dir.extend(offset.to_le_bytes());
+        dir.extend(name.as_bytes());
+    }
+    let dir_at = out.len() as u32;
+    out.extend(&dir);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0, 0, 0, 0]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((dir.len() as u32).to_le_bytes());
+    out.extend(dir_at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// A book of two chapters with a picture, for the file browser.
+fn demo_book(picture: &[u8]) -> Vec<u8> {
+    stored_zip(&[
+        ("mimetype", b"application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            br#"<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#,
+        ),
+        (
+            "OEBPS/content.opf",
+            br#"<package><metadata xmlns:dc="x"><dc:title>The Demo Tale</dc:title><dc:creator>A. Writer</dc:creator></metadata>
+<manifest><item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+<item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="b" href="two.xhtml" media-type="application/xhtml+xml"/>
+<item id="p" href="pic.png" media-type="image/png"/></manifest>
+<spine><itemref idref="a"/><itemref idref="b"/></spine></package>"#,
+        ),
+        (
+            "OEBPS/nav.xhtml",
+            br#"<html xmlns:epub="x"><body><nav epub:type="toc"><ol><li><a href="one.xhtml">The beginning</a></li><li><a href="two.xhtml">The end</a></li></ol></nav></body></html>"#,
+        ),
+        (
+            "OEBPS/one.xhtml",
+            br#"<html><body><h1>The beginning</h1><p>Once upon a <i>time</i> there was a <b>demo</b>.</p><ul><li>one</li><li>two</li></ul><img src="pic.png" alt="A picture"/><script>document.title='pwned'</script></body></html>"#,
+        ),
+        ("OEBPS/two.xhtml", b"<html><body><h1>The end</h1><blockquote>It was over.</blockquote></body></html>"),
+        ("OEBPS/pic.png", picture),
+    ])
 }
 
 const CAPS: &str = r#"<?xml version="1.0"?><caps><server title="demo"/><limits max="100" default="100"/>
@@ -209,6 +297,28 @@ async fn main() {
     if let Some(ms) = std::env::var("DEMO_ARTICLE_MS").ok().and_then(|m| m.parse().ok()) {
         *news.body_delay.lock().unwrap() = std::time::Duration::from_millis(ms);
     }
+    // Releases for the file browser (docs/specs/streaming.md §22): a shelf of a book, a picture and
+    // files nobody opens, and two films to pick from.
+    let shelf = post_files(
+        &news,
+        "shelf-",
+        &[
+            ("Shelf/The.Demo.Tale.epub", &demo_book(PICTURE)),
+            ("Shelf/The.Pandoc.Tale.epub", include_bytes!("../tests/fixtures/epub/pandoc.epub")),
+            ("Pictures/cover.png", PICTURE),
+            ("Pictures/sample.png", include_bytes!("../tests/fixtures/images/sample.png")),
+            ("Pictures/sample.jpg", include_bytes!("../tests/fixtures/images/sample.jpg")),
+            ("Pictures/sample.gif", include_bytes!("../tests/fixtures/images/sample.gif")),
+            ("Pictures/sample.webp", include_bytes!("../tests/fixtures/images/sample.webp")),
+            ("Pictures/sample.bmp", include_bytes!("../tests/fixtures/images/sample.bmp")),
+            ("Pictures/sample.avif", include_bytes!("../tests/fixtures/images/sample.avif")),
+            ("Pictures/sample.svg", include_bytes!("../tests/fixtures/images/sample.svg")),
+            ("readme.txt", b"Words nobody opens here."),
+            ("data.bin", &[7u8; 3000]),
+        ],
+    );
+    let two_films =
+        post_files(&news, "two-", &[("Demo.Film.A.mkv", AV1), ("Demo.Film.B.mkv", H264), ("notes.txt", b"hello")]);
     let (news_port, ca) = serve_tls(&news).await;
     let mut releases = vec![
         ("Demo.Film.2020.1080p.WEB.AV1-FLAC", av1),
@@ -216,6 +326,8 @@ async fn main() {
         ("Demo.Film.2020.1080p.WEB.AV1-DUAL", dual),
         ("Demo.Film.2020.DVDRip.XviD-MP3", xvid),
         ("Demo.Film.2020.1080p.WEB.AV1-AC3", ac3),
+        ("Demo.Shelf.2020.Books.Pictures", shelf),
+        ("Demo.Film.2020.1080p.WEB.TWO-FILMS", two_films),
     ];
     // A longer film from outside the repository (docs/specs/streaming-probe/subs_film.sh).
     if let Ok(path) = std::env::var("DEMO_FILM") {

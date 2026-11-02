@@ -8108,6 +8108,65 @@
         }
       }
     },
+    "/api/v1/stream/{id}/browse": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Takes the stream back to the list of its files.",
+        "operationId": "browse_files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The release has not been read yet, or a file is being opened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The user has another stream running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/download": {
       "get": {
         "tags": [
@@ -8160,6 +8219,378 @@
           },
           "429": {
             "description": "The stream already has as many downloads as it allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/files": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The files of the release, or 409 until it has been read.",
+        "operationId": "list_files",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamFiles"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/files/{n}/epub": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The title, authors and chapters of a book of the release.",
+        "operationId": "file_epub",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpubInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/files/{n}/epub/chapters/{c}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "One chapter of a book, as blocks of text.",
+        "operationId": "file_epub_chapter",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "c",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EpubChapter"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/files/{n}/epub/resources/{r}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "A picture of a book.",
+        "operationId": "file_epub_resource",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "r",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/files/{n}/image": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "A picture of the release.",
+        "operationId": "file_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/files/{n}/play": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Starts playing a video of the list.",
+        "operationId": "play_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The file is not a video the player opens",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The stream is not showing its files",
             "content": {
               "application/json": {
                 "schema": {
@@ -12294,6 +12725,150 @@
             "description": "The *arr's status: downloading, completed, failed…"
           },
           "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EpubBlock": {
+        "type": "object",
+        "description": "One block of a chapter.",
+        "required": [
+          "kind",
+          "runs",
+          "depth",
+          "marker",
+          "alt"
+        ],
+        "properties": {
+          "alt": {
+            "type": "string"
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How far a list item or quote is nested.",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`p`, `h1` to `h6`, `quote`, `li`, `pre`, `hr` or `image`."
+          },
+          "marker": {
+            "type": "string",
+            "description": "A list item's bullet or number; empty on the follow-up paragraphs of an item."
+          },
+          "resource": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "An image's place in the book's manifest (`/epub/resources/{n}`).",
+            "minimum": 0
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpubRun"
+            }
+          }
+        }
+      },
+      "EpubChapter": {
+        "type": "object",
+        "required": [
+          "title",
+          "blocks",
+          "cut"
+        ],
+        "properties": {
+          "blocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpubBlock"
+            }
+          },
+          "cut": {
+            "type": "boolean",
+            "description": "The chapter was longer than what is shown."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EpubChapterRef": {
+        "type": "object",
+        "required": [
+          "index",
+          "title"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EpubInfo": {
+        "type": "object",
+        "required": [
+          "title",
+          "authors",
+          "language",
+          "chapters"
+        ],
+        "properties": {
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EpubChapterRef"
+            }
+          },
+          "language": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "EpubRun": {
+        "type": "object",
+        "description": "A piece of text with one style.",
+        "required": [
+          "text",
+          "bold",
+          "italic",
+          "code",
+          "sup",
+          "sub"
+        ],
+        "properties": {
+          "bold": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "boolean"
+          },
+          "italic": {
+            "type": "boolean"
+          },
+          "sub": {
+            "type": "boolean"
+          },
+          "sup": {
+            "type": "boolean"
+          },
+          "text": {
             "type": "string"
           }
         }
@@ -21411,6 +21986,55 @@
           }
         }
       },
+      "StreamEntry": {
+        "type": "object",
+        "description": "One file of a release as the page lists it.",
+        "required": [
+          "id",
+          "name",
+          "size",
+          "size_exact",
+          "kind",
+          "parts",
+          "packing",
+          "encrypted"
+        ],
+        "properties": {
+          "encrypted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "description": "`video` (play it), `image` or `epub` (open it), `other` (listed only)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The path inside the release, `/` between folders."
+          },
+          "packing": {
+            "type": "string",
+            "description": "`file`, `split`, `rar` or `7z`."
+          },
+          "parts": {
+            "type": "integer",
+            "description": "Posted files it is made of (volumes of an archive, pieces of a split file).",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "size_exact": {
+            "type": "boolean",
+            "description": "`false` when the size is the encoded size of the file's articles, not the file's own."
+          }
+        }
+      },
       "StreamFailure": {
         "type": "object",
         "description": "Why a session failed: a fixed code for programs and a text for people.",
@@ -21466,6 +22090,25 @@
           }
         }
       },
+      "StreamFiles": {
+        "type": "object",
+        "required": [
+          "entries",
+          "truncated"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamEntry"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The release holds more files than are listed."
+          }
+        }
+      },
       "StreamHealth": {
         "type": "object",
         "description": "What the pre-playback check found, for the player to show.",
@@ -21514,9 +22157,14 @@
           "progress",
           "saveable",
           "library_poster",
-          "download_stopped"
+          "download_stopped",
+          "browsable"
         ],
         "properties": {
+          "browsable": {
+            "type": "boolean",
+            "description": "The release was read, so its files can be listed (`GET /files`) and one of them played."
+          },
           "download_stopped": {
             "type": "boolean",
             "description": "A download was cut because the provider could not deliver part of the file."
@@ -21552,6 +22200,17 @@
           "library_poster": {
             "type": "boolean",
             "description": "That entry has a poster."
+          },
+          "notice": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StreamFailure",
+                "description": "While browsing: why the file the user tried last did not play."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "phase": {
             "type": "string"

@@ -1539,3 +1539,89 @@ lost (at most 32 ms every few seconds); only AVIs muxed that way are affected.
   through its `decodeAudioData`: six channels at 48 kHz, each with signal, and its Media Source
   accepts `flac` beside AV1. Not tried: Firefox playing it through a real sound device, Edge and Safari
   choosing the real AC-3 track, a real film with short blocks or coupling.
+
+## 22. Browsing the files of a release (written before the code)
+
+A release that holds no video the player can open used to end as "The release has no video this player
+can open." Often it is not a failure: a book, a set of pictures, a soundtrack. And a release with
+several videos always played the biggest, whatever the user wanted. Now the stream page can show
+what the release holds, as a file browser. The user picks a video to play, opens a picture or an
+EPUB in the page, and sees every other file listed without being able to open it.
+
+### 22.1 Decisions
+
+| Topic | Decision |
+|---|---|
+| When it shows | A release with no playable video goes to the phase `browse` instead of `failed`. A `failed` or `ready` stream whose release was read can go there too (`POST /stream/{id}/browse`): "Browse files" on the failure card, "Files" on the player page. Failures keep their codes; the AI API still sees them. |
+| What is listed | Every file the release holds: members of RAR and 7z archives under the path they have inside, split pieces joined as one file, loose files as posted. The volumes of an archive and the pieces of a split file are not rows of their own (they are the archive and the file). PAR2 files are listed. Names come from the post (subject, yEnc header) or the archive, never trusted for what a file *is*. |
+| What a file is | `video` (a container the streamer can open: Matroska, MP4/MOV, TS, AVI, FLV, by its first bytes), `image` (PNG, JPEG, GIF, WebP, BMP, AVIF and SVG, by their first bytes; an SVG is told by its root element behind the XML declaration, comments and DOCTYPE, and a file named `.svg` whose first kilobyte shows nothing is tried anyway), `epub` (a ZIP named `.epub`, whose `mimetype` entry says `application/epub+zip`; checked when it is opened), `other`. The extension decides only for files that are not downloaded to look at (see below), and the open step checks the bytes again. |
+| Actions | `video`: Play. `image`: view. `epub`: read. `other`: shown with its size, no action. HEIC and ICO are `other`: no browser but Safari shows the one, none needs the other here. An AVIF starts like an MP4, so a picture is looked for before a video. SVG can carry script, which a browser runs only when the SVG is a page: it is shown in an `<img>` (which runs none and loads nothing) and served with `Content-Disposition: attachment`, so its address opened by hand downloads it. |
+| Cost of listing | Nothing beyond what finding the video cost, plus the first article of the files that §16 skips by name (`.jpg`, `.png`, `.txt`, `.nfo`, …), and only when one of them is opened. Their rows show the size the post states (encoded size, marked as approximate), classified by extension. |
+| Limits | 5 000 rows are sent; more is reported as `truncated` (a release is looked into up to 2 000 files, 200 per 7z archive). A picture larger than 32 MiB is not opened (it is read into memory whole); a book larger than 256 MiB, or 64 MiB inside a compressed archive (which is unpacked from its start to reach the end of the ZIP), is not opened either. One EPUB chapter is read up to 4 MiB inflated, a picture of a book up to 32 MiB. Reading a picture or a part of a book gets 60 s. At most 3 are read at once for the whole server. |
+| Saving | "Save NZB" works in the `browse` phase like on a film: the NZB goes to the library (docs/specs/nzb-library.md) whether or not it holds a video. Opening the entry again starts a stream of it, which reads the release (nothing is remembered for a start without a video) and shows the same list with the same actions; the library's "Watch" opens it like any other entry. |
+| One stream | Browsing, playing and viewing are all the same session: the per-user limit of one stream is unchanged, and viewing keeps the session alive like polling does. |
+| Privacy | As §13: file names are sent to the owner of the session on `GET /stream/{id}/files` only. They are not logged, not in the request log, not in the history, not in `/ai/streams*`, which gets `browse`: the number of videos, pictures, books and other files, whether the list was cut, and how many pictures and book parts were handed out. Names lose control and direction-changing characters (a name must not make `gnp.exe` read as `exe.png`) and stop at 1 024 characters. |
+
+### 22.2 Phases
+
+```
+fetching_nzb → probing → (checking → opening → ready)         a video was found
+                       ↘ browse                                no video
+browse ──play(n)──▶ checking → opening → ready                 back to browse with a notice if it fails
+ready / failed ──browse──▶ browse
+```
+
+`browse` carries an optional `notice`: the failure of the last file the user tried to play, shown above
+the list. `GET /stream/{id}` has `browsable: true` once the release has been read (every phase after
+`probing` that still has its listing).
+
+### 22.3 API
+
+All under `/api/v1/stream/{id}`, owner only, cookie or key like the other media routes.
+
+| Route | Answer |
+|---|---|
+| `GET /files` | `{ entries: [{ id, name, size, size_exact, kind, parts, packing, encrypted }], truncated }`. `kind` is `video`, `image`, `epub` or `other`. 409 `not_ready` while the release is still read. |
+| `POST /files/{n}/play` | Starts opening video `n` and answers the stream info. 400 if `n` is not a video. |
+| `POST /browse` | Back to the listing. 409 if there is none yet, 429 if the user has another stream. |
+| `GET /files/{n}/image` | The bytes, `Range` understood, `Content-Type` from the bytes, `nosniff` (and the page's CSP, as every answer). 415 if the bytes are not a picture, 413 over the limit, 502 if the providers lack part of it (a half picture is never served), 504 if it took too long. |
+| `GET /files/{n}/epub` | `{ title, authors, language, chapters: [{ index, title }] }` from the package file and the table of contents. |
+| `GET /files/{n}/epub/chapters/{c}` | `{ title, blocks }`, see 22.4. |
+| `GET /files/{n}/epub/resources/{r}` | An image of the book (`r` indexes the manifest), served like `/image`. |
+
+### 22.4 EPUB
+
+Read with a ZIP reader of our own (`src/vfs/zip.rs`: central directory at the end of the file, stored
+and deflate entries, CRC checked, ZIP64, encryption and multi-disk refused) so only the pieces that are
+asked for are fetched. The book is **never shown as the publisher wrote it**: no HTML reaches the
+browser, no CSS, no script, no link target. The server turns a chapter into a flat list of blocks the
+page draws itself:
+
+- `blocks[]`: `{ kind: "p" | "h1".."h6" | "quote" | "li" | "pre" | "hr" | "image", runs, depth, marker, resource, alt }`.
+  `runs` are `{ text, bold, italic, code, sup, sub }`. `li` carries its marker (`•` or `3.`) and depth,
+  `quote` its depth, `image` the manifest index of its picture. Table rows become one paragraph with
+  the cells joined by ` | `. Links keep their text and lose their target.
+- Elements outside the list (`script`, `style`, `svg` but for the `image` inside it, `iframe`, forms,
+  `object`) are skipped with their content. DOCTYPE and entities are never expanded; the common HTML
+  entities are mapped by a fixed table.
+- A chapter is limited to 4 MiB inflated, 20 000 blocks and 2 MiB of text; the rest is cut and marked
+  (`cut: true`). Image resources are limited to 32 MiB and must be a picture by its bytes (the formats above, SVG included).
+- Paths in the package are percent-decoded and normalised; one that leaves the book is ignored.
+- The table of contents comes from the EPUB 3 navigation document, else the NCX; without either the
+  spine order is the contents and titles are "Chapter N".
+
+### 22.5 Tests
+
+- Rust: a release of only a book, pictures, a text and a repair file goes to `browse` and lists them
+  in order (`vfs::release`, `stream::session`, `tests/stream_api.rs`); files skipped by name are opened
+  by probing; a picture with a missing article is never served half; the ZIP reader on hand-built
+  archives and on damaged ones (every cut and every flipped byte: no panic), limits, bad offsets, CRC,
+  ZIP64 and encryption refused; the EPUB reader on a generated book with a navigation document, one
+  with an NCX and one with neither, paths that leave the book, a chapter over the limit; the chapter
+  converter on scripts, forms, links, svg pictures, entities and a DOCTYPE with an entity (never
+  expanded), sloppy markup, tables and size limits; the routes (owner only, ranges, types, no names in
+  the AI API); picking a video from the list, a pick that fails goes back to the list with the reason.
+- Web: the browser lists folders and rows by kind, `other` rows have no action, Play starts a stream,
+  the image viewer steps through pictures, the reader steps through chapters, a notice shows above the
+  list, the player page gets its "Files" button.
+- Real Chromium: a probe plays a video from the list, views a picture and reads a book.

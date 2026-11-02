@@ -15,6 +15,8 @@ const stream = (phase: string, p: Partial<Progress> = {}): StreamInfo => ({
   library_poster: false,
   file_name: null,
   download_stopped: false,
+  browsable: false,
+  notice: null,
   progress: progress(p),
 });
 
