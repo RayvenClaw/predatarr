@@ -137,7 +137,7 @@ function VpnConfig({
   error: string | undefined;
   onChange: (config: string) => void;
 }) {
-  const [unread, setUnread] = useState(false);
+  const [unread, setUnread] = useState<string | null>(null);
   const wireguard = scheme === "wireguard";
   return (
     <>
@@ -163,7 +163,7 @@ function VpnConfig({
           />
         )}
       </Field>
-      <Field label="Or choose its file" error={unread ? "That file could not be read." : undefined}>
+      <Field label="Or choose its file" error={unread ?? undefined}>
         {(p) => (
           <input
             {...p}
@@ -173,9 +173,11 @@ function VpnConfig({
               const file = ev.target.files?.[0];
               // Emptied at once: a browser fires no change for the file the picker already holds.
               ev.target.value = "";
-              setUnread(false);
+              setUnread(null);
               if (!file) return;
-              file.text().then(onChange, () => setUnread(true));
+              // Checked before it is read: a file of any size would otherwise fill the form.
+              if (file.size > CONFIG_MAX) return setUnread("A config is at most 64 KiB.");
+              file.text().then(onChange, () => setUnread("That file could not be read."));
             }}
           />
         )}

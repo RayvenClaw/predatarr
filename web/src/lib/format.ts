@@ -83,14 +83,15 @@ export function formatDuration(seconds: number): string {
   if (h) parts.push(`${h} h`);
   if (m) parts.push(`${m} min`);
   if (s && !d && !h) parts.push(`${s} s`);
-  return parts.slice(0, 2).join(" ");
+  return parts.slice(0, 2).join(" ") || "0 s";
 }
 
 export function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let v = bytes;
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
+  // A value that rounds up to 1024 of a unit reads as 1.0 of the next one.
+  while ((v >= 1024 || (i > 0 && v.toFixed(1) === "1024.0")) && i < units.length - 1) {
     v /= 1024;
     i++;
   }

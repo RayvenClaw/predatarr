@@ -124,6 +124,12 @@
   background: #000;
   border-radius: var(--radius-lg);
   --media-accent-color: var(--accent);
+  /* A flat tint instead of the skin's blur: over a playing video a browser's GPU compositor left
+     stretches of the control bar unblurred, with hard edges through it. */
+  --media-popover: rgb(0 0 0 / 0.65);
+  --media-backdrop-filter-surface: none;
+  --media-backdrop-filter-indicator: none;
+  --media-backdrop-filter-dialog: none;
 }
 
 /* Our additions sit on top of the skin, in its top-right corner; they also show in full screen. */

@@ -63,6 +63,14 @@ function TargetSelect({
   );
 }
 
+/** The form's content as text. A type's default that is changed moves to the end of its list; where it sits is not a change. */
+function canon(a: Assignments): string {
+  const defaults = [...(a.type_defaults ?? [])].sort((x, y) =>
+    x.series_type < y.series_type ? -1 : x.series_type > y.series_type ? 1 : 0,
+  );
+  return JSON.stringify({ ...a, type_defaults: defaults });
+}
+
 function Editor({
   inst,
   initial,
@@ -87,13 +95,13 @@ function Editor({
   // Assignments changed elsewhere replace the form, unless it has unsaved edits. Compared by
   // value: every refetch is a new object. (Remounting on new data would wipe the note below.)
   const [base, setBase] = useState(initial);
-  if (JSON.stringify(initial) !== JSON.stringify(base)) {
-    const untouched = JSON.stringify(draft) === JSON.stringify(base);
+  if (canon(initial) !== canon(base)) {
+    const untouched = canon(draft) === canon(base);
     setBase(initial);
     if (untouched) setDraft(initial);
   }
   const [note, setNote] = useState("");
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  const dirty = canon(draft) !== canon(initial);
   useLeaveGuard(dirty);
   const sonarr = inst.kind === "sonarr";
   const usedRules = new Set(draft.overrides.map(ruleKey));

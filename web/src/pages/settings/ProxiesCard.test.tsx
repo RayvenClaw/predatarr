@@ -199,6 +199,20 @@ describe("Proxies card", () => {
     expect(emptied).toHaveBeenCalledWith("");
   });
 
+  it("refuses a config file over 64 KiB without reading it into the form", async () => {
+    mockApi({
+      "GET /proxies": { status: 200, body: [] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add proxy/ }));
+    type("Type", "wireguard");
+    const big = new File(["x".repeat(64 * 1024 + 1)], "big.conf");
+    fireEvent.change(screen.getByLabelText("Or choose its file"), { target: { files: [big] } });
+    expect(await screen.findByText("A config is at most 64 KiB.")).toBeTruthy();
+    expect(screen.getByLabelText<HTMLTextAreaElement>("WireGuard config").value).toBe("");
+  });
+
   it("sends all Usenet traffic through a chosen proxy, and back", async () => {
     let proxy_id: number | null = null;
     const api = mockApi({

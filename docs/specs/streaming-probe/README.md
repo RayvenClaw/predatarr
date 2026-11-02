@@ -47,6 +47,7 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 #     mkvmerge (subs_film.sh, its header has the docker run); start the demo with
 #     `-v <dir>:/film:ro,Z -e DEMO_FILM=/film/subs_film.mkv`. Same docker run as 3c with
 #     `node /e2e/subtitles.cjs`. Restart the demo first: one stream per user.
+#     `-e DEMO_ARTICLE_MS=300` makes every article that slow, for what only a slow provider shows.
 
 # 3g. AC-3 sound in a browser without an AC-3 decoder (spec 21): the tone measured after the decoder, before
 #     and after a seek. Same docker run as 3c with `node /e2e/ac3.cjs`. Restart the demo first.

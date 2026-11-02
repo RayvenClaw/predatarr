@@ -1686,6 +1686,42 @@ describe("assignments", () => {
     });
   });
 
+  it("is not dirty again once an edit is put back, whatever its place in the list", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [instance({ id: 7, name: "Shows", kind: "sonarr" })] },
+      "GET /instances/{id}/assignments": {
+        status: 200,
+        body: {
+          default_target_id: 1,
+          type_defaults: [
+            { series_type: "standard", target_id: 1 },
+            { series_type: "anime", target_id: 2 },
+          ],
+          overrides: [],
+        },
+      },
+      "GET /instances/{id}/tags": { status: 200, body: [] },
+      "GET /targets": {
+        status: 200,
+        body: [
+          { id: 1, name: "German household", definition: {}, used_by: [7] },
+          { id: 2, name: "Japanese original", definition: {}, used_by: [] },
+        ],
+      },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=assignments",
+      route: "/instances/:id",
+    });
+    const standard = await screen.findByLabelText("Standard");
+    const save = screen.getByRole("button", { name: "Save assignments" });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(standard, { target: { value: "same" } });
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    fireEvent.change(standard, { target: { value: "1" } });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("offers no series types on a Radarr instance", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [INST] },

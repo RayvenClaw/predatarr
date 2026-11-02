@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatBytes,
   formatCount,
   formatCalendarDate,
   formatDate,
   formatDateTime,
+  formatDuration,
   formatEpisode,
   formatMs,
   formatShare,
@@ -93,5 +95,20 @@ describe("calendar dates", () => {
     expect(formatCalendarDate(Date.UTC(2021, 4, 20) / 1000)).toMatch(/20/);
     expect(formatCalendarDate(Date.UTC(2021, 4, 20, 23, 59) / 1000)).toMatch(/20/);
     expect(formatCalendarDate(null)).toBe(formatDate(null));
+  });
+});
+
+describe("sizes and durations at their edges", () => {
+  it("rolls a size over to the next unit instead of reading 1024 of the last", () => {
+    expect(formatBytes(1023)).toBe("1023 B");
+    expect(formatBytes(1048575)).toBe("1.0 MB");
+    expect(formatBytes(1073741823)).toBe("1.0 GB");
+    expect(formatBytes(1536)).toBe("1.5 KB");
+  });
+
+  it("never reads as nothing for a span of under a second", () => {
+    expect(formatDuration(0.5)).toBe("0 s");
+    expect(formatDuration(0)).toBe("0 s");
+    expect(formatDuration(90)).toBe("1 min 30 s");
   });
 });

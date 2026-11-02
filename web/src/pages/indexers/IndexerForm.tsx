@@ -112,6 +112,7 @@ export function IndexerForm({
   const set = (patch: Partial<Draft>) => {
     setDraft((d) => ({ ...d, ...patch }));
     test.reset();
+    save.reset();
   };
 
   const name = draft.name.trim();

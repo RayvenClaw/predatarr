@@ -570,6 +570,8 @@ What predatarr adds, as children of the skin so that it also shows in full scree
 - **"Waiting for Usenet…"** over the picture while the video is stalled waiting for data.
 - **Position.** The position is saved every 5 s under the stream's `resume_key` (§12.5) and the chosen
   resume position is applied as the engine's start position.
+- **No blur over the film.** The skin's `backdrop-filter` is switched off through its variables and
+  the bar gets a flat dark tint: a GPU compositor left hard-edged, unblurred stretches in the bar.
 - **Errors.** A fatal media error shows the skin's error dialog; a segment that cannot be built is
   a 502 (not a 404) and hls.js retries it with back-off before the dialog appears.
 - **Lock-screen metadata.** `navigator.mediaSession.metadata` carries the release name; play,

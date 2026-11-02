@@ -205,6 +205,10 @@ async fn main() {
     let dual = post_film(&news, "dual-", "Demo.Film.AV1.Dual.mkv", AV1_DUAL);
     let xvid = post_film(&news, "xvid-", "Demo.Film.XviD.avi", XVID);
     let ac3 = post_film(&news, "ac3-", "Demo.Film.AV1.AC3.mkv", AV1_AC3);
+    // A slow provider: every article takes this long.
+    if let Some(ms) = std::env::var("DEMO_ARTICLE_MS").ok().and_then(|m| m.parse().ok()) {
+        *news.body_delay.lock().unwrap() = std::time::Duration::from_millis(ms);
+    }
     let (news_port, ca) = serve_tls(&news).await;
     let mut releases = vec![
         ("Demo.Film.2020.1080p.WEB.AV1-FLAC", av1),

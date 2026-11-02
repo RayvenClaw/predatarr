@@ -297,6 +297,26 @@ describe("indexers page", () => {
     expect(document.body.textContent).not.toContain(KEY);
   });
 
+  it("drops the save error once the form is edited, as the other forms do", async () => {
+    mockApi({
+      "GET /indexers": { status: 200, body: [] },
+      "POST /indexers": { status: 409, body: apiError("conflict", "That name is taken.") },
+    });
+    renderPage(<IndexersPage />);
+    const [add] = await screen.findAllByRole("button", { name: "Add indexer" });
+    fireEvent.click(add as HTMLElement);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "NZBs" } });
+    fireEvent.change(within(dialog).getByLabelText("Indexer address"), {
+      target: { value: "https://nzbs.example" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Indexer API key"), { target: { value: KEY } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText("That name is taken.")).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "NZBs 2" } });
+    expect(within(dialog).queryByText("That name is taken.")).toBeNull();
+  });
+
   it("edits without the stored key, tests with it, and asks for the key when the URL moves", async () => {
     const api = mockApi({
       "POST /indexers/test": {

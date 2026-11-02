@@ -44,6 +44,8 @@ pub struct MockServer {
     auth: Mutex<Option<(String, String)>>,
     greeting: AtomicU16,
     pub stats: Stats,
+    /// How long every article body takes, to play a slow provider.
+    pub body_delay: Mutex<std::time::Duration>,
 }
 
 impl MockServer {
@@ -127,6 +129,10 @@ impl MockServer {
                         }
                     }
                     Reply::Body(wire) => {
+                        let delay = *self.body_delay.lock().unwrap();
+                        if !delay.is_zero() {
+                            tokio::time::sleep(delay).await;
+                        }
                         if io.write_all(&wire).await.is_err() {
                             return;
                         }

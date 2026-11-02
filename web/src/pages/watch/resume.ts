@@ -14,7 +14,14 @@ type Store = Record<string, { t: number; at: number }>;
 function read(): Store {
   try {
     const v: unknown = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Store) : {};
+    if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
+    // Only entries of the shape this code writes; anything else in the storage is dropped.
+    return Object.fromEntries(
+      Object.entries(v).filter(([, e]) => {
+        const entry = e as Partial<Store[string]> | null;
+        return typeof entry?.t === "number" && typeof entry.at === "number";
+      }),
+    );
   } catch {
     return {};
   }

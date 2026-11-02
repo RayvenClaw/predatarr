@@ -81,6 +81,11 @@ async function desktop(browser) {
   const withCaptions = await state(page);
   check(withCaptions.subs.includes("showing"), "captions can be turned on", withCaptions.subs);
   await page.screenshot({ path: "/shots/p1-captions.png" });
+  await wake(page);
+  const blurred = await page.evaluate(() => [...document.querySelectorAll(".media-skin, .media-skin *")].filter((e) => !["", "none"].includes(getComputedStyle(e).backdropFilter)).map((e) => String(e.className).slice(0, 60)));
+  check(blurred.length === 0, "nothing in the player blurs the film behind it", blurred);
+  const bar = await page.evaluate(() => getComputedStyle(document.querySelector(".video-controls")).backgroundColor);
+  check(/\/ 0\.65\)|, 0\.65\)/.test(bar), "the control bar is a flat dark tint", bar);
 
   // The audio menu: two tracks, switch to the other one while playing.
   await wake(page);

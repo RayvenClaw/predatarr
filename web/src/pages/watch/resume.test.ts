@@ -45,3 +45,13 @@ describe("resume position", () => {
     expect(clock(-5)).toBe("0:00");
   });
 });
+
+describe("resume position with damaged entries", () => {
+  it("saves beside an entry that is not an object", () => {
+    localStorage.setItem("predatarr.watch.resume.v2", '{"x":null,"y":5,"z":{"t":"a"}}');
+    expect(() => savePosition("Film", 100, 7200, 1)).not.toThrow();
+    expect(loadPosition("Film")).toBe(100);
+    expect(loadPosition("x")).toBeNull();
+    expect(loadPosition("y")).toBeNull();
+  });
+});
