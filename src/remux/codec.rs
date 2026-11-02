@@ -216,12 +216,13 @@ fn audio_sample_entry(fourcc: &[u8; 4], channels: u16, rate: u32, child: &[u8]) 
     Ok(out)
 }
 
-/// The entry of a FLAC track written by `crate::codec::flac`, on the timescale of the track it replaces.
-pub fn flac_entry(channels: usize, rate: u32, timescale: u32) -> Result<Entry, CodecError> {
+/// The entry of a FLAC track written by `crate::codec::flac` in frames of `block` samples, on the
+/// timescale of the track it replaces.
+pub fn flac_entry(channels: usize, rate: u32, block: usize, timescale: u32) -> Result<Entry, CodecError> {
     let count = u16::try_from(channels).map_err(|_| bad("channel count"))?;
     let mut body = vec![0, 0, 0, 0]; // version and flags
     body.extend_from_slice(&[0x80, 0, 0, 34]); // the last metadata block, STREAMINFO
-    body.extend_from_slice(&crate::codec::flac::stream_info(rate, u32::from(count)));
+    body.extend_from_slice(&crate::codec::flac::stream_info(rate, u32::from(count), block));
     let sample_entry = audio_sample_entry(b"fLaC", count, rate, &simple_box(b"dfLa", &body)?)?;
     Ok(Entry { sample_entry, codec_string: "flac".to_owned(), timescale })
 }

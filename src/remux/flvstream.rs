@@ -465,7 +465,9 @@ mod tests {
             assert_eq!(s.video_entry().codec_string, "avc1.64000c", "{}", f.name);
             assert_eq!(s.video().video.as_ref().map(|v| (v.width, v.height)), Some((320, 180)), "{}", f.name);
             let audio: Vec<&str> = s.audio().iter().map(|a| a.entry.codec_string.as_str()).collect();
-            assert_eq!(audio, [f.audio_codec], "{}", f.name);
+            // An MP3 track comes with a FLAC copy for browsers that cannot decode it (spec §23).
+            let copy: &[&str] = if f.audio_codec == "mp4a.6B" { &["flac"] } else { &[] };
+            assert_eq!(audio, [&[f.audio_codec][..], copy].concat(), "{}", f.name);
             assert_eq!(s.segment_count(), 2, "{}: 6 s in segments of at least 4 s", f.name);
             let total = s.duration_ms();
             assert!((5_900..=6_100).contains(&total), "{}: {total}", f.name);

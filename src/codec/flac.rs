@@ -3,10 +3,13 @@
 //! what a fragment of fMP4 needs, and FLAC is lossless, so nothing is lost twice.
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)] // sample arithmetic on lengths checked at the entry
 
-/// Samples per frame: an AC-3 syncframe.
+/// Samples per frame of AC-3: one syncframe.
 pub const BLOCK: usize = 1536;
+/// Frame lengths this encoder makes: an AC-3 syncframe, and an MPEG audio frame of either kind
+/// (layer III: 1152 samples for MPEG-1, 576 for MPEG-2 and 2.5).
+pub const BLOCKS: [usize; 3] = [576, 1152, BLOCK];
 const BITS: u32 = 16;
-/// Partition orders tried; 1536 divides by 16.
+/// Partition orders tried; every length in [`BLOCKS`] divides by 16.
 const MAX_PARTITION_ORDER: u32 = 4;
 /// The largest Rice parameter of method 0 (15 is the escape code).
 const MAX_RICE: u32 = 14;
@@ -134,18 +137,27 @@ struct Subframe {
     bits: u64,
     bps: u32,
     warmup: Vec<i32>,
+    /// Samples in the frame.
+    block: usize,
 }
 
-/// The partitions of `values`: the first is shorter by the predictor's order.
-fn partitions(values: &[u32], order: usize, po: u32) -> impl Iterator<Item = &[u32]> {
-    let size = BLOCK >> po;
+/// The partitions of `values` in a frame of `block` samples: the first is shorter by the
+/// predictor's order.
+fn partitions(values: &[u32], block: usize, order: usize, po: u32) -> impl Iterator<Item = &[u32]> {
+    let size = block >> po;
     let first = size - order;
     std::iter::once(&values[..first]).chain(values[first..].chunks(size))
 }
 
 fn subframe(s: &[i32], bps: u32) -> Subframe {
     if s.iter().all(|&v| v == s[0]) {
-        return Subframe { coded: Coded::Constant(s[0]), bits: 8 + u64::from(bps), bps, warmup: Vec::new() };
+        return Subframe {
+            coded: Coded::Constant(s[0]),
+            bits: 8 + u64::from(bps),
+            bps,
+            warmup: Vec::new(),
+            block: s.len(),
+        };
     }
     // The predictor with the smallest residual; the Rice partitions then only refine.
     let (order, r) = (0..=4usize)
@@ -157,7 +169,7 @@ fn subframe(s: &[i32], bps: u32) -> Subframe {
     for po in 0..=MAX_PARTITION_ORDER {
         let mut bits = 6u64;
         let mut params = Vec::with_capacity(1 << po);
-        for part in partitions(&values, order, po) {
+        for part in partitions(&values, s.len(), order, po) {
             let (k, cost) = rice_of(part);
             bits += 4 + cost;
             params.push(k);
@@ -172,6 +184,7 @@ fn subframe(s: &[i32], bps: u32) -> Subframe {
         bits: 8 + order as u64 * u64::from(bps) + rice_bits,
         bps,
         warmup: s[..order].to_vec(),
+        block: s.len(),
     }
 }
 
@@ -190,7 +203,7 @@ fn write_subframe(w: &mut BitWriter, f: &Subframe) {
             }
             w.put(0, 2); // method 0: 4-bit parameters
             w.put(u64::from(*partition_order), 4);
-            for (part, &k) in partitions(values, *order, *partition_order).zip(params) {
+            for (part, &k) in partitions(values, f.block, *order, *partition_order).zip(params) {
                 w.put(u64::from(k), 4);
                 for &v in part {
                     w.unary(v >> k);
@@ -203,9 +216,14 @@ fn write_subframe(w: &mut BitWriter, f: &Subframe) {
     }
 }
 
-/// The sample rate code of a frame header, for the rates AC-3 has.
+/// The sample rate code of a frame header, for the rates of AC-3 and of MPEG audio (11.025 and
+/// 12 kHz have no short code and are not made).
 fn rate_code(rate: u32) -> Option<u8> {
     match rate {
+        8_000 => Some(0b0100),
+        16_000 => Some(0b0101),
+        22_050 => Some(0b0110),
+        24_000 => Some(0b0111),
         32_000 => Some(0b1000),
         44_100 => Some(0b1001),
         48_000 => Some(0b1010),
@@ -213,11 +231,17 @@ fn rate_code(rate: u32) -> Option<u8> {
     }
 }
 
-/// `STREAMINFO` for frames of this encoder; sizes and the MD5 stay "unknown", as for a live stream.
-pub fn stream_info(rate: u32, channels: u32) -> [u8; 34] {
+/// Whether frames at this rate can be made.
+pub fn supports_rate(rate: u32) -> bool {
+    rate_code(rate).is_some()
+}
+
+/// `STREAMINFO` for frames of `block` samples (one of [`BLOCKS`]); sizes and the MD5 stay
+/// "unknown", as for a live stream.
+pub fn stream_info(rate: u32, channels: u32, block: usize) -> [u8; 34] {
     let mut w = BitWriter::default();
-    w.put(BLOCK as u64, 16);
-    w.put(BLOCK as u64, 16);
+    w.put(block as u64, 16);
+    w.put(block as u64, 16);
     w.put(0, 24);
     w.put(0, 24);
     w.put(u64::from(rate), 20);
@@ -230,11 +254,13 @@ pub fn stream_info(rate: u32, channels: u32) -> [u8; 34] {
     out
 }
 
-/// One FLAC frame of `BLOCK` samples per channel. `number` counts frames from the start of the
-/// stream. `None` for a shape this encoder does not make.
+/// One FLAC frame with one of [`BLOCKS`] samples per channel (the same for every channel).
+/// `number` counts frames from the start of the stream. `None` for a shape this encoder does not
+/// make.
 pub fn encode_frame(number: u64, rate: u32, channels: &[Vec<i32>]) -> Option<Vec<u8>> {
     let rate_bits = rate_code(rate)?;
-    if !(1..=8).contains(&channels.len()) || channels.iter().any(|c| c.len() != BLOCK) {
+    let block = channels.first()?.len();
+    if !(1..=8).contains(&channels.len()) || !BLOCKS.contains(&block) || channels.iter().any(|c| c.len() != block) {
         return None;
     }
     let (assignment, subframes): (u8, Vec<Subframe>) = if let [l, r] = channels {
@@ -260,7 +286,7 @@ pub fn encode_frame(number: u64, rate: u32, channels: &[Vec<i32>]) -> Option<Vec
     // Sync, fixed block size; block size from the end of the header (16 bits), 16 bits per sample.
     let mut head = vec![0xFF, 0xF8, 0b0111_0000 | rate_bits, (assignment << 4) | (0b100 << 1)];
     utf8_number(&mut head, number);
-    head.extend_from_slice(&(BLOCK as u16 - 1).to_be_bytes());
+    head.extend_from_slice(&(block as u16 - 1).to_be_bytes());
     head.push(crc8(&head));
 
     let mut w = BitWriter::default();
@@ -297,7 +323,7 @@ mod tests {
     }
 
     /// A reader for what the encoder writes, kept apart from it: the channels of one frame.
-    fn decode(frame: &[u8]) -> Vec<Vec<i32>> {
+    fn decode(frame: &[u8], block: usize) -> Vec<Vec<i32>> {
         assert_eq!(&frame[..2], &[0xFF, 0xF8]);
         assert_eq!(crc16(frame), 0, "the frame's CRC-16");
         let assignment = frame[3] >> 4;
@@ -305,7 +331,7 @@ mod tests {
         while frame[at] & 0xC0 == 0x80 || at == 4 {
             at += 1;
         }
-        assert_eq!(u16::from_be_bytes([frame[at], frame[at + 1]]), 1535);
+        assert_eq!(usize::from(u16::from_be_bytes([frame[at], frame[at + 1]])) + 1, block);
         at += 2;
         assert_eq!(crc8(&frame[..at]), frame[at], "the header's CRC-8");
         let mut r = Reader(frame, (at + 1) * 8);
@@ -318,7 +344,7 @@ mod tests {
             let kind = r.get(6);
             assert_eq!(r.get(1), 0);
             if kind == 0 {
-                out.push(vec![r.signed(bps); BLOCK]);
+                out.push(vec![r.signed(bps); block]);
                 continue;
             }
             assert_eq!(kind & 0b111000, 0b001000);
@@ -329,7 +355,7 @@ mod tests {
             let mut res = Vec::new();
             for p in 0..1usize << po {
                 let k = r.get(4) as u32;
-                let n = (BLOCK >> po) - if p == 0 { order } else { 0 };
+                let n = (block >> po) - if p == 0 { order } else { 0 };
                 for _ in 0..n {
                     let mut q = 0u64;
                     while r.bit() == 0 {
@@ -400,7 +426,7 @@ mod tests {
         ];
         for (i, channels) in cases.iter().enumerate() {
             let frame = encode_frame(i as u64 * 70_000, 48_000, channels).unwrap();
-            assert_eq!(&decode(&frame), channels, "case {i}");
+            assert_eq!(&decode(&frame, BLOCK), channels, "case {i}");
         }
     }
 
@@ -419,8 +445,24 @@ mod tests {
     }
 
     #[test]
+    fn mpeg_audio_lengths_and_rates_read_back_exactly() {
+        for (block, rate) in
+            [(1152usize, 44_100u32), (1152, 32_000), (576, 22_050), (576, 24_000), (576, 16_000), (576, 8_000)]
+        {
+            let tone = |seed: u32, amp: i32| noise(seed, amp).into_iter().cycle().take(block).collect::<Vec<i32>>();
+            for channels in [vec![tone(1, 9000)], vec![tone(2, 20000), tone(3, 19000)]] {
+                let frame = encode_frame(7, rate, &channels).unwrap();
+                assert_eq!(decode(&frame, block), channels, "{block} samples at {rate}");
+                assert_eq!(stream_info(rate, channels.len() as u32, block)[..2], (block as u16).to_be_bytes());
+            }
+        }
+        assert!(supports_rate(22_050) && !supports_rate(11_025) && !supports_rate(12_000));
+        assert!(encode_frame(0, 44_100, &[vec![0; 1000]]).is_none(), "only the lengths in BLOCKS");
+    }
+
+    #[test]
     fn stream_info_says_rate_and_channels() {
-        let i = stream_info(48_000, 6);
+        let i = stream_info(48_000, 6, BLOCK);
         assert_eq!(&i[..4], &[0x06, 0x00, 0x06, 0x00]);
         let packed = u32::from_be_bytes([i[10], i[11], i[12], i[13]]);
         assert_eq!(packed >> 12, 48_000);

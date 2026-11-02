@@ -124,3 +124,29 @@ docker run --rm --network none -u 0:0 -v /tmp/gen:/g:Z --entrypoint sh predatarr
 the other two ("error in bit allocation"). The whole path, MKV to fMP4 with FLAC and back through ffmpeg,
 gives 74 dB against ffmpeg's own decode of the same AC-3 (the difference is the dither); the sample count
 is the same.
+
+## The MP3 decoder against ffmpeg (spec 23)
+
+```sh
+# The streams and ffmpeg's decode of each (tests/fixtures/mp3/<name>.mp3 and .s16).
+docker run --rm --network none -u 0:0 -v $PWD/tests/fixtures/mp3:/o:Z --entrypoint sh \
+  predatarr-e2e-media:local /o/gen.sh
+# The converted FLAC of four of them (m1_44k_joint, m1_44k_mono, m2_22k_stereo, m25_8k_mono).
+docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/mp3flac:/out:Z -w /src -v predatarr_cargo-home:/cargo \
+  -v predatarr_cargo-target:/target -e CARGO_TARGET_DIR=/target/mp3 -e MP3_OUT=/out \
+  predatarr-dev:local cargo test --lib writes_flac_files_for_ffmpeg -- --ignored
+# ffmpeg's FLAC decoder reads them; compare with ffmpeg's decode of the MP3 (<name>.s16 beside them).
+docker run --rm --network none -u 0:0 -v /tmp/mp3flac:/g:Z --entrypoint sh predatarr-e2e-media:local -c '
+  for n in m1_44k_joint m1_44k_mono m2_22k_stereo m25_8k_mono; do
+    ffmpeg -v error -y -i /g/$n.flac -f s16le -c:a pcm_s16le /g/$n.flac.s16
+    od -An -v -td2 -w2 /g/$n.flac.s16 > /g/a.txt; od -An -v -td2 -w2 /g/$n.s16 > /g/b.txt
+    paste /g/a.txt /g/b.txt | awk -v n=$n "{d=\$1-\$2; if(d<0)d=-d; if(d>m)m=d} END{print n, m+0}"
+  done'
+```
+
+2026-11-02, ffmpeg 8.1.3 (libmp3lame): all 13 streams are within 2/32768 of ffmpeg's decode, and
+the four converted files decode with the same sample counts and at most 1/32768 apart. Three things
+the comparison found, all fixed: the crate the tables came from had MPEG-2 band rows that were
+MPEG-1's repeated (every 22.05, 24 and 16 kHz stream was noise), and short blocks at 8 kHz end
+their first Huffman region after 72 lines, not 36, and (from the intensity streams) the last
+band takes its predecessor's intensity position, not a fixed centre.

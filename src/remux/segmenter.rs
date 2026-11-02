@@ -35,8 +35,11 @@ pub(super) fn media_segment(n: usize, fragments: &[Fragment]) -> Result<Vec<u8>,
     Ok(fmp4::media_segment(sequence, fragments)?)
 }
 
-fn last_audio_sample(fragments: &[Fragment]) -> Option<Bytes> {
-    fragments.iter().find(|f| f.track_id == AUDIO_TRACK_ID)?.samples.last().map(|s| s.data.clone())
+/// The last `count` samples of the audio of `fragments`, oldest first.
+fn last_audio_samples(fragments: &[Fragment], count: usize) -> Vec<Bytes> {
+    let Some(audio) = fragments.iter().find(|f| f.track_id == AUDIO_TRACK_ID) else { return Vec::new() };
+    let skip = audio.samples.len().saturating_sub(count);
+    audio.samples.iter().skip(skip).map(|s| s.data.clone()).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -495,11 +498,16 @@ pub trait StreamBackend: Send + Sync {
     fn duration_ms(&self) -> u64;
     fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError>;
     fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>>;
-    /// The last frame of audio track `audio` in segment `n`.
-    fn last_audio_frame<'a>(&'a self, n: usize, audio: usize) -> BoxFuture<'a, Result<Option<Bytes>, StreamError>> {
+    /// The last `count` frames of audio track `audio` in segment `n`, oldest first.
+    fn last_audio_frames<'a>(
+        &'a self,
+        n: usize,
+        audio: usize,
+        count: usize,
+    ) -> BoxFuture<'a, Result<Vec<Bytes>, StreamError>> {
         Box::pin(async move {
             let fragments = self.fragments(n, Some(audio)).await?;
-            Ok(last_audio_sample(&fragments))
+            Ok(last_audio_samples(&fragments, count))
         })
     }
     /// The file the stream reads from.
@@ -623,9 +631,14 @@ impl StreamBackend for AviStream {
     fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>> {
         Box::pin(AviStream::fragments(self, n, audio))
     }
-    fn last_audio_frame<'a>(&'a self, n: usize, audio: usize) -> BoxFuture<'a, Result<Option<Bytes>, StreamError>> {
-        // Not through `fragments`: that would convert the video of a whole segment for one frame.
-        Box::pin(async move { Ok(last_audio_sample(&self.fragments_with(n, Some(audio), false).await?)) })
+    fn last_audio_frames<'a>(
+        &'a self,
+        n: usize,
+        audio: usize,
+        count: usize,
+    ) -> BoxFuture<'a, Result<Vec<Bytes>, StreamError>> {
+        // Not through `fragments`: that would convert the video of a whole segment for a few frames.
+        Box::pin(async move { Ok(last_audio_samples(&self.fragments_with(n, Some(audio), false).await?, count)) })
     }
     fn source(&self) -> &Arc<dyn ReadAt> {
         AviStream::source(self)
@@ -683,10 +696,13 @@ impl Default for OpenOptions {
     }
 }
 
-/// How many frames before a segment are kept for the overlap of the next one.
+/// How many segments' last frames are kept for the overlap of the next one.
 const TAILS: usize = 8;
 
-/// A track the browser gets converted (docs/specs/streaming.md §21).
+/// The last frames of one segment of a source track, by (track, segment).
+type Tail = ((usize, usize), Vec<Bytes>);
+
+/// A track the browser gets converted (docs/specs/streaming.md §21, §23).
 #[derive(Debug, Clone, Copy)]
 struct Converted {
     /// Its source among the backend's tracks.
@@ -696,12 +712,12 @@ struct Converted {
 
 pub struct Stream {
     inner: Box<dyn StreamBackend>,
-    /// The backend's tracks, then a converted copy of each AC-3 track.
+    /// The backend's tracks, then a converted copy of each AC-3 and MP3 track.
     audio: Vec<AudioChoice>,
     converted: Vec<Option<Converted>>,
-    /// The last frame of recent segments, by source track and segment: sequential playing then reads
-    /// no earlier segment again.
-    tails: Mutex<VecDeque<((usize, usize), Bytes)>>,
+    /// The last frames of recent segments, by source track and segment: sequential playing then
+    /// reads no earlier segment again.
+    tails: Mutex<VecDeque<Tail>>,
 }
 
 impl Stream {
@@ -802,26 +818,27 @@ impl Stream {
         Ok(c.map(|c| (c.source, c.target)))
     }
 
-    fn tails(&self) -> MutexGuard<'_, VecDeque<((usize, usize), Bytes)>> {
+    fn tails(&self) -> MutexGuard<'_, VecDeque<Tail>> {
         self.tails.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn remember_tail(&self, source: usize, n: usize, frame: Bytes) {
+    fn remember_tail(&self, source: usize, n: usize, frames: Vec<Bytes>) {
         let mut tails = self.tails();
         tails.retain(|(key, _)| *key != (source, n));
-        tails.push_back(((source, n), frame));
+        tails.push_back(((source, n), frames));
         while tails.len() > TAILS {
             tails.pop_front();
         }
     }
 
-    /// The frame before segment `n`. Reading it can fail on a gap; the overlap is then left out.
-    async fn tail_before(&self, source: usize, n: usize) -> Option<Bytes> {
-        let before = n.checked_sub(1)?;
-        let known = self.tails().iter().find(|(key, _)| *key == (source, before)).map(|(_, frame)| frame.clone());
+    /// The last frames before segment `n`, oldest first. Reading them can fail on a gap; what a
+    /// decoder takes from them is then left out.
+    async fn tail_before(&self, source: usize, n: usize) -> Vec<Bytes> {
+        let Some(before) = n.checked_sub(1) else { return Vec::new() };
+        let known = self.tails().iter().find(|(key, _)| *key == (source, before)).map(|(_, frames)| frames.clone());
         match known {
-            Some(frame) => Some(frame),
-            None => self.inner.last_audio_frame(before, source).await.ok().flatten(),
+            Some(frames) => frames,
+            None => self.inner.last_audio_frames(before, source, audioconv::LEAD_FRAMES).await.unwrap_or_default(),
         }
     }
 
@@ -830,8 +847,9 @@ impl Stream {
             return media_segment(n, &self.inner.fragments(n, audio).await?);
         };
         let mut fragments = self.inner.fragments(n, Some(source)).await?;
-        if let Some(frame) = last_audio_sample(&fragments) {
-            self.remember_tail(source, n, frame);
+        let last = last_audio_samples(&fragments, audioconv::LEAD_FRAMES);
+        if !last.is_empty() {
+            self.remember_tail(source, n, last);
         }
         if let Some(at) = fragments.iter().position(|f| f.track_id == AUDIO_TRACK_ID) {
             let tail = self.tail_before(source, n).await;

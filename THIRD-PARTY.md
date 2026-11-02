@@ -8,6 +8,7 @@ pinned by lockfile, and `cargo deny check` holds the crates to an allow-list.
 | `src/filter/language.rs` | Ported from `LanguageParser` and `Language` of [Sonarr](https://github.com/Sonarr/Sonarr) and [Radarr](https://github.com/Radarr/Radarr), Copyright 2010-2025 their contributors | GPL-3.0 |
 | `src/codec/mpeg4/tables_data.rs` | Extracted from [FFmpeg](https://ffmpeg.org) 7.1 (`mpeg4data.h`, `h263data.c`, `mathtables.c`, `mpegvideodata.c`), Copyright 2000, 2001 Fabrice Bellard, 2002-2004 Michael Niedermayer | LGPL-2.1-or-later, used under GPL-3.0 |
 | `src/codec/mpeg4/idct.rs` | Follows Xvid's inverse DCT as in FFmpeg's `xvididct.c`, Copyright 2006-2011 Xvid Solutions GmbH | LGPL-2.1-or-later, used under GPL-3.0 |
+| `src/codec/mp3/tables.rs` | Copied from the `puremp3` crate 0.1.0 | MIT OR CC0-1.0, used under CC0-1.0 |
 | `src/vfs/rarppm.rs` | Follows Dmitry Shkarin's PPMd var.H; libarchive's `archive_ppmd7.c` (Igor Pavlov) is the same model and range coder | Public domain |
 | `tests/fixtures/rar/` | Archives of the [libarchive](https://github.com/libarchive/libarchive) test suite; not in the image | BSD-2-Clause |
 

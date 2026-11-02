@@ -1,5 +1,5 @@
 //! Codecs written in Rust for the cases where repackaging cannot help: MPEG-4 part 2 (XviD, DivX) is
-//! decoded and re-encoded as H.264, and AC-3 sound is decoded and written as FLAC, so that a browser
+//! decoded and re-encoded as H.264, and AC-3 and MP3 sound is decoded and written as FLAC, so that a browser
 //! can play them (docs/specs/streaming.md §17, §21). The input is untrusted, so the module forbids `unsafe` and the
 //! constructs that panic on bad input.
 #![forbid(unsafe_code)]
@@ -13,6 +13,7 @@ pub const MAX_PIXELS: u32 = 1920 * 1088;
 pub mod ac3;
 pub mod flac;
 pub mod h264enc;
+pub mod mp3;
 
 /// One decoded picture: 8-bit I420 without padding. `y` is `width * height` bytes, `u` and `v` are
 /// `(width / 2) * (height / 2)` each; `width` and `height` are even.

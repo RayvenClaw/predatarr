@@ -1134,6 +1134,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_mp3_track_comes_with_a_flac_copy_that_lasts_as_long() {
+        let s = stream(AVI_H264_MP3).await;
+        assert_eq!(s.audio().iter().map(|a| a.entry.codec_string.as_str()).collect::<Vec<_>>(), ["mp4a.6B", "flac"]);
+        assert_eq!(s.converted_from(1), Some(0));
+        let (mut original, mut copy) = (0u64, 0u64);
+        for n in 0..s.segment_count() {
+            let tr = parse_segment(&s.segment(n, Some(0)).await.unwrap());
+            original +=
+                tr.iter().find(|t| t.id == 2).unwrap().samples.iter().map(|x| u64::from(x.duration)).sum::<u64>();
+            let tr = parse_segment(&s.segment(n, Some(1)).await.unwrap());
+            let a = tr.iter().find(|t| t.id == 2).unwrap();
+            assert!(a.samples.iter().all(|x| x.data[..2] == [0xFF, 0xF8]), "FLAC frames");
+            copy += a.samples.iter().map(|x| u64::from(x.duration)).sum::<u64>();
+        }
+        // The chunks are cut where the file cuts them and the copy is made of whole frames: a frame
+        // or two apart over the whole film.
+        assert!(original.abs_diff(copy) <= 2 * 1152, "{original} against {copy}");
+        assert!(copy > 0);
+    }
+
+    #[tokio::test]
     async fn segments_are_the_same_in_any_order() {
         let s = stream(AVI_H264_AAC_AC3).await;
         let mut first = Vec::new();
@@ -1359,7 +1380,8 @@ mod tests {
         }
         let b = Builder { video_strf: bitmapinfo(320, 180, b"H264", &[]), scale: 1, rate: 24, chunks };
         let s = stream(&b.build()).await;
-        assert_eq!(s.audio().len(), 1);
+        assert_eq!(s.audio().len(), 2, "the MP3 track and its FLAC copy (spec §23)");
+        assert_eq!(s.converted_from(1), Some(0));
         let tr = parse_segment(&s.segment(0, Some(0)).await.unwrap());
         let a = tr.iter().find(|t| t.id == 2).unwrap();
         assert_eq!(a.samples.len(), 4);

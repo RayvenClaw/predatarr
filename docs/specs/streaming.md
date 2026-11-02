@@ -1493,7 +1493,7 @@ app. `Kind` cannot tell WebM from Matroska, so a file without an extension of it
 Chrome and Firefox have no AC-3 decoder, and AC-3 is the only track of most DVD and Blu-ray
 releases, so those films played without sound ("No sound: this browser cannot decode Dolby Digital
 (AC-3)"). The server now decodes such a track and hands the browser lossless FLAC. Reverses "audio
-copy only" of §1 for AC-3; this is the v1.1 item of §5, without E-AC-3 and DTS, which still cannot
+copy only" of §1 for AC-3 (and, in §23, MP3); this is the v1.1 item of §5, without E-AC-3 and DTS, which still cannot
 be played where the browser lacks them.
 
 ### 21.1 Decisions
@@ -1651,3 +1651,90 @@ page draws itself:
   the image viewer steps through pictures, the reader steps through chapters, a notice shows above the
   list, the player page gets its "Files" button.
 - Real Chromium: a probe plays a video from the list, views a picture and reads a book.
+
+## 23. Converting MP3 sound for the browser (written before the code)
+
+Some browsers cannot decode MP3 inside fragmented MP4 (`mp4a.6B`), and the player said "No sound:
+this browser cannot decode MP3." for every XviD AVI, FLV and old MKV, where MP3 is the usual sound.
+The server now decodes such a track and hands the browser FLAC, the way §21 does for AC-3.
+
+### 23.1 Decisions
+
+- **The §21 mechanism, unchanged.** An MP3 track gets one extra track after the backend's, with
+  `converted_from` naming it; the page asks the browser about both and plays the one it can (§12.2),
+  so a browser with MP3 keeps the real thing, byte for byte. Nothing in playlists, init segments,
+  `?audio=N` or the segment cache learned anything new.
+- **One MP3 frame becomes one FLAC frame of the same length**: 1152 samples for MPEG-1 (32, 44.1 and
+  48 kHz), 576 for MPEG-2 and 2.5 (16, 22.05, 24 and 8 kHz). Durations, flags and base time stay as
+  the container had them. `src/codec/flac.rs` now writes frames of 576, 1152 or 1536 samples and the
+  rates 8, 16, 22.05 and 24 kHz besides 32, 44.1 and 48. **11.025 and 12 kHz** (MPEG-2.5) have no
+  FLAC rate code of their own and are left as they are: no converted track, the old message.
+- **Channels** are the track's: mono or stereo. A frame of the other kind (a mono frame in a stereo
+  track) is spread to both or averaged. A frame of another rate or length than the track's, or one
+  that cannot be decoded, is silence of its length.
+- **No setting**, for the reason in §21.1: a segment costs milliseconds of one core.
+
+### 23.2 Decoder
+
+`src/codec/mp3`, layer III only (layers I and II are not what `A_MPEG/L3` holds), written from
+ISO/IEC 11172-3 and 13818-3: header, side information, bit reservoir, scale factors (MPEG-1 with
+`scfsi`, MPEG-2 with its partition tables, intensity stereo included), Huffman tables 0 to 33,
+requantisation, mid/side and intensity stereo, short, start and stop blocks, antialiasing, inverse
+MDCT with overlap, frequency inversion, the polyphase filterbank. The transforms are the defining
+sums, not fast algorithms: a few hundred thousand multiplications per frame, which is milliseconds.
+No unsafe code; every index from the stream is checked where it is read, and a frame that breaks
+the syntax is an error. `tables.rs` holds the standard's tables, copied from the puremp3 crate
+(MIT OR CC0-1.0, used under CC0) after two corrections: that crate's MPEG-2 band rows were the
+MPEG-1 rows repeated, and its scale factor sharing runs the wrong way, so its decoding logic was
+not used.
+
+- **Bit reservoir.** A frame's main data starts up to 511 bytes before its own bytes, in earlier
+  frames. A frame whose reservoir is short (the first frames after a jump) is an error and becomes
+  silence; its bytes still go into the reservoir for the next.
+- **Short blocks at 8 kHz** have their first Huffman region end after three short bands (72 lines),
+  not 36 as at every other rate.
+- **Mixed blocks** are supported except at 8 kHz, where they are refused (silence), since the
+  files that use them are rare and the one rate that needs special bands rarer.
+- **Last intensity band.** The last band has no scale factor and takes its predecessor's position
+  (the same window's in short blocks), as the standard and ffmpeg do.
+
+### 23.3 What a segment needs from the one before
+
+An MP3 frame is not standing alone: its main data may lie in the previous frames (the reservoir,
+up to 511 bytes: at 8 kbit/s that is 20 frames), its transform overlaps the previous granule, and
+the filterbank keeps 15 slots of history. So a converted segment first decodes the last
+`LEAD_FRAMES` (24) frames of the segment before and drops their sound; `Stream` keeps those frames
+for the last 8 segments like the single AC-3 frame of §21.3 (AC-3 uses only the last of them). The
+result is the same bytes whichever way the viewer got there, and bit for bit what converting the
+whole stream gives (`a_fragment_primed_with_the_frames_before_it_converts_like_the_whole_stream`).
+Without them the first frame refers back to bytes nobody has and is silence.
+
+AVI chunks can cut frames anywhere and FLV tags can hold several. The fragment (and the frames
+before it) are joined and cut again at the headers, a header being believed only when the next
+frame starts where this one ends, since header-like bits occur in data. Durations are then
+counted in frames. A frame cut by the segment boundary is lost (26 ms every few seconds), as for
+AC-3.
+
+### 23.4 Verification
+
+- `tests/fixtures/mp3`: 13 streams made with ffmpeg's libmp3lame (`gen.sh`: MPEG-1 at 32, 44.1 and 48
+  kHz in joint, plain and mono, VBR and 320 kbit/s; MPEG-2 at 22.05, 24 and 16 kHz; MPEG-2.5 at
+  8 kHz; and two with the intensity bit set in the headers of the joint stereo frames, which
+  LAME never writes) and what ffmpeg 8.1.3 decodes from each. `it_decodes_like_ffmpeg` allows 2/32768
+  (ffmpeg's float decoder and this one round the last bit differently). A second test checks the
+  streams use long, start, short and stop blocks, mid/side and plain stereo, tables 16 and up and
+  the reservoir, so that "matches" says something.
+- The whole path: `writes_flac_files_for_ffmpeg` writes the converted frames of four streams as
+  `.flac` files; ffmpeg's FLAC decoder reads them with the same number of samples and a difference
+  of 1/32768 at most against ffmpeg decoding the MP3 itself (recipe in the probe README).
+- `an_mp3_track_comes_with_a_flac_copy_that_lasts_as_long`: an AVI with MP3 gets its copy and the
+  two last as long to within two frames.
+- `garbage_never_panics`: damaged frames past the header.
+
+### 23.5 Not verified
+
+Intensity stereo of MPEG-2 (its right channel has other scale factor tables: the code follows the
+standard, nothing could be made to exercise it), mixed blocks, free-format streams (refused),
+layers I and II, Firefox or Chrome playing the converted track through a real sound device, a real
+film's MP3 with an encoder other than LAME, and how many cores a long run of segments takes on a
+slow server.

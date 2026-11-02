@@ -1,6 +1,6 @@
-//! AC-3 sound for browsers without an AC-3 decoder (docs/specs/streaming.md §21): the frames of a
-//! fragment are decoded and each becomes one FLAC frame of the same length, so everything about the
-//! fragment but the sample data stays as it was.
+//! AC-3 and MP3 sound for browsers without a decoder for them (docs/specs/streaming.md §21, §23):
+//! the frames of a fragment are decoded and each becomes one FLAC frame of the same length, so
+//! everything about the fragment but the sample data stays as it was.
 #![allow(clippy::arithmetic_side_effects)] // sample arithmetic on the fixed frame length
 
 use std::borrow::Cow;
@@ -12,30 +12,64 @@ use super::fmp4::{Fragment, Sample};
 use super::segmenter::{AudioChoice, StreamError};
 use crate::codec::ac3::{self, Ac3Decoder, Decoded, FRAME_SAMPLES};
 use crate::codec::flac;
+use crate::codec::mp3::{self, Mp3Decoder};
+
+/// What a track is converted from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    Ac3,
+    /// MPEG audio layer III, whatever the container calls it (`mp4a.6B`, `mp4a.69`).
+    Mp3,
+}
 
 /// What the converted form of a track is: the file's channel count and sample rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Target {
+    pub source: Source,
     pub channels: usize,
     pub rate: u32,
     pub timescale: u32,
 }
 
-/// The form this track can be converted to, if it is AC-3 of a shape FLAC frames can carry.
-pub fn target(a: &AudioChoice) -> Option<Target> {
-    if a.entry.codec_string != "ac-3" {
-        return None;
+/// Frames before a fragment that are decoded, and dropped, to bring a decoder to where it would
+/// be had it played the file from the start. AC-3 needs the one frame its transform overlaps; MP3
+/// needs the bytes its bit reservoir points back into (up to 511, so up to this many frames at the
+/// lowest bit rates) and a granule of overlap.
+pub const LEAD_FRAMES: usize = 24;
+
+impl Target {
+    /// Samples in each frame of the converted track.
+    fn block(&self) -> usize {
+        match self.source {
+            Source::Ac3 => FRAME_SAMPLES,
+            // MPEG-1 has 32, 44.1 and 48 kHz; the lower rates are MPEG-2 and 2.5.
+            Source::Mp3 if self.rate >= 32_000 => mp3::FRAME_SAMPLES,
+            Source::Mp3 => mp3::FRAME_SAMPLES / 2,
+        }
     }
+}
+
+/// The form this track can be converted to, if it is AC-3 or MP3 of a shape FLAC frames can carry.
+pub fn target(a: &AudioChoice) -> Option<Target> {
+    let source = match a.entry.codec_string.as_str() {
+        "ac-3" => Source::Ac3,
+        "mp4a.6B" | "mp4a.69" => Source::Mp3,
+        _ => return None,
+    };
     let info = a.track.audio.as_ref()?;
     let rate = info.sample_rate.round() as u32;
     let channels = usize::try_from(info.channels).ok()?;
-    ((1..=6).contains(&channels) && matches!(rate, 32_000 | 44_100 | 48_000) && a.entry.timescale > 0)
-        .then_some(Target { channels, rate, timescale: a.entry.timescale })
+    let fits = match source {
+        Source::Ac3 => (1..=6).contains(&channels) && matches!(rate, 32_000 | 44_100 | 48_000),
+        // 11.025 and 12 kHz (MPEG-2.5) have no FLAC rate code; every other MPEG audio rate has.
+        Source::Mp3 => (1..=2).contains(&channels) && flac::supports_rate(rate),
+    };
+    (fits && a.entry.timescale > 0).then_some(Target { source, channels, rate, timescale: a.entry.timescale })
 }
 
 /// The sample entry of the converted track.
 pub fn entry(t: &Target) -> Result<Entry, StreamError> {
-    Ok(codec::flac_entry(t.channels, t.rate, t.timescale)?)
+    Ok(codec::flac_entry(t.channels, t.rate, t.block(), t.timescale)?)
 }
 
 /// A channel of a decoded frame by what it is for: left, right, centre, low frequencies, left and
@@ -124,10 +158,31 @@ fn remix(d: &Decoded, channels: usize) -> Vec<Vec<i32>> {
     planes.iter().map(|p| p.iter().map(|&s| (s * 32768.0).round().clamp(-32768.0, 32767.0) as i32).collect()).collect()
 }
 
-/// The samples as AC-3 frames. Matroska, MP4 and MPEG-TS hold one frame per sample; AVI's chunks
-/// can cut frames anywhere, and then they are joined and cut again at the sync words.
+/// The samples as whole frames. Matroska, MP4 and MPEG-TS hold one frame per sample; AVI's chunks
+/// can cut frames anywhere and FLV's tags can hold several, and then they are joined and cut again
+/// at the headers.
 fn frames_of(samples: &[Sample], t: &Target) -> Vec<Sample> {
-    let whole = |s: &Sample| ac3::parse_header(&s.data).is_ok_and(|h| h.frame_bytes == s.data.len());
+    // The length of the whole frame that starts `b`, if one does.
+    let frame_len = |b: &[u8]| -> Option<usize> {
+        let n = match t.source {
+            Source::Ac3 => ac3::parse_header(b).ok()?.frame_bytes,
+            Source::Mp3 => {
+                let h = mp3::parse_header(b).ok()?;
+                // A header's bits can turn up inside the data of a frame: believe it when the
+                // next frame starts where this one ends (or when nothing is left to check).
+                match b.get(h.frame_bytes..) {
+                    Some(next) if next.len() >= 4 => {
+                        mp3::parse_header(next).ok().filter(|n| n.sample_rate == h.sample_rate)?;
+                    }
+                    Some(_) => {}
+                    None => return None,
+                }
+                h.frame_bytes
+            }
+        };
+        (n <= b.len()).then_some(n)
+    };
+    let whole = |s: &Sample| frame_len(&s.data) == Some(s.data.len());
     if samples.iter().filter(|s| whole(s)).count().saturating_mul(2) >= samples.len() {
         return samples.to_vec();
     }
@@ -135,20 +190,21 @@ fn frames_of(samples: &[Sample], t: &Target) -> Vec<Sample> {
     let mut out = Vec::new();
     let mut at = 0usize;
     while let Some(rest) = joined.get(at..) {
-        if rest.len() < 7 {
+        if rest.len() < 4 {
             break;
         }
-        match ac3::parse_header(rest) {
-            Ok(h) if h.frame_bytes <= rest.len() => {
-                let data = Bytes::copy_from_slice(rest.get(..h.frame_bytes).unwrap_or_default());
+        match frame_len(rest) {
+            Some(n) => {
+                let data = Bytes::copy_from_slice(rest.get(..n).unwrap_or_default());
                 out.push(Sample { duration: 0, flags: samples.first().map_or(0, |s| s.flags), cto: 0, data });
-                at = at.saturating_add(h.frame_bytes);
+                at = at.saturating_add(n);
             }
-            _ => at = at.saturating_add(1),
+            None => at = at.saturating_add(1),
         }
     }
+    let block = t.block();
     let ticks = |frames: usize| {
-        u128::try_from(frames.saturating_mul(FRAME_SAMPLES)).unwrap_or(0).saturating_mul(u128::from(t.timescale))
+        u128::try_from(frames.saturating_mul(block)).unwrap_or(0).saturating_mul(u128::from(t.timescale))
             / u128::from(t.rate.max(1))
     };
     for (k, s) in out.iter_mut().enumerate() {
@@ -157,23 +213,73 @@ fn frames_of(samples: &[Sample], t: &Target) -> Vec<Sample> {
     out
 }
 
-/// Replaces the frames in `f` by FLAC frames. `tail` is the frame before the fragment: it only gives
-/// the overlap into the first one. A frame that cannot be decoded becomes silence of its length.
-fn convert_blocking(f: &mut Fragment, tail: Option<&[u8]>, t: &Target) -> Result<(), StreamError> {
-    let mut decoder = Ac3Decoder::new();
-    if let Some(tail) = tail {
-        // Without it the fragment fades in over 5 ms.
-        let _ = decoder.decode(tail);
+/// An MP3 frame in the channels of the track: a different count (a mono frame in a stereo file, or
+/// the reverse) is spread or averaged.
+fn remix_mp3(d: &mp3::Decoded, channels: usize) -> Vec<Vec<i32>> {
+    let level = |s: f32| (s * 32768.0).round().clamp(-32768.0, 32767.0) as i32;
+    let plane = |c: usize| d.pcm.get(c).or_else(|| d.pcm.first());
+    (0..channels)
+        .map(|c| match (d.pcm.as_slice(), channels) {
+            ([l, r], 1) => l.iter().zip(r).map(|(l, r)| level((l + r) * 0.5)).collect(),
+            _ => plane(c).map(|p| p.iter().map(|&s| level(s)).collect()).unwrap_or_default(),
+        })
+        .collect()
+}
+
+/// The decoder of a track's codec.
+enum Decoder {
+    Ac3(Box<Ac3Decoder>),
+    Mp3(Box<Mp3Decoder>),
+}
+
+impl Decoder {
+    fn new(t: &Target) -> Self {
+        match t.source {
+            Source::Ac3 => Decoder::Ac3(Box::default()),
+            Source::Mp3 => Decoder::Mp3(Box::default()),
+        }
+    }
+
+    /// The frame as FLAC's channels, or `None` when it cannot be decoded or is not of the track's
+    /// rate and length (a frame of another kind would not fit its FLAC frame).
+    fn frame(&mut self, data: &[u8], t: &Target) -> Option<Vec<Vec<i32>>> {
+        match self {
+            Decoder::Ac3(d) => {
+                let d = d.decode(data).ok()?;
+                (d.header.sample_rate == t.rate).then(|| remix(&d, t.channels))
+            }
+            Decoder::Mp3(d) => {
+                let d = d.decode(data).ok()?;
+                (d.header.sample_rate == t.rate && d.header.samples == t.block()).then(|| remix_mp3(&d, t.channels))
+            }
+        }
+    }
+}
+
+/// Replaces the frames in `f` by FLAC frames. `tail` are the frames before the fragment, oldest
+/// first: they only bring the decoder to where it would be (the overlap into the first frame; for
+/// MP3 also the bit reservoir). A frame that cannot be decoded becomes silence of its length.
+fn convert_blocking(f: &mut Fragment, tail: &[Bytes], t: &Target) -> Result<(), StreamError> {
+    let block = t.block();
+    let mut decoder = Decoder::new(t);
+    // Without them the fragment fades in over 5 ms (AC-3), or its first frames are missing (MP3).
+    // They are chunks of the file like the fragment's own samples, so they are framed the same way.
+    let chunks: Vec<Sample> =
+        tail.iter().map(|data| Sample { duration: 0, flags: 0, cto: 0, data: data.clone() }).collect();
+    let before = frames_of(&chunks, t);
+    let lead = match t.source {
+        Source::Ac3 => before.len().saturating_sub(1),
+        Source::Mp3 => 0,
+    };
+    for frame in before.iter().skip(lead) {
+        let _ = decoder.frame(&frame.data, t);
     }
     let samples: Cow<'_, [Sample]> = Cow::Owned(frames_of(&f.samples, t));
     let first = u128::from(f.base_time).saturating_mul(u128::from(t.rate)) / u128::from(t.timescale.max(1));
-    let first = u64::try_from(first / FRAME_SAMPLES as u128).unwrap_or(0);
+    let first = u64::try_from(first / block as u128).unwrap_or(0);
     let mut out = Vec::with_capacity(samples.len());
     for (k, sample) in samples.iter().enumerate() {
-        let channels = match decoder.decode(&sample.data) {
-            Ok(d) if d.header.sample_rate == t.rate => remix(&d, t.channels),
-            _ => vec![vec![0; FRAME_SAMPLES]; t.channels],
-        };
+        let channels = decoder.frame(&sample.data, t).unwrap_or_else(|| vec![vec![0; block]; t.channels]);
         let number = first.saturating_add(k as u64);
         let data = flac::encode_frame(number, t.rate, &channels)
             .ok_or(StreamError::Convert("the sound could not be converted".to_owned()))?;
@@ -184,8 +290,8 @@ fn convert_blocking(f: &mut Fragment, tail: Option<&[u8]>, t: &Target) -> Result
 }
 
 /// [`convert_blocking`] on the blocking pool.
-pub async fn convert(mut f: Fragment, tail: Option<Bytes>, t: Target) -> Result<Fragment, StreamError> {
-    crate::panics::blocking(move || convert_blocking(&mut f, tail.as_deref(), &t).map(|()| f))
+pub async fn convert(mut f: Fragment, tail: Vec<Bytes>, t: Target) -> Result<Fragment, StreamError> {
+    crate::panics::blocking(move || convert_blocking(&mut f, &tail, &t).map(|()| f))
         .await
         .ok_or(StreamError::Convert("the sound could not be converted".to_owned()))?
 }
@@ -245,5 +351,132 @@ mod tests {
     fn levels_saturate() {
         let d = decoded(1, false, &[2.0]);
         assert_eq!(first(&remix(&d, 1)), [32767]);
+    }
+
+    // ---- MP3 ----
+
+    const JOINT: &[u8] = include_bytes!("../../tests/fixtures/mp3/m1_44k_joint.mp3");
+    const LOW_RATE: &[u8] = include_bytes!("../../tests/fixtures/mp3/m2_22k_stereo.mp3");
+
+    fn mp3_frames(mut b: &[u8]) -> Vec<Bytes> {
+        let mut out = Vec::new();
+        while let Ok(h) = mp3::parse_header(b) {
+            let Some((frame, rest)) = b.split_at_checked(h.frame_bytes) else { break };
+            out.push(Bytes::copy_from_slice(frame));
+            b = rest;
+        }
+        out
+    }
+
+    fn mp3_target(channels: usize, rate: u32) -> Target {
+        Target { source: Source::Mp3, channels, rate, timescale: rate }
+    }
+
+    fn mp3_fragment(frames: &[Bytes], first: usize, block: u32) -> Fragment {
+        Fragment {
+            track_id: 2,
+            base_time: u64::from(block) * first as u64,
+            samples: frames
+                .iter()
+                .map(|data| Sample { duration: block, flags: 0, cto: 0, data: data.clone() })
+                .collect(),
+        }
+    }
+
+    fn converted(f: &Fragment, tail: &[Bytes], t: &Target) -> Vec<Bytes> {
+        let mut f = f.clone();
+        convert_blocking(&mut f, tail, t).unwrap();
+        f.samples.into_iter().map(|s| s.data).collect()
+    }
+
+    #[test]
+    fn a_fragment_primed_with_the_frames_before_it_converts_like_the_whole_stream() {
+        let all = mp3_frames(JOINT);
+        let t = mp3_target(2, 44_100);
+        let whole = converted(&mp3_fragment(&all, 0, 1152), &[], &t);
+        assert_eq!(whole.len(), all.len());
+        // The second half, as the segment that starts there is converted: the frames before it
+        // bring back the bit reservoir and the overlap.
+        let at = 11;
+        let primed = converted(&mp3_fragment(&all[at..], at, 1152), &all[..at], &t);
+        assert_eq!(primed, whole[at..], "the same FLAC frames, bit for bit");
+        // Without them the first frame refers back to bytes nobody has and is silence.
+        let bare = converted(&mp3_fragment(&all[at..], at, 1152), &[], &t);
+        assert_ne!(bare[0], whole[at]);
+        // Only the lead-in's last LEAD_FRAMES frames are used, as the segmenter keeps no more.
+        let last = &all[at.saturating_sub(LEAD_FRAMES)..at];
+        assert_eq!(converted(&mp3_fragment(&all[at..], at, 1152), last, &t), whole[at..]);
+    }
+
+    #[test]
+    fn lower_rates_have_half_the_frame_length() {
+        let all = mp3_frames(LOW_RATE);
+        let t = mp3_target(2, 22_050);
+        assert_eq!(t.block(), 576);
+        let out = converted(&mp3_fragment(&all, 0, 576), &[], &t);
+        assert_eq!(out.len(), all.len());
+        // A frame of another length or rate than the track's is silence, not a broken frame.
+        let wrong = converted(&mp3_fragment(&all, 0, 1152), &[], &mp3_target(2, 44_100));
+        for (n, f) in wrong.iter().enumerate() {
+            let silence = flac::encode_frame(n as u64, 44_100, &vec![vec![0; 1152]; 2]).unwrap();
+            assert_eq!(f[..], silence[..], "frame {n}");
+        }
+    }
+
+    #[test]
+    fn frames_cut_anywhere_are_joined_and_cut_again() {
+        let all = mp3_frames(JOINT);
+        let t = mp3_target(2, 44_100);
+        // AVI chunks: pieces of the stream that start and end wherever.
+        let pieces: Vec<Sample> = JOINT
+            .chunks(700)
+            .map(|c| Sample { duration: 1, flags: 0, cto: 0, data: Bytes::copy_from_slice(c) })
+            .collect();
+        let cut = frames_of(&pieces, &t);
+        assert_eq!(cut.iter().map(|s| s.data.clone()).collect::<Vec<_>>(), all);
+        assert!(cut.iter().all(|s| s.duration == 1152), "timed by frames, not by the pieces");
+        // A header-like byte pair inside a frame does not start one: frames are believed when the
+        // next one follows.
+        let mut noisy = JOINT.to_vec();
+        noisy.splice(0..0, [0x13, 0xFF, 0xFB, 0x90, 0x00, 0x42]);
+        let pieces = [Sample { duration: 1, flags: 0, cto: 0, data: Bytes::from(noisy) }];
+        assert_eq!(frames_of(&pieces, &t).len(), all.len());
+    }
+
+    /// Writes the fixtures as FLAC files (`MP3_OUT=<dir>`), for the cross-check with a real FLAC
+    /// decoder in docs/specs/streaming-probe/README.md.
+    #[test]
+    #[ignore = "writes files; run with MP3_OUT set"]
+    fn writes_flac_files_for_ffmpeg() {
+        let Ok(dir) = std::env::var("MP3_OUT") else { return };
+        let all: [(&str, &[u8], usize, u32); 4] = [
+            ("m1_44k_joint", JOINT, 2, 44_100),
+            ("m1_44k_mono", include_bytes!("../../tests/fixtures/mp3/m1_44k_mono.mp3"), 1, 44_100),
+            ("m2_22k_stereo", LOW_RATE, 2, 22_050),
+            ("m25_8k_mono", include_bytes!("../../tests/fixtures/mp3/m25_8k_mono.mp3"), 1, 8_000),
+        ];
+        for (name, mp3, channels, rate) in all {
+            let t = mp3_target(channels, rate);
+            let frames = mp3_frames(mp3);
+            let block = t.block();
+            let frames = converted(&mp3_fragment(&frames, 0, block as u32), &[], &t);
+            let mut file = b"fLaC".to_vec();
+            file.extend([0x80, 0, 0, 34]);
+            file.extend(flac::stream_info(rate, channels as u32, block));
+            frames.iter().for_each(|f| file.extend_from_slice(f));
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}.flac")), file).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_frame_is_spread_or_averaged_to_the_channels_of_the_track() {
+        let header = mp3::parse_header(&[0xFF, 0xFB, 0x90, 0x00]).unwrap();
+        let one = mp3::Decoded { header, pcm: vec![vec![0.5; 1152]] };
+        assert_eq!(remix_mp3(&one, 2), [vec![16384; 1152], vec![16384; 1152]]);
+        let two = mp3::Decoded { header, pcm: vec![vec![0.25; 1152], vec![0.75; 1152]] };
+        assert_eq!(remix_mp3(&two, 1), [vec![16384; 1152]]);
+        assert_eq!(remix_mp3(&two, 2)[1][0], 24576);
+        let loud = mp3::Decoded { header, pcm: vec![vec![3.0; 1152]] };
+        assert_eq!(remix_mp3(&loud, 1)[0][0], 32767);
     }
 }
