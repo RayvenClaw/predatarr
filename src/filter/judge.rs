@@ -376,7 +376,7 @@ mod tests {
             answer(Some(&odd), "Movie.2020.1080p.BluRay.x264-GRP"),
             doubt(None, false, Some(UpgradeDoubt::FileQuality))
         );
-        let unparsed = answer(Some(&low), "Movie.2020.1080p.BluRay.DTS-GRP");
+        let unparsed = answer(Some(&low), "Movie.2020.1080p.BluRay.AVC-GRP");
         assert_eq!(unparsed.unwrap_err().upgrade, Some(UpgradeDoubt::ReleaseQuality));
     }
 

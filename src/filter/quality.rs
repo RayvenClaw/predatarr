@@ -105,23 +105,20 @@ pub enum Unparsed {
     Regional,
     /// A `WEB` the *arr may read as something other than WEB-DL.
     BareWeb,
-    /// `1280x720` in a Radarr title (not probed).
-    WideResolution,
     /// `4K` without `UHD` after it, or with no source and no other resolution.
     Lone4k,
     /// No source marker and no resolution.
     Nothing,
     ManyResolutions,
     ManySources,
-    /// Sonarr's anime `BD` in a title the probe did not cover (Radarr, or not 1080p).
+    /// A `BD` that ends the title: Sonarr's anime rule does not read it as a source there.
     LoneBd,
     /// `BD` beside another source.
     BdBesideSource,
     /// CAM or TELESYNC: Sonarr reads them as SDTV or Unknown, Radarr with a resolution differently.
     CamOrTelesync,
-    /// A Blu-ray without an encode codec (maybe a disk image).
-    BlurayNoCodec,
-    /// A Blu-ray naming AVC or VC-1 (maybe a disk image).
+    /// A Blu-ray naming a disk codec (AVC or VC-1 without an x264 encode, HEVC at 2160p without
+    /// an x265 one): Radarr calls it BR-DISK, Sonarr a Blu-ray.
     BlurayDiskCodec,
     /// A source without a resolution the table pairs with it (`None`: no resolution at all).
     NotPaired(Source, Option<u32>),
@@ -135,7 +132,6 @@ impl std::fmt::Display for Unparsed {
             Self::Marker(m) => write!(f, "marker:{m}"),
             Self::Regional => f.write_str("regional"),
             Self::BareWeb => f.write_str("bare_web"),
-            Self::WideResolution => f.write_str("1280x720"),
             Self::Lone4k => f.write_str("lone_4k"),
             Self::Nothing => f.write_str("no_source_no_resolution"),
             Self::ManyResolutions => f.write_str("many_resolutions"),
@@ -143,7 +139,6 @@ impl std::fmt::Display for Unparsed {
             Self::LoneBd => f.write_str("lone_bd"),
             Self::BdBesideSource => f.write_str("bd_beside_source"),
             Self::CamOrTelesync => f.write_str("cam_or_telesync"),
-            Self::BlurayNoCodec => f.write_str("bluray_no_codec"),
             Self::BlurayDiskCodec => f.write_str("bluray_disk_codec"),
             Self::NotPaired(s, Some(r)) => write!(f, "not_paired:{s:?}:{r}p"),
             Self::NotPaired(s, None) => write!(f, "not_paired:{s:?}:no_resolution"),
@@ -151,7 +146,12 @@ impl std::fmt::Display for Unparsed {
     }
 }
 
-const RESOLUTIONS: [(&str, u32); 5] = [("480p", 480), ("576p", 576), ("720p", 720), ("1080p", 1080), ("2160p", 2160)];
+const RESOLUTIONS: [(&str, u32); 6] =
+    [("480p", 480), ("540p", 540), ("576p", 576), ("720p", 720), ("1080p", 1080), ("2160p", 2160)];
+
+/// The sizes the *arr reads as a resolution (spec §13 P10); every other `WIDTHxHEIGHT` is no marker to it.
+const SIZES: [(&str, u32); 5] =
+    [("640x480", 480), ("848x480", 480), ("1280x720", 720), ("1920x1080", 1080), ("3840x2160", 2160)];
 
 /// Tokens that change how the *arr reads a title in ways this parser does not follow (other
 /// sources, disk images, other resolution spellings): any of them makes the quality unknown.
@@ -200,16 +200,10 @@ const UNSURE: &[&str] = &[
     "dsr",
     "tvrip",
     "hddvd",
-    "hdtvrip",
     "tsrip",
     "hdtsrip",
     "pdvd",
-    "amazonhd",
-    "amazonsd",
-    "ituneshd",
-    "netflixhd",
     "netflixuhd",
-    "webhd",
     "hbomaxhd",
     "disneyhd",
     "maxdomehd",
@@ -218,11 +212,6 @@ const UNSURE: &[&str] = &[
     "fhd",
     "960p",
     "360p",
-    "540p",
-    "1920x1080",
-    "3840x2160",
-    "640x480",
-    "848x480",
     "4kto1080p",
 ];
 const UNSURE_PAIRS: &[(&str, &str, &str)] = &[
@@ -235,23 +224,101 @@ const UNSURE_PAIRS: &[(&str, &str, &str)] = &[
     ("hd", "cam", "hd-cam"),
 ];
 
-/// Video codecs a Blu-ray encode names; a Blu-ray title without one may be a disk image.
-const ENCODES: &[&str] = &["x264", "x265", "h264", "h265", "hevc", "xvid"];
 /// Codec names after which a bare `WEB` is the *arr's WEB-DL.
 const WEB_CODECS: &[&str] = &["x264", "x265", "h264", "h265", "avc", "hevc"];
 
 /// Tokens that may stand in front of `-GROUP` (spec §5.4).
 const BEFORE_GROUP: &[&str] = &[
-    "x264", "x265", "h264", "h265", "264", "265", "hevc", "avc", "xvid", "10bit", "8bit", "hdr", "hdr10", "dv",
-    "atmos", "truehd", "dts", "ma", "aac", "ac3", "eac3", "flac", "ddp", "dd", "bluray", "web", "webrip", "webdl",
-    "remux", "hdtv",
+    "x264",
+    "x265",
+    "h264",
+    "h265",
+    "264",
+    "265",
+    "hevc",
+    "avc",
+    "xvid",
+    "av1",
+    "vp9",
+    "10bit",
+    "8bit",
+    "hdr",
+    "hdr10",
+    "hdr10plus",
+    "sdr",
+    "dv",
+    "atmos",
+    "truehd",
+    "dts",
+    "ma",
+    "aac",
+    "ac3",
+    "eac3",
+    "flac",
+    "opus",
+    "ddp",
+    "dd",
+    "bluray",
+    "web",
+    "webrip",
+    "webdl",
+    "remux",
+    "hdtv",
+    "dl",
+    "dual",
+    "multi",
+    "anime",
+    "german",
+    "subbed",
+    "internal",
+    "proper",
+    "repack",
+    "amzn",
+    "mkv",
+    "480p",
+    "576p",
+    "720p",
+    "1080p",
+    "2160p",
 ];
-const SUFFIXES: &[&str] = &["[rartv]", "[rarbg]", "[eztv]", "[ettv]"];
+/// Tags a torrent site or a file adds behind the group; the *arr reads the group in front of them.
+const SUFFIXES: &[&str] = &["[rartv]", "[rarbg]", "[eztv]", "[ettv]", "[cttv]", "[tgx]"];
+/// File extensions the *arr reads the group through (both *arr, corpus).
+const EXTENSIONS: &[&str] = &[
+    "mkv", "mp4", "avi", "m4v", "mov", "wmv", "ts", "m2ts", "nzb", "torrent", "srt", "rar", "zip", "7z", "r00", "par2",
+    "sfv", "nfo", "txt", "url", "jpg", "exe", "strm", "iso", "001", "gz",
+];
+/// Words a poster or an indexer adds after `-GROUP`; the *arr drops them (its `CleanReleaseGroupRegex`).
+/// `Obfuscation` is not one of them.
+const NOT_GROUPS: &[&str] = &[
+    "rp",
+    "1",
+    "nzbgeek",
+    "obfuscated",
+    "scrambled",
+    "sample",
+    "pre",
+    "postbot",
+    "xpost",
+    "whiterev",
+    "buymore",
+    "asrequested",
+    "alternativetorequested",
+    "gerov",
+    "z0ids3n",
+    "chamele0n",
+    "4p",
+    "4planet",
+    "altezachen",
+    "repackpost",
+];
 
 struct Token {
     text: String,
     /// The separator right before this token (`'\0'` for the first one).
     before: char,
+    /// The separator right behind it (`'\0'` for the last one).
+    after: char,
 }
 
 fn is_sep(c: char) -> bool {
@@ -267,7 +334,7 @@ fn tokens(title: &str) -> Vec<Token> {
     for c in title.chars() {
         if is_sep(c) {
             if !cur.is_empty() {
-                out.push(Token { text: std::mem::take(&mut cur), before });
+                out.push(Token { text: std::mem::take(&mut cur), before, after: c });
             }
             before = c;
         } else {
@@ -275,9 +342,15 @@ fn tokens(title: &str) -> Vec<Token> {
         }
     }
     if !cur.is_empty() {
-        out.push(Token { text: cur, before });
+        out.push(Token { text: cur, before, after: '\0' });
     }
     out
+}
+
+/// A token that starts like a resolution (`720p50`, `4320p`, `576i`) and is none this parser knows.
+fn names_a_height(token: &str) -> bool {
+    let digits = token.bytes().take_while(u8::is_ascii_digit).count();
+    digits >= 3 && token.as_bytes().get(digits).is_some_and(|b| matches!(b, b'p' | b'i'))
 }
 
 fn resolution_of(token: &str) -> Option<u32> {
@@ -303,6 +376,7 @@ pub fn parse(title: &str, kind: ArrKind) -> Parsed {
 
 fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
     let at = |i: usize| t.get(i).map(|x| x.text.as_str());
+    let has = |w: &str| t.iter().any(|x| x.text == w);
     let pair = |a: &str, b: &str| t.windows(2).any(|w| w[0].text == a && w[1].text == b);
     if let Some(m) = t.iter().find_map(|x| UNSURE.iter().find(|u| **u == x.text)) {
         return Err(Unparsed::Marker(m));
@@ -320,12 +394,28 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
         }
     };
     let mut resolutions: Vec<u32> = Vec::new();
-    let mut bare_web = false;
+    let push = |r: u32, resolutions: &mut Vec<u32>| {
+        if !resolutions.contains(&r) {
+            resolutions.push(r);
+        }
+    };
+    // How a Blu-ray is named: `BluRay` or `BD`, or `BDRip`/`BRRip`. They differ without a resolution.
+    let (mut disc, mut rip) = (false, false);
     for (i, x) in t.iter().enumerate() {
         match x.text.as_str() {
             "remux" => add(Source::Remux),
-            "bluray" | "bdrip" | "brrip" => add(Source::Bluray),
-            "blu" if at(i + 1) == Some("ray") => add(Source::Bluray),
+            "bluray" => {
+                add(Source::Bluray);
+                disc = true;
+            }
+            "bdrip" | "brrip" => {
+                add(Source::Bluray);
+                rip = true;
+            }
+            "blu" if at(i + 1) == Some("ray") => {
+                add(Source::Bluray);
+                disc = true;
+            }
             "webdl" => add(Source::WebDl),
             "web" if at(i + 1) == Some("dl") => add(Source::WebDl),
             "web" => {
@@ -337,33 +427,28 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
                 let codec = at(i + 1).is_some_and(|n| WEB_CODECS.contains(&n))
                     || (at(i + 1) == Some("h") && matches!(at(i + 2), Some("264" | "265")));
                 if prev_res || next_res || (dotted && codec) {
-                    bare_web = true;
                     add(Source::WebDl);
                 } else {
                     return Err(Unparsed::BareWeb);
                 }
             }
+            // Services' own names for WEB-DL, read as such by both *arr (`AmazonSD`, `WebHD`).
+            "webhd" | "amazonhd" | "amazonsd" | "ituneshd" | "netflixhd" => add(Source::WebDl),
             "webrip" => add(Source::WebRip),
-            "hdtv" => add(Source::Hdtv),
+            "hdtv" | "hdtvrip" => add(Source::Hdtv),
             "cam" | "hdcam" | "camrip" => add(Source::Cam),
-            "ts" | "telesync" | "hdts" => add(Source::Telesync),
-            // Sonarr reads it as 720p (`AsukaRaws … WEB-DL 1280x720`); Radarr was not probed.
-            "1280x720" if kind == ArrKind::Sonarr => {
-                if !resolutions.contains(&720) {
-                    resolutions.push(720);
-                }
-            }
-            "1280x720" => return Err(Unparsed::WideResolution),
-            "4k" => {
-                if at(i + 1) != Some("uhd") {
-                    return Err(Unparsed::Lone4k);
-                }
-            }
+            // `TS` needs a separator behind it in the *arr: a trailing `.ts` or `TS]` is no telesync.
+            "ts" if matches!(x.after, '.' | ' ' | '-') => add(Source::Telesync),
+            "ts" => return Err(Unparsed::Marker("ts")),
+            "telesync" | "hdts" => add(Source::Telesync),
             other => {
-                if let Some(r) = resolution_of(other)
-                    && !resolutions.contains(&r)
-                {
-                    resolutions.push(r);
+                // The sizes the *arr reads (`1920x1080`); any other `WIDTHxHEIGHT` is no marker to it.
+                let size = SIZES.iter().find(|(s, _)| *s == other).map(|(_, r)| *r);
+                if let Some(r) = size.or_else(|| resolution_of(other)) {
+                    push(r, &mut resolutions);
+                } else if names_a_height(other) {
+                    // `720p50`, `4320p`: a resolution this table does not know. Not probed.
+                    return Err(Unparsed::Marker("resolution"));
                 }
             }
         }
@@ -372,58 +457,92 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
     if sources.contains(&Source::Remux) {
         sources.retain(|s| *s != Source::Bluray);
     }
-    let has_4k = t.iter().any(|x| x.text == "4k");
-    // Sonarr's anime rule reads a lone `BD` as Blu-ray, whatever the codec.
-    let bd = t.iter().any(|x| x.text == "bd");
+    // `UHD` alone is 2160p in the *arr, behind any source or none; a resolution beside it wins. So
+    // does it over `4K`, which names a resolution only for a few readings this parser does not follow.
+    if resolutions.is_empty() {
+        if has("uhd") {
+            resolutions.push(2160);
+        } else if has("4k") {
+            return Err(Unparsed::Lone4k);
+        }
+    }
+    // Sonarr's anime rule and Radarr's agree: a `BD` is a Blu-ray, unless it ends the title
+    // (Sonarr's pattern is `BD(?!$)`).
+    if t.last().is_some_and(|x| x.text == "bd" && x.after == '\0') {
+        return Err(Unparsed::LoneBd);
+    }
+    let bd = has("bd");
+    if bd && sources.is_empty() {
+        sources.push(Source::Bluray);
+        disc = true;
+    }
+    // The last word, not counting what a poster adds behind the group (`-xpost`).
+    let ends_in_mkv = t.iter().rev().find(|x| !NOT_GROUPS.contains(&x.text.as_str())).is_some_and(|x| x.text == "mkv");
     if sources.is_empty() {
         // No source marker: the *arr falls back to the resolution alone (`1080p.x264` and
         // `[Group] Show - 12 (1080p)` are HDTV-1080p, `480p` SDTV), in Radarr and Sonarr alike.
-        let r = match (&resolutions[..], has_4k) {
-            ([r], false) => *r,
-            ([], false) => return Err(Unparsed::Nothing),
-            (_, true) => return Err(Unparsed::Lone4k),
+        // Radarr reads a trailing `.mkv` as WEB-DL there, Sonarr as HDTV.
+        if ends_in_mkv {
+            return Err(Unparsed::Marker("mkv"));
+        }
+        let r = match &resolutions[..] {
+            [r] => Some(*r),
+            [] => None,
             _ => return Err(Unparsed::ManyResolutions),
         };
-        return match (r, bd, kind) {
-            (1080, true, ArrKind::Sonarr) => Ok(Quality { source: Source::Bluray, resolution: 1080 }),
-            (_, true, _) => Err(Unparsed::LoneBd),
-            (480 | 720 | 1080 | 2160, false, _) => Ok(Quality { source: Source::Hdtv, resolution: r }),
-            _ => Err(Unparsed::NotPaired(Source::Hdtv, Some(r))),
+        // `x264` alone is SDTV in both (an `h264` beside it makes the whole title unknown).
+        return match r {
+            None if has("x264") && !has("h264") => Ok(Quality { source: Source::Hdtv, resolution: 480 }),
+            None => Err(Unparsed::Nothing),
+            Some(480 | 540 | 576) => Ok(Quality { source: Source::Hdtv, resolution: 480 }),
+            Some(r @ (720 | 1080 | 2160)) => Ok(Quality { source: Source::Hdtv, resolution: r }),
+            Some(r) => Err(Unparsed::NotPaired(Source::Hdtv, Some(r))),
         };
     }
     let [source] = sources[..] else { return Err(Unparsed::ManySources) };
-    if bd && source != Source::Bluray {
+    if bd && !matches!(source, Source::Bluray | Source::Remux) {
         return Err(Unparsed::BdBesideSource);
     }
-    let resolution = match (&resolutions[..], has_4k) {
-        ([], true) => Some(2160),
-        ([r], false) => Some(*r),
-        ([2160], true) => Some(2160),
-        ([], false) => None,
+    if disc && rip {
+        return Err(Unparsed::ManySources);
+    }
+    let resolution = match &resolutions[..] {
+        [r] => Some(*r),
+        [] => None,
         _ => return Err(Unparsed::ManyResolutions),
     };
-    // `WEB-DL.x264` names no resolution: WEBDL-480p in both *arrs, a bare `WEB.x264` in Sonarr.
-    let resolution = match resolution {
-        None if source == Source::WebDl && (!bare_web || kind == ArrKind::Sonarr) => Some(480),
-        r => r,
-    };
-    let encoded = t.iter().any(|x| ENCODES.contains(&x.text.as_str()))
-        || t.windows(2).any(|w| w[0].text == "h" && matches!(w[1].text.as_str(), "264" | "265"));
-    let disk_codec = t.iter().any(|x| matches!(x.text.as_str(), "avc" | "vc1")) || pair("vc", "1");
-    let paired = match source {
-        Source::Cam | Source::Telesync if kind == ArrKind::Radarr && resolution.is_none() => true,
+    let encoded_h264 = has("x264") || has("h264") || pair("h", "264");
+    let encoded_h265 = has("x265") || has("h265") || pair("h", "265") || has("av1");
+    let disk_codec = (has("avc") || has("vc1") || pair("vc", "1")) && !encoded_h264;
+    // The class the *arr files an odd height under: 540p and 576p are 480p without a Blu-ray.
+    let sd = |r: Option<u32>| matches!(r, None | Some(480 | 540 | 576));
+    let shown = match source {
+        Source::Cam | Source::Telesync if kind == ArrKind::Radarr && resolution.is_none() => Some(0),
         Source::Cam | Source::Telesync => return Err(Unparsed::CamOrTelesync),
-        Source::Remux => matches!(resolution, Some(1080 | 2160)),
-        Source::Bluray if !encoded => return Err(Unparsed::BlurayNoCodec),
+        Source::Remux => resolution.filter(|r| matches!(r, 1080 | 2160)),
         Source::Bluray if disk_codec => return Err(Unparsed::BlurayDiskCodec),
-        Source::Bluray => matches!(resolution, Some(480 | 576 | 720 | 1080 | 2160)),
-        Source::WebDl | Source::WebRip => matches!(resolution, Some(480 | 720 | 1080 | 2160)),
-        Source::Hdtv => matches!(resolution, Some(720 | 1080 | 2160)),
+        // Radarr's BR-DISK: a 2160p Blu-ray named HEVC (or AVC) but not x265.
+        Source::Bluray if resolution == Some(2160) && !rip && has("hevc") && !encoded_h265 => {
+            return Err(Unparsed::BlurayDiskCodec);
+        }
+        // A rip without a resolution is 480p, a disc without one 720p; the *arr files a 576p rip
+        // differently (Sonarr 480p, Radarr 576p), and a 576p disc as 576p.
+        Source::Bluray => match (rip, resolution) {
+            (true, None) => Some(480),
+            (false, None) => Some(720),
+            (true, Some(576)) => None,
+            (_, Some(576)) => Some(576),
+            (_, Some(540)) => Some(480),
+            (_, r @ Some(480 | 720 | 1080 | 2160)) => r,
+            _ => None,
+        },
+        Source::WebDl | Source::WebRip if sd(resolution) => Some(480),
+        Source::WebDl | Source::WebRip => resolution.filter(|r| matches!(r, 720 | 1080 | 2160)),
+        Source::Hdtv if sd(resolution) => Some(480),
+        Source::Hdtv => resolution.filter(|r| matches!(r, 720 | 1080 | 2160)),
     };
-    if !paired {
-        return Err(Unparsed::NotPaired(source, resolution));
-    }
-    Ok(Quality { source, resolution: resolution.unwrap_or(0) })
+    let Some(resolution) = shown else { return Err(Unparsed::NotPaired(source, resolution)) };
+    Ok(Quality { source, resolution })
 }
 
 /// Radarr's `R[0-9]` regional marker (R5 and the like).
@@ -451,30 +570,154 @@ fn revised(t: &[Token]) -> bool {
 const NOT_A_GROUP: &[&str] = &["es", "en", "cat"];
 const NOT_A_GROUP_RADARR: &[&str] = &["eng", "jap", "ger", "fra", "fre", "ita", "hdrip"];
 
+/// The release group, read the way both *arr read it; `None` wherever they could disagree.
 fn group(title: &str, kind: ArrKind) -> Option<String> {
-    let mut rest = title.trim_end();
-    for s in SUFFIXES {
-        // `get`, not indexing: the cut may fall inside a multi-byte character (a Japanese title).
-        let cut = rest.len().saturating_sub(s.len());
-        if rest.get(cut..).is_some_and(|end| end.eq_ignore_ascii_case(s)) {
-            rest = &rest[..cut];
-        }
-    }
-    let (head, grp) = rest.rsplit_once('-')?;
-    if !(2..=30).contains(&grp.len()) || !grp.bytes().all(|b| b.is_ascii_alphanumeric()) {
+    // Sonarr trims the title, Radarr does not.
+    if title.starts_with(char::is_whitespace) {
         return None;
     }
-    let lower = grp.to_ascii_lowercase();
-    if NOT_A_GROUP.contains(&lower.as_str())
-        || (kind == ArrKind::Radarr && NOT_A_GROUP_RADARR.contains(&lower.as_str()))
-        || (grp.len() == 2 && grp.bytes().all(|b| b.is_ascii_digit()))
+    if title.starts_with('[') {
+        return bracket_group(title);
+    }
+    suffix_group(title, kind)
+}
+
+/// Words the two *arr read differently as the name of a `[group]`: they take a resolution or a
+/// codec there as a group in Sonarr, not in Radarr.
+fn is_technical(word: &str) -> bool {
+    let w = word.to_ascii_lowercase();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let sized = w.split_once('x').is_some_and(|(a, b)| digits(a) && digits(b));
+    let resolution = w.strip_suffix(['p', 'i']).is_some_and(digits);
+    sized
+        || resolution
+        || matches!(
+            w.as_str(),
+            "x264"
+                | "x265"
+                | "h264"
+                | "h265"
+                | "hevc"
+                | "avc"
+                | "av1"
+                | "aac"
+                | "ac3"
+                | "flac"
+                | "opus"
+                | "10bit"
+                | "8bit"
+                | "hdr"
+                | "dv"
+                | "bd"
+                | "bdmv"
+                | "iso"
+                | "web"
+                | "webdl"
+                | "webrip"
+                | "bluray"
+                | "bdrip"
+                | "hdtv"
+                | "dvd"
+                | "remux"
+        )
+}
+
+/// Eight hex digits: a checksum, no group.
+fn is_crc(word: &str) -> bool {
+    word.len() == 8 && word.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A `[Group]` in front of the name (anime): the *arr's first group rule. Only the plain shape,
+/// one bracket without a dot (a website prefix is dropped first), none behind it, a name that is
+/// no quality word; the corpus shows both *arr agree there.
+fn bracket_group(title: &str) -> Option<String> {
+    let rest = title.strip_prefix('[')?;
+    let (name, after) = rest.split_once(']')?;
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && !name.contains(['[', '.'])
+        && !name.chars().any(char::is_control)
+        && !name.starts_with(char::is_whitespace)
+        && !name.ends_with(char::is_whitespace)
+        && !is_crc(name)
+        && !name.split([' ', '-', '_']).any(is_technical);
+    // `[Group][Second]` and `[Group] [Second]`: Sonarr takes both as the group, Radarr the first.
+    let next = after.trim_start_matches([' ', '_', '-', '.']);
+    (plain && !next.is_empty() && !next.starts_with('[')).then(|| name.to_owned())
+}
+
+/// Cut `tail` (and a separator in front of it) off the end of `s`, ignoring case.
+fn cut<'a>(s: &'a str, tail: &str) -> Option<&'a str> {
+    // `get`, not indexing: the cut may fall inside a multi-byte character (a Japanese title).
+    let at = s.len().checked_sub(tail.len())?;
+    s.get(at..).filter(|end| end.eq_ignore_ascii_case(tail)).map(|_| &s[..at])
+}
+
+/// The title without what the *arr read the group through: torrent tags, a file extension and the
+/// words of `NOT_GROUPS` after a dash.
+fn without_noise(title: &str) -> &str {
+    let mut rest = title.trim_end();
+    loop {
+        let before = rest.len();
+        for s in SUFFIXES {
+            rest = cut(rest, s).unwrap_or(rest).trim_end();
+        }
+        if let Some((head, ext)) = rest.rsplit_once('.')
+            && EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+        {
+            rest = head;
+            // `.part01.rar`
+            if let Some((h, part)) = rest.rsplit_once('.')
+                && part
+                    .to_ascii_lowercase()
+                    .strip_prefix("part")
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            {
+                rest = h;
+            }
+        }
+        if let Some((head, word)) = rest.rsplit_once('-') {
+            let word = word.to_ascii_lowercase();
+            let rakuv = word.strip_prefix("rakuv").is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric()));
+            if NOT_GROUPS.contains(&word.as_str()) || rakuv {
+                rest = head;
+            }
+        }
+        if rest.len() == before {
+            return rest;
+        }
+    }
+}
+
+/// `-GROUP` at the end, behind a word that is no part of a name.
+fn suffix_group(title: &str, kind: ArrKind) -> Option<String> {
+    let rest = without_noise(title);
+    let (head, grp) = rest.rsplit_once('-')?;
+    // The *arr read a number, or a CRC (eight hex digits), as no group.
+    if !(2..=30).contains(&grp.len())
+        || !grp.bytes().all(|b| b.is_ascii_alphanumeric())
+        || grp.bytes().all(|b| b.is_ascii_digit())
+        || is_crc(grp)
     {
         return None;
     }
-    let before = head.rsplit(is_sep).next()?.to_ascii_lowercase();
+    let lower = grp.to_ascii_lowercase();
+    // The tail of a word with a dash (`WEB-DL`, `Blu-Ray`, `DTS-HD`) is no group (its lookbehind).
+    if matches!(lower.as_str(), "dl" | "ray" | "hd" | "ma" | "x")
+        || NOT_A_GROUP.contains(&lower.as_str())
+        || (kind == ArrKind::Radarr && NOT_A_GROUP_RADARR.contains(&lower.as_str()))
+    {
+        return None;
+    }
+    let word = head.rsplit(is_sep).next()?;
+    let before = word.to_ascii_lowercase();
+    // `WEB-DL-DV-GRP`: the *arr read `DV-GRP`, a group of two parts, when a dash joins the word in front.
+    let joined = head[..head.len() - word.len()].ends_with('-');
     let known =
         BEFORE_GROUP.contains(&before.as_str()) || (!before.is_empty() && before.bytes().all(|b| b.is_ascii_digit()));
-    known.then(|| grp.to_owned())
+    // ... except a resolution: `Show-05-1080p-GRP` is `GRP`.
+    let resolution = resolution_of(&before).is_some_and(|r| r != 540);
+    (known && (!joined || resolution)).then(|| grp.to_owned())
 }
 
 #[cfg(test)]
@@ -516,7 +759,6 @@ mod tests {
             "Movie.2020.1080p.BluRay.AVC.DTS-HD.MA-GRP", // maybe a disk
             "Movie.2020.COMPLETE.UHD.BLURAY-GRP",
             "Movie.2020.1080i.HDTV.MPEG2-GRP",
-            "Movie.2020.HDTV.x264-GRP",
             "Movie.2020.3D.1080p.BluRay.Half-SBS.x264-GRP",
             "Movie.2020.1080p.BluRay.WEB-DL.x264-GRP", // two sources
             "Movie.2020.720p.1080p.BluRay.x264-GRP",   // two resolutions
@@ -525,7 +767,17 @@ mod tests {
             "Movie.2020.1080p.HDCAM.x264-GRP",
             "Movie_2020_1080p_BluRay_x264-GRP",
             "Movie.2020.4K.x265-GRP", // no source, no plain resolution
-            "Show.S01E01.576p.x264-GRP",
+            "Movie.2020.XviD-GRP",    // the *arr's Unknown, which predatarr does not claim
+            "Movie.2020.x264.h264-GRP",
+            "Movie.2020.720p50.HDTV.x264-GRP", // a resolution this table does not know
+            "Movie.2020.WEB-DL.4320p.x265-GRP",
+            "Movie.2020.BDRip.576p.x264-GRP",   // Sonarr 480p, Radarr 576p
+            "Movie.2020.2160p.BluRay.HEVC-GRP", // Radarr BR-DISK, Sonarr Blu-ray
+            "Movie.2020.1080p.BluRay.AVC-GRP",
+            "Movie.2020.1080p.mkv", // Radarr WEB-DL, Sonarr HDTV
+            "Show.S01E01.720x480.H264.TS].ts",
+            "Show - 03 1080p BD",                   // Sonarr's `BD(?!$)`
+            "Show.S01E01.1080p.BD.WEB-DL.x264-GRP", // BD beside WEB-DL
         ] {
             assert_eq!(parse(title, ArrKind::Radarr).quality, None, "{title}");
             assert_eq!(parse(title, ArrKind::Sonarr).quality, None, "{title}");
@@ -544,20 +796,19 @@ mod tests {
             ("Movie.2020.720p.WEB-Rip.x264-GRP", R, "marker:web-rip"),
             ("Movie.2020.DVDRip.XviD-GRP", R, "marker:dvdrip"),
             ("Movie.2020.R5.LiNE.XviD-GRP", R, "regional"),
-            ("Movie.2020.WEB.x264-GRP", R, "not_paired:WebDl:no_resolution"),
             ("Movie.2020.WEB-GRP", R, "bare_web"),
-            ("Movie.2020.WEB-DL.1280x720.x264-GRP", R, "1280x720"),
             ("Movie.2020.4K.x265-GRP", R, "lone_4k"),
-            ("Movie.2020.x264-GRP", R, "no_source_no_resolution"),
+            ("Movie.2020.XviD-GRP", R, "no_source_no_resolution"),
             ("Movie.2020.720p.1080p.BluRay.x264-GRP", R, "many_resolutions"),
             ("Movie.2020.1080p.BluRay.WEB-DL.x264-GRP", R, "many_sources"),
-            ("[Show] - 03 [BD 720p]", S, "lone_bd"),
+            ("Show - 03 1080p BD", S, "lone_bd"),
             ("Show.S01E01.BD.1080p.WEB-DL.x264-GRP", S, "bd_beside_source"),
             ("Movie.2020.HDCAM.x264-GRP", S, "cam_or_telesync"),
-            ("Movie.2020.1080p.BluRay.DTS-GRP", R, "bluray_no_codec"),
-            ("Movie.2020.1080p.BluRay.AVC.x264-GRP", R, "bluray_disk_codec"),
-            ("Movie.2020.HDTV.x264-GRP", R, "not_paired:Hdtv:no_resolution"),
-            ("Show.S01E01.576p.x264-GRP", S, "not_paired:Hdtv:576p"),
+            ("Movie.2020.1080p.BluRay.AVC-GRP", R, "bluray_disk_codec"),
+            ("Movie.2020.2160p.BluRay.HEVC-GRP", R, "bluray_disk_codec"),
+            ("Movie.2020.BDRip.576p.x264-GRP", R, "not_paired:Bluray:576p"),
+            ("Movie.2020.1080p.mkv", R, "marker:mkv"),
+            ("Movie.2020.GMA.TS].x264-GRP", R, "marker:ts"),
         ] {
             assert_eq!(parse(title, kind).quality, None, "{title}");
             assert_eq!(why(title, kind).as_deref(), Some(reason), "{title}");
@@ -574,21 +825,94 @@ mod tests {
             assert_eq!(q("Movie.2020.720p.HEVC.x265-MeGusta"), Some("HDTV-720p"));
             assert_eq!(q("Movie.2020.2160p.x265-GRP"), Some("HDTV-2160p"));
             assert_eq!(q("Movie.2020.480p.x264-mSD"), Some("SDTV"));
+            assert_eq!(q("Movie.2020.540p-GRP"), Some("SDTV"));
+            assert_eq!(q("Movie.2020.576p-GRP"), Some("SDTV"));
+            assert_eq!(q("Movie.2020.UHD.x265-GRP"), Some("HDTV-2160p"));
             assert_eq!(q("[SubsPlease] Show - 12 (1080p) [A1B2C3D4]"), Some("HDTV-1080p"));
+            // With no resolution either, an x264 is SDTV; any other codec names no quality.
+            assert_eq!(q("Movie.2020.x264-GRP"), Some("SDTV"));
+            assert_eq!(q("Movie.2020.GERMAN.x264.AAC-GRP"), Some("SDTV"));
+            assert_eq!(q("Movie.2020.x265-GRP"), None);
+            assert_eq!(q("Movie.2020.XviD-GRP"), None);
         }
-        // Radarr reads a bare WEB without a resolution differently (not probed).
-        assert_eq!(parse("Movie.2020.WEB.x264-GRP", ArrKind::Radarr).quality, None);
-        let web = |t: &str, k| parse(t, k).quality.map(|q| q.name(k));
-        assert_eq!(web("Movie.2020.WEB-DL.x264-GRP", ArrKind::Radarr), Some("WEBDL-480p"));
-        assert_eq!(web("Show.S01E12.WEB.x264-ANiURL", ArrKind::Sonarr), Some("WEBDL-480p"));
-        assert_eq!(web("AsukaRaws-Show-04 Uncensored-WEB-DL 1280x720 x264 AAC", ArrKind::Sonarr), Some("WEBDL-720p"));
-        assert_eq!(web("Movie.2020.WEB-DL.1280x720.x264-GRP", ArrKind::Radarr), None);
-        // Sonarr's anime rule: a lone BD is Blu-ray, without the codec a Blu-ray encode needs.
-        let bd = "[Retr0] Show - 03 - (1080p AV1 10bit BD Opus) [Tri Audio]";
-        assert_eq!(parse(bd, ArrKind::Sonarr).quality.map(|q| q.name(ArrKind::Sonarr)), Some("Bluray-1080p"));
-        assert_eq!(parse(bd, ArrKind::Radarr).quality, None, "not probed in Radarr");
-        assert_eq!(parse("[Show] - 03 [BD 720p]", ArrKind::Sonarr).quality, None, "only 1080p was probed");
-        assert_eq!(parse("Show.S01E01.BD.1080p.WEB-DL.x264-GRP", ArrKind::Sonarr).quality, None, "BD beside WEB-DL");
+    }
+
+    #[test]
+    fn a_resolution_may_be_a_size() {
+        for kind in [ArrKind::Radarr, ArrKind::Sonarr] {
+            let q = |t: &str| parse(t, kind).quality.map(|q| q.name(kind));
+            for (title, name) in [
+                ("Show - 05 [1920x1080]", "HDTV-1080p"),
+                ("Show - 05 [1920X1080]", "HDTV-1080p"),
+                ("Show - 05 [3840x2160]", "HDTV-2160p"),
+                ("Show - 05 [1280x720]", "HDTV-720p"),
+                ("Show - 05 [848x480]", "SDTV"),
+                ("Show - 05 [640x480]", "SDTV"),
+                ("Show - 05 [WEB-DL 1920x1080 x264 AAC]", "WEBDL-1080p"),
+                ("Show - 05 [WEB-DL 3840x2160 x265 AAC]", "WEBDL-2160p"),
+                ("Show - 05 [HDTV 1280x720 x264 AAC]", "HDTV-720p"),
+                ("Movie.2020.WEB-DL.1280x720.x264-GRP", "WEBDL-720p"),
+                ("Movie.2020.BluRay.1280x720.x264-GRP", "Bluray-720p"),
+                ("Show - 05 [BD 1920x1080 x265 FLAC]", "Bluray-1080p"),
+                ("Show - 05 [1920x1080] [1080p]", "HDTV-1080p"),
+                // Any other size is no marker to them.
+                ("Movie.2020.WEB-DL.1920x816.x264-GRP", "WEBDL-480p"),
+                ("Movie.2020.BluRay.1440x1080.x264-GRP", "Bluray-720p"),
+                ("Movie.2020.BDRip.720x480.x264-GRP", "Bluray-480p"),
+                ("Movie.2020.1440x1080.x264-GRP", "SDTV"),
+            ] {
+                assert_eq!(q(title), Some(name), "{title}");
+            }
+            // Without a source an odd size names nothing, and two sizes disagree.
+            assert_eq!(q("Show - 05 [1920x816]"), None);
+            assert_eq!(q("Show - 05 [1280x720] [1920x1080]"), None);
+        }
+    }
+
+    #[test]
+    fn a_source_without_a_resolution_has_a_default() {
+        // Same in both *arr (corpus, round 2): the resolution the *arr files such a title under.
+        for kind in [ArrKind::Radarr, ArrKind::Sonarr] {
+            let q = |t: &str| parse(t, kind).quality.map(|q| q.name(kind));
+            for (title, name) in [
+                ("Movie.2020.HDTV.x264-GRP", "SDTV"),
+                ("Movie.2020.HDTV.H.264-NGP", "SDTV"),
+                ("Movie.2020.HDTVRiP.x264-TGRP", "SDTV"),
+                ("Movie.2020.720p.HDTVRiP.x264-TGRP", "HDTV-720p"),
+                ("Movie.2020.HDTV.576p-GRP", "SDTV"),
+                ("Movie.2020.WEBRip.x264-XEN0N", "WEBRip-480p"),
+                ("Movie.2020.WEB.x264-GRP", "WEBDL-480p"),
+                ("Movie.2020.576p.WEBRip.x264-GRP", "WEBRip-480p"),
+                ("Movie.2020.540p.NF.WEB-DL.DUAL.DDP2.0.H.264.MSubs-GRP", "WEBDL-480p"),
+                ("Movie.2020.BluRay.x264-GRP", "Bluray-720p"),
+                ("Movie.2020.Blu-Ray-GRP", "Bluray-720p"),
+                ("Movie.2020.BDRip.x264-GAZER", "Bluray-480p"),
+                ("Movie.2020.BRRip-GRP", "Bluray-480p"),
+                ("Movie.2020.540p.BDRip.x264-GRP", "Bluray-480p"),
+                ("Movie.2020.576p.BluRay-GRP", "Bluray-576p"),
+                ("Movie.2020.BD.x264.FLAC-GRP", "Bluray-720p"),
+                ("Movie.2020.BD.1080p.x264-GRP", "Bluray-1080p"),
+                ("Movie.2020.BD.720p-GRP", "Bluray-720p"),
+                ("Movie.2020.UHD.BluRay-GRP", "Bluray-2160p"),
+                ("Movie.2020.UHD.WEB-DL.x265-GRP", "WEBDL-2160p"),
+                ("Movie.2020.UHD.720p.WEB-DL.x264-GRP", "WEBDL-720p"),
+                ("Movie.2020.4K.Restoration.1080p.BluRay.x265-GRP", "Bluray-1080p"),
+                ("Movie.2020.4K.720p.WEB-DL.x264-GRP", "WEBDL-720p"),
+                ("Movie.2020.1080p.AmazonHD.x264-GRP", "WEBDL-1080p"),
+                ("Movie.2020.AmazonSD.AVC-GRP", "WEBDL-480p"),
+                ("Movie.2020.German.AC3.DL.1080p.WebHD.x265-GRP", "WEBDL-1080p"),
+                // No codec is no disk (the corpus has a FLAC, a DTS-HD and a bare BluRay).
+                ("Movie.2020.1080p.BluRay.DTS-HD.MA.5.1-GRP", "Bluray-1080p"),
+                ("Movie.2020.1080p.BluRay.FLAC-GRP", "Bluray-1080p"),
+                ("Movie.2020.1080p.BluRay-GRP", "Bluray-1080p"),
+                ("Movie.2020.1080p.BluRay.AVC.x264-GRP", "Bluray-1080p"),
+                ("Movie.2020.2160p.BluRay.HEVC.x265-GRP", "Bluray-2160p"),
+                ("Movie.2020.1080p.BluRay.HEVC-GRP", "Bluray-1080p"),
+                ("Movie.2020.2160p.BDRip.HEVC-GRP", "Bluray-2160p"),
+            ] {
+                assert_eq!(q(title), Some(name), "{title}");
+            }
+        }
     }
 
     #[test]
@@ -623,9 +947,53 @@ mod tests {
                 None,
             ),
             ("ユアーヒアー-NOGRP[rartv]", None),
+            // The words a poster adds behind the group, and the file's extension, are no group.
+            ("Show.S01E05.1080p.WEB.h264-GRP-xpost", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP-OBFUSCATED", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP-xpost-xpost", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP.mkv-xpost", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP-Rakuvfinhia", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP[TGx].mkv", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP.part01.rar", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP-Obfuscation", None),
+            ("Show.S01E05.1080p.WEB.h264-GRP-GER", None),
+            ("Show.S01E05.1080p.WEB.h264-123", None),
+            ("Show.S01E05.1080p.WEB.h264-F59F402D", None),
+            ("Show.S01E05.1080p.WEB.h264-f59f402d", None),
+            ("Show.S01E05.1080p.WEB.h264-F59F402", Some("F59F402")),
+            ("Show.S01E05.1080p.WEB.h264-ABCDEFGH", Some("ABCDEFGH")),
+            ("Show - 05-1080p-GRP", Some("GRP")),
+            ("Show.S01E05.1080p-HDR-GRP", None),
+            ("Show.S01E05.2160p.WEB-DL-DV-GRP", None),
+            ("Show.S01E05.WEB-DL.mkv", None),
+            ("Show.S01E05.1080p.WEB.h264.GRP", None),
+            ("Show.S01E05.1080p.AV1-GRP", Some("GRP")),
+            ("Show.S01E05.1080p-GRP", Some("GRP")),
+            ("Show.S01E05.German.DL-GRP", Some("GRP")),
+            // `[Group]` in front (anime): both *arr read it, behind a dash or not.
+            ("[SubsPlease] Show - 12 (1080p) [A1B2C3D4]", Some("SubsPlease")),
+            ("[Anime Time] Show - 09 [1080p][HEVC 10bit x265][AAC][Eng Sub]", Some("Anime Time")),
+            ("[Another_Crew]_Show_-_17_[05-07_01-20-00]", Some("Another_Crew")),
+            ("[Group]Show.S01E05.1080p.WEB.H264-GRP", Some("Group")),
+            ("[Group] Show - 05 1080p WEB-DL x264-GRP", Some("Group")),
+            ("[Group] Show - 05 [1080p].mkv-xpost", Some("Group")),
+            ("[Dae-P9] Show - S01E09 (BDRip 1080p HEVC FLAC AAC) [549B8AA5]", Some("Dae-P9")),
+            ("[Nep.Blanc] Show 01", None),
+            ("[Group][Second] Show - 05", None),
+            ("[Group] [Second] Show - 05", None),
+            ("[1080p] Show - 05", None),
+            ("[x264] Show - 05", None),
+            ("[ Spaced ] Show - 05 [1080p]", None),
+            (" [Group] Show - 05 [1080p]", None),
+            ("[Group]", None),
         ] {
-            assert_eq!(parse(title, ArrKind::Radarr).group.as_deref(), group, "{title}");
+            assert_eq!(parse(title, ArrKind::Radarr).group.as_deref(), group, "{title} (Radarr)");
+            assert_eq!(parse(title, ArrKind::Sonarr).group.as_deref(), group, "{title} (Sonarr)");
         }
+        // Radarr refuses language words as a group, Sonarr takes them.
+        let g = |t: &str, k| parse(t, k).group;
+        assert_eq!(g("Show.S01E05.1080p.WEB.h264-GER", ArrKind::Radarr), None);
+        assert_eq!(g("Show.S01E05.1080p.WEB.h264-GER", ArrKind::Sonarr).as_deref(), Some("GER"));
     }
 
     #[test]

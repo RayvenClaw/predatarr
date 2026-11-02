@@ -11,8 +11,8 @@ FINDING radarr: custom-format enums (P4)
     LanguageSpecification: {'any': -1, 'original': -2, 'unknown': 0, 'afrikaans': 51, 'albanian': 50, 'arabic': 31, 'bengali': 34, 'bosnian': 41, 'bulgarian': 29, 'catalan': 38, 'chinese': 10, 'croatian': 39, 'czech': 25, 'danish': 6, 'dutch': 7, 'english': 1, 'estonian': 42, 'finnish': 16, 'flemish': 19, 'french': 2, 'georgian': 57, 'german': 4, 'greek': 20, 'hebrew': 23, 'hindi': 26, 'hungarian': 22, 'icelandic': 9, 'indonesian': 44, 'italian': 5, 'japanese': 8, 'kannada': 49, 'korean': 21, 'latvian': 36, 'lithuanian': 24, 'macedonian': 46, 'malayalam': 48, 'marathi': 52, 'mongolian': 56, 'norwegian': 15, 'persian': 33, 'polish': 12, 'portuguese': 18, 'portuguese (brazil)': 30, 'romanian': 27, 'romansh': 55, 'russian': 11, 'serbian': 40, 'slovak': 35, 'slovenian': 47, 'spanish': 3, 'spanish (latino)': 37, 'swedish': 14, 'tagalog': 53, 'tamil': 43, 'telugu': 45, 'thai': 28, 'turkish': 17, 'ukrainian': 32, 'urdu': 54, 'vietnamese': 13}
 
 FINDING radarr: corpus parsed
-    1106 titles
-    qualities: {"BR-DISK": 21, "Bluray-1080p": 224, "Bluray-2160p": 21, "Bluray-480p": 14, "Bluray-576p": 7, "Bluray-720p": 28, "CAM": 21, "DVD": 7, "DVD-R": 14, "DVDSCR": 7, "HDTV-1080p": 49, "HDTV-2160p": 14, "HDTV-720p": 21, "REGIONAL": 7, "Raw-HD": 14, "Remux-1080p": 21, "Remux-2160p": 14, "SDTV": 35, "TELECINE": 7, "TELESYNC": 21, "WEBDL-1080p": 420, "WEBDL-2160p": 28, "WEBDL-480p": 14, "WEBDL-720p": 28, "WEBRip-1080p": 21, "WEBRip-2160p": 7, "WEBRip-480p": 7, "WEBRip-720p": 7, "WORKPRINT": 7}
+    2513 titles
+    qualities: {"?": 11, "BR-DISK": 57, "Bluray-1080p": 339, "Bluray-2160p": 53, "Bluray-480p": 50, "Bluray-576p": 17, "Bluray-720p": 80, "CAM": 29, "DVD": 27, "DVD-R": 24, "DVDSCR": 9, "HDTV-1080p": 293, "HDTV-2160p": 30, "HDTV-720p": 51, "REGIONAL": 13, "Raw-HD": 16, "Remux-1080p": 39, "Remux-2160p": 22, "SDTV": 168, "TELECINE": 7, "TELESYNC": 25, "Unknown": 132, "WEBDL-1080p": 765, "WEBDL-2160p": 42, "WEBDL-480p": 80, "WEBDL-720p": 45, "WEBRip-1080p": 37, "WEBRip-2160p": 9, "WEBRip-480p": 27, "WEBRip-720p": 9, "WORKPRINT": 7}
 
 FINDING sonarr: custom-format enums (P4)
     SourceSpecification: {'unknown': 0, 'television': 1, 'televisionraw': 2, 'web': 3, 'webrip': 4, 'dvd': 5, 'bluray': 6, 'blurayraw': 7}
@@ -22,8 +22,8 @@ FINDING sonarr: custom-format enums (P4)
     LanguageSpecification: {'original': -2, 'unknown': 0, 'arabic': 26, 'bosnian': 41, 'bulgarian': 28, 'catalan': 38, 'chinese': 10, 'croatian': 39, 'czech': 25, 'danish': 6, 'dutch': 7, 'english': 1, 'estonian': 42, 'finnish': 16, 'flemish': 19, 'french': 2, 'german': 4, 'greek': 20, 'hebrew': 23, 'hindi': 27, 'hungarian': 22, 'icelandic': 9, 'indonesian': 44, 'italian': 5, 'japanese': 8, 'korean': 21, 'latvian': 36, 'lithuanian': 24, 'macedonian': 45, 'malayalam': 29, 'norwegian': 15, 'persian': 37, 'polish': 12, 'portuguese': 18, 'portuguese (brazil)': 33, 'romanian': 35, 'russian': 11, 'serbian': 40, 'slovak': 31, 'slovenian': 46, 'spanish': 3, 'spanish (latino)': 34, 'swedish': 14, 'tamil': 43, 'thai': 32, 'turkish': 17, 'ukrainian': 30, 'vietnamese': 13}
 
 FINDING sonarr: corpus parsed
-    1397 titles
-    qualities: {"Bluray-1080p": 233, "Bluray-1080p Remux": 24, "Bluray-2160p": 32, "Bluray-2160p Remux": 16, "Bluray-480p": 16, "Bluray-576p": 8, "Bluray-720p": 32, "DVD": 16, "HDTV-1080p": 130, "HDTV-2160p": 20, "HDTV-720p": 37, "Raw-HD": 16, "SDTV": 88, "Unknown": 60, "WEBDL-1080p": 525, "WEBDL-2160p": 24, "WEBDL-480p": 20, "WEBDL-720p": 44, "WEBRip-1080p": 40, "WEBRip-2160p": 8, "WEBRip-480p": 8}
+    2804 titles
+    qualities: {"?": 64, "Bluray-1080p": 361, "Bluray-1080p Remux": 40, "Bluray-2160p": 72, "Bluray-2160p Remux": 24, "Bluray-480p": 56, "Bluray-576p": 12, "Bluray-720p": 84, "DVD": 46, "HDTV-1080p": 390, "HDTV-2160p": 38, "HDTV-720p": 76, "Raw-HD": 18, "SDTV": 225, "Unknown": 160, "WEBDL-1080p": 863, "WEBDL-2160p": 38, "WEBDL-480p": 86, "WEBDL-720p": 55, "WEBRip-1080p": 56, "WEBRip-2160p": 10, "WEBRip-480p": 28, "WEBRip-720p": 2}
 
 FINDING radarr: attributes (P7, P8)
     newznab                dvf0              languages=['English'] flags=[]

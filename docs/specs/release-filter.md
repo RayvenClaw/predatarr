@@ -143,31 +143,44 @@ order; multi-token markers (`WEB-DL`, `Blu-Ray`, `HD-TS`) are matched on consecu
 
 ### 5.2 Source × resolution → quality
 
-| Source marker (any) | Source | Resolution needed | Radarr quality | Sonarr quality |
+| Source marker (any) | Source | Resolution | Radarr quality | Sonarr quality |
 |---|---|---|---|---|
-| `REMUX` with or without a Blu-ray marker | Remux | 1080p, 2160p | `Remux-1080p`, `Remux-2160p` | `Bluray-1080p Remux`, `Bluray-2160p Remux` |
-| `BluRay`, `Blu-Ray`, `BDRip`, `BRRip` (no `REMUX`), with an `x264`/`x265`/`h264`/`h265`/`HEVC`/`XviD` codec | Bluray | 480p, 576p, 720p, 1080p, 2160p | `Bluray-<res>` | `Bluray-<res>` |
-| `WEB-DL`, `WEBDL`, `WEB` | WEBDL | 480p, 720p, 1080p, 2160p | `WEBDL-<res>` | `WEBDL-<res>` |
-| `WEBRip` (one word) | WEBRip | 480p, 720p, 1080p, 2160p | `WEBRip-<res>` | `WEBRip-<res>` |
-| `HDTV` | HDTV | 720p, 1080p, 2160p | `HDTV-<res>` | `HDTV-<res>` |
+| `REMUX` with or without a Blu-ray marker or `BD` | Remux | 1080p, 2160p | `Remux-1080p`, `Remux-2160p` | `Bluray-1080p Remux`, `Bluray-2160p Remux` |
+| `BluRay`, `Blu-Ray`, a `BD` that does not end the title | Bluray (disc) | 480p (`540p` too), 576p, 720p, 1080p, 2160p; **none is 720p** | `Bluray-<res>` | `Bluray-<res>` |
+| `BDRip`, `BRRip` | Bluray (rip) | 480p (`540p` too), 720p, 1080p, 2160p; **none is 480p**; `576p` unknown (Sonarr 480p, Radarr 576p) | `Bluray-<res>` | `Bluray-<res>` |
+| `WEB-DL`, `WEBDL`, a `WEB` of the patterns below, `WebHD`, `AmazonHD`, `AmazonSD`, `iTunesHD`, `NetflixHD` | WEBDL | 720p, 1080p, 2160p; **none, 480p, 540p, 576p are 480p** | `WEBDL-<res>` | `WEBDL-<res>` |
+| `WEBRip` (one word) | WEBRip | as WEBDL | `WEBRip-<res>` | `WEBRip-<res>` |
+| `HDTV`, `HDTVRiP` | HDTV | 720p, 1080p, 2160p; **none, 480p, 540p, 576p are `SDTV`** | `HDTV-<res>` | `HDTV-<res>` |
 | `CAM`, `HDCAM`, `CAMRip` | CAM | none | `CAM` | *unknown* (Sonarr reads these as `SDTV` or `Unknown`) |
-| `TS`, `TELESYNC`, `HDTS` | TELESYNC | none | `TELESYNC` | *unknown* |
-| no source marker at all | HDTV | 480p, 720p, 1080p, 2160p | `SDTV` (480p), `HDTV-<res>` | `SDTV` (480p), `HDTV-<res>` |
-| a lone `BD` token, no other source (Sonarr's anime rule, any codec) | Bluray | 1080p | *unknown* | `Bluray-1080p` |
+| `TS` (followed by `.`, `-` or a space), `TELESYNC`, `HDTS` | TELESYNC | none | `TELESYNC` | *unknown* |
+| no source marker at all | HDTV | 480p, 540p, 576p, 720p, 1080p, 2160p | `SDTV` (480p to 576p), `HDTV-<res>` | `SDTV` (480p to 576p), `HDTV-<res>` |
+| no source and no resolution, `x264` in the name | HDTV | none | `SDTV` | `SDTV` |
 
-`WEB-DL`/`WEBDL` with no resolution is `WEBDL-480p` in both; a bare `WEB` with no resolution (`WEB.x264`)
-only in Sonarr (Radarr: *unknown*). `1280x720` is 720p in Sonarr (Radarr: *unknown*). These rows were added
-because most of Sonarr's judged releases were kept as *unknown*, anime above all (`[SubsPlease] Show - 05 (1080p)`, `[ASW] Show - 04 [1080p HEVC]`, `… BD …`),
-and the probe's 216 new anime titles gave the same answer for every one.
+A bare `WEB` is WEB-DL where the *arr's patterns say so: a resolution right before or behind it, or
+dotted with an `x264`/`x265`/`h264`/`h265`/`AVC`/`HEVC` codec behind it (`WEB.x264`); any other `WEB`
+makes the title *unknown*. A resolution is `480p`, `540p`, `576p`, `720p`, `1080p`, `2160p`, or one of
+the sizes `640x480`, `848x480` (480p), `1280x720`, `1920x1080`, `3840x2160`, in either case. **Any
+other `WIDTHxHEIGHT` is no resolution to the *arr** (`BluRay.1440x1080.x264` is `Bluray-720p`, the
+default of a disc), and so is a size glued to other characters (`1920x1080p`). A token that starts
+like a resolution and is none of these (`720p50`, `4320p`, `720pWEB-DL`) makes the title *unknown*:
+the *arr reads some of them as no resolution, but the table does not know which. `UHD` alone is 2160p
+behind any source or none (`UHD.WEB-DL`, `UHD.BluRay`); `4K` names nothing when another resolution
+is given (`4K.Restoration.1080p.BluRay` is `Bluray-1080p`) and makes the title *unknown* when it is
+all there is. The rows with a default (a source without a resolution, the `x264` fallback) were added
+because most of Sonarr's judged releases were kept as *unknown*, anime above all
+(`[SubsPlease] Show - 05 (1080p)`, `[Moozzi2] Show - 12 [BD 1920x1080 x265-10Bit FLACx2]`, `Show.S01E01.HDTV.H264`); every default is the **same** in both *arr (§13 P10).
 
-Resolution markers: `480p`, `576p`, `720p`, `1080p`, `2160p`, and `4K` with `UHD` when no other
-resolution is given (`1080p.UHD.BluRay` is `Bluray-1080p` in both). Conflict markers that make the result
-*unknown*: two different sources, two different resolutions, disk images (`BR-DISK`, `BDMV`, `ISO`,
-`COMPLETE`, `BD25`, `BD50`; Radarr calls them `BR-DISK`, Sonarr `Bluray-<res>`), a Blu-ray release
-without one of the codecs above (`1080p.BluRay.AVC.DTS-HD` may be a disk), `Raw-HD`, `1080i`, `DVD`,
-`SCR`/`SCREENER`, `R5`/`REGIONAL`, `WORKPRINT`, `TELECINE`, `HDRip`, `3D`, `WEB-Rip` (Radarr reads it as
-WEBRip, Sonarr as WEBDL), a resolution the table does not pair with the source, a `4K` without another
-resolution and without a source, and `BD` beside another source. Every row is a claim checked by the corpus test
+Conflict markers that make the result *unknown*: two different sources (a service name such as
+`AmazonHD` beside `WEBRip` too), two different resolutions, disk images (`BR-DISK`, `BDMV`, `ISO`,
+`COMPLETE`, `BD25`, `BD50`; Radarr calls them `BR-DISK`, Sonarr `Bluray-<res>`), a Blu-ray naming
+`AVC` or `VC-1` without an x264 encode, a 2160p disc named `HEVC` but not `x265`/`H.265`/`AV1`
+(Radarr's BR-DISK, `MPEG-2` likewise), `Raw-HD`, `1080i`, `DVD`, `SCR`/`SCREENER`, `R5`/`REGIONAL`,
+`WORKPRINT`, `TELECINE`, `HDRip`, `3D`, `WEB-Rip` (`720p.WEB-Rip`: Radarr reads it as WEBRip, Sonarr as WEBDL), `SDTV`, a `BD` that ends the title (Sonarr's pattern is `BD(?!$)`), a `TS` with
+no separator behind it (`TS]`, a trailing `.ts`), a title with no source that ends in `.mkv` (Radarr
+reads it as WEB-DL, Sonarr as HDTV), and a resolution the table does not pair with the source. A title
+with no marker at all (`Show.S01E01.XviD-AFG`, `Show - 05`) is the *arr's `Unknown` quality, which
+predatarr does not claim: it cannot tell "no marker" from "a marker I do not know", and a wrong
+`Unknown` would remove releases the *arr accepts. Every row is a claim checked by the corpus test
 (§11): a title for which predatarr returns a quality must get the **same** quality name from the real
 *arr. Rows that fail are removed from the table, not patched with guesses.
 
@@ -179,11 +192,26 @@ quality (§4.3), because it may be the *arr's "proper" upgrade.
 
 ### 5.4 Release group
 
-The text after the last `-`, when it is one token of 2–30 letters or digits and the token in front of
-the `-` is a number or a known codec, audio, source or HDR marker (`x264`, `HEVC`, `DTS`, `MA`, `10bit`,
-`HDR`, `BluRay`, `WEB`, …). A trailing `[rartv]`, `[rarbg]`, `[eztv]` or `[ettv]` is dropped first.
-Otherwise *unknown*: `BR-DISK-NOGRP` is group `DISK-NOGRP` to the *arr, `[SubsPlease] Show - 12`
-names its group in front. Checked against the *arr's `releaseGroup` in the corpus.
+Two readings, as in the *arr, and *unknown* wherever the two *arr could differ (§13 P10).
+
+**A `[Group]` in front** (anime): the text of the first bracket, when it has no `.` (a name such as
+`[Nekomoe.kissaten]` looks like a website and is dropped first), no inner bracket, no outer whitespace,
+is no checksum and no quality word (`[1080p]`, `[x264]`, `[BD]`: Sonarr reads them as a group, Radarr
+not), nothing but separators follows it before the name, and the title does not start with a space
+(Sonarr trims it, Radarr does not). `[Group][Second]` and `[Group] [Second]` are *unknown*: Sonarr
+reads both brackets as the group, Radarr the first. This reading wins over a `-GROUP` at the end.
+
+**`-GROUP` at the end**: the text after the last `-`, when it is one token of 2–30 letters or digits,
+not a number and not eight hex digits (a CRC), and the token in front of the `-` is a number or a known
+codec, audio, source, HDR or resolution marker (`x264`, `HEVC`, `AV1`, `DTS`, `MA`, `10bit`, `HDR`,
+`BluRay`, `WEB`, `1080p`, …) that no dash joins to the word before it (`WEB-DL-DV-GRP` is the group
+`DV-GRP` to the *arr; `Show-05-1080p-GRP` is `GRP`). Dropped first, in any order and repeated:
+`[rartv]`, `[rarbg]`, `[eztv]`, `[ettv]`, `[cttv]`, `[TGx]`, a file extension (`.mkv`, `.nzb`,
+`.part01.rar`, … the list in `quality.rs`) and the words a poster adds after the group (`-xpost`,
+`-Obfuscated`, `-Scrambled`, `-sample`, `-Pre`, `-Rakuv…`, … ignoring case; `-Obfuscation` is not one).
+A group of two parts (`Goki-TAoE`: Sonarr both, Radarr the second) and `WEB-DL`/`Blu-Ray`/`DTS-HD`
+tails are *unknown*. Otherwise *unknown*: `BR-DISK-NOGRP` is group `DISK-NOGRP` to the *arr. Radarr
+refuses language words (`-GER`), Sonarr takes them. Checked against the *arr's `releaseGroup` in the corpus.
 
 ## 6. Custom formats
 
@@ -321,7 +349,7 @@ To find what to teach the filter next, every `kept_unknown` release is diagnosed
 | `scopes` | every judgement by case of §3.1 (`rss`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
 | `routes` | unsure releases per rule that could not decide for some profile: `quality_unparsed`, `quality_not_listed`, `score` (the interval straddles `minFormatScore`), `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`, `no_profiles` |
 | `only` | releases with exactly one route: deciding that one would decide them |
-| `quality_unparsed` | why the parser gave up (`Parsed::unparsed`): `marker:<token>` (a conflict marker of §5.2), `bare_web`, `lone_4k`, `lone_bd`, `bd_beside_source`, `many_sources`, `many_resolutions`, `no_source_no_resolution`, `cam_or_telesync`, `bluray_no_codec`, `bluray_disk_codec`, `not_paired:<source>:<resolution>`, `1280x720`, `regional`, `too_long`, `control_character` |
+| `quality_unparsed` | why the parser gave up (`Parsed::unparsed`): `marker:<token>` (a conflict marker of §5.2), `bare_web`, `lone_4k`, `lone_bd`, `bd_beside_source`, `many_sources`, `many_resolutions`, `no_source_no_resolution`, `cam_or_telesync`, `bluray_disk_codec`, `not_paired:<source>:<resolution>`, `regional`, `too_long`, `control_character` |
 | `quality_not_listed` | parsed qualities a judging profile does not list |
 | `formats` | each scored format left unknown in a straddling score: how often, how often it was the only thing left (`only`), and its unknown conditions as `Implementation 'name': why` (`no_group`, `no_single_year`, `name_changes_match`, `pattern_limit`, `quality_unknown:<reason>`, `no_size`, `size_at_limit`, `languages:<reason>`, `original_language_unknown`, `edition_unknown`, `year_unknown`, `release_type_unknown`, and for conditions never evaluated `not_supported`, `invalid`, `unknown_language_id`, `over_spec_budget`) |
 | `languages_unknown` | why the languages were unknown (`language::Unsure`): `multi_setting_unknown`, `no_text`, `readings_disagree`, `movie_name_language`, `episode_titles_unknown`, `episode_title_language`, `no_item`, `original_unknown` |
@@ -381,7 +409,7 @@ A cold page only comes with an indexer call, which takes hundreds of millisecond
 
 | Where | What |
 |---|---|
-| `src/filter/quality.rs` unit tests | every row and conflict of §5.2; revision; group; long and control-character titles |
+| `src/filter/quality.rs` unit tests | every row, default and conflict of §5.2; sizes; revision; both group readings of §5.4; long and control-character titles |
 | `tests/filter_corpus.rs` | the recorded corpus (`tests/fixtures/filter-corpus.json`, made by `docs/specs/release-filter-probe/probe.sh` from the pinned Radarr 6.4.4 and Sonarr 4.0.20, with a small library of known original languages): for every title where predatarr returns a quality, the *arr's quality name, revision and group must be equal; where it returns languages, an edition, a year or a release type, those must be the *arr's; for every recorded custom format, predatarr's *yes*/*no* must equal the *arr's match, and *unknown* is allowed; the same for the attribute probe's releases (feed languages, flags, multi-language setting) that pass through the proxy. Zero disagreements is the exit criterion, and languages must be known for over 75 % of the titles with an item |
 | `src/filter/language.rs`, `facts.rs`, `pattern.rs` unit tests | parser cases (German DL/ML, `WEB-DL`, Sonarr's first case-sensitive match), the aggregation order, flags, episode forms, editions, .NET pattern translation and refused lookbehinds |
 | `src/filter/formats.rs` unit tests | group semantics with `required` and `negate`; three-valued results; score interval; unusable and catastrophic patterns become *unknown* within the time limit |
@@ -412,10 +440,11 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P3 | Does RSS page past page 0, and what ends it? | **Never.** Four `RssSync` runs per *arr, with 0, 0, 250 and 2 500 releases newer than the last sync on a feed of full pages: one request each, offset 0 |
 | P4 | The specification enum values (`GET /api/v3/customformat/schema`) | Radarr `SourceSpecification`: unknown 0, cam 1, telesync 2, telecine 3, workprint 4, dvd 5, tv 6, webdl 7, webrip 8, bluray 9; `QualityModifierSpecification`: none 0, regional 1, screener 2, rawhd 3, brdisk 4, remux 5. Sonarr `SourceSpecification`: unknown 0, television 1, televisionRaw 2, web 3, webRip 4, dvd 5, bluray 6, blurayRaw 7 (Remux). `ResolutionSpecification` (both): the vertical resolution, 360 … 2160 |
 | P5 | What does a release-title regex see? | Radarr: `simpleReleaseTitle` (`\bMatrix\b` matched none of the 77 `The.Matrix.1999…` titles). Sonarr: the full title (`\bOffice\b` matched all 77 `The Office US…` titles) |
-| P6 | Which tags do the two *arr read differently, or differently by name? | `720p.WEB-Rip` (Radarr WEBRip, Sonarr WEBDL); `1080p.x264` with no source (Bluray or HDTV, by name); `WEB-DL` with no resolution (480p or 720p, by name); disk images (Radarr BR-DISK, Sonarr Bluray); `DVD9`, `DVDSCR`, `CAM`, `TS`, `R5` (Sonarr `Unknown` or `SDTV`). All are *unknown* in §5.2. Recorded: 1 050 Radarr and 1 117 Sonarr titles in `tests/fixtures/filter-corpus.json` (language and edition tags added for P9) |
+| P6 | Which tags do the two *arr read differently, or differently by name? | `720p.WEB-Rip` (Radarr WEBRip, Sonarr WEBDL); `1080p.x264` with no source (Bluray or HDTV, by name); `WEB-DL` with no resolution (480p or 720p, by name); disk images (Radarr BR-DISK, Sonarr Bluray); `DVD9`, `DVDSCR`, `CAM`, `TS`, `R5` (Sonarr `Unknown` or `SDTV`). Of these P10 settled the defaults and sizes; the rest are *unknown* in §5.2. Recorded: 1 050 Radarr and 1 117 Sonarr titles in `tests/fixtures/filter-corpus.json` (language and edition tags added for P9) |
 | P7 | Which languages does the *arr take from the feed and from an indexer's multi-language setting? | Probed 2026-10-25 with an interactive search against a mock feed. Feed `language` attributes win over the title (`FRENCH` title + `German` attribute: German); Torznab takes each attribute as one name (`German,English` is unknown: the fallback), Newznab splits the comma list; names match in any case, ISO codes (`de`) do not; a `<language>` element counts too, but the proxy does not pass elements on. A MULTi title on an indexer whose multi-language setting is German is German, even `MULTi.FRENCH`; without the setting MULTi is ignored |
 | P8 | Which indexer flags does the *arr take from the feed? | Torznab: download factor 0 / 0.5 / 0.25 / 0.75 and upload factor 2 as in §6.5, `tag` `internal` and `scene` (Radarr `G_Internal` 32, `G_Scene` 128; Sonarr 8, 16). Newznab: none, also not from `prematch` or `nuked` |
 | P9 | What languages does the *arr decide for a title, with and without a library item? | With an item: the parsed languages, else the item's original language; `German.DL` adds the original (English → German + English, German original → German + Unknown). The French Dispatch keeps English: Radarr parses the simple title, so the name's "French" never counts. Radarr refuses `ES`, `EN`, `CAT`, `ENG`, `JAP`, `GER`, `FRA`, `FRE`, `ITA` as a release group, Sonarr `ES`, `EN`, `CAT` |
+| P10 | Which titles does the filter leave unsure, and what do the two *arr say about them? | Probed 2026-11-02 with Radarr 6.4.4 and Sonarr 4.0.20: about 1 400 new titles per *arr in four rounds (`GAP_SHAPES` in `titles.py`, each shape behind two names; the shapes come from the filter's own diagnostics, with made-up names). **Group**: both read a `[Group]` in front of the name (anime) before any `-GROUP`, the two agree on a single bracket without a dot and differ on `[Group][Second]` (Sonarr both, Radarr the first), on `[1080p]`, `[x264]` (Sonarr a group, Radarr none) and on a leading space; a dotted bracket is a website and dropped; they clean `-xpost`, `-Obfuscated`, `-Scrambled`, `-RP`, `-1`, `-sample`, `-Pre`, `-postbot`, `-WhiteRev`, `-BUYMORE`, `-AsRequested`, `-GEROV`, `-Chamele0n`, `-4P`, `-4Planet`, `-AlteZachen`, `-RePACKPOST`, `-Rakuv…` (not `-Obfuscation`), file extensions (all of the list tried) and `[TGx]`; a number or eight hex digits (any case) is no group, seven or nine are; `ES`, `EN`, `CAT` never (Radarr also `ENG`, `GER`, …). **Resolution**: `640x480`, `848x480` are 480p, `1280x720` 720p, `1920x1080` 1080p, `3840x2160` 2160p, in both and in either case; every other size and `1920x1080p` is no resolution; `540p` and `576p` are 480p except with a disc (`576p.BluRay` is `Bluray-576p`) and a rip (Sonarr 480p, Radarr 576p); the first of two resolutions wins; `UHD` alone is 2160p, `4K` counts only when it is the only hint, `720p50`/`4320p` are no resolution (Sonarr: `HDTV.720p50` is `SDTV`). **Defaults** (same in both): `HDTV` and `HDTVRiP` with no resolution `SDTV`, `WEBRip`/`WEB-DL`/`WEB` `…-480p`, `BluRay`/`BD` `Bluray-720p`, `BDRip`/`BRRip` `Bluray-480p`; `x264` alone `SDTV`, but `x264` beside `h264` and every other codec alone `Unknown`; `WebHD`, `AmazonHD`, `AmazonSD`, `iTunesHD`, `NetflixHD` are WEB-DL; a lone `BD` is a disc in both. **Differences**: Radarr calls a Blu-ray with `AVC`/`VC-1`/`MPEG-2` or, at 2160p, `HEVC` without `x265` BR-DISK (Sonarr Blu-ray); a title ending in `.mkv` with no source is WEB-DL in Radarr and HDTV in Sonarr; `TS]` and a trailing `.ts` are no telesync; `WEB-Rip` and `DVD`/`PAL`/`NTSC` differ or have no quality here (DVD, DVD-R). Radarr drops these extensions from `simpleReleaseTitle`: `.mkv .mp4 .avi .m4v .mov .wmv .m2ts .strm .nzb .par2 .ts .iso` (not `.zip`, `.rar`, `.srt`, …) and keeps a `(2024)` bracket with the year (`A Movie (2024)`); with a `[Group]` or website in front it keeps and garbles parts of them. Titles the *arr cannot parse at all (no episode number) have no quality in the answer and are skipped by the corpus test |
 
 ## 14. Open decisions
 
@@ -436,3 +465,4 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | F4 | Optional audit: compare a sample of removals against the *arr's `/parse` in the background and show disagreements | — |
 | F5 | Size limits and release profiles (§4.4) | — |
 | F6 **[built]** | Language, indexer-flag, release-type, edition and year conditions (§6.5); .NET pattern translation and refused lookbehinds (§6.4) | **Met 2026-10-25**: zero disagreements on the re-recorded corpus; languages known for 596 of 600 Radarr and 556 of 556 Sonarr titles with a library item; no condition type of the probe's formats stays *unknown* by type |
+| F7 **[built]** | Parser gaps of the filter's diagnostics (§5.2, §5.4, §13 P10): `[Group]` in front, sizes as resolutions, sources without a resolution, `x264`, `UHD`, service names, discs without a codec, clean-up words and extensions behind the group; the simple title of `(YYYY)`, extensions and a group in front | **Met 2026-11-02**: zero disagreements on the re-recorded corpus (2 513 Radarr and 2 804 Sonarr titles) |

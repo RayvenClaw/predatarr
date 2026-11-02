@@ -122,6 +122,11 @@ fn check(app: &str, kind: ArrKind, data: &Value) -> (Vec<String>, Tally) {
     for entry in data["titles"].as_array().unwrap() {
         let title = entry["title"].as_str().unwrap();
         t.titles += 1;
+        // A title the *arr cannot parse at all (no episode number, say) is rejected by it whatever
+        // we make of it: there is nothing to compare.
+        if entry["quality"].is_null() {
+            continue;
+        }
         let parsed = quality::parse(title, kind);
         let arr_quality = entry["quality"]["name"].as_str().unwrap_or("?");
         if let Some(q) = parsed.quality {

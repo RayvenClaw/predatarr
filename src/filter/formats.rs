@@ -456,14 +456,39 @@ fn not(t: Tri) -> Tri {
 pub fn simple_title(title: &str) -> Option<String> {
     // Radarr trims dashes and underscores from both ends first.
     let title = title.trim_matches(['-', '_']);
+    // A group or a website in front: Radarr keeps parts of it and garbles others (spec §13 P10).
+    if title.starts_with(['[', ' ']) || title.get(..4).is_some_and(|w| w.eq_ignore_ascii_case("www.")) {
+        return None;
+    }
+    // It drops the extension of a file name.
+    let title = SIMPLE_EXTENSIONS
+        .iter()
+        .find_map(|e| {
+            title
+                .len()
+                .checked_sub(e.len())
+                .and_then(|at| title.get(at..))
+                .filter(|t| t.eq_ignore_ascii_case(e))
+                .map(|_| &title[..title.len() - e.len()])
+        })
+        .unwrap_or(title);
     let [(at, _)] = years(title)[..] else { return None };
     if at < 2 || title[..at].contains('_') {
         return None;
     }
+    // `Name (2020)` keeps the bracket with the year: `A Movie (2020)`.
+    let (name_end, tail) = if title[..at].ends_with(['(', '[']) { (at - 1, at - 1) } else { (at, at) };
     // The character before the year, which need not be one byte (`『2019`).
-    let sep = title[..at].chars().next_back()?;
-    Some(format!("A{sep}Movie{sep}{}", &title[at..]))
+    let sep = title[..name_end].chars().next_back()?;
+    if name_end != at && !matches!(sep, ' ' | '.') {
+        return None;
+    }
+    Some(format!("A{sep}Movie{sep}{}", &title[tail..]))
 }
+
+/// File extensions Radarr drops from the simple title (corpus); others stay in it.
+const SIMPLE_EXTENSIONS: &[&str] =
+    &[".mkv", ".mp4", ".avi", ".m4v", ".mov", ".wmv", ".m2ts", ".strm", ".nzb", ".par2", ".ts", ".iso"];
 
 /// Every standalone `19xx`/`20xx` in a title, with its byte offset.
 pub fn years(title: &str) -> Vec<(usize, i32)> {
@@ -645,7 +670,7 @@ mod tests {
             cf(6, serde_json::json!([spec("ReleaseGroupSpecification", "^GRP$".into(), false, false)])),
         ];
         // no resolution: quality unknown
-        let got = eval(ArrKind::Sonarr, &formats, "Show.S01E01.BluRay.x264-", 0);
+        let got = eval(ArrKind::Sonarr, &formats, "Show.S01E01.DVDRip.x264-", 0);
         assert_eq!(got, vec![Tri::Unknown, Tri::Unknown, Tri::Pass, Tri::Unknown, Tri::Unknown, Tri::Unknown]);
         let f = Formats::build(ArrKind::Sonarr, &formats);
         assert_eq!(f.broken, vec!["cf3", "cf4", "cf5"]);
@@ -678,6 +703,26 @@ mod tests {
         assert_eq!(simple_title("Blade_Runner_2017.1080p"), None);
         assert_eq!(simple_title("1999.1080p"), None);
         assert_eq!(simple_title("Movie『2019』1080p").as_deref(), Some("A『Movie『2019』1080p"));
+        // The bracket of `(2024)` stays with the year, as Radarr keeps it (spec §13 P10).
+        assert_eq!(simple_title("Dune Part Two (2024) 1080p").as_deref(), Some("A Movie (2024) 1080p"));
+        assert_eq!(simple_title("Dune.Part.Two.[2024].1080p").as_deref(), Some("A.Movie.[2024].1080p"));
+        assert_eq!(simple_title("Dune(2024) 1080p"), None);
+        // A file name loses the extensions Radarr drops, and no others.
+        assert_eq!(
+            simple_title("Dune.2024.1080p.WEB.h264-GRP.mkv").as_deref(),
+            Some("A.Movie.2024.1080p.WEB.h264-GRP")
+        );
+        assert_eq!(
+            simple_title("Dune.2024.1080p.WEB.h264-GRP.M2TS").as_deref(),
+            Some("A.Movie.2024.1080p.WEB.h264-GRP")
+        );
+        assert_eq!(
+            simple_title("Dune.2024.1080p.WEB.h264-GRP.zip").as_deref(),
+            Some("A.Movie.2024.1080p.WEB.h264-GRP.zip")
+        );
+        // A group or a website in front: Radarr keeps and garbles parts of it.
+        assert_eq!(simple_title("[Group] Dune Part Two (2024) 1080p"), None);
+        assert_eq!(simple_title("www.example.com - Dune Part Two 2024 1080p"), None);
     }
 
     #[test]
