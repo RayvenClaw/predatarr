@@ -231,7 +231,12 @@ mod tests {
         (
             Fetcher::new(
                 vec![slot],
-                FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 8 << 20 },
+                FetchConfig {
+                    attempts: 2,
+                    backoff: Duration::from_millis(10),
+                    wait: Duration::from_millis(100),
+                    cache_bytes: 8 << 20,
+                },
             ),
             pool,
         )
@@ -355,7 +360,12 @@ mod tests {
         let pool = Pool::new(MockDialer::new(&s2), PoolConfig { idle_timeout: Duration::ZERO, ..PoolConfig::new(8) });
         let slow_f = Fetcher::new(
             vec![ProviderSlot { name: "p".into(), pool: Arc::clone(&pool) }],
-            FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 8 << 20 },
+            FetchConfig {
+                attempts: 2,
+                backoff: Duration::from_millis(10),
+                wait: Duration::from_millis(100),
+                cache_bytes: 8 << 20,
+            },
         );
         *pool.dialer_for_test().delay.lock().unwrap() = Duration::from_millis(150);
         let slow = check(&slow_f, &[Target { layout: &lb }]).await;

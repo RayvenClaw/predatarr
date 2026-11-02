@@ -187,6 +187,7 @@ pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, Ap
                 max_connections: p.pool.max_connections,
                 breaker: p.pool.breaker,
                 retry_in_ms: p.pool.breaker_retry_in_ms,
+                hold_ms: p.pool.dial_hold_retry_in_ms,
                 dials_failed: p.pool.dials_failed,
             })
             .collect();

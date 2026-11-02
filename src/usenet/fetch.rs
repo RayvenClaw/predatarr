@@ -6,6 +6,12 @@
 //! that fails its checksum goes straight to the next provider. If no provider has it, the result
 //! is `Missing` (nobody has it) or `Unavailable` (some provider could not be asked).
 //!
+//! A provider that is paused (its breaker is open, or it answered "try later" to a connection)
+//! tells the pool how long to wait. A read somebody is waiting for (`Blocking`) waits that out, up
+//! to `wait` in all, and then asks again; a prefetch gives up at once, because the read that needs
+//! the article will ask itself. Waiting costs no try, so a short limit never turns into
+//! `Unavailable`; a provider that stays down for longer than `wait` still does.
+//!
 //! Each distinct article is fetched by one detached task, so it completes into the cache even if
 //! every waiter went away, and a connection is never left held by a suspended future. A prefetch
 //! that is no longer wanted is stopped explicitly with [`Fetcher::cancel`].
@@ -70,6 +76,8 @@ pub struct FetchSnapshot {
     pub missing: u64,
     pub unavailable: u64,
     pub retries: u64,
+    /// Times a read waited for a paused provider instead of failing.
+    pub waits: u64,
     pub cache_entries: usize,
     pub cache_bytes: usize,
     pub cache_capacity_bytes: usize,
@@ -88,13 +96,21 @@ pub struct FetchConfig {
     pub attempts: usize,
     /// Backoff before the second try; doubles each time. Jitter of up to half is added.
     pub backoff: Duration,
+    /// Longest a `Blocking` read waits in all for a paused provider (a connection limit, an open
+    /// breaker) before the article is reported unavailable. Zero: never wait.
+    pub wait: Duration,
     /// Decoded bytes kept in the cache.
     pub cache_bytes: usize,
 }
 
 impl Default for FetchConfig {
     fn default() -> Self {
-        FetchConfig { attempts: 3, backoff: Duration::from_millis(200), cache_bytes: 256 << 20 }
+        FetchConfig {
+            attempts: 4,
+            backoff: Duration::from_millis(250),
+            wait: Duration::from_secs(20),
+            cache_bytes: 256 << 20,
+        }
     }
 }
 
@@ -106,6 +122,7 @@ pub struct FetchStats {
     pub missing: AtomicU64,
     pub unavailable: AtomicU64,
     pub retries: AtomicU64,
+    pub waits: AtomicU64,
 }
 
 type Answer = Option<Result<Arc<Article>, FetchError>>;
@@ -182,6 +199,7 @@ impl<D: Dialer> Fetcher<D> {
             missing: n(&self.stats.missing),
             unavailable: n(&self.stats.unavailable),
             retries: n(&self.stats.retries),
+            waits: n(&self.stats.waits),
             cache_entries: self.cache.len(),
             cache_bytes: self.cache.bytes(),
             cache_capacity_bytes: self.cache.capacity(),
@@ -212,15 +230,18 @@ impl<D: Dialer> Fetcher<D> {
         let mut unavailable = false;
         for slot in &self.providers {
             let mut answered = false;
-            for attempt in 0..self.cfg.attempts.max(1) {
-                if attempt > 0 {
-                    self.stats.retries.fetch_add(1, Ordering::Relaxed);
-                    tokio::time::sleep(self.backoff(attempt)).await;
-                }
+            // A health check does not wait for a paused provider: it samples, and says "unknown".
+            let mut pace = Pace::new(Duration::ZERO);
+            loop {
                 let mut lease = match slot.pool.acquire(Priority::Blocking).await {
                     Ok(l) => l,
-                    Err(PoolError::Open | PoolError::Dial(ClientError::Auth)) => break,
-                    Err(PoolError::Dial(_)) => continue,
+                    Err(PoolError::Open { .. } | PoolError::Dial(ClientError::Auth)) => break,
+                    Err(PoolError::Dial(_)) => {
+                        if self.pause(&mut pace, Setback::Failed).await {
+                            continue;
+                        }
+                        break;
+                    }
                 };
                 match lease.stat(id).await {
                     Ok(true) => return Ok(true),
@@ -228,7 +249,11 @@ impl<D: Dialer> Fetcher<D> {
                         answered = true;
                         break;
                     }
-                    Err(_) => {}
+                    Err(_) => {
+                        if !self.pause(&mut pace, Setback::Failed).await {
+                            break;
+                        }
+                    }
                 }
             }
             unavailable |= !answered;
@@ -316,19 +341,31 @@ impl<D: Dialer> Fetcher<D> {
     }
 
     async fn try_provider(&self, slot: &ProviderSlot<D>, id: &str, prio: Priority) -> Outcome {
-        let mut down = false;
-        for attempt in 0..self.cfg.attempts.max(1) {
-            if attempt > 0 {
-                self.stats.retries.fetch_add(1, Ordering::Relaxed);
-                tokio::time::sleep(self.backoff(attempt)).await;
-            }
+        let budget = if prio == Priority::Blocking { self.cfg.wait } else { Duration::ZERO };
+        let mut pace = Pace::new(budget);
+        loop {
             let mut lease = match slot.pool.acquire(prio).await {
                 Ok(l) => l,
-                // Breaker open or login refused: retrying now would not help.
-                Err(PoolError::Open | PoolError::Dial(ClientError::Auth)) => return Outcome::Down,
+                // A refused login does not mend by waiting.
+                Err(PoolError::Dial(ClientError::Auth)) => return Outcome::Down,
+                // Paused: wait for the end of the pause if that fits the budget, else give up.
+                Err(PoolError::Open { retry_in }) => {
+                    if self.pause(&mut pace, Setback::Paused(retry_in)).await {
+                        continue;
+                    }
+                    return Outcome::Down;
+                }
+                Err(PoolError::Dial(ClientError::Busy(_))) => {
+                    if self.pause(&mut pace, Setback::Limited).await {
+                        continue;
+                    }
+                    return Outcome::Down;
+                }
                 Err(PoolError::Dial(_)) => {
-                    down = true;
-                    continue;
+                    if self.pause(&mut pace, Setback::Failed).await {
+                        continue;
+                    }
+                    return Outcome::Down;
                 }
             };
             let answer = lease.bodies(&[id], 1).await.pop();
@@ -350,20 +387,101 @@ impl<D: Dialer> Fetcher<D> {
                     };
                 }
                 Some(Err(ArticleError::NotFound)) => return Outcome::NotThere,
-                Some(Err(ArticleError::Connection)) | None => down = true,
+                // The provider said "try later": its pool now holds new connections back, so the
+                // next acquire says how long to wait, and the budget bounds the waiting.
+                Some(Err(ArticleError::Busy)) => {
+                    if !self.pause(&mut pace, Setback::Limited).await {
+                        return Outcome::Down;
+                    }
+                }
+                Some(Err(ArticleError::Connection)) | None => {
+                    if !self.pause(&mut pace, Setback::Failed).await {
+                        return Outcome::Down;
+                    }
+                }
             }
         }
-        if down { Outcome::Down } else { Outcome::NotThere }
+    }
+
+    /// Sleeps before the next try. `false` when the tries (for failures) or the waiting budget (for
+    /// pauses) are used up: the caller gives up on this provider.
+    async fn pause(&self, pace: &mut Pace, why: Setback) -> bool {
+        let delay = match why {
+            Setback::Paused(retry_in) => {
+                // Jitter, so the waiters do not all dial in the instant the pause ends.
+                let delay = jittered(retry_in, 1024).saturating_add(Duration::from_millis(20));
+                if pace.waited.saturating_add(delay) > pace.budget {
+                    return false;
+                }
+                self.stats.waits.fetch_add(1, Ordering::Relaxed);
+                delay
+            }
+            Setback::Failed => {
+                pace.tries = pace.tries.saturating_add(1);
+                if pace.tries >= self.cfg.attempts.max(1) {
+                    return false;
+                }
+                self.stats.retries.fetch_add(1, Ordering::Relaxed);
+                self.backoff(pace.tries)
+            }
+            // Costs no try and no sleep of its own: the pool's hold makes the next acquire say how
+            // long to wait, and that wait is bounded by the budget. The count only guards a loop.
+            Setback::Limited => {
+                pace.limited = pace.limited.saturating_add(1);
+                self.stats.retries.fetch_add(1, Ordering::Relaxed);
+                return pace.limited <= MAX_LIMITED;
+            }
+        };
+        pace.waited = pace.waited.saturating_add(delay);
+        tokio::time::sleep(delay).await;
+        true
     }
 
     /// Backoff before try number `attempt` (1-based after the first): base × 2^(attempt-1), plus up
     /// to half of that as jitter so retries from many articles do not arrive together.
     fn backoff(&self, attempt: usize) -> Duration {
         let shift = u32::try_from(attempt.saturating_sub(1)).unwrap_or(0).min(6);
-        let base = self.cfg.backoff.saturating_mul(2u32.saturating_pow(shift));
-        let [r] = crate::secrets::random_bytes::<1>();
-        base.saturating_add(base.saturating_mul(u32::from(r)).checked_div(512).unwrap_or_default())
+        jittered(self.cfg.backoff.saturating_mul(2u32.saturating_pow(shift)), 512)
     }
+}
+
+/// What one article's fetch from one provider has spent so far.
+struct Pace {
+    /// Failed tries.
+    tries: usize,
+    /// "Try later" answers.
+    limited: usize,
+    /// Time slept so far.
+    waited: Duration,
+    /// Most that pauses may add up to.
+    budget: Duration,
+}
+
+impl Pace {
+    fn new(budget: Duration) -> Self {
+        Pace { tries: 0, limited: 0, waited: Duration::ZERO, budget }
+    }
+}
+
+/// Most "try later" answers one article takes before the provider is given up on, whatever the
+/// budget (the budget is what normally ends it; this only stops a loop).
+const MAX_LIMITED: usize = 32;
+
+/// Why the next try has to wait.
+enum Setback {
+    /// The pool said to come back in this long.
+    Paused(Duration),
+    /// A connection failed or broke.
+    Failed,
+    /// The provider answered "try later".
+    Limited,
+}
+
+/// `base` plus a random share of it, `r / over` with `r` in 0..=255: about half of `base` for 512,
+/// a quarter for 1024.
+fn jittered(base: Duration, over: u32) -> Duration {
+    let [r] = crate::secrets::random_bytes::<1>();
+    base.saturating_add(base.saturating_mul(u32::from(r)).checked_div(over).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -378,12 +496,21 @@ mod tests {
     }
 
     fn slot(name: &str, s: &Arc<MockServer>, max: usize) -> ProviderSlot<MockDialer> {
-        let cfg = PoolConfig { open_base: Duration::from_millis(80), ..PoolConfig::new(max) };
+        let cfg = PoolConfig {
+            open_base: Duration::from_millis(80),
+            busy_base: Duration::from_millis(80),
+            ..PoolConfig::new(max)
+        };
         ProviderSlot { name: name.into(), pool: Pool::new(MockDialer::new(s), cfg) }
     }
 
     fn fast() -> FetchConfig {
-        FetchConfig { attempts: 3, backoff: Duration::from_millis(15), cache_bytes: 1 << 20 }
+        FetchConfig {
+            attempts: 3,
+            backoff: Duration::from_millis(15),
+            wait: Duration::from_millis(400),
+            cache_bytes: 1 << 20,
+        }
     }
 
     fn server(ids: &[&str]) -> Arc<MockServer> {
@@ -473,6 +600,92 @@ mod tests {
         assert_eq!(&f.article("a@t", Priority::Blocking).await.unwrap().data[..], &payload(0)[..]);
         healer.await.unwrap();
         assert!(f.stats.retries.load(Ordering::Relaxed) >= 1);
+    }
+
+    #[tokio::test]
+    async fn a_rate_limit_is_waited_out_and_the_article_arrives() {
+        let s = server(&["a@t"]);
+        // The provider turns the first four requests away; more than `attempts`, since a limit
+        // is paced by the waiting budget, not by the tries.
+        s.limit_next(4, 502);
+        let f = Fetcher::new(vec![slot("p", &s, 2)], FetchConfig { wait: Duration::from_secs(3), ..fast() });
+        let a = f.article("a@t", Priority::Blocking).await.unwrap();
+        assert_eq!(&a.data[..], &payload(0)[..]);
+        assert!(f.stats.waits.load(Ordering::Relaxed) >= 1, "it waited for the hold to end");
+        let pool = &f.snapshot().providers[0].pool;
+        assert_eq!((pool.throttled >= 4, pool.breaker), (true, "closed"), "{pool:?}");
+    }
+
+    #[tokio::test]
+    async fn a_limit_that_outlasts_the_budget_is_unavailable_not_missing() {
+        let s = server(&["a@t"]);
+        s.limit_next(1000, 502);
+        let f = Fetcher::new(vec![slot("p", &s, 2)], FetchConfig { wait: Duration::from_millis(300), ..fast() });
+        let started = std::time::Instant::now();
+        assert_eq!(f.article("a@t", Priority::Blocking).await.err(), Some(FetchError::Unavailable));
+        assert!(started.elapsed() < Duration::from_secs(2), "the budget ends the waiting: {:?}", started.elapsed());
+        assert_eq!(f.stats.missing.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn a_prefetch_does_not_wait_for_a_pause() {
+        let s = server(&["a@t"]);
+        s.limit_next(1000, 502);
+        let f = Fetcher::new(vec![slot("p", &s, 2)], fast());
+        assert_eq!(f.article("a@t", Priority::Readahead).await.err(), Some(FetchError::Unavailable));
+        assert_eq!(f.stats.waits.load(Ordering::Relaxed), 0, "the read that needs it will wait itself");
+    }
+
+    #[tokio::test]
+    async fn an_open_breaker_is_waited_out_by_a_blocking_read() {
+        let s = server(&["a@t"]);
+        let cfg = PoolConfig { breaker_threshold: 1, open_base: Duration::from_millis(120), ..PoolConfig::new(2) };
+        let pool = Pool::new(MockDialer::new(&s), cfg);
+        pool.dialer_for_test().fail.store(true, Ordering::SeqCst);
+        let f = Fetcher::new(
+            vec![ProviderSlot { name: "p".into(), pool: Arc::clone(&pool) }],
+            FetchConfig { wait: Duration::from_secs(2), ..fast() },
+        );
+        let healer = tokio::spawn({
+            let pool = Arc::clone(&pool);
+            async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                pool.dialer_for_test().fail.store(false, Ordering::SeqCst);
+            }
+        });
+        let a = f.article("a@t", Priority::Blocking).await.unwrap();
+        assert_eq!(a.data.len(), 2000);
+        healer.await.unwrap();
+        assert!(f.stats.waits.load(Ordering::Relaxed) >= 1);
+        assert_eq!(pool.snapshot().breaker, "closed", "the probe went through");
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_is_not_waited_for() {
+        let s = server(&["a@t"]);
+        s.require_auth("u", "right");
+        let mut d = MockDialer::new(&s);
+        d.auth = Some(("u".into(), "wrong".into()));
+        let pool = Pool::new(d, PoolConfig::new(2));
+        let f = Fetcher::new(
+            vec![ProviderSlot { name: "p".into(), pool }],
+            FetchConfig { wait: Duration::from_secs(30), ..fast() },
+        );
+        let started = std::time::Instant::now();
+        assert_eq!(f.article("a@t", Priority::Blocking).await.err(), Some(FetchError::Unavailable));
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    }
+
+    #[tokio::test]
+    async fn a_limited_primary_falls_back_to_the_backup_once_the_wait_is_spent() {
+        let primary = server(&["a@t"]);
+        primary.limit_next(1000, 502);
+        let backup = server(&["a@t"]);
+        let f = Fetcher::new(
+            vec![slot("main", &primary, 2), slot("backup", &backup, 2)],
+            FetchConfig { wait: Duration::from_millis(100), ..fast() },
+        );
+        assert_eq!(&f.article("a@t", Priority::Blocking).await.unwrap().data[..], &payload(0)[..]);
     }
 
     #[tokio::test]

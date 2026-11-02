@@ -33,7 +33,7 @@ import {
 import { FileBrowser } from "./Files";
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
 import { clock, loadPosition } from "./resume";
-import type { Browser } from "./steps";
+import { waitNote, type Browser } from "./steps";
 import { StreamDetails, StreamSteps } from "./StreamSteps";
 import { streamGone, streamKey, useStopOnLeave, useStream, type StreamInfo } from "./stream";
 import s from "./Watch.module.css";
@@ -411,6 +411,7 @@ function Playable({
           onCanPlay={onCanPlay}
           onVideo={onVideo}
           onFrame={info.saveable || info.library_id != null ? onFrame : undefined}
+          waitNote={waitNote(info)}
         />
       </Suspense>
       {below}

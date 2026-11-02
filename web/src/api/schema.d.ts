@@ -7647,6 +7647,11 @@ export interface components {
             breaker: string;
             /** Format: int64 */
             dials_failed: number;
+            /**
+             * Format: int64
+             * @description While a "try later" answer holds back new connections: milliseconds left.
+             */
+            hold_ms?: number | null;
             in_use: number;
             max_connections: number;
             name: string;

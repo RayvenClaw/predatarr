@@ -397,6 +397,29 @@ async fn an_unusable_release_fails_with_a_code_and_no_internal_detail() {
     assert_eq!(r.get(&format!("/api/v1/stream/{id}/index.m3u8")).await.status, StatusCode::CONFLICT);
 }
 
+#[tokio::test]
+async fn a_provider_that_says_try_later_is_waited_out_and_the_stream_still_starts() {
+    let r = rig(true).await;
+    // The provider turns the first request away with its connection-limit status, then recovers.
+    r.news.limit_next(1, 502);
+    let started = r.start(&r.tokens[0]).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+
+    // The AI API says what happened: a limit was met and waited out, and why.
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let rt = ai(&r, made.body["key"].as_str().unwrap(), "/usenet/runtime").await;
+    let fetch = &rt.body["fetch"];
+    assert!(fetch["waits"].as_u64().unwrap() >= 1, "{fetch}");
+    let pool = &fetch["providers"][0];
+    assert!(pool["throttled"].as_u64().unwrap() >= 1 && pool["breaker"] == "closed", "{pool}");
+    assert!(pool["last_error"]["error"].as_str().unwrap().contains("502"), "{pool}");
+    // The person watching sees neither the status text nor any error.
+    let seen = r.get(&format!("/api/v1/stream/{id}")).await;
+    assert!(seen.body["progress"]["providers"][0].get("last_error").is_none(), "{}", seen.raw);
+}
+
 // ---- the read-only AI API's view of the streaming flow (docs/specs/streaming.md §13) ----
 
 /// The AI API's view of one stream.
@@ -440,6 +463,7 @@ async fn the_ai_api_shows_the_whole_streaming_flow_without_secrets() {
     assert_eq!(progress["segments_built"], 1);
     assert_eq!(progress["providers"][0]["name"], "local");
     assert_eq!(progress["providers"][0]["breaker"], "closed");
+    assert_eq!(progress["providers"][0]["hold_ms"], Value::Null, "{}", seen.raw);
     assert!(progress["providers"][0].get("last_error").is_none(), "{}", seen.raw);
     let live = ai(&r, &key, "/streams").await;
     assert_eq!((live.body["built"].as_bool(), live.body["providers"][0].as_str()), (Some(true), Some("local")));

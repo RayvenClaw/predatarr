@@ -149,13 +149,28 @@ export function stepsOf(
   return steps;
 }
 
-function waitingFor(providers: Provider[]): string {
+const nextTry = (ms: (number | null | undefined)[]) => {
+  const next = Math.min(...ms.map((v) => v ?? 0));
+  return next > 0 ? ` The next try is in ${formatMs(next)}.` : "";
+};
+
+/** Why Usenet cannot serve a read right now; null while some provider still can. */
+function usenetTrouble(providers: Provider[]): string | null {
   const down = providers.filter((v) => v.breaker !== "closed");
-  if (providers.length > 0 && down.length === providers.length) {
-    const next = Math.min(...down.map((v) => v.retry_in_ms ?? 0));
-    const when = next > 0 ? ` The next try is in ${formatMs(next)}.` : "";
-    return `Your Usenet providers are not answering.${when}`;
+  const held = providers.filter((v) => v.breaker === "closed" && v.hold_ms != null);
+  if (providers.length === 0 || down.length + held.length < providers.length) return null;
+  if (held.length === 0) {
+    return `Your Usenet providers are not answering.${nextTry(down.map((v) => v.retry_in_ms))}`;
   }
+  return `Usenet asked predatarr to try later (a connection or rate limit), so it is waiting.${nextTry(held.map((v) => v.hold_ms))}`;
+}
+
+/** What to add to "Waiting for Usenet…" over a stalled picture; null when nothing is known. */
+export const waitNote = (info: StreamInfo) => usenetTrouble(info.progress.providers);
+
+function waitingFor(providers: Provider[]): string {
+  const trouble = usenetTrouble(providers);
+  if (trouble) return trouble;
   if (providers.length > 0 && providers.every((v) => v.in_use >= v.max_connections)) {
     return "All connections to your Usenet providers are in use.";
   }

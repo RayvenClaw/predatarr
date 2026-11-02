@@ -333,6 +333,10 @@ fn client_message(e: &ClientError) -> String {
     match e {
         ClientError::Auth => "The server refused the user name or password.".into(),
         ClientError::Unavailable(code) => format!("The server is not accepting connections (status {code})."),
+        ClientError::Busy(code) => format!(
+            "The server is full or limiting connections right now (status {code}). Try again in a minute, \
+             and check that max connections is not above what the plan allows."
+        ),
         ClientError::Timeout => "The server did not answer in time.".into(),
         ClientError::Io(_) | ClientError::Protocol(_) => "The server did not answer as an NNTP server should.".into(),
     }

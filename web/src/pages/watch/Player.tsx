@@ -25,6 +25,7 @@ export function Player({
   onCanPlay,
   onVideo,
   onFrame,
+  waitNote,
 }: {
   id: string;
   ready: Ready;
@@ -37,6 +38,8 @@ export function Player({
   onVideo?: (video: HTMLVideoElement | null) => void;
   /** The picture on screen can become a poster: the button for it shows while paused. */
   onFrame?: () => void;
+  /** Why Usenet is not answering, while it is not. */
+  waitNote?: string | null;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -84,6 +87,7 @@ export function Player({
             onSwitchAudio={switchAudio}
             onCanPlay={onCanPlay}
             onFrame={onFrame}
+            waitNote={waitNote}
           />
         </VideoSkin>
       </VideoPlayer>

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { packingText, STUCK_MS, stepsOf, stuckNote, workText, type Browser } from "./steps";
+import {
+  packingText,
+  STUCK_MS,
+  stepsOf,
+  stuckNote,
+  waitNote,
+  workText,
+  type Browser,
+} from "./steps";
 import { progress } from "./steps.fixture";
 import { settled, type StreamInfo } from "./stream";
 
@@ -160,6 +168,7 @@ describe("a stuck stream", () => {
     max_connections: 20,
     breaker: "closed",
     retry_in_ms: null,
+    hold_ms: null,
     dials_failed: 0,
     ...over,
   });
@@ -173,6 +182,20 @@ describe("a stuck stream", () => {
     expect(stuckNote(stream("fetching_nzb", quiet()), false)).toBe(
       "Nothing has moved for 10 s. Waiting for the indexer to answer.",
     );
+  });
+
+  it("says a provider asked to try later, and when the next try is", () => {
+    const held = provider({ hold_ms: 4_000 });
+    expect(stuckNote(stream("probing", quiet({ providers: [held] })), false)).toBe(
+      "Nothing has moved for 10 s. Usenet asked predatarr to try later (a connection or rate limit), so it is waiting. The next try is in 4 s.",
+    );
+    // The other one is out of the picture too: the wait is still the hold's.
+    const down = provider({ name: "fill", breaker: "open", retry_in_ms: 60_000 });
+    expect(waitNote(stream("ready", { providers: [held, down] }))).toContain("try later");
+    // Another provider can still serve: no wait is blamed on the hold.
+    expect(waitNote(stream("ready", { providers: [held, provider()] }))).toBeNull();
+    expect(waitNote(stream("ready", { providers: [] }))).toBeNull();
+    expect(waitNote(stream("ready", { providers: [provider()] }))).toBeNull();
   });
 
   it("tells a dead provider from a busy one and from plain waiting", () => {

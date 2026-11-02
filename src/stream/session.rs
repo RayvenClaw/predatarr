@@ -120,6 +120,10 @@ impl From<&ReleaseError> for StreamFailure {
                 "incomplete",
                 "The release is incomplete on your Usenet providers. Try another result.",
             ),
+            ReleaseError::Unavailable(_) => StreamFailure::new(
+                "usenet_unavailable",
+                "Your Usenet provider did not answer or is limiting connections right now. The release may be fine: try again in a minute.",
+            ),
             ReleaseError::NeedsPassword => {
                 StreamFailure::new("needs_password", "The release is encrypted and the indexer offered no password.")
             }
@@ -408,6 +412,8 @@ pub struct StreamProvider {
     pub breaker: &'static str,
     /// While open: milliseconds until it is tried again.
     pub retry_in_ms: Option<u64>,
+    /// While a "try later" answer holds back new connections: milliseconds left.
+    pub hold_ms: Option<u64>,
     pub dials_failed: u64,
 }
 
@@ -1597,7 +1603,12 @@ mod tests {
         let slot = ProviderSlot { name: "p".into(), pool: Pool::new(MockDialer::new(&s), PoolConfig::new(6)) };
         let f = Fetcher::new(
             vec![slot],
-            FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 },
+            FetchConfig {
+                attempts: 2,
+                backoff: Duration::from_millis(10),
+                wait: Duration::from_millis(100),
+                cache_bytes: 32 << 20,
+            },
         );
         (s, Sessions::new(f, limits, 2, Arc::new(History::default())))
     }
@@ -1647,7 +1658,12 @@ mod tests {
         let (a, b) = (nzb.clone(), nzb);
         let dial = |srv: &Arc<MockServer>| {
             let slot = ProviderSlot { name: "p".into(), pool: Pool::new(MockDialer::new(srv), PoolConfig::new(6)) };
-            let cfg = FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 };
+            let cfg = FetchConfig {
+                attempts: 2,
+                backoff: Duration::from_millis(10),
+                wait: Duration::from_millis(100),
+                cache_bytes: 32 << 20,
+            };
             Sessions::new(Fetcher::new(vec![slot], cfg), Limits::default(), 2, Arc::new(History::default()))
         };
         let first = dial(srv).create("u", 1, "k", async move { Ok(a) }).unwrap();
@@ -1733,7 +1749,12 @@ mod tests {
         let recall = Recall::decode(&first.recall().unwrap().encode().unwrap()).unwrap();
         srv.fault(&last, crate::usenet::mock::Fault::Missing);
         let slot = ProviderSlot { name: "p".into(), pool: Pool::new(MockDialer::new(&srv), PoolConfig::new(6)) };
-        let cfg = FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 };
+        let cfg = FetchConfig {
+            attempts: 2,
+            backoff: Duration::from_millis(10),
+            wait: Duration::from_millis(100),
+            cache_bytes: 32 << 20,
+        };
         let sessions = Sessions::new(Fetcher::new(vec![slot], cfg), Limits::default(), 2, Arc::new(History::default()));
         let s = sessions
             .create("u", 1, "b", async move {
@@ -2360,7 +2381,12 @@ mod tests {
         let slot = ProviderSlot { name: "p".into(), pool: Pool::new(MockDialer::new(&srv), PoolConfig::new(6)) };
         let f = Fetcher::new(
             vec![slot],
-            FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 32 << 20 },
+            FetchConfig {
+                attempts: 2,
+                backoff: Duration::from_millis(10),
+                wait: Duration::from_millis(100),
+                cache_bytes: 32 << 20,
+            },
         );
         let sessions = Sessions::new(f, Limits { per_user: 1, total: 1, ..Limits::default() }, 2, Arc::clone(&history));
 

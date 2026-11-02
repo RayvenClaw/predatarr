@@ -19,7 +19,7 @@ use super::read::{Composite, ReadAt};
 use super::recall::{FILE_LIMIT, KnownFile, Recall, Tape};
 use super::sevenz::{self, SevenZipError};
 use super::sevenzcrypt::AesInfo;
-use crate::usenet::fetch::Fetcher;
+use crate::usenet::fetch::{FetchError, Fetcher};
 use crate::usenet::nzb::{Nzb, NzbFile, Password};
 use crate::usenet::pool::{Dialer, Priority};
 
@@ -65,6 +65,10 @@ pub enum ReleaseError {
     Incomplete(String),
     #[error("corrupt release: {0}")]
     Corrupt(String),
+    /// The release may well be whole, but a provider could not be asked (down, limiting
+    /// connections, refusing the login) even after waiting: trying again later can work.
+    #[error("usenet provider unavailable: {0}")]
+    Unavailable(String),
     /// The archive is encrypted and the indexer offered no password (docs/specs/streaming.md §18.3).
     #[error("the archive is encrypted and no password was offered")]
     NeedsPassword,
@@ -173,14 +177,23 @@ async fn probe_counted<D: Dialer>(
     readahead: u32,
     progress: &Progress,
     recall: &Recall,
-) -> Option<Probed<D>> {
+) -> Result<Probed<D>, Unprobed> {
     let known = recall.file(index).and_then(|k| probed_from(fetcher, index, file, readahead, k));
     let probed = match known {
-        Some(p) => Some(p),
+        Some(p) => Ok(p),
         None => probe(fetcher, index, file, readahead, recall).await,
     };
     progress.advance();
     probed
+}
+
+/// Why a file of the release could not be looked into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unprobed {
+    /// No provider has the articles that say what the file is.
+    Missing,
+    /// A provider could not be asked, so nothing is known about the file.
+    Unavailable,
 }
 
 /// What the post calls the file: its subject, and the yEnc header if that says something else.
@@ -217,13 +230,20 @@ async fn probe<D: Dialer>(
     file: &NzbFile,
     readahead: u32,
     recall: &Recall,
-) -> Option<Probed<D>> {
+) -> Result<Probed<D>, Unprobed> {
     let mut size = None;
     let mut part_size = None;
     let mut head: Vec<u8> = Vec::new();
     let mut yenc_name = String::new();
+    let mut unavailable = false;
     for seg in file.segments.iter().take(PROBE_TRIES) {
-        let Ok(a) = fetcher.article(&seg.id, Priority::Blocking).await else { continue };
+        let a = match fetcher.article(&seg.id, Priority::Blocking).await {
+            Ok(a) => a,
+            Err(e) => {
+                unavailable |= e == FetchError::Unavailable;
+                continue;
+            }
+        };
         size = Some(a.file_size);
         yenc_name.clone_from(&a.name);
         if a.begin == 0 {
@@ -240,7 +260,11 @@ async fn probe<D: Dialer>(
             break;
         }
     }
-    let layout = FileLayout::new(size?, part_size?, &file.segments).ok()?;
+    // What the file is stays unknown when its first articles could not be read: say whether that
+    // was because nobody has them or because nobody could be asked.
+    let why = if unavailable { Unprobed::Unavailable } else { Unprobed::Missing };
+    let (Some(size), Some(part_size)) = (size, part_size) else { return Err(why) };
+    let layout = FileLayout::new(size, part_size, &file.segments).map_err(|_| why)?;
     let size = layout.size();
     let tape = Arc::new(Tape::new(FILE_LIMIT));
     // Without its first bytes the file is not known: the next start looks at it again.
@@ -249,7 +273,7 @@ async fn probe<D: Dialer>(
         let part_size = layout.part_size();
         recall.add_file(index, KnownFile { size, part_size, yenc_name: yenc_name.clone(), tape: Arc::clone(&tape) });
     }
-    Some(Probed {
+    Ok(Probed {
         nzb_index: index,
         names: names_of(file, &yenc_name),
         size,
@@ -319,7 +343,7 @@ impl<D: Dialer> Posted for PostedFiles<D> {
     fn open(&self, index: usize) -> BoxFuture<'_, Option<PostedFile>> {
         Box::pin(async move {
             let file = self.files.get(&index)?;
-            let probed = probe(&self.fetcher, index, file, self.readahead, &Recall::default()).await?;
+            let probed = probe(&self.fetcher, index, file, self.readahead, &Recall::default()).await.ok()?;
             let gaps = Arc::clone(&probed.file.gaps);
             Some((probed.file as Arc<dyn ReadAt>, gaps))
         })
@@ -427,13 +451,24 @@ pub async fn assemble_outcome<D: Dialer>(
     }
     progress.enter(Stage::Files, wanted.len());
     let mut probed: Vec<Probed<D>> = Vec::new();
+    let mut unavailable = false;
     for chunk in wanted.chunks(PROBE_PARALLEL) {
         let results =
             join_all(chunk.iter().map(|(i, f)| probe_counted(fetcher, *i, f, readahead, progress, recall))).await;
-        probed.extend(results.into_iter().flatten());
+        for result in results {
+            match result {
+                Ok(p) => probed.push(p),
+                Err(why) => unavailable |= why == Unprobed::Unavailable,
+            }
+        }
     }
     if probed.is_empty() && !(wanted.is_empty() && !skipped.is_empty()) {
-        return Err(ReleaseError::Incomplete("no file of the release could be read from any provider".into()));
+        // Nothing to say about the release when a provider could not be asked: it is not "incomplete".
+        return Err(if unavailable {
+            ReleaseError::Unavailable("no file of the release could be read: a provider could not be asked".into())
+        } else {
+            ReleaseError::Incomplete("no file of the release could be read from any provider".into())
+        });
     }
     let files: Vec<FileInfo> =
         probed.iter().map(|p| FileInfo { name: p.name().to_owned(), size: p.size, kind: p.kind }).collect();
@@ -738,6 +773,13 @@ async fn from_rar<'a, D: Dialer>(
             Err(e @ (RarError::Unsupported(_) | RarError::NeedsPassword | RarError::WrongPassword)) => {
                 return Err(rar_error(e));
             }
+            // Zeros stand in for articles a provider could not deliver, and they read as a corrupt
+            // header: if any were zero-filled for that reason, the archive is not known to be bad.
+            Err(_) if p.file.gaps.unavailable_articles.load(std::sync::atomic::Ordering::Relaxed) > 0 => {
+                return Err(ReleaseError::Unavailable(
+                    "a RAR volume could not be read: a provider could not be asked".into(),
+                ));
+            }
             Err(e) => return Err(ReleaseError::Incomplete(format!("a RAR volume cannot be read ({e})"))),
         }
         progress.advance();
@@ -817,10 +859,22 @@ mod tests {
             name: "p".into(),
             pool: Pool::new(
                 MockDialer::new(s),
-                PoolConfig { open_base: Duration::from_millis(50), ..PoolConfig::new(6) },
+                PoolConfig {
+                    open_base: Duration::from_millis(50),
+                    busy_base: Duration::from_millis(50),
+                    ..PoolConfig::new(6)
+                },
             ),
         };
-        Fetcher::new(vec![slot], FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 8 << 20 })
+        Fetcher::new(
+            vec![slot],
+            FetchConfig {
+                attempts: 2,
+                backoff: Duration::from_millis(10),
+                wait: Duration::from_millis(100),
+                cache_bytes: 8 << 20,
+            },
+        )
     }
 
     async fn read_all(r: &Release) -> Vec<u8> {
@@ -1020,6 +1074,46 @@ mod tests {
         }
         let e = assemble(&nzb(vec![file]), &fetcher(&s), 0).await.err().unwrap();
         assert!(matches!(e, ReleaseError::Incomplete(_)));
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_cannot_be_asked_is_not_an_incomplete_release() {
+        let s = MockServer::new();
+        let file = post_file(&s, "u-", "movie.mkv", &fake_mkv(3000), 700);
+        // The provider turns every request away, for longer than a read is willing to wait.
+        s.limit_next(10_000, 502);
+        let e = assemble(&nzb(vec![file]), &fetcher(&s), 0).await.err().unwrap();
+        assert!(matches!(e, ReleaseError::Unavailable(_)), "{e}");
+        // The log line and the failure shown say so without a release name, and the code is its own.
+        let shown = crate::stream::session::StreamFailure::from(&e);
+        assert_eq!(shown.code, "usenet_unavailable");
+        assert!(shown.message.contains("try again"), "{}", shown.message);
+        assert!(!e.to_string().contains("incomplete"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_release_that_a_limit_only_delays_is_read_whole() {
+        let s = MockServer::new();
+        let film = fake_mkv(3000);
+        let file = post_file(&s, "d-", "movie.mkv", &film, 700);
+        s.limit_next(3, 502);
+        let slot = ProviderSlot {
+            name: "p".into(),
+            pool: Pool::new(
+                MockDialer::new(&s),
+                PoolConfig {
+                    open_base: Duration::from_millis(50),
+                    busy_base: Duration::from_millis(50),
+                    ..PoolConfig::new(6)
+                },
+            ),
+        };
+        let patient = Fetcher::new(
+            vec![slot],
+            FetchConfig { wait: Duration::from_secs(5), cache_bytes: 8 << 20, ..FetchConfig::default() },
+        );
+        let r = assemble(&nzb(vec![file]), &patient, 0).await.unwrap();
+        assert_eq!(read_all(&r).await, film);
     }
 
     #[tokio::test]

@@ -191,7 +191,12 @@ mod tests {
         };
         let fetcher = Fetcher::new(
             vec![slot],
-            FetchConfig { attempts: 2, backoff: Duration::from_millis(10), cache_bytes: 1 << 20 },
+            FetchConfig {
+                attempts: 2,
+                backoff: Duration::from_millis(10),
+                wait: Duration::from_millis(100),
+                cache_bytes: 1 << 20,
+            },
         );
         (s, layout, fetcher)
     }

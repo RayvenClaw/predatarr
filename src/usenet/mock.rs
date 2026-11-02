@@ -35,6 +35,8 @@ pub struct Stats {
     pub bodies: AtomicUsize,
     /// Most command lines that arrived in a single read (shows pipelining).
     pub max_batch: AtomicUsize,
+    /// Connections turned away by the connection cap.
+    pub refused: AtomicUsize,
 }
 
 #[derive(Default)]
@@ -43,6 +45,12 @@ pub struct MockServer {
     faults: Mutex<HashMap<String, Fault>>,
     auth: Mutex<Option<(String, String)>>,
     greeting: AtomicU16,
+    /// The next this many `BODY`/`STAT` commands, on any connection, are answered with
+    /// `limit_code` and the connection is closed (a provider that throttles).
+    limit_left: AtomicUsize,
+    limit_code: AtomicU16,
+    /// Connections beyond this many open ones are greeted with `502` and closed (0 = no cap).
+    conn_cap: AtomicUsize,
     pub stats: Stats,
     /// How long every article body takes, to play a slow provider.
     pub body_delay: Mutex<std::time::Duration>,
@@ -82,6 +90,17 @@ impl MockServer {
         self.greeting.store(code, Ordering::Relaxed);
     }
 
+    /// Answers the next `n` `BODY`/`STAT` commands with `code` and closes the connection.
+    pub fn limit_next(&self, n: usize, code: u16) {
+        self.limit_code.store(code, Ordering::SeqCst);
+        self.limit_left.store(n, Ordering::SeqCst);
+    }
+
+    /// Turns away every connection beyond `n` open ones with `502 too many connections`.
+    pub fn cap_connections(&self, n: usize) {
+        self.conn_cap.store(n, Ordering::SeqCst);
+    }
+
     /// A new connection to this server: the returned end is the client's.
     pub fn connect(self: &Arc<Self>) -> DuplexStream {
         let (client, server) = duplex(1 << 20);
@@ -101,6 +120,12 @@ impl MockServer {
         self.stats.accepted.fetch_add(1, Ordering::SeqCst);
         let _guard = Open(Arc::clone(&self));
 
+        let cap = self.conn_cap.load(Ordering::SeqCst);
+        if cap > 0 && now > cap {
+            self.stats.refused.fetch_add(1, Ordering::SeqCst);
+            let _ = io.write_all(b"502 too many connections\r\n").await;
+            return;
+        }
         let code = self.greeting.load(Ordering::Relaxed);
         if io.write_all(format!("{code} mock ready\r\n").as_bytes()).await.is_err() {
             return;
@@ -182,6 +207,11 @@ impl MockServer {
             "BODY" | "STAT" => {
                 if !*authed {
                     return Reply::Line("480 authentication required".into());
+                }
+                let limited = self.limit_left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+                if limited.is_ok() {
+                    let code = self.limit_code.load(Ordering::SeqCst);
+                    return Reply::Cut(format!("{code} too many connections\r\n").into_bytes());
                 }
                 let id = rest.trim().trim_start_matches('<').trim_end_matches('>');
                 let fault = self.faults.lock().unwrap().get(id).copied();

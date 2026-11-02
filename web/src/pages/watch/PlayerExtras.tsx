@@ -134,6 +134,7 @@ export function PlayerExtras({
   onSwitchAudio,
   onCanPlay,
   onFrame,
+  waitNote,
 }: {
   ready: Ready;
   audio: number | null;
@@ -141,6 +142,8 @@ export function PlayerExtras({
   /** Enough of the film arrived to show a picture. */
   onCanPlay?: () => void;
   onFrame?: () => void;
+  /** Why Usenet is not answering, while it is not. */
+  waitNote?: string | null;
 }) {
   const time = usePlayer(selectTime);
   const playback = usePlayer(selectPlayback);
@@ -233,6 +236,7 @@ export function PlayerExtras({
       {playback?.waiting && !paused && (
         <p role="status" className={s.waiting}>
           Waiting for Usenet…
+          {waitNote && <span className={s.waitNote}>{waitNote}</span>}
         </p>
       )}
     </>

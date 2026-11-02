@@ -51,6 +51,10 @@ pub enum ClientError {
     Auth,
     #[error("server not ready (status {0})")]
     Unavailable(u16),
+    /// The server turned the connection away or cut it off with a "try later" status: a connection
+    /// limit, a rate limit, a restart (400/502/503). Worth waiting out, unlike a refused login.
+    #[error("server is busy or limiting connections (status {0})")]
+    Busy(u16),
 }
 
 /// Why one article did not arrive.
@@ -62,12 +66,17 @@ pub enum ArticleError {
     /// The connection failed before or while the article arrived.
     #[error("connection failed")]
     Connection,
+    /// The provider answered with a "try later" status instead of the article.
+    #[error("provider is busy or limiting connections")]
+    Busy,
 }
 
 pub struct Connection<S> {
     io: S,
     inbuf: BytesMut,
     broken: bool,
+    /// What broke the connection, once it is broken.
+    cause: Option<ClientError>,
     /// An operation is in progress. If the future is dropped mid-way this stays set, because the
     /// stream then holds an unanswered command or half a body.
     busy: bool,
@@ -77,9 +86,14 @@ pub struct Connection<S> {
 impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     /// Reads the greeting and, with `auth` = (user, password), logs in.
     pub async fn open(io: S, auth: Option<(&str, &str)>, t: Timeouts) -> Result<Self, ClientError> {
-        let mut c = Connection { io, inbuf: BytesMut::new(), broken: false, busy: false, t };
+        let mut c = Connection { io, inbuf: BytesMut::new(), broken: false, cause: None, busy: false, t };
         c.handshake(auth).await?;
         Ok(c)
+    }
+
+    /// What broke the connection, for the pool's diagnostics (never carries credentials).
+    pub fn cause(&self) -> Option<&ClientError> {
+        self.cause.as_ref()
     }
 
     /// Whether the connection must be dropped: it failed, or an operation on it never finished.
@@ -94,21 +108,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
 
     async fn handshake(&mut self, auth: Option<(&str, &str)>) -> Result<(), ClientError> {
         let greeting = self.read_status(self.t.status).await?;
-        if greeting.kind() != Kind::Ready {
-            return Err(ClientError::Unavailable(greeting.code));
+        match greeting.kind() {
+            Kind::Ready => {}
+            Kind::Busy => return Err(ClientError::Busy(greeting.code)),
+            _ => return Err(ClientError::Unavailable(greeting.code)),
         }
         let Some((user, pass)) = auth else { return Ok(()) };
         self.write(&authinfo_user_command(user).map_err(|_| ClientError::Auth)?).await?;
-        match self.read_status(self.t.status).await?.kind() {
+        let answer = self.read_status(self.t.status).await?;
+        match answer.kind() {
             Kind::Authenticated => return Ok(()),
             Kind::PasswordRequired => {}
             Kind::Denied => return Err(ClientError::Auth),
+            Kind::Busy => return Err(ClientError::Busy(answer.code)),
             _ => return Err(ClientError::Protocol("unexpected answer to AUTHINFO USER")),
         }
         self.write(&authinfo_pass_command(pass).map_err(|_| ClientError::Auth)?).await?;
-        match self.read_status(self.t.status).await?.kind() {
+        let answer = self.read_status(self.t.status).await?;
+        match answer.kind() {
             Kind::Authenticated => Ok(()),
             Kind::Denied => Err(ClientError::Auth),
+            Kind::Busy => Err(ClientError::Busy(answer.code)),
             _ => Err(ClientError::Protocol("unexpected answer to AUTHINFO PASS")),
         }
     }
@@ -160,11 +180,14 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
                     }
                     received = received.saturating_add(1);
                 }
-                Err(_) => {
-                    self.broken = true;
+                Err(e) => {
+                    let lost = match self.fail::<()>(e) {
+                        Err(ClientError::Busy(_)) => ArticleError::Busy,
+                        _ => ArticleError::Connection,
+                    };
                     for (i, _) in sendable.iter().skip(received) {
                         if let Some(slot) = out.get_mut(*i) {
-                            *slot = Err(ArticleError::Connection);
+                            *slot = Err(lost);
                         }
                     }
                     break;
@@ -182,6 +205,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         match status.kind() {
             Kind::Found => Ok(true),
             Kind::NoSuchArticle => Ok(false),
+            Kind::Busy => self.fail(ClientError::Busy(status.code)),
             _ => self.fail(ClientError::Protocol("unexpected answer to STAT")),
         }
     }
@@ -213,6 +237,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
 
     fn fail<T>(&mut self, e: ClientError) -> Result<T, ClientError> {
         self.broken = true;
+        self.cause = Some(e.clone());
         Err(e)
     }
 
@@ -222,6 +247,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         match status.kind() {
             Kind::BodyFollows => Ok(Ok(self.read_body().await?)),
             Kind::NoSuchArticle => Ok(Err(ArticleError::NotFound)),
+            Kind::Busy => Err(ClientError::Busy(status.code)),
             _ => Err(ClientError::Protocol("unexpected answer to BODY")),
         }
     }
@@ -386,8 +412,53 @@ mod tests {
     #[tokio::test]
     async fn an_unavailable_server_is_reported() {
         let (s, _) = server_with(1);
-        s.set_greeting(400);
-        assert_eq!(Connection::open(s.connect(), None, FAST).await.err(), Some(ClientError::Unavailable(400)));
+        // Not a "try later" status and not a greeting: the server is simply not usable.
+        s.set_greeting(500);
+        assert_eq!(Connection::open(s.connect(), None, FAST).await.err(), Some(ClientError::Unavailable(500)));
+    }
+
+    #[tokio::test]
+    async fn a_try_later_status_is_a_busy_server_not_a_refused_login() {
+        let (s, _) = server_with(1);
+        // At the greeting: a provider that is full says 502 (or 400/503) before anything else.
+        for code in [502, 400, 503] {
+            s.set_greeting(code);
+            assert_eq!(Connection::open(s.connect(), None, FAST).await.err(), Some(ClientError::Busy(code)));
+        }
+        s.set_greeting(200);
+        // At the login: the same words after AUTHINFO, from a hand-made server.
+        let (client, mut server) = tokio::io::duplex(1024);
+        tokio::spawn(async move {
+            server.write_all(b"200 hi\r\n").await.unwrap();
+            let mut line = [0u8; 64];
+            let _ = server.read(&mut line).await;
+            server.write_all(b"502 too many connections\r\n").await.unwrap();
+        });
+        let busy = Connection::open(client, Some(("bob", "x")), FAST).await.err();
+        assert_eq!(busy, Some(ClientError::Busy(502)));
+        // 481 stays what it was: the credentials are wrong.
+        s.require_auth("bob", "right");
+        assert_eq!(Connection::open(s.connect(), Some(("bob", "wrong")), FAST).await.err(), Some(ClientError::Auth));
+    }
+
+    #[tokio::test]
+    async fn a_try_later_answer_to_a_body_is_told_apart_and_breaks_the_connection() {
+        let (s, _) = server_with(3);
+        s.limit_next(1, 502);
+        let mut c = Connection::open(s.connect(), None, FAST).await.unwrap();
+        let got = c.bodies(&["m0@t", "m1@t", "m2@t"], 2).await;
+        assert!(got.iter().all(|r| *r == Err(ArticleError::Busy)), "{got:?}");
+        assert!(c.is_broken());
+        assert_eq!(c.cause(), Some(&ClientError::Busy(502)));
+        // A cut connection is not a limit.
+        s.fault("m0@t", Fault::CutAfter(10));
+        let mut d = Connection::open(s.connect(), None, FAST).await.unwrap();
+        assert_eq!(d.bodies(&["m0@t"], 1).await[0], Err(ArticleError::Connection));
+        assert!(matches!(d.cause(), Some(ClientError::Io(_))));
+        // STAT too.
+        s.limit_next(1, 400);
+        let mut e = Connection::open(s.connect(), None, FAST).await.unwrap();
+        assert_eq!(e.stat("m1@t").await, Err(ClientError::Busy(400)));
     }
 
     #[tokio::test]

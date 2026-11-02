@@ -157,17 +157,40 @@ The provider's total limit must cover predatarr **and** SABnzbd, which share the
 - A **provider** has: name, host, port (default 563), username, password, `max_connections`,
   `pipeline_depth`, `priority` (0 = primary, 1 = backup), `enabled`, optional extra CA (PEM).
 - **Pool** per provider. Permits = `max_connections` (a semaphore, so the cap holds under any
-  concurrency). Idle connections are reused (LIFO) and dropped after 60 s idle or when broken. The
-  circuit breaker opens after 5 consecutive connection failures (immediately on a credential error)
-  and stays open 30 s, growing to 5 min; then one probe connection is allowed (half-open).
+  concurrency). Idle connections are reused (LIFO) and dropped after 60 s idle or when broken.
+- **Three kinds of trouble, three answers** (one breaker pause used to refuse every read, so each
+  stream started during it failed at once):
+  - *A connection breaks or cannot be made* (reset, timeout, refused): the **circuit breaker**
+    opens after 5 in a row, for 5 s, doubling to 2 min; then one probe connection is allowed
+    (half-open). Failures that arrive while it is open change nothing (11 broken connections used to
+    double a 30 s pause to 5 min), and neither does a request that was already running closing it:
+    only the probe does.
+  - *The server says "try later"* (`400`, `502`, `503`: a connection or rate limit, a restart;
+    `502` is how providers say "too many connections", so it is not read as a wrong password): the
+    pool puts **dialing on hold** for 2 s, doubling with each one in a row up to 2 min, and goes back
+    to 2 s after a request goes through. Idle connections keep being used, the breaker stays
+    closed, and no new connection is attempted during the hold.
+  - *The login is refused* (`481`, `482`): the breaker opens at once for 60 s, doubling to 2 min.
+    Nothing waits for it.
+  Every pause is logged once at `warn` with the provider's name and the reason (`usenet provider
+  paused …`, `… answered try later …`), and the latest cause stays in the pool snapshot
+  (`last_error`, `throttled`, `dial_hold_retry_in_ms`).
 - **Scheduler** `Fetcher::article(id, priority) -> Result<Bytes, ArticleError>`:
   1. cache hit → return;
   2. coalesce with an identical in-flight request;
-  3. for each provider in priority order (primaries before backups): up to 3 attempts with 0.2 s /
-     0.6 s backoff plus jitter on connection errors, each on a fresh connection; `430` skips to the
-     next provider at once;
+  3. for each provider in priority order (primaries before backups): up to 4 tries with 0.25 s /
+     0.5 s / 1 s backoff plus jitter on connection errors, each on a fresh connection; `430` skips
+     to the next provider at once. When the pool says it is paused (breaker open, dialing on hold)
+     it also says for how long, and a `Blocking` read **waits that out** and asks again, up to 20 s
+     in all per provider (`FetchConfig::wait`). Waiting costs no try, so a limit that lasts a few
+     answers never turns into a failure; a `Readahead` prefetch does not wait (the read that needs
+     the article will), and a health check (`stat`) does not either. A pause longer than the
+     remaining budget, or a refused login, ends the provider at once;
   4. decode yEnc; a CRC error counts as a failed attempt and moves to the next provider;
-  5. every provider failed → `Missing` (the reader zero-fills and counts it).
+  5. no provider has it → `Missing` (the reader zero-fills and counts it); some provider could not
+     be asked and none had it → `Unavailable` (zero-filled and counted apart, and when it keeps a
+     whole release from opening the failure is `usenet_unavailable`: "try again in a minute", never
+     "incomplete").
   Priorities: `Blocking` > `Readahead` > `Background`. A waiting `Blocking` request takes the next
   free permit before any `Readahead` one. Dropping a request's future cancels it.
 - **Hedging** (later in M1): a `Blocking` request that is slower than 2× the provider's p95 is
@@ -605,7 +628,10 @@ our own CSS module and the public `--media-*` custom properties.
   stalls."
 - While playing the page keeps polling every 5 s, which also keeps the server's idle reaper away,
   and shows the live gap counters (articles missing or unavailable, bytes zero-filled).
-- A stalled video (`waiting`) shows "Waiting for Usenet…" over the picture.
+- A stalled video (`waiting`) shows "Waiting for Usenet…" over the picture. When no provider can serve,
+  the same text says why and when the next try is: not answering (`breaker`, `retry_in_ms`) or, after a
+  "try later" answer, on hold (`hold_ms`). A read waits out such a pause (20 s at most), so the wait is
+  the normal case there and the note is what makes it readable.
 
 ### 12.5 Leaving and resuming
 

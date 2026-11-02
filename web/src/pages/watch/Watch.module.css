@@ -234,6 +234,10 @@
   pointer-events: none;
 }
 
+.waitNote {
+  display: block;
+}
+
 .audioWrap[data-visible="false"] {
   opacity: 0;
   visibility: hidden;

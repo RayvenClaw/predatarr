@@ -49,9 +49,13 @@ pub enum Kind {
     Authenticated,
     /// 480: log in first.
     AuthRequired,
-    /// 481/482/502: credentials refused or access denied.
+    /// 481/482: credentials refused.
     Denied,
-    /// 400/403/500-series and anything else a connection should not be reused after.
+    /// 400/502/503: the server cannot serve this connection right now (too many connections, a
+    /// rate limit, a restart). Providers use 502 for both a connection limit and a refusal, so it
+    /// is waited out rather than taken for a wrong password; 481/482 are the login refusals.
+    Busy,
+    /// 403/500-series and anything else a connection should not be reused after.
     Fatal,
     /// A code this client never asks for.
     Other,
@@ -68,8 +72,9 @@ impl Status {
             381 => Kind::PasswordRequired,
             281 => Kind::Authenticated,
             480 => Kind::AuthRequired,
-            481 | 482 | 502 => Kind::Denied,
-            400 | 403 | 500..=599 => Kind::Fatal,
+            481 | 482 => Kind::Denied,
+            400 | 502 | 503 => Kind::Busy,
+            403 | 500..=599 => Kind::Fatal,
             _ => Kind::Other,
         }
     }
@@ -229,8 +234,12 @@ mod tests {
         assert_eq!(s.text, "0 <a@b> body follows");
         assert_eq!(parse_status(b"430").unwrap().kind(), Kind::NoSuchArticle);
         assert_eq!(parse_status(b"481 bad").unwrap().kind(), Kind::Denied);
-        assert_eq!(parse_status(b"502 x").unwrap().kind(), Kind::Denied);
-        assert_eq!(parse_status(b"400 shutting down").unwrap().kind(), Kind::Fatal);
+        assert_eq!(parse_status(b"482 x").unwrap().kind(), Kind::Denied);
+        for busy in [&b"502 too many connections"[..], b"400 shutting down", b"503 fault"] {
+            assert_eq!(parse_status(busy).unwrap().kind(), Kind::Busy, "{busy:?}");
+        }
+        assert_eq!(parse_status(b"403 no").unwrap().kind(), Kind::Fatal);
+        assert_eq!(parse_status(b"500 boom").unwrap().kind(), Kind::Fatal);
         assert_eq!(parse_status(b"223 0 <a@b>").unwrap().kind(), Kind::Found);
         assert_eq!(parse_status(b"200 hello").unwrap().kind(), Kind::Ready);
         assert_eq!(parse_status(b"211 x").unwrap().kind(), Kind::Other);

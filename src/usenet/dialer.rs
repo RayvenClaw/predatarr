@@ -82,7 +82,7 @@ pub fn build_fetcher(
         match TlsDialer::new(p) {
             Ok(d) => slots.push(ProviderSlot {
                 name: p.name.clone(),
-                pool: Pool::new(d, PoolConfig::new(p.max_connections.clamp(1, 100))),
+                pool: Pool::named(&p.name, d, PoolConfig::new(p.max_connections.clamp(1, 100))),
             }),
             Err(e) => errors.push((p.name.clone(), e)),
         }

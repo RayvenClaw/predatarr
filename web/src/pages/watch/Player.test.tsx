@@ -370,6 +370,22 @@ describe("sameCaption", () => {
 });
 
 describe("status, position and lock screen", () => {
+  it("says why it waits when Usenet asked to try later", () => {
+    player.set({ playback: { paused: false, waiting: true } });
+    render(
+      <Player
+        id="s1"
+        ready={ready()}
+        initialAudio={0}
+        startAt={0}
+        waitNote="Usenet asked predatarr to try later."
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe(
+      "Waiting for Usenet…Usenet asked predatarr to try later.",
+    );
+  });
+
   it("says it is waiting for Usenet while the picture stalls", () => {
     player.set({ playback: { paused: false, waiting: true } });
     setup();
