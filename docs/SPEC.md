@@ -621,6 +621,9 @@ multicast addresses are refused, in the URL of every scheme and for every VPN se
 - **Fail closed.** A proxy that is down or cannot be read fails the connection. Nothing falls back to direct.
   A proxy in use cannot be deleted (409 `proxy_in_use`), and changing the Usenet proxy ends running streams,
   so none keeps the old path.
+- **Nothing ambient.** `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` of the environment are ignored by every outbound
+  client: only a saved proxy is a route out. An indexer that has a proxy is not looked up on this host either:
+  its name goes to the proxy, and for the address check on its release links it counts as public.
 - **The stored key.** Over https a proxy carries a verified tunnel and cannot read an indexer's key, so
   choosing one needs no key. An indexer with `allow_http` on is another matter: a plain request, or a release
   link fetched in the clear, shows the proxy the key, so a new proxy (or `allow_http` switched on under one)

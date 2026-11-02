@@ -504,9 +504,17 @@ impl Indexers {
     pub async fn download_client(&self, ix: &IndexerRow, link: &str) -> Option<(HttpClient, bool)> {
         Url::parse(link).ok()?;
         let base = Url::parse(&ix.base_url).ok()?;
-        let public_only = !self.is_local(ix, &base).await;
+        let proxied = ix.proxy_id.is_some() || ix.legacy_proxy_url_enc.is_some();
+        // The proxy resolves a proxied indexer's name, so this host must not ask its own resolver:
+        // that would show the name to the network the proxy hides it from. The proxy's view of the
+        // name is unknown here, so it counts as public, the stricter side.
+        let public_only = if proxied && matches!(base.host(), Some(url::Host::Domain(_))) {
+            true
+        } else {
+            !self.is_local(ix, &base).await
+        };
         // Any proxy, and a broken one too: `client_for` refuses that rather than going direct.
-        if public_only && ix.proxy_id.is_none() && ix.legacy_proxy_url_enc.is_none() {
+        if public_only && !proxied {
             let public = self.public.get_or_init(|| {
                 self.http
                     .public_only()
@@ -1478,6 +1486,25 @@ mod tests {
         }
         let row = IndexerRow { id: 2, base_url: "http://192.168.0.2/".to_owned(), ..test_row() };
         assert!(!ix.download_client(&row, "http://192.168.0.3/get/1").await.unwrap().1);
+    }
+
+    /// The proxy resolves a proxied indexer's name. Asking this host's resolver too would show the
+    /// name to the network the proxy is there to hide it from.
+    #[tokio::test]
+    async fn a_proxied_indexers_name_is_not_looked_up_here() {
+        let ix = service().await;
+        let proxy = crate::proxy::Endpoint::parse("http://127.0.0.1:3128").unwrap();
+        let sealed = crate::proxy::seal(&ix.key, 7, &proxy);
+        let row = IndexerRow {
+            id: 1,
+            base_url: "http://localhost:9696/".to_owned(),
+            proxy_id: Some(7),
+            proxy_url_enc: Some(sealed),
+            ..test_row()
+        };
+        let (_, public_only) = ix.download_client(&row, "http://localhost:9696/get/1").await.unwrap();
+        assert!(public_only, "this host's answer for the name says nothing about the proxy's view");
+        assert!(ix.on_lan.lock().unwrap().is_empty(), "the name was looked up on this host");
     }
 
     #[tokio::test]

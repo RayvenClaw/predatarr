@@ -312,6 +312,9 @@ impl HttpClient {
             roots.extend(certs);
         }
         let mut builder = reqwest::Client::builder()
+            // Only the proxy a user saved is a route out; HTTP_PROXY and ALL_PROXY of the environment
+            // are not. One would also resolve names at the proxy, past the address guard below.
+            .no_proxy()
             .tls_backend_rustls()
             .tls_certs_only(roots)
             .redirect(reqwest::redirect::Policy::none())
@@ -747,6 +750,48 @@ fn backoff(attempt: u32) -> Duration {
 mod tests {
     use super::*;
 
+    const CHILD: &str = "PREDATARR_TEST_AMBIENT_PROXY_CHILD";
+
+    /// Runs in a child process that has `HTTP_PROXY` set: the parent below listens there.
+    #[tokio::test]
+    async fn ambient_proxy_child() {
+        if std::env::var_os(CHILD).is_none() {
+            return;
+        }
+        let client = HttpClient::new(None).unwrap();
+        let _ = client.reqwest().get("http://203.0.113.9/").timeout(Duration::from_secs(2)).send().await;
+    }
+
+    /// The environment's proxy variables are not a route out: a direct client goes where its settings
+    /// say, with its address guard on the names it resolves, or nowhere.
+    #[tokio::test]
+    async fn a_direct_client_ignores_the_proxy_variables_of_its_environment() {
+        let ambient = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", ambient.local_addr().unwrap());
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "arr::client::tests::ambient_proxy_child", "--test-threads", "1"])
+            .env(CHILD, "1")
+            .env("HTTP_PROXY", &url)
+            .env("http_proxy", &url)
+            .env("ALL_PROXY", &url)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let reached = tokio::time::timeout(Duration::from_secs(5), ambient.accept()).await.is_ok();
+        let _ = tokio::task::spawn_blocking(move || child.wait()).await;
+        assert!(!reached, "the client connected to the proxy named by the environment");
+    }
+
+    /// The other half: a saved proxy is still the way out for the client made to use it.
+    #[tokio::test]
+    async fn a_client_made_for_a_proxy_still_goes_through_it() {
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", proxy.local_addr().unwrap());
+        let client = HttpClient::new(None).unwrap().through(&url).unwrap();
+        let send = client.reqwest().get("http://203.0.113.9/").timeout(Duration::from_secs(2)).send();
+        let (accepted, _) = tokio::join!(tokio::time::timeout(Duration::from_secs(5), proxy.accept()), send);
+        assert!(accepted.is_ok(), "the proxy was not used");
+    }
     #[test]
     fn addresses_behind_an_ipv6_prefix_count_as_what_they_hold() {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();
