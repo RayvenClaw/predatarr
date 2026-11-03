@@ -342,6 +342,7 @@ pub async fn run(db: &SqlitePool, data_dir: &Path, _running: Running) -> Result<
         }
         Err(e) => {
             tracing::error!(error = %e, "writing a database snapshot failed");
+            crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::BackupFailed).detail(e.code()));
             sqlx::query("UPDATE backup_schedule SET last_error = ? WHERE id = 1").bind(e.code()).execute(db).await?;
         }
     }

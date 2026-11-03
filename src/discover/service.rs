@@ -592,7 +592,13 @@ impl Discovery {
                 return Err(e.into());
             }
         };
+        let waiting_before = self.waiting().await;
         let result = self.run_inner(now).await;
+        if let (Some(before), Some(after)) = (waiting_before, self.waiting().await) {
+            for _ in before..after.min(before.saturating_add(1000)) {
+                crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::DiscoveryProposed));
+            }
+        }
         let mut report = match result {
             Ok(r) => r,
             Err(e) => {
@@ -610,6 +616,12 @@ impl Discovery {
         self.emit("run_finished", Some(&report.outcome));
         finished?;
         Ok(report)
+    }
+
+    /// Titles waiting for approval; `None` when the count cannot be read (then nothing is told).
+    async fn waiting(&self) -> Option<i64> {
+        let counts = db::state_counts(&self.deps.db).await.ok()?;
+        Some(counts.iter().filter(|(s, _)| s == State::Proposed.as_str()).map(|(_, n)| *n).sum())
     }
 
     async fn run_inner(&self, now: i64) -> Result<RunReport, BoxError> {

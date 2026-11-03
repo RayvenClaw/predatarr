@@ -955,6 +955,9 @@ impl Offer<'_> {
         if created && auto {
             *daily_left -= 1;
         }
+        if created {
+            crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::QueueAction).instance(self.inst.id));
+        }
         Ok(created)
     }
 }

@@ -197,6 +197,7 @@ async fn guarded_code(
             db::audit(&st.db, now, actor, "two_factor_failed", None, json!({ "ip": ip.to_string() })).await?;
             if locks {
                 tracing::warn!(user_id, %ip, "two-factor codes locked after repeated failures");
+                crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::LoginLocked).detail("two_factor"));
                 db::audit(&st.db, now, actor, "two_factor_locked", None, json!({ "ip": ip.to_string() })).await?;
             }
         }

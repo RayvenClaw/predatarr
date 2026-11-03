@@ -11,7 +11,8 @@ export const SETTINGS_GROUPS = [
   {
     id: "connections",
     title: "Connections",
-    description: "The Usenet providers predatarr reads from and the proxies it goes out through.",
+    description:
+      "The Usenet providers predatarr reads from, the proxies it goes out through, and where it sends notifications.",
   },
   {
     id: "access",

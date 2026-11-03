@@ -50,6 +50,9 @@ import s from "./Settings.module.css";
 const loadConnections = () => import("./connections");
 const UsenetCard = lazy(() => loadConnections().then((m) => ({ default: m.UsenetCard })));
 const ProxiesCard = lazy(() => loadConnections().then((m) => ({ default: m.ProxiesCard })));
+const NotificationsCard = lazy(() =>
+  loadConnections().then((m) => ({ default: m.NotificationsCard })),
+);
 
 const PW_MIN = 12;
 const KEY_NAME_MAX = 64;
@@ -730,6 +733,7 @@ const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
   connections: [
     { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
     { id: "proxies", title: "Proxies", render: () => <ProxiesCard /> },
+    { id: "notifications", title: "Notifications", render: () => <NotificationsCard /> },
   ],
   access: [
     { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },

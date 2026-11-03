@@ -1,0 +1,375 @@
+//! Outbound notifications (docs/specs/notifications.md): ntfy, a webhook or email, through the
+//! saved proxies like every other outbound call.
+//!
+//! Code anywhere raises an [`Event`] with [`raise`], which never blocks and does nothing until
+//! [`start`] ran. The worker gathers events for a minute per kind and instance, so a burst becomes
+//! one message with a count, and sends a kind again at most every ten minutes. A message names no
+//! release, folder, title, provider, user or address: only counts and the instance's own name.
+
+pub mod channel;
+pub mod deliver;
+pub mod smtp;
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use tokio::sync::mpsc;
+use utoipa::ToSchema;
+
+use crate::arr::HttpClient;
+use crate::db::notify as db;
+use crate::secrets::SecretKey;
+
+/// What can be notified about. Each channel picks its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Items used every search attempt without a fix.
+    ItemsExhausted,
+    /// Queue automation proposed or took an import or removal.
+    QueueAction,
+    /// A Usenet provider was paused after repeated failures.
+    UsenetPaused,
+    /// A paused Usenet provider answers again.
+    UsenetBack,
+    /// A scheduled database snapshot failed.
+    BackupFailed,
+    /// Sign-in or two-factor codes were locked after repeated failures.
+    LoginLocked,
+    /// Discovery found titles that wait for approval.
+    DiscoveryProposed,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 7] = [
+        Kind::ItemsExhausted,
+        Kind::QueueAction,
+        Kind::UsenetPaused,
+        Kind::UsenetBack,
+        Kind::BackupFailed,
+        Kind::LoginLocked,
+        Kind::DiscoveryProposed,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::ItemsExhausted => "items_exhausted",
+            Kind::QueueAction => "queue_action",
+            Kind::UsenetPaused => "usenet_paused",
+            Kind::UsenetBack => "usenet_back",
+            Kind::BackupFailed => "backup_failed",
+            Kind::LoginLocked => "login_locked",
+            Kind::DiscoveryProposed => "discovery_proposed",
+        }
+    }
+
+    /// Something is wrong and may need a hand, rather than news.
+    pub fn urgent(self) -> bool {
+        matches!(self, Kind::UsenetPaused | Kind::BackupFailed | Kind::LoginLocked)
+    }
+
+    /// The GUI page about it, under the base path.
+    fn page(self) -> &'static str {
+        match self {
+            Kind::ItemsExhausted => "/findings",
+            Kind::QueueAction => "/downloads",
+            Kind::UsenetPaused | Kind::UsenetBack => "/streams",
+            Kind::BackupFailed => "/settings/data",
+            Kind::LoginLocked => "/settings/system",
+            Kind::DiscoveryProposed => "/discovery",
+        }
+    }
+}
+
+/// One thing that happened. `detail` is a fixed code from the code that raised it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Event {
+    pub kind: Kind,
+    pub instance_id: Option<i64>,
+    pub detail: &'static str,
+}
+
+impl Event {
+    pub fn new(kind: Kind) -> Self {
+        Self { kind, instance_id: None, detail: "" }
+    }
+
+    pub fn instance(mut self, id: i64) -> Self {
+        self.instance_id = Some(id);
+        self
+    }
+
+    pub fn detail(mut self, detail: &'static str) -> Self {
+        self.detail = detail;
+        self
+    }
+}
+
+/// What a channel sends: the same text for every kind of channel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Message {
+    pub event: &'static str,
+    pub title: String,
+    pub body: String,
+    pub count: u32,
+    pub instance: Option<String>,
+    pub urgent: bool,
+    /// The GUI page, when predatarr knows its public address (`PREDATARR_PUBLIC_ORIGIN`).
+    pub link: Option<String>,
+    pub at: i64,
+}
+
+fn plural(n: u32, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
+/// The words for `count` events of one kind on one instance. Fixed text plus numbers and the
+/// instance's name: nothing a release, a person or the network supplied.
+pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&str>, at: i64) -> Message {
+    let on = instance.map(|n| format!(" on {n}")).unwrap_or_default();
+    let (title, body) = match e.kind {
+        Kind::ItemsExhausted => (
+            "Items out of search attempts".to_owned(),
+            format!("{}{on} used every search attempt without a fix.", plural(count, "item", "items")),
+        ),
+        Kind::QueueAction => (
+            "Downloads handled".to_owned(),
+            format!(
+                "Queue automation proposed or took {}{on}.",
+                plural(count, "import or removal", "imports or removals")
+            ),
+        ),
+        Kind::UsenetPaused => (
+            "Usenet provider paused".to_owned(),
+            if count == 1 {
+                "A Usenet provider was paused after repeated failures.".to_owned()
+            } else {
+                format!("Usenet providers were paused {count} times after repeated failures.")
+            },
+        ),
+        Kind::UsenetBack => ("Usenet provider back".to_owned(), "A paused Usenet provider answers again.".to_owned()),
+        Kind::BackupFailed => (
+            "Database snapshot failed".to_owned(),
+            match e.detail {
+                "disk_full" => "A scheduled database snapshot failed: the disk is full.".to_owned(),
+                _ => "A scheduled database snapshot failed. The log says why.".to_owned(),
+            },
+        ),
+        Kind::LoginLocked => (
+            "Sign-in locked".to_owned(),
+            match e.detail {
+                "two_factor" => format!(
+                    "Two-factor codes were locked after repeated wrong codes ({}).",
+                    plural(count, "time", "times")
+                ),
+                _ => format!("Sign-in was locked after repeated failures ({}).", plural(count, "time", "times")),
+            },
+        ),
+        Kind::DiscoveryProposed => (
+            "New titles to approve".to_owned(),
+            format!("Discovery found {} waiting for approval.", plural(count, "title", "titles")),
+        ),
+    };
+    Message {
+        event: e.kind.as_str(),
+        title,
+        body,
+        count,
+        instance: instance.map(str::to_owned),
+        urgent: e.kind.urgent(),
+        link: origin.map(|o| format!("{}{}", o.trim_end_matches('/'), e.kind.page())),
+        at,
+    }
+}
+
+/// A test message, from the GUI's Test button.
+pub fn test_message(origin: Option<&str>, at: i64) -> Message {
+    Message {
+        event: "test",
+        title: "predatarr test".to_owned(),
+        body: "This channel works.".to_owned(),
+        count: 1,
+        instance: None,
+        urgent: false,
+        link: origin.map(|o| o.trim_end_matches('/').to_owned()),
+        at,
+    }
+}
+
+/// Events waiting for the worker; past this, new ones are dropped (a count is lost, not memory).
+const QUEUE: usize = 1024;
+/// How long events of one kind are gathered into one message.
+const GATHER: Duration = Duration::from_secs(60);
+/// The shortest time between two messages of one kind and instance.
+const GAP: i64 = 600;
+/// How often the worker looks for gathered events that are due.
+const TICK: Duration = Duration::from_secs(5);
+/// How long a send may take, retries included.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+
+static SINK: OnceLock<mpsc::Sender<Event>> = OnceLock::new();
+
+/// Note that `event` happened. Never blocks; a no-op before [`start`] and when the queue is full.
+pub fn raise(event: Event) {
+    if let Some(tx) = SINK.get() {
+        let _ = tx.try_send(event);
+    }
+}
+
+/// Everything a send needs besides the channel.
+#[derive(Clone)]
+pub struct Sender {
+    pub db: SqlitePool,
+    pub key: Arc<SecretKey>,
+    pub http: HttpClient,
+    /// `PREDATARR_PUBLIC_ORIGIN` plus the base path, for links.
+    pub origin: Option<String>,
+}
+
+impl Sender {
+    /// Sends `msg` on channel `row` and records the result on it. The error is a stable code.
+    pub async fn send(&self, row: &db::ChannelRow, msg: &Message) -> Result<(), &'static str> {
+        let result = match tokio::time::timeout(SEND_TIMEOUT, deliver::send(self, row, msg)).await {
+            Ok(r) => r,
+            Err(_) => Err("timeout"),
+        };
+        match result {
+            Ok(()) => tracing::info!(channel = row.id, event = msg.event, "notification sent"),
+            Err(code) => tracing::warn!(channel = row.id, event = msg.event, error = code, "notification failed"),
+        }
+        if let Err(e) = db::record(&self.db, row.id, result.err(), crate::now()).await {
+            tracing::warn!(error = %e, "recording a notification result failed");
+        }
+        result
+    }
+}
+
+struct Gathered {
+    count: u32,
+    since: tokio::time::Instant,
+}
+
+/// Starts the worker; once per process (later calls only log).
+pub fn start(sender: Sender) {
+    let (tx, rx) = mpsc::channel(QUEUE);
+    if SINK.set(tx).is_err() {
+        tracing::warn!("the notification worker was already started");
+        return;
+    }
+    tokio::spawn(run(sender, rx));
+}
+
+async fn run(sender: Sender, mut rx: mpsc::Receiver<Event>) {
+    let mut gathered: HashMap<Event, Gathered> = HashMap::new();
+    let mut last_sent: HashMap<Event, i64> = HashMap::new();
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            got = rx.recv() => match got {
+                Some(e) => {
+                    let g = gathered.entry(e).or_insert(Gathered { count: 0, since: tokio::time::Instant::now() });
+                    g.count = g.count.saturating_add(1);
+                }
+                None => return,
+            },
+            _ = tick.tick() => {
+                let now = crate::now();
+                let due: Vec<Event> = gathered
+                    .iter()
+                    .filter(|(e, g)| {
+                        g.since.elapsed() >= GATHER && last_sent.get(*e).is_none_or(|&at| now - at >= GAP)
+                    })
+                    .map(|(e, _)| *e)
+                    .collect();
+                for e in due {
+                    let Some(g) = gathered.remove(&e) else { continue };
+                    last_sent.insert(e, now);
+                    if let Err(err) = flush(&sender, &e, g.count, now).await {
+                        tracing::warn!(error = %err, "sending notifications failed");
+                    }
+                }
+                last_sent.retain(|_, at| now - *at < GAP);
+            }
+        }
+    }
+}
+
+/// The channels that want `kind`, enabled ones only.
+pub fn wants(row: &db::ChannelRow, kind: Kind) -> bool {
+    row.enabled && serde_json::from_str::<Vec<Kind>>(&row.events).is_ok_and(|k| k.contains(&kind))
+}
+
+async fn flush(sender: &Sender, e: &Event, count: u32, now: i64) -> Result<(), sqlx::Error> {
+    let channels: Vec<_> = db::list(&sender.db).await?.into_iter().filter(|r| wants(r, e.kind)).collect();
+    if channels.is_empty() {
+        return Ok(());
+    }
+    let instance = match e.instance_id {
+        Some(id) => crate::db::library::get_instance(&sender.db, id).await?.map(|r| r.name),
+        None => None,
+    };
+    let msg = message(e, count, instance.as_deref(), sender.origin.as_deref(), now);
+    for row in &channels {
+        let _ = sender.send(row, &msg).await;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_hold_counts_and_the_instance_name_only() {
+        let e = Event::new(Kind::ItemsExhausted).instance(3);
+        let m = message(&e, 4, Some("Sonarr"), Some("https://p.example/pdr/"), 99);
+        assert_eq!(m.body, "4 items on Sonarr used every search attempt without a fix.");
+        assert_eq!(m.link.as_deref(), Some("https://p.example/pdr/findings"));
+        assert_eq!((m.event, m.count, m.urgent, m.at), ("items_exhausted", 4, false, 99));
+        let one = message(&Event::new(Kind::DiscoveryProposed), 1, None, None, 1);
+        assert_eq!((one.body.as_str(), one.link), ("Discovery found 1 title waiting for approval.", None));
+        let full = message(&Event::new(Kind::BackupFailed).detail("disk_full"), 1, None, None, 1);
+        assert!(full.body.contains("disk is full") && full.urgent);
+        let tf = message(&Event::new(Kind::LoginLocked).detail("two_factor"), 2, None, None, 1);
+        assert_eq!(tf.body, "Two-factor codes were locked after repeated wrong codes (2 times).");
+    }
+
+    #[test]
+    fn every_kind_has_words_and_a_page() {
+        for k in Kind::ALL {
+            let m = message(&Event::new(k), 2, Some("X"), Some("https://h"), 1);
+            assert!(!m.title.is_empty() && !m.body.is_empty() && m.link.unwrap().starts_with("https://h/"));
+            let json = serde_json::to_value(k).unwrap();
+            assert_eq!(json, k.as_str());
+        }
+    }
+
+    #[test]
+    fn a_channel_wants_only_its_kinds_and_only_when_on() {
+        let row = |events: &str, enabled| db::ChannelRow {
+            id: 1,
+            name: "n".into(),
+            kind: "ntfy".into(),
+            config_enc: vec![],
+            summary: String::new(),
+            events: events.into(),
+            enabled,
+            allow_http: false,
+            proxy_id: None,
+            proxy_url_enc: None,
+            last_sent_at: None,
+            last_error: None,
+            last_error_at: None,
+            created_at: 0,
+            updated_at: 0,
+        };
+        assert!(wants(&row(r#"["backup_failed"]"#, true), Kind::BackupFailed));
+        assert!(!wants(&row(r#"["backup_failed"]"#, false), Kind::BackupFailed));
+        assert!(!wants(&row(r#"["usenet_back"]"#, true), Kind::BackupFailed));
+        assert!(!wants(&row("not json", true), Kind::BackupFailed));
+    }
+}

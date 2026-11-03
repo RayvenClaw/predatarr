@@ -360,6 +360,7 @@ impl<D: Dialer> Pool<D> {
                 reason = error,
                 "usenet provider paused after repeated failures"
             );
+            crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::UsenetPaused));
         }
     }
 
@@ -369,6 +370,7 @@ impl<D: Dialer> Pool<D> {
         lock(&self.hold).backoff = self.cfg.busy_base;
         if lock(&self.breaker).success(&self.cfg) {
             tracing::info!(provider = %self.name, "usenet provider answers again");
+            crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::UsenetBack));
         }
     }
 

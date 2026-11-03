@@ -1686,6 +1686,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every channel. */
+        get: operations["list_channels"];
+        put?: never;
+        /** Adds a channel. */
+        post: operations["create_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes a channel. Without `config` the stored one stays, and must still pass under the new
+         *     `allow_http`.
+         */
+        put: operations["update_channel"];
+        post?: never;
+        delete: operations["delete_channel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a test message now, also on a channel that is switched off. */
+        post: operations["test_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nzb-library": {
         parameters: {
             query?: never;
@@ -3476,6 +3531,44 @@ export interface components {
             name: string;
             subs: components["schemas"]["SubCategoryOut"][];
         };
+        ChannelIn: {
+            /** @description Allow an `http://` address (a server on your own network). Off: https only. */
+            allow_http?: boolean;
+            config?: components["schemas"]["Config"] | null;
+            enabled?: boolean;
+            /** @description What it is told about; each kind at most once. */
+            events: components["schemas"]["Kind"][];
+            name: string;
+            /**
+             * Format: int64
+             * @description A saved proxy to send through. If it cannot be used, nothing is sent.
+             */
+            proxy_id?: number | null;
+        };
+        ChannelOut: {
+            allow_http: boolean;
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            events: components["schemas"]["Kind"][];
+            /** Format: int64 */
+            id: number;
+            /** @description `ntfy`, `webhook` or `email`. */
+            kind: string;
+            /** @description The last send's failure code, until one goes through. */
+            last_error?: string | null;
+            /** Format: int64 */
+            last_error_at?: number | null;
+            /** Format: int64 */
+            last_sent_at?: number | null;
+            name: string;
+            /** Format: int64 */
+            proxy_id?: number | null;
+            /** @description The server it sends to, without a topic, path, token or address. */
+            summary: string;
+            /** Format: int64 */
+            updated_at: number;
+        };
         CheckStarted: {
             /** Format: int64 */
             item_id: number;
@@ -3589,6 +3682,31 @@ export interface components {
         };
         /** @enum {string} */
         Confidence: "confirmed" | "inferred" | "conflict" | "unmapped";
+        /** @description A channel's settings, write-only: the API never returns them. */
+        Config: {
+            /** @enum {string} */
+            kind: "ntfy";
+            /** @description An access token for a protected topic. */
+            token?: string | null;
+            url: string;
+        } | {
+            /** @enum {string} */
+            kind: "webhook";
+            /** @description Signs each body: `X-Predatarr-Signature: sha256=<HMAC of "<timestamp>.<body>">`. */
+            secret?: string | null;
+            url: string;
+        } | {
+            from: string;
+            host: string;
+            /** @enum {string} */
+            kind: "email";
+            password?: string | null;
+            /** Format: int32 */
+            port: number;
+            security: components["schemas"]["SmtpSecurity"];
+            to: string[];
+            username?: string | null;
+        };
         ConfigBackup: {
             /** @description Exported for reference; restore leaves rules alone because they point at Sonarr instance ids. */
             discovery_rules?: components["schemas"]["BackupRule"][];
@@ -5687,6 +5805,11 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        /**
+         * @description What can be notified about. Each channel picks its own.
+         * @enum {string}
+         */
+        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -6169,6 +6292,12 @@ export interface components {
             /** Format: int64 */
             id: number;
             name: string;
+        };
+        NotifyTestResult: {
+            code?: string | null;
+            /** @description What happened, in words that are safe to show. */
+            message: string;
+            ok: boolean;
         };
         NzbEntry: {
             /** Format: int64 */
@@ -7467,6 +7596,11 @@ export interface components {
              */
             reason: string;
         };
+        /**
+         * @description How the mail server is reached. There is no plain-text choice.
+         * @enum {string}
+         */
+        SmtpSecurity: "tls" | "starttls";
         SnapshotSchedule: {
             /** @description Where the snapshots are written, inside the container. */
             dir: string;
@@ -12743,6 +12877,169 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_channels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelOut"][];
+                };
+            };
+        };
+    };
+    create_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyTestResult"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

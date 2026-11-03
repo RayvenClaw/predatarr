@@ -144,6 +144,7 @@ pub async fn login(
             }
             if locked {
                 tracing::warn!(%username, %ip, "login locked after repeated failures");
+                crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::LoginLocked));
                 db::audit(&st.db, now, "anonymous", "login_locked", Some(&username), detail).await?;
             }
             return Err(ApiError::INVALID_CREDENTIALS);

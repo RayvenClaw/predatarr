@@ -1,0 +1,89 @@
+# Notifications
+
+Status: built 2026-11-03 (draft 0.1). Companion to [SPEC.md](../SPEC.md) §1 (Ops, "Later": notifications).
+
+predatarr tells you when something needs a look: by [ntfy](https://ntfy.sh), a webhook or email.
+Until now every one of these had to be noticed in the GUI.
+
+## 1. What is told
+
+Each channel picks the events it wants. Nothing is on by default.
+
+| Event | Raised when | Text (counts and the instance name only) |
+|---|---|---|
+| `items_exhausted` | An item's failed search attempts reach `max_attempts` | "4 items on Sonarr used every search attempt without a fix." |
+| `queue_action` | Queue automation records a proposal or an automatic action | "Queue automation proposed or took 2 imports or removals on Radarr." |
+| `usenet_paused` | A provider's breaker opens after repeated failures | "A Usenet provider was paused after repeated failures." |
+| `usenet_back` | A paused provider answers again | "A paused Usenet provider answers again." |
+| `backup_failed` | A scheduled database snapshot fails | "… failed: the disk is full." or "… The log says why." |
+| `login_locked` | Sign-in, or an account's two-factor codes, locked after repeated failures | "Sign-in was locked after repeated failures (1 time)." |
+| `discovery_proposed` | A discovery run leaves more titles waiting for approval than before | "Discovery found 3 titles waiting for approval." |
+
+**What a message never holds:** a release, folder, file, movie or series name, a Usenet provider's
+name, a user name, an IP address, or any text a remote server sent. The anonymity rule for manual
+searches and streams (streaming.md) covers them already; here it holds for everything, because the
+message leaves the host, often through a third party (ntfy.sh, a mail provider). Only fixed text,
+counts, the instance's own name, and, when `PREDATARR_PUBLIC_ORIGIN` is set, a link to the GUI page.
+
+## 2. Gathering
+
+Events go into a bounded in-memory queue (1024; `raise` never blocks, and a full queue drops the
+event). The worker gathers events of one kind and instance for 60 s and sends them as one message
+with a count, and sends the same kind and instance at most every 10 minutes; what comes meanwhile
+waits and is counted into the next message. A restart loses what is gathered (at most ten minutes'
+worth): notifications are a nudge, the GUI stays the record.
+
+## 3. Channels
+
+`notify_channel` (migration 0071). The kind-specific settings are one sealed JSON
+(`config_enc`, AAD `notify_channel:<id>`) and are never returned; `summary` is the server's host
+(never the ntfy topic, the webhook path, a token or a mail address). At most 20 channels.
+
+| Kind | Settings | Sent as |
+|---|---|---|
+| `ntfy` | `url` (`https://ntfy.sh/<topic>` or your own server), optional `token` | `POST` of the text; `Title`, `Priority` (high for paused/failed/locked), `Tags`, `Click` (the link) |
+| `webhook` | `url`, optional `secret` | `POST` of `{event, title, body, count, instance, urgent, link, at}`; with a secret, `X-Predatarr-Signature: sha256=<hex HMAC-SHA256 of "<X-Predatarr-Timestamp>.<body>">` |
+| `email` | `host`, `port`, `security` (`tls` or `starttls`), optional `username` + `password`, `from`, 1–10 `to` | One plain-text mail, body base64 |
+
+- **Transport:** https only, unless the channel sets `allow_http` (a server on your own network);
+  no login inside the URL; redirects are not followed. Mail is TLS from the first byte or
+  STARTTLS before anything else is sent; there is no plain-text mail. A STARTTLS server that does not
+  offer it is not used, and bytes it sends before the handshake are refused (command injection).
+  Certificates are checked against the bundled Mozilla roots, as for indexers and Usenet.
+- **Proxies:** a channel may name a saved proxy or VPN (§7.11). Mail goes through `proxy::dial`
+  like NNTP, the HTTP kinds through the hardened client built on the proxy. A proxy that cannot be
+  used means nothing is sent, never a direct send. A proxy a channel uses cannot be deleted.
+- **Results:** each send records `last_sent_at`, or a fixed `last_error` code (`timeout`,
+  `unreachable`, `tls`, `proxy_unusable`, `auth_failed`, `rejected`, `busy`, `redirected`,
+  `server_error`, `no_starttls`, `auth_unsupported`, `protocol`, `unreadable`). The receiver's own
+  answer is never stored or shown: it can echo a token back.
+
+## 4. API
+
+`GET/POST /api/v1/notifications`, `PUT/DELETE /api/v1/notifications/{id}`,
+`POST /api/v1/notifications/{id}/test`. `config` is write-only: required on create, omitted on
+update to keep the stored one (which must still pass under the new `allow_http`); a channel keeps
+its kind. Changes are audited by name only.
+
+## 5. GUI
+
+Settings → Notifications: one card listing the channels (name, kind, server, events, last result),
+add/edit in a dialog with a checkbox per event, and a Test button that sends at once and says what
+happened in fixed words.
+
+## 6. Not done
+
+Per-event quiet hours, digests, more kinds (Gotify, Discord, Telegram: their webhooks take a
+different body; a generic webhook and ntfy cover them through bridges), and an extra CA for a
+private mail server.
+
+## 7. Proof
+
+`tests/notify_api.rs` drives the API against wiremock (ntfy headers and token, webhook signature
+recomputed, failure codes, secrets never in an answer or the audit log, a used proxy kept);
+`src/notify/smtp.rs` tests a scripted TLS server (STARTTLS before login, no STARTTLS offered,
+injected answer before TLS, refused login, unknown certificate). `tests/notify_live.rs` (ignored)
+ran on 2026-11-03 against Mailpit v1.27.10 (STARTTLS and implicit TLS, delivered and decoded; the
+same send without the server's CA refused) and ntfy v2.14.0 (the GUI's Test reached the topic with
+its title), all in throwaway containers on an internal network. Unverified: a real mail provider,
+ntfy.sh itself, sending through a proxy or VPN to a real server.

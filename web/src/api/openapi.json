@@ -5932,6 +5932,212 @@
         }
       }
     },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Every channel.",
+        "operationId": "list_channels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChannelOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Adds a channel.",
+        "operationId": "create_channel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/{id}": {
+      "put": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Changes a channel. Without `config` the stored one stays, and must still pass under the new\n`allow_http`.",
+        "operationId": "update_channel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "notifications"
+        ],
+        "operationId": "delete_channel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/{id}/test": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Sends a test message now, also on a channel that is switched off.",
+        "operationId": "test_channel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotifyTestResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nzb-library": {
       "get": {
         "tags": [
@@ -11832,6 +12038,131 @@
           }
         }
       },
+      "ChannelIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "events"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean",
+            "description": "Allow an `http://` address (a server on your own network). Off: https only."
+          },
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Config",
+                "description": "Write-only. Required for a new channel; omit to keep the stored one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Kind"
+            },
+            "description": "What it is told about; each kind at most once."
+          },
+          "name": {
+            "type": "string"
+          },
+          "proxy_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A saved proxy to send through. If it cannot be used, nothing is sent."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChannelOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "summary",
+          "events",
+          "enabled",
+          "allow_http",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Kind"
+            }
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`ntfy`, `webhook` or `email`."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last send's failure code, until one goes through."
+          },
+          "last_error_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_sent_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proxy_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "summary": {
+            "type": "string",
+            "description": "The server it sends to, without a topic, path, token or address."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "CheckStarted": {
         "type": "object",
         "required": [
@@ -12161,6 +12492,115 @@
           "conflict",
           "unmapped"
         ]
+      },
+      "Config": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "An ntfy topic: `https://ntfy.sh/<topic>` or your own server.",
+            "required": [
+              "url",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ntfy"
+                ]
+              },
+              "token": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "An access token for a protected topic."
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A JSON `POST` to any URL.",
+            "required": [
+              "url",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "webhook"
+                ]
+              },
+              "secret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Signs each body: `X-Predatarr-Signature: sha256=<HMAC of \"<timestamp>.<body>\">`."
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Email through your mail server.",
+            "required": [
+              "host",
+              "port",
+              "security",
+              "from",
+              "to",
+              "kind"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "email"
+                ]
+              },
+              "password": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "port": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "security": {
+                "$ref": "#/components/schemas/SmtpSecurity"
+              },
+              "to": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "username": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "A channel's settings, write-only: the API never returns them."
       },
       "ConfigBackup": {
         "type": "object",
@@ -17160,6 +17600,19 @@
           }
         }
       },
+      "Kind": {
+        "type": "string",
+        "description": "What can be notified about. Each channel picks its own.",
+        "enum": [
+          "items_exhausted",
+          "queue_action",
+          "usenet_paused",
+          "usenet_back",
+          "backup_failed",
+          "login_locked",
+          "discovery_proposed"
+        ]
+      },
       "KindStatsOut": {
         "type": "object",
         "required": [
@@ -18471,6 +18924,28 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "NotifyTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in words that are safe to show."
+          },
+          "ok": {
+            "type": "boolean"
           }
         }
       },
@@ -21930,6 +22405,14 @@
             "description": "`rss_off` (the link's RSS is off), `search_off` (its searches are off), `categories` (the\nlink has none of the categories asked for), `unsupported` (the indexer offers no such search),\n`no_title` (it cannot search by the ids sent and the item is not in the library)."
           }
         }
+      },
+      "SmtpSecurity": {
+        "type": "string",
+        "description": "How the mail server is reached. There is no plain-text choice.",
+        "enum": [
+          "tls",
+          "starttls"
+        ]
       },
       "SnapshotSchedule": {
         "type": "object",

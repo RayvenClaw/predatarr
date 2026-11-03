@@ -464,12 +464,15 @@ pub async fn end_attempt(
 ) -> Result<(), sqlx::Error> {
     let inc = i64::from(failed);
     let next = if stalled { state::STALLED } else { state::COOLDOWN };
-    sqlx::query(
+    // The instance, when this failed attempt was the one that used the last try up.
+    let exhausted: Option<Option<i64>> = sqlx::query_scalar(
         "UPDATE item_hunt SET attempts = attempts + ?,
            state = CASE WHEN attempts + ? >= ? THEN 'exhausted' ELSE ? END,
            exhausted_at = CASE WHEN attempts + ? >= ? THEN ? ELSE NULL END,
            cooldown_until = ?, updated_at = ?
-         WHERE item_id = ?",
+         WHERE item_id = ?
+         RETURNING CASE WHEN ? = 1 AND state = 'exhausted'
+             THEN (SELECT instance_id FROM item WHERE item.id = item_hunt.item_id) END",
     )
     .bind(inc)
     .bind(inc)
@@ -481,8 +484,12 @@ pub async fn end_attempt(
     .bind(cooldown_until)
     .bind(now)
     .bind(item_id)
-    .execute(db)
+    .bind(inc)
+    .fetch_optional(db)
     .await?;
+    if let Some(Some(instance)) = exhausted {
+        crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::ItemsExhausted).instance(instance));
+    }
     Ok(())
 }
 
