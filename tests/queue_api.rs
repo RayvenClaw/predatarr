@@ -189,3 +189,92 @@ async fn the_queue_endpoints_need_a_login() {
     let r = app.send(post("/api/v1/queue/actions/1/approve", json!({}))).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
+
+fn seen_row(queue_id: i64, key: &str, class: &str) -> SeenRow {
+    SeenRow {
+        queue_id,
+        group_key: key.into(),
+        title: "Some.Release".into(),
+        status: "completed".into(),
+        first_seen_at: 100,
+        last_seen_at: 200,
+        last_progress_at: 150,
+        sizeleft: Some(0),
+        blocked_since: Some(120),
+        class: class.into(),
+        note: Some("language_unverified".into()),
+        arr_block: None,
+        arr_message: None,
+    }
+}
+
+#[tokio::test]
+async fn a_dismissal_can_be_taken_back_and_a_download_can_be_left_alone() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    let a = propose(&app, inst, "d:A", "remove", "failed").await;
+    let r = app.send(post(&format!("/api/v1/queue/actions/{a}/undismiss"), json!({})).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "not_dismissed"));
+    app.send(post(&format!("/api/v1/queue/actions/{a}/dismiss"), json!({})).cookie(&cookie)).await;
+    assert!(qdb::dismissed(&app.state.db, inst, "d:A", "remove").await.unwrap());
+    let r = app.send(post(&format!("/api/v1/queue/actions/{a}/undismiss"), json!({})).cookie(&cookie)).await;
+    assert_eq!(
+        (r.status, r.body["state"].as_str(), r.body["error"].as_str()),
+        (StatusCode::OK, Some("expired"), Some("dismissal_undone"))
+    );
+    assert!(!qdb::dismissed(&app.state.db, inst, "d:A", "remove").await.unwrap(), "proposable again");
+
+    qdb::replace_seen(&app.state.db, inst, &[seen_row(7, "d:X", "import_wait"), seen_row(8, "d:X", "import_wait")])
+        .await
+        .unwrap();
+    let url = format!("/api/v1/queue/entries/{inst}/7/decide");
+    let r = app.send(post(&url, json!({ "decision": "leave" })).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(qdb::left_entries(&app.state.db, inst).await.unwrap(), 2, "both entries of the download");
+    let r = app.send(get("/api/v1/queue/entries").cookie(&cookie)).await;
+    assert_eq!(r.body[0]["left"], true);
+    app.send(post(&url, json!({ "decision": "count" })).cookie(&cookie)).await;
+    assert_eq!(qdb::left_entries(&app.state.db, inst).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn importing_or_removing_by_hand_makes_an_approved_manual_action() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    qdb::replace_seen(
+        &app.state.db,
+        inst,
+        &[seen_row(7, "d:X", "import_wait"), seen_row(9, "d:Y", "stalled"), seen_row(11, "d:Z", "import_wait")],
+    )
+    .await
+    .unwrap();
+    let decide = |q: i64, d: &str| post(&format!("/api/v1/queue/entries/{inst}/{q}/decide"), json!({ "decision": d }));
+    let r = app.send(decide(7, "import").cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(
+        (r.body["action"].as_str(), r.body["reason"].as_str(), r.body["state"].as_str(), r.body["trigger"].as_str()),
+        (Some("import"), Some("manual_import"), Some("approved"), Some("manual"))
+    );
+    assert_eq!(r.body["queue_ids"], json!([7]));
+    let r = app.send(decide(7, "remove").cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "action_open"));
+    let r = app.send(decide(9, "import").cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "not_finished"));
+    let r = app.send(decide(9, "remove").cookie(&cookie)).await;
+    assert_eq!((r.body["reason"].as_str(), r.body["action"].as_str()), (Some("manual_remove"), Some("remove")));
+    let r = app.send(decide(99, "remove").cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = app
+        .send(post(&format!("/api/v1/queue/entries/{inst}/11/decide"), json!({ "decision": "bogus" })).cookie(&cookie))
+        .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(app.send(decide(11, "remove")).await.status, StatusCode::UNAUTHORIZED);
+    set_mode(&app, inst, "off").await;
+    let r = app.send(decide(11, "remove").cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "queue_off"));
+    // Leaving needs no automation.
+    let r = app.send(decide(11, "leave").cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK);
+}

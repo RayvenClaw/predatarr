@@ -93,6 +93,8 @@ function entry(id: number, over: Partial<QueueEntry> = {}): QueueEntry {
     last_progress_at: 1_700_000_000,
     blocked_since: 1_700_000_000,
     bytes_left: 0,
+    open_action: null,
+    left: false,
     ...over,
   };
 }
@@ -1423,6 +1425,54 @@ describe("downloads page", () => {
     ) as HTMLElement;
     expect(within(failed).getByText("Request ID: req-b")).toBeTruthy();
     expect(screen.getByText("Dismissed 2 proposals.")).toBeTruthy();
+  });
+
+  it("lets you import, remove or leave a download that has no proposal", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1, { title: "Quiet", note: "language_unverified" }),
+          entry(2, { title: "Proposed", open_action: "failed" }),
+          entry(3, { title: "Parked", left: true }),
+        ],
+      },
+      "POST /queue/entries/{instance}/{queue_id}/decide": { status: 200, body: null },
+    });
+    renderDownloads();
+    // The parked download is not something that needs attention.
+    expect(await queueRows()).toHaveLength(2);
+    const rows = await queueRows();
+    fireEvent.click(within(rows[0] as HTMLElement).getByText("Quiet"));
+    fireEvent.click(await screen.findByRole("button", { name: "Import anyway" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Import this download anyway?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    await waitFor(() => expect(api.find("POST", "/queue/entries/1/1/decide")).toHaveLength(1));
+    expect(api.find("POST", "/queue/entries/1/1/decide")[0]?.body).toEqual({ decision: "import" });
+    fireEvent.click(screen.getByRole("button", { name: "Leave it" }));
+    await waitFor(() => expect(api.find("POST", "/queue/entries/1/1/decide")).toHaveLength(2));
+    expect(api.find("POST", "/queue/entries/1/1/decide")[1]?.body).toEqual({ decision: "leave" });
+    // A download with an open proposal is decided on its card, not here.
+    fireEvent.click(within(rows[1] as HTMLElement).getByText("Proposed"));
+    expect(screen.getAllByRole("button", { name: "Leave it" })).toHaveLength(1);
+  });
+
+  it("takes a dismissal back from the history", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed" ? [] : [action(4, { state: "dismissed" })],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/undismiss": { status: 200, body: action(4, { state: "expired" }) },
+    });
+    renderDownloads();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo dismissal" }));
+    await waitFor(() => expect(api.find("POST", "/queue/actions/4/undismiss")).toHaveLength(1));
   });
 
   it("selects every proposal of one kind for a bulk decision", async () => {

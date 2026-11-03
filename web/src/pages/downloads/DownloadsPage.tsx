@@ -120,8 +120,9 @@ function useQueueFilter() {
   return { show, q, sort, set };
 }
 
+/** A download you chose to leave alone is not something that needs attention. */
 const shows = (show: Show, e: QueueEntry) =>
-  show === "all" || (show === "attention" ? e.class !== "healthy" : e.class === show);
+  show === "all" || (show === "attention" ? e.class !== "healthy" && !e.left : e.class === show);
 
 /** Everything a search can match on one entry, lower-cased once. */
 const haystack = (e: QueueEntry) =>
@@ -337,8 +338,8 @@ export function DownloadsPage() {
       [...(entries.data ?? [])].sort(SORTERS[filter.sort]).map((e) => ({ e, text: haystack(e) })),
     [entries.data, filter.sort],
   );
-  const waiting = indexed.filter(({ e }) => e.class !== "healthy");
-  const healthy = indexed.length - waiting.length;
+  const waiting = indexed.filter(({ e }) => e.class !== "healthy" && !e.left);
+  const healthy = indexed.filter(({ e }) => e.class === "healthy").length;
   const needle = filter.q.trim().toLowerCase();
   const matching = useMemo(
     () =>

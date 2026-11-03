@@ -518,3 +518,96 @@ pub async fn count_claims(db: &SqlitePool, instance_id: i64, verdict: &str, sinc
         .fetch_one(db)
         .await
 }
+
+// ---- downloads a person left alone (queue-automation spec §5.7) ------------
+
+/// Leave the download alone: it stops counting toward the hunt's queue gate. True if it was not yet.
+pub async fn leave(db: &SqlitePool, instance_id: i64, group_key: &str, now: i64) -> Result<bool, sqlx::Error> {
+    let res =
+        sqlx::query("INSERT INTO queue_left (instance_id, group_key, left_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")
+            .bind(instance_id)
+            .bind(group_key)
+            .bind(now)
+            .execute(db)
+            .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// Count the download toward the queue gate again. True if it was left.
+pub async fn unleave(db: &SqlitePool, instance_id: i64, group_key: &str) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("DELETE FROM queue_left WHERE instance_id = ? AND group_key = ?")
+        .bind(instance_id)
+        .bind(group_key)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// The downloads of an instance a person left alone.
+pub async fn left(db: &SqlitePool, instance_id: i64) -> Result<std::collections::HashSet<String>, sqlx::Error> {
+    let keys: Vec<String> = sqlx::query_scalar("SELECT group_key FROM queue_left WHERE instance_id = ?")
+        .bind(instance_id)
+        .fetch_all(db)
+        .await?;
+    Ok(keys.into_iter().collect())
+}
+
+/// Forget the left downloads that are no longer in the queue (`present` is what it holds now).
+pub async fn forget_left(
+    db: &SqlitePool,
+    instance_id: i64,
+    present: &std::collections::HashSet<String>,
+) -> Result<(), sqlx::Error> {
+    for key in left(db, instance_id).await?.difference(present) {
+        sqlx::query("DELETE FROM queue_left WHERE instance_id = ? AND group_key = ?")
+            .bind(instance_id)
+            .bind(key)
+            .execute(db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The group a queue entry belonged to in the last scan.
+pub async fn seen_group(db: &SqlitePool, instance_id: i64, queue_id: i64) -> Result<Option<SeenRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT queue_id, group_key, title, status, first_seen_at, last_seen_at, last_progress_at, sizeleft,
+                blocked_since, class, note, arr_block, arr_message
+         FROM queue_seen WHERE instance_id = ? AND queue_id = ?",
+    )
+    .bind(instance_id)
+    .bind(queue_id)
+    .fetch_optional(db)
+    .await
+}
+
+/// Undo the dismissals of `a`'s download and kind: they end as expired, so the download may be
+/// proposed again. False if `a` was not dismissed.
+pub async fn undismiss(db: &SqlitePool, a: &ActionRow, now: i64) -> Result<bool, sqlx::Error> {
+    if a.state != state::DISMISSED {
+        return Ok(false);
+    }
+    let res = sqlx::query(
+        "UPDATE queue_action SET state = 'expired', error = 'dismissal_undone', updated_at = ?
+         WHERE instance_id = ? AND group_key = ? AND action = ? AND state = 'dismissed'",
+    )
+    .bind(now)
+    .bind(a.instance_id)
+    .bind(&a.group_key)
+    .bind(&a.action)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() > 0)
+}
+
+/// Queue entries of the instance whose download a person left alone, as of the last scan.
+pub async fn left_entries(db: &SqlitePool, instance_id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM queue_seen s
+         WHERE s.instance_id = ? AND EXISTS
+           (SELECT 1 FROM queue_left l WHERE l.instance_id = s.instance_id AND l.group_key = s.group_key)",
+    )
+    .bind(instance_id)
+    .fetch_one(db)
+    .await
+}

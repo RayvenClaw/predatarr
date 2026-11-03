@@ -12,6 +12,7 @@ import {
   QUEUE_NOTE_LABEL,
 } from "../../lib/format";
 import s from "./Downloads.module.css";
+import { EntryActions } from "./EntryActions";
 
 export const CLASS_TONE: Record<string, Tone> = {
   healthy: "neutral",
@@ -57,6 +58,7 @@ function Details({ e }: { e: QueueEntry }) {
         The *arr reports “{e.status}”{e.bytes_left ? ` · ${formatBytes(e.bytes_left)} left` : ""}
         {e.blocked_since ? ` · waiting since ${formatDateTime(e.blocked_since)}` : ""}
       </span>
+      <EntryActions e={e} />
     </div>
   );
 }

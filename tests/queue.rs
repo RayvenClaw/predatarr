@@ -701,6 +701,99 @@ async fn the_daily_limit_counts_only_automatic_actions() {
     assert_eq!(got.iter().filter(|g| g.0 == "proposed").count(), 1, "past the limit it waits: {got:?}");
 }
 
+/// A person's own action on a download, approved, as `POST /queue/entries/../decide` makes it.
+async fn by_hand(q: &Q, queue_id: i64, reason: &str) -> i64 {
+    let (key, title): (String, String) = sqlx::query_as("SELECT group_key, title FROM queue_seen WHERE queue_id = ?")
+        .bind(queue_id)
+        .fetch_one(&q.app.state.db)
+        .await
+        .unwrap();
+    let new = qdb::NewAction {
+        instance_id: q.id,
+        group_key: &key,
+        queue_ids: &[queue_id],
+        title: &title,
+        action: engine::action_for(reason),
+        reason,
+        item_ids: &[],
+        detail: &json!({}),
+        state: "approved",
+        trigger: "manual",
+    };
+    qdb::insert_action(&q.app.state.db, &new, predatarr::now()).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn a_person_can_import_or_remove_a_download_predatarr_made_no_proposal_for() {
+    let q = Q::new().await;
+    // Not better (the same language the item has): no proposal, and the *arr will not import it.
+    let spanish = release(11, 8, "DL1", json!([{ "id": 3, "name": "Spanish" }]), 0);
+    let other = release(12, 9, "DL2", json!([{ "id": 3, "name": "Spanish" }]), 0);
+    q.offer(vec![spanish, other]);
+    let s = on(json!({ "queue_remove_not_upgrade": false }));
+    q.scan(s.clone(), 0).await;
+    let r = q.scan(s.clone(), 2 * HOUR).await;
+    assert_eq!(r.proposed, 0);
+    assert!(q.actions().await.is_empty());
+
+    by_hand(&q, 11, "manual_import").await;
+    let r = q.scan(s.clone(), 2 * HOUR + 60).await;
+    assert_eq!((r.done, r.failed), (1, 0), "{r:?}");
+    let posts = q.arr.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["files"][0]["movieId"], 8, "imported whatever the verdict was");
+    let a = &q.actions().await[0];
+    assert_eq!((a.state.as_str(), a.trigger.as_str(), a.reason.as_str()), ("done", "manual", "manual_import"));
+
+    // Remove uses the instance's remove options and counts nothing against the daily limit.
+    by_hand(&q, 12, "manual_remove").await;
+    let limited = on(json!({ "queue_daily_actions": 1 }));
+    let r = q.scan(limited, 2 * HOUR + 120).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(
+        q.arr.deleted(),
+        ["/api/v3/queue/12?removeFromClient=true&blocklist=true&skipRedownload=true&changeCategory=false"]
+    );
+}
+
+#[tokio::test]
+async fn an_import_by_hand_with_nothing_importable_expires_and_a_left_download_is_forgotten_with_the_queue() {
+    let q = Q::new().await;
+    let mut sample = release(13, 1, "DL3", json!([{ "id": 4, "name": "German" }]), 0);
+    sample.1["rejections"] = json!([{ "reason": "Sample", "type": "permanent" }]);
+    q.offer(vec![sample]);
+    q.scan(on(json!({})), 0).await;
+    q.scan(on(json!({})), 2 * HOUR).await;
+    let id = by_hand(&q, 13, "manual_import").await;
+    let key: String = sqlx::query_scalar("SELECT group_key FROM queue_seen WHERE queue_id = 13")
+        .fetch_one(&q.app.state.db)
+        .await
+        .unwrap();
+    qdb::leave(&q.app.state.db, q.id, &key, predatarr::now()).await.unwrap();
+    q.scan(on(json!({})), 2 * HOUR + 60).await;
+    let a = qdb::get_action(&q.app.state.db, id).await.unwrap().unwrap();
+    assert_eq!((a.state.as_str(), a.error.as_deref()), ("expired", Some("nothing_to_import")));
+    assert!(q.arr.posts().is_empty());
+    assert_eq!(qdb::left_entries(&q.app.state.db, q.id).await.unwrap(), 1);
+    q.arr.set(|s| s.queue.clear());
+    q.scan(on(json!({})), 3 * HOUR).await;
+    assert!(qdb::left(&q.app.state.db, q.id).await.unwrap().is_empty(), "gone from the queue, gone from the list");
+}
+
+#[tokio::test]
+async fn an_undone_dismissal_lets_the_download_be_proposed_again() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1")]);
+    q.scan(on(json!({})), 0).await;
+    q.scan(on(json!({})), 2 * HOUR).await;
+    let a = q.actions().await.remove(0);
+    qdb::transition(&q.app.state.db, a.id, &["proposed"], "dismissed", None, predatarr::now()).await.unwrap();
+    assert_eq!(q.scan(on(json!({})), 3 * HOUR).await.proposed, 0);
+    let dismissed = qdb::get_action(&q.app.state.db, a.id).await.unwrap().unwrap();
+    assert!(qdb::undismiss(&q.app.state.db, &dismissed, predatarr::now()).await.unwrap());
+    assert_eq!(q.scan(on(json!({})), 4 * HOUR).await.proposed, 1);
+}
+
 #[tokio::test]
 async fn an_import_is_checked_again_just_before_it_runs() {
     let q = Q::new().await;

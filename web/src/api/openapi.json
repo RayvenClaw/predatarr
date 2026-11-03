@@ -7708,6 +7708,55 @@
         }
       }
     },
+    "/api/v1/queue/actions/{id}/undismiss": {
+      "post": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Take a dismissal back: predatarr may propose that download again at its next scan.",
+        "operationId": "undismiss_action",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/queue/entries": {
       "get": {
         "tags": [
@@ -7735,6 +7784,81 @@
                   "items": {
                     "$ref": "#/components/schemas/EntryOut"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/queue/entries/{instance}/{queue_id}/decide": {
+      "post": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Act on a download in the queue by hand (queue-automation spec §5.7). Import and remove become\napproved manual actions that the instance's next scan runs; the answer is that action.",
+        "operationId": "decide_entry",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "queue_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ActionOut"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -12941,6 +13065,18 @@
           }
         }
       },
+      "DecideBody": {
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "properties": {
+          "decision": {
+            "$ref": "#/components/schemas/EntryDecision"
+          }
+        },
+        "additionalProperties": false
+      },
       "DecisionOut": {
         "type": "object",
         "required": [
@@ -13563,6 +13699,16 @@
           "unknown"
         ]
       },
+      "EntryDecision": {
+        "type": "string",
+        "description": "What a person decides for a download in the queue.",
+        "enum": [
+          "import",
+          "remove",
+          "leave",
+          "count"
+        ]
+      },
       "EntryOut": {
         "type": "object",
         "description": "A download in an *arr queue, as predatarr last saw it.",
@@ -13574,7 +13720,8 @@
           "status",
           "class",
           "first_seen_at",
-          "last_progress_at"
+          "last_progress_at",
+          "left"
         ],
         "properties": {
           "arr_block": {
@@ -13625,12 +13772,23 @@
             "type": "integer",
             "format": "int64"
           },
+          "left": {
+            "type": "boolean",
+            "description": "A person chose to leave it alone: it does not count toward the hunt's queue gate."
+          },
           "note": {
             "type": [
               "string",
               "null"
             ],
             "description": "Why predatarr is holding back, if it looked: `waiting`, `no_files`,\n`listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,\n`current_meets_target`, `language_unverified`, `no_improvement`…, or why a judged\ndownload got no proposal: `arr_would_upgrade`, `import_off`, `dismissed`."
+          },
+          "open_action": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The reason of the open proposal or action for this download, if any."
           },
           "queue_id": {
             "type": "integer",

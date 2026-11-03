@@ -207,6 +207,8 @@ export const QUEUE_REASON_LABEL: Record<string, string> = {
   unimportable: "Remove a download that can't be imported",
   not_upgrade: "Remove a download the *arr calls no upgrade",
   pending_not_upgrade: "Remove a download that would be no upgrade",
+  manual_import: "Import a download anyway (you chose it)",
+  manual_remove: "Remove a download (you chose it)",
 };
 
 /** What the *arr itself says holds a finished download back (`QueueEntry.arr_block`). */
@@ -279,6 +281,8 @@ export const QUEUE_RESULT_LABEL: Record<string, string> = {
   no_longer_applies: "No longer applies",
   no_longer_unimportable: "It became importable",
   gone_from_queue: "It left the queue",
+  dismissal_undone: "You took the dismissal back",
+  nothing_to_import: "No file of it could be imported",
   no_download_id: "The *arr gave no download id",
   instance_unreachable: "Could not reach the instance",
   instance_error: "The instance answered with an error",

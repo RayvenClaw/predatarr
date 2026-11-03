@@ -216,6 +216,11 @@ export function ActionCard({
     },
   });
   const open = a.state === "proposed";
+  const undo = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/queue/actions/{id}/undismiss", { params: { path: { id: a.id } } })),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.queue }),
+  });
   // A decision in flight, or made, leaves nothing else to decide: a second one would only
   // earn a 409 "Only a proposed action can be …".
   const decided = decide.isPending || decide.isSuccess;
@@ -306,6 +311,15 @@ export function ActionCard({
         </div>
       )}
       {decide.isError && <ErrorText error={decide.error} />}
+      {a.state === "dismissed" && (
+        <div className={s.buttons}>
+          <Button busy={undo.isPending} onClick={() => undo.mutate()}>
+            Undo dismissal
+          </Button>
+          <span className={ui.muted}>predatarr may propose this download again.</span>
+        </div>
+      )}
+      {undo.isError && <ErrorText error={undo.error} />}
     </li>
   );
 }

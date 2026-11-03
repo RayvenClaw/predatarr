@@ -58,10 +58,14 @@ pub mod reason {
     /// No better for the target, but the *arr's own rules call it an upgrade and nothing wanted
     /// is lost; the *arr matched the release by id only, so it waits for a manual import.
     pub const ARR_UPGRADE: &str = "arr_upgrade";
+    /// A person chose to import a download predatarr made no proposal for (spec §5.7).
+    pub const MANUAL_IMPORT: &str = "manual_import";
+    /// A person chose to remove a download predatarr made no proposal for.
+    pub const MANUAL_REMOVE: &str = "manual_remove";
 }
 
-fn action_for(reason: &str) -> &'static str {
-    if matches!(reason, reason::BETTER | reason::ARR_UPGRADE) { "import" } else { "remove" }
+pub fn action_for(reason: &str) -> &'static str {
+    if matches!(reason, reason::BETTER | reason::ARR_UPGRADE | reason::MANUAL_IMPORT) { "import" } else { "remove" }
 }
 
 struct Ctx {
@@ -530,6 +534,31 @@ fn select(eval: &mut ImportEval, arr_upgrades: bool) {
         (better(f), f.file.custom_format_score.unwrap_or(0), f.file.quality_model().quality.resolution, f.file.size)
     };
     order.sort_by_key(|&i| std::cmp::Reverse(rank(&eval.files[i])));
+    pick(eval, order);
+}
+
+/// Choose the files a person asked to import anyway (spec §5.7): each one this download's, matched
+/// to what was grabbed, known in the library and not refused by the *arr for a real obstacle,
+/// whatever predatarr's verdict; a name that doesn't match counts too, as the person has looked.
+fn select_anyway(eval: &mut ImportEval) {
+    for f in &mut eval.files {
+        f.selected = false;
+    }
+    let mut order: Vec<usize> = (0..eval.files.len())
+        .filter(|&i| {
+            let f = &eval.files[i];
+            matches!(f.skip, None | Some("name_mismatch")) && !f.items.is_empty() && f.verdict.is_some()
+        })
+        .collect();
+    let rank = |f: &FileEval| {
+        (f.file.custom_format_score.unwrap_or(0), f.file.quality_model().quality.resolution, f.file.size)
+    };
+    order.sort_by_key(|&i| std::cmp::Reverse(rank(&eval.files[i])));
+    pick(eval, order);
+}
+
+/// Select the files in `order`, best first, skipping one whose items an earlier file has taken.
+fn pick(eval: &mut ImportEval, order: Vec<usize>) {
     let mut taken: HashSet<i64> = HashSet::new();
     for i in order {
         let ids: Vec<i64> = eval.files[i].items.iter().map(|it| it.id).collect();
@@ -765,6 +794,8 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
         })
         .collect();
     qdb::replace_seen(&deps.db, inst.id, &rows).await?;
+    let present: HashSet<String> = groups.iter().map(|g| g.key.clone()).collect();
+    qdb::forget_left(&deps.db, inst.id, &present).await?;
 
     // Switching a kind to automatic (or room in the daily limit) covers its proposals made earlier
     // too: `Offer::make` only decides for rows it creates. What a person approved needs no room.
@@ -905,6 +936,9 @@ fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
         }
         reason::UNIMPORTABLE => g.class == Class::ImportWait && s.queue_remove_unimportable,
         reason::PENDING_NOT_UPGRADE => in_progress(g) && s.queue_precheck_downloads,
+        // A person's own decision holds as long as the download is there to act on.
+        reason::MANUAL_IMPORT => g.class == Class::ImportWait,
+        reason::MANUAL_REMOVE => true,
         reason::NOT_UPGRADE => {
             g.class == Class::ImportWait && g.arr_block == Some(ArrBlock::NotUpgrade) && s.queue_remove_not_upgrade
         }
@@ -989,7 +1023,8 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
         return Ok(Outcome::Expired("no_longer_applies"));
     }
     match action.reason.as_str() {
-        reason::BETTER | reason::ARR_UPGRADE => import(env, g, action, report).await,
+        reason::BETTER | reason::ARR_UPGRADE => import(env, g, action, report, false).await,
+        reason::MANUAL_IMPORT => import(env, g, action, report, true).await,
         reason::UNIMPORTABLE => {
             // Look once more: a download that has become importable stays.
             let eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
@@ -1132,19 +1167,34 @@ async fn refresh(
     Ok(())
 }
 
-async fn import(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Report) -> Result<Outcome, SyncError> {
+/// Run an import. `anyway`: a person asked for it, so the files are chosen by `select_anyway`.
+async fn import(
+    env: &Env<'_>,
+    g: &Group,
+    action: &ActionRow,
+    report: &mut Report,
+    anyway: bool,
+) -> Result<Outcome, SyncError> {
     let Env { deps, inst, client, settings, ctx } = *env;
     let Some(download) = g.download_id().map(str::to_owned) else { return Ok(Outcome::Expired("no_download_id")) };
     // Judge on the stored library, refresh what the plan touches, then judge again:
     // the import only runs if the download is still better against the files as they are now.
-    let first = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
+    let judge = || async {
+        let mut eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
+        if anyway {
+            select_anyway(&mut eval);
+        }
+        Ok::<_, SyncError>(eval)
+    };
+    let gone = if anyway { "nothing_to_import" } else { "no_longer_better" };
+    let first = judge().await?;
     if !first.has_plan() {
-        return Ok(Outcome::Expired("no_longer_better"));
+        return Ok(Outcome::Expired(gone));
     }
     refresh(deps, inst, client, settings, &first).await?;
-    let eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
+    let eval = judge().await?;
     if !eval.has_plan() {
-        return Ok(Outcome::Expired("no_longer_better"));
+        return Ok(Outcome::Expired(gone));
     }
     let plan: Vec<&FileEval> = eval.plan().collect();
     let mut before: HashMap<i64, Option<i64>> = HashMap::new();

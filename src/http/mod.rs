@@ -435,6 +435,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::queue::pending))
         .routes(routes!(routes::queue::approve_action))
         .routes(routes!(routes::queue::dismiss_action))
+        .routes(routes!(routes::queue::undismiss_action))
+        .routes(routes!(routes::queue::decide_entry))
         .routes(routes!(routes::queue::list_entries))
         .routes(routes!(routes::queue::list_quality_claims))
         .routes(routes!(routes::queue::quality_claims_summary))

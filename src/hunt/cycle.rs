@@ -963,10 +963,12 @@ pub async fn dispatch_next(
         if settings.max_queue > 0 {
             let status: QueueStatus = client.get("/api/v3/queue/status", &[]).await?;
             hdb::record_queue(&deps.db, inst.id, status.total_count, now).await?;
-            if status.total_count >= i64::from(settings.max_queue) {
+            // Downloads a person left alone (queue-automation spec §5.7) do not hold the hunt back.
+            let counted = (status.total_count - crate::db::queue::left_entries(&deps.db, inst.id).await?).max(0);
+            if counted >= i64::from(settings.max_queue) {
                 // Skip the rest of this cycle's searches; manual requests stay queued.
                 queue.retain(|p| !p.spec.is_search());
-                return Ok(Some(Err(Gate::Queue(status.total_count))));
+                return Ok(Some(Err(Gate::Queue(counted))));
             }
         }
         let hour = hdb::units_since(&deps.db, inst.id, now - 3600).await?;

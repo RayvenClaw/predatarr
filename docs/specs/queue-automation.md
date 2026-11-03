@@ -208,8 +208,29 @@ demand (approval, "scan now").
    an "unimportable" or "not_upgrade" download re-lists it first. Removal deletes every entry of the group
    (404 = already gone).
 6. Rows whose download left the queue, or no longer fits, become `expired`. A dismissed
-   download is not proposed again. An `executing` row older than 10 minutes (a crash) goes back
-   to approved; both actions are idempotent.
+   download is not proposed again, until a person undoes the dismissal: the row then becomes
+   `expired` (`dismissal_undone`), and the next scan judges the download afresh and may propose
+   it again. An `executing` row older than 10 minutes (a crash) goes back to approved; both
+   actions are idempotent.
+7. **A person's own decision** on a download predatarr made no proposal for (such as
+   finished downloads noted `language_unverified`, `unverifiable`, `name_mismatch` or
+   `arr_would_upgrade`, which can wait for days and still count toward `max_queue`). On any
+   entry without an open action:
+   - *Import anyway* (finished downloads only): an `import` action `manual_import`, created
+     approved with trigger `manual`. When it runs, the download is listed and judged as in step 4,
+     and every file that is this download's, matched to what was grabbed, known in the library
+     and not refused by the *arr for a real obstacle (sample, unknown episode …) is imported,
+     whatever its verdict, one file per item (best first, as in step 4). `name_mismatch` doesn't
+     stop it: the person has looked. Then the import runs as in step 5: `ManualImport`, refetch,
+     file ids must change. No such file: `expired` (`nothing_to_import`).
+   - *Remove*: a `remove` action `manual_remove`, approved, trigger `manual`, run with the
+     instance's remove options (`queue_blocklist`, `queue_remove_from_client`,
+     `skipRedownload=true`). Library files are never touched.
+   - *Leave it*: the download stays in the queue and no longer counts toward the hunt's queue
+     gate (`max_queue`, and `max_queue_gb` of §5.8). *Count it again* undoes it. The choice is
+     kept in `queue_left` until the download leaves the queue.
+   Manual actions need the instance's queue automation on (they run in its scans) and never use
+   the daily limit. A dismissal never blocks them.
 
 ## 6. Storage (migration 0007)
 
@@ -217,10 +238,12 @@ demand (approval, "scan now").
   last_progress_at, sizeleft, blocked_since, class, note, arr_block, arr_message)`: replaced
   wholesale each scan (`arr_*` since migration 0017).
 - `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
-  reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade, item_ids_json, detail_json, state, trigger
+  reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade|manual_import|manual_remove, item_ids_json, detail_json, state, trigger
   auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →
   executing → done | failed`; `dismissed`, `expired`. A unique index allows one open action per
   download and kind.
+- `queue_left(instance_id, group_key, left_at)` (migration 0078): downloads a person left
+  alone (§5.7); rows of downloads gone from the queue are deleted by the next scan.
 - `quality_claim` (migration 0043): one row per listed file of a download (§10).
 
 ## 7. API
@@ -232,7 +255,9 @@ All need a session or `X-Api-Key`.
 | `GET /api/v1/queue/actions?instance=&state=&before=&limit=` | actions, newest first; `detail` holds the *arr's messages and, per file, quality, languages, verdict, why skipped |
 | `POST /api/v1/queue/actions/{id}/approve` | proposed → approved; 409 `queue_off`, `instance_paused`, `not_proposed`; audit-logged |
 | `POST /api/v1/queue/actions/{id}/dismiss` | proposed → dismissed; audit-logged |
-| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`) |
+| `POST /api/v1/queue/actions/{id}/undismiss` | dismissed → expired (`dismissal_undone`), with every other dismissal of that download and kind, so it may be proposed again; 409 `not_dismissed`; audit-logged |
+| `POST /api/v1/queue/entries/{instance}/{queue_id}/decide` | `{"decision": "import" \| "remove" \| "leave" \| "count"}` on the download of that queue entry (§5.7); 409 `queue_off`, `instance_paused` (import, remove), `not_finished` (import), `action_open`; 404 for an entry the last scan didn't see; audit-logged |
+| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`), the open action's reason (`open_action`) and whether a person left it alone (`left`) |
 | `POST /api/v1/instances/{id}/queue/scan` | scan now (202; 409 when off or paused) |
 | `GET /api/v1/queue/quality-claims?instance=&verdict=&q=&days=&before=&limit=` | the stored quality claims (§10), newest first, each with its release-name `markers` |
 | `GET /api/v1/queue/quality-claims/summary?instance=&days=&limit=` | the claims grouped by `claimed → file` quality, marker, release group, indexer, and where predatarr's parser disagrees with the *arr's |
@@ -245,9 +270,11 @@ arrive with this event. Instance settings go through the existing `PATCH /instan
 ## 8. Web GUI
 
 **Downloads** page: *Needs your decision* (cards with the evidence; Approve and Dismiss each
-behind a confirmation), *In the queue* (every entry the last scan saw, with its class, note and
-the *arr's reason; those needing attention by default, all or one class on request, searchable),
-*History*.
+behind a confirmation), with "Select:" buttons that tick every proposal of one kind for the bulk
+Approve / Dismiss, *In the queue* (every entry the last scan saw, with its class, note and
+the *arr's reason; those needing attention by default, all or one class on request, searchable); a download without an open action offers Import anyway (finished ones),
+Remove and Leave it (or Count it again) in its details, each behind a confirmation; a left download
+leaves "Needs attention"), *History* (a dismissed card offers Undo dismissal).
 *Scan now* on that page runs a scan of every unpaused instance with automation on (within the instance filter).
 Settings → *Download queue* group on the instance page.
 **Quality claims** (`/downloads/claims`, linked from the page's header): §10 on screen, the counts per verdict,

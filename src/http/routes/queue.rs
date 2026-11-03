@@ -190,6 +190,27 @@ pub async fn dismiss_action(
     Ok(Json(action_out(&names(&st).await?, fresh)))
 }
 
+/// Take a dismissal back: predatarr may propose that download again at its next scan.
+#[utoipa::path(
+    post, path = "/api/v1/queue/actions/{id}/undismiss", tag = "queue", params(("id" = i64, Path)),
+    responses((status = 200, body = ActionOut), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn undismiss_action(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<ActionOut>, ApiError> {
+    let action = load_action(&st, id).await?;
+    if !qdb::undismiss(&st.db, &action, crate::now()).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "not_dismissed", "Only a dismissed action can be taken back."));
+    }
+    audit(&st, &principal, "queue_action_undismissed", &action).await?;
+    let _ = st.hunt.events.send(Event::QueueUpdated { instance_id: action.instance_id });
+    st.hunt.send(action.instance_id, Control::Queue);
+    let fresh = load_action(&st, id).await?;
+    Ok(Json(action_out(&names(&st).await?, fresh)))
+}
+
 #[derive(Debug, Default, Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
@@ -223,6 +244,10 @@ pub struct EntryOut {
     /// When a finished download started waiting for an import.
     pub blocked_since: Option<i64>,
     pub bytes_left: Option<i64>,
+    /// The reason of the open proposal or action for this download, if any.
+    pub open_action: Option<String>,
+    /// A person chose to leave it alone: it does not count toward the hunt's queue gate.
+    pub left: bool,
 }
 
 /// What is in the *arr queues, as of each instance's last scan.
@@ -240,6 +265,9 @@ pub async fn list_entries(
         if q.instance.is_some_and(|i| i != inst.id) {
             continue;
         }
+        let left = qdb::left(&st.db, inst.id).await?;
+        let open: HashMap<String, String> =
+            qdb::open_actions(&st.db, inst.id).await?.into_iter().map(|a| (a.group_key, a.reason)).collect();
         for r in qdb::load_seen(&st.db, inst.id).await? {
             let SeenRow {
                 queue_id,
@@ -253,6 +281,7 @@ pub async fn list_entries(
                 note,
                 arr_block,
                 arr_message,
+                group_key,
                 ..
             } = r;
             out.push(EntryOut {
@@ -269,10 +298,105 @@ pub async fn list_entries(
                 last_progress_at,
                 blocked_since,
                 bytes_left: sizeleft,
+                open_action: open.get(&group_key).cloned(),
+                left: left.contains(&group_key),
             });
         }
     }
     Ok(Json(out))
+}
+
+/// What a person decides for a download in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryDecision {
+    /// Import its files anyway (a finished download only).
+    Import,
+    /// Remove it from the queue.
+    Remove,
+    /// Leave it alone: it stops counting toward the hunt's queue gate.
+    Leave,
+    /// Count it toward the queue gate again.
+    Count,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecideBody {
+    pub decision: EntryDecision,
+}
+
+/// Act on a download in the queue by hand (queue-automation spec §5.7). Import and remove become
+/// approved manual actions that the instance's next scan runs; the answer is that action.
+#[utoipa::path(
+    post, path = "/api/v1/queue/entries/{instance}/{queue_id}/decide", tag = "queue",
+    params(("instance" = i64, Path), ("queue_id" = i64, Path)), request_body = DecideBody,
+    responses((status = 200, body = Option<ActionOut>), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn decide_entry(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path((instance, queue_id)): Path<(i64, i64)>,
+    Json(body): Json<DecideBody>,
+) -> Result<Json<Option<ActionOut>>, ApiError> {
+    use crate::queue::engine::{action_for, reason};
+    let inst = lib::get_instance(&st.db, valid_id(instance)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    let seen = qdb::seen_group(&st.db, inst.id, valid_id(queue_id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    let target = format!("instance:{}", inst.id);
+    let now = crate::now();
+    if matches!(body.decision, EntryDecision::Leave | EntryDecision::Count) {
+        let leave = body.decision == EntryDecision::Leave;
+        if leave {
+            qdb::leave(&st.db, inst.id, &seen.group_key, now).await?;
+        } else {
+            qdb::unleave(&st.db, inst.id, &seen.group_key).await?;
+        }
+        let what = if leave { "queue_download_left" } else { "queue_download_counted" };
+        crate::db::auth::audit(&st.db, now, &principal.actor(), what, Some(&target), json!({ "queue_id": queue_id }))
+            .await?;
+        let _ = st.hunt.events.send(Event::QueueUpdated { instance_id: inst.id });
+        return Ok(Json(None));
+    }
+    // Import and remove run in the instance's scan, so automation must be on and the instance running.
+    if InstanceSettings::from_db(&inst.settings_json).queue_mode == QueueMode::Off {
+        return Err(ApiError::new(StatusCode::CONFLICT, "queue_off", "Queue automation is off for this instance."));
+    }
+    if !inst.enabled || inst.paused_reason.is_some() {
+        return Err(ApiError::new(StatusCode::CONFLICT, "instance_paused", "Resume or enable the instance first."));
+    }
+    let import = body.decision == EntryDecision::Import;
+    if import && seen.class != "import_wait" {
+        return Err(ApiError::new(StatusCode::CONFLICT, "not_finished", "Only a finished download can be imported."));
+    }
+    let busy = || ApiError::new(StatusCode::CONFLICT, "action_open", "This download already has an open action.");
+    if qdb::open_actions(&st.db, inst.id).await?.iter().any(|a| a.group_key == seen.group_key) {
+        return Err(busy());
+    }
+    let queue_ids: Vec<i64> = qdb::load_seen(&st.db, inst.id)
+        .await?
+        .into_iter()
+        .filter(|r| r.group_key == seen.group_key)
+        .map(|r| r.queue_id)
+        .collect();
+    let why = if import { reason::MANUAL_IMPORT } else { reason::MANUAL_REMOVE };
+    let new = qdb::NewAction {
+        instance_id: inst.id,
+        group_key: &seen.group_key,
+        queue_ids: &queue_ids,
+        title: &seen.title,
+        action: action_for(why),
+        reason: why,
+        item_ids: &[],
+        detail: &json!({ "status": seen.status, "entries": queue_ids.len() }),
+        state: state::APPROVED,
+        trigger: "manual",
+    };
+    let Some(id) = qdb::insert_action(&st.db, &new, now).await? else { return Err(busy()) };
+    let a = load_action(&st, id).await?;
+    audit(&st, &principal, "queue_action_manual", &a).await?;
+    let _ = st.hunt.events.send(Event::QueueUpdated { instance_id: inst.id });
+    st.hunt.send(inst.id, Control::Queue);
+    Ok(Json(Some(action_out(&names(&st).await?, a))))
 }
 
 /// Scan the instance's download queue now. Returns at once.

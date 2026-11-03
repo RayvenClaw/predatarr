@@ -2131,6 +2131,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/actions/{id}/undismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a dismissal back: predatarr may propose that download again at its next scan. */
+        post: operations["undismiss_action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/entries": {
         parameters: {
             query?: never;
@@ -2142,6 +2159,26 @@ export interface paths {
         get: operations["list_entries"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/entries/{instance}/{queue_id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Act on a download in the queue by hand (queue-automation spec §5.7). Import and remove become
+         *     approved manual actions that the instance's next scan runs; the answer is that action.
+         */
+        post: operations["decide_entry"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3807,6 +3844,9 @@ export interface components {
             key: string;
             name: string;
         };
+        DecideBody: {
+            decision: components["schemas"]["EntryDecision"];
+        };
         DecisionOut: {
             /** Format: int64 */
             instance_id?: number | null;
@@ -4052,6 +4092,11 @@ export interface components {
          * @enum {string}
          */
         DubState: "marked_available" | "marked_none" | "on_disk" | "seen" | "none_found" | "unknown";
+        /**
+         * @description What a person decides for a download in the queue.
+         * @enum {string}
+         */
+        EntryDecision: "import" | "remove" | "leave" | "count";
         /** @description A download in an *arr queue, as predatarr last saw it. */
         EntryOut: {
             /**
@@ -4077,6 +4122,8 @@ export interface components {
             instance_name: string;
             /** Format: int64 */
             last_progress_at: number;
+            /** @description A person chose to leave it alone: it does not count toward the hunt's queue gate. */
+            left: boolean;
             /**
              * @description Why predatarr is holding back, if it looked: `waiting`, `no_files`,
              *     `listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,
@@ -4084,6 +4131,8 @@ export interface components {
              *     download got no proposal: `arr_would_upgrade`, `import_off`, `dismissed`.
              */
             note?: string | null;
+            /** @description The reason of the open proposal or action for this download, if any. */
+            open_action?: string | null;
             /** Format: int64 */
             queue_id: number;
             /** @description The *arr's status: downloading, completed, failed… */
@@ -14481,6 +14530,43 @@ export interface operations {
             };
         };
     };
+    undismiss_action: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_entries: {
         parameters: {
             query?: {
@@ -14498,6 +14584,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntryOut"][];
+                };
+            };
+        };
+    };
+    decide_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                instance: number;
+                queue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideBody"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionOut"] | null;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
