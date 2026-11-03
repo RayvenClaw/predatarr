@@ -663,4 +663,10 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
     // A session cookie does not open the AI API.
     let r = s.app.send(get(&base).cookie(&s.cookie)).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    // The Release filter page reads the same report with its session, and nothing without one.
+    let page = format!("/api/v1/instances/{}/release-filter/diagnostics?samples=format:&recent=5", s.instance);
+    let seen = s.app.send(get(&page).cookie(&s.cookie)).await;
+    assert_eq!(seen.status, StatusCode::OK, "{}", seen.raw);
+    assert_eq!(seen.body, d.body);
+    assert_eq!(s.app.send(get(&page)).await.status, StatusCode::UNAUTHORIZED);
 }

@@ -121,3 +121,44 @@ export function BulkResult({ outcome }: { outcome: Outcome | undefined }) {
     </>
   );
 }
+
+/** Short names of the kinds of proposal, for picking them all at once. */
+const KIND_LABEL: Record<string, string> = {
+  better_download: "Better downloads",
+  arr_upgrade: "The *arr's own upgrades",
+  failed: "Failed",
+  stalled: "Stalled",
+  unimportable: "Can't be imported",
+  not_upgrade: "No upgrade",
+  pending_not_upgrade: "Would be no upgrade",
+};
+
+/** Selects every open proposal of one kind, so a whole kind is approved or dismissed at once. */
+export function KindPicker({
+  actions,
+  disabled,
+  onPick,
+}: {
+  actions: { id: number; reason: string }[];
+  disabled: boolean;
+  onPick: (ids: number[]) => void;
+}) {
+  const kinds = new Map<string, number[]>();
+  for (const a of actions) kinds.set(a.reason, [...(kinds.get(a.reason) ?? []), a.id]);
+  return (
+    <div className={ui.toolbar} role="group" aria-label="Select by kind">
+      <span className={ui.hint}>Select:</span>
+      {[...kinds].map(([reason, ids]) => (
+        <Button
+          key={reason}
+          size="sm"
+          variant="ghost"
+          disabled={disabled}
+          onClick={() => onPick(ids)}
+        >
+          {KIND_LABEL[reason] ?? reason} ({formatCount(ids.length)})
+        </Button>
+      ))}
+    </div>
+  );
+}

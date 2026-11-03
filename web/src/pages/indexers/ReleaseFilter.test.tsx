@@ -205,6 +205,152 @@ describe("Release filter tester and rules", () => {
   });
 });
 
+const tally = (judged: number, removed: number, unsure: number) => ({
+  judged,
+  removed,
+  kept_sure: judged - removed - unsure,
+  kept_unsure: unsure,
+  kept_guard: 0,
+  quality_not_allowed: removed,
+  below_min_format_score: 0,
+  not_an_upgrade: 0,
+});
+
+const SAMPLE = {
+  at: 1_700_000_000,
+  indexer_id: 3,
+  scope: "text_search",
+  title: "The.Godfather.1972.DVDRip.XviD",
+  size: 0,
+  item: null,
+  file: null,
+  quality: null,
+  quality_unparsed: "marker:dvdrip",
+  group: null,
+  languages: null,
+  languages_unknown: null,
+  routes: ["quality_unparsed", "score"],
+  profiles: [
+    {
+      id: 1,
+      name: "HD-1080p",
+      score_low: -10,
+      score_high: 0,
+      min_format_score: 0,
+      rule: null,
+      doubts: ["quality_unparsed", "score"],
+      formats: [
+        { id: 1, name: "LQ", score: -10, unknown: ["ReleaseGroupSpecification '': no_group"] },
+      ],
+    },
+  ],
+};
+
+const DIAG = {
+  since: 1_700_000_000,
+  scopes: { item_with_file: tally(5, 3, 1), text_search: tally(1, 0, 1) },
+  unsure: 2,
+  routes: [
+    { key: "quality_unparsed", count: 1 },
+    { key: "score", count: 1 },
+  ],
+  only: [{ key: "score", count: 1 }],
+  quality_unparsed: [{ key: "marker:dvdrip", count: 1 }],
+  quality_not_listed: [{ key: "HDTV-1080p", count: 1 }],
+  languages_unknown: [{ key: "no_item", count: 1 }],
+  upgrade: [],
+  formats: [
+    {
+      id: 1,
+      name: "LQ",
+      unknown: 1,
+      only: 0,
+      conditions: [{ key: "ReleaseGroupSpecification '': no_group", count: 1 }],
+    },
+  ],
+  profiles: [{ id: 1, name: "HD-1080p", unsure: 2 }],
+  sample_keys: [
+    { key: "format:1", count: 1 },
+    { key: "route:score", count: 1 },
+  ],
+  samples: {},
+  recent: [SAMPLE],
+};
+
+describe("why releases stay unsure", () => {
+  const open = async () => {
+    const card = await screen.findByRole("region", { name: "Release filter of Radarr" });
+    const summary = await within(card).findByText("Why releases stay unsure");
+    const details = summary.closest("details") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    return card;
+  };
+
+  it("loads only when opened and puts the counts into words", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [RECORDING] },
+      "GET /instances/{id}/release-filter": { status: 200, body: report() },
+      "GET /instances/{id}/release-filter/diagnostics": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("samples")
+          ? { ...DIAG, samples: { "format:1": [SAMPLE] } }
+          : DIAG,
+      }),
+    });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    await screen.findByRole("region", { name: "Release filter of Radarr" });
+    expect(api.find("GET", "/instances/1/release-filter/diagnostics")).toHaveLength(0);
+    const card = await open();
+    const scopes = await within(card).findByRole("table", { name: "Releases by kind of search" });
+    expect(within(scopes).getByText("Items with a file")).toBeTruthy();
+    expect(within(scopes).getByText("Text searches")).toBeTruthy();
+    const routes = within(card).getByRole("table", { name: "What could not be decided" });
+    expect(
+      within(routes).getByText(
+        "The score depends on a format that could not be decided (the only doubt for 1)",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(card).getByRole("table", { name: "Why the quality could not be read" }),
+    ).toBeTruthy();
+    expect(within(card).getByText("No library item to compare with")).toBeTruthy();
+    const formats = within(card).getByRole("table", { name: "Custom formats left undecided" });
+    expect(within(formats).getByText("ReleaseGroupSpecification '': no_group ×1")).toBeTruthy();
+    const recent = within(card).getByRole("list", { name: "The last releases kept unsure" });
+    expect(within(recent).getByText("The.Godfather.1972.DVDRip.XviD")).toBeTruthy();
+    expect(within(recent).getByText(/quality not read \(marker:dvdrip\)/)).toBeTruthy();
+    expect(
+      api.find("GET", "/instances/1/release-filter/diagnostics")[0]?.url.searchParams.get("recent"),
+    ).toBe("10");
+
+    // Examples of one reason at a time, asked for by key.
+    fireEvent.change(within(card).getByLabelText("Examples of"), { target: { value: "format:1" } });
+    const examples = await within(card).findByRole("list", { name: "Examples: Format LQ" });
+    expect(within(examples).getByText(/LQ \(-10\): ReleaseGroupSpecification/)).toBeTruthy();
+    expect(
+      api
+        .find("GET", "/instances/1/release-filter/diagnostics")
+        .at(-1)
+        ?.url.searchParams.get("samples"),
+    ).toBe("format:1");
+  });
+
+  it("says so when nothing was judged since the start", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [RECORDING] },
+      "GET /instances/{id}/release-filter": { status: 200, body: report() },
+      "GET /instances/{id}/release-filter/diagnostics": {
+        status: 404,
+        body: apiError("not_found"),
+      },
+    });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const card = await open();
+    expect(await within(card).findByText("Nothing judged since predatarr started")).toBeTruthy();
+  });
+});
+
 describe("Release filter page", () => {
   it("shows what an instance's filter judged, would remove, and could not judge", async () => {
     const api = mockApi({

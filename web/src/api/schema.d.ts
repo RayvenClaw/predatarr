@@ -1271,6 +1271,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/release-filter/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Why the release filter kept releases it was not sure about (spec §7.1): since the server started,
+         *     in memory. The Release filter page and the AI API read it.
+         */
+        get: operations["filter_diagnostics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/release-filter/explain": {
         parameters: {
             query?: never;
@@ -4328,6 +4348,148 @@ export interface components {
              */
             removed: number;
         };
+        FilterDiagCount: {
+            /** Format: int64 */
+            count: number;
+            key: string;
+        };
+        FilterDiagFormatReport: {
+            conditions: components["schemas"]["FilterDiagCount"][];
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** Format: int64 */
+            only: number;
+            /** Format: int64 */
+            unknown: number;
+        };
+        FilterDiagProfileReport: {
+            /** Format: int64 */
+            id: number;
+            name?: string | null;
+            /** Format: int64 */
+            unsure: number;
+        };
+        /**
+         * @description What `GET /api/v1/instances/{id}/release-filter/diagnostics` answers, and the AI API's copy
+         *     of it (spec §7.1).
+         */
+        FilterDiagReport: {
+            /** @description Scored formats left unknown in a straddling score, most often first. */
+            formats: components["schemas"]["FilterDiagFormatReport"][];
+            /** @description Unsure releases whose unknown languages left a scored language format unknown, per why. */
+            languages_unknown: components["schemas"]["FilterDiagCount"][];
+            /** @description Unsure releases with only one such rule. */
+            only: components["schemas"]["FilterDiagCount"][];
+            /** @description Unsure releases per profile that could not decide. */
+            profiles: components["schemas"]["FilterDiagProfileReport"][];
+            /** @description Unsure releases per parsed quality a judging profile does not list. */
+            quality_not_listed: components["schemas"]["FilterDiagCount"][];
+            /** @description Unsure releases per reason the quality parser gave up. */
+            quality_unparsed: components["schemas"]["FilterDiagCount"][];
+            /** @description The last unsure releases, newest first. */
+            recent: components["schemas"]["FilterDiagSample"][];
+            /** @description Unsure releases per rule that could not decide (one release can count under several). */
+            routes: components["schemas"]["FilterDiagCount"][];
+            /** @description The example keys and how many examples each holds. */
+            sample_keys: components["schemas"]["FilterDiagCount"][];
+            /** @description The examples of the keys asked for, newest first. */
+            samples: {
+                [key: string]: components["schemas"]["FilterDiagSample"][];
+            };
+            /** @description Every judgement, by scope. */
+            scopes: {
+                [key: string]: components["schemas"]["FilterDiagTally"];
+            };
+            /**
+             * Format: int64
+             * @description Unix seconds the counting started (the first judged page since the server started).
+             */
+            since: number;
+            /**
+             * Format: int64
+             * @description Releases kept unsure.
+             */
+            unsure: number;
+            /** @description Unsure releases per reason the upgrade rule could not decide. */
+            upgrade: components["schemas"]["FilterDiagCount"][];
+        };
+        /** @description An unsure release, as the filter saw it. */
+        FilterDiagSample: {
+            /** Format: int64 */
+            at: number;
+            file?: components["schemas"]["FileFacts"] | null;
+            group?: string | null;
+            /** Format: int64 */
+            indexer_id: number;
+            /** @description The library item it was judged against, if any. */
+            item?: string | null;
+            languages?: string[] | null;
+            /** @description Why the languages are unknown (when a format needs them). */
+            languages_unknown?: string | null;
+            profiles: components["schemas"]["FilterDiagSampleProfile"][];
+            quality?: string | null;
+            /** @description Why the quality is unknown. */
+            quality_unparsed?: string | null;
+            /** @description Every rule that could not decide for some profile. */
+            routes: string[];
+            scope: components["schemas"]["FilterDiagScope"];
+            /** Format: int64 */
+            size: number;
+            title: string;
+        };
+        /** @description A custom format of one profile that was unknown for an example release. */
+        FilterDiagSampleFormat: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** Format: int64 */
+            score: number;
+            /** @description `Implementation 'name': why` of each condition that answered unknown. */
+            unknown: string[];
+        };
+        /** @description One judging profile's answer for an example release. */
+        FilterDiagSampleProfile: {
+            /** @description What this profile could not decide ([`routes`]). */
+            doubts: string[];
+            /** @description With a score doubt: the formats it scores that were unknown. */
+            formats: components["schemas"]["FilterDiagSampleFormat"][];
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            min_format_score: number;
+            name: string;
+            /** @description The rule that rejects the release for sure, if one does. */
+            rule?: string | null;
+            /** Format: int64 */
+            score_high: number;
+            /** Format: int64 */
+            score_low: number;
+        };
+        /**
+         * @description Which releases a page is judged for (spec §3.1).
+         * @enum {string}
+         */
+        FilterDiagScope: "rss" | "text_search" | "id_not_in_library" | "item_without_profile" | "season_search" | "item_without_file" | "item_with_file";
+        /** @description The counters of one scope. */
+        FilterDiagTally: {
+            /** Format: int64 */
+            below_min_format_score: number;
+            /** Format: int64 */
+            judged: number;
+            /** Format: int64 */
+            kept_guard: number;
+            /** Format: int64 */
+            kept_sure: number;
+            /** Format: int64 */
+            kept_unsure: number;
+            /** Format: int64 */
+            not_an_upgrade: number;
+            /** Format: int64 */
+            quality_not_allowed: number;
+            /** Format: int64 */
+            removed: number;
+        };
         /** @description What the filter works with for this instance. */
         FilterEngine: {
             /** @description Formats with a pattern that did not compile. */
@@ -5529,7 +5691,8 @@ export interface components {
             queue_blocklist: boolean;
             /**
              * Format: int32
-             * @description Imports and removals per 24 hours in `auto` mode (1 – 1 000).
+             * @description Automatic imports and removals per 24 hours, all kinds together (1 – 1 000). Actions a
+             *     person approved don't count.
              * @default 25
              */
             queue_daily_actions: number;
@@ -5540,6 +5703,36 @@ export interface components {
             queue_import: boolean;
             /** @default off */
             queue_mode: components["schemas"]["QueueMode"];
+            /**
+             * @description How removals of failed downloads are decided.
+             * @default inherit
+             */
+            queue_mode_failed: components["schemas"]["ReasonMode"];
+            /**
+             * @description How imports (`better_download`, `arr_upgrade`) are decided; `inherit` follows `queue_mode`.
+             * @default inherit
+             */
+            queue_mode_import: components["schemas"]["ReasonMode"];
+            /**
+             * @description How removals of finished downloads that are no upgrade are decided.
+             * @default inherit
+             */
+            queue_mode_not_upgrade: components["schemas"]["ReasonMode"];
+            /**
+             * @description How removals of downloads in progress that would be no upgrade are decided.
+             * @default inherit
+             */
+            queue_mode_pending_not_upgrade: components["schemas"]["ReasonMode"];
+            /**
+             * @description How removals of stalled downloads are decided.
+             * @default inherit
+             */
+            queue_mode_stalled: components["schemas"]["ReasonMode"];
+            /**
+             * @description How removals of finished downloads that can't be imported are decided.
+             * @default inherit
+             */
+            queue_mode_unimportable: components["schemas"]["ReasonMode"];
             /**
              * @description Act on the *arr's own "Not an upgrade for existing … file(s)" at once, without waiting
              *     for `queue_blocked_after` or for predatarr's own comparison to agree, and always
@@ -6943,6 +7136,11 @@ export interface components {
             /** Format: int64 */
             votes?: number | null;
         };
+        /**
+         * @description How one kind of queue action is decided (docs/specs/queue-automation.md §2).
+         * @enum {string}
+         */
+        ReasonMode: "inherit" | "propose" | "auto";
         RecoveryCodes: {
             /** @description Shown this once. */
             recovery_codes: string[];
@@ -11856,6 +12054,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FilterReport"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    filter_diagnostics: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Include the examples of every key starting with this (e.g. `format:12`, `quality:`,
+                 *     `route:score`), at most 100 bytes.
+                 */
+                samples?: string;
+                /** @description How many of the last unsure releases to include, 0 – 50 (default 10). */
+                recent?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilterDiagReport"];
                 };
             };
             400: {

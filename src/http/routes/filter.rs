@@ -366,8 +366,9 @@ pub async fn filter_explain(
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
 #[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
 pub struct DiagnosticsQuery {
     /// Include the examples of every key starting with this (e.g. `format:12`, `quality:`,
     /// `route:score`), at most 100 bytes.
@@ -376,8 +377,13 @@ pub struct DiagnosticsQuery {
     pub recent: Option<usize>,
 }
 
-/// Why the release filter kept releases it was not sure about (spec §7.1). AI API only: since the
-/// server started, in memory.
+/// Why the release filter kept releases it was not sure about (spec §7.1): since the server started,
+/// in memory. The Release filter page and the AI API read it.
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/release-filter/diagnostics", tag = "instances",
+    params(("id" = i64, Path), DiagnosticsQuery),
+    responses((status = 200, body = diag::Report), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
 pub async fn filter_diagnostics(
     State(st): State<AppState>,
     _: Principal,

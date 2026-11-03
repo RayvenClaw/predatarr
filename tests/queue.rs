@@ -644,6 +644,63 @@ async fn failed_and_stalled_downloads_are_removed_with_the_chosen_switches() {
     assert_eq!(open(q.actions().await), 0, "switching a category off closes its open proposals");
 }
 
+fn failed_entry(id: i64, dl: &str, movie: i64) -> Value {
+    json!({
+        "id": id, "downloadId": dl, "movieId": movie, "title": format!("Failed.{dl}"), "status": "failed",
+        "trackedDownloadStatus": "error", "trackedDownloadState": "failed", "size": 100.0, "sizeleft": 50.0,
+        "errorMessage": "Download failed"
+    })
+}
+
+#[tokio::test]
+async fn each_kind_of_action_is_proposed_or_run_as_its_own_mode_says() {
+    let q = Q::new().await;
+    q.offer(vec![german_release(11, 8, "DL1")]);
+    q.arr.set(|s| s.queue.push(failed_entry(21, "F1", 1)));
+    // Proposing overall, removing failed downloads by itself.
+    let mixed = on(json!({ "queue_mode_failed": "auto" }));
+    let r = q.scan(mixed.clone(), 0).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(q.arr.deleted().len(), 1, "the failed download went at once");
+    let r = q.scan(mixed.clone(), 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (1, 0), "{r:?}");
+    let a = q.actions().await;
+    let got: Vec<_> = a.iter().map(|x| (x.reason.as_str(), x.state.as_str(), x.trigger.as_str())).collect();
+    assert_eq!(got, [("failed", "done", "auto"), ("better_download", "proposed", "auto")]);
+    assert!(q.arr.posts().is_empty(), "the import waits for a person");
+
+    // Automatic overall, imports asked about: the import stays a proposal, a new failure goes.
+    q.arr.set(|s| s.queue.push(failed_entry(22, "F2", 9)));
+    let auto = on(json!({ "queue_mode": "auto", "queue_mode_import": "propose" }));
+    let r = q.scan(auto, 2 * HOUR + 60).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert!(q.arr.posts().is_empty(), "an earlier import proposal is not run by switching other kinds on");
+    assert_eq!(q.arr.deleted().len(), 2);
+
+    // Switching imports to automatic later runs the open proposal, within the daily limit.
+    let r = q.scan(on(json!({ "queue_mode_import": "auto" })), 2 * HOUR + 120).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(q.arr.posts().len(), 1);
+}
+
+#[tokio::test]
+async fn the_daily_limit_counts_only_automatic_actions() {
+    let q = Q::new().await;
+    q.arr.set(|s| s.queue = vec![failed_entry(21, "F1", 1), failed_entry(22, "F2", 8), failed_entry(23, "F3", 9)]);
+    // One proposal approved by a person first: it does not use the automatic action of the day.
+    q.scan(on(json!({})), 0).await;
+    let first = q.actions().await[0].id;
+    qdb::approve(&q.app.state.db, first, predatarr::now()).await.unwrap();
+    let limited = on(json!({ "queue_mode_failed": "auto", "queue_daily_actions": 1 }));
+    let r = q.scan(limited.clone(), 60).await;
+    assert_eq!(r.done, 2, "the approved one and one automatic one: {r:?}");
+    let a = q.actions().await;
+    let got: Vec<_> = a.iter().map(|x| (x.state.as_str(), x.trigger.as_str())).collect();
+    assert_eq!(got.iter().filter(|g| **g == ("done", "manual")).count(), 1, "{got:?}");
+    assert_eq!(got.iter().filter(|g| **g == ("done", "auto")).count(), 1, "{got:?}");
+    assert_eq!(got.iter().filter(|g| g.0 == "proposed").count(), 1, "past the limit it waits: {got:?}");
+}
+
 #[tokio::test]
 async fn an_import_is_checked_again_just_before_it_runs() {
     let q = Q::new().await;

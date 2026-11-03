@@ -766,13 +766,14 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
         .collect();
     qdb::replace_seen(&deps.db, inst.id, &rows).await?;
 
-    // Switching to automatic (or room in the daily limit) covers proposals made earlier too:
-    // `Offer::make` only decides for rows it creates.
+    // Switching a kind to automatic (or room in the daily limit) covers its proposals made earlier
+    // too: `Offer::make` only decides for rows it creates. What a person approved needs no room.
     let mut open = qdb::open_actions(&deps.db, inst.id).await?;
-    if settings.queue_mode == QueueMode::Auto {
-        let queued = open.iter().filter(|a| a.state == state::APPROVED).count() as i64;
+    if settings.queue_auto_any() {
+        let queued = open.iter().filter(|a| a.state == state::APPROVED && a.trigger == "auto").count() as i64;
         let mut room = daily_left - queued;
-        for a in open.iter_mut().filter(|a| a.state == state::PROPOSED) {
+        let automatic = |a: &ActionRow| settings.queue_mode_for(&a.reason) == QueueMode::Auto;
+        for a in open.iter_mut().filter(|a| a.state == state::PROPOSED && automatic(a)) {
             if room <= 0 {
                 break;
             }
@@ -938,7 +939,7 @@ impl Offer<'_> {
         if self.dismissed(reason).await? {
             return Ok(false);
         }
-        let auto = self.settings.queue_mode == QueueMode::Auto && *daily_left > 0;
+        let auto = self.settings.queue_mode_for(reason) == QueueMode::Auto && *daily_left > 0;
         let new = NewAction {
             instance_id: self.inst.id,
             group_key: &self.g.key,

@@ -4255,6 +4255,74 @@
         }
       }
     },
+    "/api/v1/instances/{id}/release-filter/diagnostics": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "Why the release filter kept releases it was not sure about (spec §7.1): since the server started,\nin memory. The Release filter page and the AI API read it.",
+        "operationId": "filter_diagnostics",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "samples",
+            "in": "query",
+            "description": "Include the examples of every key starting with this (e.g. `format:12`, `quality:`,\n`route:score`), at most 100 bytes.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recent",
+            "in": "query",
+            "description": "How many of the last unsure releases to include, 0 – 50 (default 10).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilterDiagReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/release-filter/explain": {
       "get": {
         "tags": [
@@ -14403,6 +14471,462 @@
           }
         }
       },
+      "FilterDiagCount": {
+        "type": "object",
+        "required": [
+          "key",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          }
+        }
+      },
+      "FilterDiagFormatReport": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "unknown",
+          "only",
+          "conditions"
+        ],
+        "properties": {
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            }
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "only": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "FilterDiagProfileReport": {
+        "type": "object",
+        "required": [
+          "id",
+          "unsure"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unsure": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "FilterDiagReport": {
+        "type": "object",
+        "description": "What `GET /api/v1/instances/{id}/release-filter/diagnostics` answers, and the AI API's copy\nof it (spec §7.1).",
+        "required": [
+          "since",
+          "scopes",
+          "unsure",
+          "routes",
+          "only",
+          "quality_unparsed",
+          "quality_not_listed",
+          "languages_unknown",
+          "upgrade",
+          "formats",
+          "profiles",
+          "sample_keys",
+          "samples",
+          "recent"
+        ],
+        "properties": {
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagFormatReport"
+            },
+            "description": "Scored formats left unknown in a straddling score, most often first."
+          },
+          "languages_unknown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            },
+            "description": "Unsure releases whose unknown languages left a scored language format unknown, per why."
+          },
+          "only": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            },
+            "description": "Unsure releases with only one such rule."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagProfileReport"
+            },
+            "description": "Unsure releases per profile that could not decide."
+          },
+          "quality_not_listed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            },
+            "description": "Unsure releases per parsed quality a judging profile does not list."
+          },
+          "quality_unparsed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            },
+            "description": "Unsure releases per reason the quality parser gave up."
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagSample"
+            },
+            "description": "The last unsure releases, newest first."
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            },
+            "description": "Unsure releases per rule that could not decide (one release can count under several)."
+          },
+          "sample_keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            },
+            "description": "The example keys and how many examples each holds."
+          },
+          "samples": {
+            "type": "object",
+            "description": "The examples of the keys asked for, newest first.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/FilterDiagSample"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "scopes": {
+            "type": "object",
+            "description": "Every judgement, by scope.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FilterDiagTally"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds the counting started (the first judged page since the server started)."
+          },
+          "unsure": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases kept unsure.",
+            "minimum": 0
+          },
+          "upgrade": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagCount"
+            },
+            "description": "Unsure releases per reason the upgrade rule could not decide."
+          }
+        }
+      },
+      "FilterDiagSample": {
+        "type": "object",
+        "description": "An unsure release, as the filter saw it.",
+        "required": [
+          "at",
+          "indexer_id",
+          "scope",
+          "title",
+          "size",
+          "routes",
+          "profiles"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "file": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FileFacts",
+                "description": "The item's file, when the upgrade rule applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The library item it was judged against, if any."
+          },
+          "languages": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "languages_unknown": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the languages are unknown (when a format needs them)."
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagSampleProfile"
+            }
+          },
+          "quality": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "quality_unparsed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the quality is unknown."
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every rule that could not decide for some profile."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/FilterDiagScope"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "FilterDiagSampleFormat": {
+        "type": "object",
+        "description": "A custom format of one profile that was unknown for an example release.",
+        "required": [
+          "id",
+          "name",
+          "score",
+          "unknown"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unknown": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`Implementation 'name': why` of each condition that answered unknown."
+          }
+        }
+      },
+      "FilterDiagSampleProfile": {
+        "type": "object",
+        "description": "One judging profile's answer for an example release.",
+        "required": [
+          "id",
+          "name",
+          "score_low",
+          "score_high",
+          "min_format_score",
+          "doubts",
+          "formats"
+        ],
+        "properties": {
+          "doubts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this profile could not decide ([`routes`])."
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterDiagSampleFormat"
+            },
+            "description": "With a score doubt: the formats it scores that were unknown."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "min_format_score": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The rule that rejects the release for sure, if one does."
+          },
+          "score_high": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "score_low": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "FilterDiagScope": {
+        "type": "string",
+        "description": "Which releases a page is judged for (spec §3.1).",
+        "enum": [
+          "rss",
+          "text_search",
+          "id_not_in_library",
+          "item_without_profile",
+          "season_search",
+          "item_without_file",
+          "item_with_file"
+        ]
+      },
+      "FilterDiagTally": {
+        "type": "object",
+        "description": "The counters of one scope.",
+        "required": [
+          "judged",
+          "removed",
+          "kept_sure",
+          "kept_unsure",
+          "kept_guard",
+          "quality_not_allowed",
+          "below_min_format_score",
+          "not_an_upgrade"
+        ],
+        "properties": {
+          "below_min_format_score": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "judged": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kept_guard": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kept_sure": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kept_unsure": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "not_an_upgrade": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "quality_not_allowed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "FilterEngine": {
         "type": "object",
         "description": "What the filter works with for this instance.",
@@ -16979,7 +17503,7 @@
           "queue_daily_actions": {
             "type": "integer",
             "format": "int32",
-            "description": "Imports and removals per 24 hours in `auto` mode (1 – 1 000).",
+            "description": "Automatic imports and removals per 24 hours, all kinds together (1 – 1 000). Actions a\nperson approved don't count.",
             "default": 25,
             "minimum": 0
           },
@@ -16991,6 +17515,36 @@
           "queue_mode": {
             "$ref": "#/components/schemas/QueueMode",
             "default": "off"
+          },
+          "queue_mode_failed": {
+            "$ref": "#/components/schemas/ReasonMode",
+            "description": "How removals of failed downloads are decided.",
+            "default": "inherit"
+          },
+          "queue_mode_import": {
+            "$ref": "#/components/schemas/ReasonMode",
+            "description": "How imports (`better_download`, `arr_upgrade`) are decided; `inherit` follows `queue_mode`.",
+            "default": "inherit"
+          },
+          "queue_mode_not_upgrade": {
+            "$ref": "#/components/schemas/ReasonMode",
+            "description": "How removals of finished downloads that are no upgrade are decided.",
+            "default": "inherit"
+          },
+          "queue_mode_pending_not_upgrade": {
+            "$ref": "#/components/schemas/ReasonMode",
+            "description": "How removals of downloads in progress that would be no upgrade are decided.",
+            "default": "inherit"
+          },
+          "queue_mode_stalled": {
+            "$ref": "#/components/schemas/ReasonMode",
+            "description": "How removals of stalled downloads are decided.",
+            "default": "inherit"
+          },
+          "queue_mode_unimportable": {
+            "$ref": "#/components/schemas/ReasonMode",
+            "description": "How removals of finished downloads that can't be imported are decided.",
+            "default": "inherit"
           },
           "queue_not_upgrade_trust_arr": {
             "type": "boolean",
@@ -20712,6 +21266,15 @@
             "format": "int64"
           }
         }
+      },
+      "ReasonMode": {
+        "type": "string",
+        "description": "How one kind of queue action is decided (docs/specs/queue-automation.md §2).",
+        "enum": [
+          "inherit",
+          "propose",
+          "auto"
+        ]
       },
       "RecoveryCodes": {
         "type": "object",

@@ -60,6 +60,17 @@
   align-items: center;
 }
 
+.sample {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-2) 0;
+  min-width: 0;
+}
+
+.sampleTitle {
+  overflow-wrap: anywhere;
+}
+
 .formats {
   margin: var(--sp-1) 0 0;
   padding-left: var(--sp-4);

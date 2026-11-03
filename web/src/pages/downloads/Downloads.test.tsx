@@ -1425,6 +1425,37 @@ describe("downloads page", () => {
     expect(screen.getByText("Dismissed 2 proposals.")).toBeTruthy();
   });
 
+  it("selects every proposal of one kind for a bulk decision", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed"
+            ? [
+                action(5, { title: "Alpha" }),
+                action(6, { title: "Beta", action: "remove", reason: "failed" }),
+                action(7, { title: "Gamma", action: "remove", reason: "failed" }),
+              ]
+            : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "POST /queue/actions/{id}/approve": { status: 200, body: action(6, { state: "approved" }) },
+    });
+    renderDownloads();
+    const kinds = await screen.findByRole("group", { name: "Select by kind" });
+    expect(within(kinds).getByRole("button", { name: "Better downloads (1)" })).toBeTruthy();
+    fireEvent.click(within(kinds).getByRole("button", { name: "Failed (2)" }));
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    expect((screen.getByLabelText("Select Alpha") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Approve selected" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Approve 2 proposals?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(api.find("POST", "/queue/actions/7/approve")).toHaveLength(1));
+    expect(api.find("POST", "/queue/actions/6/approve")).toHaveLength(1);
+    expect(api.find("POST", "/queue/actions/5/approve")).toHaveLength(0);
+  });
+
   it("keeps a bulk decision's answer when it emptied the list", async () => {
     let waiting = true;
     mockApi({

@@ -1,11 +1,12 @@
 //! Why the release filter kept releases it was not sure about (docs/specs/release-filter.md
 //! §7.1): per instance, since the start, counted by the rule that could not decide and by what
 //! predatarr did not know (the quality parser's reason, the custom formats and their conditions,
-//! the languages), with recent examples. In memory only; read through the AI API.
+//! the languages), with recent examples. In memory only; read through the API and the AI API.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use serde::Serialize;
+use utoipa::ToSchema;
 
 use super::formats::{Formats, Release, SpecDoubt};
 use super::judge::{self, Doubt, FileFacts, QualityDoubt, Rule, Subject, UpgradeDoubt};
@@ -23,8 +24,9 @@ const MAX_SAMPLE_KEYS: usize = 300;
 pub const RECENT_KEEP: usize = 50;
 
 /// Which releases a page is judged for (spec §3.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = FilterDiagScope)]
 pub enum Scope {
     /// An RSS poll: every profile in use judges.
     Rss,
@@ -44,7 +46,8 @@ pub enum Scope {
 }
 
 /// The counters of one scope.
-#[derive(Debug, Clone, Copy, Default, Serialize)]
+#[derive(Debug, Clone, Copy, Default, Serialize, ToSchema)]
+#[schema(as = FilterDiagTally)]
 pub struct Tally {
     pub judged: u64,
     pub removed: u64,
@@ -86,7 +89,8 @@ pub fn routes(d: &Doubt) -> impl Iterator<Item = &'static str> {
 }
 
 /// A custom format of one profile that was unknown for an example release.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[schema(as = FilterDiagSampleFormat)]
 pub struct SampleFormat {
     pub id: i64,
     pub name: String,
@@ -96,7 +100,8 @@ pub struct SampleFormat {
 }
 
 /// One judging profile's answer for an example release.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[schema(as = FilterDiagSampleProfile)]
 pub struct SampleProfile {
     pub id: i64,
     pub name: String,
@@ -112,7 +117,8 @@ pub struct SampleProfile {
 }
 
 /// An unsure release, as the filter saw it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[schema(as = FilterDiagSample)]
 pub struct Sample {
     pub at: i64,
     pub indexer_id: i64,
@@ -265,8 +271,8 @@ impl Counter {
         *self.0.entry(key.to_owned()).or_default() += 1;
     }
 
-    fn top(&self) -> Vec<Count> {
-        let mut v: Vec<Count> = self.0.iter().map(|(k, c)| Count { key: k.clone(), count: *c }).collect();
+    fn top(&self) -> Vec<KeyCount> {
+        let mut v: Vec<KeyCount> = self.0.iter().map(|(k, c)| KeyCount { key: k.clone(), count: *c }).collect();
         v.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
         v
     }
@@ -306,7 +312,7 @@ impl Diag {
         Self { since: now, ..Self::default() }
     }
 
-    /// Count one page: its counters under its scope and every unsure release.
+    /// KeyCount one page: its counters under its scope and every unsure release.
     pub fn page(&mut self, scope: Scope, c: &Counts, unsure: Vec<Unsure>) {
         self.scopes.entry(scope).or_default().add(c);
         for u in unsure {
@@ -399,8 +405,8 @@ impl Diag {
             .map(|(id, n)| ProfileReport { id: *id, name: profile_name(*id), unsure: *n })
             .collect();
         profiles.sort_by(|a, b| b.unsure.cmp(&a.unsure).then(a.id.cmp(&b.id)));
-        let mut sample_keys: Vec<Count> =
-            self.samples.iter().map(|(k, v)| Count { key: k.clone(), count: v.len() as u64 }).collect();
+        let mut sample_keys: Vec<KeyCount> =
+            self.samples.iter().map(|(k, v)| KeyCount { key: k.clone(), count: v.len() as u64 }).collect();
         sample_keys.sort_by(|a, b| a.key.cmp(&b.key));
         let picked = samples.map(|prefix| {
             let mut m: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
@@ -428,55 +434,61 @@ impl Diag {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Count {
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[schema(as = FilterDiagCount)]
+pub struct KeyCount {
     pub key: String,
     pub count: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilterDiagFormatReport)]
 pub struct FormatReport {
     pub id: i64,
     pub name: String,
     pub unknown: u64,
     pub only: u64,
-    pub conditions: Vec<Count>,
+    pub conditions: Vec<KeyCount>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilterDiagProfileReport)]
 pub struct ProfileReport {
     pub id: i64,
     pub name: Option<String>,
     pub unsure: u64,
 }
 
-/// What `GET /api/v1/ai/instances/{id}/release-filter/diagnostics` answers (spec §7.1).
-#[derive(Debug, Serialize)]
+/// What `GET /api/v1/instances/{id}/release-filter/diagnostics` answers, and the AI API's copy
+/// of it (spec §7.1).
+#[derive(Debug, Serialize, ToSchema)]
+#[schema(as = FilterDiagReport)]
 pub struct Report {
     /// Unix seconds the counting started (the first judged page since the server started).
     pub since: i64,
     /// Every judgement, by scope.
+    #[schema(value_type = std::collections::BTreeMap<String, Tally>)]
     pub scopes: BTreeMap<Scope, Tally>,
     /// Releases kept unsure.
     pub unsure: u64,
     /// Unsure releases per rule that could not decide (one release can count under several).
-    pub routes: Vec<Count>,
+    pub routes: Vec<KeyCount>,
     /// Unsure releases with only one such rule.
-    pub only: Vec<Count>,
+    pub only: Vec<KeyCount>,
     /// Unsure releases per reason the quality parser gave up.
-    pub quality_unparsed: Vec<Count>,
+    pub quality_unparsed: Vec<KeyCount>,
     /// Unsure releases per parsed quality a judging profile does not list.
-    pub quality_not_listed: Vec<Count>,
+    pub quality_not_listed: Vec<KeyCount>,
     /// Unsure releases whose unknown languages left a scored language format unknown, per why.
-    pub languages_unknown: Vec<Count>,
+    pub languages_unknown: Vec<KeyCount>,
     /// Unsure releases per reason the upgrade rule could not decide.
-    pub upgrade: Vec<Count>,
+    pub upgrade: Vec<KeyCount>,
     /// Scored formats left unknown in a straddling score, most often first.
     pub formats: Vec<FormatReport>,
     /// Unsure releases per profile that could not decide.
     pub profiles: Vec<ProfileReport>,
     /// The example keys and how many examples each holds.
-    pub sample_keys: Vec<Count>,
+    pub sample_keys: Vec<KeyCount>,
     /// The examples of the keys asked for, newest first.
     pub samples: BTreeMap<String, Vec<Sample>>,
     /// The last unsure releases, newest first.

@@ -341,8 +341,11 @@ unsure even when another profile surely wanted it.
 ### 7.1 Diagnostics: why releases stay unsure
 
 To find what to teach the filter next, every `kept_unknown` release is diagnosed in the proxy path
-(`src/filter/diag.rs`) and counted per instance, in memory, since the server started. AI API only:
-`GET /api/v1/ai/instances/{id}/release-filter/diagnostics?samples=<key prefix>&recent=0–50`.
+(`src/filter/diag.rs`) and counted per instance, in memory, since the server started:
+`GET /api/v1/instances/{id}/release-filter/diagnostics?samples=<key prefix>&recent=0–50`, mirrored by the AI API.
+The Release filter page shows it as *Why releases stay unsure* (loaded when opened): the rules that could
+not decide, what was unknown, the formats and profiles behind it, the last unsure releases, and the
+examples of one key at a time.
 
 | Part | What it counts |
 |---|---|

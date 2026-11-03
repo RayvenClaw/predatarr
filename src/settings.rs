@@ -46,6 +46,19 @@ pub enum QueueMode {
     Auto,
 }
 
+/// How one kind of queue action is decided (docs/specs/queue-automation.md §2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasonMode {
+    /// As `queue_mode` says.
+    #[default]
+    Inherit,
+    /// Proposed for a person to approve, even when `queue_mode` is automatic.
+    Propose,
+    /// Run by itself within the daily limit, even when `queue_mode` only proposes.
+    Auto,
+}
+
 /// What the proxy does with releases that carry a library item's alias
 /// (docs/specs/language-titles.md §6.6).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -197,7 +210,20 @@ pub struct InstanceSettings {
     pub queue_blocklist: bool,
     /// Also remove the download (and its data) from the download client.
     pub queue_remove_from_client: bool,
-    /// Imports and removals per 24 hours in `auto` mode (1 – 1 000).
+    /// How imports (`better_download`, `arr_upgrade`) are decided; `inherit` follows `queue_mode`.
+    pub queue_mode_import: ReasonMode,
+    /// How removals of failed downloads are decided.
+    pub queue_mode_failed: ReasonMode,
+    /// How removals of stalled downloads are decided.
+    pub queue_mode_stalled: ReasonMode,
+    /// How removals of finished downloads that can't be imported are decided.
+    pub queue_mode_unimportable: ReasonMode,
+    /// How removals of finished downloads that are no upgrade are decided.
+    pub queue_mode_not_upgrade: ReasonMode,
+    /// How removals of downloads in progress that would be no upgrade are decided.
+    pub queue_mode_pending_not_upgrade: ReasonMode,
+    /// Automatic imports and removals per 24 hours, all kinds together (1 – 1 000). Actions a
+    /// person approved don't count.
     pub queue_daily_actions: u32,
     /// Approved imports and removals run per scan (1 – 1 000); the rest wait for the next scan.
     pub queue_actions_per_scan: u32,
@@ -310,6 +336,12 @@ impl Default for InstanceSettings {
             queue_blocked_after: 6 * HOUR,
             queue_blocklist: true,
             queue_remove_from_client: true,
+            queue_mode_import: ReasonMode::Inherit,
+            queue_mode_failed: ReasonMode::Inherit,
+            queue_mode_stalled: ReasonMode::Inherit,
+            queue_mode_unimportable: ReasonMode::Inherit,
+            queue_mode_not_upgrade: ReasonMode::Inherit,
+            queue_mode_pending_not_upgrade: ReasonMode::Inherit,
             queue_daily_actions: 25,
             queue_actions_per_scan: 10,
             window_mode: WindowMode::Always,
@@ -476,6 +508,45 @@ impl InstanceSettings {
             .collect();
         edges.sort_unstable();
         edges.into_iter().find(|&t| self.hunting_allowed(t) != allowed)
+    }
+
+    /// How an action for `reason` (src/queue/engine.rs `reason`) is decided: `queue_mode` is the
+    /// master switch (off stops every kind) and the default; a kind's own mode overrides it.
+    /// Actions a person asked for are never automatic.
+    pub fn queue_mode_for(&self, reason: &str) -> QueueMode {
+        let own = match reason {
+            "better_download" | "arr_upgrade" => self.queue_mode_import,
+            "failed" => self.queue_mode_failed,
+            "stalled" => self.queue_mode_stalled,
+            "unimportable" => self.queue_mode_unimportable,
+            "not_upgrade" => self.queue_mode_not_upgrade,
+            "pending_not_upgrade" => self.queue_mode_pending_not_upgrade,
+            _ => ReasonMode::Propose,
+        };
+        match (self.queue_mode, own) {
+            (QueueMode::Off, _) => QueueMode::Off,
+            (mode, ReasonMode::Inherit) => mode,
+            (_, ReasonMode::Propose) => QueueMode::Propose,
+            (_, ReasonMode::Auto) => QueueMode::Auto,
+        }
+    }
+
+    /// Does any kind of action run by itself?
+    pub fn queue_auto_any(&self) -> bool {
+        ["better_download", "failed", "stalled", "unimportable", "not_upgrade", "pending_not_upgrade"]
+            .iter()
+            .any(|r| self.queue_mode_for(r) == QueueMode::Auto)
+    }
+
+    /// Take over how `local` decides queue actions: a restore never turns automation on or off.
+    pub fn keep_queue_modes(&mut self, local: &Self) {
+        self.queue_mode = local.queue_mode;
+        self.queue_mode_import = local.queue_mode_import;
+        self.queue_mode_failed = local.queue_mode_failed;
+        self.queue_mode_stalled = local.queue_mode_stalled;
+        self.queue_mode_unimportable = local.queue_mode_unimportable;
+        self.queue_mode_not_upgrade = local.queue_mode_not_upgrade;
+        self.queue_mode_pending_not_upgrade = local.queue_mode_pending_not_upgrade;
     }
 
     /// Stored settings; falls back to defaults if the row is somehow invalid.
@@ -656,6 +727,36 @@ mod tests {
         assert_eq!(ok.unwrap().window_mode, WindowMode::NeverWithin);
         let langs = base.patched(&json!({ "titles_languages": ["fr", "ko"] })).unwrap();
         assert_eq!(langs.titles_languages, ["fr", "ko"]);
+    }
+
+    #[test]
+    fn each_kind_of_queue_action_follows_its_own_mode_or_the_main_one() {
+        let base = InstanceSettings::default();
+        // Old settings without the per-kind keys: the main mode decides every kind, as before.
+        let old = InstanceSettings::from_db(r#"{"queue_mode": "propose"}"#);
+        for r in ["better_download", "arr_upgrade", "failed", "stalled", "unimportable", "not_upgrade"] {
+            assert_eq!(old.queue_mode_for(r), QueueMode::Propose, "{r}");
+        }
+        assert!(!old.queue_auto_any());
+        let mixed = old.patched(&json!({ "queue_mode_failed": "auto", "queue_mode_not_upgrade": "auto" })).unwrap();
+        assert_eq!(mixed.queue_mode_for("failed"), QueueMode::Auto);
+        assert_eq!(mixed.queue_mode_for("not_upgrade"), QueueMode::Auto);
+        assert_eq!(mixed.queue_mode_for("better_download"), QueueMode::Propose);
+        assert!(mixed.queue_auto_any());
+        // Automatic overall, imports still asked about.
+        let auto = base.patched(&json!({ "queue_mode": "auto", "queue_mode_import": "propose" })).unwrap();
+        assert_eq!(auto.queue_mode_for("arr_upgrade"), QueueMode::Propose);
+        assert_eq!(auto.queue_mode_for("stalled"), QueueMode::Auto);
+        // Off is off for every kind, and a person's own request is never automatic.
+        let off = mixed.patched(&json!({ "queue_mode": "off" })).unwrap();
+        assert_eq!(off.queue_mode_for("failed"), QueueMode::Off);
+        assert_eq!(auto.queue_mode_for("manual_remove"), QueueMode::Propose);
+        assert!(base.patched(&json!({ "queue_mode_failed": "off" })).is_err());
+        // A restore keeps the local modes.
+        let mut restored = mixed.clone();
+        restored.keep_queue_modes(&base);
+        assert_eq!(restored.queue_mode_for("failed"), QueueMode::Off);
+        assert_eq!(restored.queue_mode_failed, ReasonMode::Inherit);
     }
 
     #[test]

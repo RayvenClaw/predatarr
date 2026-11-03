@@ -22,6 +22,9 @@ anything outside the *arr queue, and deleting library files, series or movies.
 - Off by default (`queue_mode = off`). `propose` lists what it would do and waits for a
   person; `auto` acts by itself, at most `queue_daily_actions` times per 24 h, then falls back
   to proposing.
+- Each kind of action can be decided its own way (`queue_mode_<kind>`, §3.1): for example
+  failed and no-upgrade downloads removed by themselves while imports wait for a person.
+  `queue_mode = off` still stops every kind.
 - The *arr client guard (`src/arr/client.rs`) admits exactly two new requests and refuses the
   rest as before:
   - `DELETE /api/v3/queue/{id}` with only `removeFromClient`, `blocklist`, `skipRedownload`
@@ -61,8 +64,24 @@ it, "DUAL", "Tri Audio" and unlabelled anime downloads would be removed as
 | `queue_blocked_after` | 6 h (1 h – 30 d) | how long a finished download waits for the *arr's own import before predatarr judges it |
 | `queue_blocklist` | true | blocklist removed releases |
 | `queue_remove_from_client` | true | also remove the download and its data from the download client |
-| `queue_daily_actions` | 25 (1 – 1000) | automatic actions per 24 h |
+| `queue_daily_actions` | 25 (1 – 1000) | automatic actions per 24 h, all kinds together (§3.1) |
 | `queue_actions_per_scan` | 10 (1 – 1000) | approved actions run per scan |
+| `queue_mode_import`, `queue_mode_failed`, `queue_mode_stalled`, `queue_mode_unimportable`, `queue_mode_not_upgrade`, `queue_mode_pending_not_upgrade` | `inherit` | how that kind of action is decided (§3.1) |
+
+### 3.1 Per kind
+
+Each kind of action has its own mode: `inherit` (what `queue_mode` says), `propose` or `auto`.
+The kinds follow the switches above: imports (`better_download` and `arr_upgrade`, switched by
+`queue_import`), `failed`, `stalled`, `unimportable`, `not_upgrade`, `pending_not_upgrade`. A
+kind's switch turns it off; `queue_mode = off` turns all of them off whatever their own mode.
+So an instance that has only `queue_mode` set (every one before this setting) behaves as
+before, and its user chooses kind by kind on the Downloads settings.
+
+The daily limit stays one budget for all kinds, and counts only what predatarr approved itself:
+actions a person approved never use it, and approved automatic actions waiting to run reserve
+their place. One budget per kind was rejected: six more numbers to tune, and the limit's job is
+a brake on predatarr changing the queue by itself, which is the same brake whatever the kind. A
+kind switched to `auto` also covers its proposals that were already open, within the limit.
 
 ## 4. When is a download "better"? (`src/queue/verify.rs`)
 
@@ -180,8 +199,8 @@ demand (approval, "scan now").
    the target, but the *arr's profile would upgrade to it and will import it itself, so
    predatarr neither imports nor removes it) or `dismissed` (the proposal
    was dismissed before and is not made again).
-5. **Run** (`approved` rows, ≤ `queue_actions_per_scan` per scan). In `auto` mode new actions are created approved
-   while the daily budget lasts, else proposed. Before running, the action must still apply
+5. **Run** (`approved` rows, ≤ `queue_actions_per_scan` per scan). New actions of a kind in `auto`
+   mode (§3.1) are created approved while the daily budget lasts, else proposed. Before running, the action must still apply
    (still in the queue, same class, setting still on, for `not_upgrade` the *arr still says so). An *import* is judged against the stored
    library, the touched items are refetched, it is judged again, `ManualImport` (mode `auto`,
    quality/languages/flags exactly as the *arr listed them) is sent, the command is polled

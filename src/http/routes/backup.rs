@@ -516,7 +516,7 @@ fn plan(
         let local = InstanceSettings::from_db(&row.settings_json);
         inst.settings.formats_mode = local.formats_mode;
         inst.settings.delay_mode = local.delay_mode;
-        inst.settings.queue_mode = local.queue_mode;
+        inst.settings.keep_queue_modes(&local);
         // A restore never creates a connection, and Bazarr needs one.
         if inst.settings.subtitle_fix == SubtitleFix::Bazarr && !with_bazarr.contains(&row.id) {
             inst.settings.subtitle_fix = SubtitleFix::Report;

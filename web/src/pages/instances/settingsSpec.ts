@@ -252,6 +252,13 @@ export const SETTING_SECTIONS: SettingSection[] = [
   },
 ];
 
+/** How one kind of queue action is decided (`ReasonMode`). */
+const REASON_MODE_OPTIONS: [string, string][] = [
+  ["inherit", "Like Mode"],
+  ["propose", "Propose (you approve)"],
+  ["auto", "Automatic"],
+];
+
 export const SETTING_GROUPS: {
   section: SettingSection["id"];
   title: string;
@@ -621,7 +628,7 @@ export const SETTING_GROUPS: {
         key: "queue_mode",
         kind: "enum",
         label: "Mode",
-        hint: "Propose lists what it would do for you to approve; Automatic acts within the daily limit.",
+        hint: "Propose lists what it would do for you to approve; Automatic acts within the daily limit. Each kind can differ, below.",
         options: [
           ["off", "Off"],
           ["propose", "Propose (you approve each action)"],
@@ -702,7 +709,7 @@ export const SETTING_GROUPS: {
         key: "queue_daily_actions",
         kind: "int",
         label: "Automatic actions per day",
-        hint: `1 – ${formatCount(1000)}; beyond it actions wait for your approval`,
+        hint: `1 – ${formatCount(1000)}, all kinds together; beyond it actions wait for your approval. What you approve doesn't count.`,
         min: 1,
         max: 1000,
       },
@@ -715,6 +722,28 @@ export const SETTING_GROUPS: {
         max: 1000,
       },
     ],
+  },
+  {
+    section: "queue",
+    title: "Who decides each kind",
+    description:
+      "Let predatarr act by itself on some kinds and ask you about the rest, for example remove failed downloads by itself but ask before any import. “Like Mode” follows the Mode above. The switches above still turn a kind off, and Mode Off stops them all.",
+    specs: (
+      [
+        ["queue_mode_import", "Imports"],
+        ["queue_mode_failed", "Failed downloads"],
+        ["queue_mode_stalled", "Stalled downloads"],
+        ["queue_mode_unimportable", "Downloads that can't be imported"],
+        ["queue_mode_not_upgrade", "Downloads that are no upgrade"],
+        ["queue_mode_pending_not_upgrade", "Downloads checked before they finish"],
+      ] as const
+    ).map(([key, text]) => ({
+      key,
+      kind: "enum" as const,
+      label: text,
+      hint: "",
+      options: REASON_MODE_OPTIONS,
+    })),
   },
   {
     section: "titles",

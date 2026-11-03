@@ -32,7 +32,7 @@ import {
 import { NARROW, useMediaQuery } from "../../lib/hooks";
 import s from "./Downloads.module.css";
 import { ActionCard, type Decision } from "./ActionCard";
-import { BulkBar, BulkResult, useBulkDecision } from "./BulkBar";
+import { BulkBar, BulkResult, KindPicker, useBulkDecision } from "./BulkBar";
 import { QueueTable } from "./QueueTable";
 import { Summary } from "./Summary";
 import { HELP } from "../../app/help";
@@ -455,6 +455,16 @@ export function DownloadsPage() {
           <h2 id="dl-proposed" ref={proposalsHeading} tabIndex={-1}>
             To review
           </h2>
+          {open.length > 1 && (
+            <KindPicker
+              actions={open}
+              disabled={bulk.isPending}
+              onPick={(ids) => {
+                bulk.reset();
+                setPicked(new Set(ids));
+              }}
+            />
+          )}
           {chosen.length > 0 && (
             <BulkBar
               count={chosen.length}
