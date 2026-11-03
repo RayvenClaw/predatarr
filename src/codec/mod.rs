@@ -11,6 +11,7 @@ pub mod mpeg4;
 pub const MAX_PIXELS: u32 = 1920 * 1088;
 
 pub mod ac3;
+pub mod eac3;
 pub mod flac;
 pub mod h264enc;
 pub mod mp3;

@@ -6,12 +6,12 @@
 #![allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 #![allow(clippy::needless_range_loop)] // the loops read like the standard's pseudo code
 
-mod imdct;
-mod tables;
+pub(crate) mod imdct;
+pub(crate) mod tables;
 #[cfg(test)]
-mod testgen;
+pub(crate) mod testgen;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use tables::{
     BAND_START, BAP, DB_PER_BIT, FAST_DECAY, FAST_GAIN, FLOOR, HEARING, KBPS, LOG_ADD, MANTISSA_BITS, REMATRIX_START,
@@ -23,13 +23,13 @@ pub const BLOCKS: usize = 6;
 pub const BLOCK_SAMPLES: usize = 256;
 /// Samples of one channel in a syncframe.
 pub const FRAME_SAMPLES: usize = BLOCKS * BLOCK_SAMPLES;
-const BINS: usize = 256;
+pub(crate) const BINS: usize = 256;
 /// Index of the low frequency channel and of the coupling channel beside the five full ones.
-const LFE: usize = 5;
-const CPL: usize = 6;
-const CHANNELS: usize = 7;
+pub(crate) const LFE: usize = 5;
+pub(crate) const CPL: usize = 6;
+pub(crate) const CHANNELS: usize = 7;
 const BANDS: usize = 50;
-const MAX_COUPLING_BANDS: usize = 18;
+pub(crate) const MAX_COUPLING_BANDS: usize = 18;
 
 /// Why a frame gives no sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -42,6 +42,10 @@ pub enum Ac3Error {
     Crc,
     #[error("the frame is damaged: {0}")]
     Bad(&'static str),
+    /// A frame of E-AC-3 that this decoder leaves out on purpose (a dependent substream, a second
+    /// programme, a coding tool it refuses), not a damaged one.
+    #[error("the frame is left out: {0}")]
+    Skipped(&'static str),
 }
 
 /// What the start of a syncframe says.
@@ -115,13 +119,13 @@ pub(crate) fn five_eighths(frame_bytes: usize) -> usize {
     ((frame_bytes >> 2) + (frame_bytes >> 4)) << 1
 }
 
-struct Bits<'a> {
-    data: &'a [u8],
-    pos: usize,
+pub(crate) struct Bits<'a> {
+    pub(crate) data: &'a [u8],
+    pub(crate) pos: usize,
 }
 
 impl Bits<'_> {
-    fn get(&mut self, n: u32) -> Result<u32, Ac3Error> {
+    pub(crate) fn get(&mut self, n: u32) -> Result<u32, Ac3Error> {
         let mut v = 0u32;
         for _ in 0..n {
             let byte = *self.data.get(self.pos / 8).ok_or(Ac3Error::Bad("more bits than the frame holds"))?;
@@ -131,11 +135,11 @@ impl Bits<'_> {
         Ok(v)
     }
 
-    fn flag(&mut self) -> Result<bool, Ac3Error> {
+    pub(crate) fn flag(&mut self) -> Result<bool, Ac3Error> {
         Ok(self.get(1)? == 1)
     }
 
-    fn skip(&mut self, n: usize) {
+    pub(crate) fn skip(&mut self, n: usize) {
         self.pos += n;
     }
 }
@@ -226,12 +230,17 @@ impl State {
     }
 
     pub(crate) fn set_coupling_range(&mut self, begin: usize, end: usize, joined: &[bool; MAX_COUPLING_BANDS]) {
+        self.set_coupling_subbands(begin, end + 3, joined);
+    }
+
+    /// Coupling from sub-band `begin` to before `stop` (`cplendf + 3`), with `begin < stop <= 18`.
+    pub(crate) fn set_coupling_subbands(&mut self, begin: usize, stop: usize, joined: &[bool; MAX_COUPLING_BANDS]) {
         self.cpl_begin = begin;
-        self.cpl_end = end + 3;
+        self.cpl_end = stop;
         self.cpl_start = begin * 12 + 37;
-        self.end[CPL] = (end + 3) * 12 + 37;
+        self.end[CPL] = stop * 12 + 37;
         let mut band = 0;
-        for sub in begin..end + 3 {
+        for sub in begin..stop {
             if sub > begin && !joined[sub] {
                 band += 1;
             }
@@ -242,6 +251,11 @@ impl State {
 
     /// The bit allocation pointers of channel `ch` (section 7.2.2).
     pub(crate) fn allocate(&self, ch: usize, bap: &mut [u8; BINS]) {
+        self.allocate_with(ch, bap, &BAP);
+    }
+
+    /// [`State::allocate`] with another final table: E-AC-3's `hebaptab` for AHT channels.
+    pub(crate) fn allocate_with(&self, ch: usize, bap: &mut [u8; BINS], table: &[u8; 64]) {
         *bap = [0; BINS];
         let is_cpl = ch == CPL;
         let is_lfe = ch == LFE;
@@ -379,7 +393,7 @@ impl State {
             let m = ((mask[band] - snr - floor).max(0) & 0x1FE0) + floor;
             let last = BAND_START[band + 1].min(end);
             while bin < last {
-                bap[bin] = BAP[((psd[bin] - m) >> 5).clamp(0, 63) as usize];
+                bap[bin] = table[((psd[bin] - m) >> 5).clamp(0, 63) as usize];
                 bin += 1;
             }
             band += 1;
@@ -392,7 +406,7 @@ impl State {
 
 /// Grouped mantissas left over within a block.
 #[derive(Default)]
-struct Groups {
+pub(crate) struct Groups {
     b1: [f32; 2],
     n1: usize,
     b2: [f32; 2],
@@ -407,7 +421,7 @@ fn level(code: u32, levels: u32) -> f32 {
 }
 
 impl Groups {
-    fn read(&mut self, b: &mut Bits<'_>, bap: u8) -> Result<f32, Ac3Error> {
+    pub(crate) fn read(&mut self, b: &mut Bits<'_>, bap: u8) -> Result<f32, Ac3Error> {
         Ok(match bap {
             1 => {
                 if self.n1 > 0 {
@@ -464,7 +478,7 @@ pub struct Decoded {
 
 /// Keeps the half block that overlaps into the next frame.
 pub struct Ac3Decoder {
-    delay: Box<[[f32; BLOCK_SAMPLES]; 6]>,
+    pub(crate) delay: Box<[[f32; BLOCK_SAMPLES]; 6]>,
     noise: u32,
 }
 
@@ -480,7 +494,7 @@ impl Ac3Decoder {
     }
 
     /// A uniform value in ±0.707 (section 7.3.4).
-    fn dither(&mut self) -> f32 {
+    pub(crate) fn dither(&mut self) -> f32 {
         let mut x = self.noise;
         x ^= x << 13;
         x ^= x >> 17;
@@ -671,12 +685,12 @@ impl Ac3Decoder {
     }
 }
 
-fn scale(m: f32, exp: u8) -> f32 {
+pub(crate) fn scale(m: f32, exp: u8) -> f32 {
     m * f32::from_bits((127 - u32::from(exp)) << 23)
 }
 
 /// The gain of a `dynrng` byte (section 7.7.1.2).
-fn drc_gain(v: u32) -> f32 {
+pub(crate) fn drc_gain(v: u32) -> f32 {
     let shift = ((v >> 5) as i32 ^ 4) - 4;
     2f32.powi(shift) * (32 + (v & 31)) as f32 / 32.0
 }
@@ -769,7 +783,7 @@ fn read_coupling(b: &mut Bits<'_>, st: &mut State, blk: usize) -> Result<(), Ac3
 }
 
 /// Fills `exps` from `start`; `ngroups` groups of three deltas, each held for `repeat` bins.
-fn read_exps(
+pub(crate) fn read_exps(
     b: &mut Bits<'_>,
     exps: &mut [u8; BINS],
     mut prev: i32,
@@ -845,7 +859,7 @@ fn read_exponents(b: &mut Bits<'_>, st: &mut State, blk: usize) -> Result<(), Ac
     Ok(())
 }
 
-fn read_delta(b: &mut Bits<'_>, d: &mut Delta) -> Result<(), Ac3Error> {
+pub(crate) fn read_delta(b: &mut Bits<'_>, d: &mut Delta) -> Result<(), Ac3Error> {
     d.segments = b.get(3)? as usize + 1;
     for seg in 0..d.segments {
         d.offset[seg] = b.get(5)? as u8;

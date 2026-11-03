@@ -15,7 +15,7 @@ fn frames(stream: &[u8]) -> Vec<&[u8]> {
 }
 
 /// Bitstream channels in the order ffmpeg writes them: left, right, centre, LFE, surrounds.
-fn ffmpeg_order(acmod: u8, channels: usize) -> Vec<usize> {
+pub(crate) fn ffmpeg_order(acmod: u8, channels: usize) -> Vec<usize> {
     let mut order: Vec<usize> = match acmod {
         3 => vec![0, 2, 1],
         5 => vec![0, 2, 1, 3],

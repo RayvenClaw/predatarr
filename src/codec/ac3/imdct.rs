@@ -118,7 +118,7 @@ fn turn_around(x: &[f32], turn: &[C], fft: &Fft, y: &mut [C]) {
 }
 
 /// One block: the 256 coefficients become 256 samples, and `delay` keeps the rest for the next block.
-pub(super) fn block(coef: &[f32; 256], short: bool, delay: &mut [f32; 256], pcm: &mut [f32]) {
+pub(crate) fn block(coef: &[f32; 256], short: bool, delay: &mut [f32; 256], pcm: &mut [f32]) {
     let t = tables();
     let w = &t.window;
     let mut x = [0f32; 512];
