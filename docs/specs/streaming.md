@@ -1758,3 +1758,19 @@ standard, nothing could be made to exercise it), mixed blocks, free-format strea
 layers I and II, Firefox or Chrome playing the converted track through a real sound device, a real
 film's MP3 with an encoder other than LAME, and how many cores a long run of segments takes on a
 slow server.
+
+## 24. The place in a release, on every device
+
+The position lives in the browser (§12.5) and, since this section, also on the server, so a film
+stopped on the phone goes on from the same place on the TV.
+
+- **Storage:** `stream_position` (actor, `resume_key`, seconds, time). The key is the same keyed digest
+  the browser stores under, so the table holds no name. A position belongs to the principal that
+  saved it, and each keeps its latest 1000.
+- **API:** `GET` and `PUT /api/v1/positions/{key}`. `seconds = 0` means finished or started over.
+  It stays a row, so that news reaches the other devices; an unknown key answers
+  `{seconds: 0, updated_at: 0}` rather than 404.
+- **Which one wins:** the later of the browser's and the server's. A server that does not answer
+  within 2 s only loses the sharing; the film starts from the browser's own position.
+- **How often:** the browser's copy every 5 s as before; the server's every 30 s of playing and at
+  once on pause.

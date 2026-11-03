@@ -14,10 +14,12 @@ import {
 } from "@videojs/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { audioLabel, type Ready } from "./codec";
-import { savePosition } from "./resume";
+import { savePosition, sharePosition } from "./resume";
 import s from "./Watch.module.css";
 
 const SAVE_EVERY = 5;
+/** The server's copy is for another device, so it can lag; pausing or stopping sends it at once. */
+const SHARE_EVERY_MS = 30_000;
 
 /** What an audio switch must carry over to the new source. */
 export type Resume = { time: number; paused: boolean };
@@ -156,6 +158,7 @@ export function PlayerExtras({
   // The state to put back once the source of an audio switch can play.
   const pending = useRef<{ rate: number; caption: Caption | null; from: string } | null>(null);
   const saved = useRef(0);
+  const shared = useRef(0);
   const duration = time?.duration ?? 0;
   const at = time?.currentTime ?? 0;
 
@@ -164,7 +167,11 @@ export function PlayerExtras({
   useEffect(() => {
     if (!(at > 0) || (!paused && Math.abs(at - saved.current) < SAVE_EVERY)) return;
     saved.current = at;
-    savePosition(ready.resume_key, at, duration, Date.now());
+    const now = Date.now();
+    const kept = savePosition(ready.resume_key, at, duration, now);
+    if (!paused && now - shared.current < SHARE_EVERY_MS) return;
+    shared.current = now;
+    sharePosition(ready.resume_key, kept);
   }, [at, paused, duration, ready.resume_key]);
 
   // The lock screen and the media notification show the release name.

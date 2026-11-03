@@ -2,7 +2,7 @@
  * `/watch/:id`: the page of one stream (docs/specs/streaming.md §12). It polls the session, runs
  * the codec check, offers to resume, and hands the playing part to the player.
  */
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
@@ -34,7 +34,7 @@ import {
 } from "./codec";
 import { FileBrowser } from "./Files";
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
-import { clock, loadPosition } from "./resume";
+import { clock, fetchShared, loadPosition } from "./resume";
 import { waitNote, type Browser } from "./steps";
 import { StreamDetails, StreamSteps } from "./StreamSteps";
 import { streamGone, streamKey, useStopOnLeave, useStream, type StreamInfo } from "./stream";
@@ -388,12 +388,23 @@ function Playable({
     };
   }, [checked, supported]);
 
-  const saved = useMemo(() => loadPosition(ready.resume_key), [ready.resume_key]);
+  // Asked once per film: a later answer must not bring the question back over a playing film.
+  const shared = useQuery({
+    queryKey: ["position", ready.resume_key],
+    queryFn: () => fetchShared(ready.resume_key),
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const saved = useMemo(
+    () => loadPosition(ready.resume_key, shared.data),
+    [ready.resume_key, shared.data],
+  );
   // undefined: not asked yet; null: start over; number: resume there.
   const [choice, setChoice] = useState<number | null | undefined>(undefined);
 
   const below = <Below info={info} browser={{ checked: play !== null, canPlay }} />;
-  if (!play) {
+  if (!play || shared.isPending) {
     return (
       <>
         <Loading label="Checking what this browser can play…" />

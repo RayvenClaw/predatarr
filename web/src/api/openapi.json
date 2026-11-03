@@ -6770,6 +6770,95 @@
         }
       }
     },
+    "/api/v1/positions/{key}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Where this principal stopped in a release.",
+        "operationId": "get_position",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The stream's `resume_key`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Position"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Saves where this principal is in a release.",
+        "operationId": "put_position",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "The stream's `resume_key`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PositionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/prowlarr/inventory": {
       "post": {
         "tags": [
@@ -18944,6 +19033,39 @@
             "type": "string"
           }
         }
+      },
+      "Position": {
+        "type": "object",
+        "required": [
+          "seconds",
+          "updated_at"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds into the release. 0: nothing to resume, it was finished or started over."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was saved, Unix seconds; 0 if it never was."
+          }
+        }
+      },
+      "PositionIn": {
+        "type": "object",
+        "required": [
+          "seconds"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds into the release; 0 clears it on every device."
+          }
+        },
+        "additionalProperties": false
       },
       "PreflightReport": {
         "type": "object",

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { clock, loadPosition, savePosition } from "./resume";
+import { clock, loadPosition, savePosition, type SharedPosition } from "./resume";
 
 beforeEach(() => localStorage.clear());
 
@@ -8,6 +8,31 @@ describe("resume position", () => {
     savePosition("Film", 2472.9, 7200, 1000);
     expect(loadPosition("Film")).toBe(2472);
     expect(loadPosition("Other")).toBeNull();
+  });
+
+  it("goes on from another device when that one is later", () => {
+    const at = (seconds: number, updated_at: number): SharedPosition => ({ seconds, updated_at });
+    savePosition("Film", 2000, 7200, 5_000_000);
+    expect(loadPosition("Film", at(3000, 6000))).toBe(3000);
+    expect(loadPosition("Film", at(3000, 4000))).toBe(2000);
+    expect(loadPosition("Other", at(3000, 4000))).toBe(3000);
+  });
+
+  it("forgets what another device finished or started over", () => {
+    savePosition("Film", 2000, 7200, 5_000_000);
+    expect(loadPosition("Film", { seconds: 0, updated_at: 6000 })).toBeNull();
+  });
+
+  it("has only its own position when the server has none or does not answer", () => {
+    savePosition("Film", 2000, 7200, 5_000_000);
+    expect(loadPosition("Film", { seconds: 0, updated_at: 0 })).toBe(2000);
+    expect(loadPosition("Film", null)).toBe(2000);
+  });
+
+  it("says what it kept, 0 when it cleared", () => {
+    expect(savePosition("Film", 2000.7, 7200, 1)).toBe(2000);
+    expect(savePosition("Film", 7190, 7200, 2)).toBe(0);
+    expect(savePosition("Film", 3, 7200, 3)).toBe(0);
   });
 
   it("forgets the start and the end of a film", () => {

@@ -1874,6 +1874,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/positions/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where this principal stopped in a release. */
+        get: operations["get_position"];
+        /** Saves where this principal is in a release. */
+        put: operations["put_position"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prowlarr/inventory": {
         parameters: {
             query?: never;
@@ -6363,6 +6381,25 @@ export interface components {
             /** @description The indexers the entry stands for (create, update). */
             indexer_ids: number[];
             name: string;
+        };
+        Position: {
+            /**
+             * Format: int64
+             * @description Seconds into the release. 0: nothing to resume, it was finished or started over.
+             */
+            seconds: number;
+            /**
+             * Format: int64
+             * @description When it was saved, Unix seconds; 0 if it never was.
+             */
+            updated_at: number;
+        };
+        PositionIn: {
+            /**
+             * Format: int64
+             * @description Seconds into the release; 0 clears it on every device.
+             */
+            seconds: number;
         };
         PreflightReport: {
             /** @description False until the first successful sync. */
@@ -13288,6 +13325,76 @@ export interface operations {
             };
             /** @description The stream limit is reached */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_position: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stream's `resume_key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Position"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_position: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stream's `resume_key` */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PositionIn"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
