@@ -21,8 +21,9 @@ pub const COVER_CAP: usize = 5 * 1024 * 1024;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 pub const LIST_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Image hosts the cover proxy may fetch from (seen in the source probe).
-pub const COVER_HOSTS: &[&str] = &["s4.anilist.co", "static.tvmaze.com"];
+/// Image hosts the cover proxy may fetch from (seen in the source probe). TMDB's is where Radarr's
+/// lookup keeps film posters (`radarr::poster`).
+pub const COVER_HOSTS: &[&str] = &["s4.anilist.co", "static.tvmaze.com", "image.tmdb.org"];
 
 /// Where each source lives.
 #[derive(Debug, Clone)]

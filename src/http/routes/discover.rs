@@ -381,7 +381,7 @@ fn candidate_out(c: &Candidate, row: Option<&ListRow>) -> CandidateOut {
         is_sequel: c.is_sequel(),
         site_url: c.site_url.clone(),
         mal_id: c.mal_id,
-        has_cover: c.cover_url.as_deref().is_some_and(cover_allowed),
+        has_cover: c.cover_url.as_deref().is_some_and(cover_allowed) || movie_cover_wanted(c),
         mapping,
         decision,
     }
@@ -744,6 +744,13 @@ pub async fn get_candidate(
     }))
 }
 
+/// A film listed by TMDB id has no poster from its source (Wikidata's images are not posters): the
+/// cover route asks Radarr for one on first use, so the list shows a cover slot and the route says
+/// whether there is one.
+fn movie_cover_wanted(c: &Candidate) -> bool {
+    c.catalog == Catalog::Movies && c.listed_tmdb.is_some()
+}
+
 /// `image/{jpeg,png,webp}` by magic number.
 fn image_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -768,7 +775,11 @@ pub async fn candidate_cover(
 ) -> Result<Response, ApiError> {
     let c = load_candidate(&st, id).await?;
     // Only https URLs on the fixed image hosts are ever fetched.
-    let url = c.cover_url.filter(|u| cover_allowed(u)).ok_or(ApiError::NOT_FOUND)?;
+    let mut url = c.cover_url.clone().filter(|u| cover_allowed(u));
+    if url.is_none() && movie_cover_wanted(&c) {
+        url = st.discover.movie_cover(&c).await;
+    }
+    let url = url.ok_or(ApiError::NOT_FOUND)?;
     let url = reqwest::Url::parse(&url).map_err(|_| ApiError::NOT_FOUND)?;
     let bad_gateway = || ApiError::new(StatusCode::BAD_GATEWAY, "source_unavailable", "The cover could not be loaded.");
     let resp = net::send(st.discover.http(), reqwest::Method::GET, url, None, None, COVER_CAP, REQUEST_TIMEOUT)

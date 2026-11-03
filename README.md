@@ -37,6 +37,7 @@ Discovery uses free, keyless APIs. If your egress is firewalled, allow exactly t
 | `s4.anilist.co` | Cover images, proxied through predatarr |
 | `api.tvmaze.com`, `static.tvmaze.com` | Upcoming series and their covers, only with a series rule |
 | `query.wikidata.org` | Upcoming films, only with a movies rule |
+| `image.tmdb.org` | Film posters (found through your Radarr's lookup), proxied through predatarr |
 
 ## Download queue automation
 

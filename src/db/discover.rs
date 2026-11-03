@@ -116,7 +116,11 @@ pub async fn upsert_candidate(db: &SqlitePool, c: &Candidate, now: i64) -> Resul
     sqlx::query(
         "INSERT INTO anime_candidate (anilist_id, source, catalog, payload_json, start_key, title, format, first_seen_at, fetched_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (anilist_id) DO UPDATE SET source = excluded.source, catalog = excluded.catalog, payload_json = excluded.payload_json,
+         ON CONFLICT (anilist_id) DO UPDATE SET source = excluded.source, catalog = excluded.catalog,
+           payload_json = CASE WHEN excluded.catalog = 'movies' AND json_extract(excluded.payload_json, '$.cover_url') IS NULL
+                               AND json_extract(anime_candidate.payload_json, '$.cover_url') IS NOT NULL
+                          THEN json_set(excluded.payload_json, '$.cover_url', json_extract(anime_candidate.payload_json, '$.cover_url'))
+                          ELSE excluded.payload_json END,
            start_key = excluded.start_key, title = excluded.title, format = excluded.format,
            fetched_at = excluded.fetched_at",
     )
@@ -132,6 +136,20 @@ pub async fn upsert_candidate(db: &SqlitePool, c: &Candidate, now: i64) -> Resul
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Keep the poster found for a film (it is not part of what Wikidata lists, so a refresh must not
+/// drop it). False if the candidate is gone.
+pub async fn set_cover_url(db: &SqlitePool, id: i64, url: &str) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query(
+        "UPDATE anime_candidate SET payload_json = json_set(payload_json, '$.cover_url', ?) WHERE anilist_id = ?",
+    )
+    .bind(url)
+    .bind(id)
+    .execute(db)
+    .await?
+    .rows_affected()
+        > 0)
 }
 
 fn parse_candidates(rows: Vec<(i64, String)>) -> Vec<Candidate> {

@@ -41,7 +41,15 @@ secret, as before.
 TMDB would be the fuller film source, but needs an API key per install, which anime-discovery.md §3.3 rejected
 for the same reason. Radarr's own `api.radarr.video` lists popular films, not upcoming ones, and is not a
 public API. Wikidata lists fewer films than TMDB, mostly the ones with an article, which suits a rule asking
-for what is worth adding; films have no covers, since Wikidata's images are not posters.
+for what is worth adding.
+
+Wikidata's images are not posters: of the 269 films listed for a year, none had a poster property and four
+an image (measured 2026-11-03). A film's poster therefore comes from Radarr's own lookup
+(`/movie/lookup?term=tmdb:<id>`, no key of ours), whose `poster` image names a file on `image.tmdb.org`. It is
+asked for when the cover is first requested, not during a run, so only films somebody looks at cost a
+lookup: one at a time through the first enabled Radarr, 342 px wide (`w342`), and the address is kept on the
+candidate (a refresh keeps it). A film Radarr names no poster for, or no Radarr to ask, shows the empty
+cover, and is not asked about again for an hour (two minutes after a failed lookup).
 
 The film query must stay well under that limit, because a client gets 60 s of query time a minute: a query
 that takes most of it, retried after a timeout, ends in a 429. Filtering on the date and then joining left the
@@ -75,4 +83,4 @@ counts.
 ## 5. Hosts
 
 If your egress is firewalled, allow `api.tvmaze.com` and `static.tvmaze.com` (covers) for series, and
-`query.wikidata.org` for movies. `PREDATARR_CONTACT` goes into the User-Agent to Wikidata, as for titles.
+`query.wikidata.org` for movies, with `image.tmdb.org` for their posters. `PREDATARR_CONTACT` goes into the User-Agent to Wikidata, as for titles.

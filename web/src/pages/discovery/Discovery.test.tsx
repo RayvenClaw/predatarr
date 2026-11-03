@@ -330,6 +330,26 @@ describe("wording", () => {
 });
 
 describe("relative times", () => {
+  it("links to MyAnimeList from the drawer when the show has an id there", async () => {
+    server({
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: {
+          ...candidate(1, "Alpha Show", { mal_id: 63816 }),
+          synonyms: [],
+          prequels: [],
+          trace: [],
+          evidence: {},
+        },
+      },
+    });
+    renderUpcoming("/upcoming?show=1");
+    const sheet = await screen.findByRole("dialog", { name: "Alpha Show" });
+    const link = await within(sheet).findByRole("link", { name: "Open on MyAnimeList ↗" });
+    expect(link.getAttribute("href")).toBe("https://myanimelist.net/anime/63816");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
   it("carry the exact time on Upcoming, in the drawer and on Discovery", async () => {
     server({
       "GET /discovery/status": {

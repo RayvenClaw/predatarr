@@ -403,6 +403,10 @@ pub struct FakeRadarr {
     pub excluded: Vec<i64>,
     /// TMDB id → title its metadata lookup knows.
     pub known: HashMap<i64, String>,
+    /// TMDB id → the file name of its TMDB poster, for the films that have one.
+    pub posters: HashMap<i64, String>,
+    /// TMDB ids looked up, in order.
+    pub lookups: Vec<i64>,
     pub tags: Vec<(i64, String)>,
     pub posts: Vec<Value>,
     pub post_mode: PostMode,
@@ -415,6 +419,8 @@ impl Default for FakeRadarr {
             movies: vec![],
             excluded: vec![],
             known: HashMap::new(),
+            posters: HashMap::new(),
+            lookups: vec![],
             tags: vec![],
             posts: vec![],
             post_mode: PostMode::Ok,
@@ -437,7 +443,22 @@ impl FakeRadarr {
         }
         let title = self.known.get(&tmdb)?;
         // A film Radarr doesn't have comes back with `id: null`.
-        Some(json!({ "id": null, "tmdbId": tmdb, "title": title, "year": 2027, "images": [],
+        let images: Vec<Value> = self
+            .posters
+            .get(&tmdb)
+            .into_iter()
+            .flat_map(|name| {
+                let (poster, fanart) = (
+                    format!("https://image.tmdb.org/t/p/original/{name}"),
+                    "https://image.tmdb.org/t/p/original/Back.jpg",
+                );
+                [
+                    json!({ "coverType": "poster", "url": poster, "remoteUrl": poster }),
+                    json!({ "coverType": "fanart", "url": fanart, "remoteUrl": fanart }),
+                ]
+            })
+            .collect();
+        Some(json!({ "id": null, "tmdbId": tmdb, "title": title, "year": 2027, "images": images,
                      "folder": title, "monitored": false, "minimumAvailability": "released" }))
     }
 
@@ -480,7 +501,10 @@ impl Respond for RadarrResponder {
             ("GET", "/api/v3/movie/lookup") => {
                 let term = q.get("term").cloned().unwrap_or_default();
                 match term.strip_prefix("tmdb:").and_then(|t| t.parse::<i64>().ok()) {
-                    Some(tmdb) => ok(json!(s.lookup_resource(tmdb).into_iter().collect::<Vec<_>>())),
+                    Some(tmdb) => {
+                        s.lookups.push(tmdb);
+                        ok(json!(s.lookup_resource(tmdb).into_iter().collect::<Vec<_>>()))
+                    }
                     None => ok(json!(
                         s.known
                             .keys()

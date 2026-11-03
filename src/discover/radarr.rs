@@ -153,6 +153,49 @@ pub struct MovieSuggestion {
     pub in_library: bool,
 }
 
+/// The poster size cached for a film: 342 px wide is sharp for the drawer and light for the list.
+const POSTER_SIZE: &str = "w342";
+
+/// The TMDB poster behind a lookup image, cut to `POSTER_SIZE`; None for any other host, port or
+/// path shape, since this address is fetched by the cover proxy.
+fn poster_url(raw: &str) -> Option<String> {
+    let url = reqwest::Url::parse(raw).ok()?;
+    let (size, name) = url.path().strip_prefix("/t/p/")?.split_once('/')?;
+    let sized = size == "original"
+        || size
+            .strip_prefix('w')
+            .is_some_and(|w| !w.is_empty() && w.len() <= 4 && w.bytes().all(|b| b.is_ascii_digit()));
+    let name_ok = name.len() <= 64
+        && name.ends_with(".jpg")
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    (url.scheme() == "https"
+        && url.host_str() == Some("image.tmdb.org")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.query().is_none()
+        && sized
+        && name_ok)
+        .then(|| format!("https://image.tmdb.org/t/p/{POSTER_SIZE}/{name}"))
+}
+
+/// The poster Radarr's metadata names for `tmdb_id` (`GET /movie/lookup?term=tmdb:<id>`, which
+/// needs no key of ours): None when it names none, or none we may fetch.
+pub async fn poster(client: &ArrClient, tmdb_id: i64) -> Result<Option<String>, ArrError> {
+    let found: Vec<Value> = client.get("/api/v3/movie/lookup", &[("term", format!("tmdb:{tmdb_id}"))]).await?;
+    let Some(movie) = found.iter().find(|m| m["tmdbId"].as_i64() == Some(tmdb_id)) else {
+        return Ok(None);
+    };
+    // A film Radarr has returns a local `url` and the TMDB one as `remoteUrl`; one it doesn't, both.
+    Ok(movie["images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| i["coverType"].as_str() == Some("poster"))
+        .flat_map(|i| [i["remoteUrl"].as_str(), i["url"].as_str()])
+        .flatten()
+        .find_map(poster_url))
+}
+
 /// Up to 10 `title_guess` films from Radarr's lookup by title.
 pub async fn suggestions(
     client: &ArrClient,
@@ -174,4 +217,37 @@ pub async fn suggestions(
         })
         .take(10)
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::poster_url;
+
+    #[test]
+    fn a_tmdb_poster_is_cut_to_the_cached_size() {
+        for raw in ["https://image.tmdb.org/t/p/original/AbC_1-x.jpg", "https://image.tmdb.org/t/p/w500/AbC_1-x.jpg"] {
+            assert_eq!(poster_url(raw).as_deref(), Some("https://image.tmdb.org/t/p/w342/AbC_1-x.jpg"), "{raw}");
+        }
+    }
+
+    #[test]
+    fn any_other_address_is_not_a_poster() {
+        for raw in [
+            "/MediaCover/1/poster.jpg",
+            "http://image.tmdb.org/t/p/original/a.jpg",
+            "https://image.tmdb.org:8443/t/p/original/a.jpg",
+            "https://user@image.tmdb.org/t/p/original/a.jpg",
+            "https://image.tmdb.org.evil.example/t/p/original/a.jpg",
+            "https://image.tmdb.org/t/p/original/a.jpg?x=1",
+            "https://image.tmdb.org/t/p/huge/a.jpg",
+            "https://image.tmdb.org/t/p/w/a.jpg",
+            "https://image.tmdb.org/t/p/original/../a.jpg",
+            "https://image.tmdb.org/t/p/original/a/b.jpg",
+            "https://image.tmdb.org/t/p/original/a.svg",
+            "https://image.tmdb.org/other/original/a.jpg",
+            "https://169.254.169.254/t/p/original/a.jpg",
+        ] {
+            assert_eq!(poster_url(raw), None, "{raw}");
+        }
+    }
 }

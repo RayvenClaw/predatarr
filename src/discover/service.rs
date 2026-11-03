@@ -41,6 +41,12 @@ const RELATION_TTL: i64 = 30 * DAY;
 const SOURCES: [&str; 6] = ["anilist", "arm", "kometa", "fribb", "tvmaze", "wikidata"];
 /// A failed series or movie source is asked again this soon, alone: a run is a day away.
 const LISTED_RETRY: i64 = 3600;
+/// Before a film Radarr knows no poster for is asked about again.
+const COVER_NONE_WAIT: Duration = Duration::from_secs(3600);
+/// Before a poster lookup that failed (no Radarr answered) is tried again.
+const COVER_ERROR_WAIT: Duration = Duration::from_secs(120);
+/// Films remembered as without a poster; a full list starts over.
+const COVER_MISSES_MAX: usize = 10_000;
 /// The id lists' content unchanged this long → freshness warning.
 pub const LIST_STALE_AFTER: i64 = 30 * DAY;
 
@@ -151,6 +157,8 @@ pub struct Discovery {
     libraries: Mutex<HashMap<i64, Arc<Library>>>,
     movie_libraries: Mutex<HashMap<i64, Arc<MovieLibrary>>>,
     suggest_gate: Mutex<Option<Instant>>,
+    /// TMDB id → when to ask for its poster again. Held across a lookup, so they run one at a time.
+    cover_misses: tokio::sync::Mutex<HashMap<i64, Instant>>,
     /// Live updates (`GET /api/v1/events`).
     pub events: broadcast::Sender<DiscoveryEvent>,
 }
@@ -251,6 +259,7 @@ impl Discovery {
             libraries: Mutex::default(),
             movie_libraries: Mutex::default(),
             suggest_gate: Mutex::default(),
+            cover_misses: tokio::sync::Mutex::default(),
             events: broadcast::channel(64).0,
         })
     }
@@ -403,6 +412,59 @@ impl Discovery {
         }
         *gate = Some(now);
         true
+    }
+
+    /// The poster address of a film whose source lists none (Wikidata's images are not posters), asked
+    /// of Radarr's metadata, which needs no key, and kept on the candidate. A page of lists asks for
+    /// many at once: one lookup runs at a time, and a film without one is left alone for an hour.
+    pub async fn movie_cover(&self, c: &Candidate) -> Option<String> {
+        let tmdb = c.listed_tmdb.filter(|_| c.catalog == Catalog::Movies)?;
+        let mut misses = self.cover_misses.lock().await;
+        // A request ahead in the queue may have found it.
+        if let Ok(Some(now)) = db::get_candidate(&self.deps.db, c.anilist_id).await
+            && let Some(url) = now.cover_url.filter(|u| net::cover_allowed(u))
+        {
+            return Some(url);
+        }
+        let now = Instant::now();
+        if misses.get(&tmdb).is_some_and(|until| *until > now) {
+            return None;
+        }
+        let instances = list_instances(&self.deps.db).await.ok()?;
+        let clients: Vec<ArrClient> = instances
+            .iter()
+            .filter(|i| ArrKind::parse(&i.kind) == Some(ArrKind::Radarr) && i.enabled && i.paused_reason.is_none())
+            .filter_map(|i| crate::hunt::sync::client_for(&self.deps, i).ok())
+            .collect();
+        if clients.is_empty() {
+            return None;
+        }
+        let mut wait = COVER_ERROR_WAIT;
+        let mut found = None;
+        for client in &clients {
+            match radarr::poster(client, tmdb).await {
+                Ok(poster) => {
+                    wait = COVER_NONE_WAIT;
+                    found = poster;
+                    break;
+                }
+                Err(e) => tracing::debug!(error = %e, "a poster lookup failed"),
+            }
+        }
+        if let Some(url) = found {
+            return match db::set_cover_url(&self.deps.db, c.anilist_id, &url).await {
+                Ok(_) => Some(url),
+                Err(e) => {
+                    tracing::warn!(error = %e, "could not keep a film's poster");
+                    None
+                }
+            };
+        }
+        if misses.len() >= COVER_MISSES_MAX {
+            misses.clear();
+        }
+        misses.insert(tmdb, now + wait);
+        None
     }
 
     pub async fn settings(&self) -> Result<DiscoverySettings, sqlx::Error> {

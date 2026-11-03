@@ -113,6 +113,64 @@ async fn a_movies_rule_adds_a_film_by_its_tmdb_id() {
     assert_eq!(posts[0]["tmdbId"], 603);
 }
 
+#[tokio::test]
+async fn a_film_gets_its_poster_from_radarr_once_and_keeps_it() {
+    let e = env().await;
+    let cookie = e.app.login().await;
+    e.sources.lock().unwrap().wikidata = vec![film(603), film(604), film(605)];
+    {
+        let mut r = e.radarr.lock().unwrap();
+        r.known.extend([(603, "Film 603".to_owned()), (604, "Film 604".to_owned())]);
+        r.posters.insert(603, "Poster603.jpg".to_owned());
+    }
+    d::add_rule(&e.app.state, 0, movies_rule(e.radarr_id, "propose")).await;
+    e.run().await;
+    let cover = |tmdb: i64| format!("/api/v1/discovery/candidates/{}/cover", MOVIE_ID_BASE + tmdb);
+    let db = e.app.state.db.clone();
+    let stored = |tmdb: i64| {
+        let db = db.clone();
+        async move { predatarr::db::discover::get_candidate(&db, MOVIE_ID_BASE + tmdb).await.unwrap().unwrap().cover_url }
+    };
+
+    let detail =
+        e.app.send(get(&format!("/api/v1/discovery/candidates/{}", MOVIE_ID_BASE + 603)).cookie(&cookie)).await;
+    assert_eq!(detail.body["has_cover"], true, "the list shows a slot until Radarr says there is none");
+
+    // The poster is found and kept at the cached size. The image host itself is out of reach here, so
+    // the answer is a bad gateway, not a 404.
+    let r = e.app.send(get(&cover(603)).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_GATEWAY, "{}", r.raw);
+    assert_eq!(stored(603).await.as_deref(), Some("https://image.tmdb.org/t/p/w342/Poster603.jpg"));
+    // A film Radarr knows without a poster, and one it does not know: 404, each asked once.
+    for tmdb in [604, 605] {
+        for _ in 0..2 {
+            let r = e.app.send(get(&cover(tmdb)).cookie(&cookie)).await;
+            assert_eq!(r.status, StatusCode::NOT_FOUND, "{tmdb}: {}", r.raw);
+        }
+        assert_eq!(stored(tmdb).await, None);
+    }
+    e.app.send(get(&cover(603)).cookie(&cookie)).await;
+    assert_eq!(e.radarr.lock().unwrap().lookups, [603, 604, 605], "one lookup each, however often it is asked for");
+
+    // The next run lists the film again without a poster; the one found stays.
+    e.run().await;
+    assert_eq!(stored(603).await.as_deref(), Some("https://image.tmdb.org/t/p/w342/Poster603.jpg"));
+}
+
+#[tokio::test]
+async fn a_film_without_a_radarr_has_no_poster_and_nothing_is_asked() {
+    let e = env().await;
+    let cookie = e.app.login().await;
+    e.sources.lock().unwrap().wikidata = vec![film(603)];
+    d::add_rule(&e.app.state, 0, movies_rule(e.radarr_id, "propose")).await;
+    e.run().await;
+    sqlx::query("DELETE FROM instance WHERE id = ?").bind(e.radarr_id).execute(&e.app.state.db).await.unwrap();
+    let r =
+        e.app.send(get(&format!("/api/v1/discovery/candidates/{}/cover", MOVIE_ID_BASE + 603)).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+    assert!(e.radarr.lock().unwrap().lookups.is_empty());
+}
+
 fn limited(after: &str) -> wiremock::ResponseTemplate {
     wiremock::ResponseTemplate::new(429).insert_header("Retry-After", after)
 }

@@ -343,6 +343,15 @@ function Body({ detail }: { detail: CandidateDetail }) {
               Open on {SITE_NAME[detail.source]} ↗
             </a>
           )}
+          {detail.mal_id != null && (
+            <a
+              href={`https://myanimelist.net/anime/${detail.mal_id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open on MyAnimeList ↗
+            </a>
+          )}
         </div>
       </div>
 
