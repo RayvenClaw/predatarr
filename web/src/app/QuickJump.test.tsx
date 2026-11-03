@@ -251,20 +251,19 @@ describe("quick jump", () => {
     }
 
     it.each([
-      [false, "/targets/new"],
-      [true, "/settings"],
-    ])("asks before jumping away (confirmed: %s)", async (answer, where) => {
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(answer);
+      ["Stay", "/targets/new"],
+      ["Leave", "/settings"],
+    ])("asks before jumping away (%s)", async (answer, where) => {
       await jump("set");
-      expect(confirm).toHaveBeenCalledOnce();
+      fireEvent.click(await screen.findByRole("button", { name: answer }));
       await waitFor(() => expect(currentLocation()).toBe(where));
       expect(screen.queryByRole("combobox", { name: "Go to" })).toBeNull();
     });
 
     it("does not ask for a jump to the page it is on", async () => {
-      const confirm = vi.spyOn(window, "confirm");
       await jump("new target");
-      expect(confirm).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("combobox", { name: "Go to" })).toBeNull());
+      expect(screen.queryByRole("alertdialog", { name: /Leave without saving/ })).toBeNull();
     });
 
     /** A form in a dialog held in the query string, as "Add an instance" is, with input typed. */
@@ -292,24 +291,22 @@ describe("quick jump", () => {
     }
 
     it("asks before a jump drops a dialog's unsaved input", async () => {
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
       await jumpFromDialog("dashboard");
-      expect(confirm).toHaveBeenCalledOnce();
+      fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
       await waitFor(() => expect(screen.queryByRole("combobox", { name: "Go to" })).toBeNull());
       expect(currentLocation()).toBe("/instances?add=1");
     });
 
     it("asks before a jump to the same page drops the query string that holds a dialog", async () => {
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       await jumpFromDialog("instances");
-      expect(confirm).toHaveBeenCalledOnce();
+      fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
       await waitFor(() => expect(currentLocation()).toBe("/instances"));
     });
 
     it("does not ask for a jump to the very address it is on", async () => {
-      const confirm = vi.spyOn(window, "confirm");
       await jumpFromDialog("add an instance");
-      expect(confirm).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("combobox", { name: "Go to" })).toBeNull());
+      expect(screen.queryByRole("alertdialog", { name: /Leave without saving/ })).toBeNull();
     });
   });
 });

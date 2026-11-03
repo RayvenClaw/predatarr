@@ -775,8 +775,6 @@ describe("unsaved input", () => {
   });
 
   it("asks before the link dialog, Back or a link drop an edited link", async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     const api = mockApi({
       "GET /indexers": { status: 200, body: [indexer()] },
       "GET /instances": { status: 200, body: [instance({ id: 1, name: "Movies" })] },
@@ -793,7 +791,7 @@ describe("unsaved input", () => {
     answerDiscard("Keep editing");
     // The description's link leaves the page, and the dialog with it: only that the browser asks.
     fireEvent.click(within(dialog).getByRole("link", { name: "Index sync page" }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
     expect(currentLocation()).toBe("/indexers");
     expect(within(dialog).getByLabelText("Tags")).toBeTruthy();
 
@@ -1117,8 +1115,6 @@ describe("index sync page", () => {
   });
 
   it("asks before leaving the page with unsaved sync settings", async () => {
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     mockApi({
       ...base,
       "GET /instances/{id}/indexer-sync": { status: 200, body: SYNC_OFF },
@@ -1128,14 +1124,14 @@ describe("index sync page", () => {
     const card = screen.getByLabelText("Index sync for Movies");
     fireEvent.change(within(form).getByLabelText("Sync level"), { target: { value: "full" } });
     fireEvent.click(within(card).getByRole("link", { name: "Movies" }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Stay" }));
     expect(currentLocation()).toBe("/indexers/sync");
 
     // Back to what is saved: nothing to lose, so the link just works.
     fireEvent.change(within(form).getByLabelText("Sync level"), { target: { value: "off" } });
     fireEvent.click(within(card).getByRole("link", { name: "Movies" }));
     await waitFor(() => expect(currentLocation()).toBe("/instances/1"));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog", { name: /Leave without saving/ })).toBeNull();
   });
 
   it("says why a sync failed, with the request id", async () => {

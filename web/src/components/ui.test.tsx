@@ -392,11 +392,21 @@ describe("modal dialog", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("follows the browser when it closes regardless", () => {
+  it("opens again and asks when the browser closes it regardless with input in it", () => {
     render(<Editor dirty />);
+    const dialog = screen.getByRole("dialog") as HTMLDialogElement;
+    fireEvent(dialog, new Event("cancel", { cancelable: false }));
+    dialog.close();
+    fireEvent(dialog, new Event("close"));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(dialog.open).toBe(true);
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+  });
+
+  it("follows the browser when it closes regardless with nothing in it", () => {
+    render(<Editor />);
     fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: false }));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("closes only the innermost of nested dialogs, and a confirmation not from its backdrop", () => {

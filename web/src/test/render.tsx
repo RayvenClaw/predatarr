@@ -3,6 +3,7 @@ import { render } from "@testing-library/react";
 import { useEffect, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { App, makeQueryClient } from "../app/App";
+import { LeavePrompt } from "../components/ui";
 
 function testClient() {
   const qc = makeQueryClient();
@@ -41,6 +42,7 @@ export function renderPage(
     <QueryClientProvider client={testClient()}>
       <MemoryRouter initialEntries={[...before, path]} initialIndex={before.length}>
         <LocationSpy />
+        <LeavePrompt />
         <Routes>
           <Route path={route} element={node} />
         </Routes>

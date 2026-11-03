@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { confirmLeave } from "../../lib/hooks";
+import { guarding } from "../../lib/hooks";
 import { answerDiscard } from "../../test/discard";
 import { apiError, mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
@@ -172,17 +172,14 @@ describe("Two-factor sign-in card", () => {
     });
 
     it("asks before a jump to another page drops them", async () => {
-      const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
       const dialog = await showCodes();
-      expect(confirmLeave()).toBe(false);
-      expect(confirm).toHaveBeenCalledOnce();
+      expect(guarding()).toBe(true);
 
       // Once they are saved nothing stands in the way.
       fireEvent.click(within(dialog).getByRole("button", { name: "I saved them" }));
       await gone();
       expect(screen.queryByRole("alertdialog")).toBeNull();
-      expect(confirmLeave()).toBe(true);
-      expect(confirm).toHaveBeenCalledOnce();
+      expect(guarding()).toBe(false);
     });
 
     it("closes without a question once they reached the clipboard", async () => {
@@ -194,7 +191,7 @@ describe("Two-factor sign-in card", () => {
       const dialog = await showCodes();
       fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
       await screen.findByText("Copied to the clipboard.");
-      expect(confirmLeave()).toBe(true);
+      expect(guarding()).toBe(false);
       fireEvent(dialog, new Event("cancel", { cancelable: true }));
       await gone();
       expect(screen.queryByRole("alertdialog")).toBeNull();

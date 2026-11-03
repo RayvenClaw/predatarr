@@ -439,10 +439,8 @@ describe("instances pages", () => {
     fireEvent.change(perHour, { target: { value: "33" } });
     expect(screen.getByText("1 unsaved change")).toBeTruthy();
     // Leaving with an unsaved change asks first; here the user goes anyway.
-    const leave = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("link", { name: "Shows" }));
-    expect(leave).toHaveBeenCalledOnce();
-    leave.mockRestore();
+    fireEvent.click(await screen.findByRole("button", { name: "Leave" }));
     await screen.findByRole("heading", { level: 1, name: "Shows" });
     expect((screen.getByLabelText("Searches per hour") as HTMLInputElement).value).toBe(original);
     expect(screen.queryByText("1 unsaved change")).toBeNull();

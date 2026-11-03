@@ -15,11 +15,11 @@ import {
   type TableHTMLAttributes,
 } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router";
+import { Link, useHref, useLocation, useNavigate } from "react-router";
 import { ApiError, errorMessage } from "../api/client";
 import { useClock } from "../lib/clock";
 import { formatCount, formatDateTime, formatRelative } from "../lib/format";
-import { useDirtyGuard } from "../lib/hooks";
+import { guarding, LEAVE_MESSAGE, noteEntry, setLeavePrompt, useDirtyGuard } from "../lib/hooks";
 import s from "./ui.module.css";
 
 export { s as ui };
@@ -674,6 +674,7 @@ export function Dialog({
   onClose,
   onClosed,
   dismissable = true,
+  guarded = false,
   children,
   ...rest
 }: {
@@ -686,10 +687,22 @@ export function Dialog({
    */
   onClosed?: () => void;
   dismissable?: boolean;
+  /**
+   * Closing would lose unsaved input: when the browser closes it regardless (a phone's Back), it
+   * opens again at once and asks through `onClose`.
+   */
+  guarded?: boolean;
   children: ReactNode;
 } & HTMLAttributes<HTMLDialogElement>) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressed = useRef(false);
+  // Read by the browser's close event, which outlives any one render.
+  const latest = useRef({ onClose, onClosed, guarded });
+  useLayoutEffect(() => {
+    latest.current = { onClose, onClosed, guarded };
+  });
+  // The owner was already told this close happened (a close request that could not be refused).
+  const told = useRef(false);
 
   useLayoutEffect(() => {
     const dialog = ref.current;
@@ -702,7 +715,19 @@ export function Dialog({
     dialog.showModal();
     // showModal focuses the first focusable element, which in a Modal is its ✕.
     dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    let unmounting = false;
+    const onNativeClose = () => {
+      if (unmounting || told.current) return;
+      const now = latest.current;
+      if (now.guarded) {
+        dialog.showModal();
+        now.onClose();
+      } else (now.onClosed ?? now.onClose)();
+    };
+    dialog.addEventListener("close", onNativeClose);
     return () => {
+      unmounting = true;
+      dialog.removeEventListener("close", onNativeClose);
       dialog.close();
       // Once this commit is done: what it removed may have been the opener (a revoked key's
       // row), or disabled it (a decision made), and the page may have moved focus itself. After
@@ -743,7 +768,12 @@ export function Dialog({
       {...rest}
       onCancel={(e) => {
         if (e.target !== e.currentTarget) return;
-        if (!e.cancelable) return (onClosed ?? onClose)();
+        // The browser closes it whatever is said here; a guarded one opens again on its close.
+        if (!e.cancelable) {
+          if (guarded) return;
+          told.current = true;
+          return (onClosed ?? onClose)();
+        }
         e.preventDefault();
         onClose();
       }}
@@ -770,6 +800,76 @@ export function Dialog({
 }
 
 const DISCARD_MESSAGE = "Close without saving? Your changes will be lost.";
+
+/**
+ * Asks in the app's own dialog before a navigation drops unsaved changes (useLeaveGuard, a dirty
+ * Modal): a link to another page, Back or Forward (installBackGuard), a jump (leaveThen). Without
+ * a data router, whose code would weigh 18 kB on every first load for this alone.
+ */
+export function LeavePrompt() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  // This page's path as links spell it, base path included.
+  const here = useHref(location.pathname);
+  const [pending, setPending] = useState<(() => void) | null>(null);
+  useEffect(() => noteEntry(), [location.key]);
+
+  useEffect(() => {
+    const onClick = (e: globalThis.MouseEvent) => {
+      if (!guarding() || e.defaultPrevented) return;
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
+      if (!(a instanceof HTMLAnchorElement) || a.target === "_blank" || a.hasAttribute("download"))
+        return;
+      // A fragment (the skip link) stays in this document; its pathname says otherwise, as
+      // <base href> resolves "#main" against the app's root.
+      if (a.getAttribute("href")?.startsWith("#")) return;
+      // Another site opens elsewhere; the same page (a tab, a dialog) keeps the form.
+      if (a.origin !== window.location.origin || a.pathname === here) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const to = new URL(a.href);
+      const base = new URL(document.baseURI).pathname.replace(/\/$/, "");
+      const path = to.pathname.startsWith(base)
+        ? to.pathname.slice(base.length) || "/"
+        : to.pathname;
+      setPending(() => () => void navigate(path + to.search + to.hash));
+    };
+    // Capture: before the router's own click handler. Back is held by installBackGuard.
+    document.addEventListener("click", onClick, true);
+    setLeavePrompt((go) => setPending(() => go));
+    return () => {
+      document.removeEventListener("click", onClick, true);
+      setLeavePrompt(null);
+    };
+  }, [here, navigate]);
+
+  const id = useId();
+  if (!pending) return null;
+  return (
+    <Dialog
+      role="alertdialog"
+      dismissable={false}
+      onClose={() => setPending(null)}
+      className={s.dialog}
+      aria-labelledby={`${id}-title`}
+    >
+      <h2 id={`${id}-title`}>{LEAVE_MESSAGE}</h2>
+      <div className={s.dialogFooter}>
+        <Button onClick={() => setPending(null)}>Stay</Button>
+        <Button
+          variant="danger"
+          onClick={() => {
+            setPending(null);
+            pending();
+          }}
+        >
+          Leave
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
 
 /** Modal dialog with a title, optional description and footer. */
 /**
@@ -855,6 +955,9 @@ export function Modal({
       onClose={requestClose}
       onClosed={() => onOpenChange(false)}
       dismissable={dismissable && !dirty && !busy}
+      // Unsaved input only: while a save runs the browser's close is followed and the result is
+      // reported where the dialog was opened.
+      guarded={dirty && !busy}
       className={cx(s.dialog, wide && s.dialogWide)}
       aria-labelledby={`${id}-title`}
       aria-describedby={description ? `${id}-desc` : undefined}

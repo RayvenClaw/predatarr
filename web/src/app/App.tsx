@@ -2,7 +2,15 @@ import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/reac
 import { Component, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
 import { Link, matchPath, Route, Routes, useLocation } from "react-router";
 import { ApiError, basePath, isTransient, onUnauthorized } from "../api/client";
-import { Button, buttonClass, Card, EmptyState, Loading, PageHeader } from "../components/ui";
+import {
+  Button,
+  buttonClass,
+  Card,
+  EmptyState,
+  LeavePrompt,
+  Loading,
+  PageHeader,
+} from "../components/ui";
 import { signedOut, useMe } from "./auth";
 import { Login, Setup, Unreachable } from "./Login";
 import { deepList, LiveEvents, STALE_MS } from "../lib/events";
@@ -441,6 +449,7 @@ function AuthGate() {
   return (
     <Shell me={me.data}>
       <LiveEvents />
+      <LeavePrompt />
       <PageBoundary resetKey={location.key}>
         <Suspense fallback={<Loading />}>
           <Routes>

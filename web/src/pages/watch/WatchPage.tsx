@@ -258,7 +258,7 @@ function PasswordForm({ info }: { info: StreamInfo }) {
       >
         <Field
           label="Password"
-          hint="It is not logged. It is kept only if you save this release to the NZB library."
+          hint="It is not logged. Once it opens the release, it is kept with the release in the NZB library, if you save it there."
         >
           {(p) => (
             <input

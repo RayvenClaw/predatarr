@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEven
 import { useLocation, useNavigate } from "react-router";
 import { useInstances, useTargets } from "../api/queries";
 import { cx, Dialog } from "../components/ui";
-import { confirmLeave, useDebounced } from "../lib/hooks";
+import { leaveThen, useDebounced } from "../lib/hooks";
 import type { LibraryEntry } from "../pages/library/model";
 import { useLibraryMatches } from "../pages/library/queries";
 import { NAV_PAGES } from "./nav";
@@ -195,13 +195,12 @@ function Palette({ onDone }: { onDone: () => void }) {
 
   const go = (j: Jump | undefined) => {
     if (!j) return;
-    // Like a link (useLeaveGuard), a jump asks before dropping unsaved changes. Only one to the
-    // very same address does not: a dialog held in the query string (?add=1, ?edit=1) closes
-    // when only that changes.
+    // Like a link, a jump asks before dropping unsaved changes (the leave prompt), and asks within
+    // the page too: a dialog held in the query string (?add=1, ?edit=1) closes when only that
+    // changes. One to the very same address changes nothing and is no jump.
     const to = new URL(j.to, window.location.origin);
-    const leave = to.pathname + to.search === here || confirmLeave();
     onDone();
-    if (leave) void navigate(j.to);
+    if (to.pathname + to.search !== here) leaveThen(() => void navigate(j.to));
   };
 
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useHref, useLocation } from "react-router";
 
 /** `value`, updated only after it has been stable for `ms`. */
 export function useDebounced<T>(value: T, ms: number): T {
@@ -26,26 +25,96 @@ export function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-const LEAVE_MESSAGE = "Leave without saving? Your changes will be lost.";
+export const LEAVE_MESSAGE = "Leave without saving? Your changes will be lost.";
 
 /** How many mounted forms hold unsaved changes. */
 let dirtyGuards = 0;
 
-/** Clicks a guard has asked about: with two dirty forms on a page, one click asks once. */
-const asked = new WeakSet<Event>();
+/** Whether a mounted form holds unsaved changes: the app's leave prompt asks before navigating. */
+export const guarding = () => dirtyGuards > 0;
+
+/** Asks the mounted leave prompt; set while one is mounted. */
+let prompt: ((go: () => void) => void) | null = null;
+
+/** The app's leave prompt registers itself here (one per app). */
+export function setLeavePrompt(ask: ((go: () => void) => void) | null) {
+  prompt = ask;
+}
+
+/** The router's index of a history entry (React Router keeps it in `history.state.idx`). */
+const entryIndex = (state: unknown): number | null => {
+  const idx = (state as { idx?: unknown } | null)?.idx;
+  return typeof idx === "number" ? idx : null;
+};
+
+/** The index of the entry the router shows; the leave prompt updates it on every navigation. */
+let shown: number | null = null;
+
+export function noteEntry() {
+  shown = entryIndex(window.history.state);
+}
+
+let backGuard = false;
 
 /**
- * Whether to go on with leaving the page: nothing is unsaved, or the user said so. For navigation
- * that is not a link click (the quick-jump palette), which useLeaveGuard cannot intercept.
+ * Holds Back and Forward while a form has unsaved changes, before the router sees them: the
+ * browser is stepped back to the entry it left, the leave prompt asks, and on Leave the step is
+ * replayed for the router. It must be installed before the router mounts, since the browser runs
+ * a window's `popstate` listeners in the order they were added (whatever their capture flag;
+ * measured in Chromium): first come, first to stop it. Our own steps are told by the entry they
+ * land on, not by order: a quick Leave can come before the undo has landed, and its replay then
+ * waits for it.
  */
-export function confirmLeave(): boolean {
-  return dirtyGuards === 0 || window.confirm(LEAVE_MESSAGE);
+export function installBackGuard() {
+  if (backGuard) return;
+  backGuard = true;
+  let undoTo: number | null = null;
+  let replayTo: number | null = null;
+  let leaveAfterUndo: number | null = null;
+  window.addEventListener("popstate", (e) => {
+    const at = entryIndex(e.state);
+    if (undoTo !== null && at === undoTo) {
+      undoTo = null;
+      e.stopImmediatePropagation();
+      if (leaveAfterUndo !== null) {
+        replayTo = leaveAfterUndo;
+        leaveAfterUndo = null;
+        window.history.go(replayTo - at);
+      }
+      return;
+    }
+    if (replayTo !== null && at === replayTo) {
+      replayTo = null;
+      return;
+    }
+    const from = shown;
+    const ask = prompt;
+    if (!ask || !guarding() || from === null || at === null || from === at) return;
+    e.stopImmediatePropagation();
+    undoTo = from;
+    window.history.go(from - at);
+    ask(() => {
+      if (undoTo !== null) leaveAfterUndo = at;
+      else {
+        replayTo = at;
+        window.history.go(at - from);
+      }
+    });
+  });
 }
 
 /**
- * While `dirty`, confirmLeave asks; links and the tab are left alone. For unsaved input in a
- * dialog (Modal's `dirty`): the page behind it is inert and the dialog asks before it closes
- * itself, but a quick jump would take it down with the page.
+ * Runs `go` (a navigation the code itself starts, such as a quick jump) at once, or after the
+ * user said yes in the leave prompt while a form holds unsaved changes.
+ */
+export function leaveThen(go: () => void) {
+  if (guarding() && prompt) prompt(go);
+  else go();
+}
+
+/**
+ * While `dirty`, the leave prompt asks before a navigation drops it: a link, Back, a jump. For
+ * unsaved input in a dialog (Modal's `dirty`) as well as on a page.
  */
 export function useDirtyGuard(dirty: boolean) {
   useEffect(() => {
@@ -57,41 +126,13 @@ export function useDirtyGuard(dirty: boolean) {
   }, [dirty]);
 }
 
-/**
- * While `dirty`, leaving asks first: closing or reloading the tab gets the browser's own prompt,
- * and a link to another page a confirmation. (The router cannot hold Back without a data router,
- * so Back still leaves.)
- */
+/** As useDirtyGuard, and closing or reloading the tab gets the browser's own prompt too. */
 export function useLeaveGuard(dirty: boolean) {
   useDirtyGuard(dirty);
-  // This page's path as links spell it, base path included.
-  const here = useHref(useLocation().pathname);
   useEffect(() => {
     if (!dirty) return;
     const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
-    const onClick = (e: MouseEvent) => {
-      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
-      if (!(a instanceof HTMLAnchorElement) || a.target === "_blank") return;
-      // A fragment (the skip link) stays in this document; its pathname says otherwise, as
-      // <base href> resolves "#main" against the app's root.
-      if (a.getAttribute("href")?.startsWith("#")) return;
-      // Another site opens elsewhere; the same page (a tab, a dialog) keeps the form.
-      if (a.origin !== window.location.origin || a.pathname === here) return;
-      // Each guard listens on its own; the first answer stands for all of them.
-      if (asked.has(e)) return;
-      asked.add(e);
-      if (!window.confirm(LEAVE_MESSAGE)) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
     window.addEventListener("beforeunload", onUnload);
-    // Capture: runs before the router's own click handler.
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [dirty, here]);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [dirty]);
 }
