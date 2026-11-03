@@ -443,6 +443,70 @@ async fn target_changes_reevaluate_and_preview_writes_nothing() {
     assert!(langs.as_array().unwrap().iter().any(|l| l == &json!({ "code": "deu", "name": "German" })));
 }
 
+/// `undetermined_subtitles` (SPEC §4.1): a new target defaults to `fail`, an old one keeps `unknown`,
+/// and items that unclear subtitle data alone decides are counted on the Findings facets, filtered,
+/// and counted in the preview.
+#[tokio::test]
+async fn unclear_subtitle_data_is_counted_and_follows_the_target_setting() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let mut def = arr::spec_target();
+    // Embedded subtitles only: a target that can use external ones resyncs on save, which would
+    // read the file back from the mock.
+    def["accept"][1]["subtitles"]["source"] = json!("embedded");
+    let target = c.create_target(def.clone()).await;
+    let made = c.get(&format!("/api/v1/targets/{target}")).await.body;
+    assert_eq!(made["definition"]["undetermined_subtitles"], "fail", "a new target gets the better default");
+    let id = c.radarr(&server.uri(), target).await;
+
+    // "Eng Only" (English audio, no subtitles) gets an untagged embedded subtitle track.
+    sqlx::query(
+        "UPDATE item SET file_json = json_set(file_json, '$.embedded_subs', json('[{\"raw\":\"und\",\"lang\":null}]'))
+         WHERE title = 'Eng Only'",
+    )
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+    // A target saved before the setting existed: no key, so `unknown`.
+    let old = predatarr::db::library::insert_target(&c.app.state.db, "Old household", &def.to_string(), 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(c.get(&format!("/api/v1/targets/{old}")).await.body["definition"].get("undetermined_subtitles").is_none());
+
+    // Saving it as is (the GUI sends what it read) keeps `unknown`: the item is unknown, flagged.
+    let put = c.send(Method::PUT, &format!("/api/v1/targets/{target}"), def.clone()).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    let facets = c.get("/api/v1/items/facets").await.body;
+    assert_eq!(facets["subs_unclear"], 1, "{facets}");
+    let page = c.get("/api/v1/items?subs_unclear=true").await.body;
+    assert_eq!(titles(&page), ["Eng Only"]);
+    assert_eq!(page["items"][0]["status"], "unknown");
+    let item = page["items"][0]["id"].as_i64().unwrap();
+    let detail = c.get(&format!("/api/v1/items/{item}")).await.body;
+    assert_eq!(detail["trace"]["subtitles_unclear"], true, "{detail}");
+    assert_eq!(c.get("/api/v1/items/facets?status=unknown&subs_unclear=true").await.body["total"], 1);
+
+    // `fail`: the same item is a subtitle violation, still flagged; the preview counts it either way.
+    for policy in ["unknown", "fail"] {
+        let mut d = def.clone();
+        d["undetermined_subtitles"] = json!(policy);
+        let preview = c.post("/api/v1/targets/preview", json!({ "definition": d, "instance_id": id })).await.body;
+        assert_eq!(preview["subs_unclear"], 1, "{policy}: {preview}");
+    }
+    def["undetermined_subtitles"] = json!("fail");
+    let put = c.send(Method::PUT, &format!("/api/v1/targets/{target}"), def.clone()).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    let page = c.get("/api/v1/items?subs_unclear=true").await.body;
+    assert_eq!(
+        (page["items"][0]["status"].clone(), page["items"][0]["kinds"].clone()),
+        (json!("violation"), json!(["subtitle"]))
+    );
+    def["undetermined_subtitles"] = json!("maybe");
+    assert_eq!(c.send(Method::PUT, &format!("/api/v1/targets/{target}"), def).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(c.get("/api/v1/items?subs_unclear=yes").await.status, StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn only_settings_that_change_statuses_reevaluate() {
     let c = Ctx::new().await;

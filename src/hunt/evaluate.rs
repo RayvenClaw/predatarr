@@ -151,6 +151,7 @@ pub fn compute(
             blocked_reason: blocked,
             warnings_json: serde_json::to_string(&warnings).unwrap_or_else(|_| "[]".into()),
             media_info_missing: finding.status == rules::Status::Unknown && finding.trace.media_info_missing,
+            subs_unclear: finding.trace.subtitles_unclear,
         });
     }
     out

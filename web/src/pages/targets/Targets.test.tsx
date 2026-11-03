@@ -25,6 +25,7 @@ vi.mock("./model", async (original) => ({
     ],
     quality: { use_arr_cutoff: true, min_resolution: null },
     undetermined_audio: "unknown",
+    undetermined_subtitles: "fail",
   },
 }));
 
@@ -41,6 +42,7 @@ const PREVIEW = {
     { key: "violation", count: 3 },
   ],
   kinds: [{ key: "subtitle", count: 3 }],
+  subs_unclear: 0,
   samples: [
     {
       item_id: 4,
@@ -103,6 +105,13 @@ function pickLanguage(scope: HTMLElement, label: string, query: string, option: 
 describe("target model", () => {
   it("round-trips the SPEC §4.1 example", () => {
     expect(toDef(fromDef(ENGLISH_HOUSEHOLD))).toEqual(ENGLISH_HOUSEHOLD);
+  });
+
+  it("keeps unclear subtitles unknown on a target saved before the setting", () => {
+    const { undetermined_subtitles: _, ...old } = ENGLISH_HOUSEHOLD;
+    expect(fromDef(old).undeterminedSubtitles).toBe("unknown");
+    expect(toDef(fromDef(old)).undetermined_subtitles).toBe("unknown");
+    expect(fromDef(ENGLISH_HOUSEHOLD).undeterminedSubtitles).toBe("fail");
   });
 
   it("keeps upgrade_until only while a later alternative is left to fall back on", () => {
@@ -183,6 +192,7 @@ describe("target builder", () => {
     const real = await vi.importActual<typeof import("./model")>("./model");
     expect(real.ENGLISH_HOUSEHOLD.name).toBe("English household");
     expect(real.ENGLISH_HOUSEHOLD.accept).toEqual([{ audio: { any_of: ["eng"] } }]);
+    expect(real.ENGLISH_HOUSEHOLD.undetermined_subtitles).toBe("fail");
   });
 
   it("seeds a new target with the English household example", async () => {
@@ -354,6 +364,8 @@ describe("target builder", () => {
     fireEvent.change(screen.getByLabelText("Undetermined audio"), {
       target: { value: "assume_original" },
     });
+    expect((screen.getByLabelText("Unclear subtitles") as HTMLSelectElement).value).toBe("fail");
+    fireEvent.change(screen.getByLabelText("Unclear subtitles"), { target: { value: "unknown" } });
 
     fireEvent.click(screen.getByRole("button", { name: "Create target" }));
     await waitFor(() => expect(api.find("POST", "/targets")).toHaveLength(1));
@@ -372,6 +384,7 @@ describe("target builder", () => {
       ],
       quality: { use_arr_cutoff: false, min_resolution: 1080 },
       undetermined_audio: "assume_original",
+      undetermined_subtitles: "unknown",
     });
   });
 
@@ -719,6 +732,17 @@ describe("target builder", () => {
     await waitFor(() => expect(held).toHaveLength(1));
     view.unmount();
     expect(held[0]?.signal.aborted).toBe(true);
+  });
+
+  it("counts the items only unclear subtitle data decides", async () => {
+    routes({
+      "POST /targets/preview": () => ({ status: 200, body: { ...PREVIEW, subs_unclear: 3 } }),
+    });
+    renderNew();
+    const card = await screen.findByRole("region", { name: "Live preview" });
+    expect(
+      await within(card).findByText("3 items decided only by unclear subtitle data."),
+    ).toBeTruthy();
   });
 
   it("counts one evaluated item as an item", async () => {

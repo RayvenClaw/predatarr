@@ -143,6 +143,23 @@ function narrowScreen() {
 }
 
 describe("findings cards", () => {
+  it("counts the items only unclear subtitle data decides and lists them on request", async () => {
+    const api = server({
+      "GET /items/facets": { status: 200, body: { ...FACETS, subs_unclear: 2 } },
+    });
+    renderFindings();
+    await grid();
+    expect(
+      await screen.findByText(/2 items here are decided only by unclear subtitle data/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show them" }));
+    await waitFor(() =>
+      expect(api.find("GET", "/items").at(-1)?.url.searchParams.get("subs_unclear")).toBe("true"),
+    );
+    expect(currentLocation()).toContain("subs_unclear=true");
+    expect(screen.getByText("Decided by unclear subtitle data")).toBeTruthy();
+  });
+
   it("show each item's hunt state and last search", async () => {
     narrowScreen();
     const at = Math.floor(Date.now() / 1000) - 2 * 86400;

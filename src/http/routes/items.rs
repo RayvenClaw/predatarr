@@ -60,6 +60,8 @@ pub struct ItemQuery {
     pub q: Option<String>,
     /// Sonarr series id (with `instance`).
     pub series: Option<i64>,
+    /// `true`: only items whose status unclear subtitle data alone decides.
+    pub subs_unclear: Option<bool>,
     /// `title` (default), `-title`, `added`, `-added`, `last_searched`.
     pub sort: Option<String>,
     pub cursor: Option<String>,
@@ -117,6 +119,7 @@ impl ItemQuery {
             blocked: self.blocked,
             q: q.map(str::to_owned),
             series: self.series,
+            subs_unclear: self.subs_unclear.unwrap_or(false),
         })
     }
 }
@@ -236,6 +239,8 @@ pub struct Facets {
     /// Counts per instance id (ignoring the `instance` filter).
     pub instance: BTreeMap<String, i64>,
     pub blocked: i64,
+    /// Items that pass every filter and whose status unclear subtitle data alone decides.
+    pub subs_unclear: i64,
 }
 
 #[utoipa::path(
@@ -255,6 +260,7 @@ pub async fn item_facets(
         kind: f.kind.iter().cloned().collect(),
         instance: f.instance.iter().cloned().collect(),
         blocked: f.blocked,
+        subs_unclear: f.subs_unclear,
     }))
 }
 

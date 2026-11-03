@@ -138,6 +138,7 @@ to log. Redirects are not followed.
 | `quality.use_arr_cutoff` | violation iff `qualityCutoffNotMet` | `true` |
 | `quality.min_resolution` | `null`, 480, 576, 720, 1080, 2160 | `null` |
 | `undetermined_audio` | `unknown`, `assume_original`, `fail` | `unknown` |
+| `undetermined_subtitles` | `unknown`, `fail`: what a wanted subtitle language counts as when nothing matched it and the subtitle data is unclear | `fail` for a new target; a target saved before the setting existed has no value and keeps `unknown` |
 | `upgrade_until` | `null`, or 1 – number of alternatives: keep hunting until one of alternatives 1–N passes | `null` |
 
 Assignment, per instance: one default target plus ordered `*arr tag → target` overrides. The first
@@ -167,7 +168,18 @@ accept      = OR of alternatives   (Pass if any Pass, else Unknown if any Unknow
        language, `fail` gives Fail, `unknown` gives Unknown.
   - Otherwise Fail.
 - **Subtitle clause:** Pass if any allowed source has a matching, allowed (forced/SDH) track.
-  Unknown if nothing matched and embedded data is absent or has `und` tracks. Otherwise Fail.
+  If nothing matched and the subtitle data is unclear (embedded data absent or with `und` tracks,
+  an external file whose name names no language, or external subtitles not read yet), apply
+  `undetermined_subtitles`: `unknown` gives Unknown, `fail` gives Fail (the violation kind then
+  follows the split below, so it is `subtitle` when the audio is fine). Otherwise Fail.
+- **Decided by unclear subtitle data:** when judging that unclear data as present and as missing
+  gives two different statuses, neither unknown, the finding is flagged `subs_unclear` (trace
+  `subtitles_unclear`). Under `unknown` these are the items that are unknown only because of
+  subtitle data; under `fail`, the violations that clear data could turn ok. `GET /items/facets`
+  counts them (`subs_unclear`), `GET /items?subs_unclear=true` lists them, the target preview
+  counts them for the edited definition, and the Findings page and target editor show the counts.
+  A rescan does not help (the *arr reports `und` as it read it); Bazarr can (docs/specs/bazarr.md
+  §5): under `fail` these items are subtitle findings that `subtitle_fix = bazarr` sends to it.
 - `$original` with an undetermined original language → that clause is Unknown.
 - **Violation kind when `accept` = Fail:** `subtitle` if some alternative's non-subtitle clauses all
   Pass (the audio is fine and only subs are missing). Otherwise `audio`. This split decides the fix

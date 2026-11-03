@@ -103,6 +103,8 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
     // undetermined tracks would pass anything; only release languages count.
     let mut cand_target = subject.target.clone();
     cand_target.undetermined_audio = UndeterminedAudio::Unknown;
+    // Nor does it list its subtitles: what it lacks of them is unknown, not missing.
+    cand_target.undetermined_subtitles = None;
     let mut cand = candidate.clone();
     cand.cutoff_not_met = false;
     // "Original" (a German DL release: German plus the original audio) is the item's original

@@ -36,6 +36,8 @@ export interface Filters {
   q: string;
   sort: Sort;
   group: boolean;
+  /** Only items whose status unclear subtitle data alone decides. */
+  subs_unclear: boolean;
 }
 
 export const EMPTY_FILTERS: Filters = {
@@ -52,6 +54,7 @@ export const EMPTY_FILTERS: Filters = {
   q: "",
   sort: "title",
   group: false,
+  subs_unclear: false,
 };
 
 /** Every key this module owns; others (e.g. `item`) pass through untouched. */
@@ -66,6 +69,7 @@ const KEYS = [
   "q",
   "sort",
   "group",
+  "subs_unclear",
 ] as const;
 
 const Q_MAX = 200;
@@ -106,6 +110,7 @@ export function parseFilters(sp: URLSearchParams): Filters {
     q: (sp.get("q") ?? "").slice(0, Q_MAX),
     sort: SORTS.find((s) => s === sort) ?? "title",
     group: sp.get("group") === "series",
+    subs_unclear: sp.get("subs_unclear") === "true",
   };
 }
 
@@ -126,6 +131,7 @@ export function writeFilters(f: Filters, base = new URLSearchParams()): URLSearc
   if (f.q.trim()) sp.set("q", f.q.slice(0, Q_MAX));
   if (f.sort !== "title") sp.set("sort", f.sort);
   if (f.group) sp.set("group", "series");
+  if (f.subs_unclear) sp.set("subs_unclear", "true");
   return sp;
 }
 
@@ -142,6 +148,7 @@ export interface ItemQuery {
   sub_lacks?: string;
   q?: string;
   sort?: string;
+  subs_unclear?: boolean;
 }
 
 /** The `/items` and `/items/facets` query for these filters. */
@@ -159,6 +166,7 @@ export function toQuery(f: Filters): ItemQuery {
   }
   if (f.q.trim()) q.q = f.q.trim();
   if (f.sort !== "title") q.sort = f.sort;
+  if (f.subs_unclear) q.subs_unclear = true;
   return q;
 }
 
@@ -176,7 +184,8 @@ export function activeFilterCount(f: Filters): number {
     (f.blocked !== null ? 1 : 0) +
     (f.media ? 1 : 0) +
     LANG_FILTERS.filter((k) => f[k]).length +
-    (f.q.trim() ? 1 : 0)
+    (f.q.trim() ? 1 : 0) +
+    (f.subs_unclear ? 1 : 0)
   );
 }
 

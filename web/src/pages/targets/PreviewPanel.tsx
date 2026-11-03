@@ -112,6 +112,11 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
                 ))}
               </ul>
             )}
+            {data.subs_unclear > 0 && (
+              <p className={ui.muted}>
+                {plural(data.subs_unclear, "item")} decided only by unclear subtitle data.
+              </p>
+            )}
             {data.samples.length > 0 ? (
               <>
                 <h3 className={s.sampleTitle}>

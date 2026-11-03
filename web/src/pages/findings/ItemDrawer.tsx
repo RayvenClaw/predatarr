@@ -211,6 +211,11 @@ function Trace({
           <span>{WARNING_LABEL.media_info_missing}</span>
         </Alert>
       )}
+      {trace.subtitles_unclear && (
+        <Alert tone="info" icon="i">
+          <span>{WARNING_LABEL.subtitles_unclear}</span>
+        </Alert>
+      )}
       <p className={s.traceLine}>
         Languages overall: <TriBadge value={trace.accept} />
       </p>

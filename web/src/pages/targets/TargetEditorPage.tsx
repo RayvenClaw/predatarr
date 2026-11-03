@@ -38,6 +38,7 @@ import {
   type TargetDef,
   type TargetModel,
   type UndeterminedAudio,
+  type UndeterminedSubtitles,
 } from "./model";
 import { useLeaveGuard } from "../../lib/hooks";
 import { PreviewPanel } from "./PreviewPanel";
@@ -295,6 +296,26 @@ function Editor({ target }: { target?: Target }) {
                   <option value="unknown">Report as “Can't tell”</option>
                   <option value="assume_original">Assume original language</option>
                   <option value="fail">Count as below target</option>
+                </Select>
+              )}
+            </Field>
+            <Field
+              label="Unclear subtitles"
+              hint="A wanted subtitle language when a track has no language label or external files are not read yet."
+            >
+              {(p) => (
+                <Select
+                  {...p}
+                  value={model.undeterminedSubtitles}
+                  onChange={(e) =>
+                    update((m) => ({
+                      ...m,
+                      undeterminedSubtitles: e.target.value as UndeterminedSubtitles,
+                    }))
+                  }
+                >
+                  <option value="fail">Count as missing</option>
+                  <option value="unknown">Report as “Can't tell”</option>
                 </Select>
               )}
             </Field>

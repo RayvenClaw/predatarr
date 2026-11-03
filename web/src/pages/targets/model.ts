@@ -7,6 +7,7 @@ export type SubSource = Schemas["SubSource"];
 export type Forced = Schemas["Forced"];
 export type Sdh = Schemas["Sdh"];
 export type UndeterminedAudio = Schemas["UndeterminedAudio"];
+export type UndeterminedSubtitles = Schemas["UndeterminedSubtitles"];
 
 export const ORIGINAL = "$original";
 export const MAX_ALTERNATIVES = 8;
@@ -39,6 +40,8 @@ export interface TargetModel {
   useArrCutoff: boolean;
   minResolution: number | null;
   undeterminedAudio: UndeterminedAudio;
+  /** Unclear subtitle data (an untagged track, external files not read yet). */
+  undeterminedSubtitles: UndeterminedSubtitles;
   /** Keep hunting until one of alternatives 1–N passes; `null`: any alternative is enough. */
   upgradeUntil: number | null;
 }
@@ -67,6 +70,7 @@ export const ENGLISH_HOUSEHOLD: TargetDef = {
   accept: [{ audio: { any_of: ["eng"] } }],
   quality: { use_arr_cutoff: true, min_resolution: null },
   undetermined_audio: "unknown",
+  undetermined_subtitles: "fail",
 };
 
 function ruleFrom(r: { any_of?: string[] | null; all_of?: string[] | null } | null | undefined) {
@@ -92,6 +96,8 @@ export function fromDef(def: TargetDef): TargetModel {
     useArrCutoff: def.quality?.use_arr_cutoff ?? true,
     minResolution: def.quality?.min_resolution ?? null,
     undeterminedAudio: def.undetermined_audio ?? "unknown",
+    // Absent on targets saved before the setting existed: those keep "unknown".
+    undeterminedSubtitles: def.undetermined_subtitles ?? "unknown",
     upgradeUntil: def.upgrade_until ?? null,
   };
 }
@@ -121,6 +127,7 @@ export function toDef(m: TargetModel): TargetDef {
     }),
     quality: { use_arr_cutoff: m.useArrCutoff, min_resolution: m.minResolution },
     undetermined_audio: m.undeterminedAudio,
+    undetermined_subtitles: m.undeterminedSubtitles,
     ...(upgradeUntil !== null && { upgrade_until: upgradeUntil }),
   };
 }

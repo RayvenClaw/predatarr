@@ -64,6 +64,8 @@ pub struct PreviewOut {
     pub total: usize,
     pub statuses: Vec<Count>,
     pub kinds: Vec<Count>,
+    /// Items whose status unclear subtitle data alone decides (`undetermined_subtitles`).
+    pub subs_unclear: usize,
     /// Up to 50 items, violations first.
     pub samples: Vec<PreviewSample>,
 }
@@ -123,8 +125,11 @@ pub async fn list_targets(State(st): State<AppState>, _: Principal) -> Result<Js
 pub async fn create_target(
     State(st): State<AppState>,
     principal: Principal,
-    ApiJson(def): ApiJson<TargetDef>,
+    ApiJson(mut def): ApiJson<TargetDef>,
 ) -> Result<(StatusCode, Json<TargetOut>), ApiError> {
+    // A new target counts unclear subtitle data as missing unless it says otherwise; targets saved
+    // before the setting existed keep `unknown` (SPEC §4.1).
+    def.undetermined_subtitles.get_or_insert(rules::UndeterminedSubtitles::Fail);
     let def = validated(def)?;
     let json = serde_json::to_string(&def).map_err(ApiError::internal)?;
     let id = db::insert_target(&st.db, &def.name, &json, crate::now()).await?.ok_or_else(conflict_name)?;
@@ -244,6 +249,7 @@ const PREVIEW_BATCH: usize = 2000;
 #[derive(Default)]
 struct Tally {
     total: usize,
+    subs_unclear: usize,
     statuses: HashMap<&'static str, usize>,
     kind_counts: HashMap<&'static str, usize>,
     // One bucket per status rank, each capped, so memory stays bounded.
@@ -267,6 +273,7 @@ impl Tally {
                 file: file.as_ref(),
             };
             let f = rules::evaluate(Some(def), &facts, policy);
+            self.subs_unclear += usize::from(f.trace.subtitles_unclear);
             *statuses.entry(f.status.as_str()).or_default() += 1;
             if matches!(f.status, Status::Violation | Status::Missing) {
                 for k in kinds::names(f.kinds) {
@@ -297,13 +304,19 @@ impl Tally {
     }
 
     fn out(self) -> PreviewOut {
-        let Self { total, statuses, kind_counts, buckets } = self;
+        let Self { total, subs_unclear, statuses, kind_counts, buckets } = self;
         let mut statuses: Vec<Count> = statuses.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
         statuses.sort_by(|a, b| a.key.cmp(&b.key));
         let mut kinds_out: Vec<Count> =
             kind_counts.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
         kinds_out.sort_by(|a, b| a.key.cmp(&b.key));
-        PreviewOut { total, statuses, kinds: kinds_out, samples: buckets.into_iter().flatten().take(SAMPLES).collect() }
+        PreviewOut {
+            total,
+            statuses,
+            kinds: kinds_out,
+            subs_unclear,
+            samples: buckets.into_iter().flatten().take(SAMPLES).collect(),
+        }
     }
 }
 

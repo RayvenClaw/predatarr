@@ -232,6 +232,12 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
   }
   if (filters.q.trim())
     chips.push({ key: "q", text: `“${filters.q.trim()}”`, clear: { ...filters, q: "" } });
+  if (filters.subs_unclear)
+    chips.push({
+      key: "subs_unclear",
+      text: "Decided by unclear subtitle data",
+      clear: { ...filters, subs_unclear: false },
+    });
   if (chips.length === 0) return null;
   return (
     <ul className={s.activeChips} aria-label="Active filters">
@@ -787,6 +793,20 @@ export function FindingsPage() {
       </div>
 
       <ActiveChips filters={filters} onChange={(f) => update(f)} />
+      {!filters.subs_unclear && !!facets.data?.subs_unclear && (
+        <p className={ui.muted}>
+          {plural(facets.data.subs_unclear, "item")} here{" "}
+          {facets.data.subs_unclear === 1 ? "is" : "are"} decided only by unclear subtitle data (a
+          track without a language label, or external files not read yet).{" "}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => update({ ...filters, subs_unclear: true })}
+          >
+            Show {facets.data.subs_unclear === 1 ? "it" : "them"}
+          </Button>
+        </p>
+      )}
       <BulkBar ids={selectedIds} onClear={clearSelection} />
       {facets.isError && (
         <ErrorState stale error={facets.error} onRetry={() => void facets.refetch()} />

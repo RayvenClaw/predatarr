@@ -175,6 +175,19 @@ pub enum UndeterminedAudio {
     Fail,
 }
 
+/// What a subtitle language counts as when nothing matched it but the subtitle data is unclear: an
+/// embedded track without a language tag (`und`), an external file whose name names none, or
+/// external subtitles not read yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UndeterminedSubtitles {
+    /// Unknown: the item is neither ok nor a violation, and never hunted.
+    #[default]
+    Unknown,
+    /// Missing: unclear data is no proof the subtitle is there.
+    Fail,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TargetDef {
@@ -184,6 +197,10 @@ pub struct TargetDef {
     pub quality: QualityRule,
     #[serde(default)]
     pub undetermined_audio: UndeterminedAudio,
+    /// Absent on targets saved before the setting existed, which keep `unknown`; a new target
+    /// created without it gets `fail` (SPEC §4.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undetermined_subtitles: Option<UndeterminedSubtitles>,
     /// Keep hunting until alternative 1–N passes. A file that passes only a
     /// later alternative is kept but stays an upgrade candidate. `None`: any
     /// alternative is enough.
@@ -246,6 +263,11 @@ impl TargetDef {
             return Err("upgrade_until must name one of the target's alternatives.");
         }
         Ok(())
+    }
+
+    /// The subtitle policy in force: `unknown` when the target predates the setting.
+    pub fn subtitle_policy(&self) -> UndeterminedSubtitles {
+        self.undetermined_subtitles.unwrap_or_default()
     }
 
     /// The alternatives the hunt keeps searching for: the first `upgrade_until`, or all.
@@ -512,6 +534,10 @@ pub struct Trace {
     /// The file has no mediaInfo; a rescan may fill it in.
     #[serde(default)]
     pub media_info_missing: bool,
+    /// Unclear subtitle data alone decides the status: with that data clear, the item would be ok
+    /// if the subtitles are there and a violation if they are not.
+    #[serde(default)]
+    pub subtitles_unclear: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -534,23 +560,56 @@ impl Finding {
     }
 }
 
+/// What a subtitle language with unclear data counts as in one evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unclear {
+    Unknown,
+    Fail,
+    /// Only to tell whether unclear data decides the status.
+    Pass,
+}
+
 /// Evaluate an item. `target` is `None` when a tag maps the item to `exclude`.
 pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -> Finding {
     let Some(target) = target else { return Finding::excluded("tag") };
+    let mode = match target.subtitle_policy() {
+        UndeterminedSubtitles::Unknown => Unclear::Unknown,
+        UndeterminedSubtitles::Fail => Unclear::Fail,
+    };
+    let (mut finding, unclear_used) = judge(target, facts, policy, mode);
+    // Does unclear subtitle data alone decide it? Only then would clear data settle the item, so
+    // the two extremes are judged, and only for the few items where unclear data was looked at.
+    if unclear_used && matches!(finding.status, Status::Unknown | Status::Violation) {
+        let as_present = judge(target, facts, policy, Unclear::Pass).0.status;
+        let as_missing = match mode {
+            Unclear::Fail => finding.status,
+            _ => judge(target, facts, policy, Unclear::Fail).0.status,
+        };
+        finding.trace.subtitles_unclear =
+            as_present != as_missing && as_present != Status::Unknown && as_missing != Status::Unknown;
+    }
+    finding
+}
+
+/// One evaluation; also whether a subtitle language came down to unclear data.
+fn judge(target: &TargetDef, facts: &Facts<'_>, policy: Policy, unclear: Unclear) -> (Finding, bool) {
     if policy.monitored_only && !facts.monitored {
-        return Finding::excluded("unmonitored");
+        return (Finding::excluded("unmonitored"), false);
     }
     if policy.skip_unreleased && !facts.available {
-        return Finding::excluded("unreleased");
+        return (Finding::excluded("unreleased"), false);
     }
     let Some(file) = facts.file else {
-        return Finding { status: Status::Missing, kinds: kinds::MISSING, inferred: false, trace: Trace::default() };
+        let missing =
+            Finding { status: Status::Missing, kinds: kinds::MISSING, inferred: false, trace: Trace::default() };
+        return (missing, false);
     };
 
     let mut alternatives = Vec::with_capacity(target.accept.len());
     let mut accept = Tri::Fail;
     let mut inferred = false;
     let mut audio_ok_subs_missing = false;
+    let mut unclear_used = false;
     // Only the preferred alternatives decide the status; later ones still
     // show in the trace and let a download count as better (queue::verify).
     let until = target.preferred().len();
@@ -568,7 +627,8 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
             clauses.push(clause);
         }
         if let Some(rule) = &alt.subtitles {
-            let clause = subtitle_clause(rule, facts.original, file);
+            let (clause, used) = subtitle_clause(rule, facts.original, file, unclear);
+            unclear_used |= used;
             result = result.and(clause.result);
             if i < until && non_sub == Tri::Pass && clause.result == Tri::Fail {
                 audio_ok_subs_missing = true;
@@ -600,7 +660,7 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
     } else {
         Status::Ok
     };
-    Finding {
+    let finding = Finding {
         status,
         kinds: bits,
         inferred: inferred && preferred == Tri::Pass,
@@ -612,8 +672,10 @@ pub fn evaluate(target: Option<&TargetDef>, facts: &Facts<'_>, policy: Policy) -
             preferred: target.upgrade_until.map(|_| preferred),
             quality: Some(quality),
             media_info_missing: file.audio.is_none(),
+            subtitles_unclear: false,
         },
-    }
+    };
+    (finding, unclear_used)
 }
 
 fn want_label(r: LangRef, original: Option<Lang>) -> String {
@@ -684,7 +746,14 @@ fn audio_clause(
     (ClauseTrace { clause: "audio".into(), mode: mode_name.into(), result, langs }, used_release)
 }
 
-fn subtitle_clause(rule: &SubtitleRule, original: Option<Lang>, file: &FileEvidence) -> ClauseTrace {
+/// Returns the clause trace and whether a language came down to unclear subtitle data.
+fn subtitle_clause(
+    rule: &SubtitleRule,
+    original: Option<Lang>,
+    file: &FileEvidence,
+    unclear: Unclear,
+) -> (ClauseTrace, bool) {
+    let mut unclear_used = false;
     let (mode, refs) = lang_set(&rule.any_of, &rule.all_of);
     // Embedded tracks count as full, non-SDH subtitles (SPEC §3.1).
     let embedded_allowed = rule.source != SubSource::External && rule.forced != Forced::Only;
@@ -719,7 +788,13 @@ fn subtitle_clause(rule: &SubtitleRule, original: Option<Lang>, file: &FileEvide
                 return LangTrace { want, result: Tri::Pass, via: Some(format!("external {name}")) };
             }
             if (embedded_allowed && embedded_uncertain) || (external_allowed && external_uncertain) {
-                return LangTrace { want, result: Tri::Unknown, via: Some("subtitle data incomplete".into()) };
+                unclear_used = true;
+                let (result, via) = match unclear {
+                    Unclear::Unknown => (Tri::Unknown, "subtitle data incomplete"),
+                    Unclear::Fail => (Tri::Fail, "unclear subtitle data counts as missing"),
+                    Unclear::Pass => (Tri::Pass, "unclear subtitle data assumed present"),
+                };
+                return LangTrace { want, result, via: Some(via.into()) };
             }
             LangTrace { want, result: Tri::Fail, via: None }
         })
@@ -729,7 +804,7 @@ fn subtitle_clause(rule: &SubtitleRule, original: Option<Lang>, file: &FileEvide
         Mode::Any => "any_of",
         Mode::All => "all_of",
     };
-    ClauseTrace { clause: "subtitles".into(), mode: mode_name.into(), result, langs }
+    (ClauseTrace { clause: "subtitles".into(), mode: mode_name.into(), result, langs }, unclear_used)
 }
 
 fn quality_check(rule: &QualityRule, file: &FileEvidence) -> QualityTrace {
@@ -956,6 +1031,67 @@ mod tests {
         // External list not fetched → Unknown, not a violation.
         f.external_subs = None;
         assert_eq!(eval(&ext_only, Some(&f), "eng", true).status, Status::Unknown);
+    }
+
+    /// "German audio, or English audio with German subtitles": an English film whose subtitle data
+    /// is unclear (an `und` track, or external subtitles not read yet).
+    #[test]
+    fn undetermined_subtitles_policy() {
+        let mut t: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "deu or eng+deu subs",
+            "accept": [{ "audio": { "any_of": ["deu"] } },
+                       { "audio": { "any_of": ["eng"] }, "subtitles": { "any_of": ["deu"] } }]
+        }))
+        .unwrap();
+        assert_eq!(t.undetermined_subtitles, None, "absent on old targets");
+        assert_eq!(t.subtitle_policy(), UndeterminedSubtitles::Unknown);
+        let mut und = file("eng");
+        und.embedded_subs = Some(parse_track_list("und"));
+        let mut unread = file("eng");
+        unread.external_subs = None;
+
+        for f in [&und, &unread] {
+            // Today's behaviour: unknown, but flagged as decided by the subtitle data alone.
+            let r = eval(&t, Some(f), "eng", true);
+            assert_eq!(summary(&r), (Status::Unknown, vec![], false));
+            assert!(r.trace.subtitles_unclear);
+            assert_eq!(r.trace.alternatives[1].clauses[1].langs[0].via.as_deref(), Some("subtitle data incomplete"));
+        }
+        t.undetermined_subtitles = Some(UndeterminedSubtitles::Fail);
+        for f in [&und, &unread] {
+            let r = eval(&t, Some(f), "eng", true);
+            assert_eq!(summary(&r), (Status::Violation, vec!["subtitle"], false));
+            assert!(r.trace.subtitles_unclear);
+            assert_eq!(
+                r.trace.alternatives[1].clauses[1].langs[0].via.as_deref(),
+                Some("unclear subtitle data counts as missing")
+            );
+        }
+        // A real audio violation stays one under either policy, and is not put down to subtitles.
+        let mut fre = file("fre");
+        fre.embedded_subs = Some(parse_track_list("und"));
+        for p in [None, Some(UndeterminedSubtitles::Fail)] {
+            t.undetermined_subtitles = p;
+            let r = eval(&t, Some(&fre), "eng", true);
+            assert_eq!(summary(&r), (Status::Violation, vec!["audio"], false));
+            assert!(!r.trace.subtitles_unclear);
+        }
+        // Clear data: a German track passes, no track fails, whatever the policy.
+        let mut ger = file("eng");
+        ger.embedded_subs = Some(parse_track_list("ger/und"));
+        assert_eq!(eval(&t, Some(&ger), "eng", true).status, Status::Ok);
+        t.undetermined_subtitles = None;
+        assert_eq!(eval(&t, Some(&file("eng")), "eng", true).status, Status::Violation);
+        // Unknown for another reason too (undetermined audio): not flagged.
+        let mut both = file("und");
+        both.embedded_subs = Some(parse_track_list("und"));
+        let r = eval(&t, Some(&both), "eng", true);
+        assert_eq!(r.status, Status::Unknown);
+        assert!(!r.trace.subtitles_unclear);
+        // The setting round-trips and only appears when set.
+        assert!(serde_json::to_value(&t).unwrap().get("undetermined_subtitles").is_none());
+        t.undetermined_subtitles = Some(UndeterminedSubtitles::Fail);
+        assert_eq!(serde_json::to_value(&t).unwrap()["undetermined_subtitles"], "fail");
     }
 
     #[test]

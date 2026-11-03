@@ -39,6 +39,8 @@ pub struct ItemFilter {
     pub blocked: Option<bool>,
     pub q: Option<String>,
     pub series: Option<i64>,
+    /// Only items whose status unclear subtitle data alone decides.
+    pub subs_unclear: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,6 +253,9 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, now: i64, skip: S
     if let Some(s) = f.series {
         qb.push(" AND i.series_arr_id = ").push_bind(s);
     }
+    if f.subs_unclear {
+        qb.push(" AND f.subs_unclear = 1");
+    }
 }
 
 /// Sort key columns as (text, int a, int b) for the keyset cursor.
@@ -379,6 +384,8 @@ pub struct Facets {
     pub instance: Counts,
     pub blocked: i64,
     pub total: i64,
+    /// Items that pass every filter and whose status unclear subtitle data alone decides.
+    pub subs_unclear: i64,
 }
 
 /// Every count the facets need, in one pass over the library: the rows are grouped by the three
@@ -388,16 +395,22 @@ pub struct Facets {
 pub async fn facets(db: &SqlitePool, f: &ItemFilter, now: i64) -> Result<Facets, sqlx::Error> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT i.instance_id, ");
     push_status(&mut qb, now);
-    qb.push(" AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, COUNT(*)");
+    qb.push(
+        " AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, COUNT(*), \
+         COALESCE(SUM(f.subs_unclear), 0)",
+    );
     push_from(&mut qb);
     push_filters(&mut qb, f, now, Skip::Facets);
     qb.push(" GROUP BY i.instance_id, s, k, b");
-    let groups: Vec<(i64, String, i64, bool, i64)> = qb.build_query_as().fetch_all(db).await?;
+    let groups: Vec<Group> = qb.build_query_as().fetch_all(db).await?;
     Ok(facets_of(&groups, f))
 }
 
-/// The facets from `(instance, status, kinds, blocked, count)` groups (see `facets`).
-fn facets_of(groups: &[(i64, String, i64, bool, i64)], f: &ItemFilter) -> Facets {
+/// `(instance, status, kinds, blocked, count, of them with unclear subtitle data)`.
+type Group = (i64, String, i64, bool, i64, i64);
+
+/// The facets from the groups `facets` reads.
+fn facets_of(groups: &[Group], f: &ItemFilter) -> Facets {
     let instance_ok = |id: i64| f.instance.is_none_or(|want| want == id);
     let status_ok = |s: &str| f.statuses.is_empty() || f.statuses.contains(&s);
     let kind_ok = |k: i64| f.kinds == 0 || k & i64::from(f.kinds) != 0;
@@ -408,8 +421,8 @@ fn facets_of(groups: &[(i64, String, i64, bool, i64)], f: &ItemFilter) -> Facets
     let mut status = std::collections::BTreeMap::<String, i64>::new();
     let mut kind = [("missing", 1, 0), ("quality", 2, 0), ("audio", 4, 0), ("subtitle", 8, 0)];
     let mut instance = std::collections::BTreeMap::<i64, i64>::new();
-    let (mut blocked, mut total) = (0, 0);
-    for (id, s, k, b, n) in groups {
+    let (mut blocked, mut total, mut subs_unclear) = (0, 0, 0);
+    for (id, s, k, b, n, u) in groups {
         let (i_ok, s_ok, k_ok, b_ok) = (instance_ok(*id), status_ok(s), kind_ok(*k), blocked_ok(*b));
         if i_ok && k_ok && b_ok {
             *status.entry(s.clone()).or_default() += n;
@@ -431,6 +444,7 @@ fn facets_of(groups: &[(i64, String, i64, bool, i64)], f: &ItemFilter) -> Facets
             }
             if b_ok {
                 total += n;
+                subs_unclear += u;
             }
         }
     }
@@ -440,6 +454,7 @@ fn facets_of(groups: &[(i64, String, i64, bool, i64)], f: &ItemFilter) -> Facets
         instance: instance.into_iter().map(|(id, n)| (id.to_string(), n)).collect(),
         blocked,
         total,
+        subs_unclear,
     }
 }
 
@@ -551,8 +566,8 @@ pub async fn instances_of(db: &SqlitePool, ids: &[i64]) -> Result<Vec<i64>, sqlx
 mod tests {
     use super::*;
 
-    fn g(instance: i64, status: &str, kinds: i64, blocked: bool, n: i64) -> (i64, String, i64, bool, i64) {
-        (instance, status.to_owned(), kinds, blocked, n)
+    fn g(instance: i64, status: &str, kinds: i64, blocked: bool, n: i64) -> Group {
+        (instance, status.to_owned(), kinds, blocked, n, 0)
     }
 
     /// A season and episode of NULL must keep sorting as the cursor's -1 in both directions, or a
@@ -732,24 +747,29 @@ mod tests {
             g(2, "violation", 8, false, 7), // subtitle
             g(2, "ignored", 4, false, 5),   // audio, but not actionable
             g(2, "ok", 0, false, 40),
+            (2, "unknown".to_owned(), 0, false, 6, 4), // 4 only for unclear subtitle data
         ];
         let none = facets_of(&groups, &ItemFilter::default());
-        assert_eq!(none.total, 117);
+        assert_eq!(none.total, 123);
+        assert_eq!(none.subs_unclear, 4);
         assert_eq!(
             none.status,
-            [("ignored", 5), ("missing", 3), ("ok", 90), ("violation", 19)].map(|(s, n)| (s.to_owned(), n)).to_vec()
+            [("ignored", 5), ("missing", 3), ("ok", 90), ("unknown", 6), ("violation", 19)]
+                .map(|(s, n)| (s.to_owned(), n))
+                .to_vec()
         );
         assert_eq!(
             none.kind,
             [("missing", 3), ("quality", 0), ("audio", 12), ("subtitle", 9)].map(|(s, n)| (s.to_owned(), n)).to_vec()
         );
-        assert_eq!(none.instance, vec![("1".to_owned(), 65), ("2".to_owned(), 52)]);
+        assert_eq!(none.instance, vec![("1".to_owned(), 65), ("2".to_owned(), 58)]);
         assert_eq!(none.blocked, 2);
 
         // Instance 1, violations, audio.
         let f = ItemFilter { instance: Some(1), statuses: vec!["violation"], kinds: 4, ..ItemFilter::default() };
         let one = facets_of(&groups, &f);
         assert_eq!(one.total, 12);
+        assert_eq!(one.subs_unclear, 0);
         assert_eq!(one.blocked, 2);
         // Status: instance 1 and audio, any status.
         assert_eq!(one.status, vec![("violation".to_owned(), 12)]);

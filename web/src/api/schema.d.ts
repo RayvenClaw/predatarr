@@ -4070,6 +4070,11 @@ export interface components {
             status: {
                 [key: string]: number;
             };
+            /**
+             * Format: int64
+             * @description Items that pass every filter and whose status unclear subtitle data alone decides.
+             */
+            subs_unclear: number;
             /** Format: int64 */
             total: number;
         };
@@ -6443,6 +6448,8 @@ export interface components {
             /** @description Up to 50 items, violations first. */
             samples: components["schemas"]["PreviewSample"][];
             statuses: components["schemas"]["Count"][];
+            /** @description Items whose status unclear subtitle data alone decides (`undetermined_subtitles`). */
+            subs_unclear: number;
             total: number;
         };
         PreviewRequest: {
@@ -8087,6 +8094,7 @@ export interface components {
             name: string;
             quality?: components["schemas"]["QualityRule"];
             undetermined_audio?: components["schemas"]["UndeterminedAudio"];
+            undetermined_subtitles?: components["schemas"]["UndeterminedSubtitles"] | null;
             /**
              * Format: int32
              * @description Keep hunting until alternative 1–N passes. A file that passes only a
@@ -8230,6 +8238,11 @@ export interface components {
             preferred?: components["schemas"]["Tri"] | null;
             quality?: components["schemas"]["QualityTrace"] | null;
             /**
+             * @description Unclear subtitle data alone decides the status: with that data clear, the item would be ok
+             *     if the subtitles are there and a violation if they are not.
+             */
+            subtitles_unclear?: boolean;
+            /**
              * Format: int32
              * @description The target's `upgrade_until`, when set.
              */
@@ -8297,6 +8310,13 @@ export interface components {
         };
         /** @enum {string} */
         UndeterminedAudio: "unknown" | "assume_original" | "fail";
+        /**
+         * @description What a subtitle language counts as when nothing matched it but the subtitle data is unclear: an
+         *     embedded track without a language tag (`und`), an external file whose name names none, or
+         *     external subtitles not read yet.
+         * @enum {string}
+         */
+        UndeterminedSubtitles: "unknown" | "fail";
         Unsupported: {
             count: number;
             implementation: string;
@@ -12146,6 +12166,8 @@ export interface operations {
                 q?: string;
                 /** @description Sonarr series id (with `instance`). */
                 series?: number;
+                /** @description `true`: only items whose status unclear subtitle data alone decides. */
+                subs_unclear?: boolean;
                 /** @description `title` (default), `-title`, `added`, `-added`, `last_searched`. */
                 sort?: string;
                 cursor?: string;
@@ -12229,6 +12251,8 @@ export interface operations {
                 q?: string;
                 /** @description Sonarr series id (with `instance`). */
                 series?: number;
+                /** @description `true`: only items whose status unclear subtitle data alone decides. */
+                subs_unclear?: boolean;
                 /** @description `title` (default), `-title`, `added`, `-added`, `last_searched`. */
                 sort?: string;
                 cursor?: string;

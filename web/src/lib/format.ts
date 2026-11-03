@@ -325,6 +325,8 @@ export const WARNING_LABEL: Record<string, string> = {
   extras_not_imported:
     'External subtitles are invisible: turn on "Import Extra Files" in Media Management and list your subtitle extensions (e.g. srt).',
   media_info_missing: "The file has no media info yet; a rescan in the *arr may fill it in.",
+  subtitles_unclear:
+    "Only unclear subtitle data decides this: a subtitle track without a language label, or external files not read yet. The target's Unclear subtitles setting says how it counts.",
 };
 
 /** Human text for sync and connection error codes. */

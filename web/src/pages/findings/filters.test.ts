@@ -15,6 +15,7 @@ const FULL: Filters = {
   q: "star trek",
   sort: "-added",
   group: true,
+  subs_unclear: true,
 };
 
 describe("findings URL filter state", () => {
@@ -62,6 +63,7 @@ describe("findings URL filter state", () => {
       sub_lacks: "fra",
       q: "star trek",
       sort: "-added",
+      subs_unclear: true,
     });
     expect(toQuery(EMPTY_FILTERS)).toEqual({});
   });
