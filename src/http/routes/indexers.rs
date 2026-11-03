@@ -245,6 +245,9 @@ fn default_timeout() -> i64 {
 #[serde(deny_unknown_fields)]
 pub struct IndexerIn {
     pub name: String,
+    /// On create only: link the new indexer to every instance at once, with the default link settings.
+    #[serde(default)]
+    pub link_all: bool,
     pub protocol: Protocol,
     pub base_url: String,
     #[serde(default = "default_api_path")]
@@ -428,6 +431,10 @@ pub async fn create_indexer(
     if let Some(Some(proxy)) = c.proxy {
         db::set_outbound_proxy(&st.db, id, Some(proxy)).await?;
     }
+    if req.link_all {
+        let instances = crate::db::library::list_instances(&st.db).await?;
+        link_everywhere(&st, id, &instances, crate::now()).await?;
+    }
     audit_ix(&st, &principal, "indexer_created", id, json!({ "name": c.name, "proxy": c.proxy.is_some() })).await?;
     st.indexers.request_sync();
     Ok((StatusCode::CREATED, Json(to_out(&st, load_ix(&st, id).await?).await?)))
@@ -521,6 +528,182 @@ pub async fn delete_indexer(
     audit_ix(&st, &principal, "indexer_deleted", row.id, json!({ "name": row.name })).await?;
     st.indexers.request_sync();
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---- bulk ----------------------------------------------------------------------------------
+
+/// Most indexers one bulk request changes.
+const BULK_MAX: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkAction {
+    Enable,
+    Disable,
+    Delete,
+    /// Apply `edit` to every indexer named.
+    Edit,
+    /// Link each indexer to every instance it is not linked to yet, with the default link settings.
+    LinkAll,
+}
+
+/// The fields a bulk edit can set; absent ones stay. Same ranges as an indexer's own form.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkEdit {
+    pub priority: Option<i64>,
+    pub timeout_s: Option<i64>,
+    pub min_interval_ms: Option<i64>,
+    pub max_concurrent: Option<i64>,
+    /// A number sets it, `null` removes the limit, absent keeps it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub queries_per_day: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<i64>)]
+    pub grabs_per_day: Option<Option<i64>>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IndexerBulk {
+    /// 1–200 indexer ids; every one must exist.
+    pub ids: Vec<i64>,
+    pub action: BulkAction,
+    /// Required for `edit`, refused otherwise.
+    pub edit: Option<BulkEdit>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IndexerBulkResult {
+    /// The indexers the action reached.
+    pub changed: Vec<i64>,
+    /// Links made by `link_all`.
+    pub links_added: i64,
+}
+
+fn check_edit(e: &BulkEdit) -> Result<(), ApiError> {
+    let limit = |v: &Option<Option<i64>>| v.flatten().is_some_and(|n| !(1..=1_000_000).contains(&n));
+    if e.priority.is_some_and(|p| !(1..=50).contains(&p)) {
+        return Err(ApiError::invalid("The priority must be 1–50."));
+    }
+    if e.timeout_s.is_some_and(|t| !(5..=25).contains(&t)) {
+        return Err(ApiError::invalid("The timeout must be 5–25 seconds."));
+    }
+    if limit(&e.queries_per_day) || limit(&e.grabs_per_day) {
+        return Err(ApiError::invalid("The daily limits are 1–1000000, or empty for no limit."));
+    }
+    if e.min_interval_ms.is_some_and(|m| !(0..=60_000).contains(&m)) {
+        return Err(ApiError::invalid("The minimum interval is 0–60000 milliseconds."));
+    }
+    if e.max_concurrent.is_some_and(|m| !(1..=10).contains(&m)) {
+        return Err(ApiError::invalid("The concurrency limit is 1–10."));
+    }
+    let empty = e.priority.is_none()
+        && e.timeout_s.is_none()
+        && e.min_interval_ms.is_none()
+        && e.max_concurrent.is_none()
+        && e.queries_per_day.is_none()
+        && e.grabs_per_day.is_none();
+    if empty {
+        return Err(ApiError::invalid("Choose at least one field to change."));
+    }
+    Ok(())
+}
+
+/// Enable, disable, delete, edit or link several indexers at once (spec §10): one request, one
+/// transaction for the writes, one audit entry per indexer.
+#[utoipa::path(
+    post, path = "/api/v1/indexers/bulk", tag = "indexers", request_body = IndexerBulk,
+    responses((status = 200, body = IndexerBulkResult), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn bulk_indexers(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<IndexerBulk>,
+) -> Result<Json<IndexerBulkResult>, ApiError> {
+    let mut ids = req.ids.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() || ids.len() > BULK_MAX || ids.iter().any(|id| *id < 1) {
+        return Err(ApiError::invalid("Choose 1–200 indexers."));
+    }
+    match (&req.action, &req.edit) {
+        (BulkAction::Edit, Some(e)) => check_edit(e)?,
+        (BulkAction::Edit, None) => return Err(ApiError::invalid("An edit needs the fields to change.")),
+        (_, Some(_)) => return Err(ApiError::invalid("Only an edit takes fields.")),
+        (_, None) => {}
+    }
+    let rows: HashMap<i64, IndexerRow> = db::list(&st.db).await?.into_iter().map(|r| (r.id, r)).collect();
+    if ids.iter().any(|id| !rows.contains_key(id)) {
+        return Err(ApiError::NOT_FOUND);
+    }
+    let now = crate::now();
+    let mut links_added = 0i64;
+    match req.action {
+        BulkAction::Enable | BulkAction::Disable => {
+            db::set_enabled_many(&st.db, &ids, req.action == BulkAction::Enable, now).await?;
+        }
+        BulkAction::Delete => {
+            for id in &ids {
+                db::delete(&st.db, *id).await?;
+            }
+        }
+        BulkAction::Edit => {
+            if let Some(e) = &req.edit {
+                let edit = db::BulkEdit {
+                    priority: e.priority,
+                    timeout_s: e.timeout_s,
+                    min_interval_ms: e.min_interval_ms,
+                    max_concurrent: e.max_concurrent,
+                    queries_per_day: e.queries_per_day,
+                    grabs_per_day: e.grabs_per_day,
+                };
+                db::edit_many(&st.db, &ids, &edit, now).await?;
+            }
+        }
+        BulkAction::LinkAll => {
+            let instances = crate::db::library::list_instances(&st.db).await?;
+            for id in &ids {
+                links_added += link_everywhere(&st, *id, &instances, now).await?;
+            }
+        }
+    }
+    for id in &ids {
+        let name = rows.get(id).map(|r| r.name.as_str()).unwrap_or_default();
+        audit_ix(&st, &principal, "indexer_bulk", *id, json!({ "action": req.action, "name": name })).await?;
+    }
+    st.indexers.request_sync();
+    Ok(Json(IndexerBulkResult { changed: ids, links_added }))
+}
+
+/// Link indexer `id` to every one of `instances` it has no link to yet, with the defaults of a new
+/// link. How many were made.
+async fn link_everywhere(
+    st: &AppState,
+    id: i64,
+    instances: &[crate::db::library::InstanceRow],
+    now: i64,
+) -> Result<i64, sqlx::Error> {
+    let have: std::collections::HashSet<i64> =
+        db::links_for_indexer(&st.db, id).await?.into_iter().map(|l| l.instance_id).collect();
+    let mut added = 0;
+    for inst in instances.iter().filter(|i| !have.contains(&i.id)) {
+        let settings = db::LinkSettings {
+            tags_json: "[]",
+            enabled: true,
+            categories_json: "[]",
+            enable_rss: true,
+            enable_auto: true,
+            enable_interactive: true,
+            min_seeders: default_min_seeders(),
+            priority: None,
+            titles_expand: true,
+        };
+        db::put_link(&st.db, id, inst.id, &settings, now).await?;
+        added += 1;
+    }
+    Ok(added)
 }
 
 // ---- test ----------------------------------------------------------------------------------

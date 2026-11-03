@@ -191,7 +191,8 @@ export function indexerStatus(ix: Pick<Indexer, "enabled" | "state">): {
 export const INDEXER_ERROR: Record<string, string> = {
   indexer_unreachable: "predatarr could not reach the indexer.",
   indexer_rate_limited: "The indexer says its request limit is reached.",
-  indexer_auth_failed: "The indexer refused the API key. Replace it, then test the indexer.",
+  indexer_auth_failed:
+    "The indexer refused the API key. It is tried again later; if it stays refused, replace the key and test it.",
   indexer_error: "The indexer answered with an error.",
   indexer_response_too_large: "The indexer's answer was too large.",
   indexer_invalid_response: "The answer was not a Newznab/Torznab document.",

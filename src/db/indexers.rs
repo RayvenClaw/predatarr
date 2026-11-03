@@ -19,6 +19,8 @@ pub struct IndexerRow {
     pub caps_fetched_at: Option<i64>,
     pub state: String,
     pub failures: i64,
+    /// Refused credentials in a row; sets the time to the next try (spec §8.2).
+    pub auth_retries: i64,
     pub backoff_until: Option<i64>,
     pub last_error: Option<String>,
     pub last_ok_at: Option<i64>,
@@ -55,7 +57,7 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 }
 
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
-    caps_json, caps_fetched_at, state, failures, backoff_until, last_error, last_ok_at, queries_per_day,
+    caps_json, caps_fetched_at, state, failures, auth_retries, backoff_until, last_error, last_ok_at, queries_per_day,
     grabs_per_day, min_interval_ms, max_concurrent, proxy_id,
     (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, created_at, updated_at";
 
@@ -202,7 +204,7 @@ pub async fn update_in(
     }
     if connection_changed {
         sqlx::query(
-            "UPDATE indexer SET caps_json = NULL, caps_fetched_at = NULL, state = 'ok', failures = 0,
+            "UPDATE indexer SET caps_json = NULL, caps_fetched_at = NULL, state = 'ok', failures = 0, auth_retries = 0,
                 backoff_until = NULL, last_error = NULL, last_ok_at = NULL WHERE id = ?",
         )
         .bind(id)
@@ -222,8 +224,8 @@ pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
 
 pub async fn record_ok(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE indexer SET state = 'ok', failures = 0, backoff_until = NULL, last_error = NULL, last_ok_at = ?
-         WHERE id = ?",
+        "UPDATE indexer SET state = 'ok', failures = 0, auth_retries = 0, backoff_until = NULL, last_error = NULL,
+         last_ok_at = ? WHERE id = ?",
     )
     .bind(now)
     .bind(id)
@@ -245,6 +247,75 @@ pub async fn record_failure(
     )
     .bind(state)
     .bind(backoff_until)
+    .bind(code)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Switch several indexers on or off at once.
+pub async fn set_enabled_many(db: &SqlitePool, ids: &[i64], on: bool, now: i64) -> Result<(), sqlx::Error> {
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    sqlx::query("UPDATE indexer SET enabled = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?))")
+        .bind(on)
+        .bind(now)
+        .bind(json)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The fields a bulk edit sets; `None` keeps a field, `Some(None)` clears a limit.
+#[derive(Debug, Default)]
+pub struct BulkEdit {
+    pub priority: Option<i64>,
+    pub timeout_s: Option<i64>,
+    pub min_interval_ms: Option<i64>,
+    pub max_concurrent: Option<i64>,
+    pub queries_per_day: Option<Option<i64>>,
+    pub grabs_per_day: Option<Option<i64>>,
+}
+
+/// Apply `e` to every indexer of `ids` in one statement: a flag per limit says whether it changes.
+pub async fn edit_many(db: &SqlitePool, ids: &[i64], e: &BulkEdit, now: i64) -> Result<(), sqlx::Error> {
+    let json = serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned());
+    sqlx::query(
+        "UPDATE indexer SET
+           priority = COALESCE(?1, priority),
+           timeout_s = COALESCE(?2, timeout_s),
+           min_interval_ms = COALESCE(?3, min_interval_ms),
+           max_concurrent = COALESCE(?4, max_concurrent),
+           queries_per_day = CASE WHEN ?5 THEN ?6 ELSE queries_per_day END,
+           grabs_per_day = CASE WHEN ?7 THEN ?8 ELSE grabs_per_day END,
+           updated_at = ?9
+         WHERE id IN (SELECT value FROM json_each(?10))",
+    )
+    .bind(e.priority)
+    .bind(e.timeout_s)
+    .bind(e.min_interval_ms)
+    .bind(e.max_concurrent)
+    .bind(e.queries_per_day.is_some())
+    .bind(e.queries_per_day.flatten())
+    .bind(e.grabs_per_day.is_some())
+    .bind(e.grabs_per_day.flatten())
+    .bind(now)
+    .bind(json)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The indexer refused the credentials: `disabled` until the next try, 1 h after the first refusal
+/// in a row, 6 h after the second, 24 h after every later one (spec §8.2).
+pub async fn record_auth_failure(db: &SqlitePool, id: i64, code: &str, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE indexer SET state = 'disabled', failures = failures + 1, auth_retries = auth_retries + 1,
+           backoff_until = ? + CASE auth_retries WHEN 0 THEN 3600 WHEN 1 THEN 21600 ELSE 86400 END,
+           last_error = ?
+         WHERE id = ?",
+    )
+    .bind(now)
     .bind(code)
     .bind(id)
     .execute(db)
@@ -939,7 +1010,7 @@ pub async fn all_linked_unavailable(db: &SqlitePool, instance_id: i64, now: i64)
     let (total, out): (i64, i64) = sqlx::query_as(
         "SELECT COUNT(*), COALESCE(SUM(CASE WHEN (i.queries_per_day IS NOT NULL
                 AND COALESCE(u.queries, 0) >= i.queries_per_day)
-                OR i.state = 'disabled' OR COALESCE(i.backoff_until, 0) > ? THEN 1 ELSE 0 END), 0)
+                OR COALESCE(i.backoff_until, 0) > ? THEN 1 ELSE 0 END), 0)
          FROM indexer_link l JOIN indexer i ON i.id = l.indexer_id
          LEFT JOIN indexer_usage u ON u.indexer_id = i.id AND u.day = ?
          WHERE l.instance_id = ? AND l.enabled = 1 AND i.enabled = 1",

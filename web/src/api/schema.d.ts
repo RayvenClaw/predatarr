@@ -721,6 +721,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable, disable, delete, edit or link several indexers at once (spec §10): one request, one
+         *     transaction for the writes, one audit entry per indexer.
+         */
+        post: operations["bulk_indexers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/indexers/requests": {
         parameters: {
             query?: never;
@@ -3564,6 +3584,26 @@ export interface components {
             ok: boolean;
             version?: string | null;
         };
+        /** @enum {string} */
+        BulkAction: "enable" | "disable" | "delete" | "edit" | "link_all";
+        /** @description The fields a bulk edit can set; absent ones stay. Same ranges as an indexer's own form. */
+        BulkEdit: {
+            /** Format: int64 */
+            grabs_per_day?: number | null;
+            /** Format: int64 */
+            max_concurrent?: number | null;
+            /** Format: int64 */
+            min_interval_ms?: number | null;
+            /** Format: int64 */
+            priority?: number | null;
+            /**
+             * Format: int64
+             * @description A number sets it, `null` removes the limit, absent keeps it.
+             */
+            queries_per_day?: number | null;
+            /** Format: int64 */
+            timeout_s?: number | null;
+        };
         CacheOut: {
             /** Format: int64 */
             bytes: number;
@@ -5131,6 +5171,21 @@ export interface components {
             /** @default [] */
             include_any: string[];
         };
+        IndexerBulk: {
+            action: components["schemas"]["BulkAction"];
+            edit?: components["schemas"]["BulkEdit"] | null;
+            /** @description 1–200 indexer ids; every one must exist. */
+            ids: number[];
+        };
+        IndexerBulkResult: {
+            /** @description The indexers the action reached. */
+            changed: number[];
+            /**
+             * Format: int64
+             * @description Links made by `link_all`.
+             */
+            links_added: number;
+        };
         IndexerIn: {
             allow_http?: boolean;
             /** @description Write-only. Required for a new indexer, whenever the URL, API path or protocol changes, and for a new saved proxy under `allow_http`. A proxy over https or going direct needs none. */
@@ -5154,6 +5209,8 @@ export interface components {
              *     out and search it by the library item's title instead. Default `false`.
              */
             ignores_ids?: boolean;
+            /** @description On create only: link the new indexer to every instance at once, with the default link settings. */
+            link_all?: boolean;
             /**
              * Format: int64
              * @description Most upstream calls at once (1–10).
@@ -10630,6 +10687,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnswersOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    bulk_indexers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndexerBulk"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerBulkResult"];
                 };
             };
             400: {

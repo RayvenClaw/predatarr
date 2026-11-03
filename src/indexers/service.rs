@@ -767,7 +767,8 @@ impl Indexers {
     async fn upstream_call(&self, job: &Job) -> Result<Stored, ProxyError> {
         let ix = &job.ix;
         let now = crate::now();
-        if !ix.enabled || ix.state == "disabled" {
+        // A refused key is tried again once its time comes (spec §8.2); until then it is off.
+        if !ix.enabled || (ix.state == "disabled" && ix.backoff_until.is_some_and(|u| u > now)) {
             return Err(ProxyError::Disabled);
         }
         if let Some(until) = ix.backoff_until.filter(|u| *u > now) {
@@ -1209,7 +1210,15 @@ impl Indexers {
 
     async fn record_failure(&self, ix: &IndexerRow, e: &FetchError, now: i64) -> Result<(), sqlx::Error> {
         let (state, until) = match e {
-            FetchError::Auth => ("disabled", None),
+            FetchError::Auth => {
+                // Off until the next try: 1 h, 6 h, then 24 h after each refusal in a row.
+                let step = match ix.auth_retries {
+                    0 => 3600,
+                    1 => 21_600,
+                    _ => 86_400,
+                };
+                ("disabled", Some(now + step))
+            }
             FetchError::RateLimited(after) => ("degraded", Some(now + after.unwrap_or(900).clamp(60, 86_400) as i64)),
             _ => {
                 let n = (ix.failures + 1).clamp(1, 7) as u32;
@@ -1222,6 +1231,9 @@ impl Indexers {
         }
         // `error` names the HTTP status or Newznab error code; it never holds the URL (it carries the key).
         tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "indexer request failed");
+        if matches!(e, FetchError::Auth) {
+            return db::record_auth_failure(&self.db, ix.id, e.code(), now).await;
+        }
         db::record_failure(&self.db, ix.id, e.code(), state, until).await
     }
 
@@ -1569,6 +1581,7 @@ mod tests {
             caps_fetched_at: None,
             state: "ok".into(),
             failures: 0,
+            auth_retries: 0,
             backoff_until: None,
             last_error: None,
             last_ok_at: None,

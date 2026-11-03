@@ -319,6 +319,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
             routes::indexers::delete_indexer
         ))
         .routes(routes!(routes::indexers::test_indexer))
+        .routes(routes!(routes::indexers::bulk_indexers))
         .routes(routes!(routes::proxies::list_proxies, routes::proxies::create_proxy))
         .routes(routes!(routes::proxies::update_proxy, routes::proxies::delete_proxy))
         .routes(routes!(routes::proxies::test_proxy))

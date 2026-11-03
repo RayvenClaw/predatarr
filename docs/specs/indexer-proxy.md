@@ -558,7 +558,7 @@ itself any more, since it never sees an indexer fail (§5.5).
 |---|---|
 | timeout, 5xx, malformed body, connection error | `failures += 1`; backoff `min(2^failures × 30 s, 1 h)`; `state = degraded` |
 | 429 / `Retry-After` / Newznab 500 "request limit reached" / 501 "download limit reached" | backoff for exactly the advertised time (cap 24 h) |
-| auth failure (`100`–`102`, HTTP 401/403) | `state = disabled`, no retries until the user edits or tests the indexer; GUI shows the reason |
+| auth failure (`100`–`102`, HTTP 401/403) | `state = disabled` until a timed retry: 1 h after the first refusal in a row, 6 h after the second, 24 h after each later one (`auth_retries`, migration `0077`, in `backoff_until`). The next request after that time is let through; a good answer makes it `ok` and resets the count, another refusal takes the next step. Editing the connection or a good Test clears it at once. A short firewall 403 no longer removes an indexer for good. Indexers disabled before the change are tried at their next request. The GUI shows the reason and "Retrying in …" |
 | first success | `failures = 0`, `state = ok` |
 
 During backoff no upstream call is made; requests are served stale or with an empty page (§5.5).
@@ -887,6 +887,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 |---|---|
 | `GET/POST /indexers`, `GET/PUT/DELETE /indexers/{id}` | CRUD. `api_key` write-only, required on create, when the URL, API path or protocol changes, and for a new saved proxy under `allow_http` (SPEC §7.11); `proxy_id` left out or unchanged keeps the caps, health and cache. Delete also unlinks and (per sync level) removes managed *arr entries |
 | `POST /indexers/test` | `{…, api_key?}` → `{ok, caps summary, code, message}` (the stored key is used when the URL is unchanged) |
+| `POST /indexers/bulk` **[built 2026-11-03]** | `{ids (1–200, all must exist, else 404), action: enable|disable|delete|edit|link_all, edit?}` → `{changed, links_added}`. `edit` (only with that action) sets any of `priority`, `timeout_s`, `min_interval_ms`, `max_concurrent`, `queries_per_day`, `grabs_per_day` (`null` clears a limit) with the form's ranges. `link_all` links each indexer to every instance it is not linked to yet, with a new link's defaults. One audit entry per indexer, then one sync request |
 | `GET/PUT/DELETE /instances/{id}/indexers/{indexer_id}` | the link |
 | `GET/PUT /instances/{id}/indexer-sync` | `{level, proxy_url, drift_check_hours, purge_before_hunt}` **[built]** |
 | `GET /instances/{id}/indexer-sync/preview` | the plan of §6.2: `create`/`update`/`delete`/`unmanaged`, no secrets |
@@ -920,7 +921,12 @@ different audiences and risks, so the GUI separates them instead of growing the 
 - **Indexers** (list + editor): name, protocol, URL, write-only key, limits, outbound proxy; state
   (`ok`/`degraded`/`disabled`, last error, backoff until), 7-day sparkline of queries, cache hits and
   failed searches with their totals (one `GET /indexers/stats?days=7` for the whole list, not one call per
-  indexer); Test; per-indexer link matrix (instances × flags, categories).
+  indexer); Test; per-indexer link matrix (instances × flags, categories). **[built 2026-11-03]** Each row
+  has a Test button (the stored connection, `POST /indexers/test` with `indexer_id`) and a checkbox;
+  the header has **Test all** (two at a time, the result shown on each row) and, once rows are
+  chosen, **Enable**, **Disable**, **Link to all instances**, **Edit** (priority, timeout, daily
+  limits) and **Delete** (confirmed) for the chosen ones (`POST /indexers/bulk`). The add form has
+  "Link to every instance" (`link_all` on create, off by default).
 - **Sync** (per instance): level, the address the instance reaches predatarr at, drift check, the
   pre-hunt purge switch, preview diff (add / update / remove / not managed), Sync now with the delete
   guard confirmation, per-entry last error, rotate proxy key (the new key is shown once, never loaded

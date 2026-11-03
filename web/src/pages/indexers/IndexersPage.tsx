@@ -18,6 +18,7 @@ import {
 import { Sparkline } from "../../components/Sparkline";
 import { formatCount, plural } from "../../lib/format";
 import { IndexerForm } from "./IndexerForm";
+import { BulkBar, inTurns, testStored, TestResult, type TestState } from "./bulk";
 import { LinkDialog } from "./LinkDialog";
 import { HealthChip, HealthProblem, usageText } from "./Health";
 import {
@@ -56,8 +57,17 @@ function IndexerRow({
   week,
   onEdit,
   onLinks,
+  chosen,
+  onChoose,
+  test,
+  onTest,
 }: {
   ix: Indexer;
+  chosen: boolean;
+  onChoose: (on: boolean) => void;
+  /** The last test of this row, if any. */
+  test: TestState | undefined;
+  onTest: () => void;
   /** Its last seven days; absent until they load, or when they could not. */
   week: IndexerStats | undefined;
   onEdit: () => void;
@@ -75,7 +85,15 @@ function IndexerRow({
       <Card>
         <div className={ui.row}>
           <div className={ui.rowMain}>
-            <h2 className={ui.rowTitle}>{ix.name}</h2>
+            <span className={s.pick}>
+              <input
+                type="checkbox"
+                checked={chosen}
+                onChange={(e) => onChoose(e.target.checked)}
+                aria-label={`Choose ${ix.name}`}
+              />
+              <h2 className={ui.rowTitle}>{ix.name}</h2>
+            </span>
             <span className={ui.rowMeta}>
               <Chip tone="outline">{ix.protocol === "usenet" ? "Usenet" : "Torrent"}</Chip>
               <HealthChip ix={ix} />
@@ -90,6 +108,7 @@ function IndexerRow({
               {ix.proxy_id != null ? " · through a proxy" : ""}
             </span>
             {week && <WeekLine week={week} />}
+            <TestResult result={test} />
             {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
             {ix.cache_max_age_minutes != null && (
               <span className={ui.hint}>
@@ -111,6 +130,13 @@ function IndexerRow({
             )}
           </div>
           <div className={s.actions}>
+            <Button
+              onClick={onTest}
+              disabled={test?.state === "running"}
+              aria-label={`Test ${ix.name}`}
+            >
+              Test
+            </Button>
             <Button onClick={onLinks} aria-label={`Instances for ${ix.name}`}>
               Instances
             </Button>
@@ -142,6 +168,28 @@ export function IndexersPage() {
   const [editing, setEditing] = useState<Indexer | "new" | null>(null);
   const [linking, setLinking] = useState<number | null>(null);
   const linked = list.data?.find((i) => i.id === linking);
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
+  const [tests, setTests] = useState<ReadonlyMap<number, TestState>>(new Map());
+  const [testingAll, setTestingAll] = useState(false);
+  const setTest = (id: number, t: TestState) => setTests((m) => new Map(m).set(id, t));
+  const test = async (ix: Indexer) => {
+    setTest(ix.id, { state: "running" });
+    setTest(ix.id, await testStored(ix));
+  };
+  async function testAll() {
+    setTestingAll(true);
+    await inTurns(list.data ?? [], 2, test);
+    setTestingAll(false);
+  }
+  // Rows deleted since stay out of the choice.
+  const picked = (list.data ?? []).filter((i) => chosen.has(i.id));
+  const choose = (id: number, on: boolean) =>
+    setChosen((c) => {
+      const n = new Set(c);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
 
   return (
     <>
@@ -151,6 +199,11 @@ export function IndexersPage() {
         description="The Newznab and Torznab indexers predatarr proxies and caches for your instances."
         actions={
           <>
+            {list.data && list.data.length > 0 && (
+              <Button onClick={() => void testAll()} disabled={testingAll}>
+                {testingAll ? "Testing…" : "Test all"}
+              </Button>
+            )}
             <Link className={buttonClass()} to="/indexers/requests">
               Request log
             </Link>
@@ -184,17 +237,36 @@ export function IndexersPage() {
         </Card>
       )}
       {list.data && list.data.length > 0 && (
-        <ul className={ui.list} aria-label="Indexer list">
-          {list.data.map((ix) => (
-            <IndexerRow
-              key={ix.id}
-              ix={ix}
-              week={weeks.get(ix.id)}
-              onEdit={() => setEditing(ix)}
-              onLinks={() => setLinking(ix.id)}
-            />
-          ))}
-        </ul>
+        <>
+          <div className={s.bulk}>
+            <label className={s.pick}>
+              <input
+                type="checkbox"
+                checked={picked.length === list.data.length}
+                onChange={(e) =>
+                  setChosen(e.target.checked ? new Set(list.data.map((i) => i.id)) : new Set())
+                }
+              />
+              Choose all
+            </label>
+          </div>
+          {picked.length > 0 && <BulkBar chosen={picked} onDone={() => setChosen(new Set())} />}
+          <ul className={ui.list} aria-label="Indexer list">
+            {list.data.map((ix) => (
+              <IndexerRow
+                key={ix.id}
+                ix={ix}
+                week={weeks.get(ix.id)}
+                onEdit={() => setEditing(ix)}
+                onLinks={() => setLinking(ix.id)}
+                chosen={chosen.has(ix.id)}
+                onChoose={(on) => choose(ix.id, on)}
+                test={tests.get(ix.id)}
+                onTest={() => void test(ix)}
+              />
+            ))}
+          </ul>
+        </>
       )}
       {editing && (
         <IndexerForm

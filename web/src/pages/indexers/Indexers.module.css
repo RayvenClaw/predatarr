@@ -143,3 +143,18 @@
   margin: 0;
   font-size: var(--fs-lg);
 }
+
+/* The actions for the chosen indexers, above the list. */
+.bulk {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block-end: var(--sp-3);
+}
+
+.pick {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}

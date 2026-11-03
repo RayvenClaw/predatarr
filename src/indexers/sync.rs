@@ -615,6 +615,7 @@ mod tests {
             caps_fetched_at: None,
             state: "ok".into(),
             failures: 0,
+            auth_retries: 0,
             backoff_until: None,
             last_error: None,
             last_ok_at: None,

@@ -197,7 +197,9 @@ describe("indexers page", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(4);
     expect(within(list).getByText("Used by 1 instance")).toBeTruthy();
     expect(within(list).getByText("Key refused")).toBeTruthy();
-    expect(within(list).getByText(/The indexer refused the API key\. Replace it/)).toBeTruthy();
+    expect(
+      within(list).getByText(/The indexer refused the API key\. It is tried again later/),
+    ).toBeTruthy();
     expect(within(list).getByText("Backing off")).toBeTruthy();
     expect(within(list).getByText("Off")).toBeTruthy();
     expect(document.body.textContent).not.toContain(KEY);
@@ -449,7 +451,7 @@ describe("indexers page", () => {
     });
     renderPage(<IndexerForm indexer={indexer()} open onOpenChange={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
-    expect(await screen.findByText(/refused the API key\. Replace it, then test/)).toBeTruthy();
+    expect(await screen.findByText(/refused the API key\. It is tried again later/)).toBeTruthy();
   });
 
   it("deletes after a confirmation", async () => {
@@ -2481,5 +2483,71 @@ describe("indexer queries", () => {
     expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => false));
     view.unmount();
     expect(requests().map((r) => r?.signal.aborted)).toEqual(paths.map(() => true));
+  });
+});
+
+describe("indexer bulk actions", () => {
+  const rows = () => [
+    indexer({ id: 1, name: "Alpha" }),
+    indexer({ id: 2, name: "Beta" }),
+    indexer({ id: 3, name: "Gamma" }),
+  ];
+
+  it("tests every indexer with its stored connection and shows each result", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: rows() },
+      "POST /indexers/test": (c) => {
+        const id = (c.body as { indexer_id: number }).indexer_id;
+        return id === 2
+          ? { status: 200, body: { ok: false, code: "indexer_auth_failed", message: "refused" } }
+          : { status: 200, body: { ok: true } };
+      },
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Test all" }));
+    await waitFor(() => expect(screen.getAllByText("Test passed.")).toHaveLength(2));
+    expect(screen.getByText(/Test failed: The indexer refused the API key/)).toBeTruthy();
+    const sent = api.find("POST", "/indexers/test").map((c) => c.body as Record<string, unknown>);
+    expect(sent.map((b) => b.indexer_id).sort()).toEqual([1, 2, 3]);
+    expect(sent.every((b) => !("api_key" in b))).toBe(true);
+
+    // One row on its own.
+    fireEvent.click(screen.getByRole("button", { name: "Test Gamma" }));
+    await waitFor(() => expect(api.find("POST", "/indexers/test")).toHaveLength(4));
+  });
+
+  it("acts on the chosen indexers in one request", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: rows() },
+      "POST /indexers/bulk": (c) => ({
+        status: 200,
+        body: { changed: (c.body as { ids: number[] }).ids, links_added: 0 },
+      }),
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose Alpha" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Choose Gamma" }));
+    const bar = screen.getByRole("group", { name: "Chosen indexers" });
+    expect(within(bar).getByText("2 indexers chosen")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Disable" }));
+    await waitFor(() => expect(api.find("POST", "/indexers/bulk")).toHaveLength(1));
+    expect(api.find("POST", "/indexers/bulk")[0]?.body).toEqual({ ids: [1, 3], action: "disable" });
+    // Done: the choice is cleared.
+    await waitFor(() =>
+      expect(screen.queryByRole("group", { name: "Chosen indexers" })).toBeNull(),
+    );
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Choose all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Priority (1–50)"), { target: { value: "5" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "No download limit" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("POST", "/indexers/bulk")).toHaveLength(2));
+    expect(api.find("POST", "/indexers/bulk")[1]?.body).toEqual({
+      ids: [1, 2, 3],
+      action: "edit",
+      edit: { priority: 5, grabs_per_day: null },
+    });
   });
 });

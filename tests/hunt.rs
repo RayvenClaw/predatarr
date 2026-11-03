@@ -2063,7 +2063,13 @@ async fn a_search_is_held_back_while_every_linked_indexer_is_down() {
         .await
         .unwrap();
     assert!(!idx::all_linked_unavailable(&db, h.id, now).await.unwrap(), "one indexer can still search");
-    sqlx::query("UPDATE indexer SET state = 'disabled' WHERE id = ?").bind(ids[1]).execute(&db).await.unwrap();
+    // A refused key is off until its next try (spec §8.2); one with no time set is tried at once.
+    sqlx::query("UPDATE indexer SET state = 'disabled', backoff_until = ? WHERE id = ?")
+        .bind(now + 3600)
+        .bind(ids[1])
+        .execute(&db)
+        .await
+        .unwrap();
     assert!(idx::all_linked_unavailable(&db, h.id, now).await.unwrap());
 
     // The *arr would see an empty page from each and call it "nothing found": predatarr holds back.

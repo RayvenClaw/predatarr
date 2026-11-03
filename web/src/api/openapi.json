@@ -2085,6 +2085,54 @@
         }
       }
     },
+    "/api/v1/indexers/bulk": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Enable, disable, delete, edit or link several indexers at once (spec §10): one request, one\ntransaction for the writes, one audit entry per indexer.",
+        "operationId": "bulk_indexers",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexerBulk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerBulkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/indexers/requests": {
       "get": {
         "tags": [
@@ -12113,6 +12161,66 @@
           }
         }
       },
+      "BulkAction": {
+        "type": "string",
+        "enum": [
+          "enable",
+          "disable",
+          "delete",
+          "edit",
+          "link_all"
+        ]
+      },
+      "BulkEdit": {
+        "type": "object",
+        "description": "The fields a bulk edit can set; absent ones stay. Same ranges as an indexer's own form.",
+        "properties": {
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "max_concurrent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "min_interval_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "priority": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A number sets it, `null` removes the limit, absent keeps it."
+          },
+          "timeout_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "CacheOut": {
         "type": "object",
         "required": [
@@ -16647,6 +16755,60 @@
         },
         "additionalProperties": false
       },
+      "IndexerBulk": {
+        "type": "object",
+        "required": [
+          "ids",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/BulkAction"
+          },
+          "edit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BulkEdit",
+                "description": "Required for `edit`, refused otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "1–200 indexer ids; every one must exist."
+          }
+        },
+        "additionalProperties": false
+      },
+      "IndexerBulkResult": {
+        "type": "object",
+        "required": [
+          "changed",
+          "links_added"
+        ],
+        "properties": {
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The indexers the action reached."
+          },
+          "links_added": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Links made by `link_all`."
+          }
+        }
+      },
       "IndexerIn": {
         "type": "object",
         "required": [
@@ -16693,6 +16855,10 @@
           "ignores_ids": {
             "type": "boolean",
             "description": "The indexer ignores the ids it announces (its id searches bring other titles): leave the ids\nout and search it by the library item's title instead. Default `false`."
+          },
+          "link_all": {
+            "type": "boolean",
+            "description": "On create only: link the new indexer to every instance at once, with the default link settings."
           },
           "max_concurrent": {
             "type": "integer",

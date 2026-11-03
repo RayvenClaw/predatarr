@@ -64,6 +64,8 @@ interface Draft {
   cacheAge: string;
   ignoresIds: boolean;
   proxy: number | null;
+  /** New indexers only: link it to every instance as it is saved. */
+  linkAll: boolean;
 }
 
 function initial(ix: Indexer | null, pre?: Prefill): Draft {
@@ -80,6 +82,7 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     cacheAge: ix?.cache_max_age_minutes != null ? String(ix.cache_max_age_minutes) : "",
     ignoresIds: ix?.ignores_ids ?? false,
     proxy: ix?.proxy_id ?? null,
+    linkAll: false,
     key: "",
     http: ix?.allow_http ?? false,
     enabled: ix?.enabled ?? true,
@@ -196,6 +199,7 @@ export function IndexerForm({
     rss_prefetch_minutes: prefetch,
     cache_max_age_minutes: cacheAge,
     ignores_ids: draft.ignoresIds,
+    ...(indexer === null && draft.linkAll ? { link_all: true } : {}),
     ...(queries !== null ? { queries_per_day: queries } : {}),
     ...(grabs !== null ? { grabs_per_day: grabs } : {}),
     ...proxyChange,
@@ -500,6 +504,14 @@ export function IndexerForm({
           checked={draft.enabled}
           onChange={(v) => set({ enabled: v })}
         />
+        {!indexer && (
+          <Checkbox
+            label="Link to every instance"
+            hint="Links it to all your Sonarr and Radarr instances with the usual settings. Change a link later under Instances."
+            checked={draft.linkAll}
+            onChange={(v) => set({ linkAll: v })}
+          />
+        )}
         <Checkbox
           label="Search by title, not by ids"
           hint="For an indexer that announces id search (TVDB, IMDb, …) but answers it with releases of other series or movies. predatarr leaves the ids out and searches it by the library title, with the season and episode."
