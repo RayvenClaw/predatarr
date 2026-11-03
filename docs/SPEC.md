@@ -214,6 +214,22 @@ Target: §4.1 example. Original language is English unless stated.
 | no file, monitored, available | missing |
 | no file, `isAvailable: false` | excluded |
 
+### 4.4 Set per title or item
+
+What a person decides about one title or item is stored in predatarr, never written to the *arr,
+and kept across every sync.
+
+- **Original language** (table `title_original`, migration 0076): when Sonarr or Radarr report a
+  movie's or series' original language wrong or as `Unknown`, `$original` clauses come out Unknown
+  or judge the wrong language. A language set for the movie or the whole series replaces the
+  *arr's: the sync writes it into `item.original_lang` (what every part of predatarr reads, the
+  evaluation, Bazarr's wanted languages, dubs and release checks included) while
+  `item.original_lang_raw` keeps what the *arr says. Clearing it goes back to the *arr's value at
+  once. `PUT /items/{id}/original-language` (the item's movie or series) and
+  `PUT /library/{id}/original-language`, body `{"language": "deu"}` or `{"language": null}`;
+  any code §3.2 accepts. Audited; the instance is evaluated again. Item and library detail show
+  it as `original_override` next to the *arr's value (also in the AI API).
+
 ## 5. Hunt engine
 
 One tokio task per instance runs a non-overlapping loop: **sync → evaluate → select → dispatch →

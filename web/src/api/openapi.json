@@ -5385,6 +5385,65 @@
         }
       }
     },
+    "/api/v1/items/{id}/original-language": {
+      "put": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Set or clear the original language of the item's movie or series. Stored here only, laid over\nevery sync; the *arr is never changed. The instance is evaluated again.",
+        "operationId": "put_original_language",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OriginalLanguageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OriginalLanguageOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/poster": {
       "get": {
         "tags": [
@@ -5864,6 +5923,65 @@
             }
           },
           "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/library/{id}/original-language": {
+      "put": {
+        "tags": [
+          "library"
+        ],
+        "summary": "The same for a movie or series of the library browser.",
+        "operationId": "put_title_original_language",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OriginalLanguageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OriginalLanguageOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -17946,6 +18064,13 @@
           "original_language": {
             "$ref": "#/components/schemas/LanguageInfo"
           },
+          "original_override": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The original language set in predatarr for the movie or series, over what the *arr reports."
+          },
           "release_check": {
             "$ref": "#/components/schemas/ReleaseCheckState",
             "description": "\"Is a fix out there?\": the last release check and whether one is running."
@@ -18515,6 +18640,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "original_override": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The original language set in predatarr, which the evaluation uses instead."
               },
               "original_title": {
                 "type": [
@@ -19711,6 +19843,38 @@
           "newest",
           "oldest"
         ]
+      },
+      "OriginalLanguageIn": {
+        "type": "object",
+        "properties": {
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A language code (`deu`, `ja`, `German`…), or `null` to go back to what the *arr reports."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OriginalLanguageOut": {
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The language set here, if any."
+          },
+          "scope": {
+            "type": "string",
+            "description": "The movie (`movie`) or the whole series (`series`) it applies to."
+          }
+        }
       },
       "OutcomeSummary": {
         "type": "object",

@@ -340,6 +340,8 @@ pub struct ItemDetail {
     pub item: ItemSummary,
     pub file: Option<FileEvidence>,
     pub original_language: LanguageInfo,
+    /// The original language set in predatarr for the movie or series, over what the *arr reports.
+    pub original_override: Option<String>,
     pub target: Option<TargetRef>,
     /// The evaluation, recomputed now.
     pub trace: Trace,
@@ -386,6 +388,11 @@ pub async fn get_item(
         Resolved::Unassigned => (None, rules::Finding::excluded("no_target").trace),
     };
     let upgrade_loop = upgrade_loop(&st, &row, &settings, &wanted).await?;
+    let (title_kind, title_arr) = match row.kind.as_str() {
+        "movie" => ("movie", row.arr_id),
+        _ => ("series", row.series_arr_id.unwrap_or(0)),
+    };
+    let original_override = crate::db::overrides::original(&st.db, row.instance_id, title_kind, title_arr).await?;
     let meta = crate::hunt::sync::Meta::from_cache(db::get_cache(&st.db, row.instance_id).await?.as_ref());
     let tags = tag_ids
         .iter()
@@ -400,6 +407,7 @@ pub async fn get_item(
             name: original.map(|l| l.name().to_owned()),
             raw: row.original_lang_raw.clone(),
         },
+        original_override,
         target,
         trace,
         warnings,

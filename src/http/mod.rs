@@ -413,6 +413,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::items::item_poster))
         .routes(routes!(routes::items::release_check))
         .routes(routes!(routes::items::item_actions))
+        .routes(routes!(routes::overrides::put_original_language))
+        .routes(routes!(routes::overrides::put_title_original_language))
         .routes(routes!(routes::items::stats))
         .routes(routes!(routes::dubs::get_dubs, routes::dubs::put_dubs))
         .routes(routes!(routes::library::list_library))

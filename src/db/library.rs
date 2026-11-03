@@ -435,7 +435,11 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
                                sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
                                tags_json, file_json, poster_path, added_at, air_date, audio_langs, sub_langs,
                                quality_name, series_type, synced_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                     -- A language set here wins over the *arr's (db::overrides).
+                     COALESCE((SELECT o.original_lang FROM title_original o
+                               WHERE o.instance_id = ? AND o.kind = ? AND o.arr_id = ?), ?),
+                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
                series_arr_id = excluded.series_arr_id, season = excluded.season, episode = excluded.episode,
                title = excluded.title, episode_title = excluded.episode_title, year = excluded.year,
@@ -470,6 +474,9 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         .bind(it.monitored)
         .bind(it.available)
         .bind(it.quality_profile_id)
+        .bind(instance_id)
+        .bind(super::overrides::title_kind(it.kind))
+        .bind(it.series_arr_id.filter(|_| it.kind != "movie").unwrap_or(it.arr_id))
         .bind(&it.original_lang)
         .bind(&it.original_lang_raw)
         .bind(serde_json::to_string(&it.tags).unwrap_or_else(|_| "[]".into()))

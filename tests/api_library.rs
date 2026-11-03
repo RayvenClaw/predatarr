@@ -507,6 +507,59 @@ async fn unclear_subtitle_data_is_counted_and_follows_the_target_setting() {
     assert_eq!(c.get("/api/v1/items?subs_unclear=yes").await.status, StatusCode::BAD_REQUEST);
 }
 
+/// SPEC §4.4: an original language set in predatarr resolves `$original`, survives a sync, and
+/// clearing it goes back to what the *arr reports. The *arr is never written to.
+#[tokio::test]
+async fn an_original_language_set_here_wins_over_the_arr_and_survives_a_sync() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+    async fn french(c: &Ctx) -> Value {
+        c.get("/api/v1/items?q=French%20Frozen").await.body["items"][0].clone()
+    }
+    let item = french(&c).await;
+    assert_eq!(item["kinds"], json!(["audio"]), "French audio, English original: {item}");
+    let item_id = item["id"].as_i64().unwrap();
+    let path = format!("/api/v1/items/{item_id}/original-language");
+
+    // The movie is French in truth: its audio is the original, only German subtitles are missing.
+    let put = c.send(Method::PUT, &path, json!({ "language": "fr" })).await;
+    assert_eq!((put.status, put.body.clone()), (StatusCode::OK, json!({ "language": "fra", "scope": "movie" })));
+    assert_eq!(french(&c).await["kinds"], json!(["subtitle"]));
+    let detail = c.get(&format!("/api/v1/items/{item_id}")).await.body;
+    assert_eq!(detail["original_override"], "fra");
+    assert_eq!(detail["original_language"]["code"], "fra");
+    assert_eq!(detail["original_language"]["raw"], "English", "what the *arr says stays visible");
+
+    // A full sync reads "English" from the *arr again and keeps the language set here.
+    c.sync(id).await;
+    assert_eq!(french(&c).await["kinds"], json!(["subtitle"]));
+    let writes = server.received_requests().await.unwrap();
+    assert!(writes.iter().all(|r| r.method.as_str() == "GET" || r.url.path() == "/api/v3/command"), "nothing written");
+
+    // The library browser shows and sets it too.
+    let title = c.get("/api/v1/library?q=French%20Frozen").await.body["items"][0]["id"].as_i64().unwrap();
+    assert_eq!(c.get(&format!("/api/v1/library/{title}")).await.body["original_override"], "fra");
+    let cleared =
+        c.send(Method::PUT, &format!("/api/v1/library/{title}/original-language"), json!({ "language": null })).await;
+    assert_eq!(cleared.status, StatusCode::OK, "{}", cleared.raw);
+    assert_eq!(french(&c).await["kinds"], json!(["audio"]));
+    assert!(c.get(&format!("/api/v1/items/{item_id}")).await.body["original_override"].is_null());
+
+    for (body, code) in [
+        (json!({ "language": "klingon" }), StatusCode::BAD_REQUEST),
+        (json!({ "language": "x".repeat(65) }), StatusCode::BAD_REQUEST),
+        (json!({ "language": "de", "extra": 1 }), StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(c.send(Method::PUT, &path, body.clone()).await.status, code, "{body}");
+    }
+    let missing = c.send(Method::PUT, "/api/v1/items/999999/original-language", json!({ "language": "de" })).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let anon = c.app.send(req(Method::PUT, &path).body(json!({ "language": "de" }).to_string())).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn only_settings_that_change_statuses_reevaluate() {
     let c = Ctx::new().await;

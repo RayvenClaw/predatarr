@@ -34,6 +34,7 @@ import {
 import { useLiveStatus } from "../../lib/events";
 import { skippedText, useItemAction, type ItemActionName } from "./actions";
 import { HuntTimeline } from "./HuntTimeline";
+import { OriginalLanguage } from "../../components/OriginalLanguage";
 import { HuntStateChip } from "../../components/HuntChips";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { ReleaseCheck } from "./ReleaseCheck";
@@ -338,6 +339,11 @@ function Body({ detail }: { detail: ItemDetail }) {
               <span className={ui.muted}> (reported: {detail.original_language.raw})</span>
             )}
           </p>
+          <OriginalLanguage
+            target={{ item: item.id }}
+            override={detail.original_override}
+            series={item.media === "episode"}
+          />
           <div className={ui.actions}>
             <Button
               size="sm"

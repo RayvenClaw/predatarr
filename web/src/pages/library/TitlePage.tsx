@@ -27,6 +27,7 @@ import {
   STATUS_LABEL,
 } from "../../lib/format";
 import { StatusChip } from "../../components/StatusChips";
+import { OriginalLanguage } from "../../components/OriginalLanguage";
 import { useClock } from "../../lib/clock";
 import {
   RATING_LABEL,
@@ -440,12 +441,18 @@ function Facts({ d }: { d: LibraryDetail }) {
             <dd>{d.series_type}</dd>
           </div>
         )}
-        {d.original_language && (
-          <div>
-            <dt>Original language</dt>
-            <dd>{d.original_language}</dd>
-          </div>
-        )}
+        <div>
+          <dt>Original language</dt>
+          <dd>
+            {d.original_language ?? "unknown"}
+            {d.original_override && d.original_language ? " (reported)" : ""}{" "}
+            <OriginalLanguage
+              target={{ title: d.id }}
+              override={d.original_override}
+              series={d.media === "series"}
+            />
+          </dd>
+        </div>
         {d.original_title && d.original_title !== d.title && (
           <div>
             <dt>Original title</dt>

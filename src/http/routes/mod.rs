@@ -22,6 +22,7 @@ pub mod library;
 pub mod notify;
 pub mod nzb_library;
 pub mod outcomes;
+pub mod overrides;
 pub mod positions;
 pub mod prowlarr;
 pub mod proxies;

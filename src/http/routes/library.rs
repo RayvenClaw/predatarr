@@ -356,6 +356,8 @@ pub struct LibraryDetail {
     pub overview: Option<String>,
     pub original_title: Option<String>,
     pub original_language: Option<String>,
+    /// The original language set in predatarr, which the evaluation uses instead.
+    pub original_override: Option<String>,
     pub runtime: Option<i64>,
     pub certification: Option<String>,
     /// Radarr's studio or Sonarr's network.
@@ -452,6 +454,13 @@ pub async fn get_library_title(
         overview: d.overview,
         original_title: d.original_title,
         original_language: d.original_language,
+        original_override: crate::db::overrides::original(
+            &st.db,
+            inst.id,
+            if row.kind == "movie" { "movie" } else { "series" },
+            row.arr_id,
+        )
+        .await?,
         runtime: d.runtime,
         certification: d.certification,
         studio: d.studio,

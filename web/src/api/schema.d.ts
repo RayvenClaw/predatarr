@@ -1537,6 +1537,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/original-language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or clear the original language of the item's movie or series. Stored here only, laid over
+         *     every sync; the *arr is never changed. The instance is evaluated again.
+         */
+        put: operations["put_original_language"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/poster": {
         parameters: {
             query?: never;
@@ -1665,6 +1685,23 @@ export interface paths {
         /** A cover of the title, from predatarr's cache (fetched from the *arr the first time). */
         get: operations["library_image"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/{id}/original-language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** The same for a movie or series of the library browser. */
+        put: operations["put_title_original_language"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5952,6 +5989,8 @@ export interface components {
             hunt: components["schemas"]["HuntInfo"];
             item: components["schemas"]["ItemSummary"];
             original_language: components["schemas"]["LanguageInfo"];
+            /** @description The original language set in predatarr for the movie or series, over what the *arr reports. */
+            original_override?: string | null;
             /** @description "Is a fix out there?": the last release check and whether one is running. */
             release_check: components["schemas"]["ReleaseCheckState"];
             tags: string[];
@@ -6109,6 +6148,8 @@ export interface components {
             /** Format: int64 */
             next_airing?: number | null;
             original_language?: string | null;
+            /** @description The original language set in predatarr, which the evaluation uses instead. */
+            original_override?: string | null;
             original_title?: string | null;
             overview?: string | null;
             path?: string | null;
@@ -6575,6 +6616,16 @@ export interface components {
         };
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
+        OriginalLanguageIn: {
+            /** @description A language code (`deu`, `ja`, `German`…), or `null` to go back to what the *arr reports. */
+            language?: string | null;
+        };
+        OriginalLanguageOut: {
+            /** @description The language set here, if any. */
+            language?: string | null;
+            /** @description The movie (`movie`) or the whole series (`series`) it applies to. */
+            scope: string;
+        };
         OutcomeSummary: {
             /**
              * Format: int64
@@ -12740,6 +12791,47 @@ export interface operations {
             };
         };
     };
+    put_original_language: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OriginalLanguageIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OriginalLanguageOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     item_poster: {
         parameters: {
             query?: never;
@@ -13058,6 +13150,47 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_title_original_language: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OriginalLanguageIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OriginalLanguageOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
