@@ -2,6 +2,7 @@
 //! validated, answered from a cache or fetched from the real indexer, and re-emitted.
 
 pub mod combine;
+pub mod complete;
 pub mod params;
 pub mod purge;
 pub mod relinfo;

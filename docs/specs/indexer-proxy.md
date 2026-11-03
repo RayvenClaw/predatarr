@@ -277,6 +277,48 @@ names stored) nothing is dropped.
 A dropped release is logged as `filtered` with rule `other_title` (§8.6). When at least ten releases
 and half of an answer go, an info log names the indexer: it likely ignores ids and wants marking.
 
+### 5.8 Usenet releases are checked before the *arr gets them **[built 2026-11-03]**
+
+Sonarr and Radarr hand an NZB to SABnzbd without knowing whether its articles still exist; a
+release taken down (DMCA, NTD) downloads for a while and ends "Aborted, cannot be completed", and only
+then does the *arr blocklist it and search again. Every *arr grab passes `/dl` (§5.4), so predatarr
+asks first, with the providers it already has for streaming (`src/indexers/complete.rs`).
+
+- **When.** A release of a `usenet` indexer fetched through `/dl`, while the setting
+  `grab_check` (`PATCH /api/v1/usenet/settings`) is on **and** a Usenet provider is enabled. Default
+  on: without a provider nothing changes, so an install only meets it once it has one. Manual
+  search downloads and streams are not checked here (a stream has its own health check).
+- **What is asked.** The NZB is parsed (as for a stream). Its files are sorted by name into data,
+  recovery (`.vol…par2`) and extras (`.par2` index, `.nfo`, `.sfv`, images, …). Up to 8 articles of
+  each data file are asked about with `STAT` (both ends and an even spread), 120 in all; with more
+  than 120 data files an even spread of them, one article each. A part the NZB lacks (a gap in the
+  numbers, or fewer parts than the subject's `(1/N)` announces) counts as missing without asking. The
+  questions go through the stream's fetcher: the same pools, connection limits, outbound proxy and
+  breaker (a paused provider is not waited for), 16 at a time, never a download.
+- **Verdict.** Of the articles that got an answer, the share missing; the recovery data is the
+  PAR2 volume bytes per data byte. **Incomplete** when at least 3 are missing and the share is at
+  least 10 % and at least twice the recovery share (a release that par2 might still repair goes
+  through). **Unknown** when fewer than half got an answer (provider unreachable, time out). Else
+  complete.
+- **Bounded.** The *arr waits on the HTTP answer, so the check gets 8 s; what has not answered by
+  then is unanswered. An unknown verdict, an NZB that cannot be parsed or a provider that cannot be
+  used lets the release through as before.
+- **Answer.** An incomplete release is the usual `404` of §5.4: Sonarr and Radarr take it for a
+  release that is gone (`ReleaseUnavailableException`), do not mark the indexer failed, and try the
+  next release of the same decision. They do not blocklist it, so the verdict is remembered for 6
+  hours (in memory, by indexer and link, at most 20 000): a repeat is refused at once, without a grab
+  from the indexer and without asking the providers. The grab that fetched the NZB still counts
+  toward `grabs_per_day`.
+- **Seen.** The request log row of the grab has `error = release_incomplete`. Per indexer and UTC
+  day (`indexer_usage`, migration `0074`): `grab_checks` (decided), `grab_incomplete` (refused,
+  repeats included) and `grab_unchecked` (let through undecided), in `GET /indexers/{id}/usage` and
+  as totals `grab_check {checked, incomplete, unchecked}` per indexer in `GET /indexers/stats` (an
+  hourly range counts the days it touches); the AI API serves both. Logs carry counts and the
+  indexer id only, never a name.
+- **Limits.** predatarr's providers are not necessarily SABnzbd's: a release missing on predatarr's
+  but whole on another provider SABnzbd has would be refused. Set up the same providers. Sampling can
+  miss a release with scattered small gaps; SABnzbd still catches those.
+
 ## 6. Index sync
 
 ### 6.1 Levels (per instance)

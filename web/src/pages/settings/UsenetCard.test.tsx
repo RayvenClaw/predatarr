@@ -69,12 +69,12 @@ const GUIDE = {
 /** A server with a provider list that creating, editing and deleting really change. */
 function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] = {}) {
   let rows = [...initial];
-  let convert = true;
+  let settings = { convert_video: true, grab_check: true };
   return mockApi({
-    "GET /usenet/settings": () => ({ status: 200, body: { convert_video: convert } }),
+    "GET /usenet/settings": () => ({ status: 200, body: settings }),
     "PATCH /usenet/settings": (c: Call) => {
-      convert = (c.body as { convert_video: boolean }).convert_video;
-      return { status: 200, body: { convert_video: convert } };
+      settings = { ...settings, ...(c.body as Partial<typeof settings>) };
+      return { status: 200, body: settings };
     },
     "GET /usenet/providers": () => ({ status: 200, body: rows }),
     "GET /usenet/guide": () => ({ status: 200, body: GUIDE }),
@@ -126,6 +126,18 @@ describe("Usenet providers card", () => {
     await waitFor(() => expect((box as HTMLInputElement).checked).toBe(false));
     expect(sent(api, "PATCH", "/usenet/settings")).toEqual({ convert_video: false });
     expect(await screen.findByText("Saved.")).toBeTruthy();
+  });
+
+  it("switches the check of Usenet releases before a grab", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const box = await screen.findByRole("checkbox", {
+      name: /Check Usenet releases before Sonarr and Radarr get them/,
+    });
+    expect((box as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(box);
+    await waitFor(() => expect((box as HTMLInputElement).checked).toBe(false));
+    expect(sent(api, "PATCH", "/usenet/settings")).toEqual({ grab_check: false });
   });
 
   it("sends one conversion change at a time and says it saves", async () => {
@@ -337,7 +349,10 @@ describe("Usenet providers card", () => {
     mockApi({
       "GET /usenet/providers": () => ({ status: 200, body: [row] }),
       "GET /usenet/guide": { status: 200, body: GUIDE },
-      "GET /usenet/settings": { status: 200, body: { convert_video: true, proxy_id: null } },
+      "GET /usenet/settings": {
+        status: 200,
+        body: { convert_video: true, grab_check: true, proxy_id: null },
+      },
       "POST /usenet/providers/{id}/test": {
         status: 200,
         body: { ok: true, login_ms: 180, round_trip_ms: 22, message: "Connected and logged in." },

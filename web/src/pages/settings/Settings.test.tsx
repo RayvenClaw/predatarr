@@ -1134,7 +1134,10 @@ describe("settings navigation", () => {
   it("jumps to a section only once the cards loaded on demand are in place", async () => {
     server({
       "GET /proxies": { status: 200, body: [] },
-      "GET /usenet/settings": { status: 200, body: { convert_video: false, proxy_id: null } },
+      "GET /usenet/settings": {
+        status: 200,
+        body: { convert_video: false, grab_check: true, proxy_id: null },
+      },
       "GET /usenet/providers": { status: 200, body: [] },
     });
     // The card above it decides where the section lands, so it has to be there at the jump.

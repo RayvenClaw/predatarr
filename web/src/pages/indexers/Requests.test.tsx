@@ -70,6 +70,7 @@ describe("request log helpers", () => {
       "The *arr came back to this download link after it had expired.",
     );
     expect(errorText("indexer_unreachable")).toBe("predatarr could not reach the indexer.");
+    expect(errorText("release_incomplete")).toMatch(/incomplete on your Usenet providers/);
     expect(errorText("something_new")).toBe("something_new");
     expect(errorText(null)).toBeNull();
   });

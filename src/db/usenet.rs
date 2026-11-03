@@ -155,6 +155,27 @@ pub async fn set_convert_video(db: &SqlitePool, on: bool) -> Result<(), sqlx::Er
     Ok(())
 }
 
+/// Whether a Usenet release fetched through `/dl` is checked for completeness first
+/// (indexer-proxy spec §5.8).
+pub async fn grab_check(db: &SqlitePool) -> Result<bool, sqlx::Error> {
+    let v: Option<i64> =
+        sqlx::query_scalar("SELECT grab_check FROM stream_settings WHERE id = 1").fetch_optional(db).await?;
+    Ok(v.is_none_or(|v| v != 0))
+}
+
+pub async fn set_grab_check(db: &SqlitePool, on: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO stream_settings (id, grab_check) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET grab_check = excluded.grab_check")
+        .bind(i64::from(on))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Whether any Usenet provider is enabled.
+pub async fn any_enabled(db: &SqlitePool) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM usenet_provider WHERE enabled = 1)").fetch_one(db).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

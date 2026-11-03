@@ -21,7 +21,6 @@ use crate::filter::service::{Feed, Inst, Mark};
 use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
-use crate::indexers::combine;
 use crate::indexers::params::{Kind, Mode, ParamError, Query};
 use crate::indexers::service::{Answered, LinkRefused};
 use crate::indexers::stats;
@@ -29,6 +28,7 @@ use crate::indexers::sync;
 use crate::indexers::upstream::{self, MAGNET_TYPE, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
+use crate::indexers::{combine, complete};
 use crate::settings::FilterMode;
 use crate::titles::belongs::{Belongs, ItemNames};
 use crate::titles::index::{Ctx as TitleCtx, MediaKind, Verdict as TitleVerdict};
@@ -995,8 +995,20 @@ async fn download(
     };
     let Some((ix, _)) = load_pair(&st, instance_id, indexer_id).await else { return gone() };
     let log = |origin, error| log(link.title.clone(), origin, error);
+    let check = ix.protocol == "usenet" && grab_check_on(&st).await;
+    let key = file_key(ix.id, &link.url);
+    // A release found incomplete a little while ago costs neither a grab nor a check (spec §5.8).
+    if check && st.indexers.verdicts.get(&key, crate::now()) == Some(complete::Verdict::Incomplete) {
+        st.indexers.count(ix.id, "grab_incomplete");
+        log("error", Some("release_incomplete"));
+        return gone();
+    }
     match grab(&st, &ix, &link.url, link.magnet.as_deref()).await {
         Ok(file) => {
+            if check && file.content_type != MAGNET_TYPE && !checked_whole(&st, &ix, key, &file.body).await {
+                log("error", Some("release_incomplete"));
+                return gone();
+            }
             log(file.origin, None);
             served(file.body, &file.content_type, &format!("release.{}", file_ext(&ix)))
         }
@@ -1005,6 +1017,73 @@ async fn download(
             gone()
         }
     }
+}
+
+/// Whether `/dl` checks Usenet releases for completeness: the setting is on and a provider is
+/// enabled (spec §5.8).
+async fn grab_check_on(st: &AppState) -> bool {
+    crate::db::usenet::grab_check(&st.db).await.unwrap_or(false)
+        && crate::db::usenet::any_enabled(&st.db).await.unwrap_or(false)
+}
+
+/// Ask the providers about the NZB `body` within [`complete::BUDGET`]. `false` = clearly incomplete,
+/// counted and remembered. An NZB that cannot be read or checked goes through as it is: the download
+/// client judges it then, as before.
+async fn checked_whole(st: &AppState, ix: &IndexerRow, key: [u8; 32], body: &[u8]) -> bool {
+    let now = crate::now();
+    if let Some(v) = st.indexers.verdicts.get(&key, now) {
+        return v != complete::Verdict::Incomplete;
+    }
+    let Ok(nzb) = crate::usenet::nzb::parse(body) else { return true };
+    let plan = complete::plan(&nzb);
+    let fetcher = match super::usenet::provider_configs(st).await {
+        Some(providers) => st.streams.fetcher(&providers).await.ok(),
+        None => None,
+    };
+    let Some(fetcher) = fetcher else {
+        st.indexers.count(ix.id, "grab_unchecked");
+        return true;
+    };
+    let o = complete::check(&fetcher, &plan, complete::BUDGET).await;
+    st.indexers.verdicts.put(key, o.verdict, now);
+    // Counts only: the release stays unnamed here (its request log row names it, as for any grab).
+    tracing::debug!(
+        indexer = ix.id,
+        verdict = o.verdict.as_str(),
+        asked = o.asked,
+        missing = o.missing,
+        unanswered = o.unanswered,
+        "release completeness checked"
+    );
+    match o.verdict {
+        complete::Verdict::Complete => {
+            st.indexers.count(ix.id, "grab_checks");
+            true
+        }
+        complete::Verdict::Incomplete => {
+            st.indexers.count(ix.id, "grab_checks");
+            st.indexers.count(ix.id, "grab_incomplete");
+            tracing::info!(
+                indexer = ix.id,
+                asked = o.asked,
+                missing = o.missing,
+                "a Usenet release is incomplete on the providers; the *arr was told it is gone"
+            );
+            false
+        }
+        complete::Verdict::Unknown => {
+            st.indexers.count(ix.id, "grab_unchecked");
+            true
+        }
+    }
+}
+
+/// The file cache's key of the release file behind `url` on indexer `id`.
+pub(crate) fn file_key(id: i64, url: &str) -> [u8; 32] {
+    let mut h = <sha2::Sha256 as sha2::Digest>::new();
+    sha2::Digest::update(&mut h, id.to_be_bytes());
+    sha2::Digest::update(&mut h, url.as_bytes());
+    sha2::Digest::finalize(h).into()
 }
 
 /// A release file, from the file cache or the indexer. With [`MAGNET_TYPE`], the magnet URI.
@@ -1035,12 +1114,7 @@ pub(crate) async fn grab(
         return Err("indexer_link_refused");
     }
     let timeout = std::time::Duration::from_secs(ix.timeout_s.clamp(5, 25) as u64);
-    let file_key = {
-        let mut h = <sha2::Sha256 as sha2::Digest>::new();
-        sha2::Digest::update(&mut h, ix.id.to_be_bytes());
-        sha2::Digest::update(&mut h, url.as_bytes());
-        sha2::Digest::finalize(h)
-    };
+    let file_key = file_key(ix.id, url);
     if let Ok(Some((content_type, body))) = db::file_get(&st.db, &file_key, now).await {
         return Ok(Grabbed { body, content_type, origin: "hit" });
     }

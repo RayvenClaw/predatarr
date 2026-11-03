@@ -67,6 +67,8 @@ const REQUEST_ERROR: Record<string, string> = {
   indexer_disabled: "The indexer is switched off or refused the API key.",
   grab_limit_reached: "The day's download limit was spent.",
   link_expired: "The *arr came back to this download link after it had expired.",
+  release_incomplete:
+    "The release is incomplete on your Usenet providers, so the *arr was told it is gone.",
   not_supported: "The indexer does not offer this kind of search.",
   internal_error: "predatarr could not ask the indexer.",
 };

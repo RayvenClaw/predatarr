@@ -14591,6 +14591,32 @@
           }
         }
       },
+      "GrabCheckOut": {
+        "type": "object",
+        "description": "Usenet releases checked before the *arr got them (spec §5.8).",
+        "required": [
+          "checked",
+          "incomplete",
+          "unchecked"
+        ],
+        "properties": {
+          "checked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases whose articles were asked about and decided."
+          },
+          "incomplete": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases refused as incomplete (a repeat inside the remembered time counts again)."
+          },
+          "unchecked": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases that went through unchecked: the providers did not answer in time or could not be used."
+          }
+        }
+      },
       "Guide": {
         "type": "object",
         "required": [
@@ -15769,6 +15795,7 @@
           "by_kind",
           "errors",
           "days",
+          "grab_check",
           "limits"
         ],
         "properties": {
@@ -15806,6 +15833,10 @@
               "$ref": "#/components/schemas/ErrorCountOut"
             },
             "description": "Failed calls by reason, most frequent first."
+          },
+          "grab_check": {
+            "$ref": "#/components/schemas/GrabCheckOut",
+            "description": "The completeness check of Usenet grabs (spec §5.8) over the range, counted per UTC day (an\nhourly range counts the days it touches)."
           },
           "grabs": {
             "type": "integer",
@@ -23106,12 +23137,17 @@
         "type": "object",
         "description": "How streaming behaves (docs/specs/streaming.md §17.4).",
         "required": [
-          "convert_video"
+          "convert_video",
+          "grab_check"
         ],
         "properties": {
           "convert_video": {
             "type": "boolean",
             "description": "Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about\none core per converted stream. Off: those files are refused by name."
+          },
+          "grab_check": {
+            "type": "boolean",
+            "description": "Check a Usenet release's articles on these providers before Sonarr or Radarr get its NZB, and\nrefuse a clearly incomplete one so they take the next release (indexer-proxy spec §5.8). Acts\nonly while a provider is enabled."
           },
           "proxy_id": {
             "type": [
@@ -23127,6 +23163,12 @@
         "type": "object",
         "properties": {
           "convert_video": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "grab_check": {
             "type": [
               "boolean",
               "null"
@@ -24439,7 +24481,10 @@
           "cache_hits",
           "stale_served",
           "grabs",
-          "errors"
+          "errors",
+          "grab_checks",
+          "grab_incomplete",
+          "grab_unchecked"
         ],
         "properties": {
           "cache_hits": {
@@ -24453,6 +24498,19 @@
             "description": "Start of the UTC day (Unix seconds)."
           },
           "errors": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "grab_checks": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Usenet releases checked for completeness before the *arr got them, refused as incomplete, and\nlet through unchecked (spec §5.8)."
+          },
+          "grab_incomplete": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "grab_unchecked": {
             "type": "integer",
             "format": "int64"
           },

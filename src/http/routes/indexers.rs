@@ -1143,6 +1143,11 @@ pub struct UsageDay {
     /// Release files fetched from the indexer.
     pub grabs: i64,
     pub errors: i64,
+    /// Usenet releases checked for completeness before the *arr got them, refused as incomplete, and
+    /// let through unchecked (spec §5.8).
+    pub grab_checks: i64,
+    pub grab_incomplete: i64,
+    pub grab_unchecked: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1182,6 +1187,9 @@ pub async fn indexer_usage(
                 stale_served: u.stale_served,
                 grabs: u.grabs,
                 errors: u.errors,
+                grab_checks: u.grab_checks,
+                grab_incomplete: u.grab_incomplete,
+                grab_unchecked: u.grab_unchecked,
             })
             .collect(),
     }))
@@ -1283,8 +1291,22 @@ pub struct IndexerStatsOut {
     pub errors: Vec<ErrorCountOut>,
     /// One entry per day (or hour) in the range, oldest first, the current one last.
     pub days: Vec<StatsDayOut>,
+    /// The completeness check of Usenet grabs (spec §5.8) over the range, counted per UTC day (an
+    /// hourly range counts the days it touches).
+    pub grab_check: GrabCheckOut,
     /// The indexer's 24-hour limits as its answers suggest, over the last `limit_days`.
     pub limits: IndexerLimitsOut,
+}
+
+/// Usenet releases checked before the *arr got them (spec §5.8).
+#[derive(Serialize, ToSchema, Default)]
+pub struct GrabCheckOut {
+    /// Releases whose articles were asked about and decided.
+    pub checked: i64,
+    /// Releases refused as incomplete (a repeat inside the remembered time counts again).
+    pub incomplete: i64,
+    /// Releases that went through unchecked: the providers did not answer in time or could not be used.
+    pub unchecked: i64,
 }
 
 /// One 24-hour limit, estimated from the times the indexer said it was reached (spec §8.3).
@@ -1376,6 +1398,8 @@ pub async fn indexer_stats(
             (first, today, db::calls_since(&st.db, first).await?, db::usage_all_since(&st.db, first).await?)
         }
     };
+    let check_from = if hours.is_some() { first.div_euclid(24) } else { first };
+    let mut checks = db::grab_checks_since(&st.db, check_from).await?;
     let mut calls = stats::summarize(&rows);
     let mut usage: HashMap<(i64, i64), db::IndexerUsageRow> =
         usage_rows.into_iter().map(|u| ((u.indexer_id, u.day), u)).collect();
@@ -1385,6 +1409,7 @@ pub async fn indexer_stats(
         .map(|r| {
             let c = calls.remove(&r.id).unwrap_or_default();
             let l = limits.remove(&r.id).unwrap_or_default();
+            let (checked, incomplete, unchecked) = checks.remove(&r.id).unwrap_or_default();
             let mut total = db::IndexerUsageRow::default();
             let days = (first..=last)
                 .map(|n| {
@@ -1445,6 +1470,7 @@ pub async fn indexer_stats(
                     .collect(),
                 errors,
                 days,
+                grab_check: GrabCheckOut { checked, incomplete, unchecked },
                 limits: IndexerLimitsOut {
                     searches: IndexerLimitOut::new(l.searches, r.queries_per_day),
                     downloads: IndexerLimitOut::new(l.downloads, r.grabs_per_day),

@@ -62,6 +62,7 @@ function stats(over: Partial<IndexerStats> = {}): IndexerStats {
     results: 270,
     answers: 20,
     empty_answers: 5,
+    grab_check: { checked: 0, incomplete: 0, unchecked: 0 },
     by_kind: [
       {
         kind: "rss",
@@ -124,6 +125,7 @@ const quiet = stats({
   results: 0,
   answers: 0,
   empty_answers: 0,
+  grab_check: { checked: 0, incomplete: 0, unchecked: 0 },
   by_kind: [],
   errors: [],
   days: days(7),

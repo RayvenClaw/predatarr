@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::diag::{History, SessionDiag};
 use super::session::{Limits, Sessions};
 use crate::usenet::dialer::{ProviderConfig, TlsDialer, build_fetcher};
-use crate::usenet::fetch::{FetchConfig, FetchSnapshot};
+use crate::usenet::fetch::{FetchConfig, FetchSnapshot, Fetcher};
 
 /// Parts prefetched beyond a read (about 8 articles, roughly 6 MB).
 const READAHEAD: u32 = 8;
@@ -28,6 +28,8 @@ pub enum HubError {
 struct Built {
     fingerprint: [u8; 32],
     sessions: Arc<Sessions<TlsDialer>>,
+    /// The fetcher the sessions use, for checks that ask the same providers (indexer-proxy spec §5.8).
+    fetcher: Arc<Fetcher<TlsDialer>>,
     /// The providers it was built from, in the order they are asked.
     names: Vec<String>,
     built_at: i64,
@@ -114,15 +116,25 @@ impl Hub {
         if errors.len() == providers.len() {
             return Err(HubError::Unusable);
         }
-        let sessions = Sessions::new(fetcher, self.limits, READAHEAD, Arc::clone(&self.history));
+        let sessions = Sessions::new(Arc::clone(&fetcher), self.limits, READAHEAD, Arc::clone(&self.history));
         sessions.spawn_reaper();
         *built = Some(Built {
             fingerprint: print,
             sessions: Arc::clone(&sessions),
+            fetcher,
             names: providers.iter().map(|p| p.name.clone()).collect(),
             built_at: crate::now(),
         });
         Ok(sessions)
+    }
+
+    /// The fetcher behind the session registry for `providers` (built as for a stream), for a check
+    /// that asks the same providers through the same pools, proxies and breakers (indexer-proxy
+    /// spec §5.8).
+    pub async fn fetcher(&self, providers: &[ProviderConfig]) -> Result<Arc<Fetcher<TlsDialer>>, HubError> {
+        self.sessions(providers).await?;
+        let built = self.built.lock().await;
+        built.as_ref().map(|b| Arc::clone(&b.fetcher)).ok_or(HubError::Unusable)
     }
 
     /// The registry as it is now, without building one.

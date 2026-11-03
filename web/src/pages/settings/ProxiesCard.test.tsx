@@ -21,7 +21,7 @@ const PROXY = {
   usenet: false,
 };
 
-const SETTINGS = { convert_video: true, proxy_id: null };
+const SETTINGS = { convert_video: true, grab_check: true, proxy_id: null };
 const WORKS = { ok: true, message: "Connected.", exit_ip: "198.51.100.7", latency_ms: 42 };
 
 const type = (label: string, value: string) =>

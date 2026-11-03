@@ -193,6 +193,8 @@ pub struct Indexers {
     prefetch_tried: Mutex<HashMap<[u8; 32], i64>>,
     /// The cache's maximum age in seconds (`cache_settings`), 0 = none. The janitor reloads it.
     max_age: AtomicI64,
+    /// Completeness verdicts of Usenet releases the *arr fetched (spec §5.8).
+    pub verdicts: super::complete::Verdicts,
 }
 
 type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
@@ -356,6 +358,7 @@ impl Indexers {
             feed_noted: Mutex::new(HashMap::new()),
             prefetch_tried: Mutex::new(HashMap::new()),
             max_age: AtomicI64::new(0),
+            verdicts: Default::default(),
         })
     }
 

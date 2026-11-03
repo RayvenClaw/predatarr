@@ -4463,6 +4463,24 @@ export interface components {
             /** @description Formats named like predatarr's that it did not make. */
             unmanaged: string[];
         };
+        /** @description Usenet releases checked before the *arr got them (spec §5.8). */
+        GrabCheckOut: {
+            /**
+             * Format: int64
+             * @description Releases whose articles were asked about and decided.
+             */
+            checked: number;
+            /**
+             * Format: int64
+             * @description Releases refused as incomplete (a repeat inside the remembered time counts again).
+             */
+            incomplete: number;
+            /**
+             * Format: int64
+             * @description Releases that went through unchecked: the providers did not answer in time or could not be used.
+             */
+            unchecked: number;
+        };
         Guide: {
             /**
              * Format: int64
@@ -4980,6 +4998,11 @@ export interface components {
             enabled: boolean;
             /** @description Failed calls by reason, most frequent first. */
             errors: components["schemas"]["ErrorCountOut"][];
+            /**
+             * @description The completeness check of Usenet grabs (spec §5.8) over the range, counted per UTC day (an
+             *     hourly range counts the days it touches).
+             */
+            grab_check: components["schemas"]["GrabCheckOut"];
             /** Format: int64 */
             grabs: number;
             /** Format: int64 */
@@ -7897,6 +7920,12 @@ export interface components {
              */
             convert_video: boolean;
             /**
+             * @description Check a Usenet release's articles on these providers before Sonarr or Radarr get its NZB, and
+             *     refuse a clearly incomplete one so they take the next release (indexer-proxy spec §5.8). Acts
+             *     only while a provider is enabled.
+             */
+            grab_check: boolean;
+            /**
              * Format: int64
              * @description The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
              *     no proxy of its own; `null` = direct.
@@ -7905,6 +7934,7 @@ export interface components {
         };
         StreamSettingsPatch: {
             convert_video?: boolean | null;
+            grab_check?: boolean | null;
             /**
              * Format: int64
              * @description A proxy id sets it, `null` goes direct, absent keeps it.
@@ -8364,6 +8394,16 @@ export interface components {
             day_start: number;
             /** Format: int64 */
             errors: number;
+            /**
+             * Format: int64
+             * @description Usenet releases checked for completeness before the *arr got them, refused as incomplete, and
+             *     let through unchecked (spec §5.8).
+             */
+            grab_checks: number;
+            /** Format: int64 */
+            grab_incomplete: number;
+            /** Format: int64 */
+            grab_unchecked: number;
             /**
              * Format: int64
              * @description Release files fetched from the indexer.

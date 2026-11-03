@@ -94,7 +94,8 @@ Dry runs, as `GET`s of the GUI's previews:
 The rest mirrors the GUI's read endpoints one to one: instances (with `preflight`, `tags`,
 `assignments`, `bazarr`, `indexers`, `indexer-sync` and its `preview`, `webhook` and its `preview`,
 `formats`, `health`, `delay`, `extra-files`, `proxy-key`, `release-filter`), targets and
-`languages`, indexers (with `usage`, `stats`, `answers`, `requests`, `cache`), items (with
+`languages`, indexers (with `usage`, `stats` (both with the counters of the Usenet grab check,
+indexer-proxy §5.8), `answers`, `requests`, `cache`), items (with
 `facets`), the library (`/library`, its `facets` and one title with episodes and files,
 library-browser spec), the database snapshot schedule (`/backup/schedule`: last run, size, error,
 snapshots kept), stats, history, outcomes, the backlog forecast, hunts, queue actions and entries, quality claims and their

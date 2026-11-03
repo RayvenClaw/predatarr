@@ -533,7 +533,10 @@ function Guide() {
 
 export const STREAM_SETTINGS = ["usenet", "settings"] as const;
 
-/** Whether XviD/DivX video is converted to H.264 on the server (docs/specs/streaming.md §17.4). */
+/**
+ * Whether XviD/DivX video is converted to H.264 on the server (docs/specs/streaming.md §17.4), and
+ * whether Usenet releases are checked before Sonarr or Radarr get them (indexer-proxy spec §5.8).
+ */
 function ConvertSetting() {
   const qc = useQueryClient();
   const q = useQuery({
@@ -541,8 +544,8 @@ function ConvertSetting() {
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/usenet/settings", { signal })),
   });
   const save = useMutation({
-    mutationFn: (convert_video: boolean) =>
-      unwrap(api.PATCH("/api/v1/usenet/settings", { body: { convert_video } })),
+    mutationFn: (body: { convert_video?: boolean; grab_check?: boolean }) =>
+      unwrap(api.PATCH("/api/v1/usenet/settings", { body })),
     onSuccess: (data) => {
       qc.setQueryData(STREAM_SETTINGS, data);
       void qc.invalidateQueries({ queryKey: AUDIT });
@@ -565,7 +568,15 @@ function ConvertSetting() {
         checked={q.data.convert_video}
         // Answers could arrive out of order, leaving the box on the older choice.
         onChange={(v) => {
-          if (!save.isPending) save.mutate(v);
+          if (!save.isPending) save.mutate({ convert_video: v });
+        }}
+      />
+      <Checkbox
+        label="Check Usenet releases before Sonarr and Radarr get them"
+        hint="Asks your providers about a few articles of each file. A release that is clearly incomplete is reported as gone, so they take the next one instead of a download that fails. Adds a few seconds to each grab."
+        checked={q.data.grab_check}
+        onChange={(v) => {
+          if (!save.isPending) save.mutate({ grab_check: v });
         }}
       />
       {/* It saves at once; this says it did (there is no Save button to watch). */}

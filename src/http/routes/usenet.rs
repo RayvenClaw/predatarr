@@ -522,6 +522,10 @@ pub struct StreamSettings {
     /// Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about
     /// one core per converted stream. Off: those files are refused by name.
     pub convert_video: bool,
+    /// Check a Usenet release's articles on these providers before Sonarr or Radarr get its NZB, and
+    /// refuse a clearly incomplete one so they take the next release (indexer-proxy spec §5.8). Acts
+    /// only while a provider is enabled.
+    pub grab_check: bool,
     /// The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
     /// no proxy of its own; `null` = direct.
     pub proxy_id: Option<i64>,
@@ -531,6 +535,7 @@ pub struct StreamSettings {
 #[serde(deny_unknown_fields)]
 pub struct StreamSettingsPatch {
     pub convert_video: Option<bool>,
+    pub grab_check: Option<bool>,
     /// A proxy id sets it, `null` goes direct, absent keeps it.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<i64>)]
@@ -540,6 +545,7 @@ pub struct StreamSettingsPatch {
 async fn settings(st: &AppState) -> Result<StreamSettings, ApiError> {
     Ok(StreamSettings {
         convert_video: db::convert_video(&st.db).await?,
+        grab_check: db::grab_check(&st.db).await?,
         proxy_id: proxies::usenet_proxy(&st.db).await?.map(|p| p.id),
     })
 }
@@ -570,6 +576,18 @@ pub async fn patch_settings(
         )
         .await?;
     }
+    if let Some(on) = req.grab_check {
+        db::set_grab_check(&st.db, on).await?;
+        audit(
+            &st.db,
+            crate::now(),
+            &principal.actor(),
+            "stream_settings_updated",
+            Some("stream_settings"),
+            json!({ "grab_check": on }),
+        )
+        .await?;
+    }
     if let Some(proxy) = req.proxy_id {
         if let Some(id) = proxy
             && proxies::get(&st.db, id).await?.is_none()
@@ -590,4 +608,29 @@ pub async fn patch_settings(
         .await?;
     }
     Ok(Json(settings(&st).await?))
+}
+
+/// The enabled providers with their passwords opened, for the `/dl` completeness check
+/// (indexer-proxy spec §5.8). `None` when there is none or one cannot be opened: the check is then
+/// skipped, never the grab. Matches what a stream uses, so the registry is shared.
+pub(crate) async fn provider_configs(st: &AppState) -> Option<Vec<crate::usenet::dialer::ProviderConfig>> {
+    let proxy = super::proxies::usenet_endpoint(st).await.ok()?;
+    let mut out = Vec::new();
+    for r in db::list(&st.db).await.ok()?.into_iter().filter(|r| r.enabled) {
+        let plain = st.key.decrypt(&r.password_enc, &db::password_aad(r.id)).ok()?;
+        let password = crate::secrets::SecretString::from(String::from_utf8(plain.to_vec()).ok()?);
+        out.push(crate::usenet::dialer::ProviderConfig {
+            name: r.name,
+            host: r.host,
+            port: u16::try_from(r.port).ok()?,
+            username: r.username,
+            password,
+            ca_pem: r.ca_pem,
+            max_connections: usize::try_from(r.max_connections).unwrap_or(1),
+            pipeline_depth: usize::try_from(r.pipeline_depth).unwrap_or(1),
+            backup: r.priority != 0,
+            proxy: proxy.clone(),
+        });
+    }
+    (!out.is_empty()).then_some(out)
 }
