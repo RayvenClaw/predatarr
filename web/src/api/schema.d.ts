@@ -3387,6 +3387,14 @@ export interface components {
             id: number;
             target?: string | null;
         };
+        /** @description A notification channel without its address, token, password or recipients. */
+        BackupChannel: {
+            enabled: boolean;
+            events: components["schemas"]["Kind"][];
+            kind: string;
+            /** @description Restore matches an existing channel by this name and kind, and sets its events and switch. */
+            name: string;
+        };
         /** @description An indexer without its API key and outbound proxy. */
         BackupIndexer: {
             allow_http: boolean;
@@ -3462,10 +3470,32 @@ export interface components {
             /** @description Target name; `null` excludes items with this tag. */
             target?: string | null;
         };
+        /** @description A Usenet provider without its password and CA. */
+        BackupProvider: {
+            enabled: boolean;
+            host: string;
+            /** Format: int64 */
+            max_connections: number;
+            /** @description Restore matches an existing provider by this name. */
+            name: string;
+            /** Format: int64 */
+            pipeline_depth: number;
+            /** Format: int64 */
+            port: number;
+            /**
+             * Format: int64
+             * @description 0 = primary, 1 = backup.
+             */
+            priority: number;
+            username: string;
+        };
         BackupRule: {
             definition: components["schemas"]["RuleDef"];
             /** Format: int64 */
             position: number;
+        };
+        BackupStreamSettings: {
+            convert_video: boolean;
         };
         BackupSync: {
             /** Format: int64 */
@@ -3812,9 +3842,16 @@ export interface components {
             format: string;
             indexers?: components["schemas"]["BackupIndexer"][];
             instances: components["schemas"]["BackupInstance"][];
+            /** @description Notification channels without their addresses, tokens, passwords and recipients. */
+            notify_channels?: components["schemas"]["BackupChannel"][];
+            retention?: components["schemas"]["Retention"] | null;
+            snapshot_schedule?: components["schemas"]["Schedule"] | null;
+            stream_settings?: components["schemas"]["BackupStreamSettings"] | null;
             targets: components["schemas"]["BackupTarget"][];
             /** @description The user's own title aliases and blocks (never the ones a source found). */
             title_aliases?: components["schemas"]["BackupTitleAlias"][];
+            /** @description Usenet providers without their passwords and CAs (docs/specs/config-transfer.md). */
+            usenet_providers?: components["schemas"]["BackupProvider"][];
             /** Format: int32 */
             version: number;
         };
@@ -6582,6 +6619,12 @@ export interface components {
             id: number;
             name: string;
         };
+        /** @description Something in the file that is missing here and needs a secret to be created. */
+        NeededSecret: {
+            /** @description `instance` (an API key), `indexer` (an API key) or `usenet_provider` (a password). */
+            kind: string;
+            name: string;
+        };
         NotifyTestResult: {
             code?: string | null;
             /** @description What happened, in words that are safe to show. */
@@ -7515,21 +7558,43 @@ export interface components {
              *     you switch it on. An instance whose sync is on here keeps its level and address.
              */
             indexer_sync_left_off: string[];
+            /** @description Indexers created with the API key given in `secrets` (without a proxy: choose one after). */
+            indexers_created: string[];
             /** @description Indexers whose settings and links were restored. */
             indexers_restored: string[];
             /** @description Backed-up indexers that don't exist here; add them (with their API key) and restore again. */
             indexers_skipped: string[];
+            /** @description Instances created with the API key given in `secrets`. */
+            instances_created: string[];
             instances_restored: string[];
             /** @description Backed-up instances that don't exist here; add them (with their API key) and restore again. */
             instances_skipped: string[];
             /** @description Links to instances that don't exist here. */
             links_skipped: number;
+            /** @description Notification channels given their saved events and switch. */
+            notify_channels_restored: string[];
+            /**
+             * @description Channels not set up here: their address is a secret the file does not hold. Add them in
+             *     Settings.
+             */
+            notify_channels_skipped: string[];
+            /**
+             * @description What the file has and this predatarr lacks: give its key or password in `secrets` and it is
+             *     created.
+             */
+            secrets_needed: components["schemas"]["NeededSecret"][];
+            /** @description Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced. */
+            settings_restored: string[];
             targets_created: string[];
             targets_updated: string[];
             /** @description Title aliases and blocks put back. */
             title_aliases_restored: number;
             /** @description Those whose item is not in the library here (sync the instance, then restore again). */
             title_aliases_skipped: number;
+            /** @description Usenet providers created with the password given in `secrets`. */
+            usenet_providers_created: string[];
+            /** @description Usenet providers given their saved settings; their passwords stay. */
+            usenet_providers_restored: string[];
         };
         /**
          * @description Days each kind of record is kept; `null` keeps it forever. The defaults are what predatarr

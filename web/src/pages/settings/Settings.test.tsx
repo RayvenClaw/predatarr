@@ -832,6 +832,14 @@ describe("settings page", () => {
       title_aliases_restored: 0,
       // A dry run counts the aliases of instances not set up here; an apply adds titles not found.
       title_aliases_skipped: 1,
+      instances_created: [],
+      indexers_created: [],
+      usenet_providers_restored: [],
+      usenet_providers_created: [],
+      notify_channels_restored: [],
+      notify_channels_skipped: [],
+      settings_restored: [],
+      secrets_needed: [],
     };
     const api = server({
       "POST /backup/config": (c: Call) => ({
@@ -955,6 +963,68 @@ describe("settings page", () => {
     expect(emptied).toHaveBeenLastCalledWith("");
   });
 
+  it("asks for the keys of what is missing here and sends only those typed", async () => {
+    const report = {
+      dry_run: true,
+      targets_created: [],
+      targets_updated: [],
+      instances_restored: [],
+      instances_skipped: ["Radarr"],
+      discovery_settings_restored: false,
+      bazarr_not_connected: [],
+      discovery_rules_ignored: 0,
+      indexers_restored: [],
+      indexers_skipped: ["NZBs"],
+      links_skipped: 0,
+      indexer_sync_left_off: [],
+      title_aliases_restored: 0,
+      title_aliases_skipped: 0,
+      instances_created: [],
+      indexers_created: [],
+      usenet_providers_restored: [],
+      usenet_providers_created: [],
+      notify_channels_restored: [],
+      notify_channels_skipped: ["Phone"],
+      settings_restored: ["retention"],
+      secrets_needed: [
+        { kind: "instance", name: "Radarr" },
+        { kind: "indexer", name: "NZBs" },
+      ],
+    };
+    const api = server({
+      "POST /backup/config": (c: Call) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("dry_run") === "true"
+            ? report
+            : { ...report, dry_run: false, instances_created: ["Radarr"], secrets_needed: [] },
+      }),
+    });
+    renderApp("/settings/data");
+    const card = await screen.findByRole("region", { name: "Backup" });
+    fireEvent.change(within(card).getByLabelText("Configuration backup"), {
+      target: { files: [new File([JSON.stringify(CONFIG)], "cfg.json")] },
+    });
+    const plan = await within(card).findByRole("region", {
+      name: "What applying “cfg.json” writes",
+    });
+    expect(within(plan).queryByText(/Instances not set up here/)).toBeNull();
+    expect(within(plan).getByText(/add them in Settings → Connections/)).toBeTruthy();
+    fireEvent.change(within(plan).getByLabelText("API key of instance “Radarr”"), {
+      target: { value: "arr-key" },
+    });
+    fireEvent.click(within(plan).getByRole("button", { name: "Apply this backup" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Apply this backup?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply backup" }));
+    await within(card).findByRole("region", { name: "Restored “cfg.json”" });
+    const applied = api.find("POST", "/backup/config")[1];
+    expect(applied?.body).toEqual({
+      ...CONFIG,
+      secrets: { instance_keys: { Radarr: "arr-key" }, indexer_keys: {}, usenet_passwords: {} },
+    });
+    expect(api.find("POST", "/backup/config")[0]?.body).not.toHaveProperty("secrets");
+  });
+
   it("names the picked file itself, as the emptied native control cannot", async () => {
     server({
       "POST /backup/config": {
@@ -974,6 +1044,14 @@ describe("settings page", () => {
           indexer_sync_left_off: [],
           title_aliases_restored: 0,
           title_aliases_skipped: 0,
+          instances_created: [],
+          indexers_created: [],
+          usenet_providers_restored: [],
+          usenet_providers_created: [],
+          notify_channels_restored: [],
+          notify_channels_skipped: [],
+          settings_restored: [],
+          secrets_needed: [],
         },
       },
     });

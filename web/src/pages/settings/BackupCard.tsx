@@ -135,6 +135,16 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
   named(done, "Replaced targets", r.targets_updated);
   named(done, "Instances given their saved settings and tag assignments", r.instances_restored);
   named(done, "Indexers given their saved settings and links", r.indexers_restored);
+  named(done, "New instances, with the API key you gave", r.instances_created);
+  named(done, "New indexers, with the API key you gave", r.indexers_created);
+  named(done, "Usenet providers given their saved settings", r.usenet_providers_restored);
+  named(done, "New Usenet providers, with the password you gave", r.usenet_providers_created);
+  named(done, "Notification channels given their saved events", r.notify_channels_restored);
+  named(
+    done,
+    "Settings replaced by the saved ones",
+    r.settings_restored.map((k) => SETTING_LABEL[k] ?? k),
+  );
   if (r.discovery_settings_restored) {
     done.push(["Discovery settings", "replaced by the saved ones"]);
   }
@@ -149,8 +159,16 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
     counted(done, "Title aliases and blocks put back", r.title_aliases_restored);
   }
   const addThem = "; add them with their API key, then restore again";
-  named(left, "Instances not set up here", r.instances_skipped, addThem);
-  named(left, "Indexers not set up here", r.indexers_skipped, addThem);
+  const needed = new Set(r.secrets_needed.map((n) => n.name.toLowerCase()));
+  const unasked = (names: string[]) => names.filter((n) => !needed.has(n.toLowerCase()));
+  named(left, "Instances not set up here", unasked(r.instances_skipped), addThem);
+  named(left, "Indexers not set up here", unasked(r.indexers_skipped), addThem);
+  named(
+    left,
+    "Notification channels not set up here",
+    r.notify_channels_skipped,
+    "; their address is not in the file, add them in Settings → Connections",
+  );
   counted(left, "Indexer links to instances not set up here", r.links_skipped);
   named(
     left,
@@ -199,6 +217,36 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
   );
 }
 
+const SETTING_LABEL: Record<string, string> = {
+  retention: "data retention (older records go at the next cleanup)",
+  snapshot_schedule: "scheduled snapshots",
+  stream_settings: "stream settings",
+};
+
+const SECRET_LABEL: Record<string, string> = {
+  instance: "API key of instance",
+  indexer: "API key of indexer",
+  usenet_provider: "Password of Usenet provider",
+};
+
+type Needed = Schemas["NeededSecret"];
+const secretKey = (n: Needed) => `${n.kind}:${n.name}`;
+
+/** The keys and passwords typed for what the file has and this predatarr lacks, as the API takes them. */
+function secretsOf(needed: Needed[], typed: Record<string, string>) {
+  const pick = (kind: string) =>
+    Object.fromEntries(
+      needed
+        .filter((n) => n.kind === kind && typed[secretKey(n)]?.trim())
+        .map((n) => [n.name, typed[secretKey(n)] ?? ""]),
+    );
+  return {
+    instance_keys: pick("instance"),
+    indexer_keys: pick("indexer"),
+    usenet_passwords: pick("usenet_provider"),
+  };
+}
+
 /** Restore a configuration backup: pick a file, see what it writes, then apply it. */
 function RestoreSection() {
   const qc = useQueryClient();
@@ -209,6 +257,7 @@ function RestoreSection() {
   const [fileName, setFileName] = useState("");
   const [fileError, setFileError] = useState<string>();
   const [restored, setRestored] = useState<{ name: string; report: Report }>();
+  const [typed, setTyped] = useState<Record<string, string>>({});
   const preview = useMutation({
     mutationFn: (doc: Config) =>
       unwrap(
@@ -228,6 +277,7 @@ function RestoreSection() {
     preview.reset();
     setRestored(undefined);
     setFileError(undefined);
+    setTyped({});
     setFileName(file?.name ?? "");
     if (!file) return;
     const read = await readBackup(file);
@@ -240,7 +290,10 @@ function RestoreSection() {
     // Exactly what the preview was made from.
     const doc = preview.variables;
     if (!doc) return;
-    const report = await unwrap(api.POST("/api/v1/backup/config", { body: doc }));
+    const needed = preview.data?.secrets_needed ?? [];
+    const body = needed.length > 0 ? { ...doc, secrets: secretsOf(needed, typed) } : doc;
+    const report = await unwrap(api.POST("/api/v1/backup/config", { body }));
+    setTyped({});
     setRestored({ name: fileName, report });
     setFileName("");
     preview.reset();
@@ -307,6 +360,31 @@ function RestoreSection() {
         <section className={s.plan} aria-labelledby="restore-plan-title">
           <h4 id="restore-plan-title">What applying “{fileName}” writes</h4>
           <RestoreSummary report={plan} aliases={preview.variables?.title_aliases?.length} />
+          {plan.secrets_needed.length > 0 && (
+            <fieldset className={ui.fieldset}>
+              <legend>Create what is missing here</legend>
+              <p className={ui.hint}>
+                The file holds no key or password. Give one to create that instance, indexer or
+                provider with its saved settings; leave it empty to skip it. They are sent once,
+                with this restore, and stored encrypted like any other.
+              </p>
+              {plan.secrets_needed.map((n) => (
+                <Field key={secretKey(n)} label={`${SECRET_LABEL[n.kind] ?? n.kind} “${n.name}”`}>
+                  {(p) => (
+                    <input
+                      {...p}
+                      className={ui.input}
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={typed[secretKey(n)] ?? ""}
+                      onChange={(e) => setTyped((t) => ({ ...t, [secretKey(n)]: e.target.value }))}
+                    />
+                  )}
+                </Field>
+              ))}
+            </fieldset>
+          )}
           <div>
             <Confirm
               trigger={<Button variant="primary">Apply this backup</Button>}

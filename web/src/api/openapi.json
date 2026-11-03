@@ -11522,6 +11522,35 @@
           }
         }
       },
+      "BackupChannel": {
+        "type": "object",
+        "description": "A notification channel without its address, token, password or recipients.",
+        "required": [
+          "name",
+          "kind",
+          "events",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Kind"
+            }
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Restore matches an existing channel by this name and kind, and sets its events and switch."
+          }
+        },
+        "additionalProperties": false
+      },
       "BackupIndexer": {
         "type": "object",
         "description": "An indexer without its API key and outbound proxy.",
@@ -11772,6 +11801,53 @@
         },
         "additionalProperties": false
       },
+      "BackupProvider": {
+        "type": "object",
+        "description": "A Usenet provider without its password and CA.",
+        "required": [
+          "name",
+          "host",
+          "port",
+          "username",
+          "max_connections",
+          "pipeline_depth",
+          "priority",
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "host": {
+            "type": "string"
+          },
+          "max_connections": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "Restore matches an existing provider by this name."
+          },
+          "pipeline_depth": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "port": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0 = primary, 1 = backup."
+          },
+          "username": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "BackupRule": {
         "type": "object",
         "required": [
@@ -11785,6 +11861,18 @@
           "position": {
             "type": "integer",
             "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupStreamSettings": {
+        "type": "object",
+        "required": [
+          "convert_video"
+        ],
+        "properties": {
+          "convert_video": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -12956,6 +13044,43 @@
               "$ref": "#/components/schemas/BackupInstance"
             }
           },
+          "notify_channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupChannel"
+            },
+            "description": "Notification channels without their addresses, tokens, passwords and recipients."
+          },
+          "retention": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Retention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot_schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Schedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream_settings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupStreamSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "targets": {
             "type": "array",
             "items": {
@@ -12968,6 +13093,13 @@
               "$ref": "#/components/schemas/BackupTitleAlias"
             },
             "description": "The user's own title aliases and blocks (never the ones a source found)."
+          },
+          "usenet_providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupProvider"
+            },
+            "description": "Usenet providers without their passwords and CAs (docs/specs/config-transfer.md)."
           },
           "version": {
             "type": "integer",
@@ -19777,6 +19909,23 @@
           }
         }
       },
+      "NeededSecret": {
+        "type": "object",
+        "description": "Something in the file that is missing here and needs a secret to be created.",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`instance` (an API key), `indexer` (an API key) or `usenet_provider` (a password)."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "NotifyTestResult": {
         "type": "object",
         "required": [
@@ -22279,7 +22428,15 @@
           "links_skipped",
           "indexer_sync_left_off",
           "title_aliases_restored",
-          "title_aliases_skipped"
+          "title_aliases_skipped",
+          "instances_created",
+          "indexers_created",
+          "usenet_providers_restored",
+          "usenet_providers_created",
+          "notify_channels_restored",
+          "notify_channels_skipped",
+          "settings_restored",
+          "secrets_needed"
         ],
         "properties": {
           "bazarr_not_connected": {
@@ -22307,6 +22464,13 @@
             },
             "description": "Instances whose backup had index sync switched on while it is off here; it stays off until\nyou switch it on. An instance whose sync is on here keeps its level and address."
           },
+          "indexers_created": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Indexers created with the API key given in `secrets` (without a proxy: choose one after)."
+          },
           "indexers_restored": {
             "type": "array",
             "items": {
@@ -22320,6 +22484,13 @@
               "type": "string"
             },
             "description": "Backed-up indexers that don't exist here; add them (with their API key) and restore again."
+          },
+          "instances_created": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Instances created with the API key given in `secrets`."
           },
           "instances_restored": {
             "type": "array",
@@ -22338,6 +22509,34 @@
             "type": "integer",
             "description": "Links to instances that don't exist here.",
             "minimum": 0
+          },
+          "notify_channels_restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Notification channels given their saved events and switch."
+          },
+          "notify_channels_skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Channels not set up here: their address is a secret the file does not hold. Add them in\nSettings."
+          },
+          "secrets_needed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NeededSecret"
+            },
+            "description": "What the file has and this predatarr lacks: give its key or password in `secrets` and it is\ncreated."
+          },
+          "settings_restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced."
           },
           "targets_created": {
             "type": "array",
@@ -22360,6 +22559,20 @@
             "type": "integer",
             "description": "Those whose item is not in the library here (sync the instance, then restore again).",
             "minimum": 0
+          },
+          "usenet_providers_created": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Usenet providers created with the password given in `secrets`."
+          },
+          "usenet_providers_restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Usenet providers given their saved settings; their passwords stay."
           }
         }
       },

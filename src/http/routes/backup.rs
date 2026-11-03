@@ -50,6 +50,8 @@ use crate::settings::{InstanceSettings, SubtitleFix};
 use crate::titles::library::clean_title;
 use crate::titles::normalize;
 
+use super::transfer::{self, BackupChannel, BackupProvider, BackupStreamSettings, Extra, NeededSecret, RestoreSecrets};
+
 fn default_true() -> bool {
     true
 }
@@ -218,6 +220,21 @@ pub struct ConfigBackup {
     /// Exported for reference; restore leaves rules alone because they point at Sonarr instance ids.
     #[serde(default)]
     pub discovery_rules: Vec<BackupRule>,
+    /// Usenet providers without their passwords and CAs (docs/specs/config-transfer.md).
+    #[serde(default)]
+    pub usenet_providers: Vec<BackupProvider>,
+    /// Notification channels without their addresses, tokens, passwords and recipients.
+    #[serde(default)]
+    pub notify_channels: Vec<BackupChannel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention: Option<crate::retention::Retention>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_schedule: Option<Schedule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_settings: Option<BackupStreamSettings>,
+    /// Restore only, never exported: the API keys and passwords to create what is missing here.
+    #[serde(default, skip_serializing)]
+    pub secrets: Option<RestoreSecrets>,
 }
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -256,6 +273,24 @@ pub struct RestoreReport {
     pub title_aliases_restored: usize,
     /// Those whose item is not in the library here (sync the instance, then restore again).
     pub title_aliases_skipped: usize,
+    /// Instances created with the API key given in `secrets`.
+    pub instances_created: Vec<String>,
+    /// Indexers created with the API key given in `secrets` (without a proxy: choose one after).
+    pub indexers_created: Vec<String>,
+    /// Usenet providers given their saved settings; their passwords stay.
+    pub usenet_providers_restored: Vec<String>,
+    /// Usenet providers created with the password given in `secrets`.
+    pub usenet_providers_created: Vec<String>,
+    /// Notification channels given their saved events and switch.
+    pub notify_channels_restored: Vec<String>,
+    /// Channels not set up here: their address is a secret the file does not hold. Add them in
+    /// Settings.
+    pub notify_channels_skipped: Vec<String>,
+    /// Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced.
+    pub settings_restored: Vec<String>,
+    /// What the file has and this predatarr lacks: give its key or password in `secrets` and it is
+    /// created.
+    pub secrets_needed: Vec<NeededSecret>,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -400,6 +435,12 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         title_aliases,
         discovery_settings,
         discovery_rules,
+        usenet_providers: transfer::export_providers(&st).await?,
+        notify_channels: transfer::export_channels(&st).await?,
+        retention: Some(crate::retention::Retention::load(&st.db).await?),
+        snapshot_schedule: Some(backup::State::load(&st.db).await?.schedule),
+        stream_settings: Some(BackupStreamSettings { convert_video: crate::db::usenet::convert_video(&st.db).await? }),
+        secrets: None,
     }))
 }
 
@@ -682,8 +723,18 @@ pub async fn restore_config(
     State(st): State<AppState>,
     principal: Principal,
     Query(q): Query<RestoreQuery>,
-    ApiJson(backup): ApiJson<ConfigBackup>,
+    ApiJson(mut backup): ApiJson<ConfigBackup>,
 ) -> Result<Json<RestoreReport>, ApiError> {
+    let secrets = backup.secrets.take().unwrap_or_default();
+    transfer::check_secrets(&secrets)?;
+    let mut extra = Extra {
+        providers: std::mem::take(&mut backup.usenet_providers),
+        channels: std::mem::take(&mut backup.notify_channels),
+        retention: backup.retention.take(),
+        schedule: backup.snapshot_schedule.take(),
+        stream: backup.stream_settings.take(),
+    };
+    extra.validate()?;
     let settings = match &backup.discovery_settings {
         Some(patch) => Some(
             st.discover
@@ -704,6 +755,27 @@ pub async fn restore_config(
         .map(|r| r.instance_id)
         .collect();
     let indexers_here = idb::list(&st.db).await?;
+    let actor = principal.actor();
+    // Everything is checked before anything is created: a copy goes through the whole plan first.
+    let copy: ConfigBackup = serde_json::from_value(serde_json::to_value(&backup).map_err(ApiError::internal)?)
+        .map_err(ApiError::internal)?;
+    plan(copy, &existing, &with_bazarr, &syncing, &indexers_here)?;
+    let created = transfer::create_missing(
+        &st,
+        &backup.instances,
+        &backup.indexers,
+        &existing,
+        &indexers_here,
+        &secrets,
+        q.dry_run,
+        &actor,
+    )
+    .await?;
+    let (existing, indexers_here) = if created.instances.is_empty() && created.indexer_names.is_empty() || q.dry_run {
+        (existing, indexers_here)
+    } else {
+        (db::list_instances(&st.db).await?, idb::list(&st.db).await?)
+    };
     let plan = plan(backup, &existing, &with_bazarr, &syncing, &indexers_here)?;
 
     let current: HashMap<String, i64> =
@@ -723,7 +795,23 @@ pub async fn restore_config(
         indexer_sync_left_off: plan.sync_left_off.clone(),
         title_aliases_restored: 0,
         title_aliases_skipped: plan.title_aliases_no_instance,
+        instances_created: created.instance_names.clone(),
+        indexers_created: created.indexer_names.clone(),
+        usenet_providers_restored: vec![],
+        usenet_providers_created: vec![],
+        notify_channels_restored: vec![],
+        notify_channels_skipped: vec![],
+        settings_restored: vec![],
+        secrets_needed: created.needed.clone(),
     };
+    if q.dry_run {
+        // What a key creates is listed as created, not as left out.
+        let made = |n: &String| {
+            created.instance_names.iter().chain(&created.indexer_names).any(|c| c.eq_ignore_ascii_case(n.trim()))
+        };
+        report.instances_skipped.retain(|n| !made(n));
+        report.indexers_skipped.retain(|n| !made(n));
+    }
     for (name, _) in &plan.targets {
         if current.contains_key(&name.to_lowercase()) {
             report.targets_updated.push(name.clone());
@@ -731,13 +819,31 @@ pub async fn restore_config(
             report.targets_created.push(name.clone());
         }
     }
-    if q.dry_run {
-        return Ok(Json(report));
+    let report = if q.dry_run {
+        report
+    } else {
+        // On its own task: the time limit, or a client that goes away, drops the handler where it
+        // stands, and a restore must still end with the reloads that follow its commit.
+        let task = apply(st.clone(), plan, settings, actor.clone(), report).in_current_span();
+        tokio::spawn(task).await??
+    };
+    let more = transfer::apply_extra(&st, &extra, &secrets, q.dry_run, &actor).await?;
+    let mut report = report;
+    report.usenet_providers_restored = more.providers_restored;
+    report.usenet_providers_created = more.providers_created;
+    report.notify_channels_restored = more.channels_restored;
+    report.notify_channels_skipped = more.channels_skipped;
+    report.settings_restored = more.settings_restored.into_iter().map(str::to_owned).collect();
+    report.secrets_needed.extend(more.needed);
+    for (id, _) in &created.instances {
+        // Started once it holds its restored settings, not before.
+        st.hunt.start(*id);
+        crate::filter::instance_changed(*id);
     }
-    // On its own task: the time limit, or a client that goes away, drops the handler where it
-    // stands, and a restore must still end with the reloads that follow its commit.
-    let task = apply(st, plan, settings, principal.actor(), report).in_current_span();
-    Ok(Json(tokio::spawn(task).await??))
+    if !created.instances.is_empty() {
+        crate::titles::changed();
+    }
+    Ok(Json(report))
 }
 
 /// Write a validated restore in one transaction, so that a failure part way changes nothing, then

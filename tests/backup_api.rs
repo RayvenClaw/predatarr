@@ -726,3 +726,104 @@ async fn series_type_assignments_survive_a_backup() {
     bad["instances"][0]["kind"] = "radarr".into();
     assert_eq!(fresh.send(Method::POST, "/api/v1/backup/config", bad).await.status, StatusCode::BAD_REQUEST);
 }
+
+/// docs/specs/config-transfer.md: a fresh predatarr is rebuilt from the file plus keys typed at
+/// restore time; the file itself never holds one.
+#[tokio::test]
+async fn a_fresh_install_is_rebuilt_from_the_file_and_typed_secrets() {
+    let source = Ctx::new().await;
+    let server = arr::radarr().await;
+    let instance = source.seed(&server.uri()).await;
+    seed_indexer(&source, instance).await;
+    let provider = source
+        .send(
+            Method::POST,
+            "/api/v1/usenet/providers",
+            json!({ "name": "Main news", "host": "news.example.com", "port": 563, "username": "me", "password": "usenet-pw",
+                    "max_connections": 12, "pipeline_depth": 2, "priority": 0, "enabled": true }),
+        )
+        .await;
+    assert_eq!(provider.status, StatusCode::CREATED, "{}", provider.raw);
+    let channel = source
+        .send(
+            Method::POST,
+            "/api/v1/notifications",
+            json!({ "name": "Phone", "events": ["backup_failed"], "config": { "kind": "ntfy", "url": "https://ntfy.sh/secret-topic" } }),
+        )
+        .await;
+    assert_eq!(channel.status, StatusCode::CREATED, "{}", channel.raw);
+    let retention = json!({ "request_log_days": 14, "arr_request_days": 7, "indexer_stats_days": 365, "filter_stats_days": 365,
+                            "history_days": 730, "outcome_days": 730, "hunt_days": null, "queue_action_days": null, "audit_days": null });
+    assert_eq!(source.send(Method::PUT, "/api/v1/retention", retention).await.status, StatusCode::OK);
+
+    let export = source.get("/api/v1/backup/config").await;
+    for secret in [ARR_KEY, IX_KEY, "usenet-pw", "secret-topic"] {
+        assert!(!export.raw.contains(secret), "the export holds {secret}");
+    }
+    assert!(export.body.get("secrets").is_none());
+    assert_eq!(export.body["usenet_providers"][0]["name"], "Main news");
+    assert_eq!(export.body["notify_channels"][0]["events"], json!(["backup_failed"]));
+    assert_eq!(export.body["retention"]["request_log_days"], 14);
+    let doc = export.body;
+
+    let fresh = Ctx::new().await;
+    let dry = fresh.send(Method::POST, "/api/v1/backup/config?dry_run=true", doc.clone()).await;
+    assert_eq!(dry.status, StatusCode::OK, "{}", dry.raw);
+    let mut needed: Vec<String> = dry.body["secrets_needed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| format!("{}:{}", n["kind"].as_str().unwrap(), n["name"].as_str().unwrap()))
+        .collect();
+    needed.sort();
+    assert_eq!(needed, ["indexer:NZBs", "instance:Radarr", "usenet_provider:Main news"]);
+    assert_eq!(dry.body["notify_channels_skipped"], json!(["Phone"]), "its address is a secret");
+    assert_eq!(fresh.get("/api/v1/instances").await.body.as_array().unwrap().len(), 0, "a dry run creates nothing");
+
+    // With the keys typed in, one restore creates and configures all of it.
+    let mut with = doc.clone();
+    with["secrets"] = json!({ "instance_keys": { "radarr": ARR_KEY }, "indexer_keys": { "NZBs": IX_KEY },
+                               "usenet_passwords": { "Main news": "usenet-pw" } });
+    let done = fresh.send(Method::POST, "/api/v1/backup/config", with).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.raw);
+    assert!(!done.raw.contains(ARR_KEY) && !done.raw.contains("usenet-pw"), "secrets are never echoed");
+    assert_eq!(done.body["instances_created"], json!(["Radarr"]));
+    assert_eq!(done.body["instances_restored"], json!(["Radarr"]));
+    assert_eq!(done.body["indexers_created"], json!(["NZBs"]));
+    assert_eq!(done.body["usenet_providers_created"], json!(["Main news"]));
+    assert_eq!(done.body["secrets_needed"], json!([]));
+    let settings: Vec<&str> =
+        done.body["settings_restored"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(settings.contains(&"retention") && settings.contains(&"snapshot_schedule"), "{settings:?}");
+
+    let instances = fresh.get("/api/v1/instances").await.body;
+    let id = instances[0]["id"].as_i64().unwrap();
+    let a = fresh.get(&format!("/api/v1/instances/{id}/assignments")).await.body;
+    assert!(a["default_target_id"].is_i64(), "the restored assignment reached the created instance");
+    let providers = fresh.get("/api/v1/usenet/providers").await.body;
+    assert_eq!(
+        (providers[0]["max_connections"].as_i64(), providers[0]["has_password"].as_bool()),
+        (Some(12), Some(true))
+    );
+    assert_eq!(fresh.get("/api/v1/retention").await.body["request_log_days"], 14);
+    let audit = fresh.get("/api/v1/audit").await.raw;
+    assert!(!audit.contains(ARR_KEY) && !audit.contains(IX_KEY) && !audit.contains("usenet-pw"));
+}
+
+#[tokio::test]
+async fn a_bad_secret_or_section_creates_nothing() {
+    let source = Ctx::new().await;
+    let server = arr::radarr().await;
+    source.seed(&server.uri()).await;
+    let doc = source.get("/api/v1/backup/config").await.body;
+    let fresh = Ctx::new().await;
+    let mut bad_key = doc.clone();
+    bad_key["secrets"] = json!({ "instance_keys": { "Radarr": "not a key\n" } });
+    assert_eq!(fresh.send(Method::POST, "/api/v1/backup/config", bad_key).await.status, StatusCode::BAD_REQUEST);
+    let mut bad_provider = doc.clone();
+    bad_provider["secrets"] = json!({ "instance_keys": { "Radarr": ARR_KEY } });
+    bad_provider["usenet_providers"] = json!([{ "name": "x", "host": "bad host/", "port": 563, "username": "", "max_connections": 1,
+                                               "pipeline_depth": 1, "priority": 0, "enabled": true }]);
+    assert_eq!(fresh.send(Method::POST, "/api/v1/backup/config", bad_provider).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(fresh.get("/api/v1/instances").await.body.as_array().unwrap().len(), 0, "nothing was created");
+}
