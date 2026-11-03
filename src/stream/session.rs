@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use tokio::task::AbortHandle;
 use super::diag::{
     BrowseSummary, Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag,
 };
-use super::source::{Fetched, NzbSource};
+use super::source::{Fetched, Keep, NzbSource, StorePassword, Unlocked};
 use crate::remux::avi::AviError;
 use crate::remux::codec::CodecError;
 use crate::remux::flv::FlvError;
@@ -25,7 +25,7 @@ use crate::remux::playlist;
 use crate::remux::segmenter::{OpenOptions, Stream, StreamError};
 use crate::usenet::cache::ByteLru;
 use crate::usenet::fetch::{FetchSnapshot, Fetcher};
-use crate::usenet::nzb::Nzb;
+use crate::usenet::nzb::{Nzb, Password};
 use crate::usenet::pool::Dialer;
 use crate::vfs::article_file::Gaps;
 use crate::vfs::contents::{Class, Contents, OpenError};
@@ -283,6 +283,10 @@ pub struct Session {
     books: Mutex<Vec<(usize, Arc<Epub>)>>,
     /// Pictures and book parts handed out.
     viewed: AtomicU64,
+    /// The NZB of an encrypted release that no offered password opened, kept for a typed one.
+    locked: Mutex<Option<Nzb>>,
+    /// Passwords typed so far.
+    typed: AtomicU32,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -465,6 +469,8 @@ pub struct StreamInfo {
     pub browsable: bool,
     /// While browsing: why the file the user tried last did not play.
     pub notice: Option<StreamFailure>,
+    /// The release is encrypted and waits for a password (`POST /stream/{id}/password`).
+    pub unlockable: bool,
 }
 
 /// One file of a release as the page lists it.
@@ -638,6 +644,22 @@ impl Session {
         lock(&self.recall).clone()
     }
 
+    /// A typed password opened the release: saving the NZB from now on keeps it.
+    fn adopt_password(&self, password: &Password) {
+        let mut source = lock(&self.source);
+        *source = source.as_ref().map(|o| {
+            Arc::new(NzbSource {
+                bytes: o.bytes.clone(),
+                digest: o.digest,
+                title: o.title.clone(),
+                title_password: Some(password.clone()),
+                indexer: o.indexer.clone(),
+                files: o.files,
+                posted_bytes: o.posted_bytes,
+            })
+        });
+    }
+
     /// The NZB behind this stream, once it arrived.
     pub fn source(&self) -> Option<Arc<NzbSource>> {
         lock(&self.source).clone()
@@ -645,6 +667,7 @@ impl Session {
 
     pub fn info(&self) -> StreamInfo {
         let saveable = lock(&self.source).is_some();
+        let unlockable = lock(&self.locked).is_some() && self.typed.load(Ordering::Acquire) < MAX_TYPED;
         let file_name = lock(&self.file).as_ref().map(|(name, _)| name.clone());
         let progress = self.progress();
         let phase = lock(&self.phase);
@@ -661,6 +684,7 @@ impl Session {
             download_stopped: self.download_stopped.load(Ordering::Relaxed),
             browsable: false,
             notice: None,
+            unlockable,
         };
         info.browsable = lock(&self.contents).is_some()
             && matches!(&*phase, Phase::Browsing(_) | Phase::Ready(_) | Phase::Failed(_));
@@ -962,6 +986,31 @@ pub struct Download {
     pub container: String,
 }
 
+/// Why a typed password was not tried.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UnlockError {
+    /// The stream is not waiting for one.
+    NotLocked,
+    /// Enough guesses for one stream: each costs a key derivation on the server.
+    TooManyTries,
+    Limit(CreateError),
+}
+
+/// Most passwords typed for one stream.
+const MAX_TYPED: u32 = 10;
+
+/// Why a file of the release cannot be downloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileDownloadError {
+    /// The release has not been read yet.
+    NotReady,
+    Missing,
+    /// No provider has its first article.
+    Unavailable,
+    /// The session allows no more at a time.
+    Limit,
+}
+
 /// Why a download was not started or could not go on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadError {
@@ -983,10 +1032,7 @@ impl Session {
     /// A download of the media file, once the stream is ready. Holding it is holding a slot.
     pub fn download(self: &Arc<Self>) -> Option<Result<Download, DownloadError>> {
         let r = self.ready()?;
-        let free = self
-            .downloads
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_DOWNLOADS).then_some(n.saturating_add(1)));
-        if free.is_err() {
+        if !self.take_download_slot() {
             return Some(Err(DownloadError::Limit));
         }
         let (file_name, container) =
@@ -999,6 +1045,34 @@ impl Session {
             file_name,
             container,
         }))
+    }
+
+    fn take_download_slot(&self) -> bool {
+        self.downloads
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < MAX_DOWNLOADS).then_some(n.saturating_add(1)))
+            .is_ok()
+    }
+
+    /// A download of file `id` of the release as it is posted, whether or not it can be played.
+    pub async fn download_file(self: &Arc<Self>, id: usize) -> Result<Download, FileDownloadError> {
+        let contents = lock(&self.contents).clone().ok_or(FileDownloadError::NotReady)?;
+        let name = contents.entries.get(id).ok_or(FileDownloadError::Missing)?.name.clone();
+        let opened = contents.open(id).await.map_err(|e| match e {
+            OpenError::Missing => FileDownloadError::Missing,
+            OpenError::Unavailable => FileDownloadError::Unavailable,
+        })?;
+        if !self.take_download_slot() {
+            return Err(FileDownloadError::Limit);
+        }
+        let media = opened.reader.own_reader().unwrap_or_else(|| Arc::clone(&opened.reader));
+        Ok(Download {
+            session: Arc::clone(self),
+            media,
+            gap_bytes: gap_bytes(&opened.gaps),
+            gaps: opened.gaps,
+            file_name: name,
+            container: String::new(),
+        })
     }
 }
 
@@ -1166,13 +1240,24 @@ impl<D: Dialer> Sessions<D> {
             contents: Mutex::new(None),
             books: Mutex::new(Vec::new()),
             viewed: AtomicU64::new(0),
+            locked: Mutex::new(None),
+            typed: AtomicU32::new(0),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
+        self.start(&session, nzb);
+        Ok(session)
+    }
 
+    /// Runs the preparation of `session` in the background.
+    fn start<F, T>(self: &Arc<Self>, session: &Arc<Session>, nzb: F)
+    where
+        F: Future<Output = Result<T, StreamFailure>> + Send + 'static,
+        T: Into<Fetched> + Send + 'static,
+    {
         let fetcher = Arc::clone(&self.fetcher);
         let readahead = self.readahead;
-        let worker = Arc::clone(&session);
+        let worker = Arc::clone(session);
         let opts = OpenOptions { convert_video: self.convert_video.load(Ordering::Relaxed) };
         // Caught here: a task does not inherit the request's catch, and the panic hook would exit.
         let job =
@@ -1181,7 +1266,7 @@ impl<D: Dialer> Sessions<D> {
             ));
         *lock(&session.worker) = Some(job.abort_handle());
         // A panic in the job fails this session only.
-        let watched = Arc::clone(&session);
+        let watched = Arc::clone(session);
         tokio::spawn(async move {
             if matches!(job.await, Ok(None)) {
                 tracing::error!(session = %watched.id, "stream preparation panicked");
@@ -1191,7 +1276,6 @@ impl<D: Dialer> Sessions<D> {
                 ));
             }
         });
-        Ok(session)
     }
 
     /// The session `id`, if it belongs to `owner`.
@@ -1332,21 +1416,56 @@ impl<D: Dialer> Sessions<D> {
     }
 
     /// Takes a stream that is ready, failed or already listing back to the list of its files.
+    /// A failed stream holds nothing and counts toward no limit: whether `s` may go live again.
+    fn room_for(&self, s: &Session) -> Result<(), CreateError> {
+        let map = lock(&self.map);
+        let live = |o: &&Arc<Session>| !o.is_failed() && o.id != s.id;
+        let kept = |o: &&Arc<Session>| !o.leaving.load(Ordering::Acquire);
+        if map.values().filter(live).filter(kept).filter(|o| o.owner == s.owner).count() >= self.limits.per_user {
+            return Err(CreateError::UserLimit);
+        }
+        if map.values().filter(live).count() >= self.limits.total {
+            return Err(CreateError::TotalLimit);
+        }
+        Ok(())
+    }
+
+    /// Prepares an encrypted release again with a password typed by its owner. It replaces what
+    /// the indexer offered, which has already failed. `keep` and `store` hand what this start
+    /// learned and a password that worked to the NZB's library entry, if it has one.
+    pub fn unlock(
+        self: &Arc<Self>,
+        s: &Arc<Session>,
+        password: Password,
+        keep: Option<Keep>,
+        store: Option<StorePassword>,
+    ) -> Result<(), UnlockError> {
+        if lock(&s.locked).is_none() {
+            return Err(UnlockError::NotLocked);
+        }
+        if s.typed.load(Ordering::Acquire) >= MAX_TYPED {
+            return Err(UnlockError::TooManyTries);
+        }
+        self.room_for(s).map_err(UnlockError::Limit)?;
+        // Only one try gets the NZB: another waits for this one's answer.
+        let Some(mut nzb) = lock(&s.locked).take() else { return Err(UnlockError::NotLocked) };
+        if !s.leave_failed(Phase::Probing) {
+            return Err(UnlockError::NotLocked);
+        }
+        s.typed.fetch_add(1, Ordering::AcqRel);
+        nzb.passwords = vec![password.clone()];
+        let unlocked = Some(Unlocked { password, store });
+        let source = s.source();
+        self.start(s, async move { Ok::<_, StreamFailure>(Fetched { nzb, source, recall: None, keep, unlocked }) });
+        Ok(())
+    }
+
     pub fn browse(&self, s: &Arc<Session>) -> Result<(), BrowseError> {
         if lock(&s.contents).is_none() {
             return Err(BrowseError::NotSettled);
         }
         if s.is_failed() {
-            // A failed stream holds nothing and counts toward no limit; listing makes it live again.
-            let map = lock(&self.map);
-            let live = |o: &&Arc<Session>| !o.is_failed() && o.id != s.id;
-            let kept = |o: &&Arc<Session>| !o.leaving.load(Ordering::Acquire);
-            if map.values().filter(live).filter(kept).filter(|o| o.owner == s.owner).count() >= self.limits.per_user {
-                return Err(BrowseError::Limit(CreateError::UserLimit));
-            }
-            if map.values().filter(live).count() >= self.limits.total {
-                return Err(BrowseError::Limit(CreateError::TotalLimit));
-            }
+            self.room_for(s).map_err(BrowseError::Limit)?;
         }
         if !s.back_to_browsing() {
             return Err(BrowseError::NotSettled);
@@ -1367,6 +1486,17 @@ impl Session {
     fn leave_browsing(&self, next: Phase) -> bool {
         let mut phase = lock(&self.phase);
         if !matches!(&*phase, Phase::Browsing(_)) {
+            return false;
+        }
+        self.stamp(&next);
+        *phase = next;
+        true
+    }
+
+    /// Moves from a failed stream to `next` in one step; `false` when it did not fail.
+    fn leave_failed(&self, next: Phase) -> bool {
+        let mut phase = lock(&self.phase);
+        if !matches!(&*phase, Phase::Failed(_)) {
             return false;
         }
         self.stamp(&next);
@@ -1404,6 +1534,7 @@ fn stop(s: &Session) {
     *lock(&s.source) = None;
     *lock(&s.recall) = None;
     *lock(&s.contents) = None;
+    *lock(&s.locked) = None;
     lock(&s.books).clear();
 }
 
@@ -1417,7 +1548,7 @@ async fn prepare<D: Dialer, F, T>(
     F: Future<Output = Result<T, StreamFailure>>,
     T: Into<Fetched>,
 {
-    let Fetched { nzb, source, recall, keep } = match nzb.await {
+    let Fetched { nzb, source, recall, keep, unlocked } = match nzb.await {
         Ok(n) => n.into(),
         Err(f) => return s.set(Phase::Failed(f)),
     };
@@ -1438,8 +1569,21 @@ async fn prepare<D: Dialer, F, T>(
     if outcome.is_err() {
         outcome = attempt(s, fetcher, readahead, &nzb, &opts, Arc::default()).await;
     }
-    if let Err(f) = outcome {
+    if let Err(mut f) = outcome {
+        // An encrypted release waits here for a password its owner may know.
+        if matches!(f.code, "needs_password" | "wrong_password") {
+            if s.typed.load(Ordering::Acquire) > 0 {
+                f.message = "That password does not open the release.".to_owned();
+            }
+            *lock(&s.locked) = Some(nzb);
+        }
         return s.set(Phase::Failed(f));
+    }
+    if let Some(Unlocked { password, store }) = unlocked {
+        s.adopt_password(&password);
+        if let Some(store) = store {
+            tokio::spawn(store(password));
+        }
     }
     // Beside the stream, which waits for no database.
     if let (Some(recall), Some(keep)) = (s.recall(), keep)
@@ -1677,7 +1821,13 @@ mod tests {
         let recall = Recall::decode(&record).unwrap();
         let second = dial(srv)
             .create("u", 1, "k", async move {
-                Ok::<_, StreamFailure>(Fetched { nzb: b, source: None, recall: Some(recall), keep: None })
+                Ok::<_, StreamFailure>(Fetched {
+                    nzb: b,
+                    source: None,
+                    recall: Some(recall),
+                    keep: None,
+                    unlocked: None,
+                })
             })
             .unwrap();
         let again = wait_ready(&second).await;
@@ -1758,7 +1908,13 @@ mod tests {
         let sessions = Sessions::new(Fetcher::new(vec![slot], cfg), Limits::default(), 2, Arc::new(History::default()));
         let s = sessions
             .create("u", 1, "b", async move {
-                Ok::<_, StreamFailure>(Fetched { nzb: again, source: None, recall: Some(recall), keep: None })
+                Ok::<_, StreamFailure>(Fetched {
+                    nzb: again,
+                    source: None,
+                    recall: Some(recall),
+                    keep: None,
+                    unlocked: None,
+                })
             })
             .unwrap();
         let info = wait_ready(&s).await;
@@ -1790,7 +1946,7 @@ mod tests {
         let record = Recall::decode(&bad.encode().unwrap()).unwrap();
         let s = sessions
             .create("u", 1, "k", async move {
-                Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: Some(record), keep: None })
+                Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: Some(record), keep: None, unlocked: None })
             })
             .unwrap();
         let info = wait_ready(&s).await;
@@ -1811,7 +1967,7 @@ mod tests {
         });
         let s = sessions
             .create("u", 1, "k", async move {
-                Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: None, keep: Some(keep) })
+                Ok::<_, StreamFailure>(Fetched { nzb, source: None, recall: None, keep: Some(keep), unlocked: None })
             })
             .unwrap();
         wait_ready(&s).await;

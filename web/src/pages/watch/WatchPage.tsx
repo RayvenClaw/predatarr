@@ -14,9 +14,11 @@ import {
   EmptyState,
   ErrorState,
   ErrorText,
+  Field,
   Loading,
   Modal,
   PageHeader,
+  ui,
 } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { setPoster } from "../nzb-library/image";
@@ -224,6 +226,68 @@ function Preparing({ info }: { info: StreamInfo }) {
   );
 }
 
+/** The server takes no longer one (MAX_PASSWORD_BYTES). */
+const PASSWORD_MAX = 256;
+
+/** An encrypted release the indexer had no key for: its owner may know the password. */
+function PasswordForm({ info }: { info: StreamInfo }) {
+  const queryClient = useQueryClient();
+  const [password, setPassword] = useState("");
+  const unlock = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/api/v1/stream/{id}/password", {
+          params: { path: { id: info.id } },
+          body: { password },
+        }),
+      ),
+    onSuccess: (next) => {
+      setPassword("");
+      queryClient.setQueryData<StreamInfo>(streamKey(info.id), next);
+    },
+  });
+  if (!info.unlockable) return null;
+  return (
+    <Card>
+      <form
+        className={s.password}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (password.trim()) unlock.mutate();
+        }}
+      >
+        <Field
+          label="Password"
+          hint="It is not logged. It is kept only if you save this release to the NZB library."
+        >
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              type="password"
+              autoComplete="off"
+              maxLength={PASSWORD_MAX}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          )}
+        </Field>
+        <div className={ui.actions}>
+          <Button
+            type="submit"
+            variant="primary"
+            busy={unlock.isPending}
+            disabled={!password.trim()}
+          >
+            Open the release
+          </Button>
+        </div>
+        <ErrorText error={unlock.error} />
+      </form>
+    </Card>
+  );
+}
+
 /** Why it failed, and the step it stopped in. The way back stays above the list. */
 function Failed({ info }: { info: StreamInfo }) {
   const { library } = useOrigin();
@@ -232,6 +296,7 @@ function Failed({ info }: { info: StreamInfo }) {
       <EmptyState title="This release cannot be streamed" action={<BackLink />}>
         {info.failure?.message ?? "It could not be prepared."}
       </EmptyState>
+      <PasswordForm info={info} />
       <Card>
         <StreamSteps info={info} library={library} browser={NO_BROWSER} />
         {info.failure && <p className={s.meta}>Error code: {info.failure.code}</p>}

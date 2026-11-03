@@ -234,6 +234,12 @@
   pointer-events: none;
 }
 
+.password {
+  display: grid;
+  gap: var(--sp-3);
+  max-width: 28rem;
+}
+
 .waitNote {
   display: block;
 }

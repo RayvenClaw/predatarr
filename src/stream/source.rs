@@ -54,14 +54,27 @@ pub struct Fetched {
     pub recall: Option<Recall>,
     /// Stores what this start learned, if the NZB is saved.
     pub keep: Option<Keep>,
+    /// A password its owner typed for this start.
+    pub unlocked: Option<Unlocked>,
 }
+
+/// A typed password on trial: it only counts once it has opened the release, so a wrong guess
+/// never reaches the library.
+pub struct Unlocked {
+    pub password: Password,
+    /// Writes it to the entry that holds this NZB, if one does.
+    pub store: Option<StorePassword>,
+}
+
+/// Hands a password that worked to whoever stores it.
+pub type StorePassword = Box<dyn FnOnce(Password) -> BoxFuture<'static, ()> + Send>;
 
 /// Hands what a start learned to whoever stores it.
 pub type Keep = Arc<dyn Fn(Arc<Recall>) -> BoxFuture<'static, ()> + Send + Sync>;
 
 impl From<Nzb> for Fetched {
     fn from(nzb: Nzb) -> Self {
-        Fetched { nzb, source: None, recall: None, keep: None }
+        Fetched { nzb, source: None, recall: None, keep: None, unlocked: None }
     }
 }
 

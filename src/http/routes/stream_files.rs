@@ -10,10 +10,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
 use bytes::Bytes;
 
-use super::stream::{info_of, not_ready, ranged, session_of};
+use super::stream::{info_of, limit_error, not_ready, ranged, send_download, session_of, video_name};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
-use crate::stream::session::{BrowseError, CreateError, PlayError, StreamFiles, StreamInfo, ViewError};
+use crate::stream::session::{BrowseError, FileDownloadError, PlayError, StreamFiles, StreamInfo, ViewError};
 use crate::vfs::detect::Image;
 use crate::vfs::epub::{EpubChapter, EpubInfo};
 
@@ -122,18 +122,46 @@ pub async fn browse_files(
         BrowseError::NotSettled => {
             ApiError::new(StatusCode::CONFLICT, "not_settled", "The files cannot be listed right now.")
         }
-        BrowseError::Limit(CreateError::UserLimit) => ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "stream_limit",
-            "You already have a stream running. Stop it first.",
-        ),
-        BrowseError::Limit(CreateError::TotalLimit) => ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            "stream_server_limit",
-            "The server is already streaming as many releases as it is set to.",
-        ),
+        BrowseError::Limit(c) => limit_error(c),
     })?;
     Ok(Json(info_of(&st, &session).await?))
+}
+
+/// A file of the release as it was posted, played or not. Always an attachment: nothing posted
+/// runs as a page here.
+#[utoipa::path(
+    get, path = "/api/v1/stream/{id}/files/{n}/download", tag = "streaming",
+    params(("id" = String, Path), ("n" = usize, Path)),
+    responses(
+        (status = 200, content_type = "application/octet-stream"),
+        (status = 206, content_type = "application/octet-stream"),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "The release has not been read yet"),
+        (status = 416, description = "The range lies outside the file"),
+        (status = 429, body = ErrorBody, description = "The stream already has as many downloads as it allows"),
+        (status = 502, body = ErrorBody),
+    ),
+)]
+pub async fn download_file(
+    State(st): State<AppState>,
+    p: Principal,
+    headers: HeaderMap,
+    Path((id, n)): Path<(String, usize)>,
+) -> Result<Response, ApiError> {
+    let s = session_of(&st, &p, &id).await?;
+    let file = s.download_file(n).await.map_err(|e| match e {
+        FileDownloadError::NotReady => not_ready(),
+        FileDownloadError::Missing => ApiError::NOT_FOUND,
+        FileDownloadError::Unavailable => view_error(ViewError::Incomplete),
+        FileDownloadError::Limit => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "download_limit",
+            "This stream is already downloading. Wait for that download first.",
+        ),
+    })?;
+    let shown = file.file_name.rsplit('/').next().unwrap_or_default().to_owned();
+    let name = video_name(None, &shown, "");
+    send_download(st, p, headers, &format!("\"{}-{n}\"", s.id), &name, file)
 }
 
 /// A picture of the release.

@@ -35,7 +35,7 @@ use crate::remux::vtt;
 use crate::secrets::SecretString;
 use crate::stream::hub::HubError;
 use crate::stream::session::{
-    CreateError, Download, DownloadError, SegmentError, Session, StreamFailure, StreamInfo, StreamProvider,
+    CreateError, Download, DownloadError, SegmentError, Session, StreamFailure, StreamInfo, StreamProvider, UnlockError,
 };
 use crate::stream::source::{Fetched, NzbSource};
 use crate::usenet::dialer::ProviderConfig;
@@ -135,7 +135,7 @@ async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<Stri
     }
     let source = NzbSource::new(file.body, &parsed, title, title_password, Some(ix.name));
     let keep = Some(super::nzb_library::keeper(&st, source.digest));
-    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall: None, keep })
+    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall: None, keep, unlocked: None })
 }
 
 /// Starts the session `key`, or joins the one running: the checks every start shares, then `nzb`
@@ -157,7 +157,12 @@ where
     })?;
     // The setting is read per stream: changing it needs no restart.
     sessions.set_convert_video(crate::db::usenet::convert_video(&st.db).await?);
-    sessions.create(&p.actor(), indexer_id, key, nzb).map_err(|e| match e {
+    sessions.create(&p.actor(), indexer_id, key, nzb).map_err(limit_error)
+}
+
+/// A stream that would go over a limit.
+pub(super) fn limit_error(e: CreateError) -> ApiError {
+    match e {
         CreateError::UserLimit => ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "stream_limit",
@@ -168,7 +173,7 @@ where
             "stream_server_limit",
             "The server is already streaming as many releases as it is set to.",
         ),
-    })
+    }
 }
 
 /// A session's state and whether its NZB is in the library. The entry can go at any time, so it is
@@ -499,7 +504,7 @@ fn subtitle_response(headers: &HeaderMap, doc: Result<String, ()>) -> Response {
 
 /// The name a download is saved under: the indexer's title if there is one, since posted file names
 /// are often obfuscated, with the extension of the file itself.
-fn video_name(title: Option<&str>, file: &str, container: &str) -> String {
+pub(super) fn video_name(title: Option<&str>, file: &str, container: &str) -> String {
     let stem_and_extension = file.rsplit_once('.').filter(|(stem, ext)| {
         !stem.is_empty() && ext.len() <= MAX_EXTENSION && ext.bytes().all(|b| b.is_ascii_alphanumeric())
     });
@@ -583,8 +588,68 @@ pub async fn download_video(
             "This video is already downloading. Wait for that download first.",
         )
     })?;
-    let len = file.len();
+    let name = video_name(s.source().and_then(|n| n.title.clone()).as_deref(), &file.file_name, &file.container);
     let etag = format!("\"{}\"", s.id);
+    send_download(st, principal, headers, &etag, &name, file)
+}
+
+/// A password for an encrypted release, typed by its owner.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StreamPassword {
+    /// Tried in place of what the indexer offered. Never logged, and kept only if the NZB is saved.
+    #[schema(max_length = 256)]
+    pub password: String,
+}
+
+/// Prepares an encrypted release again with a typed password.
+#[utoipa::path(
+    post, path = "/api/v1/stream/{id}/password", tag = "streaming",
+    params(("id" = String, Path)), request_body = StreamPassword,
+    responses(
+        (status = 200, body = StreamInfo),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "The stream is not waiting for a password"),
+        (status = 429, body = ErrorBody, description = "Too many tries, or the user has another stream running"),
+    ),
+)]
+pub async fn unlock_stream(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    ApiJson(req): ApiJson<StreamPassword>,
+) -> Result<Json<StreamInfo>, ApiError> {
+    let session = session_of(&st, &p, &id).await?;
+    let password = nzb::Password::new(&req.password).ok_or(ApiError::invalid("Enter the password."))?;
+    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    let digest = session.source().map(|src| src.digest);
+    let keep = digest.map(|d| super::nzb_library::keeper(&st, d));
+    let store = digest.map(|d| super::nzb_library::password_store(&st, d));
+    sessions.unlock(&session, password, keep, store).map_err(|e| match e {
+        UnlockError::NotLocked => {
+            ApiError::new(StatusCode::CONFLICT, "not_locked", "This stream is not waiting for a password.")
+        }
+        UnlockError::TooManyTries => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_tries",
+            "That was too many tries for this stream. Start it again to try more.",
+        ),
+        UnlockError::Limit(c) => limit_error(c),
+    })?;
+    Ok(Json(info_of(&st, &session).await?))
+}
+
+/// Sends `file` as a download, a range of it when one is asked for.
+pub(super) fn send_download(
+    st: AppState,
+    principal: Principal,
+    headers: HeaderMap,
+    etag: &str,
+    name: &str,
+    file: Download,
+) -> Result<Response, ApiError> {
+    let len = file.len();
     // A file that may have changed would need sending whole; this one cannot change.
     let same = headers.get(IF_RANGE).is_none_or(|v| v.as_bytes() == etag.as_bytes());
     let asked = headers.get(RANGE).filter(|_| same).and_then(|v| v.to_str().ok());
@@ -600,7 +665,6 @@ pub async fn download_video(
             return Ok(resp);
         }
     };
-    let name = video_name(s.source().and_then(|n| n.title.clone()).as_deref(), &file.file_name, &file.container);
     let sending = Sending {
         file,
         next: start,
@@ -619,7 +683,7 @@ pub async fn download_video(
     h.insert(CONTENT_LENGTH, HeaderValue::from(end.saturating_sub(start)));
     h.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert("x-accel-buffering", HeaderValue::from_static("no"));
-    if let Ok(v) = HeaderValue::from_str(&etag) {
+    if let Ok(v) = HeaderValue::from_str(etag) {
         h.insert(ETAG, v);
     }
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {

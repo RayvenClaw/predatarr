@@ -1272,9 +1272,22 @@ LZMA decoder), which read through the same layer.
   HLS routes; a wrong key and a missing key give the messages above; the key does not appear in any API
   answer, log line or `Debug` output.
 
-### 18.5 Not done
+### 18.5 A password typed in the player
 
-Keys typed in the player, a list of common passwords, RAR 5 archives with a different encryption
+The indexer does not always know the key. A session that ends in `needs_password` or `wrong_password` keeps
+its parsed NZB and says `unlockable`; the failure card then asks for the password, and
+`POST /stream/{id}/password` prepares the release again with it in place of what was offered, which has
+already failed. The page keeps polling meanwhile, or the reaper would take the session while the user types.
+Ten tries per stream, because each costs a key derivation on the server (up to 2^22 rounds), and one at a time:
+the first takes the NZB, so a second gets 409 until the first has answered. The password is a
+`nzb::Password` like an offered one: `Debug` shows nothing, it is never logged or returned, the AI API
+never sees it, and it is stored only sealed. It counts once it has opened the release: then it goes with the
+NZB if that is saved later, and into the entry if the NZB was saved earlier, so an entry stops asking the
+first time the right password is typed. A wrong guess reaches neither.
+
+### 18.5.1 Not done
+
+A list of common passwords, RAR 5 archives with a different encryption
 version, unrar's AES-256 "filename encryption only" variants beyond what the fixtures cover,
 multi-volume 7z, and any other cipher.
 
@@ -1478,8 +1491,10 @@ predecessor), then `429 download_limit`: a download manager's many ranges would 
 The download and the player share the provider's connections. Nothing holds the download back for the
 player's sake; that is the user's own choice, and a slow film is what the page's stall note is for.
 
-**Not done.** A download of a file that cannot be streamed at all: only a ready stream has one, and an
-unplayable container fails before that.
+**A file that cannot be streamed** is downloaded from the file list (§22): the failure card has Browse files
+once the release was read, and every row has Download. `GET /stream/{id}/files/{n}/download` shares this
+section's rules: an attachment, `Range` understood, the same two download slots, cut at a gap, the name only
+in `Content-Disposition`. It takes the name of the file itself, since a release can hold many.
 
 ### 20.1 As built (2026-11-01)
 
@@ -1586,7 +1601,7 @@ EPUB in the page, and sees every other file listed without being able to open it
 | When it shows | A release with no playable video goes to the phase `browse` instead of `failed`. A `failed` or `ready` stream whose release was read can go there too (`POST /stream/{id}/browse`): "Browse files" on the failure card, "Files" on the player page. Failures keep their codes; the AI API still sees them. |
 | What is listed | Every file the release holds: members of RAR and 7z archives under the path they have inside, split pieces joined as one file, loose files as posted. The volumes of an archive and the pieces of a split file are not rows of their own (they are the archive and the file). PAR2 files are listed. Names come from the post (subject, yEnc header) or the archive, never trusted for what a file *is*. |
 | What a file is | `video` (a container the streamer can open: Matroska, MP4/MOV, TS, AVI, FLV, by its first bytes), `image` (PNG, JPEG, GIF, WebP, BMP, AVIF and SVG, by their first bytes; an SVG is told by its root element behind the XML declaration, comments and DOCTYPE, and a file named `.svg` whose first kilobyte shows nothing is tried anyway), `epub` (a ZIP named `.epub`, whose `mimetype` entry says `application/epub+zip`; checked when it is opened), `other`. The extension decides only for files that are not downloaded to look at (see below), and the open step checks the bytes again. |
-| Actions | `video`: Play. `image`: view. `epub`: read. `other`: shown with its size, no action. HEIC and ICO are `other`: no browser but Safari shows the one, none needs the other here. An AVIF starts like an MP4, so a picture is looked for before a video. SVG can carry script, which a browser runs only when the SVG is a page: it is shown in an `<img>` (which runs none and loads nothing) and served with `Content-Disposition: attachment`, so its address opened by hand downloads it. |
+| Actions | `video`: Play. `image`: view. `epub`: read. Every row, `other` too: Download (§20). HEIC and ICO are `other`: no browser but Safari shows the one, none needs the other here. An AVIF starts like an MP4, so a picture is looked for before a video. SVG can carry script, which a browser runs only when the SVG is a page: it is shown in an `<img>` (which runs none and loads nothing) and served with `Content-Disposition: attachment`, so its address opened by hand downloads it. |
 | Cost of listing | Nothing beyond what finding the video cost, plus the first article of the files that §16 skips by name (`.jpg`, `.png`, `.txt`, `.nfo`, …), and only when one of them is opened. Their rows show the size the post states (encoded size, marked as approximate), classified by extension. |
 | Limits | 5 000 rows are sent; more is reported as `truncated` (a release is looked into up to 2 000 files, 200 per 7z archive). A picture larger than 32 MiB is not opened (it is read into memory whole); a book larger than 256 MiB, or 64 MiB inside a compressed archive (which is unpacked from its start to reach the end of the ZIP), is not opened either. One EPUB chapter is read up to 4 MiB inflated, a picture of a book up to 32 MiB. Reading a picture or a part of a book gets 60 s. At most 3 are read at once for the whole server. |
 | Saving | "Save NZB" works in the `browse` phase like on a film: the NZB goes to the library (docs/specs/nzb-library.md) whether or not it holds a video. Opening the entry again starts a stream of it, which reads the release (nothing is remembered for a start without a video) and shows the same list with the same actions; the library's "Watch" opens it like any other entry. |

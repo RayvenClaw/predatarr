@@ -27,7 +27,7 @@ use crate::db::nzb_library::{
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::stream::session::{StreamFailure, StreamInfo};
-use crate::stream::source::{self, Fetched, Keep, NzbSource};
+use crate::stream::source::{self, Fetched, Keep, NzbSource, StorePassword};
 use crate::usenet::nzb::{self, Password};
 use crate::vfs::recall::Recall;
 
@@ -314,6 +314,20 @@ pub(super) fn keeper(st: &AppState, digest: [u8; 32]) -> Keep {
     })
 }
 
+/// The [`StorePassword`] for the NZB with this digest: an entry saved before the password was
+/// known plays without asking from then on.
+pub(super) fn password_store(st: &AppState, digest: [u8; 32]) -> StorePassword {
+    let st = st.clone();
+    Box::new(move |password| {
+        Box::pin(async move {
+            let sealed = source::seal_password(&st.key, &digest, &password);
+            if let Err(e) = db::set_password(&st.db, &digest, &sealed).await {
+                tracing::warn!(error = %e, "a password that worked could not be stored");
+            }
+        })
+    })
+}
+
 /// Builds the session's NZB from the row. It runs inside the session, like a grab from the indexer.
 async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
     let failure = |detail: &str| {
@@ -330,7 +344,7 @@ async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
     }
     let source = NzbSource::new(bytes.to_vec(), &parsed, Some(name), password, indexer);
     let keep = Some(keeper(&st, source.digest));
-    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall, keep })
+    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall, keep, unlocked: None })
 }
 
 #[utoipa::path(get, path = "/api/v1/nzb-library", tag = "nzb-library", responses((status = 200, body = [NzbEntry])))]

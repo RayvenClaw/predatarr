@@ -8278,6 +8278,87 @@
         }
       }
     },
+    "/api/v1/stream/{id}/files/{n}/download": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "A file of the release as it was posted, played or not. Always an attachment: nothing posted\nruns as a page here.",
+        "operationId": "download_file",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "n",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "206": {
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The release has not been read yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "416": {
+            "description": "The range lies outside the file"
+          },
+          "429": {
+            "description": "The stream already has as many downloads as it allows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/files/{n}/epub": {
       "get": {
         "tags": [
@@ -8735,6 +8816,84 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/password": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Prepares an encrypted release again with a typed password.",
+        "operationId": "unlock_stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The stream is not waiting for a password",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many tries, or the user has another stream running",
             "content": {
               "application/json": {
                 "schema": {
@@ -22335,7 +22494,8 @@
           "saveable",
           "library_poster",
           "download_stopped",
-          "browsable"
+          "browsable",
+          "unlockable"
         ],
         "properties": {
           "browsable": {
@@ -22408,6 +22568,10 @@
           "saveable": {
             "type": "boolean",
             "description": "The NZB arrived, so it can be saved to the NZB Library."
+          },
+          "unlockable": {
+            "type": "boolean",
+            "description": "The release is encrypted and waits for a password (`POST /stream/{id}/password`)."
           }
         }
       },
@@ -22434,6 +22598,21 @@
             "minimum": 0
           }
         }
+      },
+      "StreamPassword": {
+        "type": "object",
+        "description": "A password for an encrypted release, typed by its owner.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Tried in place of what the indexer offered. Never logged, and kept only if the NZB is saved.",
+            "maxLength": 256
+          }
+        },
+        "additionalProperties": false
       },
       "StreamProgress": {
         "type": "object",

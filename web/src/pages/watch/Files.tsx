@@ -8,6 +8,7 @@ import { BookOpen, File, Film, Folder as FolderIcon, Image as ImageIcon, Lock } 
 import { useState } from "react";
 import { api, unwrap } from "../../api/client";
 import {
+  buttonClass,
   Button,
   Card,
   Chip,
@@ -19,6 +20,7 @@ import {
 import { Book } from "./Book";
 import {
   baseName,
+  fileUrl,
   filesKey,
   kindOf,
   packingNote,
@@ -44,7 +46,17 @@ const VERB: Record<Exclude<Kind, "other">, string> = { video: "Play", image: "Vi
 /** Folders open by default up to this many files; a long list starts closed. */
 const OPEN_BELOW = 300;
 
-function Row({ entry, busy, onOpen }: { entry: Entry; busy: boolean; onOpen: (e: Entry) => void }) {
+function Row({
+  stream,
+  entry,
+  busy,
+  onOpen,
+}: {
+  stream: string;
+  entry: Entry;
+  busy: boolean;
+  onOpen: (e: Entry) => void;
+}) {
   const kind = kindOf(entry);
   const Icon = ICONS[kind];
   const note = packingNote(entry);
@@ -61,10 +73,16 @@ function Row({ entry, busy, onOpen }: { entry: Entry; busy: boolean; onOpen: (e:
         )}
       </span>
       <span className={s.size}>{sizeText(entry)}</span>
+      <a
+        className={buttonClass("secondary", "sm")}
+        href={fileUrl(stream, entry.id, "download")}
+        download
+        aria-label={`Download ${label}`}
+      >
+        Download
+      </a>
       {kind === "other" ? (
-        <span className={s.none} title="This kind of file cannot be opened here.">
-          Not openable
-        </span>
+        <span />
       ) : (
         <Button
           size="sm"
@@ -81,11 +99,13 @@ function Row({ entry, busy, onOpen }: { entry: Entry; busy: boolean; onOpen: (e:
 }
 
 function Level({
+  stream,
   folder,
   open,
   playing,
   onOpen,
 }: {
+  stream: string;
   folder: Folder;
   open: boolean;
   playing: number | null;
@@ -101,12 +121,12 @@ function Level({
               {f.name}
               <Chip tone="outline">{f.count}</Chip>
             </summary>
-            <Level folder={f} open={open} playing={playing} onOpen={onOpen} />
+            <Level stream={stream} folder={f} open={open} playing={playing} onOpen={onOpen} />
           </details>
         </li>
       ))}
       {folder.files.map((e) => (
-        <Row key={e.id} entry={e} busy={playing === e.id} onOpen={onOpen} />
+        <Row key={e.id} stream={stream} entry={e} busy={playing === e.id} onOpen={onOpen} />
       ))}
     </ul>
   );
@@ -166,8 +186,8 @@ export function FileBrowser({ info }: { info: StreamInfo }) {
         </div>
         <p className={s.hint}>
           {videos === 0
-            ? "This release has no video this player can open. Pictures and books open here; the other files are only listed."
-            : "Pick a video to play. Pictures and books open here; the other files are only listed."}
+            ? "This release has no video this player can open. Pictures and books open here, and any file can be downloaded."
+            : "Pick a video to play. Pictures and books open here, and any file can be downloaded."}
         </p>
         {entries.length === 0 ? (
           <EmptyState title="Nothing to list">The release holds no files.</EmptyState>
@@ -175,6 +195,7 @@ export function FileBrowser({ info }: { info: StreamInfo }) {
           <div className={s.browser}>
             <div className={s.list}>
               <Level
+                stream={info.id}
                 folder={root}
                 open={entries.length <= OPEN_BELOW}
                 playing={play.isPending ? (play.variables ?? null) : null}

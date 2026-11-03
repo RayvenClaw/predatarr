@@ -41,6 +41,7 @@ const info = (over: Partial<StreamInfo> = {}): StreamInfo => ({
   download_stopped: false,
   browsable: true,
   notice: null,
+  unlockable: false,
   progress: progress(),
   ...over,
 });
@@ -108,12 +109,15 @@ describe("the list of files", () => {
     expect(within(shelf).getByText("about 1.9 MB")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Play Film.mkv" })).toBeTruthy();
     expect(screen.getByText("in a RAR archive")).toBeTruthy();
-    // The text and the repair file are listed and nothing more.
+    // The text and the repair file open nowhere here, and download like any file.
     for (const name of ["notes.txt", "repair.par2"]) {
       const row = screen.getByText(name).closest("li") as HTMLElement;
       expect(within(row).queryByRole("button")).toBeNull();
-      expect(within(row).getByText("Not openable")).toBeTruthy();
+      const link = within(row).getByRole("link", { name: `Download ${name}` });
+      expect(link.getAttribute("href")).toMatch(/\/api\/v1\/stream\/.+\/files\/\d+\/download$/);
+      expect(link.hasAttribute("download")).toBe(true);
     }
+    expect(screen.getByRole("link", { name: "Download Film.mkv" })).toBeTruthy();
     expect(screen.getByText(/Pick a video to play/)).toBeTruthy();
   });
 

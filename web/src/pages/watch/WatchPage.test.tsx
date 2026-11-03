@@ -2,7 +2,7 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShownError } from "../../api/client";
-import { mockApi, type Call } from "../../test/mockApi";
+import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import type { Ready, Supported } from "./codec";
 import { savePosition } from "./resume";
@@ -114,6 +114,7 @@ const info = (
   download_stopped: false,
   browsable: false,
   notice: null,
+  unlockable: false,
   progress: progress(),
 });
 
@@ -753,6 +754,57 @@ describe("the way back to the library", () => {
     setup(info("probing"), yes, "/watch/s1?back=%2Fnzb-library%3Ffolder%3D7");
     const link = await screen.findByRole("link", { name: "Stop and go back" });
     expect(link.getAttribute("href")).toBe("/indexers/search");
+  });
+});
+
+describe("an encrypted release", () => {
+  const locked = (message: string) => ({
+    ...info("failed", undefined, { code: "needs_password", message }),
+    unlockable: true,
+  });
+
+  function withPassword(reply: { status: number; body: unknown }) {
+    const api = mockApi({
+      "GET /stream/{id}": { status: 200, body: locked("The release is encrypted.") },
+      "POST /stream/{id}/password": reply,
+      "DELETE /stream/{id}": { status: 204 },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    return api;
+  }
+
+  it("asks for the password, sends it and goes on preparing", async () => {
+    const api = withPassword({ status: 200, body: info("probing") });
+    const field = await screen.findByLabelText<HTMLInputElement>(/^Password/);
+    expect(field.type).toBe("password");
+    expect(field.autocomplete).toBe("off");
+    const open = screen.getByRole<HTMLButtonElement>("button", { name: "Open the release" });
+    expect(open.disabled).toBe(true);
+    await userEvent.type(field, "s3cret");
+    await userEvent.click(open);
+    await waitFor(() => expect(api.find("POST", "/stream/s1/password")).toHaveLength(1));
+    expect(api.find("POST", "/stream/s1/password")[0]?.body).toEqual({ password: "s3cret" });
+    await waitFor(() => expect(screen.queryByLabelText(/^Password/)).toBeNull());
+  });
+
+  it("keeps the form and says why when the server refuses", async () => {
+    withPassword({ status: 429, body: apiError("too_many_tries", "That was too many tries.") });
+    await userEvent.type(await screen.findByLabelText(/^Password/), "guess");
+    await userEvent.click(screen.getByRole("button", { name: "Open the release" }));
+    expect(await screen.findByText(/That was too many tries\./)).toBeTruthy();
+  });
+
+  it("asks for nothing on a stream that cannot take a password", async () => {
+    mockApi({
+      "GET /stream/{id}": {
+        status: 200,
+        body: info("failed", undefined, { code: "x", message: "No." }),
+      },
+      "DELETE /stream/{id}": { status: 204 },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
+    expect(screen.queryByLabelText(/^Password/)).toBeNull();
   });
 });
 

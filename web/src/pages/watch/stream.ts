@@ -34,7 +34,8 @@ export function useStream(id: string, playing = false) {
       // the reaper away from a film that is playing fine from its buffer.
       if (streamGone(q.state.error)) return false;
       const phase = q.state.data?.phase;
-      if (phase === "failed") return false;
+      // Waiting for a password: without the asking the reaper takes it while it is being typed.
+      if (phase === "failed") return q.state.data?.unlockable ? PLAYING_MS : false;
       // A list of files may stay open for hours: asking keeps the reaper away.
       if (phase === "browse") return PLAYING_MS;
       if (phase !== "ready") return PREPARING_MS;

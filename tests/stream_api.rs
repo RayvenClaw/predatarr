@@ -995,6 +995,141 @@ async fn encrypted_releases_play_with_the_key_from_the_nzb_or_the_title_and_say_
     assert!(failed["failure"]["message"].as_str().unwrap().contains("offered no password"), "{failed}");
 }
 
+#[tokio::test]
+async fn a_typed_password_opens_an_encrypted_release_after_a_wrong_one() {
+    let r = encrypted_rig("Film.7z", ENC_7Z_LZMA2, None, "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let unlock = format!("/api/v1/stream/{id}/password");
+    let failed = r.until_done(&id).await;
+    assert_eq!(
+        (&failed["failure"]["code"], &failed["unlockable"]),
+        (&json!("needs_password"), &json!(true)),
+        "{failed}"
+    );
+
+    let empty = r.app.send(post(&unlock, json!({ "password": "  " })).cookie(&r.cookie)).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{}", empty.raw);
+    let long = r.app.send(post(&unlock, json!({ "password": "x".repeat(257) })).cookie(&r.cookie)).await;
+    assert_eq!(long.status, StatusCode::BAD_REQUEST, "{}", long.raw);
+    let extra = r.app.send(post(&unlock, json!({ "password": "a", "x": 1 })).cookie(&r.cookie)).await;
+    assert!(extra.status.is_client_error(), "{}", extra.raw);
+
+    let tried = r.app.send(post(&unlock, json!({ "password": "not-the-key" })).cookie(&r.cookie)).await;
+    assert_eq!(tried.status, StatusCode::OK, "{}", tried.raw);
+    assert_ne!(tried.body["phase"], "failed", "{}", tried.raw);
+    let wrong = r.until_done(&id).await;
+    assert_eq!(wrong["failure"]["code"], "wrong_password", "{wrong}");
+    assert_eq!(wrong["failure"]["message"], "That password does not open the release.", "{wrong}");
+    assert_eq!(wrong["unlockable"], true, "{wrong}");
+
+    let right = r.app.send(post(&unlock, json!({ "password": SEVENZ_PASSWORD })).cookie(&r.cookie)).await;
+    assert_eq!(right.status, StatusCode::OK, "{}", right.raw);
+    let info = r.until_done(&id).await;
+    assert_eq!((&info["phase"], &info["unlockable"]), (&json!("ready"), &json!(false)), "{info}");
+    let seg = r.get(&format!("/api/v1/stream/{id}/seg/0.m4s?audio=0")).await;
+    assert_eq!(seg.status, StatusCode::OK);
+    let again = r.app.send(post(&unlock, json!({ "password": "x" })).cookie(&r.cookie)).await;
+    assert_eq!((again.status, again.body["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("not_locked")));
+
+    // Nobody else's stream, and the password shows nowhere.
+    r.app.add_user("other", "other-password-1").await;
+    let other = r.app.login_as("other", "other-password-1").await;
+    let foreign = r.app.send(post(&unlock, json!({ "password": "x" })).cookie(&other)).await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND, "{}", foreign.raw);
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let key = made.body["key"].as_str().unwrap().to_owned();
+    for path in [format!("/streams/{id}"), "/streams".to_owned(), "/logs".to_owned()] {
+        let answer = ai(&r, &key, &path).await;
+        assert!(!answer.raw.contains("s3cret") && !answer.raw.contains("not-the-key"), "{path} leaks it");
+    }
+
+    // Saved, the entry plays without being asked again.
+    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
+    assert!(saved.status.is_success(), "{}", saved.raw);
+    let stop = r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
+    assert!(stop.status.is_success(), "{}", stop.raw);
+    let info = play_entry(&r, saved.body["id"].as_i64().unwrap()).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+}
+
+/// Starts a saved entry and waits for the outcome.
+async fn play_entry(r: &Rig, entry: i64) -> Value {
+    let path = format!("/api/v1/nzb-library/{entry}/stream");
+    let started = r.app.send(post(&path, json!({})).cookie(&r.cookie)).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+    r.until_done(started.body["id"].as_str().unwrap()).await
+}
+
+async fn sealed_password(r: &Rig) -> Option<Vec<u8>> {
+    sqlx::query_scalar("SELECT password_enc FROM nzb_library").fetch_one(&r.app.state.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_entry_saved_before_the_password_gets_it_once_it_worked() {
+    let r = encrypted_rig("Film.7z", ENC_7Z_LZMA2, None, "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    r.until_done(&id).await;
+    let unlock = format!("/api/v1/stream/{id}/password");
+    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
+    assert!(saved.status.is_success(), "{}", saved.raw);
+
+    // A wrong guess is not stored: the entry still asks.
+    r.app.send(post(&unlock, json!({ "password": "not-the-key" })).cookie(&r.cookie)).await;
+    assert_eq!(r.until_done(&id).await["failure"]["code"], "wrong_password");
+    assert!(sealed_password(&r).await.is_none(), "a wrong password was stored");
+
+    // The right one reaches the entry, sealed, and it plays without asking.
+    r.app.send(post(&unlock, json!({ "password": SEVENZ_PASSWORD })).cookie(&r.cookie)).await;
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    let mut sealed = None;
+    for _ in 0..200 {
+        sealed = sealed_password(&r).await;
+        if sealed.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let sealed = sealed.expect("the password reaches the entry");
+    assert!(!sealed.windows(6).any(|w| w == b"s3cret"), "it is sealed");
+    let stop = r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
+    assert!(stop.status.is_success(), "{}", stop.raw);
+    let info = play_entry(&r, saved.body["id"].as_i64().unwrap()).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+}
+
+#[tokio::test]
+async fn a_wrong_password_never_goes_into_a_save() {
+    let r = encrypted_rig("Film.7z", ENC_7Z_LZMA2, None, "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    r.until_done(&id).await;
+    let unlock = format!("/api/v1/stream/{id}/password");
+    r.app.send(post(&unlock, json!({ "password": "not-the-key" })).cookie(&r.cookie)).await;
+    r.until_done(&id).await;
+    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
+    assert!(saved.status.is_success(), "{}", saved.raw);
+    assert!(sealed_password(&r).await.is_none(), "a guess that failed was saved with the NZB");
+}
+
+#[tokio::test]
+async fn a_stream_stops_taking_passwords_after_ten() {
+    let r = encrypted_rig("Film.7z", ENC_7Z_LZMA2, None, "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let unlock = format!("/api/v1/stream/{id}/password");
+    r.until_done(&id).await;
+    for n in 0..10 {
+        let tried = r.app.send(post(&unlock, json!({ "password": format!("guess-{n}") })).cookie(&r.cookie)).await;
+        assert_eq!(tried.status, StatusCode::OK, "{}", tried.raw);
+        r.until_done(&id).await;
+    }
+    let info = r.get(&format!("/api/v1/stream/{id}")).await;
+    assert_eq!(info.body["unlockable"], false, "{}", info.raw);
+    let more = r.app.send(post(&unlock, json!({ "password": "guess" })).cookie(&r.cookie)).await;
+    assert_eq!(
+        (more.status, more.body["error"]["code"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some("too_many_tries"))
+    );
+}
+
 // ---- the files of a release: a list to pick from, pictures and books (docs/specs/streaming.md §22) ----
 
 /// An NZB listing several files, each posted under its own prefix.
@@ -1074,6 +1209,40 @@ fn book() -> Vec<u8> {
         ("a.xhtml", b"<html><body><h1>One</h1><p>Hello <b>reader</b></p><img src=\"p.png\"/><script>x()</script></body></html>"),
         ("p.png", PNG),
     ])
+}
+
+#[tokio::test]
+async fn any_file_of_a_release_can_be_downloaded_even_one_that_cannot_be_played() {
+    // Sorenson H.263 opens as a container and plays in no browser: the stream fails.
+    let r = rig_for([("Film.A.flv", FLV_SORENSON), ("Film.B.flv", FLV_SORENSON)]).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let base = format!("/api/v1/stream/{id}");
+    let failed = r.until_done(&id).await;
+    assert_eq!((&failed["failure"]["code"], &failed["browsable"]), (&json!("unsupported"), &json!(true)), "{failed}");
+    let listed = r.app.send(post(&format!("{base}/browse"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.raw);
+
+    let file = r.get(&format!("{base}/files/0/download")).await;
+    assert_eq!(file.status, StatusCode::OK, "{}", file.raw);
+    assert_eq!(file.bytes, FLV_SORENSON, "the file as it was posted");
+    let shown = file.headers["content-disposition"].to_str().unwrap();
+    assert_eq!(shown, "attachment; filename=\"Film.A.flv\"");
+    assert_eq!(file.headers["content-type"], "application/octet-stream");
+
+    let part =
+        r.app.send(get(&format!("{base}/files/0/download")).cookie(&r.cookie).header("range", "bytes=4-9")).await;
+    assert_eq!((part.status, &part.bytes[..]), (StatusCode::PARTIAL_CONTENT, &FLV_SORENSON[4..10]));
+    assert_eq!(r.get(&format!("{base}/files/9/download")).await.status, StatusCode::NOT_FOUND);
+
+    r.app.add_user("other", "other-password-1").await;
+    let other = r.app.login_as("other", "other-password-1").await;
+    let foreign = r.app.send(get(&format!("{base}/files/0/download")).cookie(&other)).await;
+    assert_eq!(foreign.status, StatusCode::NOT_FOUND);
+
+    // The name stays out of what the AI API sees of it.
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let shown = ai(&r, made.body["key"].as_str().unwrap(), "/streams").await;
+    assert!(!shown.raw.contains("Film."), "{}", shown.raw);
 }
 
 #[tokio::test]

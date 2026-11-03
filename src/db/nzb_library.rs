@@ -155,6 +155,16 @@ pub async fn start_facts(db: &SqlitePool, id: i64) -> Result<Option<Vec<u8>>, sq
 }
 
 /// Replaces what the start of the entry with this NZB left. An NZB nobody saved has no row to write.
+/// The sealed password of the entry that holds this NZB, if one does.
+pub async fn set_password(db: &SqlitePool, digest: &[u8], password_enc: &[u8]) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE nzb_library SET password_enc = ? WHERE digest = ?")
+        .bind(password_enc)
+        .bind(digest)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 pub async fn set_start_facts(db: &SqlitePool, digest: &[u8; 32], sealed: &[u8], now: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO nzb_start (entry_id, updated_at, bytes, facts_enc)
