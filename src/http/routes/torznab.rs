@@ -250,7 +250,8 @@ struct Heard {
     worked: bool,
     /// A release of the searched scope may hold any language.
     unsure: bool,
-    /// An indexer failed or answered from an old copy, or not every page was read.
+    /// An indexer failed or answered from an old copy, not every page was read, or a link leaves
+    /// language titles out.
     partial: bool,
 }
 
@@ -499,9 +500,14 @@ impl Ctx<'_> {
             .filter(|_| crate::titles::Titles::expands(&query))
             .and_then(|_| titles.resolve(instance_id, &query, &mut Scratch::default()));
         let extras = match (local, item) {
-            (Some(inst), Some(i)) if inst.expand => {
+            (Some(inst), Some(i)) if inst.expand && link.titles_expand => {
                 let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
                 plan::extra_queries(titles.index.item(i), &query, caps.as_ref(), inst.max_extra)
+            }
+            // This link was told not to, so the search did not look everywhere the instance would.
+            (Some(inst), Some(_)) if inst.expand => {
+                self.heard().partial = true;
+                Vec::new()
             }
             _ => Vec::new(),
         };

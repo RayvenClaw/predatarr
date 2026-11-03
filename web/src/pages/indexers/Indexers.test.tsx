@@ -60,6 +60,7 @@ const link = (over = {}) => ({
   enable_rss: true,
   enable_auto: true,
   enable_interactive: true,
+  titles_expand: true,
   min_seeders: 1,
   priority: null,
   tags: [],
@@ -96,7 +97,7 @@ describe("navigation", () => {
       "Index sync",
       "Indexer statistics",
     ]);
-    expect(names(setup)).toEqual(["Instances", "Targets", "Settings", "Logs"]);
+    expect(names(setup)).toEqual(["Instances", "Targets", "Settings", "Streams", "Logs"]);
 
     // The smart indexing pages are folded under the indexers until opened.
     const more = within(indexers).getByRole("button", { name: /Smart indexing/ });
@@ -119,6 +120,54 @@ describe("navigation", () => {
 });
 
 describe("indexers page", () => {
+  it("shows each indexer's last week from one request, and the list without it", async () => {
+    const day = (queries: number, cache_hits: number, failed: number) => ({
+      date: "2026-11-01",
+      queries,
+      cache_hits,
+      failed,
+      grabs: 0,
+      stale_served: 0,
+    });
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: [indexer(), indexer({ id: 2, name: "Quiet" })] },
+      "GET /indexers/stats": {
+        status: 200,
+        body: {
+          indexers: [
+            {
+              id: 1,
+              queries: 1200,
+              cache_hits: 300,
+              searches_failed: 5,
+              days: [day(700, 100, 5), day(500, 200, 0)],
+            },
+            { id: 2, queries: 0, cache_hits: 0, searches_failed: 0, days: [day(0, 0, 0)] },
+          ],
+        },
+      },
+    });
+    renderPage(<IndexersPage />);
+    expect(
+      await screen.findByText("Last 7 days: 1,200 queried, 300 from the cache, 5 failed"),
+    ).toBeTruthy();
+    expect(screen.getByText("Last 7 days: 0 queried, 0 from the cache, 0 failed")).toBeTruthy();
+    // A week with nothing in it draws no flat lines.
+    expect(screen.getAllByRole("img", { name: /^Per day:/ })).toHaveLength(1);
+    expect(api.find("GET", "/indexers/stats")).toHaveLength(1);
+    expect(api.find("GET", "/indexers/stats")[0]?.url.searchParams.get("days")).toBe("7");
+  });
+
+  it("keeps the list when the week cannot be loaded", async () => {
+    mockApi({
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "GET /indexers/stats": { status: 500, body: apiError("internal") },
+    });
+    renderPage(<IndexersPage />);
+    expect(await screen.findByRole("heading", { name: indexer().name })).toBeTruthy();
+    expect(screen.queryByText(/Last 7 days/)).toBeNull();
+  });
+
   it("lists indexers with their health and never shows a key", async () => {
     mockApi({
       "GET /indexers": {
@@ -436,6 +485,7 @@ describe("indexers page", () => {
     fireEvent.click(await within(dialog).findByLabelText("2040 Movies / HD"));
     fireEvent.change(within(dialog).getByLabelText("Minimum seeders"), { target: { value: "3" } });
     fireEvent.click(within(dialog).getByLabelText("RSS sync"));
+    fireEvent.click(within(dialog).getByLabelText(/^Language title searches/));
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/instances/1/indexers/1")).toHaveLength(1));
     expect(api.find("PUT", "/instances/1/indexers/1")[0]?.body).toEqual({
@@ -444,6 +494,7 @@ describe("indexers page", () => {
       enable_rss: false,
       enable_auto: true,
       enable_interactive: true,
+      titles_expand: false,
       min_seeders: 3,
       tags: [],
     });

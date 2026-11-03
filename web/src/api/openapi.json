@@ -9257,7 +9257,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "`resolved` or `gap`.",
+            "description": "`resolved`, `gap` or `ambiguous` (shares a title with another item of its instance).",
             "required": false,
             "schema": {
               "type": [
@@ -9970,6 +9970,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/usenet/status": {
+      "get": {
+        "tags": [
+          "usenet"
+        ],
+        "summary": "Running and ended streams and the provider pools, without names or error texts.",
+        "operationId": "usenet_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsenetStatus"
                 }
               }
             }
@@ -10931,6 +10951,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "titles_expand": {
+            "type": "boolean",
+            "description": "Older backups have no such field: on, as every link was then."
           }
         },
         "additionalProperties": false
@@ -13281,6 +13305,67 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "FetchStatus": {
+        "type": "object",
+        "description": "What the fetcher did since the connections were last set up.",
+        "required": [
+          "fetched",
+          "cache_hits",
+          "missing",
+          "unavailable",
+          "retries",
+          "waits",
+          "in_flight",
+          "cache_bytes",
+          "cache_capacity_bytes"
+        ],
+        "properties": {
+          "cache_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cache_capacity_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cache_hits": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "fetched": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "in_flight": {
+            "type": "integer",
+            "description": "Articles being fetched right now.",
+            "minimum": 0
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "retries": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "unavailable": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "waits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Times a read waited for a paused provider instead of failing.",
+            "minimum": 0
           }
         }
       },
@@ -17532,6 +17617,10 @@
               "type": "string"
             },
             "description": "Up to 10 tag labels: lowercase letters, digits and hyphens."
+          },
+          "titles_expand": {
+            "type": "boolean",
+            "description": "Let language titles add text searches here, if the instance has them on."
           }
         },
         "additionalProperties": false
@@ -17548,6 +17637,7 @@
           "enable_interactive",
           "min_seeders",
           "tags",
+          "titles_expand",
           "proxy_path"
         ],
         "properties": {
@@ -17625,6 +17715,10 @@
               "type": "string"
             },
             "description": "Tag labels the synced entry carries (created in the instance when missing)."
+          },
+          "titles_expand": {
+            "type": "boolean",
+            "description": "Language titles may add text searches here, if the instance has them on."
           }
         }
       },
@@ -19263,6 +19357,89 @@
           }
         },
         "additionalProperties": false
+      },
+      "ProviderStatus": {
+        "type": "object",
+        "description": "One provider's pool right now.",
+        "required": [
+          "name",
+          "in_use",
+          "idle",
+          "max_connections",
+          "breaker",
+          "throttled",
+          "dials_ok",
+          "dials_failed",
+          "broken_returns"
+        ],
+        "properties": {
+          "breaker": {
+            "type": "string",
+            "description": "`closed` (working), `open` (not asked for now) or `half_open` (trying again)."
+          },
+          "broken_returns": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "dials_failed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "dials_ok": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "hold_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "While a \"try later\" answer holds back new connections: milliseconds left.",
+            "minimum": 0
+          },
+          "idle": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "in_use": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_error_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the last connection problem happened. Its text is in the log."
+          },
+          "max_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "retry_in_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "While open: milliseconds until it is tried again.",
+            "minimum": 0
+          },
+          "throttled": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How often it answered \"try later\".",
+            "minimum": 0
+          }
+        }
       },
       "ProxyIn": {
         "type": "object",
@@ -22524,6 +22701,76 @@
           }
         }
       },
+      "StreamRow": {
+        "type": "object",
+        "description": "One stream, running or ended.",
+        "required": [
+          "id",
+          "phase",
+          "created_at",
+          "bytes_read"
+        ],
+        "properties": {
+          "bytes_read": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it ended; absent while it runs."
+          },
+          "ended_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`stopped`, `idle`, `settings_changed` or `retried`; absent while it runs."
+          },
+          "failure_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failure's stable code and the text the player showed."
+          },
+          "failure_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "health": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`ok`, `degraded` or `failed`, once the release was checked."
+          },
+          "id": {
+            "type": "string"
+          },
+          "packing": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How the media is posted: `file`, `split`, `rar` or `7z`."
+          },
+          "phase": {
+            "type": "string",
+            "description": "`fetching_nzb`, `probing`, `checking`, `opening`, `ready`, `browse` or `failed`."
+          }
+        }
+      },
       "StreamSettings": {
         "type": "object",
         "description": "How streaming behaves (docs/specs/streaming.md §17.4).",
@@ -23897,6 +24144,72 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "UsenetStatus": {
+        "type": "object",
+        "required": [
+          "built",
+          "matches_settings",
+          "streams_per_user",
+          "streams_total",
+          "providers",
+          "running",
+          "ended"
+        ],
+        "properties": {
+          "built": {
+            "type": "boolean",
+            "description": "Connections are set up on the first stream."
+          },
+          "built_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "ended": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamRow"
+            },
+            "description": "Newest first, since the server last started: this is kept in memory only."
+          },
+          "fetch": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FetchStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "matches_settings": {
+            "type": "boolean",
+            "description": "The connections use the provider settings saved now; if not, the next start renews them."
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            }
+          },
+          "running": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamRow"
+            }
+          },
+          "streams_per_user": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "streams_total": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },

@@ -107,6 +107,17 @@ export function useIndexerStats(range: StatsRange) {
   });
 }
 
+/** The last week per indexer, for the list: the shape of it changes slowly and costs a full count. */
+export function useIndexerWeek() {
+  const range = { days: 7 };
+  return useQuery({
+    queryKey: indexerKeys.stats(range),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/indexers/stats", { params: { query: range }, signal })),
+    staleTime: 5 * 60_000,
+  });
+}
+
 /** predatarr's answers to the *arr per UTC hour (smart indexing statistics). */
 export function useIndexerAnswers(f: {
   hours: number;

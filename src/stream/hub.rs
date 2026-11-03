@@ -172,6 +172,11 @@ impl Hub {
         self.history.to_json()
     }
 
+    /// The sessions that ended, newest first, each as `f` shows it.
+    pub fn ended<T>(&self, f: impl Fn(&super::diag::Ended) -> T) -> Vec<T> {
+        self.history.map(f)
+    }
+
     /// Ends every stream (settings changed, shutdown).
     pub async fn drop_all(&self) {
         if let Some(old) = self.built.lock().await.take() {

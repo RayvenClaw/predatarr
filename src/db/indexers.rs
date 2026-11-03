@@ -280,11 +280,13 @@ pub struct LinkRow {
     pub last_synced_at: Option<i64>,
     pub last_sync_error: Option<String>,
     pub tags_json: String,
+    pub titles_expand: bool,
 }
 
 const LINK_COLS: &str =
     "indexer_id, instance_id, enabled, categories_json, enable_rss, enable_auto, enable_interactive,
-    min_seeders, priority, arr_indexer_id, desired_hash, last_synced_at, last_sync_error, tags_json";
+    min_seeders, priority, arr_indexer_id, desired_hash, last_synced_at, last_sync_error, tags_json,
+    titles_expand";
 
 pub async fn links_for_indexer(db: &SqlitePool, indexer_id: i64) -> Result<Vec<LinkRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -324,6 +326,7 @@ pub struct LinkSettings<'a> {
     pub min_seeders: i64,
     pub priority: Option<i64>,
     pub tags_json: &'a str,
+    pub titles_expand: bool,
 }
 
 pub async fn put_link(
@@ -335,13 +338,13 @@ pub async fn put_link(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO indexer_link (indexer_id, instance_id, enabled, categories_json, enable_rss, enable_auto,
-            enable_interactive, min_seeders, priority, tags_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            enable_interactive, min_seeders, priority, tags_json, titles_expand, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (indexer_id, instance_id) DO UPDATE SET enabled = excluded.enabled,
            categories_json = excluded.categories_json, enable_rss = excluded.enable_rss,
            enable_auto = excluded.enable_auto, enable_interactive = excluded.enable_interactive,
            min_seeders = excluded.min_seeders, priority = excluded.priority, tags_json = excluded.tags_json,
-           updated_at = excluded.updated_at",
+           titles_expand = excluded.titles_expand, updated_at = excluded.updated_at",
     )
     .bind(indexer_id)
     .bind(instance_id)
@@ -353,6 +356,7 @@ pub async fn put_link(
     .bind(l.min_seeders)
     .bind(l.priority)
     .bind(l.tags_json)
+    .bind(l.titles_expand)
     .bind(now)
     .bind(now)
     .execute(db)

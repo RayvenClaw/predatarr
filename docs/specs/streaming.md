@@ -687,6 +687,11 @@ without names where they are made, so a log line cannot carry one either.
 - **Runtime counters.** Each pool counts dials (ok, failed), reuse, broken and cancelled returns,
   keeps its last dial error with the time, and reports connections in use against the cap and the
   breaker state; the fetcher reports its counters and the article cache.
+- **The owner's view.** The Streams page (`/streams`, `GET /api/v1/usenet/status`) shows the same state
+  without the AI API: running streams with a link to their player, the ended ones with the reason the
+  player gave, and each provider's connections, "try later" answers and failures. Typed and narrower on
+  purpose: fixed codes, counters and times. A failure's `detail` and a provider's error text stay with
+  the AI API and the log, and it names no release, so the page can stay open on a shared screen.
 - **A failed session no longer blocks a retry.** A failed session for the same release used to be
   returned again by "start", and counted toward the per-user limit, until it was stopped or reaped;
   after fixing a provider or an indexer the same release now starts a fresh session, and a failed

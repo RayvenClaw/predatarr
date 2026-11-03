@@ -39,6 +39,7 @@ import { BackupCard } from "./BackupCard";
 import { InstallCard } from "./InstallCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
+import { StatusCard } from "./StatusCard";
 import { TwoFactorCard } from "./TwoFactorCard";
 import { auditAction, auditField, auditTarget } from "./audit";
 import { AUDIT } from "./queries";
@@ -740,6 +741,7 @@ const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
     { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
   ],
   system: [
+    { id: "status", title: "Status", render: () => <StatusCard /> },
     { id: "install", title: "Install as an app", render: () => <InstallCard /> },
     { id: "audit", title: "Audit log", render: () => <AuditCard /> },
   ],

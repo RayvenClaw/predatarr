@@ -166,6 +166,21 @@ dialog .form {
   margin-top: var(--sp-4);
 }
 
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-4);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--text-muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
 .steps {
   display: grid;
   gap: var(--sp-2);

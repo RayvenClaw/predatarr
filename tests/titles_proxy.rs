@@ -160,6 +160,21 @@ async fn an_id_search_also_searches_by_the_german_title_and_renames_what_it_find
 }
 
 #[tokio::test]
+async fn a_link_can_leave_an_indexer_out_of_the_text_searches() {
+    let s = setup_with(json!({ "titles_expand": false })).await;
+    let h = s.upstream.uri();
+    answer(&s.upstream, "tmdbid", "238", &[item(&h, "g1", "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP")]).await;
+    enable(&s, TitleRewrite::On, &[godfather()]).await;
+
+    let r = s.api(GODFATHER_SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(text_searches(&s.upstream).await, Vec::<String>::new());
+    assert_eq!(searches(&s.upstream).await, 1, "only the *arr's own search");
+    // The switch is about searching: what comes back is still renamed.
+    assert_eq!(titles_of(&r), vec!["The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP"]);
+}
+
+#[tokio::test]
 async fn log_mode_counts_what_it_would_rename_and_changes_nothing() {
     let s = setup().await;
     let h = s.upstream.uri();

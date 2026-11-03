@@ -39,8 +39,9 @@ fields read back changed).
 
 ## 3. Flow
 
-1. The preflight warning *extras_not_imported* on the Preflight tab shows **Fix this in Radarr** (the Bazarr
-   card links to that tab's warning through the README; a button there is a later step).
+1. The preflight warning *extras_not_imported* on the Preflight tab shows **Fix this in Radarr**. So does the
+   Bazarr card of a Radarr instance, with the warning's text, because subtitles Bazarr fetches stay invisible
+   until the fix is in.
 2. The dialog shows the two fields, before and after, read live from Radarr. **Apply** sends the values it
    showed as `expected`.
 3. predatarr reads the object again. If either field differs from `expected` (someone changed it meanwhile),

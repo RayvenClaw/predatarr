@@ -18,6 +18,7 @@ import {
   Skeleton,
   Skeletons,
   ui,
+  buttonClass,
 } from "../../components/ui";
 import { SearchBox } from "../../components/SearchBox";
 import { deepList, useLiveStatus } from "../../lib/events";
@@ -363,6 +364,11 @@ export function DownloadsPage() {
       <PageHeader
         title="Downloads"
         help={HELP.downloads}
+        actions={
+          <Link className={buttonClass()} to="/downloads/claims">
+            Quality claims
+          </Link>
+        }
         description="Finished downloads the *arr would not import, and stale ones in its queue. Imports happen only when predatarr can verify the file is better than the current one."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">

@@ -1380,6 +1380,57 @@ describe("Bazarr connection", () => {
   const page = (path = "/instances/7") =>
     renderPage(<InstanceDetailPage />, { path, route: "/instances/:id" });
 
+  it("offers the extra files fix on a Radarr instance's card, with what is wrong", async () => {
+    const current = { import_extra_files: false, extra_file_extensions: "nfo" };
+    mockApi({
+      "GET /instances": { status: 200, body: [withBazarr()] },
+      "GET /instances/{id}/extra-files": {
+        status: 200,
+        body: {
+          applies: true,
+          ok: false,
+          current,
+          proposed: { import_extra_files: true, extra_file_extensions: "nfo,srt" },
+          changed_at: null,
+          left: [],
+        },
+      },
+    });
+    page();
+    expect(await screen.findByRole("button", { name: "Fix this in Radarr" })).toBeTruthy();
+    expect(screen.getByText(/External subtitles are invisible/)).toBeTruthy();
+  });
+
+  it("says nothing about extra files when Radarr needs no fix or cannot answer", async () => {
+    for (const answer of [
+      {
+        status: 200,
+        body: {
+          applies: true,
+          ok: true,
+          current: { import_extra_files: true, extra_file_extensions: "srt" },
+          proposed: null,
+          changed_at: null,
+          left: [],
+        },
+      },
+      { status: 502, body: apiError("instance_unreachable") },
+    ]) {
+      const api = mockApi({
+        "GET /instances": { status: 200, body: [withBazarr()] },
+        "GET /instances/{id}/extra-files": answer,
+      });
+      const { unmount } = page();
+      await screen.findByText("Used for subtitles");
+      await waitFor(() => expect(api.find("GET", "/instances/7/extra-files")).toHaveLength(1));
+      expect(screen.queryByText(/External subtitles are invisible/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Fix this in Radarr" })).toBeNull();
+      const card = screen.getByRole("heading", { name: "Bazarr" }).parentElement as HTMLElement;
+      expect(within(card).queryByRole("alert")).toBeNull();
+      unmount();
+    }
+  });
+
   it("offers to connect Bazarr, tests and saves with a write-only key", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [INST] },

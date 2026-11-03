@@ -1,3 +1,13 @@
+.claims {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+}
+
+.release {
+  overflow-wrap: anywhere;
+}
+
 .section {
   display: grid;
   gap: var(--sp-3);

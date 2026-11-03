@@ -231,6 +231,9 @@ the *arr's reason; those needing attention by default, all or one class on reque
 *History*.
 *Scan now* on that page runs a scan of every unpaused instance with automation on (within the instance filter).
 Settings → *Download queue* group on the instance page.
+**Quality claims** (`/downloads/claims`, linked from the page's header): §10 on screen, the counts per verdict,
+grouped by name word, quality pair, group, indexer or where predatarr's own reading differs, and the files
+themselves, filtered by instance, period, result and text, all in the address.
 
 ## 9. Known limits
 

@@ -47,6 +47,7 @@ const ICON = {
   titles: "M4 5h9M9 3v2m1.5 9.5L8 11M4 17l5-8 5 8M13 21l4-9 4 9M14.5 18h5",
   server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
   logs: "M4 4h16v16H4zM8 9l3 3-3 3M13 15h4",
+  play: "M4 4h16v16H4zM10 8.5v7l6-3.5z",
   settings:
     "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
 };
@@ -238,6 +239,13 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Settings",
         hint: "Your account, Usenet providers and proxies, API keys, backups and the audit log.",
         icon: ICON.settings,
+        end: false,
+      },
+      {
+        to: "/streams",
+        label: "Streams",
+        hint: "What is playing, what ended and why, and how your Usenet providers are doing.",
+        icon: ICON.play,
         end: false,
       },
       {

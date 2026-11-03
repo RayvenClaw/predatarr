@@ -73,7 +73,7 @@ pub struct ListQuery {
     pub instance_id: Option<i64>,
     /// Matches the title or any alias.
     pub q: Option<String>,
-    /// `resolved` or `gap`.
+    /// `resolved`, `gap` or `ambiguous` (shares a title with another item of its instance).
     pub status: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
@@ -92,21 +92,29 @@ pub async fn list_titles(
     if text.is_some_and(|t| t.chars().count() > MAX_QUERY || t.chars().any(char::is_control)) {
         return Err(ApiError::invalid("The search text is too long."));
     }
-    if q.status.as_deref().is_some_and(|s| !["resolved", "gap"].contains(&s)) {
-        return Err(ApiError::invalid("The status must be resolved or gap."));
-    }
+    let shared;
+    let status = match q.status.as_deref() {
+        None => None,
+        Some("resolved") => Some(db::TitleStatus::Resolved),
+        Some("gap") => Some(db::TitleStatus::Gap),
+        Some("ambiguous") => {
+            shared = st.titles.snapshot().index.sharing_a_title();
+            Some(db::TitleStatus::Ambiguous(&shared))
+        }
+        Some(_) => return Err(ApiError::invalid("The status must be resolved, gap or ambiguous.")),
+    };
     let limit = q.limit.unwrap_or(50);
     let offset = q.offset.unwrap_or(0);
     if !(1..=200).contains(&limit) || !(0..=1_000_000).contains(&offset) {
         return Err(ApiError::invalid("The limit must be 1 – 200 and the offset 0 or more."));
     }
     let langs = instance_langs(&st).await?;
-    let (rows, total) = match (q.status.as_deref(), text) {
+    let (rows, total) = match (&status, text) {
         // A write a user just made has to show, so a running pass gets no leeway here.
         (Some(status), None) => {
             db::page_by_status(&judged(&st, &langs, false).await?, q.instance_id, status, limit, offset)
         }
-        (status, text) => db::list_media(&st.db, &langs, q.instance_id, text, status, limit, offset).await?,
+        (status, text) => db::list_media(&st.db, &langs, q.instance_id, text, status.as_ref(), limit, offset).await?,
     };
     Ok(Json(TitleList { total, items: rows.into_iter().map(Into::into).collect() }))
 }

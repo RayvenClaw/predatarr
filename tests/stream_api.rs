@@ -420,6 +420,42 @@ async fn a_provider_that_says_try_later_is_waited_out_and_the_stream_still_start
     assert!(seen.body["progress"]["providers"][0].get("last_error").is_none(), "{}", seen.raw);
 }
 
+#[tokio::test]
+async fn the_streams_page_shows_streams_and_providers_without_names_or_error_texts() {
+    let r = rig(true).await;
+    let idle = r.get("/api/v1/usenet/status").await;
+    assert_eq!(idle.status, StatusCode::OK, "{}", idle.raw);
+    assert_eq!((&idle.body["built"], &idle.body["fetch"]), (&json!(false), &Value::Null), "{}", idle.raw);
+
+    r.news.limit_next(1, 502);
+    let started = r.start(&r.tokens[0]).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+
+    let s = r.get("/api/v1/usenet/status").await;
+    assert_eq!((&s.body["built"], &s.body["matches_settings"]), (&json!(true), &json!(true)), "{}", s.raw);
+    let live = &s.body["running"][0];
+    assert_eq!((live["id"].as_str(), live["phase"].as_str()), (Some(id.as_str()), Some("ready")), "{live}");
+    assert_eq!(live["ended_at"], Value::Null, "{live}");
+    let provider = &s.body["providers"][0];
+    assert!(provider["throttled"].as_u64().unwrap() >= 1, "{provider}");
+    assert!(provider["last_error_at"].is_i64(), "{provider}");
+    assert!(s.body["fetch"]["waits"].as_u64().unwrap() >= 1, "{}", s.raw);
+    // The text of the error stays with the AI API, and no row names what was watched.
+    assert!(provider.get("last_error").is_none() && !s.raw.contains("502"), "{}", s.raw);
+    assert!(!s.raw.contains("Film."), "{}", s.raw);
+
+    let stop = r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
+    assert!(stop.status.is_success(), "{}", stop.raw);
+    let after = r.get("/api/v1/usenet/status").await;
+    let ended = &after.body["ended"][0];
+    assert_eq!((ended["id"].as_str(), ended["ended_by"].as_str()), (Some(id.as_str()), Some("stopped")), "{ended}");
+    assert!(ended["ended_at"].is_i64(), "{ended}");
+    assert_eq!(after.body["running"], json!([]), "{}", after.raw);
+    assert_eq!(r.app.send(get("/api/v1/usenet/status")).await.status, StatusCode::UNAUTHORIZED);
+}
+
 // ---- the read-only AI API's view of the streaming flow (docs/specs/streaming.md §13) ----
 
 /// The AI API's view of one stream.

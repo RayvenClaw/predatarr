@@ -103,6 +103,8 @@ pub struct LinkOut {
     pub priority: Option<i64>,
     /// Tag labels the synced entry carries (created in the instance when missing).
     pub tags: Vec<String>,
+    /// Language titles may add text searches here, if the instance has them on.
+    pub titles_expand: bool,
     /// The *arr's id of the entry sync created, if any.
     pub arr_indexer_id: Option<i64>,
     pub last_synced_at: Option<i64>,
@@ -126,6 +128,7 @@ fn link_out(l: db::LinkRow) -> LinkOut {
         min_seeders: l.min_seeders,
         priority: l.priority,
         tags: serde_json::from_str(&l.tags_json).unwrap_or_default(),
+        titles_expand: l.titles_expand,
         arr_indexer_id: l.arr_indexer_id,
         last_synced_at: l.last_synced_at,
         last_sync_error: l.last_sync_error,
@@ -670,6 +673,9 @@ pub struct LinkIn {
     /// Up to 10 tag labels: lowercase letters, digits and hyphens.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Let language titles add text searches here, if the instance has them on.
+    #[serde(default = "default_true")]
+    pub titles_expand: bool,
 }
 
 fn default_min_seeders() -> i64 {
@@ -734,6 +740,7 @@ pub async fn put_link(
         enable_interactive: req.enable_interactive,
         min_seeders: req.min_seeders,
         priority: req.priority,
+        titles_expand: req.titles_expand,
     };
     db::put_link(&st.db, ix.id, inst.id, &settings, crate::now()).await?;
     audit(&st, &principal, "indexer_linked", inst.id, json!({ "indexer": ix.id, "enabled": req.enabled })).await?;

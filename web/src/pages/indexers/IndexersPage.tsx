@@ -15,20 +15,51 @@ import {
   RelTime,
   ui,
 } from "../../components/ui";
-import { plural } from "../../lib/format";
+import { Sparkline } from "../../components/Sparkline";
+import { formatCount, plural } from "../../lib/format";
 import { IndexerForm } from "./IndexerForm";
 import { LinkDialog } from "./LinkDialog";
 import { HealthChip, HealthProblem, usageText } from "./Health";
-import { indexerKeys, useIndexers, type Indexer } from "./queries";
+import {
+  indexerKeys,
+  useIndexers,
+  useIndexerWeek,
+  type Indexer,
+  type IndexerStats,
+} from "./queries";
 import s from "./Indexers.module.css";
 import { HELP } from "../../app/help";
 
+/** Queries, cache hits and failed searches over the last seven days. */
+function WeekLine({ week }: { week: IndexerStats }) {
+  const text = `Last 7 days: ${formatCount(week.queries)} queried, ${formatCount(week.cache_hits)} from the cache, ${formatCount(week.searches_failed)} failed`;
+  const busy = week.queries + week.cache_hits + week.searches_failed > 0;
+  return (
+    <span className={s.week}>
+      {busy && (
+        <Sparkline
+          label="Per day: queried, solid; from the cache, dashed; failed, dotted"
+          series={[
+            { tone: 0, values: week.days.map((d) => d.queries) },
+            { tone: 1, values: week.days.map((d) => d.cache_hits) },
+            { tone: 2, values: week.days.map((d) => d.failed) },
+          ]}
+        />
+      )}
+      <span className={ui.hint}>{text}</span>
+    </span>
+  );
+}
+
 function IndexerRow({
   ix,
+  week,
   onEdit,
   onLinks,
 }: {
   ix: Indexer;
+  /** Its last seven days; absent until they load, or when they could not. */
+  week: IndexerStats | undefined;
   onEdit: () => void;
   onLinks: () => void;
 }) {
@@ -58,6 +89,7 @@ function IndexerRow({
               {usageText(ix)}
               {ix.proxy_id != null ? " · through a proxy" : ""}
             </span>
+            {week && <WeekLine week={week} />}
             {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
             {ix.cache_max_age_minutes != null && (
               <span className={ui.hint}>
@@ -105,6 +137,8 @@ function IndexerRow({
 
 export function IndexersPage() {
   const list = useIndexers({ poll: true });
+  const week = useIndexerWeek();
+  const weeks = new Map(week.data?.indexers.map((w) => [w.id, w]));
   const [editing, setEditing] = useState<Indexer | "new" | null>(null);
   const [linking, setLinking] = useState<number | null>(null);
   const linked = list.data?.find((i) => i.id === linking);
@@ -155,6 +189,7 @@ export function IndexersPage() {
             <IndexerRow
               key={ix.id}
               ix={ix}
+              week={weeks.get(ix.id)}
               onEdit={() => setEditing(ix)}
               onLinks={() => setLinking(ix.id)}
             />

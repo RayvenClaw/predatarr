@@ -819,7 +819,7 @@ types are generated from `/openapi.json` by `examples/gen_types` into `web/src/a
 | Instances | Add/edit: kind, name, URL, write-only API key, `allow_http` with a warning. Test connection (shows version). Tag → target assignments. Settings (§5.5). Preflight matrix. Sync now. |
 | Activity | Hunts with state, items, search units, outcome; filterable |
 | Logs | Live tail over SSE, level filter, search |
-| Settings | Password, sessions (revoke), API keys (create once / revoke), backup (download the configuration or a database snapshot; restore a configuration after a dry-run preview), scheduled snapshots (schedule, retention, take now, download, delete), audit log |
+| Settings | Password, sessions (revoke), API keys (create once / revoke), backup (download the configuration or a database snapshot; restore a configuration after a dry-run preview), scheduled snapshots (schedule, retention, take now, download, delete), audit log, status (version, time running, database size) |
 
 ### 9.3 Requirements
 

@@ -89,6 +89,7 @@ const base = (extra: Parameters<typeof mockApi>[0] = {}) => ({
   "GET /instances": { status: 200, body: [on, off] },
   "GET /titles/sources": { status: 200, body: sources() },
   "GET /titles/renames": { status: 200, body: [] },
+  "GET /titles/stats": { status: 200, body: [] },
   "GET /titles": {
     status: 200,
     body: {
@@ -103,6 +104,52 @@ const base = (extra: Parameters<typeof mockApi>[0] = {}) => ({
 });
 
 describe("language titles page", () => {
+  it("asks for titles that share a name, and says what to do about them", async () => {
+    const api = mockApi(base());
+    renderPage(<TitlesPage />);
+    const items = await screen.findByRole("region", { name: "Library titles" });
+    expect(within(items).queryByText(/share a title with another item/)).toBeNull();
+    fireEvent.change(within(items).getByLabelText("Show"), { target: { value: "ambiguous" } });
+    expect(await within(items).findByText(/share a title with another item/)).toBeTruthy();
+    await waitFor(() =>
+      expect(api.find("GET", "/titles").at(-1)?.url.searchParams.get("status")).toBe("ambiguous"),
+    );
+  });
+
+  it("adds up the activity per instance over the chosen period", async () => {
+    const day = (d: number, instance_id: number, renamed: number) => ({
+      day: d,
+      instance_id,
+      expanded: 2,
+      extra_queries: 3,
+      renamed,
+      would_rename: 1,
+      ambiguous: 4,
+    });
+    const api = mockApi(
+      base({ "GET /titles/stats": { status: 200, body: [day(1, 1, 5), day(2, 1, 6)] } }),
+    );
+    renderPage(<TitlesPage />);
+    const card = await screen.findByRole("region", { name: "Title activity" });
+    const row = await within(card).findByRole("row", { name: /Radarr/ });
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .map((c) => c.textContent),
+    ).toEqual(expect.arrayContaining(["4", "6", "11", "2", "8"]));
+    fireEvent.click(within(card).getByRole("button", { name: "7 days" }));
+    await waitFor(() =>
+      expect(api.find("GET", "/titles/stats").at(-1)?.url.searchParams.get("days")).toBe("7"),
+    );
+  });
+
+  it("says when a period holds no activity", async () => {
+    mockApi(base({ "GET /titles/stats": { status: 200, body: [] } }));
+    renderPage(<TitlesPage />);
+    const card = await screen.findByRole("region", { name: "Title activity" });
+    expect(await within(card).findByText("Nothing in this period")).toBeTruthy();
+  });
+
   it("shows the sources, the coverage and what is resolved", async () => {
     mockApi(base());
     renderPage(<TitlesPage />);

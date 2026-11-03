@@ -712,6 +712,20 @@ describe("settings page", () => {
     expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
   });
 
+  it("shows what is running: version, time up and database size", async () => {
+    server({
+      "GET /system/status": {
+        status: 200,
+        body: { version: "1.2.3", uptime_seconds: 93_600, db_size_bytes: 3 * 1024 * 1024 },
+      },
+    });
+    renderApp("/settings/system");
+    const card = await screen.findByRole("region", { name: "Status" });
+    expect(await within(card).findByText("1.2.3")).toBeTruthy();
+    expect(within(card).getByText("1 day 2 h")).toBeTruthy();
+    expect(within(card).getByText("3.0 MB")).toBeTruthy();
+  });
+
   it("pages the audit log with before=", async () => {
     const api = server();
     renderApp("/settings/system");

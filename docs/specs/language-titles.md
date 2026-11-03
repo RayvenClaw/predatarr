@@ -9,9 +9,9 @@ live sources; §14 lists the probes and §17 what they found. The README documen
 | Plan | As built |
 |---|---|
 | Settings as `titles.*` | Flat `titles_*` fields of the instance settings (`titles_enabled`, `titles_rewrite`, `titles_expand`, `titles_max_extra_queries`, `titles_imdb`, `titles_wikidata`), so the backup, the PATCH endpoint and the settings page need no new path |
-| Per-link `titles_expand` (§4) | Not built. The instance switch and the indexer's budget rule (§7.2) cover it; a link toggle is small and can follow |
+| Per-link `titles_expand` (§4) | Built as a switch on the link (`indexer_link.titles_expand`, migration 0068, on by default, kept in backups), in the link dialog. It only leaves an indexer out when the instance's `titles_expand` is on; renaming still applies. A search with such a link does not count as "looked everywhere" for dub availability |
 | `title.basics` for year and original title (§5.2) | Not used. The original-language title comes from the akas rows flagged `isOriginalTitle`, the year from the *arr |
-| Status filter `ambiguous` (§8) | The list filters `resolved` and `gap`. Ambiguous matches are counted per day (`title_stat.ambiguous`) and shown by the release tester |
+| Status filter `ambiguous` (§8) | Built: an item is ambiguous when it shares a match key with another item of its instance (`TitleIndex::sharing_a_title`), which is what makes a release of that name skip unless a year or a search for the item decides. Only instances with language titles on are in the index. Ambiguous matches are also counted per day (`title_stat.ambiguous`) and shown by the release tester |
 | Optional L1 cache of merged pages (§7.4, D5) | Built, but as a general in-memory copy of every decoded fresh cache answer (all hits, not only expanded ones), dropped by every purge through an epoch counter. The merged page is not cached. Measured in §10 |
 | `PUT /instances/{id}/titles` (§8) | The settings travel with the instance (`PATCH /instances/{id}`) |
 | Wikidata in T5 | Built with T3, still opt-in |
@@ -317,6 +317,8 @@ A **Titles** area per instance: the source status strip (last IMDb pass, gaps, W
 (German title, aliases with a source chip, status filter *gap / ambiguous / resolved*), an item drawer to add or
 block aliases, the **release tester** (paste a name, see the match and the rewrite), and a *log mode report*:
 the last 200 would-be renames with the original name, so you can look before switching `rewrite` to `on`.
+A **Title activity** card adds `/titles/stats` up per instance over 7, 30 or 90 days: searches widened, extra
+queries, renames, would-be renames and releases left alone because a title is shared.
 
 ## 9. Security and hardening
 

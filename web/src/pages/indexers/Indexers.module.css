@@ -60,6 +60,41 @@
   align-items: center;
 }
 
+.formats {
+  margin: var(--sp-1) 0 0;
+  padding-left: var(--sp-4);
+}
+
+.verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.factList {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-4);
+  margin: 0;
+}
+
+.factList dt {
+  color: var(--text-muted);
+}
+
+.factList dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.week {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 /* A part of a card set off from the one above it. */
 .section {
   padding-top: var(--sp-3);

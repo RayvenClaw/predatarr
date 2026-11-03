@@ -8,6 +8,7 @@ export type TitleList = Schemas["TitleList"];
 export type TitleSources = Schemas["SourcesOut"];
 export type MatchResult = Schemas["MatchOut"];
 export type RenameRow = Schemas["RenameOut"];
+export type TitleStat = Schemas["StatDay"];
 
 export const titleKeys = {
   all: ["titles"] as const,
@@ -17,6 +18,7 @@ export const titleKeys = {
   detail: (id: number) => ["titles", "detail", id] as const,
   sources: ["titles", "sources"] as const,
   renames: ["titles", "renames"] as const,
+  stats: (days: number) => ["titles", "stats", days] as const,
 };
 
 export interface ListFilter {
@@ -69,6 +71,16 @@ export function useTitleSources() {
     queryKey: titleKeys.sources,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/titles/sources", { signal })),
     refetchInterval: (q) => (q.state.data?.sources.some((s) => s.running) ? 2_000 : false),
+  });
+}
+
+/** What language titles did per day and instance over the last days. */
+export function useTitleStats(days: number) {
+  return useQuery({
+    queryKey: titleKeys.stats(days),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/titles/stats", { params: { query: { days } }, signal })),
+    placeholderData: keepPreviousData,
   });
 }
 

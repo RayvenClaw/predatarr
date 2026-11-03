@@ -212,6 +212,17 @@ async fn candidates(s: &Setup) -> usize {
 }
 
 #[tokio::test]
+async fn a_link_left_out_of_language_titles_proves_nothing_about_a_dub() {
+    let s = setup_with(serde_json::json!({ "titles_expand": false })).await;
+    movie(&s, AUDIO_ONLY(), false).await;
+    answer(&s.upstream, "movie", &[ENGLISH]).await;
+
+    let r = s.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(days(&s, -1).await, 0, "the release may hide under a title this link never asked for");
+}
+
+#[tokio::test]
 async fn searches_that_find_no_german_leave_the_item_out_and_one_release_brings_it_back() {
     let s = setup().await;
     movie(&s, AUDIO_ONLY(), false).await;

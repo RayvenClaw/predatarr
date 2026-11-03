@@ -15,6 +15,8 @@ import {
   RelTime,
   ui,
 } from "../../components/ui";
+import { WARNING_LABEL } from "../../lib/format";
+import { ExtraFilesFix } from "./ExtraFilesFix";
 import s from "./Instances.module.css";
 
 const URL_MAX = 512;
@@ -351,6 +353,9 @@ export function BazarrCard({ inst }: { inst: Instance }) {
               )}
             </div>
             <ErrorText error={test.error} />
+            {inst.kind === "radarr" && (
+              <ExtraFilesFix inst={inst} note={WARNING_LABEL.extras_not_imported} />
+            )}
           </>
         ) : (
           <div className={ui.actions}>

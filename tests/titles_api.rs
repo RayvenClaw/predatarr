@@ -192,6 +192,24 @@ async fn the_list_counts_only_the_titles_in_the_instances_languages() {
 }
 
 #[tokio::test]
+async fn the_list_finds_items_that_share_a_title() {
+    let f = fx(true).await;
+    let shared = "/api/v1/titles?status=ambiguous";
+    assert_eq!(f.get(shared).await.body["total"], 0);
+    let added = f.post(&format!("/api/v1/titles/{}/aliases", f.matrix), json!({ "title": "Der Pate" })).await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.raw);
+    f.app.state.titles.rebuild().await.unwrap();
+
+    let both = f.get(shared).await;
+    assert_eq!(both.body["total"], 2, "{}", both.raw);
+    let titles: Vec<&str> = both.body["items"].as_array().unwrap().iter().filter_map(|i| i["title"].as_str()).collect();
+    assert_eq!(titles, ["The Godfather", "The Matrix"]);
+    // With a search, and within an instance, like the other statuses.
+    assert_eq!(f.get(&format!("{shared}&q=matrix")).await.body["total"], 1);
+    assert_eq!(f.get(&format!("{shared}&instance_id={}", f.instance + 1)).await.body["total"], 0);
+}
+
+#[tokio::test]
 async fn an_item_lists_its_aliases_with_their_source() {
     let f = fx(true).await;
     let d = f.get(&format!("/api/v1/titles/{}", f.godfather)).await;

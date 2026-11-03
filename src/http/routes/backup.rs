@@ -50,6 +50,10 @@ use crate::settings::{InstanceSettings, SubtitleFix};
 use crate::titles::library::clean_title;
 use crate::titles::normalize;
 
+fn default_true() -> bool {
+    true
+}
+
 const FORMAT: &str = "predatarr-config";
 const VERSION: u32 = 1;
 const MAX_TARGETS: usize = 200;
@@ -132,6 +136,9 @@ pub struct BackupLink {
     pub priority: Option<i64>,
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Older backups have no such field: on, as every link was then.
+    #[serde(default = "default_true")]
+    pub titles_expand: bool,
 }
 
 /// A title alias or block the user set, with the library item it belongs to.
@@ -330,6 +337,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
                     min_seeders: l.min_seeders,
                     priority: l.priority,
                     tags: serde_json::from_str(&l.tags_json).unwrap_or_default(),
+                    titles_expand: l.titles_expand,
                 })
             })
             .collect();
@@ -657,6 +665,7 @@ impl BackupLink {
             min_seeders: self.min_seeders,
             priority: self.priority,
             tags: self.tags.clone(),
+            titles_expand: self.titles_expand,
         }
     }
 }
@@ -851,6 +860,7 @@ async fn apply(
                 min_seeders: l.min_seeders,
                 priority: l.priority,
                 tags_json: &tags_json,
+                titles_expand: l.titles_expand,
             };
             idb::put_link(&mut *tx, row.id, *instance_id, &settings, now).await?;
         }

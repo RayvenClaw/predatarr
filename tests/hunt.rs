@@ -1925,6 +1925,7 @@ async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
         min_seeders: 1,
         priority: None,
         tags_json: "[]",
+        titles_expand: true,
     };
     idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
     let now = predatarr::now();
@@ -1995,6 +1996,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
         min_seeders: 1,
         priority: None,
         tags_json: "[]",
+        titles_expand: true,
     };
     idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
     assert!(!idx::all_linked_unavailable(&db, h.id, predatarr::now()).await.unwrap());
@@ -2028,6 +2030,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_is_down() {
         min_seeders: 1,
         priority: None,
         tags_json: "[]",
+        titles_expand: true,
     };
     let mut ids = Vec::new();
     for name in ["backing-off", "refused"] {

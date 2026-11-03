@@ -104,6 +104,20 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "downloads/claims",
+    ...page(
+      () => import("../pages/downloads/QualityClaimsPage"),
+      (m) => m.QualityClaimsPage,
+    ),
+  },
+  {
+    path: "streams",
+    ...page(
+      () => import("../pages/streams/StreamsPage"),
+      (m) => m.StreamsPage,
+    ),
+  },
+  {
     path: "logs",
     ...page(
       () => import("../pages/logs/LogsPage"),

@@ -529,13 +529,33 @@ fn summarize_aliases(rows: &mut [MediaListRow], aliases: Vec<sqlx::sqlite::Sqlit
     }
 }
 
-/// Items for the Titles page. `status` is `resolved` (has an alias) or `gap` (has none).
+/// Which items a status filter of the Titles page shows.
+pub enum TitleStatus<'a> {
+    /// Has an alias.
+    Resolved,
+    /// Has none.
+    Gap,
+    /// Shares a title with another item of its instance (the title index knows which).
+    Ambiguous(&'a HashSet<i64>),
+}
+
+impl TitleStatus<'_> {
+    fn keeps(&self, m: &MediaListRow) -> bool {
+        match self {
+            Self::Resolved => m.alias_count > 0,
+            Self::Gap => m.alias_count == 0,
+            Self::Ambiguous(shared) => shared.contains(&m.id),
+        }
+    }
+}
+
+/// Items for the Titles page.
 pub async fn list_media(
     db: &SqlitePool,
     langs: &HashMap<i64, Langs>,
     instance_id: Option<i64>,
     q: Option<&str>,
-    status: Option<&str>,
+    status: Option<&TitleStatus<'_>>,
     limit: i64,
     offset: i64,
 ) -> Result<(Vec<MediaListRow>, i64), sqlx::Error> {
@@ -576,7 +596,7 @@ pub async fn list_media(
         return Ok((rows, total));
     };
     let mut rows = shown_media(db, langs, instance_id, q).await?;
-    rows.retain(|m| (status == "resolved") == (m.alias_count > 0));
+    rows.retain(|m| status.keeps(m));
     let total = rows.len() as i64;
     let skip = usize::try_from(offset).unwrap_or(usize::MAX);
     let take = usize::try_from(limit).unwrap_or(0);
@@ -795,18 +815,16 @@ pub async fn judged_media(db: &SqlitePool, langs: &HashMap<i64, Langs>) -> Resul
     shown_media(db, langs, None, None).await
 }
 
-/// One page of [`judged_media`] by status (`resolved` has an alias, `gap` has none), with the total.
+/// One page of [`judged_media`] by status, with the total.
 pub fn page_by_status(
     all: &[MediaListRow],
     instance_id: Option<i64>,
-    status: &str,
+    status: &TitleStatus<'_>,
     limit: i64,
     offset: i64,
 ) -> (Vec<MediaListRow>, i64) {
-    let shown: Vec<&MediaListRow> = all
-        .iter()
-        .filter(|m| instance_id.is_none_or(|id| id == m.instance_id) && (status == "resolved") == (m.alias_count > 0))
-        .collect();
+    let shown: Vec<&MediaListRow> =
+        all.iter().filter(|m| instance_id.is_none_or(|id| id == m.instance_id) && status.keeps(m)).collect();
     let skip = usize::try_from(offset).unwrap_or(usize::MAX);
     let take = usize::try_from(limit).unwrap_or(0);
     (shown.iter().skip(skip).take(take).map(|m| (*m).clone()).collect(), shown.len() as i64)

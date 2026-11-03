@@ -1,0 +1,44 @@
+/* The first three series colors of TimeChart.module.css, and like there a dash pattern too. */
+.spark {
+  --viz-1: #6d5bff;
+  --viz-2: #e8663a;
+  --viz-3: #12a37a;
+  flex: none;
+  overflow: visible;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .spark {
+    --viz-1: #8b7cff;
+    --viz-2: #d95926;
+    --viz-3: #199e70;
+  }
+}
+
+:root[data-theme="dark"] .spark {
+  --viz-1: #8b7cff;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
+}
+
+.spark polyline {
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.spark polyline[data-tone="0"] {
+  stroke: var(--viz-1);
+}
+
+.spark polyline[data-tone="1"] {
+  stroke: var(--viz-2);
+  stroke-dasharray: 4 3;
+}
+
+.spark polyline[data-tone="2"] {
+  stroke: var(--viz-3);
+  stroke-dasharray: 1 3;
+}

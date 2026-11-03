@@ -376,7 +376,9 @@ mirrors all three, so a running server's judgements can be checked against the r
   `on` also hides rejected releases from interactive searches.
 - **Release filter page** (`/indexers/filter`, Smart Indexing group): per instance the counters (stacked chart per
   day: kept, removed by rule), the recent removals table, and the engine state with the unsupported
-  specifications, so a user can see why little is removed.
+  specifications, so a user can see why little is removed. Below them, while the filter runs, **Try a
+  release** (`explain`: a name, optionally its size, indexer and the query, then the verdict and what every
+  profile answered) and **What it judges with** (`rules`, loaded on opening).
 - **Smart indexing flow:** stage 5 becomes *Working* and links to the page.
 
 ## 9. Interplay

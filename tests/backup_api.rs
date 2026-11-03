@@ -296,7 +296,7 @@ async fn seed_indexer(c: &Ctx, instance: i64) -> i64 {
         .send(
             Method::PUT,
             &format!("/api/v1/instances/{instance}/indexers/{id}"),
-            json!({ "categories": [2040, 2000], "enable_rss": false, "min_seeders": 4, "priority": 9, "tags": ["fast"] }),
+            json!({ "titles_expand": false, "categories": [2040, 2000], "enable_rss": false, "min_seeders": 4, "priority": 9, "tags": ["fast"] }),
         )
         .await;
     assert_eq!(l.status, StatusCode::OK, "{}", l.raw);
@@ -333,6 +333,7 @@ async fn indexers_and_their_links_are_exported_without_keys_or_proxies_and_resto
     assert_eq!(b["links"][0]["instance"], json!("Radarr"));
     assert_eq!(b["links"][0]["categories"], json!([2000, 2040]));
     assert_eq!(b["links"][0]["tags"], json!(["fast"]));
+    assert_eq!(b["links"][0]["titles_expand"], json!(false));
     assert_eq!(export.body["instances"][0]["indexer_sync"]["proxy_url"], json!("http://predatarr:9797"));
 
     // Lose the settings and the link, then restore.
@@ -365,6 +366,7 @@ async fn indexers_and_their_links_are_exported_without_keys_or_proxies_and_resto
         (link["enable_rss"].clone(), link["min_seeders"].clone(), link["priority"].clone(), link["tags"].clone()),
         (json!(false), json!(4), json!(9), json!(["fast"]))
     );
+    assert_eq!(link["titles_expand"], json!(false));
     let sync = c.get(&format!("/api/v1/instances/{inst}/indexer-sync")).await;
     assert_eq!(
         (sync.body["drift_check_hours"].clone(), sync.body["purge_before_hunt"].clone()),

@@ -53,11 +53,12 @@ function LinkForm({
   const [rss, setRss] = useState(link?.enable_rss ?? true);
   const [auto, setAuto] = useState(link?.enable_auto ?? true);
   const [interactive, setInteractive] = useState(link?.enable_interactive ?? true);
+  const [expand, setExpand] = useState(link?.titles_expand ?? true);
   const [seeders, setSeeders] = useState(String(link?.min_seeders ?? 1));
   const [priority, setPriority] = useState(link?.priority != null ? String(link.priority) : "");
   const [cats, setCats] = useState<number[]>(link?.categories ?? []);
   const [tagText, setTagText] = useState((link?.tags ?? []).join(", "));
-  const current = { enabled, rss, auto, interactive, seeders, priority, cats, tagText };
+  const current = { enabled, rss, auto, interactive, expand, seeders, priority, cats, tagText };
   const [start] = useState(current);
   const dirty = JSON.stringify(current) !== JSON.stringify(start);
   useEffect(() => {
@@ -94,6 +95,7 @@ function LinkForm({
             enable_rss: rss,
             enable_auto: auto,
             enable_interactive: interactive,
+            titles_expand: expand,
             min_seeders: seedersN,
             tags,
             ...(priorityN !== null ? { priority: priorityN } : {}),
@@ -149,6 +151,12 @@ function LinkForm({
         <Checkbox label="RSS sync" checked={rss} onChange={setRss} />
         <Checkbox label="Automatic search" checked={auto} onChange={setAuto} />
         <Checkbox label="Interactive search" checked={interactive} onChange={setInteractive} />
+        <Checkbox
+          label="Language title searches"
+          checked={expand}
+          onChange={setExpand}
+          hint="If the instance searches by language titles too. Off saves this indexer's queries; what it finds is still renamed."
+        />
       </fieldset>
       <div className={s.two}>
         {indexer.protocol === "torrent" && (

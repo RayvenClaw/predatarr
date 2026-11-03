@@ -2903,6 +2903,23 @@ export interface paths {
         patch: operations["patch_settings"];
         trace?: never;
     };
+    "/api/v1/usenet/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Running and ended streams and the provider pools, without names or error texts. */
+        get: operations["usenet_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3231,6 +3248,8 @@ export interface components {
             /** Format: int64 */
             priority?: number | null;
             tags?: string[];
+            /** @description Older backups have no such field: on, as every link was then. */
+            titles_expand?: boolean;
         };
         BackupOverride: {
             series_type?: components["schemas"]["SeriesType"] | null;
@@ -3998,6 +4017,28 @@ export interface components {
             };
             /** Format: int64 */
             total: number;
+        };
+        /** @description What the fetcher did since the connections were last set up. */
+        FetchStatus: {
+            cache_bytes: number;
+            cache_capacity_bytes: number;
+            /** Format: int64 */
+            cache_hits: number;
+            /** Format: int64 */
+            fetched: number;
+            /** @description Articles being fetched right now. */
+            in_flight: number;
+            /** Format: int64 */
+            missing: number;
+            /** Format: int64 */
+            retries: number;
+            /** Format: int64 */
+            unavailable: number;
+            /**
+             * Format: int64
+             * @description Times a read waited for a paused provider instead of failing.
+             */
+            waits: number;
         };
         /** @description The two fields as they are, or as the fix leaves them. */
         Fields: {
@@ -5805,6 +5846,8 @@ export interface components {
             priority?: number | null;
             /** @description Up to 10 tag labels: lowercase letters, digits and hyphens. */
             tags?: string[];
+            /** @description Let language titles add text searches here, if the instance has them on. */
+            titles_expand?: boolean;
         };
         LinkOut: {
             /**
@@ -5843,6 +5886,8 @@ export interface components {
             proxy_path: string;
             /** @description Tag labels the synced entry carries (created in the instance when missing). */
             tags: string[];
+            /** @description Language titles may add text searches here, if the instance has them on. */
+            titles_expand: boolean;
         };
         ListStatus: {
             /** Format: int64 */
@@ -6477,6 +6522,41 @@ export interface components {
             /** Format: int64 */
             priority?: number | null;
             username?: string | null;
+        };
+        /** @description One provider's pool right now. */
+        ProviderStatus: {
+            /** @description `closed` (working), `open` (not asked for now) or `half_open` (trying again). */
+            breaker: string;
+            /** Format: int64 */
+            broken_returns: number;
+            /** Format: int64 */
+            dials_failed: number;
+            /** Format: int64 */
+            dials_ok: number;
+            /**
+             * Format: int64
+             * @description While a "try later" answer holds back new connections: milliseconds left.
+             */
+            hold_ms?: number | null;
+            idle: number;
+            in_use: number;
+            /**
+             * Format: int64
+             * @description When the last connection problem happened. Its text is in the log.
+             */
+            last_error_at?: number | null;
+            max_connections: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description While open: milliseconds until it is tried again.
+             */
+            retry_in_ms?: number | null;
+            /**
+             * Format: int64
+             * @description How often it answered "try later".
+             */
+            throttled: number;
         };
         ProxyIn: {
             /** @description Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one. */
@@ -7697,6 +7777,30 @@ export interface components {
             /** Format: int32 */
             width: number;
         };
+        /** @description One stream, running or ended. */
+        StreamRow: {
+            /** Format: int64 */
+            bytes_read: number;
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description When it ended; absent while it runs.
+             */
+            ended_at?: number | null;
+            /** @description `stopped`, `idle`, `settings_changed` or `retried`; absent while it runs. */
+            ended_by?: string | null;
+            /** @description The failure's stable code and the text the player showed. */
+            failure_code?: string | null;
+            failure_message?: string | null;
+            /** @description `ok`, `degraded` or `failed`, once the release was checked. */
+            health?: string | null;
+            id: string;
+            /** @description How the media is posted: `file`, `split`, `rar` or `7z`. */
+            packing?: string | null;
+            /** @description `fetching_nzb`, `probing`, `checking`, `opening`, `ready`, `browse` or `failed`. */
+            phase: string;
+        };
         /** @description How streaming behaves (docs/specs/streaming.md §17.4). */
         StreamSettings: {
             /**
@@ -8181,6 +8285,21 @@ export interface components {
             grabs_per_day?: number | null;
             /** Format: int64 */
             queries_per_day?: number | null;
+        };
+        UsenetStatus: {
+            /** @description Connections are set up on the first stream. */
+            built: boolean;
+            /** Format: int64 */
+            built_at?: number | null;
+            /** @description Newest first, since the server last started: this is kept in memory only. */
+            ended: components["schemas"]["StreamRow"][];
+            fetch?: components["schemas"]["FetchStatus"] | null;
+            /** @description The connections use the provider settings saved now; if not, the next start renews them. */
+            matches_settings: boolean;
+            providers: components["schemas"]["ProviderStatus"][];
+            running: components["schemas"]["StreamRow"][];
+            streams_per_user: number;
+            streams_total: number;
         };
         WebhookEntry: {
             /**
@@ -14967,7 +15086,7 @@ export interface operations {
                 instance_id?: number | null;
                 /** @description Matches the title or any alias. */
                 q?: string | null;
-                /** @description `resolved` or `gap`. */
+                /** @description `resolved`, `gap` or `ambiguous` (shares a title with another item of its instance). */
                 status?: string | null;
                 limit?: number | null;
                 offset?: number | null;
@@ -15501,6 +15620,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    usenet_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsenetStatus"];
                 };
             };
         };

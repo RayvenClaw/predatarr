@@ -646,6 +646,7 @@ mod tests {
             last_synced_at: None,
             last_sync_error: None,
             tags_json: tags.into(),
+            titles_expand: true,
         };
         (ix, link)
     }

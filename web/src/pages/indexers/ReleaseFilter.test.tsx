@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Schemas } from "../../api/client";
 import { instance, SETTINGS } from "../../test/fixtures";
-import { mockApi, type Reply } from "../../test/mockApi";
+import { apiError, mockApi, type Reply } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { fillDays, ReleaseFilterPage } from "./ReleaseFilterPage";
 
@@ -54,6 +54,155 @@ const RECORDING = instance({
   id: 1,
   name: "Radarr",
   settings: { ...SETTINGS, filter_mode: "log" },
+});
+
+const EXPLAINED = {
+  instance_id: 1,
+  verdict: "remove",
+  rule: "below_min_format_score",
+  profile_id: 4,
+  quality: "WEBDL-1080p",
+  group: "GRP",
+  languages: ["German"],
+  item: "The Matrix",
+  revised: false,
+  file: { quality: "HDTV-720p", cf_score: 10, cutoff_not_met: true },
+  profiles: [
+    {
+      id: 4,
+      name: "HD",
+      quality: "allowed",
+      upgrade_allowed: true,
+      min_format_score: 100,
+      cutoff_format_score: 200,
+      min_upgrade_format_score: 1,
+      score_low: 50,
+      score_high: 50,
+      formats: [
+        { id: 1, name: "German", score: 50, matched: "pass", unknown: [] },
+        { id: 2, name: "Bad group", score: -10, matched: "fail", unknown: [] },
+      ],
+      rule: "below_min_format_score",
+      unsure: false,
+      doubts: [],
+    },
+    {
+      id: 5,
+      name: "Any",
+      quality: "unknown",
+      upgrade_allowed: false,
+      min_format_score: 0,
+      cutoff_format_score: 0,
+      min_upgrade_format_score: 1,
+      score_low: 0,
+      score_high: 80,
+      formats: [{ id: 3, name: "x265", score: 80, matched: "unknown", unknown: ["no_group"] }],
+      rule: null,
+      unsure: true,
+      doubts: ["score"],
+    },
+  ],
+};
+
+describe("Release filter tester and rules", () => {
+  const server = (extra = {}) =>
+    mockApi({
+      "GET /instances": { status: 200, body: [RECORDING] },
+      "GET /indexers": { status: 200, body: [{ id: 3, name: "Usenet one" }] },
+      "GET /instances/{id}/release-filter": { status: 200, body: report() },
+      ...extra,
+    });
+
+  it("judges a name and says what each profile answered", async () => {
+    const api = server({
+      "GET /instances/{id}/release-filter/explain": { status: 200, body: EXPLAINED },
+    });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const box = await screen.findByRole("region", { name: "Try a release" });
+    const judge = within(box).getByRole<HTMLButtonElement>("button", { name: "Judge it" });
+    expect(judge.disabled).toBe(true);
+    fireEvent.change(within(box).getByLabelText("Release name"), {
+      target: { value: " The.Matrix.1999.German.1080p.WEB-DL-GRP " },
+    });
+    fireEvent.change(within(box).getByLabelText(/^Size in GiB/), { target: { value: "1.5" } });
+    fireEvent.change(within(box).getByLabelText(/^Indexer/), { target: { value: "3" } });
+    fireEvent.click(judge);
+    // The instance only records, so nothing is really removed.
+    expect(await within(box).findByText("Would be removed")).toBeTruthy();
+    const q = api.find("GET", "/instances/1/release-filter/explain")[0]?.url.searchParams;
+    expect(q?.get("title")).toBe("The.Matrix.1999.German.1080p.WEB-DL-GRP");
+    expect(q?.get("size")).toBe(String(1.5 * 1024 ** 3));
+    expect(q?.get("indexer")).toBe("3");
+    expect(q?.has("query")).toBe(false);
+
+    const rows = within(box).getAllByRole("row");
+    expect(within(rows[1] as HTMLElement).getByText("Allowed")).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText(/German \(\+50\)/)).toBeTruthy();
+    // What did not match is not worth a line.
+    expect(within(rows[1] as HTMLElement).queryByText(/Bad group/)).toBeNull();
+    expect(within(rows[2] as HTMLElement).getByText("0 to 80")).toBeTruthy();
+    expect(within(rows[2] as HTMLElement).getByText(/Not sure: the score depends/)).toBeTruthy();
+    expect(within(rows[2] as HTMLElement).getByText(/x265 \(\+80\), could not tell/)).toBeTruthy();
+  });
+
+  it("refuses a size that is not one and shows a failed judgement", async () => {
+    const api = server({
+      "GET /instances/{id}/release-filter/explain": {
+        status: 404,
+        body: apiError("not_found", "Not here."),
+      },
+    });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const box = await screen.findByRole("region", { name: "Try a release" });
+    fireEvent.change(within(box).getByLabelText("Release name"), { target: { value: "A" } });
+    fireEvent.change(within(box).getByLabelText(/^Size in GiB/), { target: { value: "big" } });
+    fireEvent.submit(within(box).getByRole("button", { name: "Judge it" }));
+    expect(api.find("GET", "/instances/1/release-filter/explain")).toHaveLength(0);
+    fireEvent.change(within(box).getByLabelText(/^Size in GiB/), { target: { value: "" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Judge it" }));
+    expect(await within(box).findByText(/Not here\./)).toBeTruthy();
+  });
+
+  it("loads the rules only when they are opened", async () => {
+    const api = server({
+      "GET /instances/{id}/release-filter/rules": {
+        status: 200,
+        body: {
+          instance_id: 1,
+          in_use: [4],
+          profiles: [
+            {
+              id: 4,
+              name: "HD",
+              upgradeAllowed: true,
+              minFormatScore: 100,
+              cutoffFormatScore: 200,
+              formatItems: [
+                { format: 1, score: 50 },
+                { format: 2, score: 0 },
+              ],
+            },
+          ],
+          formats: [{ id: 1, name: "German", specifications: [{}, {}] }],
+        },
+      },
+    });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const card = await screen.findByRole("region", { name: "Release filter of Radarr" });
+    const summary = await within(card).findByText("What it judges with");
+    expect(api.find("GET", "/instances/1/release-filter/rules")).toHaveLength(0);
+    const details = summary.closest("details") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    const table = await within(card).findByRole("table", {
+      name: "Quality profiles the filter judges with",
+    });
+    const cells = within(table)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    expect(cells).toEqual(["HD", "Yes", "Allowed", "100", "200", "1"]);
+    expect(within(card).getByText(/German \(2 conditions\)/)).toBeTruthy();
+  });
 });
 
 describe("Release filter page", () => {

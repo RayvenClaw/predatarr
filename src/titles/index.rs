@@ -4,7 +4,7 @@
 //! service swaps it in. Matching a release name is a handful of hash probes, one per token
 //! boundary, longest first; there is no work per alias.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::normalize::{self, MAX_TOKENS, Scratch};
 
@@ -264,6 +264,17 @@ impl TitleIndex {
 
     pub fn by_external_id(&self, instance: i64, kind: IdKind, id: u64) -> Option<u32> {
         self.by_id.get(&(instance, kind, id)).copied()
+    }
+
+    /// Items sharing a match key with another item of their instance: a release under that title
+    /// is skipped as [`Why::Ambiguous`] unless a year or a search for the item decides.
+    pub fn sharing_a_title(&self) -> HashSet<i64> {
+        self.by_key
+            .values()
+            .flat_map(HashMap::values)
+            .filter(|slot| slot.len() > 1)
+            .flat_map(|slot| slot.iter().map(|(i, _)| self.items[*i as usize].media_id))
+            .collect()
     }
 
     /// Match the start of a release name against the library of `instance`.
@@ -896,6 +907,21 @@ mod tests {
         assert!(matches!(find(&idx, "Frieren.S01E01.German.DL"), Verdict::Rename { .. }));
         // A title word that happens to follow is not a boundary either.
         assert_eq!(find(&idx, "Der.Pate.Rache.1990.German"), Verdict::NoMatch);
+    }
+
+    #[test]
+    fn items_of_one_instance_that_share_a_title_are_named() {
+        let idx = lib();
+        let shared = idx.sharing_a_title();
+        let godfather = idx.by_media_id(1).map(|i| idx.item(i).media_id).unwrap();
+        assert!(!shared.contains(&godfather), "{shared:?}");
+        assert!(shared.iter().any(|id| idx.by_media_id(*id).is_some_and(|i| idx.item(i).expected == "Dune")));
+        // The same title in two instances is no clash: a release is judged per instance.
+        let mut other = media(1, MediaKind::Movie, "Solaris", Some(1972), vec![]);
+        let mut second = media(2, MediaKind::Movie, "Solaris", Some(1972), vec![]);
+        other.instance_id = 1;
+        second.instance_id = 2;
+        assert!(TitleIndex::build(vec![other, second]).finish().sharing_a_title().is_empty());
     }
 
     #[test]

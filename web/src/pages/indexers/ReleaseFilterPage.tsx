@@ -20,6 +20,7 @@ import {
   Table,
 } from "../../components/ui";
 import { formatCount, formatShare, plural } from "../../lib/format";
+import { FilterRules, FilterTester } from "./FilterTester";
 import s from "./Indexers.module.css";
 import { RULES, ruleText } from "./queries";
 
@@ -152,6 +153,8 @@ function InstanceFilter({ inst, days }: { inst: Instance; days: number }) {
             )}
             <Recent report={r} name={inst.name} />
             <Engine report={r} />
+            <FilterRules id={inst.id} />
+            <FilterTester id={inst.id} recording={recording} />
           </>
         )}
       </div>

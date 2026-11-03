@@ -263,6 +263,11 @@ impl History {
         ring.truncate(HISTORY_CAP);
     }
 
+    /// Each ended session as `f` shows it, newest first.
+    pub fn map<T>(&self, f: impl Fn(&Ended) -> T) -> Vec<T> {
+        self.ring.lock().unwrap_or_else(PoisonError::into_inner).iter().map(f).collect()
+    }
+
     pub fn to_json(&self) -> Vec<serde_json::Value> {
         let ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
         ring.iter().filter_map(|e| serde_json::to_value(e).ok()).collect()

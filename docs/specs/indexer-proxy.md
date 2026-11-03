@@ -847,7 +847,8 @@ different audiences and risks, so the GUI separates them instead of growing the 
   and `purge_before_hunt` are **not** edited there.
 - **Indexers** (list + editor): name, protocol, URL, write-only key, limits, outbound proxy; state
   (`ok`/`degraded`/`disabled`, last error, backoff until), 7-day sparkline of queries, cache hits and
-  errors; Test; per-indexer link matrix (instances × flags, categories).
+  failed searches with their totals (one `GET /indexers/stats?days=7` for the whole list, not one call per
+  indexer); Test; per-indexer link matrix (instances × flags, categories).
 - **Sync** (per instance): level, the address the instance reaches predatarr at, drift check, the
   pre-hunt purge switch, preview diff (add / update / remove / not managed), Sync now with the delete
   guard confirmation, per-entry last error, rotate proxy key (the new key is shown once, never loaded

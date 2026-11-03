@@ -20,12 +20,14 @@ import {
   PageHeader,
   RelTime,
   Select,
+  Table,
   Tile,
   Tiles,
   ui,
   cx,
 } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
+import { Segmented } from "../../components/RangePicker";
 import { AliasesDialog } from "./AliasesDialog";
 import {
   MATCH_TEXT,
@@ -36,9 +38,11 @@ import {
   useRenames,
   useTitles,
   useTitleSources,
+  useTitleStats,
   type ListFilter,
   type MatchResult,
   type TitleItem,
+  type TitleStat,
 } from "./queries";
 import s from "./Titles.module.css";
 
@@ -248,7 +252,7 @@ function Tester() {
   );
 }
 
-const STATUSES = ["resolved", "gap"];
+const STATUSES = ["resolved", "gap", "ambiguous"];
 const MAX_SEARCH = 100;
 
 /** The list filters kept in the URL; a value the page does not know is dropped. */
@@ -325,9 +329,17 @@ function Items() {
               <option value="">All</option>
               <option value="resolved">With a language title</option>
               <option value="gap">Without one</option>
+              <option value="ambiguous">Sharing a title</option>
             </Select>
           </label>
         </div>
+        {status === "ambiguous" && (
+          <p className={cx(ui.hint, ui.flush)}>
+            These share a title with another item of the same instance. A release of that name stays
+            as it is unless its year or a search for one of them decides. Block the title on the one
+            it does not belong to.
+          </p>
+        )}
         <p className={cx(ui.hint, ui.flush)} role="status">
           {searching
             ? "Searching…"
@@ -393,6 +405,104 @@ function Items() {
   );
 }
 
+const STAT_RANGES = [
+  { value: 7, label: "7 days" },
+  { value: 30, label: "30 days" },
+  { value: 90, label: "90 days" },
+];
+
+type StatTotals = Omit<TitleStat, "day" | "instance_id">;
+const NO_STATS: StatTotals = {
+  expanded: 0,
+  extra_queries: 0,
+  renamed: 0,
+  would_rename: 0,
+  ambiguous: 0,
+};
+
+function add(a: StatTotals, b: StatTotals): StatTotals {
+  return {
+    expanded: a.expanded + b.expanded,
+    extra_queries: a.extra_queries + b.extra_queries,
+    renamed: a.renamed + b.renamed,
+    would_rename: a.would_rename + b.would_rename,
+    ambiguous: a.ambiguous + b.ambiguous,
+  };
+}
+
+function Activity() {
+  const [days, setDays] = useState(30);
+  const stats = useTitleStats(days);
+  const instances = useInstances();
+  const names = new Map(instances.data?.map((i) => [i.id, i.name]));
+  const perInstance = new Map<number, StatTotals>();
+  for (const d of stats.data ?? []) {
+    perInstance.set(d.instance_id, add(perInstance.get(d.instance_id) ?? NO_STATS, d));
+  }
+  const rows = [...perInstance].sort((a, b) => a[0] - b[0]);
+  return (
+    <Card aria-label="Title activity">
+      <div className={s.stack}>
+        <div className={ui.cardHeader}>
+          <h2 className={cx(ui.cardTitle, ui.flush)}>Title activity</h2>
+          <Segmented label="Period" options={STAT_RANGES} value={days} onChange={setDays} />
+        </div>
+        <p className={cx(ui.hint, ui.flush)}>
+          What language titles added to the searches of each instance, and what they changed.
+        </p>
+        {stats.isPending && <Loading />}
+        {stats.isError && (
+          <ErrorState
+            stale={!!stats.data}
+            title="Could not load the activity"
+            error={stats.error}
+            onRetry={() => void stats.refetch()}
+          />
+        )}
+        {stats.data && rows.length === 0 && <EmptyState title="Nothing in this period" />}
+        {rows.length > 0 && (
+          <Table aria-label="Activity per instance">
+            <thead>
+              <tr>
+                <th scope="col">Instance</th>
+                <th scope="col" className={ui.num}>
+                  Searches widened
+                </th>
+                <th scope="col" className={ui.num}>
+                  Extra queries
+                </th>
+                <th scope="col" className={ui.num}>
+                  Renamed
+                </th>
+                <th scope="col" className={ui.num}>
+                  Would rename
+                </th>
+                <th scope="col" className={ui.num}>
+                  Left, title shared
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([id, t]) => (
+                <tr key={id}>
+                  <td>
+                    <InstanceLink id={id} names={names} />
+                  </td>
+                  <td className={ui.num}>{formatCount(t.expanded)}</td>
+                  <td className={ui.num}>{formatCount(t.extra_queries)}</td>
+                  <td className={ui.num}>{formatCount(t.renamed)}</td>
+                  <td className={ui.num}>{formatCount(t.would_rename)}</td>
+                  <td className={ui.num}>{formatCount(t.ambiguous)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function Report() {
   const renames = useRenames();
   const instances = useInstances();
@@ -450,6 +560,7 @@ export function TitlesPage() {
       <Sources />
       <Tester />
       <Items />
+      <Activity />
       <Report />
     </>
   );
