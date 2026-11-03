@@ -214,6 +214,46 @@ describe("statistics helpers", () => {
 });
 
 describe("indexer statistics page", () => {
+  it("lists one indexer's days against its daily limits once opened", async () => {
+    const day = (n: number, queries: number, grabs: number) => ({
+      day_start: 1_793_577_600 + n * 86_400,
+      queries,
+      cache_hits: 7,
+      stale_served: 1,
+      grabs,
+      errors: 2,
+    });
+    const api = mockApi({
+      "GET /indexers/stats": answer([stats(), quiet], { days: 7 }),
+      "GET /indexers/{id}/usage": {
+        status: 200,
+        body: { queries_per_day: 100, grabs_per_day: null, days: [day(0, 40, 3), day(1, 100, 9)] },
+      },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
+    const card = await screen.findByRole("region", { name: "Use per day" });
+    expect(api.find("GET", "/indexers/1/usage")).toHaveLength(0);
+    const details = card.querySelector("details") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    const table = await within(card).findByRole("table", { name: "Use per day" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    // Newest first, and the day that used up its limit says so.
+    expect(rows.map((r) => within(r).getAllByRole("cell")[1]?.textContent)).toEqual([
+      "100 of 100 Limit reached",
+      "40 of 100",
+    ]);
+    expect(within(rows[0] as HTMLElement).getAllByRole("cell")[2]?.textContent).toBe("9");
+    expect(api.find("GET", "/indexers/1/usage")[0]?.url.searchParams.get("days")).toBe("7");
+  });
+
+  it("leaves the days out of the hourly view", async () => {
+    mockApi({ "GET /indexers/stats": answer([stats(), quiet], { hours: 24 }) });
+    renderPage(<StatsPage />, { path: "/indexers/stats?hours=24&indexer=1" });
+    await screen.findByRole("list", { name: "Indexer figures" });
+    expect(screen.queryByRole("region", { name: "Use per day" })).toBeNull();
+  });
+
   it("compares every indexer and opens one", async () => {
     const api = mockApi({
       "GET /indexers/stats": answer([stats(), quiet], { days: 30 }),

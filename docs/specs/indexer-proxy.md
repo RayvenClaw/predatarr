@@ -855,7 +855,7 @@ different audiences and risks, so the GUI separates them instead of growing the 
   again).
 - **Cache and health:** size against the bound, times served, per-indexer state, empty by indexer
   or kind. (Daily queries/grabs against limits come with the budgets, I3.)
-- **Statistics** **[built]**: §8.3, a range (24 hours to a year, daily or hourly), a comparison table of every indexer, and per indexer its figures, charts per day, calls by kind and failures by reason.
+- **Statistics** **[built]**: §8.3, a range (24 hours to a year, daily or hourly), a comparison table of every indexer, and per indexer its figures, charts per day, calls by kind and failures by reason. In the daily view, *Day by day* (loaded when opened) lists `GET /indexers/{id}/usage` newest first: queries and downloads against the limits set in predatarr, cache answers, older copies served and failures.
 - **Prowlarr import** **[built]**: the inventory of §11 with portable/blocked, "already added" and an Add button that opens the indexer form prefilled (name, protocol, URL, API path; never the key).
 - Accessibility names are unique across the two areas (Playwright matches substrings; see the
   existing note about "Outcome summary" vs "Summary"). Tests: component tests per page, and a

@@ -1,13 +1,17 @@
-import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useState, type ReactNode } from "react";
+import { api, unwrap } from "../../api/client";
 import { Link, useSearchParams } from "react-router";
 import { RangePicker, Segmented } from "../../components/RangePicker";
 import { TimeChart, type Series } from "../../components/TimeChart";
 import {
   buttonClass,
   Card,
+  Chip,
   cx,
   EmptyState,
   ErrorState,
+  Loading,
   PageHeader,
   RelTime,
   Select,
@@ -19,7 +23,14 @@ import {
   Table,
 } from "../../components/ui";
 import { dayLabel } from "../../lib/chart";
-import { formatCount, formatMs, formatShare, plural, NO_VALUE } from "../../lib/format";
+import {
+  formatCalendarDate,
+  formatCount,
+  formatMs,
+  formatShare,
+  plural,
+  NO_VALUE,
+} from "../../lib/format";
 import {
   CALL_KIND_TEXT,
   FAILURE_TEXT,
@@ -217,6 +228,103 @@ function Comparison({
   );
 }
 
+/** "120" or "120 of 500", with a word once the day reached the limit set in predatarr. */
+function againstLimit(used: number, limit: number | null | undefined) {
+  if (limit == null) return formatCount(used);
+  return (
+    <>
+      {formatCount(used)} of {formatCount(limit)}
+      {used >= limit && (
+        <>
+          {" "}
+          <Chip tone="warn">Limit reached</Chip>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Each UTC day of the range against the indexer's own daily limits, newest first. */
+function UsageTable({ id, days }: { id: number; days: number }) {
+  const usage = useQuery({
+    queryKey: ["indexer-usage", id, days],
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/indexers/{id}/usage", {
+          params: { path: { id }, query: { days } },
+          signal,
+        }),
+      ),
+  });
+  if (usage.isPending) return <Loading />;
+  if (usage.isError) {
+    return (
+      <ErrorState
+        title="Could not load the days"
+        error={usage.error}
+        onRetry={() => void usage.refetch()}
+      />
+    );
+  }
+  const u = usage.data;
+  const rows = [...u.days].reverse();
+  if (rows.length === 0) return <EmptyState title="Nothing used this indexer in this period" />;
+  return (
+    <div className={ui.tableWrap}>
+      <Table aria-label="Use per day">
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            <th scope="col">Queries</th>
+            <th scope="col">Downloads</th>
+            <th scope="col" className={ui.num}>
+              From the cache
+            </th>
+            <th scope="col" className={ui.num}>
+              Older copies
+            </th>
+            <th scope="col" className={ui.num}>
+              Failed
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((d) => (
+            <tr key={d.day_start}>
+              <td>{formatCalendarDate(d.day_start)}</td>
+              <td>{againstLimit(d.queries, u.queries_per_day)}</td>
+              <td>{againstLimit(d.grabs, u.grabs_per_day)}</td>
+              <td className={ui.num}>{formatCount(d.cache_hits)}</td>
+              <td className={ui.num}>{formatCount(d.stale_served)}</td>
+              <td className={ui.num}>{formatCount(d.errors)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    </div>
+  );
+}
+
+/**
+ * The days one by one, against the daily limits set in predatarr. Loaded when opened: the
+ * charts above tell the same story at a glance.
+ */
+function DailyUse({ id, days }: { id: number; days: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card aria-label="Use per day">
+      <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary className={ui.cardTitle}>Day by day</summary>
+        <p className={ui.hint}>
+          Queries that reached the indexer and release downloads per UTC day, against the limits set
+          for it here; answers from the cache count toward neither.
+        </p>
+        {open && <UsageTable id={id} days={days} />}
+      </details>
+    </Card>
+  );
+}
+
 function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDays: number }) {
   const unit = f.hours !== null ? "hour" : "day";
   const searches = i.searches_ok + i.searches_failed;
@@ -320,6 +428,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
           <LimitsHint days={limitDays} />
         </div>
       </Card>
+      {f.hours === null && <DailyUse id={i.id} days={f.days} />}
       <ChartBox
         title={`Response time per ${unit}`}
         description="How long the indexer took to answer the searches that worked."
