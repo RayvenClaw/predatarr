@@ -1148,6 +1148,8 @@ pub struct UsageDay {
     pub grab_checks: i64,
     pub grab_incomplete: i64,
     pub grab_unchecked: i64,
+    /// Grabs refused for the download limit that another linked indexer served (spec §5.9).
+    pub grab_elsewhere: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1190,6 +1192,7 @@ pub async fn indexer_usage(
                 grab_checks: u.grab_checks,
                 grab_incomplete: u.grab_incomplete,
                 grab_unchecked: u.grab_unchecked,
+                grab_elsewhere: u.grab_elsewhere,
             })
             .collect(),
     }))
@@ -1294,6 +1297,9 @@ pub struct IndexerStatsOut {
     /// The completeness check of Usenet grabs (spec §5.8) over the range, counted per UTC day (an
     /// hourly range counts the days it touches).
     pub grab_check: GrabCheckOut,
+    /// Grabs refused for this indexer's download limit that another linked indexer served
+    /// (spec §5.9), counted per UTC day like `grab_check`.
+    pub grabs_elsewhere: i64,
     /// The indexer's 24-hour limits as its answers suggest, over the last `limit_days`.
     pub limits: IndexerLimitsOut,
 }
@@ -1409,7 +1415,7 @@ pub async fn indexer_stats(
         .map(|r| {
             let c = calls.remove(&r.id).unwrap_or_default();
             let l = limits.remove(&r.id).unwrap_or_default();
-            let (checked, incomplete, unchecked) = checks.remove(&r.id).unwrap_or_default();
+            let (checked, incomplete, unchecked, elsewhere) = checks.remove(&r.id).unwrap_or_default();
             let mut total = db::IndexerUsageRow::default();
             let days = (first..=last)
                 .map(|n| {
@@ -1471,6 +1477,7 @@ pub async fn indexer_stats(
                 errors,
                 days,
                 grab_check: GrabCheckOut { checked, incomplete, unchecked },
+                grabs_elsewhere: elsewhere,
                 limits: IndexerLimitsOut {
                     searches: IndexerLimitOut::new(l.searches, r.queries_per_day),
                     downloads: IndexerLimitOut::new(l.downloads, r.grabs_per_day),

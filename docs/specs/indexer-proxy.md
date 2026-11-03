@@ -319,6 +319,36 @@ asks first, with the providers it already has for streaming (`src/indexers/compl
   but whole on another provider SABnzbd has would be refused. Set up the same providers. Sampling can
   miss a release with scattered small gaps; SABnzbd still catches those.
 
+### 5.9 A grab over the download limit comes from another indexer **[built 2026-11-03]**
+
+An indexer that hits its download limit refuses every grab for the rest of its day, while the same
+Usenet post is usually listed on the other indexers too. When `/dl` cannot fetch a release because the limit is spent, by predatarr's own
+`grabs_per_day` (`grab_limit_reached`) or by the indexer's answer (`indexer_rate_limited`: 429 or
+Newznab `500`/`501`), predatarr looks for the same release elsewhere before it answers:
+
+- **Where.** The other enabled indexers of the same protocol linked (link enabled) to the instance
+  the link belongs to, not disabled or backing off, by the link's priority (else the indexer's),
+  at most 3.
+- **How.** One text search per indexer for the release's title reduced to its words (`q` ≤ 256
+  characters), through the cache, the budgets, the breaker and the pacing like any other search, so
+  a recent identical search is a cache hit and costs nothing.
+- **What counts as the same release.** The download link carries, beside the title, the release's
+  size, its info hash and the indexer's own title when language titles renamed it (in the
+  encrypted token; links minted before carry none of it and fall back to the title alone). A
+  candidate matches when both have an info hash and they are equal; otherwise when its title has
+  the same words (case, dots, dashes and underscores aside; a renamed candidate by its own original
+  title) and its size is within 2 % (indexers count the same post's size a little differently: some
+  the encoded articles, some the files). The words alone would match a repost of a different size,
+  the size alone any release; together they name one post. The Usenet message ids would be exact,
+  but they are inside the NZB, which is what the spent limit refuses.
+- **Then.** The match is grabbed from that indexer (its own `grabs_per_day`), checked for
+  completeness like any grab (§5.8), logged as a grab of that indexer for the instance, and served.
+  The refused grab keeps its row with its error. The whole look elsewhere gets 20 s; nothing found
+  (or no time left) is the usual `404`.
+- **Seen.** `grab_elsewhere` per indexer and UTC day (`indexer_usage`, migration `0075`), on the
+  indexer whose limit was spent: `GET /indexers/{id}/usage` and `grabs_elsewhere` in
+  `GET /indexers/stats` (the AI API serves both). The log line names only indexer ids.
+
 ## 6. Index sync
 
 ### 6.1 Levels (per instance)

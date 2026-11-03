@@ -5285,6 +5285,12 @@ export interface components {
             grab_check: components["schemas"]["GrabCheckOut"];
             /** Format: int64 */
             grabs: number;
+            /**
+             * Format: int64
+             * @description Grabs refused for this indexer's download limit that another linked indexer served
+             *     (spec §5.9), counted per UTC day like `grab_check`.
+             */
+            grabs_elsewhere: number;
             /** Format: int64 */
             id: number;
             last_error?: string | null;
@@ -8732,6 +8738,11 @@ export interface components {
              *     let through unchecked (spec §5.8).
              */
             grab_checks: number;
+            /**
+             * Format: int64
+             * @description Grabs refused for the download limit that another linked indexer served (spec §5.9).
+             */
+            grab_elsewhere: number;
             /** Format: int64 */
             grab_incomplete: number;
             /** Format: int64 */

@@ -525,7 +525,8 @@ pub async fn bump_many(db: &SqlitePool, adds: &[(i64, i64, &'static str, i64)]) 
     let mut tx = super::begin_write(db).await?;
     for (id, hour, column, n) in adds {
         let col = match *column {
-            "cache_hits" | "stale_served" | "errors" | "grab_checks" | "grab_incomplete" | "grab_unchecked" => *column,
+            "cache_hits" | "stale_served" | "errors" | "grab_checks" | "grab_incomplete" | "grab_unchecked"
+            | "grab_elsewhere" => *column,
             _ => continue,
         };
         let day = hour.div_euclid(24);
@@ -857,6 +858,7 @@ pub struct UsageRow {
     pub grab_checks: i64,
     pub grab_incomplete: i64,
     pub grab_unchecked: i64,
+    pub grab_elsewhere: i64,
 }
 
 /// Count one `column` (`queries` or `grabs`) for the day, unless it has reached `limit`. One
@@ -908,8 +910,8 @@ pub async fn bump(db: &SqlitePool, id: i64, day: i64, column: &str) -> Result<()
 
 pub async fn usage_since(db: &SqlitePool, id: i64, from_day: i64) -> Result<Vec<UsageRow>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT day, queries, cache_hits, stale_served, grabs, errors, grab_checks, grab_incomplete, grab_unchecked
-         FROM indexer_usage
+        "SELECT day, queries, cache_hits, stale_served, grabs, errors, grab_checks, grab_incomplete, grab_unchecked,
+         grab_elsewhere FROM indexer_usage
          WHERE indexer_id = ? AND day >= ? ORDER BY day",
     )
     .bind(id)
@@ -920,8 +922,8 @@ pub async fn usage_since(db: &SqlitePool, id: i64, from_day: i64) -> Result<Vec<
 
 pub async fn usage_day(db: &SqlitePool, id: i64, day: i64) -> Result<UsageRow, sqlx::Error> {
     Ok(sqlx::query_as(
-        "SELECT day, queries, cache_hits, stale_served, grabs, errors, grab_checks, grab_incomplete, grab_unchecked
-         FROM indexer_usage WHERE indexer_id = ? AND day = ?",
+        "SELECT day, queries, cache_hits, stale_served, grabs, errors, grab_checks, grab_incomplete, grab_unchecked,
+         grab_elsewhere FROM indexer_usage WHERE indexer_id = ? AND day = ?",
     )
     .bind(id)
     .bind(day)
@@ -1093,19 +1095,20 @@ pub struct IndexerUsageRow {
 }
 
 /// Every indexer's completeness checks of `/dl` (spec §5.8) from `from_day` on: indexer →
-/// (checked, incomplete, unchecked). One range read of the day rows.
+/// (checked, incomplete, unchecked, served elsewhere). One range read of the day rows.
 pub async fn grab_checks_since(
     db: &SqlitePool,
     from_day: i64,
-) -> Result<std::collections::HashMap<i64, (i64, i64, i64)>, sqlx::Error> {
-    let rows: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
-        "SELECT indexer_id, SUM(grab_checks), SUM(grab_incomplete), SUM(grab_unchecked) FROM indexer_usage
+) -> Result<std::collections::HashMap<i64, (i64, i64, i64, i64)>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT indexer_id, SUM(grab_checks), SUM(grab_incomplete), SUM(grab_unchecked), SUM(grab_elsewhere)
+         FROM indexer_usage
          WHERE day >= ? GROUP BY indexer_id",
     )
     .bind(from_day)
     .fetch_all(db)
     .await?;
-    Ok(rows.into_iter().map(|(id, a, b, c)| (id, (a, b, c))).collect())
+    Ok(rows.into_iter().map(|(id, a, b, c, d)| (id, (a, b, c, d))).collect())
 }
 
 /// Every indexer's usage counters from `from_day` on.

@@ -22,13 +22,14 @@ use crate::http::AppState;
 use crate::http::auth::PeerIp;
 use crate::http::error::RawResponse;
 use crate::indexers::params::{Kind, Mode, ParamError, Query};
+use crate::indexers::service::LinkSame;
 use crate::indexers::service::{Answered, LinkRefused};
 use crate::indexers::stats;
 use crate::indexers::sync;
 use crate::indexers::upstream::{self, MAGNET_TYPE, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
-use crate::indexers::{combine, complete};
+use crate::indexers::{combine, complete, elsewhere};
 use crate::settings::FilterMode;
 use crate::titles::belongs::{Belongs, ItemNames};
 use crate::titles::index::{Ctx as TitleCtx, MediaKind, Verdict as TitleVerdict};
@@ -592,7 +593,12 @@ impl Ctx<'_> {
         let mut kept = releases.iter_mut().filter(|(_, e)| e.decision == "sent");
         page.releases.retain_mut(|r| {
             let entry = kept.next();
-            match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title, attr(r, "magneturl")) {
+            let same = LinkSame {
+                size: Some(r.size),
+                infohash: attr(r, "infohash"),
+                original_title: attr(r, "predatarr_original_title"),
+            };
+            match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title, attr(r, "magneturl"), same) {
                 Some(token) => {
                     r.link = format!("{base}/dl/{token}");
                     true
@@ -1014,9 +1020,82 @@ async fn download(
         }
         Err(code) => {
             log("error", Some(code));
+            // A spent download limit, ours or the indexer's: the same release from another indexer
+            // linked to this instance (spec §5.9).
+            if matches!(code, "grab_limit_reached" | "indexer_rate_limited")
+                && let Ok(Some(resp)) =
+                    tokio::time::timeout(elsewhere::BUDGET, from_elsewhere(&st, instance_id, &ix, &link, check)).await
+            {
+                return resp;
+            }
             gone()
         }
     }
+}
+
+/// The release `link` names, fetched from another indexer of the same protocol linked to the
+/// instance, when `ix` refused it for its download limit (spec §5.9). Searched by its title through
+/// the cache and budgets like any search; a candidate must be the same release
+/// ([`elsewhere::same`]), and passes the completeness check like a grab of its own.
+async fn from_elsewhere(
+    st: &AppState,
+    instance_id: i64,
+    ix: &IndexerRow,
+    link: &crate::indexers::service::OpenLink,
+    check: bool,
+) -> Option<Response> {
+    let title = link.original_title.as_deref().or(link.title.as_deref())?;
+    let text = elsewhere::query_text(title)?;
+    let want = elsewhere::Wanted { title, size: link.size, infohash: link.infohash.as_deref() };
+    let now = crate::now();
+    let mut candidates: Vec<(i64, IndexerRow)> = Vec::new();
+    for l in db::links_for_instance(&st.db, instance_id).await.ok()? {
+        if !l.enabled || l.indexer_id == ix.id {
+            continue;
+        }
+        let Some(other) = db::get(&st.db, l.indexer_id).await.ok().flatten() else { continue };
+        let usable = other.enabled
+            && other.protocol == ix.protocol
+            && other.state != "disabled"
+            && other.backoff_until.is_none_or(|b| b <= now);
+        if usable {
+            candidates.push((l.priority.unwrap_or(other.priority), other));
+        }
+    }
+    candidates.sort_by_key(|(p, o)| (*p, o.id));
+    let query = Query::parse(&[("t".to_owned(), "search".to_owned()), ("q".to_owned(), text)]).ok()?;
+    for (_, other) in candidates.into_iter().take(elsewhere::MAX_INDEXERS) {
+        let started = std::time::Instant::now();
+        let Ok((page, _)) = st.indexers.search(&other, &query).await else { continue };
+        let Some(r) = page.releases.iter().find(|r| elsewhere::same(&want, r)) else { continue };
+        let Some(url) = st.indexers.stored_url(other.id, &r.link) else { continue };
+        let Ok(file) = grab(st, &other, &url, attr(r, "magneturl")).await else { continue };
+        if check
+            && file.content_type != MAGNET_TYPE
+            && !checked_whole(st, &other, file_key(other.id, &url), &file.body).await
+        {
+            continue;
+        }
+        st.indexers.count(ix.id, "grab_elsewhere");
+        st.indexers.log_request(RequestAdd {
+            at: crate::now(),
+            instance_id: Some(instance_id),
+            indexer_id: other.id,
+            kind: "grab",
+            source: "arr",
+            query: None,
+            title: link.title.clone(),
+            origin: file.origin,
+            error: None,
+            ms: stats::millis(started.elapsed()),
+            releases: 0,
+            filtered: 0,
+            extras: 0,
+        });
+        tracing::info!(indexer = ix.id, from = other.id, "a grab over the download limit came from another indexer");
+        return Some(served(file.body, &file.content_type, &format!("release.{}", file_ext(&other))));
+    }
+    None
 }
 
 /// Whether `/dl` checks Usenet releases for completeness: the setting is on and a provider is

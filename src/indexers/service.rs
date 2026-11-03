@@ -1274,10 +1274,11 @@ impl Indexers {
         stored_link: &str,
         title: &str,
         magnet: Option<&str>,
+        same: LinkSame<'_>,
     ) -> Option<String> {
         let url = self.stored_url(indexer_id, stored_link)?;
         let magnet = magnet.filter(|_| !xml::is_magnet(&url));
-        self.mint(url, title, magnet, LINK_TTL_SECS, &dl_aad(instance_id, indexer_id))
+        self.mint(url, title, magnet, same, LINK_TTL_SECS, &dl_aad(instance_id, indexer_id))
     }
 
     /// What a token holds, if it is genuine and for this pair and has not expired.
@@ -1290,7 +1291,7 @@ impl Indexers {
     /// link to; the page offers the magnet itself.
     pub fn mint_manual_link(&self, indexer_id: i64, stored_link: &str, title: &str) -> Option<String> {
         let url = self.stored_url(indexer_id, stored_link).filter(|u| !xml::is_magnet(u))?;
-        self.mint(url, title, None, MANUAL_LINK_TTL_SECS, &manual_dl_aad(indexer_id))
+        self.mint(url, title, None, LinkSame::default(), MANUAL_LINK_TTL_SECS, &manual_dl_aad(indexer_id))
     }
 
     pub fn open_manual_link(&self, indexer_id: i64, token: &str) -> Option<OpenLink> {
@@ -1298,18 +1299,32 @@ impl Indexers {
     }
 
     /// The link of a cached release, unsealed.
-    fn stored_url(&self, indexer_id: i64, stored_link: &str) -> Option<String> {
+    pub(crate) fn stored_url(&self, indexer_id: i64, stored_link: &str) -> Option<String> {
         let blob = hex::decode(stored_link)?;
         let url = self.key.decrypt(&blob, &cache_link_aad(indexer_id)).ok()?;
         String::from_utf8(url.to_vec()).ok()
     }
 
-    fn mint(&self, url: String, title: &str, magnet: Option<&str>, ttl: i64, aad: &[u8]) -> Option<String> {
+    fn mint(
+        &self,
+        url: String,
+        title: &str,
+        magnet: Option<&str>,
+        same: LinkSame<'_>,
+        ttl: i64,
+        aad: &[u8],
+    ) -> Option<String> {
         let payload = serde_json::to_vec(&LinkPayload {
             u: url,
             e: crate::now() + ttl,
             n: Some(title.chars().take(LINK_TITLE_MAX).collect()),
             m: magnet.map(str::to_owned),
+            s: same.size.filter(|s| *s > 0),
+            h: same
+                .infohash
+                .filter(|h| h.len() <= 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_ascii_lowercase),
+            o: same.original_title.filter(|o| *o != title).map(|o| o.chars().take(LINK_TITLE_MAX).collect()),
         })
         .ok()?;
         Some(hex::encode(self.key.encrypt(&payload, aad)))
@@ -1323,7 +1338,7 @@ impl Indexers {
         let plain = self.key.decrypt(&blob, aad).map_err(|_| LinkRefused::Forged)?;
         let p: LinkPayload = serde_json::from_slice(&plain).map_err(|_| LinkRefused::Forged)?;
         if p.e > crate::now() {
-            Ok(OpenLink { url: p.u, title: p.n, magnet: p.m })
+            Ok(OpenLink { url: p.u, title: p.n, magnet: p.m, size: p.s, infohash: p.h, original_title: p.o })
         } else {
             Err(LinkRefused::Expired { title: p.n })
         }
@@ -1334,6 +1349,14 @@ impl Indexers {
     }
 }
 
+/// What a link carries to find its release on another indexer (spec §5.9).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LinkSame<'a> {
+    pub size: Option<u64>,
+    pub infohash: Option<&'a str>,
+    pub original_title: Option<&'a str>,
+}
+
 /// What a genuine download link holds.
 pub struct OpenLink {
     /// The upstream URL.
@@ -1342,6 +1365,11 @@ pub struct OpenLink {
     pub title: Option<String>,
     /// The release's magnet, for when the file cannot be had.
     pub magnet: Option<String>,
+    /// What identifies the release elsewhere (spec §5.9); `None` in older links.
+    pub size: Option<u64>,
+    pub infohash: Option<String>,
+    /// The indexer's own title when the answer carried a renamed one.
+    pub original_title: Option<String>,
 }
 
 /// Why a download link does not open.
@@ -1369,6 +1397,14 @@ struct LinkPayload {
     /// The release's magnet, when it has one beside a file link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     m: Option<String>,
+    /// The release's size and info hash, and the indexer's own title when the answer renamed it:
+    /// what finds the same release on another indexer (spec §5.9). Absent in older links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    s: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    h: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    o: Option<String>,
 }
 
 /// The first byte of a cache body that [`Indexers::pack`] wrote. Bodies from before are the JSON
