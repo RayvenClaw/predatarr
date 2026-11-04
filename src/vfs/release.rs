@@ -19,6 +19,7 @@ use super::read::{Composite, ReadAt};
 use super::recall::{FILE_LIMIT, KnownFile, Recall, Tape};
 use super::sevenz::{self, SevenZipError};
 use super::sevenzcrypt::AesInfo;
+use super::zip::{Zip, ZipError};
 use crate::usenet::fetch::{FetchError, Fetcher};
 use crate::usenet::nzb::{Nzb, NzbFile, Password};
 use crate::usenet::pool::{Dialer, Priority};
@@ -38,6 +39,9 @@ const MAX_7Z_PROBED: usize = 200;
 const MAX_RAR_FILES: usize = 100_000;
 /// Files of a RAR release looked into, the largest first. Each costs a read.
 const MAX_RAR_PROBED: usize = 2000;
+/// ZIP files of a release opened, and their entries looked into (the largest first): each costs reads.
+const MAX_ZIPS: usize = 8;
+const MAX_ZIP_PROBED: usize = 64;
 
 fn skipped_by_name(f: &NzbFile) -> bool {
     f.name_from_subject()
@@ -91,6 +95,7 @@ pub enum Packing {
     Split,
     Rar,
     SevenZip,
+    Zip,
 }
 
 impl Packing {
@@ -100,6 +105,7 @@ impl Packing {
             Packing::Split => "split",
             Packing::Rar => "rar",
             Packing::SevenZip => "7z",
+            Packing::Zip => "zip",
         }
     }
 }
@@ -594,9 +600,38 @@ pub async fn assemble_outcome<D: Dialer>(
         }
     }
 
+    // A ZIP file holds the film: stored, so it seeks as the posted file does, or deflated. A .epub is a
+    // ZIP too but is a book, left for the browser; a ZIP that cannot be read does not end the search.
+    let mut zip_refusal: Option<ReleaseError> = None;
+    let zips = probed.iter().filter(|p| {
+        p.kind == Kind::Zip && !p.names.iter().any(|n| detect::split_part(n).is_some() || detect::epub_by_name(n))
+    });
+    for p in zips.take(MAX_ZIPS) {
+        let volume: Arc<Vec<MediaFile>> = Arc::new(vec![media_file(p)]);
+        match from_zip(&(Arc::clone(&p.file) as Arc<dyn ReadAt>), progress, &volume).await {
+            Ok(Some(unpacked)) => {
+                consumed.insert(p.nzb_index);
+                truncated |= unpacked.truncated;
+                archived.extend(unpacked.members);
+                if let Some(best) = best_video(&archived) {
+                    let contents = catalog(&archived, &consumed, truncated);
+                    return Ok(Outcome::Playable(release_of(best, &gaps, &files, &contents)?));
+                }
+            }
+            Ok(None) => {}
+            Err(why) => {
+                zip_refusal.get_or_insert(why);
+            }
+        }
+    }
+
     let contents = catalog(&archived, &consumed, truncated);
     if let Some(best) = best_video(&contents.entries) {
         return Ok(Outcome::Playable(release_of(best, &gaps, &files, &contents)?));
+    }
+    // Nothing played: a ZIP that was refused (encrypted, an unsupported method) is the reason worth giving.
+    if let Some(why) = zip_refusal {
+        return Err(why);
     }
     Ok(Outcome::Browse(contents))
 }
@@ -681,6 +716,67 @@ async fn from_sevenz(
         (false, Some(r)) => Err(r),
         (false, None) if unconfirmed => Err(ReleaseError::WrongPassword),
         (false, None) => Ok(listed),
+    }
+}
+
+/// What a ZIP file holds, for a release that posts its film in one. `Ok(None)`: the bytes are no ZIP
+/// at all, so the file stays what it was (a plain file). The film is usually stored, not deflated
+/// (video does not compress), which keeps every seek as cheap as in the posted file; a deflated one
+/// is decoded front to back like a compressed RAR member.
+async fn from_zip(
+    source: &Arc<dyn ReadAt>,
+    progress: &Progress,
+    files: &Arc<Vec<MediaFile>>,
+) -> Result<Option<Listed>, ReleaseError> {
+    let zip = match Zip::open(Arc::clone(source)).await {
+        Ok(z) => z,
+        Err(ZipError::NotZip) => return Ok(None),
+        Err(e) => return Err(zip_error(e)),
+    };
+    let mut candidates: Vec<&super::zip::ZipEntry> = zip.entries.iter().filter(|e| !e.is_dir()).collect();
+    let truncated = candidates.len() > MAX_ZIP_PROBED;
+    largest_first(&mut candidates, MAX_ZIP_PROBED, |e| e.size);
+    progress.enter(Stage::Contents, candidates.len());
+    let mut members: Vec<Entry> = Vec::new();
+    let mut refusal: Option<ReleaseError> = None;
+    for e in candidates {
+        progress.advance();
+        let opened = match zip.open_entry(e).await {
+            Ok(f) => f,
+            Err(ZipError::Unsupported(m)) => {
+                refusal.get_or_insert(ReleaseError::Unsupported(format!("ZIP: {m}")));
+                continue;
+            }
+            Err(other) => return Err(zip_error(other)),
+        };
+        let mut head = [0u8; HEAD_LEN];
+        let got = opened.read_at(0, &mut head).await.map_err(|e| ReleaseError::Corrupt(e.to_string()))?;
+        let head = head.get(..got).unwrap_or_default();
+        let packed = Packed { packing: Packing::Zip, compressed: e.is_compressed(), encrypted: false };
+        members.push(entry_of(
+            &e.name,
+            e.size,
+            (detect::sniff(head), detect::sniff_image(head)),
+            packed,
+            1,
+            opened,
+            files,
+        ));
+    }
+    let listed = Listed { members, truncated };
+    match (listed.members.iter().any(|m| m.class == Class::Video), refusal) {
+        (false, Some(r)) => Err(r),
+        _ => Ok(Some(listed)),
+    }
+}
+
+fn zip_error(e: ZipError) -> ReleaseError {
+    match e {
+        // Said plainly: encryption is the one thing in a ZIP that cannot be read.
+        ZipError::Unsupported("encryption") => ReleaseError::Unsupported("an encrypted ZIP archive".into()),
+        ZipError::Unsupported(m) => ReleaseError::Unsupported(format!("ZIP: {m}")),
+        ZipError::NotZip | ZipError::Read => ReleaseError::Corrupt("a ZIP file cannot be read".into()),
+        other => ReleaseError::Corrupt(other.to_string()),
     }
 }
 
@@ -1367,5 +1463,81 @@ mod tests {
         assert!(!format!("{nzb:?}").contains("very-secret-1"));
         let e = assemble(&nzb, &fetcher(&s), 0).await.err().unwrap();
         assert!(!format!("{e:?} {e}").contains("very-secret-1"));
+    }
+
+    // ---- a film in a ZIP file (docs/specs/streaming.md, ZIP) --------------------------------------
+
+    use crate::vfs::zip::tests::{build, build64};
+
+    #[tokio::test]
+    async fn a_film_stored_in_a_zip_plays_and_seeks_in_the_posted_file() {
+        let s = MockServer::new();
+        let film = fake_mkv(40_000);
+        let zip = build(&[("Film/readme.txt", b"read me read me read me", true), ("Film/film.mkv", &film, false)]);
+        let nzb = nzb(vec![
+            post_file(&s, "n-", "movie.nfo", b"just text, nothing to play here", 700),
+            post_file(&s, "z-", "film.zip", &zip, 5000),
+        ]);
+        let r = assemble(&nzb, &fetcher(&s), 2).await.unwrap();
+        assert_eq!((r.name.as_str(), r.kind), ("Film/film.mkv", Kind::Ebml));
+        assert_eq!(r.packed, Packed { packing: Packing::Zip, compressed: false, encrypted: false });
+        assert_eq!(read_all(&r).await, film);
+        assert_eq!(r.media_files.len(), 1, "the zip is the posted file the media comes from");
+        let mut b = [0u8; 50];
+        r.media.read_at(30_000, &mut b).await.unwrap();
+        assert_eq!(b[..], film[30_000..30_050]);
+    }
+
+    #[tokio::test]
+    async fn a_film_deflated_in_a_zip_plays_front_to_back() {
+        let s = MockServer::new();
+        let film = fake_mkv(30_000);
+        let zip = build(&[("film.mkv", &film, true)]);
+        let r = assemble(&nzb(vec![post_file(&s, "z-", "film.zip", &zip, 5000)]), &fetcher(&s), 2).await.unwrap();
+        assert_eq!(r.packed, Packed { packing: Packing::Zip, compressed: true, encrypted: false });
+        assert_eq!(read_all(&r).await, film);
+    }
+
+    #[tokio::test]
+    async fn a_zip64_film_plays() {
+        let s = MockServer::new();
+        let film = fake_mkv(20_000);
+        let zip = build64(&[("film.mkv", &film, false)]);
+        let r = assemble(&nzb(vec![post_file(&s, "z-", "film.zip", &zip, 5000)]), &fetcher(&s), 2).await.unwrap();
+        assert_eq!(read_all(&r).await, film);
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_zip_is_refused_in_plain_words() {
+        let s = MockServer::new();
+        let mut zip = build(&[("film.mkv", &fake_mkv(10_000), false)]);
+        let dir = zip.windows(4).position(|w| w == 0x0201_4b50u32.to_le_bytes()).unwrap();
+        zip[dir + 8] |= 1;
+        let e = assemble(&nzb(vec![post_file(&s, "z-", "film.zip", &zip, 5000)]), &fetcher(&s), 2).await.err().unwrap();
+        assert_eq!(e, ReleaseError::Unsupported("an encrypted ZIP archive".into()));
+    }
+
+    #[tokio::test]
+    async fn a_zip_of_documents_is_listed_not_played_and_an_epub_is_left_alone() {
+        let s = MockServer::new();
+        let zip = build(&[("notes/a.txt", b"aaaaaaaaaaaaaaaa", true), ("notes/b.txt", b"bbbbbbbbbbbbbbbbbbb", false)]);
+        let nzb = nzb(vec![post_file(&s, "z-", "notes.zip", &zip, 5000), post_file(&s, "e-", "book.epub", &zip, 5000)]);
+        match assemble_outcome(&nzb, &fetcher(&s), 2, &Progress::default(), &Recall::default()).await.unwrap() {
+            Outcome::Browse(c) => {
+                let names: Vec<&str> = c.entries.iter().map(|e| e.name.as_str()).collect();
+                assert!(names.contains(&"notes/a.txt") && names.contains(&"notes/b.txt"), "{names:?}");
+                assert!(names.contains(&"book.epub"), "the epub stays a book: {names:?}");
+                assert!(!names.contains(&"notes.zip"), "the opened zip is its members");
+            }
+            Outcome::Playable(_) => panic!("no video here"),
+        }
+    }
+
+    #[tokio::test]
+    async fn bytes_that_are_no_zip_stay_a_plain_file() {
+        let s = MockServer::new();
+        let files = vec![post_file(&s, "z-", "x.zip", b"PK\x03\x04 not really a zip at all.........", 700)];
+        let e = assemble(&nzb(files), &fetcher(&s), 0).await.err().unwrap();
+        assert_eq!(e, ReleaseError::Unsupported("the release is a zip archive".into()));
     }
 }
