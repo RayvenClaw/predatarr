@@ -39,6 +39,7 @@ pub mod stream;
 pub mod stream_files;
 pub mod stream_own;
 pub mod stream_status;
+pub mod stream_subs;
 pub mod system;
 pub mod targets;
 pub mod titles;

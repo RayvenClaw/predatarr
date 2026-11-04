@@ -366,6 +366,9 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::positions::set_entry_watched))
         .routes(routes!(routes::stream::download_video))
         .routes(routes!(routes::stream::unlock_stream))
+        .routes(routes!(routes::stream_subs::upload))
+        .routes(routes!(routes::stream_subs::saved))
+        .routes(routes!(routes::stream_subs::forget))
         .routes(routes!(routes::stream_files::list_files))
         .routes(routes!(routes::stream_files::play_file))
         .routes(routes!(routes::stream_files::browse_files))
@@ -761,6 +764,7 @@ async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Res
         Some("/api/v1/backup/config") if post => RESTORE_MAX_BYTES,
         Some(p) if post && routes::hooks::is_hook_path(p) => HOOK_MAX_BYTES,
         Some(routes::stream_own::PATH) if post => routes::stream_own::BODY_MAX_BYTES,
+        Some(p) if post && routes::stream_subs::is_upload_path(p) => routes::stream_subs::BODY_MAX_BYTES,
         Some(p) if put && routes::nzb_library::is_image_path(p) => routes::nzb_library::IMAGE_BODY_MAX_BYTES,
         Some(p) if (post || put) && p.starts_with("/api/v1/proxies") => PROXY_MAX_BYTES,
         _ => MAX_BODY_BYTES,

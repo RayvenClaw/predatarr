@@ -15,14 +15,17 @@ use tokio::task::AbortHandle;
 use super::diag::{
     BrowseSummary, Counters, FailureDiag, HealthSummary, History, NzbSummary, PhaseStamp, ReleaseSummary, SessionDiag,
 };
+use super::sidesubs::{self, SideTrack};
 use super::source::{Fetched, Keep, NzbSource, StorePassword, Unlocked};
 use crate::remux::avi::AviError;
+use crate::remux::chapters::{self, Chapter};
 use crate::remux::codec::CodecError;
 use crate::remux::flv::FlvError;
 use crate::remux::mkv::{MkvError, Track};
 use crate::remux::mp4::Mp4Error as Mp4ReadError;
 use crate::remux::playlist;
 use crate::remux::segmenter::{OpenOptions, Stream, StreamError};
+use crate::remux::subfile;
 use crate::usenet::cache::ByteLru;
 use crate::usenet::fetch::{FetchSnapshot, Fetcher};
 use crate::usenet::nzb::{Nzb, Password};
@@ -248,6 +251,10 @@ struct Ready {
     subs: Vec<Track>,
     /// Image subtitle tracks (PGS, VobSub), decoded to pictures (docs/specs/streaming.md §25).
     pictures: Vec<Track>,
+    /// Subtitle files of the release, offered after the text tracks (§38): track `subs.len() + j`.
+    side: Vec<SideTrack>,
+    /// Chapters of the video file, on the playlist's timeline (§39).
+    chapters: Vec<Chapter>,
 }
 
 /// What image subtitle track `k` shows over one video segment.
@@ -337,6 +344,19 @@ pub struct StreamSubtitle {
     pub name: String,
     pub default: bool,
     pub forced: bool,
+    /// A subtitle file of the release, not a track of the video file (§38).
+    pub external: bool,
+}
+
+/// A chapter of the video file, for the seek bar and the chapter menu (§39).
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StreamChapter {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    /// Plain text from the file, cleaned: control and direction characters removed, 120 characters.
+    pub title: String,
+    /// `intro`, `recap` or `credits` when the title says so (a button offers to skip it).
+    pub skip: Option<&'static str>,
 }
 
 /// What the pre-playback check found, for the player to show.
@@ -364,6 +384,7 @@ pub struct StreamReady {
     /// Image subtitles (PGS, VobSub): pictures from `/pictures/{index}`, laid over the film by the
     /// player, since HLS carries text only.
     pub image_subtitles: Vec<StreamSubtitle>,
+    pub chapters: Vec<StreamChapter>,
     pub release_name: String,
     /// What the browser files this release's playback position under: it says nothing about the
     /// release, so a release name never stays behind in the browser's storage.
@@ -388,6 +409,7 @@ impl StreamReady {
         self.release_name.clear();
         self.audio.iter_mut().for_each(|a| a.name.clear());
         self.subtitles.iter_mut().for_each(|s| s.name.clear());
+        self.chapters.iter_mut().for_each(|c| c.title.clear());
         self
     }
 }
@@ -693,6 +715,12 @@ impl Session {
         });
     }
 
+    /// What the video's timeline is shifted by, in milliseconds (subtitle files are moved by it, §38).
+    /// `None` until the stream is ready.
+    pub fn shift_ms(&self) -> Option<u64> {
+        self.ready().map(|r| r.stream.shift_ticks() / 90)
+    }
+
     /// The NZB behind this stream, once it arrived.
     pub fn source(&self) -> Option<Arc<NzbSource>> {
         lock(&self.source).clone()
@@ -737,7 +765,14 @@ impl Session {
                         // Some headroom: a stream that only just keeps up stalls on any hiccup.
                         slow: r.health.mbps > 0.0 && r.health.mbps < bitrate * 1.2,
                     },
-                    subtitles: r.subs.iter().enumerate().map(|(index, t)| subtitle_info(index, t)).collect(),
+                    subtitles: r
+                        .subs
+                        .iter()
+                        .enumerate()
+                        .map(|(index, t)| subtitle_info(index, t))
+                        .chain(r.side.iter().enumerate().map(|(j, t)| side_info(r.subs.len().saturating_add(j), t)))
+                        .collect(),
+                    chapters: r.chapters.iter().map(stream_chapter).collect(),
                     image_subtitles: r.pictures.iter().enumerate().map(|(index, t)| subtitle_info(index, t)).collect(),
                     release_name: r.release_name.clone(),
                     resume_key: String::new(),
@@ -916,6 +951,16 @@ impl Session {
                     uri: format!("subs/{k}.m3u8"),
                 }
             })
+            .chain(r.side.iter().enumerate().map(|(j, t)| {
+                let k = r.subs.len().saturating_add(j);
+                playlist::SubRendition {
+                    name: t.name.clone(),
+                    language: t.language.clone(),
+                    default: false,
+                    forced: t.forced,
+                    uri: format!("subs/{k}.m3u8"),
+                }
+            }))
             .collect();
         let subs = playlist::distinct_renditions(subs);
         Some(playlist::master_playlist(&playlist::variant_for(&r.stream, r.file_bytes, audio), audio, &subs))
@@ -925,17 +970,29 @@ impl Session {
     pub fn subtitle_playlist(&self, k: usize) -> Option<String> {
         let r = self.ready()?;
         let durations: Vec<u64> = (0..r.stream.segment_count()).filter_map(|n| r.stream.segment_ms(n)).collect();
-        (k < r.subs.len()).then(|| playlist::subtitle_playlist(&durations, k))
+        (k < r.subs.len().saturating_add(r.side.len())).then(|| playlist::subtitle_playlist(&durations, k))
     }
 
     /// Subtitle track `k` over segment `n` as a WebVTT document, or `Err` if it cannot be had in
     /// time. `None` if there is no such thing.
     pub async fn subtitle_segment(&self, k: usize, n: usize) -> Option<Result<String, ()>> {
         let r = self.ready()?;
-        let track = r.subs.get(k)?;
         if n >= r.stream.segment_count() {
             return None;
         }
+        if k >= r.subs.len() {
+            // A subtitle file: its cues are in memory, nothing is read.
+            let side = r.side.get(k.saturating_sub(r.subs.len()))?;
+            let from: u64 = (0..n).filter_map(|i| r.stream.segment_ms(i)).sum();
+            let to = if n.saturating_add(1) >= r.stream.segment_count() {
+                u64::MAX
+            } else {
+                from.saturating_add(r.stream.segment_ms(n)?)
+            };
+            let from = if n == 0 { 0 } else { from };
+            return Some(Ok(subfile::to_webvtt(&side.cues, from, to, r.stream.shift_ticks() / 90)));
+        }
+        let track = r.subs.get(k)?;
         let built = in_time(SUBTITLE_LIMIT, async {
             // The video is usually on its way through the same clusters: reading them here too
             // would fetch them twice.
@@ -1826,6 +1883,8 @@ async fn open_release<D: Dialer>(
             let clean = gap_bytes(&release.gaps) == 0;
             let subs = stream.subtitle_tracks();
             let pictures = stream.image_tracks();
+            let side = Box::pin(sidesubs::collect(&release.contents, &release.name)).await;
+            let chapters = stream.chapters();
             s.progress.enter(Stage::Idle, 0);
             if clean && remember {
                 *lock(&s.recall) = Some(recall);
@@ -1839,6 +1898,8 @@ async fn open_release<D: Dialer>(
                 health,
                 subs,
                 pictures,
+                side,
+                chapters,
             })));
             Opening::Ready
         }
@@ -1850,7 +1911,34 @@ async fn open_release<D: Dialer>(
 }
 
 fn subtitle_info(index: usize, t: &Track) -> StreamSubtitle {
-    StreamSubtitle { index, language: t.language.clone(), name: t.name.clone(), default: t.default, forced: t.forced }
+    StreamSubtitle {
+        index,
+        language: t.language.clone(),
+        name: t.name.clone(),
+        default: t.default,
+        forced: t.forced,
+        external: false,
+    }
+}
+
+fn side_info(index: usize, t: &SideTrack) -> StreamSubtitle {
+    StreamSubtitle {
+        index,
+        language: t.language.clone(),
+        name: t.name.clone(),
+        default: false,
+        forced: t.forced,
+        external: true,
+    }
+}
+
+fn stream_chapter(c: &Chapter) -> StreamChapter {
+    StreamChapter {
+        start_ms: c.start_ms,
+        end_ms: c.end_ms,
+        title: c.title.clone(),
+        skip: c.skip.map(chapters::Skip::name),
+    }
 }
 
 impl Session {
@@ -2561,6 +2649,65 @@ mod tests {
         assert_eq!(text.matches("-->").count(), 2, "each cue in one segment: {text}");
         assert!(s.subtitle_segment(3, 0).await.is_none());
         assert!(s.subtitle_segment(0, r.segments).await.is_none());
+    }
+
+    const CHAPTERED: &[u8] = include_bytes!("../../tests/fixtures/chapters/chapters.mkv");
+
+    #[tokio::test]
+    async fn subtitle_files_of_the_release_are_extra_tracks_after_the_embedded_ones() {
+        let (srv, sessions) = rig(Limits::default());
+        let srt = "1\n00:00:00,500 --> 00:00:02,000\n<font color=\"red\">Hallo</font> Welt\n\n2\n00:00:04,500 --> 00:00:05,000\nSp\u{e4}t\n";
+        let nzb = Nzb::new(vec![
+            post_file(&srv, "f-", "Film.2020.mkv", H264, 20_000),
+            post_file(&srv, "s-", "Film.2020.de.srt", srt.as_bytes(), 20_000),
+            // another folder's file and a picture format are not offered
+            post_file(&srv, "x-", "Film.2020.sub", b"not text", 20_000),
+        ]);
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let r = wait_ready(&s).await.ready.unwrap();
+        assert_eq!(r.subtitles.len(), 2, "{:?}", r.subtitles);
+        assert!(!r.subtitles[0].external);
+        let side = &r.subtitles[1];
+        assert_eq!(
+            (side.index, side.external, side.language.as_str(), side.name.as_str()),
+            (1, true, "deu", "German (file)")
+        );
+        let master = s.master_playlist(Some(0)).unwrap();
+        assert!(master.contains("URI=\"subs/1.m3u8\"") && master.contains("LANGUAGE=\"deu\""), "{master}");
+        assert!(s.subtitle_playlist(1).unwrap().contains("1-0.vtt"));
+        assert!(s.subtitle_playlist(2).is_none());
+        let mut text = String::new();
+        for n in 0..r.segments {
+            let vtt = s.subtitle_segment(1, n).await.unwrap().unwrap();
+            assert!(vtt.starts_with("WEBVTT"), "{vtt}");
+            text.push_str(&vtt);
+        }
+        assert_eq!(text.matches("-->").count(), 2, "each cue in exactly one segment: {text}");
+        assert!(text.contains("Hallo Welt") && !text.contains("font") && text.contains("Sp\u{e4}t"), "{text}");
+        assert!(s.subtitle_segment(2, 0).await.is_none());
+        // Names of tracks stay out of the diagnostics' copy.
+        assert!(s.info().ready.unwrap().without_names().subtitles.iter().all(|t| t.name.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn chapters_of_the_film_reach_the_ready_info_without_names_in_the_diagnostics() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = Nzb::new(vec![post_file(&srv, "c-", "Film.2020.mkv", CHAPTERED, 20_000)]);
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let r = wait_ready(&s).await.ready.unwrap();
+        let got: Vec<(&str, Option<&str>)> = r.chapters.iter().map(|c| (c.title.as_str(), c.skip)).collect();
+        assert_eq!(
+            got,
+            [
+                ("Recap", Some("recap")),
+                ("Opening", Some("intro")),
+                ("Episode <i>one</i>", None),
+                ("End Credits", Some("credits"))
+            ]
+        );
+        assert!(r.chapters.windows(2).all(|w| w[0].end_ms == w[1].start_ms), "{:?}", r.chapters);
+        assert!(r.chapters.iter().all(|c| c.end_ms > c.start_ms));
+        assert!(r.without_names().chapters.iter().all(|c| c.title.is_empty()));
     }
 
     #[tokio::test]

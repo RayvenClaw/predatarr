@@ -110,6 +110,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     ],
     subtitles: [],
     image_subtitles: [],
+    chapters: [],
     health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
     video_converted: false,
     missing_articles: 0,
@@ -467,8 +468,15 @@ describe("status, position and lock screen", () => {
     const withPictures = (over: Partial<Ready> = {}) =>
       ready({
         image_subtitles: [
-          { index: 0, language: "eng", name: "English", default: false, forced: false },
-          { index: 1, language: "deu", name: "", default: false, forced: false },
+          {
+            index: 0,
+            language: "eng",
+            name: "English",
+            default: false,
+            forced: false,
+            external: false,
+          },
+          { index: 1, language: "deu", name: "", default: false, forced: false, external: false },
         ],
         ...over,
       });
@@ -531,7 +539,14 @@ describe("status, position and lock screen", () => {
       setup(
         withPictures({
           image_subtitles: [
-            { index: 1, language: "deu", name: "Forced", default: false, forced: true },
+            {
+              index: 1,
+              language: "deu",
+              name: "Forced",
+              default: false,
+              forced: true,
+              external: false,
+            },
           ],
         }),
       );
@@ -544,7 +559,14 @@ describe("status, position and lock screen", () => {
       setup(
         withPictures({
           image_subtitles: [
-            { index: 0, language: "eng", name: "English", default: true, forced: false },
+            {
+              index: 0,
+              language: "eng",
+              name: "English",
+              default: true,
+              forced: false,
+              external: false,
+            },
           ],
         }),
       );

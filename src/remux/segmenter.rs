@@ -556,6 +556,10 @@ pub trait StreamBackend: Send + Sync {
     fn subtitle_segment<'a>(&'a self, _track: &'a Track, n: usize) -> BoxFuture<'a, Result<String, StreamError>> {
         Box::pin(std::future::ready(Err(StreamError::NoSuchSegment(n))))
     }
+    /// The chapters of the file on the playlist's timeline (docs/specs/streaming.md §39).
+    fn chapters(&self) -> Vec<super::chapters::Chapter> {
+        Vec::new()
+    }
     /// The image subtitle tracks (only Matroska has them yet).
     fn image_tracks(&self) -> Vec<Track> {
         Vec::new()
@@ -579,6 +583,10 @@ pub trait StreamBackend: Send + Sync {
 }
 
 impl StreamBackend for MkvStream {
+    fn chapters(&self) -> Vec<super::chapters::Chapter> {
+        // Chapter times are the file's own; the video's timeline is shifted like subtitles are.
+        super::chapters::finish(self.index.chapters.clone(), self.duration_ms(), self.shift_ticks() / 90)
+    }
     fn video(&self) -> &Track {
         MkvStream::video(self)
     }
@@ -706,6 +714,9 @@ impl StreamBackend for AviStream {
 }
 
 impl StreamBackend for Mp4Stream {
+    fn chapters(&self) -> Vec<super::chapters::Chapter> {
+        super::chapters::finish(self.file().chapters.clone(), Mp4Stream::duration_ms(self), 0)
+    }
     fn video(&self) -> &Track {
         Mp4Stream::video(self)
     }
@@ -936,6 +947,11 @@ impl Stream {
 
     pub fn image_tracks(&self) -> Vec<Track> {
         self.inner.image_tracks()
+    }
+
+    /// The chapters of the file (§39), on the playlist's timeline.
+    pub fn chapters(&self) -> Vec<super::chapters::Chapter> {
+        self.inner.chapters()
     }
 
     pub async fn image_segment(&self, track: &Track, n: usize) -> Result<Vec<super::imgsub::Cue>, StreamError> {

@@ -169,6 +169,22 @@ pub async fn rekey(db: &SqlitePool, old: &SecretKey, new: &SecretKey) -> Result<
             None => return Err(Error::Unreadable { table: "nzb_start", id }),
         }
     }
+    let subs: Vec<(i64, i64, Vec<u8>)> =
+        sqlx::query_as("SELECT id, entry_id, body_enc FROM nzb_subtitle").fetch_all(&mut *tx).await?;
+    for (id, entry, blob) in subs {
+        match reseal(old, new, &blob, &crate::db::nzb_subtitle::aad(entry)) {
+            Some(Moved::Resealed(sealed)) => {
+                sqlx::query("UPDATE nzb_subtitle SET body_enc = ? WHERE id = ?")
+                    .bind(sealed)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                report.resealed += 1;
+            }
+            Some(Moved::Already) => report.already += 1,
+            None => return Err(Error::Unreadable { table: "nzb_subtitle", id }),
+        }
+    }
 
     for table in ["cache_body", "cache_entry", "file_cache"] {
         report.cache_rows +=
@@ -183,6 +199,9 @@ pub async fn rekey(db: &SqlitePool, old: &SecretKey, new: &SecretKey) -> Result<
 /// `table.column` of every sealed column [`rekey`] moves.
 pub fn sealed_columns() -> Vec<String> {
     let mut all: Vec<String> = BY_ID.iter().map(|s| format!("{}.{}", s.table, s.blob)).collect();
-    all.extend(["nzb_library.body_enc", "nzb_library.password_enc", "nzb_start.facts_enc"].map(String::from));
+    all.extend(
+        ["nzb_library.body_enc", "nzb_library.password_enc", "nzb_start.facts_enc", "nzb_subtitle.body_enc"]
+            .map(String::from),
+    );
     all
 }

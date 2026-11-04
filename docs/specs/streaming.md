@@ -2385,3 +2385,114 @@ caps in bytes per second.
 - **Proof:** `usenet::quota` and `usenet::fetch` tests, `tests/usenet_api.rs`, `UsenetCard.test.tsx`,
   `Streams.test.tsx`. Unverified: a real block account, and that the provider's own byte count
   matches the encoded bytes counted here (they should agree within headers).
+
+## 38. Subtitle files: in the release, and from the viewer
+
+Text tracks inside the video file are §10. Two more sources of subtitles are added, both plain text
+files; both end as WebVTT with the same cleaning (§10: three tags survive, styling, positions and
+drawings are dropped, `-->` is broken).
+
+### 38.1 Files in the release (`stream::sidesubs`, `remux::subfile`)
+
+When a video is opened, the release's file list (§22) is searched for `.srt`, `.vtt`, `.ass` and
+`.ssa` files that belong to it, and each is offered as one more subtitle track after the video's own,
+marked `external: true` in `StreamReady.subtitles`. The master playlist lists them like any other
+text track (`subs/{k}.m3u8`, `subs/{k}-{n}.vtt`, `k` continuing after the embedded ones), so the
+player needs nothing new. This also gives an MP4 release subtitles: MP4's own text tracks (`tx3g`,
+`mov_text`) are not read.
+
+| Topic | Decision |
+|---|---|
+| Which files | Next to the video (same folder, root included), or inside a folder called `Subs`, `Sub`, `Subtitles` or `Subtitle` that sits in the video's folder, at any depth below it (`Subs/Show.S01E01/2_English.srt`). With more than one video in the release (a season pack) the file's path must also contain the video's name. At most 16 files, each at most 2 MiB. |
+| Not offered | `.sub` and `.idx` (VobSub pictures; the player's own VobSub path is §25 and works on the video's tracks), `.sup`, `.smi`, `.sbv`, anything that parses to no cue. No path of its own exists for those in a release, so none is invented. |
+| Language | From the file name, with the table `lang.rs` already uses for Bazarr: `Movie.de.srt`, `Movie.German.forced.srt`, `2_English.srt`, `movie_fr.srt`. A word of four letters or more ("English") counts anywhere; a two or three letter code only as a segment of its own, so "It.Follows" is not Italian. `forced`, `foreign` set the forced flag, `sdh`, `cc`, `hoh` are labelled SDH. Unknown: `und`. |
+| Menu text | The language's English name and where it came from: `German (forced) (file)`. The file name is never shown or sent: it names the release. |
+| Reading | Each file is read once when the video opens, 6 s at most per file, in the order of the list; one that cannot be read is left out. It adds a few small reads to the opening and nothing to playback. |
+| Characters | A byte order mark decides UTF-8 or UTF-16. Without one, valid UTF-8 is taken as it is and anything else is read as Windows-1252, which is what old SRT files are. |
+| Formats | SRT and WebVTT: any block with a timing line (`-->`), cue settings after the end time ignored, `NOTE`/`STYLE`/`REGION` skipped. ASS/SSA: the `[Events]` `Format:` line says which fields are start, end and text; `Dialogue:` lines only; styles are never read. Up to 50 000 cues; cues with no text or no length are dropped. |
+| Timing | A cue belongs to the segment its start falls in, like §10, and is moved by the video timeline's shift (`Stream::shift_ticks / 90` ms). Nothing is read for a segment: the cues are in memory. |
+| Delay | The subtitle tuner (§32) moves them like any other track. |
+
+### 38.2 Files from the viewer
+
+On the player, "Add subtitles" takes a file from the viewer's own disk. The browser sends it as hex in
+JSON, as every upload does (the CSRF rule), `POST /api/v1/stream/{id}/subtitle-file`
+`{ name, data, save }`. The server converts it (the same parser; the name picks the format, a name
+without a known extension is looked at) and answers with the cues as JSON on the playlist's timeline,
+which the page adds to the video as a text track (`video.addTextTrack`, `VTTCue`). 1 MiB at most
+(2 MiB of hex), names up to 255 characters without control characters; 400 for a file that holds no
+cue, 413 for too much, 409 `not_ready` before the stream is ready.
+
+- **Session only** is the default: the server keeps nothing. The track is gone when the page is.
+- **Keep with the library entry** (`save: true`, offered only for a stream whose NZB is in the
+  library): the file is sealed (XChaCha20-Poly1305, AAD `nzb_subtitle:<entry id>`) into the table
+  `nzb_subtitle` (migration 0101), without its name (it often names the film), with the guessed language
+  and the forced flag. At most 8 per entry, they go with the entry. `GET /stream/{id}/saved-subtitles`
+  returns them converted for any later start of that entry, which the page adds as tracks switched off;
+  `DELETE /stream/{id}/saved-subtitles/{sid}` forgets one. 409 `not_saved` if the NZB is not in the
+  library, 409 `subtitles_full` past 8. The AI API gets no new field: the files' text and names are not
+  logged, and nothing about them is in the request log.
+- Cues keep the cleaning of §10, so the page puts them into the video as `VTTCue.text` (which parses
+  the three tags and entities) and never as HTML.
+
+### 38.3 Online subtitle search is not built
+
+Searching OpenSubtitles or similar from the player would send the release's name (or a file hash) to
+a third-party service for every film watched. That breaks the rule that manual searches, grabs and
+streams are never named outside predatarr (§13), and there is no way to
+make the call without naming the film. The viewer can fetch a file in another tab and add it
+with 38.2; there is no link to any such site in the player.
+
+### 38.4 Tests
+
+- `remux::subfile`: SRT with BOM and CRLF, sloppy times, tags and `{\an8}`; WebVTT with header, notes,
+  styles, settings; ASS with comma text, overrides, drawings, comments, backwards times; UTF-16 and
+  Windows-1252; every limit; a cue that tries to carry `-->` or tags; segment slicing and the shift;
+  language guesses.
+- `stream::sidesubs`, `stream::session`: path rules; a release with a loose `.srt` has the track in
+  the master playlist, its playlist and its segments, and nothing is offered for `.sub`.
+- `http`: the upload converts, refuses a file with no cues, a long name and too much, saves only for a
+  saved NZB, caps at 8, lists and forgets, and is owner-only.
+- Web: refusal rules, the track added with its cues, the others switched off, saved files kept off.
+- Not run in a real browser: `addTextTrack` with cue markup in Chrome, Firefox and Safari.
+
+## 39. Chapters
+
+MKV and MP4 files can carry chapters. They are read when the file is opened and sent in
+`StreamReady.chapters` as a list `{ start_ms, end_ms, title, skip }` (at most 500), on the playlist's
+timeline (shifted like subtitles). Nothing is added to the playlists: a JSON list is enough for the
+page, and a WebVTT chapters track would need a request per player.
+
+### 39.1 Sources
+
+| Container | Where | Notes |
+|---|---|---|
+| Matroska | the `Chapters` element (before the first cluster, else through the SeekHead), the default edition (else the first not hidden); atoms may nest, parent first, to depth 4 | enabled and not hidden atoms only; the English or undetermined `ChapString`, else the first; times are nanoseconds. Ordered editions that point at other files are not followed. The element is read up to 2 MiB; damage ends the list, never the stream. |
+| MP4 / MOV | the Nero `chpl` box in `moov/udta` (100 ns units); else the text track that a `tref/chap` reference names (each sample is one title, 16-bit length then text) | the first 500 samples, 4 KiB each |
+
+Not read: the chapter segments of a `.xml` sidecar, DVD or Blu-ray chapter lists, MPEG-TS and AVI
+(they carry none a browser would show).
+
+### 39.2 What is shown
+
+- A strip above the control bar, cut at the chapter boundaries, the current chapter lit; a press seeks
+  to that chapter. The Video.js skin's own time slider is not touched.
+- A "Chapters" menu with every chapter and its start time.
+- A **Skip intro**, **Skip recap** or **Skip credits** button while such a chapter plays. It seeks to the
+  end of that chapter and hides in its last second. It is a fixed list of words matched whole against
+  the lower-cased title: recap (`recap`, `previously`), intro (`intro`, `opening`, `op`, `op1`..`op99`),
+  credits (`credits`, `ending`, `outro`, `ed`, `ed1`..`ed99`), in that order, so "Opening Credits"
+  is an intro. An intro or recap longer than 5 minutes is a scene that happens to be called "Opening", so
+  it gets no button; credits only after 60 % of the film. No audio or picture analysis: a file without
+  named chapters has no button.
+- Titles are untrusted text: control, zero-width and direction-changing characters are removed, white space
+  is collapsed, they stop at 120 characters, an empty one becomes "Chapter N". The page shows them as
+  text, never as markup. They are cleared in the diagnostics' copy of the stream (§13): the AI API
+  has none.
+
+### 39.3 Tests
+
+`remux::chapters` (words, limits, ordering, the skip rules), `remux::mkv` (a fixture made with ffmpeg
+and a hand-built EBML with nested, hidden, disabled atoms and two editions), `remux::mp4` (the same fixture as `chpl`
+and as a chapter track, each alone), `stream::session` (chapters reach the ready info, none in the diagnostics), web (`chapters.test.ts`).
+Fixtures: `tests/fixtures/chapters/gen.sh`. Not run in a real browser: the strip's layout over the skin.

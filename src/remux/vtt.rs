@@ -96,6 +96,11 @@ fn clean(payload: &[u8], format: Format) -> Option<String> {
         Format::Plain => srt_text(&raw),
         Format::WebVtt => raw.into_owned(),
     };
+    finish(&text)
+}
+
+/// Lines of cue text, escaped and trimmed; `None` if nothing is left.
+fn finish(text: &str) -> Option<String> {
     let mut lines: Vec<String> = Vec::new();
     for line in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
         let esc = escape_line(line);
@@ -105,6 +110,26 @@ fn clean(payload: &[u8], format: Format) -> Option<String> {
         }
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The cue text of a subtitle file's SRT block (docs/specs/streaming.md §38), made safe like a block's.
+pub(super) fn srt_cue(raw: &str) -> Option<String> {
+    finish(&srt_text(raw))
+}
+
+/// The cue text of a subtitle file's WebVTT cue payload.
+pub(super) fn vtt_cue(raw: &str) -> Option<String> {
+    finish(raw)
+}
+
+/// The cue text of an ASS/SSA `Dialogue:` line's last field.
+pub(super) fn ass_cue(body: &str) -> Option<String> {
+    finish(&ass_text(body).replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " "))
+}
+
+/// `HH:MM:SS.mmm`, for the other subtitle modules.
+pub(super) fn stamp(ms: u64) -> String {
+    timestamp(ms)
 }
 
 /// An ASS line without its override blocks, and without what they switch to drawing: the text

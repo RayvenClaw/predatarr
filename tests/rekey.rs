@@ -176,6 +176,23 @@ async fn seed(
         .await
         .unwrap();
 
+    // A subtitle file saved with the entry, sealed to its entry.
+    let sub_aad = predatarr::db::nzb_subtitle::aad(1);
+    out.push((
+        "nzb_subtitle",
+        "id",
+        1,
+        "body_enc",
+        b"1\n00:00:01,000 --> 00:00:02,000\nHi\n".to_vec(),
+        sub_aad.clone(),
+    ));
+    exec(
+        db,
+        "INSERT INTO nzb_subtitle (id, entry_id, created_at, language, forced, bytes, body_enc) VALUES (1, 1, 1, 'eng', 0, 1, ?)",
+        vec![k.encrypt(b"1\n00:00:01,000 --> 00:00:02,000\nHi\n", &sub_aad)],
+    )
+    .await;
+
     // The cache: sealed under the old key too, and deleted.
     exec(db, "INSERT INTO cache_entry (key, indexer_id, kind, bytes, created_at, fresh_until, stale_until, last_hit_at) VALUES (?, 1, 'search', 1, 1, 1, 1, 1)", vec![vec![1u8; 32]]).await;
     exec(db, "INSERT INTO cache_body (key, body) VALUES (?, ?)", vec![vec![1u8; 32], k.encrypt(b"x", b"cachebody")])

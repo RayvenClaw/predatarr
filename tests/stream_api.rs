@@ -1864,3 +1864,91 @@ async fn a_saved_nzb_is_checked_against_the_providers_and_says_ok_partly_or_expi
         StatusCode::UNAUTHORIZED
     );
 }
+
+// ---- subtitle files from the viewer (docs/specs/streaming.md §38.2) ----
+
+#[tokio::test]
+async fn subtitle_files_are_uploaded_converted_saved_listed_and_forgotten() {
+    let r = rig(true).await;
+    let nzb = post_many(&r.news, "own-", &[("Film.2020.mkv", FILM)]);
+    let started = r.app.send(post("/api/v1/stream/nzb", json!({ "text": nzb })).cookie(&r.cookie)).await;
+    let sid = started.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&sid).await["phase"], "ready");
+    let path = format!("/api/v1/stream/{sid}/subtitle-file");
+    let srt = "1\n00:00:01,000 --> 00:00:02,500\n<font color=red>Hallo</font> <i>Welt</i> & Co\n";
+    let up = |name: &str, bytes: &[u8], save: bool| {
+        let data = predatarr::hex::encode(bytes);
+        r.app.send(post(&path, json!({ "name": name, "data": data, "save": save })).cookie(&r.cookie))
+    };
+
+    // Converted for the page, not kept.
+    let ok = up("Film.2020.de.srt", srt.as_bytes(), false).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    assert_eq!((ok.body["language"].as_str(), ok.body["name"].as_str()), (Some("deu"), Some("German (added)")));
+    assert_eq!(ok.body["id"], Value::Null);
+    let cue = &ok.body["cues"][0];
+    assert_eq!(cue["text"], "Hallo <i>Welt</i> &amp; Co");
+    assert!(cue["start_ms"].as_u64().unwrap() >= 1000 && cue["end_ms"].as_u64() > cue["start_ms"].as_u64());
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nzb_subtitle").fetch_one(&r.app.state.db).await.unwrap();
+    assert_eq!(kept, 0, "a session-only file is never stored");
+
+    // Refused: no cue, an unknown kind, a bad name, bad hex, too large; nothing without a login.
+    assert_eq!(up("a.srt", b"nothing here", false).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(up("a.sub", b"\x00\x01", false).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(up(&"n".repeat(300), srt.as_bytes(), false).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(up("a\nb.srt", srt.as_bytes(), false).await.status, StatusCode::BAD_REQUEST);
+    let bad_hex = r.app.send(post(&path, json!({ "name": "a.srt", "data": "zz" })).cookie(&r.cookie)).await;
+    assert_eq!(bad_hex.status, StatusCode::BAD_REQUEST);
+    assert_eq!(up("a.srt", &vec![b'a'; (1 << 20) + 1], false).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let anon = r.app.send(post(&path, json!({ "name": "a.srt", "data": "00" }))).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    let nothing = r
+        .app
+        .send(post("/api/v1/stream/nope/subtitle-file", json!({ "name": "a.srt", "data": "00" })).cookie(&r.cookie))
+        .await;
+    assert_eq!(nothing.status, StatusCode::NOT_FOUND);
+
+    // Keeping it needs the NZB in the library.
+    let early = up("Film.2020.de.srt", srt.as_bytes(), true).await;
+    assert_eq!((early.status, early.code()), (StatusCode::CONFLICT, "not_saved"));
+    let saved = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
+    assert!(saved.status.is_success(), "{}", saved.raw);
+    let kept = up("Film.2020.de.srt", srt.as_bytes(), true).await;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.raw);
+    let sub_id = kept.body["id"].as_i64().unwrap();
+
+    // Sealed, nameless, and back on the next ask.
+    let (language, body): (String, Vec<u8>) =
+        sqlx::query_as("SELECT language, body_enc FROM nzb_subtitle").fetch_one(&r.app.state.db).await.unwrap();
+    assert_eq!(language, "deu");
+    assert!(!body.windows(5).any(|w| w == b"Hallo"), "the stored file is sealed");
+    let list = r.get(&format!("/api/v1/stream/{sid}/saved-subtitles")).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    assert_eq!(list.body["subtitles"][0]["id"], sub_id);
+    assert_eq!(list.body["subtitles"][0]["cues"][0]["text"], "Hallo <i>Welt</i> &amp; Co");
+
+    // At most eight per entry.
+    for _ in 0..7 {
+        assert_eq!(up("x.de.srt", srt.as_bytes(), true).await.status, StatusCode::OK);
+    }
+    let full = up("x.de.srt", srt.as_bytes(), true).await;
+    assert_eq!((full.status, full.code()), (StatusCode::CONFLICT, "subtitles_full"));
+
+    // Forgotten one at a time.
+    let del = |id: i64| {
+        r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{sid}/saved-subtitles/{id}")).cookie(&r.cookie))
+    };
+    assert_eq!(del(sub_id).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(del(sub_id).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        r.get(&format!("/api/v1/stream/{sid}/saved-subtitles")).await.body["subtitles"].as_array().unwrap().len(),
+        7
+    );
+
+    // They go with the entry, and the AI API sees no text of them.
+    let entry = saved.body["id"].as_i64().unwrap();
+    let gone = r.app.send(req(Method::DELETE, &format!("/api/v1/nzb-library/{entry}")).cookie(&r.cookie)).await;
+    assert!(gone.status.is_success(), "{}", gone.raw);
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nzb_subtitle").fetch_one(&r.app.state.db).await.unwrap();
+    assert_eq!(left, 0);
+}

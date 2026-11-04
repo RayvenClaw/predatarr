@@ -8,6 +8,7 @@ const MAX_INFO: u64 = 64 << 10;
 const MAX_SEEK_HEAD: u64 = 64 << 10;
 const MAX_TRACKS: u64 = 4 << 20;
 const MAX_CUES: u64 = 64 << 20;
+const MAX_CHAPTERS: u64 = 2 << 20;
 const MAX_EBML_HEADER: u64 = 1 << 10;
 /// Top-level elements walked before the first cluster.
 const MAX_TOP_LEVEL: usize = 1000;
@@ -107,6 +108,8 @@ pub struct MkvIndex {
     pub tracks: Vec<Track>,
     /// Sorted by time.
     pub cues: Vec<CuePoint>,
+    /// The default edition's chapters, in milliseconds of the file's own time (docs/specs/streaming.md §39).
+    pub chapters: Vec<super::chapters::Raw>,
 }
 
 impl MkvIndex {
@@ -178,6 +181,7 @@ pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
     let mut info = None;
     let mut tracks = None;
     let mut cues = None;
+    let mut chapters = None;
     let mut seeks: Vec<(u32, u64)> = Vec::new();
     let mut pos = segment_start;
     for _ in 0..MAX_TOP_LEVEL {
@@ -195,6 +199,8 @@ pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
             ebml::INFO => info = Some(read_vec(src, body_off, size, MAX_INFO).await?),
             ebml::TRACKS => tracks = Some(read_vec(src, body_off, size, MAX_TRACKS).await?),
             ebml::CUES => cues = Some(read_vec(src, body_off, size, MAX_CUES).await?),
+            // Chapters are a nicety: too big or unreadable, the film still plays.
+            ebml::CHAPTERS => chapters = read_vec(src, body_off, size, MAX_CHAPTERS).await.ok(),
             _ => {}
         }
         pos = body_off.checked_add(size).ok_or(MkvError::Corrupt("offset"))?;
@@ -216,6 +222,16 @@ pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
         }
     }
 
+    if chapters.is_none()
+        && let Some(&(_, rel)) = seeks.iter().find(|(sid, _)| *sid == ebml::CHAPTERS)
+        && let Some(at) = segment_start.checked_add(rel)
+        && let Ok(h) = head_at(src, at).await
+        && h.id == ebml::CHAPTERS
+        && let Some(size) = h.size
+    {
+        chapters = read_vec(src, at.saturating_add(h.head_len as u64), size, MAX_CHAPTERS).await.ok();
+    }
+    let chapters = chapters.map(|b| parse_chapters(&b)).unwrap_or_default();
     let (timecode_scale, duration) = parse_info(&info.ok_or(MkvError::Corrupt("no Info"))?)?;
     let tracks = parse_tracks(&tracks.ok_or(MkvError::Corrupt("no Tracks"))?)?;
     let mut cues = parse_cues(&cues.ok_or(MkvError::NoCues)?, segment_start, segment_end)?;
@@ -223,7 +239,7 @@ pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
     if cues.is_empty() {
         return Err(MkvError::NoCues);
     }
-    Ok(MkvIndex { is_webm, segment_start, segment_end, timecode_scale, duration, tracks, cues })
+    Ok(MkvIndex { is_webm, segment_start, segment_end, timecode_scale, duration, tracks, cues, chapters })
 }
 
 /// Largest cluster read in one piece (a 4K remux cluster of a few seconds is tens of MB).
@@ -279,6 +295,76 @@ pub async fn next_cluster_pos(src: &dyn ReadAt, index: &MkvIndex, from: u64) -> 
             pos.checked_add(h.head_len as u64).and_then(|p| p.checked_add(size)).ok_or(MkvError::Corrupt("offset"))?;
     }
     Err(MkvError::Corrupt("too many elements between clusters"))
+}
+
+/// Atoms nested inside each other are read this deep.
+const MAX_CHAPTER_DEPTH: u8 = 4;
+/// Atoms read from one file.
+const MAX_ATOMS: usize = 5_000;
+
+/// The chapters of the default edition (else the first that is not hidden): enabled, not hidden
+/// atoms, nested ones after their parent. Times are nanoseconds in the file. Damage ends the list.
+fn parse_chapters(body: &[u8]) -> Vec<super::chapters::Raw> {
+    let editions: Vec<&[u8]> =
+        children(body).filter_map(Result::ok).filter(|e| e.id == ebml::EDITION_ENTRY).map(|e| e.body).collect();
+    let flag = |ed: &[u8], id: u32| children(ed).filter_map(Result::ok).find(|e| e.id == id).and_then(|e| uint(e.body));
+    let chosen = editions
+        .iter()
+        .find(|ed| flag(ed, ebml::EDITION_FLAG_DEFAULT) == Some(1) && flag(ed, ebml::EDITION_FLAG_HIDDEN) != Some(1))
+        .or_else(|| editions.iter().find(|ed| flag(ed, ebml::EDITION_FLAG_HIDDEN) != Some(1)));
+    let mut out = Vec::new();
+    if let Some(ed) = chosen {
+        atoms(ed, 0, &mut out);
+    }
+    out
+}
+
+fn atoms(body: &[u8], depth: u8, out: &mut Vec<super::chapters::Raw>) {
+    for atom in children(body).filter_map(Result::ok).filter(|e| e.id == ebml::CHAPTER_ATOM) {
+        if out.len() >= MAX_ATOMS {
+            return;
+        }
+        let (mut start, mut end, mut hidden, mut enabled) = (None, None, false, true);
+        let mut titles: Vec<(String, String)> = Vec::new();
+        for e in children(atom.body).filter_map(Result::ok) {
+            match e.id {
+                ebml::CHAPTER_TIME_START => start = uint(e.body),
+                ebml::CHAPTER_TIME_END => end = uint(e.body),
+                ebml::CHAPTER_FLAG_HIDDEN => hidden = uint(e.body) == Some(1),
+                ebml::CHAPTER_FLAG_ENABLED => enabled = uint(e.body) != Some(0),
+                ebml::CHAPTER_DISPLAY => {
+                    let mut title = String::new();
+                    let mut lang = String::from("eng");
+                    for d in children(e.body).filter_map(Result::ok) {
+                        match d.id {
+                            ebml::CHAP_STRING => title = text(d.body),
+                            ebml::CHAP_LANGUAGE => lang = text(d.body),
+                            _ => {}
+                        }
+                    }
+                    titles.push((lang, title));
+                }
+                _ => {}
+            }
+        }
+        if let Some(start) = start.filter(|_| enabled && !hidden) {
+            // The English (or undetermined) title, else the first.
+            let title = titles
+                .iter()
+                .find(|(l, _)| matches!(l.as_str(), "eng" | "und"))
+                .or_else(|| titles.first())
+                .map(|(_, t)| t.clone())
+                .unwrap_or_default();
+            out.push(super::chapters::Raw {
+                start_ms: start.checked_div(1_000_000).unwrap_or(0),
+                end_ms: end.map(|e| e.checked_div(1_000_000).unwrap_or(0)),
+                title,
+            });
+        }
+        if depth < MAX_CHAPTER_DEPTH {
+            atoms(atom.body, depth.saturating_add(1), out);
+        }
+    }
 }
 
 fn parse_seek_head(body: &[u8]) -> Vec<(u32, u64)> {
@@ -665,6 +751,47 @@ mod tests {
         let t = parse_track(&[uint_el(ebml::TRACK_NUMBER, 1), enc].concat()).unwrap();
         assert_eq!(t.unsupported, Some("encrypted track"));
         assert!(parse_track(&uint_el(ebml::TRACK_TYPE, 1)).is_err(), "no number");
+    }
+
+    const CHAPTERED: &[u8] = include_bytes!("../../tests/fixtures/chapters/chapters.mkv");
+
+    #[tokio::test]
+    async fn chapters_are_read_from_the_default_edition() {
+        let idx = index(CHAPTERED).await;
+        let got: Vec<(u64, Option<u64>, &str)> =
+            idx.chapters.iter().map(|c| (c.start_ms, c.end_ms, c.title.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (0, Some(1200), "Recap"),
+                (1200, Some(3000), "Opening"),
+                (3000, Some(5000), "Episode <i>one</i>"),
+                (5000, Some(6000), "End Credits")
+            ]
+        );
+        assert!(index(H264).await.chapters.is_empty());
+    }
+
+    #[test]
+    fn chapter_atoms_nest_hide_and_pick_the_default_edition() {
+        use crate::remux::ebml::tests::{el, uint_el};
+        let atom = |start: u64, title: &str, extra: &[u8]| {
+            let mut b = uint_el(ebml::CHAPTER_TIME_START, start * 1_000_000);
+            b.extend(el(ebml::CHAPTER_DISPLAY, &el(ebml::CHAP_STRING, title.as_bytes())));
+            b.extend(extra);
+            el(ebml::CHAPTER_ATOM, &b)
+        };
+        let mut inner = atom(5000, "Parent", &atom(6000, "Child", &[]));
+        inner.extend(atom(7000, "Hidden", &uint_el(ebml::CHAPTER_FLAG_HIDDEN, 1)));
+        inner.extend(atom(8000, "Off", &uint_el(ebml::CHAPTER_FLAG_ENABLED, 0)));
+        let first = el(ebml::EDITION_ENTRY, &atom(1, "Other edition", &[]));
+        let mut second = uint_el(ebml::EDITION_FLAG_DEFAULT, 1);
+        second.extend(inner);
+        let mut body = first;
+        body.extend(el(ebml::EDITION_ENTRY, &second));
+        let titles: Vec<String> = parse_chapters(&body).into_iter().map(|c| c.title).collect();
+        assert_eq!(titles, ["Parent", "Child"]);
+        assert!(parse_chapters(&[0xB6, 0xFF]).is_empty(), "damage ends the list");
     }
 }
 

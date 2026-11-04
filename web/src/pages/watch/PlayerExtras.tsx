@@ -15,7 +15,10 @@ import {
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { audioLabel, type Ready } from "./codec";
 import { CastMenu } from "./Cast";
+import { ChapterStrip, SkipButton } from "./Chapters";
+import { chapterAt, clock } from "./chapters";
 import { Pictures } from "./Pictures";
+import { SubtitleFiles } from "./SubtitleFiles";
 import { chooseSubtitle, lang2, loadPrefs, rememberSubtitle, savePrefs } from "./langPrefs";
 import { savePosition, sharePosition, WATCHED_AT } from "./resume";
 import s from "./Watch.module.css";
@@ -175,6 +178,8 @@ export function PlayerExtras({
   const [menuOpen, setMenuOpen] = useState(false);
   const [picturesOpen, setPicturesOpen] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(false);
   // The film went to a TV: this player stops, so that the two do not play at once. A ref keeps the
   // callback the same, as the cast menu listens to the TV for as long as it lives.
   const pauseRef = useRef<(() => void) | undefined>(undefined);
@@ -225,9 +230,9 @@ export function PlayerExtras({
   // Keep the controls up while the audio menu is open.
   const lock = controls?.requestControlsLock;
   useEffect(() => {
-    if (!(menuOpen || picturesOpen || castOpen) || !lock) return;
+    if (!(menuOpen || picturesOpen || castOpen || chaptersOpen || filesOpen) || !lock) return;
     return lock();
-  }, [menuOpen, picturesOpen, castOpen, lock]);
+  }, [menuOpen, picturesOpen, castOpen, chaptersOpen, filesOpen, lock]);
 
   // After an audio switch: the speed and the caption track come back with the new source.
   const canPlay = source?.canPlay ?? false;
@@ -296,7 +301,17 @@ export function PlayerExtras({
 
   // Only worth showing when there is something to choose. It stays mounted and fades with the
   // skin's controls, so a touch that wakes the controls can reach it.
-  const visible = controls?.controlsVisible === true || menuOpen || picturesOpen || castOpen;
+  const visible =
+    controls?.controlsVisible === true ||
+    menuOpen ||
+    picturesOpen ||
+    castOpen ||
+    chaptersOpen ||
+    filesOpen;
+  const seek = time?.seek;
+  const goTo = (seconds: number) => void seek?.(seconds);
+  const chapters = ready.chapters ?? [];
+  const chapterNow = chapterAt(chapters, at);
   const pictureItems: Item[] = [
     { index: OFF, label: "Off" },
     ...ready.image_subtitles.map((t) => ({
@@ -314,6 +329,16 @@ export function PlayerExtras({
           aspect={ready.width > 0 && ready.height > 0 ? ready.width / ready.height : 16 / 9}
         />
       )}
+      {chapters.length > 1 && (
+        <ChapterStrip
+          chapters={chapters}
+          at={at}
+          durationMs={duration * 1000 || ready.duration_ms}
+          visible={visible}
+          onSeek={goTo}
+        />
+      )}
+      <SkipButton chapters={chapters} at={at} onSeek={goTo} />
       <div className={s.menus}>
         <CastMenu
           id={id}
@@ -332,6 +357,29 @@ export function PlayerExtras({
             visible={visible}
             onPick={setPicture}
             onOpenChange={setPicturesOpen}
+          />
+        )}
+        <SubtitleFiles
+          id={id}
+          libraryId={libraryId}
+          visible={visible}
+          onOpenChange={setFilesOpen}
+        />
+        {chapters.length > 1 && (
+          <TrackMenu
+            label="Chapters"
+            button="Chapters"
+            items={chapters.map((c, i) => ({
+              index: i,
+              label: `${clock(c.start_ms / 1000)}  ${c.title}`,
+            }))}
+            current={chapterNow}
+            visible={visible}
+            onPick={(i) => {
+              const c = chapters[i];
+              if (c) goTo(c.start_ms / 1000);
+            }}
+            onOpenChange={setChaptersOpen}
           />
         )}
         {ready.audio.length > 1 && (

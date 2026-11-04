@@ -164,7 +164,10 @@ export function chooseSubtitle(
 ): number | null | undefined {
   const wish = (audioLang && p.byAudio[audioLang]) || p.subs;
   if (wish === "off") return null;
-  const mine = subs.filter((s) => lang2(s.language) === wish);
+  // A subtitle file from the release only when the video has no track of its own in that language.
+  const mine = subs
+    .filter((s) => lang2(s.language) === wish)
+    .sort((a, b) => Number(a.external) - Number(b.external));
   if (wish) {
     const full = mine.find((s) => !s.forced) ?? mine[0];
     if (full) return full.index;

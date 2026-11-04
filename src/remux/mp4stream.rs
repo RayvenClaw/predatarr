@@ -28,6 +28,12 @@ fn codec_name(kind: [u8; 4]) -> String {
     String::from_utf8_lossy(&kind).trim().to_owned()
 }
 
+impl Mp4Stream {
+    pub(super) fn file(&self) -> &Mp4File {
+        &self.file
+    }
+}
+
 pub struct Mp4Stream {
     src: Arc<dyn ReadAt>,
     file: Mp4File,

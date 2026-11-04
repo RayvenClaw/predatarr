@@ -3172,6 +3172,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/{id}/saved-subtitles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The subtitle files saved with the library entry that holds this stream's NZB, converted. */
+        get: operations["saved"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/saved-subtitles/{sid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes one saved subtitle file from the entry that holds this stream's NZB. */
+        delete: operations["forget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/{id}/seg/{file}": {
         parameters: {
             query?: never;
@@ -3200,6 +3234,23 @@ export interface paths {
         get: operations["subtitles"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/subtitle-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Converts a subtitle file for the page and, when asked, keeps it with the library entry. */
+        post: operations["upload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9099,6 +9150,9 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        SavedSubtitles: {
+            subtitles: components["schemas"]["SubtitleFile"][];
+        };
         /** @description When snapshots are written and how many are kept. */
         Schedule: {
             /**
@@ -9658,6 +9712,17 @@ export interface components {
              */
             sample_rate: number;
         };
+        /** @description A chapter of the video file, for the seek bar and the chapter menu (§39). */
+        StreamChapter: {
+            /** Format: int64 */
+            end_ms: number;
+            /** @description `intro`, `recap` or `credits` when the title says so (a button offers to skip it). */
+            skip?: string | null;
+            /** Format: int64 */
+            start_ms: number;
+            /** @description Plain text from the file, cleaned: control and direction characters removed, 120 characters. */
+            title: string;
+        };
         /** @description What the check of the articles found, also on a stream it stopped. */
         StreamChecked: {
             /** Format: double */
@@ -9831,6 +9896,7 @@ export interface components {
         };
         StreamReady: {
             audio: components["schemas"]["StreamAudio"][];
+            chapters: components["schemas"]["StreamChapter"][];
             /** Format: int64 */
             duration_ms: number;
             /**
@@ -9986,6 +10052,8 @@ export interface components {
         };
         StreamSubtitle: {
             default: boolean;
+            /** @description A subtitle file of the release, not a track of the video file (§38). */
+            external: boolean;
             forced: boolean;
             index: number;
             language: string;
@@ -10005,8 +10073,28 @@ export interface components {
             id: number;
             name: string;
         };
+        SubCue: {
+            /** Format: int64 */
+            end_ms: number;
+            /** Format: int64 */
+            start_ms: number;
+            /** @description Cleaned cue text: only `<i>`, `<b>`, `<u>` and the entities `&amp; &lt; &gt;` are markup. */
+            text: string;
+        };
         /** @enum {string} */
         SubSource: "embedded" | "external" | "any";
+        SubtitleFile: {
+            /** @description On the playlist's timeline, like the cues of the stream's own tracks. */
+            cues: components["schemas"]["SubCue"][];
+            forced: boolean;
+            /**
+             * Format: int64
+             * @description Set once it is saved with the library entry.
+             */
+            id?: number | null;
+            language: string;
+            name: string;
+        };
         /** @enum {string} */
         SubtitleFix: "report" | "search" | "bazarr";
         SubtitleRule: {
@@ -10508,6 +10596,14 @@ export interface components {
              * @description The instance's `loop_imports`: this many make a loop (0 = loops are never flagged).
              */
             threshold: number;
+        };
+        UploadIn: {
+            /** @description The file in hex, 1 MiB at most: `.srt`, `.vtt`, `.ass` or `.ssa`. */
+            data: string;
+            /** @description The file's name, for its format and language: up to 255 characters. It is not kept. */
+            name: string;
+            /** @description Keep it with the library entry that holds this stream's NZB (at most 8 per entry). */
+            save?: boolean;
         };
         UsageDay: {
             /**
@@ -18608,6 +18704,71 @@ export interface operations {
             };
         };
     };
+    saved: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedSubtitles"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    forget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                sid: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     media_segment: {
         parameters: {
             query?: {
@@ -18678,6 +18839,63 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleFile"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

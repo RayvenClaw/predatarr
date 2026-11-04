@@ -18,7 +18,8 @@ const audio = (index: number, language: string): Audio => ({
   sample_rate: 48000,
   default: index === 0,
 });
-const sub = (index: number, language: string, forced = false) => ({
+const sub = (index: number, language: string, forced = false, external = false) => ({
+  external,
   index,
   language,
   name: "",
@@ -78,6 +79,12 @@ describe("what plays at the start", () => {
     ).toBe(1);
     expect(chooseSubtitle(subs, "en", { audio: "", subs: "off", byAudio: {} })).toBeNull();
     expect(chooseSubtitle(subs, "en", { audio: "", subs: "fr", byAudio: {} })).toBeUndefined();
+  });
+
+  it("takes a subtitle file of the release only when the video has none in that language", () => {
+    const list = [sub(0, "ger", false, true), sub(1, "ger"), sub(2, "eng", false, true)];
+    expect(chooseSubtitle(list, "en", { audio: "", subs: "de", byAudio: {} })).toBe(1);
+    expect(chooseSubtitle(list, "en", { audio: "", subs: "en", byAudio: {} })).toBe(2);
   });
 
   it("lets the choice made with that sound language win", () => {

@@ -10879,6 +10879,94 @@
         }
       }
     },
+    "/api/v1/stream/{id}/saved-subtitles": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The subtitle files saved with the library entry that holds this stream's NZB, converted.",
+        "operationId": "saved",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedSubtitles"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/saved-subtitles/{sid}": {
+      "delete": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Removes one saved subtitle file from the entry that holds this stream's NZB.",
+        "operationId": "forget",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/seg/{file}": {
       "get": {
         "tags": [
@@ -10983,6 +11071,82 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/subtitle-file": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Converts a subtitle file for the page and, when asked, keeps it with the library entry.",
+        "operationId": "upload",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
             "content": {
               "application/json": {
                 "schema": {
@@ -26297,6 +26461,20 @@
           }
         }
       },
+      "SavedSubtitles": {
+        "type": "object",
+        "required": [
+          "subtitles"
+        ],
+        "properties": {
+          "subtitles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubtitleFile"
+            }
+          }
+        }
+      },
       "Schedule": {
         "type": "object",
         "description": "When snapshots are written and how many are kept.",
@@ -27647,6 +27825,38 @@
           }
         }
       },
+      "StreamChapter": {
+        "type": "object",
+        "description": "A chapter of the video file, for the seek bar and the chapter menu (§39).",
+        "required": [
+          "start_ms",
+          "end_ms",
+          "title"
+        ],
+        "properties": {
+          "end_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "skip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`intro`, `recap` or `credits` when the title says so (a button offers to skip it)."
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "Plain text from the file, cleaned: control and direction characters removed, 120 characters."
+          }
+        }
+      },
       "StreamChecked": {
         "type": "object",
         "description": "What the check of the articles found, also on a stream it stopped.",
@@ -28160,6 +28370,7 @@
           "video_converted",
           "subtitles",
           "image_subtitles",
+          "chapters",
           "release_name",
           "resume_key",
           "duration_ms",
@@ -28178,6 +28389,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StreamAudio"
+            }
+          },
+          "chapters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamChapter"
             }
           },
           "duration_ms": {
@@ -28506,11 +28723,16 @@
           "language",
           "name",
           "default",
-          "forced"
+          "forced",
+          "external"
         ],
         "properties": {
           "default": {
             "type": "boolean"
+          },
+          "external": {
+            "type": "boolean",
+            "description": "A subtitle file of the release, not a track of the video file (§38)."
           },
           "forced": {
             "type": "boolean"
@@ -28569,6 +28791,30 @@
           }
         }
       },
+      "SubCue": {
+        "type": "object",
+        "required": [
+          "start_ms",
+          "end_ms",
+          "text"
+        ],
+        "properties": {
+          "end_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "description": "Cleaned cue text: only `<i>`, `<b>`, `<u>` and the entities `&amp; &lt; &gt;` are markup."
+          }
+        }
+      },
       "SubSource": {
         "type": "string",
         "enum": [
@@ -28576,6 +28822,41 @@
           "external",
           "any"
         ]
+      },
+      "SubtitleFile": {
+        "type": "object",
+        "required": [
+          "language",
+          "name",
+          "forced",
+          "cues"
+        ],
+        "properties": {
+          "cues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubCue"
+            },
+            "description": "On the playlist's timeline, like the cues of the stream's own tracks."
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set once it is saved with the library entry."
+          },
+          "language": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "SubtitleFix": {
         "type": "string",
@@ -30004,6 +30285,28 @@
             "minimum": 0
           }
         }
+      },
+      "UploadIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "The file in hex, 1 MiB at most: `.srt`, `.vtt`, `.ass` or `.ssa`."
+          },
+          "name": {
+            "type": "string",
+            "description": "The file's name, for its format and language: up to 255 characters. It is not kept."
+          },
+          "save": {
+            "type": "boolean",
+            "description": "Keep it with the library entry that holds this stream's NZB (at most 8 per entry)."
+          }
+        },
+        "additionalProperties": false
       },
       "UsageDay": {
         "type": "object",

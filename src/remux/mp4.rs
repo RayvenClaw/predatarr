@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use super::chapters::Raw;
 use super::codec::{self, CodecError};
 use crate::vfs::read::{ReadAt, ReadError};
 
@@ -230,7 +231,22 @@ pub struct Mp4Track {
 pub struct Mp4File {
     pub movie_timescale: u32,
     pub tracks: Vec<Mp4Track>,
+    /// Chapters of a Nero `chpl` box (docs/specs/streaming.md §39), in milliseconds.
+    pub chapters: Vec<Raw>,
+    /// The text track a `tref/chap` reference names: its samples are chapter titles. Read by [`open`].
+    pub chapter_track: Option<ChapterTrack>,
 }
+
+/// A chapter text track: when each title starts (track ticks) and where its bytes are.
+#[derive(Debug, Clone)]
+pub struct ChapterTrack {
+    pub timescale: u32,
+    pub samples: Samples,
+}
+
+/// Chapters kept and bytes read per chapter title.
+const MAX_CHAPTER_SAMPLES: usize = 500;
+const MAX_CHAPTER_BYTES: u32 = 4096;
 
 fn language(code: u16) -> String {
     let letters = [(code >> 10) & 0x1F, (code >> 5) & 0x1F, code & 0x1F];
@@ -535,7 +551,100 @@ pub fn parse_moov(moov: &[u8], file_len: u64) -> Result<Mp4File, Mp4Error> {
             _ => {}
         }
     }
-    Ok(Mp4File { movie_timescale, tracks })
+    let chapters = match child(moov, b"udta")?.map(|u| child(u, b"chpl")).transpose()?.flatten() {
+        Some(b) => parse_chpl(b).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    // A chapter track is a nicety: a table that does not parse leaves the film without chapters.
+    let chapter_track = if chapters.is_empty() { find_chapter_track(moov, file_len).unwrap_or(None) } else { None };
+    Ok(Mp4File { movie_timescale, tracks, chapters, chapter_track })
+}
+
+/// Nero chapters: version, flags, (version 1: 4 reserved bytes), a count byte, then per chapter a
+/// start in units of 100 ns, a length byte and the title.
+fn parse_chpl(b: &[u8]) -> Result<Vec<Raw>, Mp4Error> {
+    let mut r = Rd::new(b);
+    let (version, _) = r.full()?;
+    if version == 1 {
+        r.u32()?;
+    }
+    let n = usize::from(r.u8()?);
+    let mut out = Vec::with_capacity(n.min(MAX_CHAPTER_SAMPLES));
+    for _ in 0..n {
+        let start = r.u64()?;
+        let len = usize::from(r.u8()?);
+        let title = String::from_utf8_lossy(r.take(len)?).into_owned();
+        out.push(Raw { start_ms: start.checked_div(10_000).unwrap_or(0), end_ms: None, title });
+        if out.len() >= MAX_CHAPTER_SAMPLES {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The text track some track's `tref/chap` names, with its sample table.
+fn find_chapter_track(moov: &[u8], file_len: u64) -> Result<Option<ChapterTrack>, Mp4Error> {
+    let mut wanted: Vec<u32> = Vec::new();
+    for b in children(moov) {
+        let (kind, trak) = b?;
+        if &kind != b"trak" {
+            continue;
+        }
+        if let Some(tref) = child(trak, b"tref")?
+            && let Some(chap) = child(tref, b"chap")?
+        {
+            wanted.extend(chap.as_chunks::<4>().0.iter().map(|c| u32::from_be_bytes(*c)));
+        }
+    }
+    for b in children(moov) {
+        let (kind, trak) = b?;
+        if &kind != b"trak" {
+            continue;
+        }
+        let (id, ..) = parse_tkhd(need(trak, b"tkhd", "no track header")?)?;
+        if !wanted.contains(&id) {
+            continue;
+        }
+        let mdia = need(trak, b"mdia", "no media box")?;
+        let (timescale, ..) = parse_mdhd(need(mdia, b"mdhd", "no media header")?)?;
+        let hdlr = need(mdia, b"hdlr", "no handler")?;
+        if !matches!(hdlr.get(8..12), Some(b"text" | b"sbtl" | b"subt")) || timescale == 0 {
+            continue;
+        }
+        let stbl = need(need(mdia, b"minf", "no media information")?, b"stbl", "no sample table")?;
+        let (_, _, samples) = parse_stbl(stbl, file_len)?;
+        return Ok(Some(ChapterTrack { timescale, samples }));
+    }
+    Ok(None)
+}
+
+/// A text sample's title: a 16-bit length and the text (UTF-8, or UTF-16 after a byte order mark).
+fn sample_title(b: &[u8]) -> String {
+    let len = match b.get(..2) {
+        Some(&[a, c]) => usize::from(u16::from_be_bytes([a, c])),
+        _ => 0,
+    };
+    let text = b.get(2..).map_or(&[][..], |t| t.get(..len.min(t.len())).unwrap_or(t));
+    super::subfile::decode(text)
+}
+
+/// The chapters of a chapter text track: the titles are read from the file.
+async fn read_chapter_track(src: &dyn ReadAt, t: &ChapterTrack) -> Vec<Raw> {
+    let mut out = Vec::new();
+    let s = &t.samples;
+    for i in 0..s.len().min(MAX_CHAPTER_SAMPLES) {
+        let (Some(&size), Some(&off), Some(&dts)) = (s.size.get(i), s.offset.get(i), s.dts.get(i)) else { break };
+        if size > MAX_CHAPTER_BYTES {
+            continue;
+        }
+        let mut buf = vec![0u8; usize::try_from(size).unwrap_or(0)];
+        if src.read_at(off, &mut buf).await.ok() != Some(buf.len()) {
+            break;
+        }
+        let ms = u128::from(dts).saturating_mul(1000).checked_div(u128::from(t.timescale)).unwrap_or(0);
+        out.push(Raw { start_ms: u64::try_from(ms).unwrap_or(u64::MAX), end_ms: None, title: sample_title(&buf) });
+    }
+    out
 }
 
 /// Reads the structure of an MP4 file: walks the top-level boxes by header and reads `moov`.
@@ -571,7 +680,11 @@ pub async fn open(src: &dyn ReadAt) -> Result<Mp4File, Mp4Error> {
                 if src.read_at(at, &mut buf).await? != buf.len() {
                     return Err(bad("moov reaches past the end of the file"));
                 }
-                return parse_moov(&buf, len);
+                let mut file = parse_moov(&buf, len)?;
+                if let Some(t) = file.chapter_track.take() {
+                    file.chapters = read_chapter_track(src, &t).await;
+                }
+                return Ok(file);
             }
             b"moof" => return Err(Mp4Error::Unsupported("fragmented MP4")),
             _ => {}
@@ -1002,5 +1115,51 @@ mod tests {
         let first = [b[at + 8], b[at + 9], b[at + 10], b[at + 11]];
         b[at + 20..at + 24].copy_from_slice(&first);
         assert!(matches!(open(&MemFile(b)).await, Err(Mp4Error::Corrupt(_))));
+    }
+
+    const CHAPTERED_MP4: &[u8] = include_bytes!("../../tests/fixtures/chapters/chapters.mp4");
+    const CHAPTERED_MOV: &[u8] = include_bytes!("../../tests/fixtures/chapters/chapters.mov");
+
+    fn rename(bytes: &[u8], from: &[u8; 4], to: &[u8; 4]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        let at: Vec<usize> = out.windows(4).enumerate().filter(|(_, w)| *w == from).map(|(i, _)| i).collect();
+        assert!(!at.is_empty());
+        for i in at {
+            out[i..i + 4].copy_from_slice(to);
+        }
+        out
+    }
+
+    fn titles(f: &Mp4File) -> Vec<(u64, &str)> {
+        f.chapters.iter().map(|c| (c.start_ms, c.title.as_str())).collect()
+    }
+
+    #[tokio::test]
+    async fn chapters_come_from_the_chpl_box_or_a_chapter_text_track() {
+        // ffmpeg wrote the times with the file's own start offset (21 ms of AAC priming) added.
+        let want: Vec<(u64, &str)> =
+            vec![(21, "Recap"), (1221, "Opening"), (3021, "Episode <i>one</i>"), (5021, "End Credits")];
+        // As ffmpeg wrote them: both a chpl box and a chapter track.
+        assert_eq!(titles(&parsed(CHAPTERED_MP4).await), want);
+        // Only the box: the reference to the track is gone.
+        assert_eq!(titles(&parsed(&rename(CHAPTERED_MP4, b"tref", b"free")).await), want);
+        // Only the track: the box is not one any more.
+        let only_track = parsed(&rename(CHAPTERED_MOV, b"chpl", b"free")).await;
+        // the track's first title starts at its own time 0
+        let mut from_track = want.clone();
+        from_track[0].0 = 0;
+        assert_eq!(titles(&only_track), from_track);
+        assert!(parsed(&rename(&rename(CHAPTERED_MP4, b"tref", b"free"), b"chpl", b"free")).await.chapters.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_chpl_box_is_an_error_and_so_no_chapters() {
+        // version 1, reserved, two chapters announced, the second cut short
+        let mut b = vec![1, 0, 0, 0, 0, 0, 0, 0, 2];
+        b.extend(10_000u64.to_be_bytes());
+        b.extend([2, b'h', b'i']);
+        b.extend([0, 0, 0]);
+        assert!(parse_chpl(&b).is_err());
+        assert!(parse_chpl(&[]).is_err());
     }
 }
