@@ -17105,6 +17105,41 @@
           }
         }
       },
+      "HuntOverrides": {
+        "type": "object",
+        "description": "Hunt policy a target sets for its own items, over the instance's settings (SPEC §5.7). An unset\nfield uses the instance's value.",
+        "properties": {
+          "hunt_audio": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hunt_missing": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hunt_quality": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "subtitle_fix": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubtitleFix"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "HuntStatus": {
         "type": "object",
         "required": [
@@ -26519,6 +26554,17 @@
             "items": {
               "$ref": "#/components/schemas/Alternative"
             }
+          },
+          "hunt": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HuntOverrides",
+                "description": "Hunt policy for this target's items, over the instance's settings."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "type": "string"

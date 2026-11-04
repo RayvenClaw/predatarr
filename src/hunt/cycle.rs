@@ -605,10 +605,6 @@ pub fn hunted_kinds(s: &InstanceSettings) -> u8 {
         | on(s.subtitle_fix == SubtitleFix::Search, kinds::SUBTITLE)
 }
 
-fn kind_enabled(kinds_mask: i64, s: &InstanceSettings) -> bool {
-    kinds_mask as u8 & hunted_kinds(s) != 0
-}
-
 fn shuffle<T>(v: &mut [T]) {
     for i in (1..v.len()).rev() {
         let r = u64::from_le_bytes(crate::secrets::random_bytes::<8>());
@@ -786,11 +782,11 @@ pub async fn plan(
 
     // Manual hunts come first and ignore batch sizes (caps still apply at dispatch).
     // Subtitle-only items go to Bazarr instead when the instance uses it.
-    let via_bazarr = settings.subtitle_fix == SubtitleFix::Bazarr;
+    let policies = super::policy::TargetPolicies::load(&deps.db, inst.id).await?;
     let queued: Vec<Candidate> = hdb::queued(&deps.db, inst.id, now)
         .await?
         .into_iter()
-        .filter(|c| !(via_bazarr && crate::bazarr::engine::subtitle_only(c.kinds)))
+        .filter(|c| !(policies.via_bazarr(c.target_id, settings) && crate::bazarr::engine::subtitle_only(c.kinds)))
         .collect();
     if !queued.is_empty() {
         out.extend(commands(kind, queued.into_iter().map(Pick::One).collect(), "manual"));
@@ -827,7 +823,7 @@ pub async fn plan(
     let mut cands: Vec<Candidate> = hdb::candidates(&deps.db, inst.id, now)
         .await?
         .into_iter()
-        .filter(|c| kind_enabled(c.kinds, settings))
+        .filter(|c| policies.kind_enabled(c, settings))
         .collect();
     // A fresh release check (SPEC §6.4) steers the cycle: skip items where the *arr would find
     // nothing it could use, and put items with a release it would grab first.
@@ -1138,6 +1134,7 @@ mod tests {
             hunt_state: "idle".into(),
             quality_profile_id: None,
             file_json: None,
+            target_id: None,
         }
     }
 
@@ -1196,13 +1193,13 @@ mod tests {
     #[test]
     fn kind_toggles() {
         let mut s = InstanceSettings::default();
-        assert!(kind_enabled(i64::from(kinds::AUDIO), &s));
-        assert!(!kind_enabled(i64::from(kinds::SUBTITLE), &s), "subtitles are report-only by default");
+        assert!((hunted_kinds(&s) & (kinds::AUDIO) != 0));
+        assert!(!(hunted_kinds(&s) & (kinds::SUBTITLE) != 0), "subtitles are report-only by default");
         s.subtitle_fix = SubtitleFix::Search;
-        assert!(kind_enabled(i64::from(kinds::SUBTITLE), &s));
+        assert!((hunted_kinds(&s) & (kinds::SUBTITLE) != 0));
         s.hunt_audio = false;
-        assert!(!kind_enabled(i64::from(kinds::AUDIO), &s));
-        assert!(kind_enabled(i64::from(kinds::AUDIO | kinds::QUALITY), &s));
+        assert!(!(hunted_kinds(&s) & (kinds::AUDIO) != 0));
+        assert!((hunted_kinds(&s) & (kinds::AUDIO | kinds::QUALITY) != 0));
     }
 
     #[test]

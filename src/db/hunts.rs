@@ -301,10 +301,12 @@ pub struct Candidate {
     pub hunt_state: String,
     pub quality_profile_id: Option<i64>,
     pub file_json: Option<String>,
+    /// The target the finding was judged against (its hunt policy applies, SPEC §5.7).
+    pub target_id: Option<i64>,
 }
 
 const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id, i.season, f.kinds, \
-    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state, i.quality_profile_id, i.file_json \
+    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state, i.quality_profile_id, i.file_json, f.target_id \
     FROM item i JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
     WHERE i.instance_id = ";
 

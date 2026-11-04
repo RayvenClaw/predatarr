@@ -403,6 +403,28 @@ commands are planned drops them (the next open cycle plans again). Commands a pe
 (hunt, rescan) go out regardless, still under the search caps. `GET /instances/{id}` reports
 `hunt.schedule_open` and `hunt.schedule_changes_at`.
 
+### 5.7 Hunt policy per target
+
+The kind toggles and `subtitle_fix` of §5.5 are per instance. A target can set its own for the
+items judged against it (`hunt` in the target definition, §4.1), so one instance hunts anime's
+subtitles only through Bazarr and its movies in full:
+
+```json
+"hunt": { "hunt_missing": true, "hunt_quality": false, "hunt_audio": true, "subtitle_fix": "bazarr" }
+```
+
+- Every field is optional; an unset field uses the instance's value, so a target without `hunt`
+  (all existing ones) behaves as before. A `hunt` with nothing set is stored as none.
+- Applies to the automatic candidates, to the subtitle findings sent to Bazarr and to manual hunts
+  of subtitle-only items (they go to Bazarr when the item's target does). The hunt still follows
+  the instance's switch, schedule, batch sizes, caps and cooldowns: those are budgets of the
+  instance, not of a target.
+- `subtitle_fix: bazarr` on a target needs the instance's Bazarr connection (§5.5 of
+  [bazarr.md](specs/bazarr.md)); without one its subtitle findings go the instance's way.
+- Findings of an item are judged against one target (§4.1), so the policy follows the same tag and
+  series-type assignment as the rules. The History forecast (§7.12) still reads the instance's
+  toggles.
+
 ## 6. Fix strategy
 
 ### 6.1 Fix path per violation kind

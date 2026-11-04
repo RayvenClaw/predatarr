@@ -5266,6 +5266,16 @@ export interface components {
             /** @description Of those, still in violation or missing when it finished. */
             still_violating?: number | null;
         };
+        /**
+         * @description Hunt policy a target sets for its own items, over the instance's settings (SPEC §5.7). An unset
+         *     field uses the instance's value.
+         */
+        HuntOverrides: {
+            hunt_audio?: boolean | null;
+            hunt_missing?: boolean | null;
+            hunt_quality?: boolean | null;
+            subtitle_fix?: components["schemas"]["SubtitleFix"] | null;
+        };
         HuntStatus: {
             /** Format: int64 */
             consecutive_failures: number;
@@ -9100,6 +9110,7 @@ export interface components {
         };
         TargetDef: {
             accept: components["schemas"]["Alternative"][];
+            hunt?: components["schemas"]["HuntOverrides"] | null;
             name: string;
             quality?: components["schemas"]["QualityRule"];
             undetermined_audio?: components["schemas"]["UndeterminedAudio"];

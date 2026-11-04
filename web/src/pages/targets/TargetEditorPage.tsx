@@ -38,6 +38,8 @@ import {
   type TargetDef,
   type TargetModel,
   type UndeterminedAudio,
+  type SubtitleFix,
+  type Tri,
   type UndeterminedSubtitles,
 } from "./model";
 import { useLeaveGuard } from "../../lib/hooks";
@@ -354,6 +356,53 @@ function Editor({ target }: { target?: Target }) {
                 onChange={(v) => update((m) => ({ ...m, useArrCutoff: v }))}
               />
             </div>
+          </Card>
+
+          <Card className={s.general}>
+            <h2 className={ui.eyebrow}>Hunting for this target</h2>
+            <p className={ui.muted}>
+              Each choice replaces the instance&apos;s setting for items judged against this target.
+            </p>
+            {(
+              [
+                ["huntMissing", "Search for missing files"],
+                ["huntQuality", "Search for better quality"],
+                ["huntAudio", "Search for the wanted audio"],
+              ] as const
+            ).map(([key, label]) => (
+              <Field key={key} label={label}>
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={model[key]}
+                    onChange={(e) => update((m) => ({ ...m, [key]: e.target.value as Tri }))}
+                  >
+                    <option value="">Use the instance&apos;s setting</option>
+                    <option value="on">Yes</option>
+                    <option value="off">No</option>
+                  </Select>
+                )}
+              </Field>
+            ))}
+            <Field
+              label="Subtitle-only findings"
+              hint="Report only, search (downloads the file again) or ask Bazarr for just the subtitle."
+            >
+              {(p) => (
+                <Select
+                  {...p}
+                  value={model.subtitleFix}
+                  onChange={(e) =>
+                    update((m) => ({ ...m, subtitleFix: e.target.value as SubtitleFix | "" }))
+                  }
+                >
+                  <option value="">Use the instance&apos;s setting</option>
+                  <option value="report">Report only</option>
+                  <option value="search">Search</option>
+                  <option value="bazarr">Ask Bazarr</option>
+                </Select>
+              )}
+            </Field>
           </Card>
 
           {languages.isError && (

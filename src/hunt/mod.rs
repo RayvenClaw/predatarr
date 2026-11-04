@@ -24,6 +24,7 @@ pub mod cycle;
 pub mod evaluate;
 pub mod forecast;
 pub mod loops;
+pub mod policy;
 pub mod preflight;
 pub mod probe;
 pub mod sync;

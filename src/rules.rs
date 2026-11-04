@@ -205,6 +205,27 @@ pub enum UndeterminedAudio {
     Fail,
 }
 
+/// Hunt policy a target sets for its own items, over the instance's settings (SPEC §5.7). An unset
+/// field uses the instance's value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HuntOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hunt_missing: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hunt_quality: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hunt_audio: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_fix: Option<crate::settings::SubtitleFix>,
+}
+
+impl HuntOverrides {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// What a subtitle language counts as when nothing matched it but the subtitle data is unclear: an
 /// embedded track without a language tag (`und`), an external file whose name names none, or
 /// external subtitles not read yet.
@@ -236,6 +257,9 @@ pub struct TargetDef {
     /// alternative is enough.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upgrade_until: Option<u8>,
+    /// Hunt policy for this target's items, over the instance's settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hunt: Option<HuntOverrides>,
 }
 
 /// `any_of` xor `all_of`, as a typed set.
@@ -286,6 +310,10 @@ impl TargetDef {
             && !RESOLUTIONS.contains(&r)
         {
             return Err("min_resolution must be 480, 576, 720, 1080 or 2160.");
+        }
+        // Nothing overridden is nothing stored.
+        if self.hunt.as_ref().is_some_and(HuntOverrides::is_empty) {
+            self.hunt = None;
         }
         if self.quality.min_cf_score.is_some_and(|n| !(-MAX_CF_SCORE..=MAX_CF_SCORE).contains(&n)) {
             return Err("min_cf_score must be between -1000000 and 1000000.");

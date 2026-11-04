@@ -8,6 +8,10 @@ export type Forced = Schemas["Forced"];
 export type Sdh = Schemas["Sdh"];
 export type UndeterminedAudio = Schemas["UndeterminedAudio"];
 export type UndeterminedSubtitles = Schemas["UndeterminedSubtitles"];
+export type SubtitleFix = Schemas["SubtitleFix"];
+
+/** One hunt toggle of a target: `""` uses the instance's value. */
+export type Tri = "" | "on" | "off";
 
 export const ORIGINAL = "$original";
 export const MAX_ALTERNATIVES = 8;
@@ -44,6 +48,12 @@ export interface TargetModel {
   minCfScore: string;
   meetsCutoffScore: boolean;
   rejectLowSources: boolean;
+  /** Hunt policy over the instance's settings (SPEC §5.7). */
+  huntMissing: Tri;
+  huntQuality: Tri;
+  huntAudio: Tri;
+  /** `""` uses the instance's value. */
+  subtitleFix: SubtitleFix | "";
   undeterminedAudio: UndeterminedAudio;
   /** Unclear subtitle data (an untagged track, external files not read yet). */
   undeterminedSubtitles: UndeterminedSubtitles;
@@ -78,6 +88,9 @@ export const ENGLISH_HOUSEHOLD: TargetDef = {
   undetermined_subtitles: "fail",
 };
 
+const triOf = (v: boolean | null | undefined): Tri => (v == null ? "" : v ? "on" : "off");
+const boolOf = (t: Tri) => t === "on";
+
 function ruleFrom(r: { any_of?: string[] | null; all_of?: string[] | null } | null | undefined) {
   if (!r) return { enabled: false, mode: "any_of" as Mode, langs: [] };
   if (r.all_of) return { enabled: true, mode: "all_of" as Mode, langs: [...r.all_of] };
@@ -104,6 +117,10 @@ export function fromDef(def: TargetDef): TargetModel {
     meetsCutoffScore: def.quality?.meets_cutoff_score ?? false,
     // Absent on targets saved before the setting existed: those keep accepting every source.
     rejectLowSources: def.quality?.reject_low_sources ?? false,
+    huntMissing: triOf(def.hunt?.hunt_missing),
+    huntQuality: triOf(def.hunt?.hunt_quality),
+    huntAudio: triOf(def.hunt?.hunt_audio),
+    subtitleFix: def.hunt?.subtitle_fix ?? "",
     undeterminedAudio: def.undetermined_audio ?? "unknown",
     // Absent on targets saved before the setting existed: those keep "unknown".
     undeterminedSubtitles: def.undetermined_subtitles ?? "unknown",
@@ -127,6 +144,12 @@ export function effectiveUpgradeUntil(m: TargetModel): number | null {
 
 export function toDef(m: TargetModel): TargetDef {
   const upgradeUntil = effectiveUpgradeUntil(m);
+  const hunt: NonNullable<TargetDef["hunt"]> = {
+    ...(m.huntMissing && { hunt_missing: boolOf(m.huntMissing) }),
+    ...(m.huntQuality && { hunt_quality: boolOf(m.huntQuality) }),
+    ...(m.huntAudio && { hunt_audio: boolOf(m.huntAudio) }),
+    ...(m.subtitleFix && { subtitle_fix: m.subtitleFix }),
+  };
   return {
     name: m.name.trim(),
     accept: m.alternatives.map((a) => {
@@ -152,6 +175,7 @@ export function toDef(m: TargetModel): TargetDef {
     undetermined_audio: m.undeterminedAudio,
     undetermined_subtitles: m.undeterminedSubtitles,
     ...(upgradeUntil !== null && { upgrade_until: upgradeUntil }),
+    ...(Object.keys(hunt).length > 0 && { hunt }),
   };
 }
 

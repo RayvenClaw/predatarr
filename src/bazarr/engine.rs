@@ -16,12 +16,13 @@ use crate::db::bazarr as bdb;
 use crate::db::hunts::{self as hdb, BAZARR_COMMAND, BazarrItem, hunt_state};
 use crate::db::library::InstanceRow;
 use crate::db::outcomes;
+use crate::hunt::policy::TargetPolicies;
 use crate::hunt::sync::{self, SyncError};
 use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle, evaluate};
 use crate::lang::Lang;
 use crate::rules::{WantedSub, kinds};
 use crate::secrets::SecretString;
-use crate::settings::{InstanceSettings, SubtitleFix};
+use crate::settings::InstanceSettings;
 
 /// Seconds after sending before Bazarr is asked how it went.
 const SETTLE_MIN: i64 = 20;
@@ -138,11 +139,19 @@ pub async fn dispatch(
     now: i64,
     events: &broadcast::Sender<Event>,
 ) -> Result<(), SyncError> {
-    if !settings.hunting_enabled || settings.subtitle_fix != SubtitleFix::Bazarr {
+    if !settings.hunting_enabled {
         return Ok(());
     }
-    let queued: Vec<_> =
-        hdb::queued(&deps.db, inst.id, now).await?.into_iter().filter(|c| subtitle_only(c.kinds)).collect();
+    // The instance, or any of its targets, may send subtitle findings to Bazarr (SPEC §5.7).
+    let policies = TargetPolicies::load(&deps.db, inst.id).await?;
+    if !policies.uses_bazarr(settings) {
+        return Ok(());
+    }
+    let queued: Vec<_> = hdb::queued(&deps.db, inst.id, now)
+        .await?
+        .into_iter()
+        .filter(|c| subtitle_only(c.kinds) && policies.via_bazarr(c.target_id, settings))
+        .collect();
     let auto_ok = cycle_due && settings.hunting_allowed(now) && settings.bazarr_batch > 0;
     if queued.is_empty() && !auto_ok {
         return Ok(());
@@ -162,7 +171,11 @@ pub async fn dispatch(
         let mut cands: Vec<_> = hdb::candidates_with(&deps.db, inst.id, now, true)
             .await?
             .into_iter()
-            .filter(|c| c.kinds as u8 & kinds::SUBTITLE != 0 && !manual.contains(&c.item_id))
+            .filter(|c| {
+                c.kinds as u8 & kinds::SUBTITLE != 0
+                    && policies.via_bazarr(c.target_id, settings)
+                    && !manual.contains(&c.item_id)
+            })
             .collect();
         cycle::order(&mut cands, settings.order);
         auto = cands.into_iter().map(|c| c.item_id).take((settings.bazarr_batch as usize).min(room)).collect();

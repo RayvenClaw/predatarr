@@ -124,6 +124,17 @@ describe("target model", () => {
     expect(toDef(m).quality).not.toHaveProperty("min_cf_score");
   });
 
+  it("keeps the hunt policy of a target as set, and stores nothing when none is", () => {
+    const m = fromDef(ENGLISH_HOUSEHOLD);
+    expect([m.huntMissing, m.huntQuality, m.huntAudio, m.subtitleFix]).toEqual(["", "", "", ""]);
+    expect(toDef(m)).not.toHaveProperty("hunt");
+    m.huntQuality = "off";
+    m.subtitleFix = "bazarr";
+    expect(toDef(m).hunt).toEqual({ hunt_quality: false, subtitle_fix: "bazarr" });
+    const back = fromDef(toDef(m));
+    expect([back.huntQuality, back.huntMissing, back.subtitleFix]).toEqual(["off", "", "bazarr"]);
+  });
+
   it("keeps unclear subtitles unknown on a target saved before the setting", () => {
     const { undetermined_subtitles: _, ...old } = ENGLISH_HOUSEHOLD;
     expect(fromDef(old).undeterminedSubtitles).toBe("unknown");
