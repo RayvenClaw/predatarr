@@ -34,6 +34,7 @@ pub mod retention;
 pub mod search;
 pub mod stream;
 pub mod stream_files;
+pub mod stream_own;
 pub mod stream_status;
 pub mod system;
 pub mod targets;

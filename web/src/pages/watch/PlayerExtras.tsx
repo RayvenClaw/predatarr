@@ -16,6 +16,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { audioLabel, type Ready } from "./codec";
 import { CastMenu } from "./Cast";
 import { Pictures } from "./Pictures";
+import { chooseSubtitle, lang2, loadPrefs, rememberSubtitle, savePrefs } from "./langPrefs";
 import { savePosition, sharePosition } from "./resume";
 import s from "./Watch.module.css";
 
@@ -230,6 +231,40 @@ export function PlayerExtras({
   const setRate = rate?.setPlaybackRate;
   const select = tracks?.selectSubtitlesTrack;
   const trackList = tracks?.textTrackList;
+
+  // The subtitles to start with, from the viewer's language wishes (§31): once, when the tracks are
+  // there. hls.js has already chosen the file's DEFAULT track by then; this overrides it. FORCED is
+  // not looked at by hls.js or the skin, so it is only acted on here.
+  const audioLang = lang2(ready.audio.find((a) => a.index === audio)?.language);
+  const applied = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (applied.current !== undefined || !select || !trackList) return;
+    const list = trackList.filter((t) => t.kind === "subtitles" || t.kind === "captions");
+    if (list.length === 0 || list.length < ready.subtitles.length) return;
+    const wanted = chooseSubtitle(ready.subtitles, audioLang, loadPrefs());
+    // The tracks of the page come in the order of the file's: the nth subtitle track is `subs/n`.
+    const track = wanted === undefined || wanted === null ? undefined : list[wanted];
+    applied.current = wanted === undefined ? "" : (track?.id ?? null);
+    if (wanted === null) select(null);
+    else if (track) select(track.id);
+  }, [trackList, select, audioLang, ready.subtitles]);
+  // What the viewer picks afterwards is remembered for the sound language that plays.
+  const showingId = trackList?.find(
+    (t) => t.mode === "showing" && (t.kind === "subtitles" || t.kind === "captions"),
+  );
+  const shownKey = showingId ? showingId.id : null;
+  const lastShown = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (applied.current === undefined) return;
+    if (lastShown.current === undefined) {
+      lastShown.current = shownKey;
+      return;
+    }
+    if (lastShown.current === shownKey) return;
+    lastShown.current = shownKey;
+    const language = lang2(showingId?.language);
+    savePrefs(rememberSubtitle(loadPrefs(), audioLang, shownKey === null ? "off" : language));
+  }, [shownKey, showingId, audioLang]);
   useEffect(() => {
     const p = pending.current;
     // Only the new source counts: until it replaces the old one, canPlay still describes the old.

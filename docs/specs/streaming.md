@@ -1974,14 +1974,134 @@ on.
   was at hand); whether a given TV takes FLAC from §21 or HEVC; AirPlay of a link (rather than
   mirroring) from Safari.
 
-## 28. Converting E-AC-3 sound for the browser
+## 28. Playing your own NZB (written before the code)
+
+An NZB that did not come from a search plays like one that did: a file the person has, text they
+pasted, or an address that serves one.
+
+- **Start:** `POST /api/v1/stream/nzb` takes `{text}` or `{url, proxy?}` (exactly one) and an
+  optional `name`. It starts the same session (`begin`), answers the same `StreamInfo`, and every
+  later route (state, media, save, files, download) is the one a search stream uses. The stream's
+  key is `own:` plus the digest of the text, or `url:` plus the digest of the address, so the same
+  file again joins the running stream. The per-user and total limits apply (§9.2): a second start
+  while one runs answers 429 `stream_limit`, and the page says so.
+- **Text:** up to 16 MiB (`OWN_NZB_BYTES`; the request body, which carries it as JSON with the quotes
+  escaped, may be 24 MiB; larger is 413 before it is read). The GUI reads an uploaded `.nzb` as text
+  in the browser. `nzb::parse` checks it inside the session, off the async threads: a file that is
+  no NZB fails the stream with `bad_nzb` and a fixed text, so the page shows it like any failure.
+- **Address:** https only, no credentials, no whitespace, at most 2048 characters. An address that is
+  a local or link-local literal is refused with 400 before anything is fetched. The fetch is
+  `upstream::download` with the rules of an indexer's release link (`OWN_NZB_RULES`: a body that
+  looks like an NZB, an HTML or JSON answer refused, three redirects at most and only to the same
+  host, each hop re-checked) and **public addresses only**, as for a link from a public indexer: the
+  client's resolver drops local answers, and names that can only be local (`.lan`, `.local`, no dot)
+  are refused. `proxy` names a saved proxy (Settings, Proxies) to fetch through; the proxy then
+  resolves the name. The fetch runs inside the session, so a refusal or a dead address fails the
+  stream with `nzb_unreachable` and a fixed text; the address and the file never reach a log.
+- **Name:** `name` if given, else the first file's name in the NZB, else "Unnamed release". It is the
+  title of the stream and of a library entry.
+- **Save:** the same `POST /stream/{id}/save` (the NZB is sealed in the library as for any stream).
+- **Auth:** the same as the other stream routes (a login or API key; every principal is an admin).
+- **Names:** like a manual search, the text, the address and the names inside never reach a log, the
+  request log or the AI API.
+- **Page:** an "Open an NZB" card on the NZB library page (button, drop target, paste, address) and
+  a drop target on the search page. Dropping on a page that is not one of these does nothing.
+- **Proof:** `tests/stream_api.rs` (`an_nzb_given_as_text_plays_joins_itself_and_can_be_saved`,
+  `an_nzb_start_is_checked_before_anything_is_fetched_or_played`), unit tests in
+  `src/http/routes/stream_own.rs`. Unverified: a fetch from a real host (the existing download tests
+  cover `upstream::download` itself).
+
+## 29. Surviving a reload
+
+The page used to stop its stream the moment it unloaded, so F5 killed a film that was nearly ready.
+
+- **Detach:** `POST /api/v1/stream/{id}/detach` (204; 404 for another user's stream). The page sends it
+  on `pagehide` (a `keepalive` fetch), where it used to send `DELETE`. The stream then lives for
+  `detach_grace` (30 s, `Limits`) and ends with the reason `left` in the history. Anything the owner
+  asks of it in that time takes the detach back (`Session::resume`, which `Sessions::get` calls), so a
+  reloaded page that polls `GET /stream/{id}` keeps it. Requests that keep a stream alive without a
+  user (a cast link) also keep it, since the grace counts from the later of the detach and the last
+  access. A second detach does not push the end out.
+- **Navigation still frees at once:** leaving the page by a route change keeps its `DELETE` after one
+  second (§12.5). Starting another stream frees the user's detached ones immediately, so they do not
+  wait out the grace for their per-user slot.
+- **Restartable addresses:** `/watch/library/:entry` starts (or joins, since the stream's key is the
+  entry's digest) the stream of a library entry and then shows it. A bookmark, F5 or an installed
+  app's shortcut works; the resume question (§12.5, §24) picks the place up. The library's Watch
+  button is a link to it. A stream from a search has no such address (its link expires), so a reload
+  of `/watch/<id>` within the grace re-attaches, and after it says the stream has ended.
+- **Proof:** session unit tests (`a_page_that_is_gone_…`, `a_stream_kept_for_a_return_…`), the route
+  test in `tests/stream_api.rs`, `web/src/pages/watch/WatchPage.test.tsx`.
+
+## 30. Moving through a season pack
+
+- **Order:** a release's videos are ordered by season and episode (`S01E02`, `1x02`, `E02`,
+  `Episode 2`), then by natural name order (`E2` before `E10`); samples are left out when other
+  videos exist (`web/src/pages/watch/playlist.ts`). No server change: the order is made from
+  `GET /stream/{id}/files`.
+- **Page:** with two or more videos, a bar under the player shows Previous, "S01E03 · 3 of 10" and
+  Next. A switch is the file browser's own pair of routes, `POST /browse` then `POST /files/{n}/play`.
+  When a video ends and *Play the next one automatically* is on (a local setting, on by default), a
+  five-second countdown with *Play now* and *Cancel* starts the next one.
+- **Library folders:** a library entry also offers *Next in the folder* (the folder's entries in the
+  same order). Taking it stops the stream and opens `/watch/library/<next>`, because the per-user
+  limit is one.
+- **Position:** each file has its own resume key (§24), so the resume question appears for a file
+  that was started before.
+
+## 31. Language wishes
+
+Kept in the browser (`localStorage`, language codes only, nothing about a release).
+
+- **What hls.js and the skin do with the flags (read in hls.js 1.6 and Video.js 10.2):** hls.js
+  selects the rendition marked `DEFAULT=YES` on its own and shows it. `FORCED` is parsed but only
+  used as a match key for `subtitlePreference`; nothing acts on it by itself. The skin's captions
+  menu knows neither flag and does not draw cues (the browser does). So `FORCED` was emitted and
+  never acted on.
+- **Wishes:** a sound language, and a subtitle choice (the file's own, off, or a language), set in
+  the "Language and subtitles" panel under the player. The last subtitle choice made in the player
+  is remembered for the sound language that was playing, and wins over the general one.
+- **At the start:** the first sound track in the wished language that this browser can decode (else
+  the file's default, as before). Then, once, the subtitle track: the remembered choice for this sound
+  language, else the general one (a full track before a forced one), else, when the sound is not in the
+  wished language, a forced track (that language first). Nothing wished and the sound in the wished
+  language: hls.js's own default stands.
+- **Proof:** `langPrefs.test.ts`. Unverified in a real browser: that the Video.js store's
+  `selectSubtitlesTrack` after hls.js's own pick leaves no flash of the default track.
+
+## 32. Subtitle timing and looks
+
+- **Delay:** a plus or minus offset in tenths of a second (at most 60 s), kept per release under its
+  `resume_key`. The cues the browser holds are moved on the client (their original times are kept, so
+  moving twice does not add up), once a second while anything is moved, since cues arrive with each
+  segment. The server is not involved and does not know.
+- **Looks:** size (75 to 200 %), colour (four), background (dark, none, solid) and position (lifted by
+  0 to 6 lines), as the viewer's own setting. They reach `video::cue` as custom properties set on the
+  video element. Colours and sizes come from fixed lists, never from the file: ASS styling stays
+  dropped (§10), so a file cannot restyle anything.
+- **Proof:** `subtitleTuning.test.ts`. Unverified: `::cue` honouring custom properties on every
+  browser (not run in a real browser yet).
+
+## 33. Opening the stream in a desktop player
+
+The cast link of §27 is a plain https (or, if allowed, http) URL that carries its own credential, so
+VLC, mpv and Kodi can play it. The Cast menu (off Android, which has its intent link) adds: a
+downloaded `predatarr.m3u8` playlist with that one URL, an *Open in VLC* link (`vlc://<url>`), and
+*Copy the VLC command* / *Copy the mpv command*. There is no second token and no server change: the
+link has the same twelve-hour life, the same scope (media routes of one stream only) and dies with the
+stream. Only links made of characters that need no quoting go into a file or a command
+(`players.ts`); anything else is not offered. With predatarr's own certificate a player may refuse
+the https link (mpv: `--tls-verify=no`), as a TV does: *Allow casting over http* in Settings applies.
+Unverified: opening the playlist in a real VLC, mpv or Kodi.
+
+## 34. Converting E-AC-3 sound for the browser
 
 Dolby Digital Plus (E-AC-3) is the sound of nearly every streaming-service release (WEB-DL), and
 Chrome and Firefox cannot decode it: those films played without sound ("No sound: this browser
 cannot decode Dolby Digital Plus (E-AC-3)"). The server now decodes such a track and hands the
 browser FLAC, the way §21 does for AC-3. Edge and Safari keep the real thing.
 
-### 28.1 Decisions
+### 34.1 Decisions
 
 - **The §21 mechanism, unchanged.** An `ec-3` track gets one extra FLAC track after the backend's,
   `converted_from` naming it; the page asks the browser about both forms (§12.2) and plays the one it
@@ -2005,7 +2125,7 @@ browser FLAC, the way §21 does for AC-3. Edge and Safari keep the real thing.
   `extpgmscl`, panning and the converter fields are read past and not used.
 - **No setting**: a segment costs milliseconds of one core (28.5).
 
-### 28.2 Decoder
+### 34.2 Decoder
 
 `src/codec/eac3`, written from ATSC A/52:2012 Annex E, with the AC-3 parts shared with `src/codec/ac3`
 (bit reader, exponents, parametric bit allocation, grouped mantissas, coupling, rematrixing, dynamic
@@ -2053,7 +2173,7 @@ Safety as in §21.2: no unsafe code, fixed arrays, every index from the stream v
 read or masked by its width, no allocation per block beyond what AC-3 does, and
 `random_frames_never_panic` drives it with damaged frames past the CRC check.
 
-### 28.3 Overlap across segments
+### 34.3 Overlap across segments
 
 As §21.3: the last half block of the frame before overlaps into the first block, so a converted
 segment first decodes the last main syncframe of the segment before (from the kept tail, or read once
@@ -2061,7 +2181,7 @@ after a seek). A fragment converts to the same bytes however it was reached. Dit
 afresh in each fragment, so the bytes are not those of converting the whole file in one go, and
 differ from it only by that noise (below one step in 32768 for most films).
 
-### 28.4 Verification
+### 34.4 Verification
 
 - **ffmpeg 8.1's decoder** (throwaway container, never in the product):
   - Nine streams from ffmpeg's own encoder (`tests/fixtures/eac3`, `gen.sh`: stereo, mono and 5.1
@@ -2086,7 +2206,7 @@ differ from it only by that noise (below one step in 32768 for most films).
   to 1536 samples, 7.1 samples cut to their main frames, a primed fragment).
 - `random_frames_never_panic`: damaged frames past the CRC check.
 
-### 28.5 Speed
+### 34.5 Speed
 
 Decoding 5.1 at 48 kHz (32 ms of sound per frame), one core, from `decode_speed`:
 
@@ -2099,7 +2219,7 @@ Decoding 5.1 at 48 kHz (32 ms of sound per frame), one core, from `decode_speed`
 Decoding alone; the remix and the FLAC encoder add the cost §21 measured. A six-second segment is
 about 190 frames, so decoding it costs 25 to 55 ms in a release build.
 
-### 28.6 In a browser
+### 34.6 In a browser
 
 `docs/specs/streaming-probe/ac3.cjs` with `FILM=EAC3`: a real Chromium (Playwright 1.64 image, no
 E-AC-3 decoder: `isTypeSupported('audio/mp4; codecs="ec-3"')` is false) plays the AV1 + 5.1 E-AC-3 film
@@ -2108,7 +2228,7 @@ converted track (`master.m3u8?audio=1`), the page says nothing about missing sou
 measured after the browser's decoder is at 441 Hz and -41 dB, and after a seek into the next segment
 it is there again (441 Hz, -36 dB); no Content Security Policy violation, no console error.
 
-### 28.7 Not verified
+### 34.7 Not verified
 
 Real films from Dolby encoders (the streams compared come from ffmpeg's encoder and from the
 generator), dependent substreams of a real 7.1 film (cut at the sync words in a test, never seen in

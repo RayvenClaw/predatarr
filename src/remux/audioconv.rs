@@ -19,7 +19,7 @@ use crate::codec::mp3::{self, Mp3Decoder};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Ac3,
-    /// Dolby Digital Plus: independent substream 0 (docs/specs/streaming.md §28).
+    /// Dolby Digital Plus: independent substream 0 (docs/specs/streaming.md §34).
     Eac3,
     /// MPEG audio layer III, whatever the container calls it (`mp4a.6B`, `mp4a.69`).
     Mp3,
@@ -244,7 +244,7 @@ fn frames_of(samples: &[Sample], t: &Target) -> Vec<Sample> {
         }
         match frame_len(rest) {
             Some(n) => {
-                // The dependent substreams of a 7.1 film follow each frame; they are not played (§28).
+                // The dependent substreams of a 7.1 film follow each frame; they are not played (§34).
                 let skipped = t.source == Source::Eac3 && !eac3::parse_header(rest).is_ok_and(|h| h.is_main());
                 if !skipped {
                     let data = Bytes::copy_from_slice(rest.get(..n).unwrap_or_default());

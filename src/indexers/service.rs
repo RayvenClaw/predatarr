@@ -535,6 +535,23 @@ impl Indexers {
         self.client_for(ix).map(|c| (c, public_only))
     }
 
+    /// The client for an address someone typed in: it connects to public addresses only, and
+    /// through `proxy_url` when one is given (the proxy then resolves the name).
+    pub fn typed_address_client(&self, proxy_url: Option<&str>) -> Option<HttpClient> {
+        match proxy_url {
+            Some(u) => self.http.through(u).ok(),
+            None => self
+                .public
+                .get_or_init(|| {
+                    self.http
+                        .public_only()
+                        .map_err(|e| tracing::warn!(error = %e, "building the public client failed"))
+                        .ok()
+                })
+                .clone(),
+        }
+    }
+
     /// A client through `proxy_url` (to test a proxy before it is saved), or the shared one.
     pub fn client_via(&self, proxy_url: Option<&str>) -> Option<HttpClient> {
         match proxy_url {

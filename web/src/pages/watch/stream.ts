@@ -61,13 +61,30 @@ export function stopStream(id: string) {
   }).catch(() => {});
 }
 
+/**
+ * `POST /stream/{id}/detach`: the page is closing or reloading. The stream stays for a short grace
+ * period on the server, so the same user can come back to it by its id (spec streaming.md §29).
+ */
+export function detachStream(id: string) {
+  void fetch(`${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}/detach`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    keepalive: true,
+    body: "{}",
+  }).catch(() => {});
+}
+
 /** How long a page can be gone before its stream is stopped: a quick remount (React's strict mode,
  * a route change to the same page) must not kill it. */
 export const LEAVE_GRACE_MS = 1_000;
 
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
-/** Stops the stream when the page is left (route change) or closed (`pagehide`). */
+/**
+ * Stops the stream when the page is left by navigation. When the page is closed or reloaded
+ * (`pagehide`) the server keeps it for a grace period instead, and the reloaded page takes it back.
+ */
 export function useStopOnLeave(id: string) {
   useEffect(() => {
     const waiting = pending.get(id);
@@ -75,7 +92,7 @@ export function useStopOnLeave(id: string) {
       clearTimeout(waiting);
       pending.delete(id);
     }
-    const onHide = () => stopStream(id);
+    const onHide = () => detachStream(id);
     window.addEventListener("pagehide", onHide);
     return () => {
       window.removeEventListener("pagehide", onHide);

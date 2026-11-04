@@ -817,7 +817,7 @@ fn frame(rng: &mut Rng, plan: &Plan, first: bool) -> Option<Vec<u8>> {
             }
             g.cpl_in_use[blk] = if g.new[blk] {
                 // Coupling that was off in an earlier block of the frame stays off: ffmpeg does not agree with the
-                // standard on turning it on mid-frame (docs/specs/streaming.md §28.4).
+                // standard on turning it on mid-frame (docs/specs/streaming.md §34.4).
                 let allowed = blk == 0 || g.cpl_in_use[blk - 1];
                 let on = allowed && plan.coupling && rng.chance(if ahte { 90 } else { 75 });
                 w.put(u64::from(on), 1);

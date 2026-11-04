@@ -1221,7 +1221,7 @@ mod tests {
         }
     }
 
-    /// Dolby Digital Plus gets its FLAC copy like AC-3 (docs/specs/streaming.md §28): MKV, MP4 and
+    /// Dolby Digital Plus gets its FLAC copy like AC-3 (docs/specs/streaming.md §34): MKV, MP4 and
     /// MPEG-TS, the same bytes forward and seeking, one FLAC frame of 1536 samples for each syncframe.
     #[tokio::test]
     async fn eac3_tracks_get_a_converted_copy_in_every_container() {

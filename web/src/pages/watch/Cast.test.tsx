@@ -96,3 +96,32 @@ describe("the Cast menu", () => {
     expect(await screen.findByText("No link could be made. Try again.")).toBeTruthy();
   });
 });
+
+describe("external desktop players", () => {
+  it("offers a playlist, a vlc link and commands on the same link, off Android", async () => {
+    const write = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 (X11; Linux) Firefox/130",
+      clipboard: { writeText: write },
+    });
+    mockApi({ "POST /stream/s1/cast": { status: 200, body: LINK } });
+    menu();
+    fireEvent.click(screen.getByRole("button", { name: "Play on another screen" }));
+    expect(await screen.findByRole("menuitem", { name: /Download a playlist/ })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Open in VLC" }).getAttribute("href")).toBe(
+      `vlc://${LINK.url}`,
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy the mpv command" }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith(`mpv '${LINK.url}'`));
+    expect(await screen.findByText("The mpv command copied.")).toBeTruthy();
+  });
+
+  it("leaves them out on Android, which has the intent", async () => {
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/130" });
+    mockApi({ "POST /stream/s1/cast": { status: 200, body: LINK } });
+    menu();
+    fireEvent.click(screen.getByRole("button", { name: "Play on another screen" }));
+    await screen.findByRole("menuitem", { name: "Open in a player app" });
+    expect(screen.queryByRole("menuitem", { name: /Download a playlist/ })).toBeNull();
+  });
+});

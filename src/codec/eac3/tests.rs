@@ -284,7 +284,7 @@ fn write_fixture_outputs() {
     }
 }
 
-/// Decode time per frame, for the figures in docs/specs/streaming.md §28.5 (`cargo test --release`).
+/// Decode time per frame, for the figures in docs/specs/streaming.md §34.5 (`cargo test --release`).
 #[test]
 #[ignore = "timing; run by hand with --nocapture"]
 fn decode_speed() {

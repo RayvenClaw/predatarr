@@ -210,7 +210,7 @@ pub struct NzbRename {
 
 /// The name a release title gives an entry. A title comes from an indexer, so what would not pass as
 /// a typed name is dropped rather than refused.
-fn name_from_title(title: Option<&str>) -> String {
+pub(super) fn name_from_title(title: Option<&str>) -> String {
     let clean: String = title.unwrap_or("").chars().filter(|c| !c.is_control()).collect();
     let name: String = clean.trim().chars().take(NAME_MAX).collect();
     let name = name.trim_end();

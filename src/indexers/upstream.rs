@@ -226,6 +226,12 @@ pub const TORRENT_RULES: DownloadRules =
     DownloadRules { cap: TORRENT_CAP, looks_right: is_torrent, content_type: "application/x-bittorrent", magnet: true };
 pub const NZB_RULES: DownloadRules =
     DownloadRules { cap: NZB_CAP, looks_right: is_nzb, content_type: "application/x-nzb", magnet: false };
+/// The most an NZB someone typed the address of may weigh.
+pub const OWN_NZB_BYTES: usize = 16 << 20;
+/// An NZB at an address someone typed in (docs/specs/streaming.md §28): a release file like any other,
+/// only smaller.
+pub const OWN_NZB_RULES: DownloadRules =
+    DownloadRules { cap: OWN_NZB_BYTES, looks_right: is_nzb, content_type: "application/x-nzb", magnet: false };
 
 /// Larger than any Newznab `<error>` answer; a bigger body is not parsed for one.
 const ERROR_MAX: usize = 4096;

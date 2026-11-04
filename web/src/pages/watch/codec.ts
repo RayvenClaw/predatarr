@@ -92,6 +92,8 @@ export type Playability =
       missing: string[];
       /** One entry per sound of the film: the form of each that this browser plays. */
       tracks: Audio[];
+      /** The indexes of `tracks` this browser can decode. */
+      playable: number[];
     };
 
 const type = (video: string, audio?: string) =>
@@ -151,6 +153,7 @@ export async function checkPlayability(ready: Ready, supported: Supported): Prom
     (a, b) => Number(b.default) - Number(a.default) || a.index - b.index,
   );
   const missing: string[] = [];
+  const playable = tracks.filter((a) => plays.get(a.index)).map((a) => a.index);
   for (const [i, a] of order.entries()) {
     if (plays.get(a.index)) {
       const first = order[0];
@@ -160,11 +163,12 @@ export async function checkPlayability(ready: Ready, supported: Supported): Prom
         fellBackFrom: i > 0 && first ? audioName(first.codec) : null,
         missing,
         tracks,
+        playable,
       };
     }
     missing.push(audioName(a.codec));
   }
-  return { kind: "ok", audio: null, fellBackFrom: null, missing, tracks };
+  return { kind: "ok", audio: null, fellBackFrom: null, missing, tracks, playable };
 }
 
 /** The real browser's answer, through Media Source Extensions and, where there, Media Capabilities. */

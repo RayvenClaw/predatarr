@@ -1644,3 +1644,95 @@ async fn plain_http_casting_is_off_until_the_setting_allows_it() {
     assert_eq!(off.body["cast_http"], false);
     assert_eq!(r.app.send(get(&path).peer(clear)).await.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn an_nzb_given_as_text_plays_joins_itself_and_can_be_saved() {
+    let r = rig(true).await;
+    let nzb = post_film(&r.news, "own-", "Own.Film.mkv", FILM);
+    let start = |body: Value| r.app.send(post("/api/v1/stream/nzb", body).cookie(&r.cookie));
+    let started = start(json!({ "text": nzb })).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let again = start(json!({ "text": nzb })).await;
+    assert_eq!(again.body["id"], started.body["id"], "the same file joins the running stream");
+
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    assert_eq!(info["saveable"], true);
+    let master = r.get(&format!("/api/v1/stream/{id}/master.m3u8?audio=0")).await;
+    assert_eq!(master.status, StatusCode::OK, "{}", master.raw);
+
+    // The name defaults to the first file's, and saving works as for any stream.
+    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
+    assert_eq!(saved.body["name"], "Own.Film.mkv");
+
+    // The per-user limit counts it like any other stream.
+    let other = post_film(&r.news, "own2-", "Other.mkv", FILM);
+    let limited = start(json!({ "text": other })).await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS, "{}", limited.raw);
+    assert_eq!(limited.code(), "stream_limit");
+}
+
+#[tokio::test]
+async fn an_nzb_start_is_checked_before_anything_is_fetched_or_played() {
+    let r = rig(true).await;
+    let start = |body: Value| r.app.send(post("/api/v1/stream/nzb", body).cookie(&r.cookie));
+    // Needs a login.
+    let anon = r.app.send(post("/api/v1/stream/nzb", json!({ "text": "<nzb/>" }))).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    // Exactly one of text and address.
+    for body in [json!({}), json!({ "text": "<nzb/>", "url": "https://example.org/a.nzb" }), json!({ "text": "  " })] {
+        assert_eq!(start(body).await.status, StatusCode::BAD_REQUEST);
+    }
+    // Addresses that may not be fetched: clear text, credentials, local and link-local literals.
+    for url in [
+        "http://example.org/a.nzb",
+        "https://u:p@example.org/a.nzb",
+        "https://127.0.0.1/a.nzb",
+        "https://192.168.0.9:8989/a.nzb",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/a.nzb",
+        "file:///etc/passwd",
+    ] {
+        let refused = start(json!({ "url": url })).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{url}: {}", refused.raw);
+        assert!(!refused.raw.contains(url), "the address is not echoed");
+    }
+    assert_eq!(
+        start(json!({ "url": "https://example.org/a.nzb", "proxy": 9999 })).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    // Unknown fields and bad names.
+    assert_eq!(start(json!({ "text": "<nzb/>", "x": 1 })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(start(json!({ "text": "<nzb/>", "name": "a\nb" })).await.status, StatusCode::BAD_REQUEST);
+    // Text that is not an NZB starts a stream that fails with a fixed text.
+    let junk = start(json!({ "text": "<html>not an nzb</html>" })).await;
+    assert_eq!(junk.status, StatusCode::OK, "{}", junk.raw);
+    let info = r.until_done(junk.body["id"].as_str().unwrap()).await;
+    assert_eq!((info["phase"].as_str(), info["failure"]["code"].as_str()), (Some("failed"), Some("bad_nzb")), "{info}");
+    assert!(!info.to_string().contains("not an nzb"), "{info}");
+    // A text over the limit is refused unread.
+    let huge = "x".repeat(16 * 1024 * 1024 + 1);
+    assert_eq!(start(json!({ "text": huge })).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn a_closed_page_detaches_its_stream_which_the_owner_can_still_reach() {
+    let r = rig(true).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    let detach = |cookie: Option<&str>| {
+        let mut q = post(&format!("/api/v1/stream/{id}/detach"), json!({}));
+        if let Some(c) = cookie {
+            q = q.cookie(c);
+        }
+        r.app.send(q)
+    };
+    assert_eq!(detach(None).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(detach(Some(&r.cookie)).await.status, StatusCode::NO_CONTENT);
+    // Detached, the stream is still there for the same user, and asking for it takes the detach back.
+    assert_eq!(r.get(&format!("/api/v1/stream/{id}")).await.status, StatusCode::OK);
+    let gone = r.app.send(post("/api/v1/stream/nope/detach", json!({})).cookie(&r.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}

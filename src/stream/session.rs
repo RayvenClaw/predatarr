@@ -67,13 +67,22 @@ pub struct Limits {
     pub per_user: usize,
     pub total: usize,
     pub idle: Duration,
+    /// How long a stream whose page was closed or reloaded stays alive for the same user to come back
+    /// (docs/specs/streaming.md §29).
+    pub detach_grace: Duration,
     /// Bytes of built segments kept per session.
     pub segment_cache: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { per_user: 1, total: 3, idle: Duration::from_secs(120), segment_cache: 64 << 20 }
+        Limits {
+            per_user: 1,
+            total: 3,
+            idle: Duration::from_secs(120),
+            detach_grace: Duration::from_secs(30),
+            segment_cache: 64 << 20,
+        }
     }
 }
 
@@ -258,6 +267,9 @@ pub struct Session {
     key: String,
     created: i64,
     last_access: AtomicI64,
+    /// When the page said it was gone (closed or reloaded), or 0: the stream then lives for the
+    /// grace period unless someone asks for it again.
+    detached_at: AtomicI64,
     phase: Mutex<Phase>,
     cache: ByteLru<Vec<u8>>,
     building: Mutex<HashMap<String, SegmentCell>>,
@@ -650,6 +662,7 @@ impl Session {
     /// Somebody asked for it: a stop that waited for a download is off.
     fn resume(&self) {
         self.leaving.store(false, Ordering::Release);
+        self.detached_at.store(0, Ordering::Release);
         self.touch();
     }
 
@@ -1249,6 +1262,18 @@ impl<D: Dialer> Sessions<D> {
             map.remove(&existing.id);
             self.retire(&existing, "retried");
         }
+        // A stream whose page was left is the user's no longer: starting another frees it at once,
+        // rather than making them wait out the grace period.
+        let left: Vec<String> = map
+            .values()
+            .filter(|s| s.owner == owner && s.detached_at.load(Ordering::Acquire) != 0)
+            .map(|s| s.id.clone())
+            .collect();
+        for id in left {
+            if let Some(gone) = map.remove(&id) {
+                self.retire(&gone, "replaced");
+            }
+        }
         // A failed session holds nothing, so it does not count toward the limits. One that only
         // finishes its downloads is the user's no longer, but it still loads the server.
         let live = |s: &&Arc<Session>| !s.is_failed();
@@ -1266,6 +1291,7 @@ impl<D: Dialer> Sessions<D> {
             key: key.to_owned(),
             created: now,
             last_access: AtomicI64::new(now),
+            detached_at: AtomicI64::new(0),
             phase: Mutex::new(Phase::FetchingNzb),
             cache: ByteLru::new(self.limits.segment_cache),
             building: Mutex::new(HashMap::new()),
@@ -1362,21 +1388,42 @@ impl<D: Dialer> Sessions<D> {
         }
     }
 
-    /// Drops sessions nobody has asked about for the idle time.
+    /// The page of session `id` is gone (closed, reloaded, sent to the background): the stream lives
+    /// on for the grace period, so the same user can come back to it by its id, and ends then.
+    /// Anything that asks for it again, the page included, takes this back. A stop that is meant
+    /// (leaving by navigation) is [`Self::remove`], which frees it at once.
+    pub fn detach(&self, id: &str, owner: &str) -> bool {
+        let map = lock(&self.map);
+        let Some(s) = map.get(id).filter(|s| s.owner == owner) else { return false };
+        // The first report counts: a second one must not push the end further out.
+        let _ = s.detached_at.compare_exchange(0, crate::now().max(1), Ordering::AcqRel, Ordering::Acquire);
+        true
+    }
+
+    /// Drops sessions nobody has asked about for the idle time, and those whose page is gone for the
+    /// grace period.
     pub fn reap(&self) -> usize {
         let now = crate::now();
         let idle = i64::try_from(self.limits.idle.as_secs()).unwrap_or(i64::MAX);
+        let grace = i64::try_from(self.limits.detach_grace.as_secs()).unwrap_or(i64::MAX);
         let dead: Vec<Arc<Session>> = {
             let mut map = lock(&self.map);
             let ids: Vec<String> = map
                 .iter()
-                .filter(|(_, s)| now.saturating_sub(s.last_access.load(Ordering::Relaxed)) >= idle)
+                .filter(|(_, s)| {
+                    let last = s.last_access.load(Ordering::Relaxed);
+                    let detached = s.detached_at.load(Ordering::Acquire);
+                    now.saturating_sub(last) >= idle
+                        // Someone else still asking (a cast link) keeps it: `last` moves with them.
+                        || (detached != 0 && now.saturating_sub(last.max(detached)) >= grace)
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             ids.iter().filter_map(|id| map.remove(id)).collect()
         };
         for s in &dead {
-            self.retire(s, "idle");
+            let left = s.detached_at.load(Ordering::Acquire) != 0;
+            self.retire(s, if left { "left" } else { "idle" });
         }
         dead.len()
     }
@@ -2337,6 +2384,46 @@ mod tests {
         wait_ready(&s).await;
         assert_eq!(sessions.reap(), 1);
         assert!(sessions.is_empty() && sessions.get(&s.id, "u").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_page_that_is_gone_leaves_the_stream_for_its_grace_and_a_return_takes_it_back() {
+        // No grace: gone at the next sweep; idle time far away, so only the detach can end it.
+        let (srv, sessions) =
+            rig(Limits { idle: Duration::from_secs(3600), detach_grace: Duration::from_secs(0), ..Limits::default() });
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        wait_ready(&s).await;
+        assert_eq!(sessions.reap(), 0, "an attached stream stays");
+        assert!(!sessions.detach(&s.id, "someone else"), "only its owner can");
+        assert!(!sessions.detach("nope", "u"));
+        // A reload: the page is gone, then asks for the stream by its id again.
+        assert!(sessions.detach(&s.id, "u"));
+        assert!(sessions.get(&s.id, "u").is_some());
+        assert_eq!(sessions.reap(), 0, "coming back took the detach back");
+        // Not coming back ends it with the reason "left" in the history.
+        assert!(sessions.detach(&s.id, "u"));
+        assert_eq!(sessions.reap(), 1);
+        assert!(sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_stream_kept_for_a_return_gives_way_to_a_new_start_and_waits_out_a_long_grace() {
+        let (srv, sessions) = rig(Limits {
+            idle: Duration::from_secs(3600),
+            detach_grace: Duration::from_secs(600),
+            ..Limits::default()
+        });
+        let (a, b) = (film_nzb(&srv, "a-"), film_nzb(&srv, "b-"));
+        let s = sessions.create("u", 1, "a", async move { Ok(a) }).unwrap();
+        wait_ready(&s).await;
+        assert!(sessions.detach(&s.id, "u"));
+        assert_eq!(sessions.reap(), 0, "inside its grace");
+        // The user starts something else: the stream they left is not in the way of their limit.
+        let next = sessions.create("u", 1, "b", async move { Ok(b) });
+        assert!(next.is_ok());
+        assert!(sessions.get(&s.id, "u").is_none(), "the left stream was replaced");
+        assert_eq!(sessions.len(), 1);
     }
 
     async fn whole(d: &Download) -> Vec<u8> {

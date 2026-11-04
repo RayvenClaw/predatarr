@@ -1,6 +1,6 @@
 //! Codecs written in Rust for the cases where repackaging cannot help: MPEG-4 part 2 (XviD, DivX) is
 //! decoded and re-encoded as H.264, and AC-3, E-AC-3, MP3 and DTS sound is decoded and written as FLAC, so that a
-//! browser can play them (docs/specs/streaming.md §17, §21, §23, §26, §28). The input is untrusted, so the module
+//! browser can play them (docs/specs/streaming.md §17, §21, §23, §26, §34). The input is untrusted, so the module
 //! forbids `unsafe` and the constructs that panic on bad input.
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]

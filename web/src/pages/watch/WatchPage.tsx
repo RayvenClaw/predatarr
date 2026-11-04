@@ -4,7 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import {
   buttonClass,
@@ -33,6 +33,11 @@ import {
   type Supported,
 } from "./codec";
 import { FileBrowser } from "./Files";
+import { LangSettings } from "./LangSettings";
+import { loadPrefs, preferredAudio } from "./langPrefs";
+import { NextUp } from "./NextUp";
+import { SubtitleTuner } from "./SubtitleTuner";
+import { loadDelay, loadLook, saveDelay, saveLook, useSubtitleTuning } from "./subtitleTuning";
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
 import { clock, fetchShared, loadPosition } from "./resume";
 import { waitNote, type Browser } from "./steps";
@@ -50,7 +55,8 @@ const Player = lazy(loadPlayer);
 /** Where the stream was started from: the library says so in the link it opens this page with. */
 function useOrigin() {
   const [params] = useSearchParams();
-  const library = params.get("from") === "library";
+  const { pathname } = useLocation();
+  const library = params.get("from") === "library" || pathname.startsWith("/watch/library/");
   return library
     ? { library, to: libraryPlace(params.get("back")), name: "NZB library" }
     : { library, to: "/indexers/search", name: "search" };
@@ -320,6 +326,7 @@ function Below({ info, browser }: { info: StreamInfo; browser: Browser }) {
       ) : (
         <Card>{steps}</Card>
       )}
+      {browser.canPlay && info.ready && <LangSettings ready={info.ready} />}
       <StreamDetails info={info} />
     </>
   );
@@ -361,16 +368,22 @@ function Playable({
   onCanPlay,
   onVideo,
   onFrame,
+  video,
 }: {
   info: StreamInfo;
   ready: Ready;
   supported: Supported;
   canPlay: boolean;
+  video: HTMLVideoElement | null;
   onCanPlay: () => void;
   onVideo: (video: HTMLVideoElement | null) => void;
   onFrame: () => void;
 }) {
   const [play, setPlay] = useState<Playability | null>(null);
+  const prefs = useMemo(() => loadPrefs(), []);
+  const [delay, setDelay] = useState(() => loadDelay(ready.resume_key));
+  const [look, setLook] = useState(loadLook);
+  useSubtitleTuning(video, delay, look);
   // Set by "Try anyway": the name this browser accepts for a film it refused (§12.2).
   const [tryAs, setTryAs] = useState<string | null>(null);
   const checked = useMemo(
@@ -481,7 +494,10 @@ function Playable({
         <Player
           id={info.id}
           ready={{ ...ready, audio: play.tracks }}
-          initialAudio={play.audio}
+          initialAudio={
+            preferredAudio(play.tracks, (a) => play.playable.includes(a.index), prefs)?.index ??
+            play.audio
+          }
           startAt={choice ?? 0}
           trying={tryAs !== null}
           onCanPlay={onCanPlay}
@@ -490,13 +506,36 @@ function Playable({
           waitNote={waitNote(info)}
         />
       </Suspense>
+      <NextUp info={info} video={video} />
+      {ready.subtitles.length > 0 && (
+        <SubtitleTuner
+          delay={delay}
+          look={look}
+          onDelay={(seconds) => {
+            setDelay(seconds);
+            saveDelay(ready.resume_key, seconds);
+          }}
+          onLook={(next) => {
+            setLook(next);
+            saveLook(next);
+          }}
+        />
+      )}
       {below}
     </>
   );
 }
 
-export function WatchPage({ supported = browserSupports }: { supported?: Supported }) {
-  const { id = "" } = useParams();
+export function WatchPage({
+  supported = browserSupports,
+  streamId,
+}: {
+  supported?: Supported;
+  /** Set by the library's address, which starts the stream itself; otherwise the address names it. */
+  streamId?: string;
+}) {
+  const { id: named = "" } = useParams();
+  const id = streamId ?? named;
   // The stream whose film could play: another id starts over.
   const [playing, setPlaying] = useState<string | null>(null);
   const canPlay = playing === id;
@@ -577,6 +616,7 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
           void q.refetch();
         }}
         onVideo={setVideo}
+        video={video}
         onFrame={() => void take(false)}
       />
     );
@@ -615,6 +655,50 @@ export function WatchPage({ supported = browserSupports }: { supported?: Support
           onStop={leave}
         />
       )}
+    </>
+  );
+}
+
+/**
+ * `/watch/library/:entry`: an address that starts (or joins) the stream of a library entry, so a
+ * bookmark, a reload or an installed app's shortcut works (spec streaming.md §29).
+ */
+export function LibraryWatchPage({ supported }: { supported?: Supported }) {
+  const { entry = "" } = useParams();
+  const origin = useOrigin();
+  const number = /^[0-9]{1,15}$/.test(entry) ? Number(entry) : 0;
+  const start = useQuery({
+    queryKey: ["library-start", number],
+    queryFn: () =>
+      unwrap(api.POST("/api/v1/nzb-library/{id}/stream", { params: { path: { id: number } } })),
+    enabled: number > 0,
+    // A start is an action, not data: once per visit, never again by itself, never kept.
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  if (start.data) return <WatchPage supported={supported} streamId={start.data.id} />;
+  if (number === 0 || start.error) {
+    return (
+      <>
+        <PageHeader title="Watch" />
+        <ErrorState
+          title="Could not start this entry"
+          error={start.error ?? new Error("not an entry")}
+          onRetry={number > 0 ? () => void start.refetch() : undefined}
+        />
+        <div className={s.actions}>
+          <BackLink />
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <PageHeader title="Watch" documentTitle="Watch" />
+      <Loading label={`Starting from the ${origin.name}…`} />
     </>
   );
 }

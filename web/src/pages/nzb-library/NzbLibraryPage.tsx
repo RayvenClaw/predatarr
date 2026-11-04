@@ -4,7 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
 import {
@@ -45,6 +45,7 @@ import {
   type Sort,
 } from "./model";
 import s from "./NzbLibrary.module.css";
+import { OwnNzbButton } from "../watch/OwnNzb";
 import { posterUrl, PosterThumb } from "./Poster";
 
 /** Rows shown at first and added by "Load more". */
@@ -71,17 +72,12 @@ function Row({
   onPoster: () => void;
 }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const params = { params: { path: { id: entry.id } } };
-  const watch = useMutation({
-    mutationFn: () => unwrap(api.POST("/api/v1/nzb-library/{id}/stream", params)),
-    // The folder and the sort go along, for the way back. The filter stays out of the address.
-    onSuccess: (stream) => {
-      const back = search ? `&back=${encodeURIComponent(`${pathname}${search}`)}` : "";
-      void navigate(`/watch/${encodeURIComponent(stream.id)}?from=library${back}`);
-    },
-  });
+  // The address starts the stream, so a reload or a bookmark works. The folder and the sort go
+  // along, for the way back; the filter stays out of the address.
+  const back = search ? `?back=${encodeURIComponent(`${pathname}${search}`)}` : "";
+  const watch = `/watch/library/${entry.id}${back}`;
   const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
   return (
     <tr className={s.row} {...source}>
@@ -108,17 +104,15 @@ function Row({
         <RelTime at={entry.last_played_at} />
       </td>
       <td className={s.actions}>
-        {watch.error && <ErrorText error={watch.error} />}
         <div className={s.actionButtons}>
-          <Button
-            size="sm"
-            variant="primary"
-            busy={watch.isPending}
-            onClick={() => watch.mutate()}
+          <Link
+            className={buttonClass("primary", "sm")}
+            draggable={false}
+            to={watch}
             aria-label={`Watch ${entry.name}`}
           >
             Watch
-          </Button>
+          </Link>
           <a
             className={buttonClass("secondary", "sm")}
             draggable={false}
@@ -450,6 +444,7 @@ export function NzbLibraryPage() {
       <PageHeader
         title="NZB library"
         description="Releases you saved from the stream page. Watching one needs no search and spends none of the indexer's downloads."
+        actions={<OwnNzbButton />}
       />
       {body}
       {open?.what === "rename-entry" && (

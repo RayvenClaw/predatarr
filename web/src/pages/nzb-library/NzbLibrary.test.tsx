@@ -497,34 +497,12 @@ describe("the NZB Library page", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
-  it("starts a stream that knows it came from the library", async () => {
+  it("opens the entry's own watch address, which starts the stream", async () => {
     const user = userEvent.setup();
-    const api = page({
-      "GET /nzb-library": { status: 200, body: [entry()] },
-      "POST /nzb-library/{id}/stream": { status: 200, body: { id: "abc" } },
-    });
-    await user.click(await screen.findByRole("button", { name: `Watch ${entry().name}` }));
-    await waitFor(() => expect(currentLocation()).toBe("/watch/abc?from=library"));
-    expect(api.find("POST", "/nzb-library/1/stream")).toHaveLength(1);
-  });
-
-  it("shows why a stream could not start and stays on the page", async () => {
-    const user = userEvent.setup();
-    page({
-      "GET /nzb-library": { status: 200, body: [entry()] },
-      "POST /nzb-library/{id}/stream": {
-        status: 429,
-        body: {
-          error: {
-            code: "stream_limit",
-            message: "You already have a stream running.",
-            request_id: "r",
-          },
-        },
-      },
-    });
-    await user.click(await screen.findByRole("button", { name: `Watch ${entry().name}` }));
-    expect(await screen.findByText(/You already have a stream running/)).toBeTruthy();
+    const api = page({ "GET /nzb-library": { status: 200, body: [entry()] } });
+    await user.click(await screen.findByRole("link", { name: `Watch ${entry().name}` }));
+    await waitFor(() => expect(currentLocation()).toBe("/watch/library/1"));
+    expect(api.find("POST", "/nzb-library/1/stream")).toHaveLength(0);
   });
 
   it("renames an entry, trimmed, and refuses an empty name", async () => {
@@ -597,13 +575,12 @@ describe("the way back from a stream", () => {
     page(
       {
         "GET /nzb-library": { status: 200, body: [entry()] },
-        "POST /nzb-library/{id}/stream": { status: 200, body: { id: "abc" } },
       },
       "/nzb-library?sort=size",
     );
-    await user.click(await screen.findByRole("button", { name: `Watch ${entry().name}` }));
+    await user.click(await screen.findByRole("link", { name: `Watch ${entry().name}` }));
     await waitFor(() =>
-      expect(currentLocation()).toBe("/watch/abc?from=library&back=%2Fnzb-library%3Fsort%3Dsize"),
+      expect(currentLocation()).toBe("/watch/library/1?back=%2Fnzb-library%3Fsort%3Dsize"),
     );
   });
 });

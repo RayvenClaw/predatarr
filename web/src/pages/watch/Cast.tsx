@@ -13,6 +13,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, unwrap } from "../../api/client";
+import { command, playlistText, vlcLink } from "./players";
 import s from "./Watch.module.css";
 
 type Link = { url: string; http_url?: string | null; expires_at: number };
@@ -150,6 +151,25 @@ export function CastMenu({
       .catch(() => setNote("The link could not be copied."));
   };
   const intent = can.android && playerUrl ? intentFor(playerUrl) : null;
+  // The same link for a desktop player (spec §33): a playlist file, VLC's own scheme, a command.
+  const playlist = playerUrl ? playlistText(playerUrl) : null;
+  const vlc = playerUrl ? vlcLink(playerUrl) : null;
+  const copyText = (text: string | null, what: string) => {
+    if (!text) return;
+    void navigator.clipboard
+      ?.writeText(text)
+      .then(() => setNote(`${what} copied.`))
+      .catch(() => setNote("It could not be copied."));
+  };
+  const download = () => {
+    if (!playlist) return;
+    const href = URL.createObjectURL(new Blob([playlist], { type: "audio/x-mpegurl" }));
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = "predatarr.m3u8";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(href), 10_000);
+  };
 
   return (
     <div className={s.audioWrap} data-visible={visible || remoteState !== "disconnected"}>
@@ -192,6 +212,34 @@ export function CastMenu({
             <button type="button" role="menuitem" className={s.menuItem} onClick={copy}>
               {copied ? "Link copied" : "Copy link for a player app"}
             </button>
+          )}
+          {playlist && !can.android && (
+            <>
+              <button type="button" role="menuitem" className={s.menuItem} onClick={download}>
+                Download a playlist (VLC, mpv, Kodi)
+              </button>
+              {vlc && (
+                <a role="menuitem" className={s.menuItem} href={vlc}>
+                  Open in VLC
+                </a>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className={s.menuItem}
+                onClick={() => copyText(command("vlc", playerUrl ?? ""), "The VLC command")}
+              >
+                Copy the VLC command
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={s.menuItem}
+                onClick={() => copyText(command("mpv", playerUrl ?? ""), "The mpv command")}
+              >
+                Copy the mpv command
+              </button>
+            </>
           )}
           {link.data && (
             <p className={s.menuNote}>

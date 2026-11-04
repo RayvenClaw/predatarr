@@ -342,7 +342,9 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::usenet::get_settings, routes::usenet::patch_settings))
         .routes(routes!(routes::cast::create_cast))
         .routes(routes!(routes::stream::start_stream))
+        .routes(routes!(routes::stream_own::start_own_nzb))
         .routes(routes!(routes::stream::get_stream, routes::stream::stop_stream))
+        .routes(routes!(routes::stream::detach_stream))
         .routes(routes!(routes::stream::master_playlist))
         .routes(routes!(routes::stream::media_playlist))
         .routes(routes!(routes::stream::init_segment))
@@ -732,6 +734,7 @@ async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Res
     let limit = match rest {
         Some("/api/v1/backup/config") if post => RESTORE_MAX_BYTES,
         Some(p) if post && routes::hooks::is_hook_path(p) => HOOK_MAX_BYTES,
+        Some(routes::stream_own::PATH) if post => routes::stream_own::BODY_MAX_BYTES,
         Some(p) if put && routes::nzb_library::is_image_path(p) => routes::nzb_library::IMAGE_BODY_MAX_BYTES,
         Some(p) if (post || put) && p.starts_with("/api/v1/proxies") => PROXY_MAX_BYTES,
         _ => MAX_BODY_BYTES,

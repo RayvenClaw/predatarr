@@ -8,7 +8,7 @@ import type { Ready, Supported } from "./codec";
 import { savePosition } from "./resume";
 import { progress } from "./steps.fixture";
 import type { StreamInfo } from "./stream";
-import { WatchPage } from "./WatchPage";
+import { LibraryWatchPage, WatchPage } from "./WatchPage";
 
 // The page hands the playing part to the player (Player.test.tsx covers that one); here it is a
 // marker that shows what the page decided: which audio track and where to start.
@@ -130,6 +130,7 @@ function setup(
   const api = mockApi({
     "GET /stream/{id}": () => ({ status: 200, body: typeof get === "function" ? get(n++) : get }),
     "DELETE /stream/{id}": { status: 204 },
+    "POST /stream/{id}/detach": { status: 204 },
   });
   const view = renderPage(<WatchPage supported={supported} />, { path, route: "/watch/:id" });
   return { api, ...view };
@@ -697,11 +698,12 @@ describe("leaving and resuming", () => {
     second.unmount();
   });
 
-  it("stops the stream at once when the tab is closed", async () => {
+  it("keeps the stream for a return when the tab is closed or reloaded", async () => {
     const { api } = setup();
     await player();
     window.dispatchEvent(new Event("pagehide"));
-    await waitFor(() => expect(deletes(api)).toHaveLength(1));
+    await waitFor(() => expect(api.find("POST", "/stream/s1/detach")).toHaveLength(1));
+    expect(deletes(api)).toHaveLength(0);
   });
 
   it("offers to resume where the release was left and applies the choice", async () => {
@@ -879,5 +881,36 @@ describe("the files of a release", () => {
     withFiles(browsable("probing"));
     await screen.findByRole("list", { name: "Getting the stream ready" });
     expect(screen.queryByRole("button", { name: "Browse files" })).toBeNull();
+  });
+});
+
+describe("the library's own address", () => {
+  const libraryPage = (start: Parameters<typeof mockApi>[0][string]) => {
+    const api = mockApi({
+      "POST /nzb-library/{id}/stream": start,
+      "GET /stream/{id}": () => ({ status: 200, body: info("probing") }),
+      "DELETE /stream/{id}": { status: 204 },
+      "POST /stream/{id}/detach": { status: 204 },
+    });
+    const view = renderPage(<LibraryWatchPage supported={yes} />, {
+      path: "/watch/library/7",
+      route: "/watch/library/:entry",
+    });
+    return { api, ...view };
+  };
+
+  it("starts the entry's stream once and then shows it", async () => {
+    const { api } = libraryPage({ status: 200, body: info("probing") });
+    expect(await screen.findByRole("list", { name: "Getting the stream ready" })).toBeTruthy();
+    expect(api.find("POST", "/nzb-library/7/stream")).toHaveLength(1);
+  });
+
+  it("says why it could not start and offers the way back", async () => {
+    libraryPage({
+      status: 429,
+      body: apiError("stream_limit", "You already have a stream running. Stop it first."),
+    });
+    expect(await screen.findByText(/You already have a stream running/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Back to the NZB library/ })).toBeTruthy();
   });
 });

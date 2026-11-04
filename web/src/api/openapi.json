@@ -9407,6 +9407,66 @@
         }
       }
     },
+    "/api/v1/stream/nzb": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Starts playing an NZB given as text or as an address.",
+        "operationId": "start_own_nzb",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartNzbIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither or both of text and address, an address that may not be fetched, or no Usenet provider",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The text is larger than 16 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The stream limit is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}": {
       "get": {
         "tags": [
@@ -9581,6 +9641,37 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/detach": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The page of a stream was closed or reloaded: the stream stays for a short while, for the same\nuser to come back to it (docs/specs/streaming.md §29). Asking for the stream again takes this\nback; so does anything else the owner requests of it. Leaving by navigation is `DELETE`.",
+        "operationId": "detach_stream",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -26313,6 +26404,41 @@
           "token": {
             "type": "string",
             "description": "The release's token from the search result (the same one the download link carries)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartNzbIn": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A name for the stream and for the library entry, 1 to 255 characters. Default: the first\nfile's name in the NZB."
+          },
+          "proxy": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A saved proxy to fetch `url` through (Settings, Proxies)."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The NZB itself: an uploaded file's text, or pasted text. Up to 16 MiB. Give this or `url`."
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An https address that serves an NZB. It must lead to a public address, and a redirect may only\nstay on its host, as for an indexer's release link."
           }
         },
         "additionalProperties": false

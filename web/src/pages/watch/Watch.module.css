@@ -314,3 +314,23 @@
   color: rgb(255 255 255 / 0.8);
   font-size: var(--fs-sm);
 }
+
+.nextUp {
+  display: grid;
+  gap: var(--space-2, 0.5rem);
+  margin-block: var(--space-3, 0.75rem);
+}
+
+.langs {
+  display: grid;
+  gap: var(--sp-3);
+  max-width: 28rem;
+  padding-top: var(--sp-2);
+}
+
+/* The viewer's subtitle look (SubtitleTuner): custom properties set on the video. */
+.stage video::cue {
+  font-size: var(--cue-size, 100%);
+  color: var(--cue-color, #fff);
+  background-color: var(--cue-bg, rgb(0 0 0 / 0.8));
+}

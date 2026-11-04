@@ -1,0 +1,81 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { mockApi } from "../../test/mockApi";
+import { renderPage } from "../../test/render";
+import { OwnNzbButton } from "./OwnNzb";
+import { isNzbName, readNzbFile } from "./ownNzb";
+
+const NZB = '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>';
+const STREAM = { status: 200, body: { id: "s9", phase: "fetching_nzb" } };
+
+describe("reading an NZB file", () => {
+  it("takes an .nzb file and names it by its file", async () => {
+    expect(isNzbName("A.Film.NZB")).toBe(true);
+    expect(isNzbName("film.mkv")).toBe(false);
+    const read = await readNzbFile(new File([NZB], "A.Film.nzb"));
+    expect(read).toEqual({ text: NZB, name: "A.Film" });
+  });
+
+  it("refuses what is empty, too large or no NZB, saying why", async () => {
+    expect(await readNzbFile(new File([], "x.nzb"))).toMatch(/empty/);
+    expect(await readNzbFile(new File(["<html/>"], "x.nzb"))).toMatch(/not an NZB/);
+    const big = new File(["x"], "x.nzb");
+    Object.defineProperty(big, "size", { value: 17 * 1024 * 1024 });
+    expect(await readNzbFile(big)).toMatch(/larger/);
+  });
+});
+
+describe("Play your own NZB", () => {
+  it("plays pasted text under the typed name", async () => {
+    const api = mockApi({ "POST /stream/nzb": STREAM });
+    renderPage(<OwnNzbButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Play your own NZB" }));
+    fireEvent.change(await screen.findByLabelText("Where it is"), { target: { value: "text" } });
+    fireEvent.change(screen.getByLabelText("NZB text"), { target: { value: NZB } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: " My film " } });
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
+    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB, name: "My film" });
+  });
+
+  it("plays an address, and shows the server's refusal", async () => {
+    const api = mockApi({
+      "POST /stream/nzb": {
+        status: 400,
+        body: {
+          error: {
+            code: "invalid_request",
+            message: "That is not an https address.",
+            request_id: "x",
+          },
+        },
+      },
+      "GET /proxies": { status: 200, body: [{ id: 3, name: "Home VPN" }] },
+    });
+    renderPage(<OwnNzbButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Play your own NZB" }));
+    fireEvent.change(await screen.findByLabelText("Where it is"), { target: { value: "address" } });
+    fireEvent.change(screen.getByLabelText("Address"), {
+      target: { value: "http://x.example/a.nzb" },
+    });
+    fireEvent.change(await screen.findByLabelText("Proxy"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Play" }));
+    expect(await screen.findByText(/not an https address/)).toBeTruthy();
+    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({
+      url: "http://x.example/a.nzb",
+      proxy: 3,
+    });
+  });
+
+  it("starts at once with a file dropped on the page", async () => {
+    const api = mockApi({ "POST /stream/nzb": STREAM });
+    renderPage(<OwnNzbButton />);
+    const file = new File([NZB], "Dropped.nzb");
+    const drop = new Event("drop", { cancelable: true }) as Event & { dataTransfer?: unknown };
+    drop.dataTransfer = { types: ["Files"], files: [file] };
+    window.dispatchEvent(drop);
+    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
+    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB, name: "Dropped" });
+    expect(drop.defaultPrevented).toBe(true);
+  });
+});

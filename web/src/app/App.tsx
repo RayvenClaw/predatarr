@@ -238,6 +238,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "watch/library/:entry",
+    ...page(
+      () => import("../pages/watch/WatchPage"),
+      (m) => m.LibraryWatchPage,
+    ),
+  },
+  {
     path: "watch/:id",
     ...page(
       () => import("../pages/watch/WatchPage"),

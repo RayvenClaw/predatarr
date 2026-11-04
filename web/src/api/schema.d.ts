@@ -2730,6 +2730,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/nzb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts playing an NZB given as text or as an address. */
+        post: operations["start_own_nzb"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/{id}": {
         parameters: {
             query?: never;
@@ -2776,6 +2793,27 @@ export interface paths {
         put?: never;
         /** A link for another device to play this stream. */
         post: operations["create_cast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/detach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The page of a stream was closed or reloaded: the stream stays for a short while, for the same
+         *     user to come back to it (docs/specs/streaming.md §29). Asking for the stream again takes this
+         *     back; so does anything else the owner requests of it. Leaving by navigation is `DELETE`.
+         */
+        post: operations["detach_stream"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9120,6 +9158,25 @@ export interface components {
             indexer: number;
             /** @description The release's token from the search result (the same one the download link carries). */
             token: string;
+        };
+        StartNzbIn: {
+            /**
+             * @description A name for the stream and for the library entry, 1 to 255 characters. Default: the first
+             *     file's name in the NZB.
+             */
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description A saved proxy to fetch `url` through (Settings, Proxies).
+             */
+            proxy?: number | null;
+            /** @description The NZB itself: an uploaded file's text, or pasted text. Up to 16 MiB. Give this or `url`. */
+            text?: string | null;
+            /**
+             * @description An https address that serves an NZB. It must lead to a public address, and a redirect may only
+             *     stay on its host, as for an indexer's release link.
+             */
+            url?: string | null;
         };
         StatDay: {
             /**
@@ -17003,6 +17060,56 @@ export interface operations {
             };
         };
     };
+    start_own_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartNzbIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamInfo"];
+                };
+            };
+            /** @description Neither or both of text and address, an address that may not be fetched, or no Usenet provider */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The text is larger than 16 MiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The stream limit is reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_stream: {
         parameters: {
             query?: never;
@@ -17138,6 +17245,33 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detach_stream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -1,6 +1,6 @@
 // AC-3 sound in a browser without an AC-3 decoder (docs/specs/streaming.md §21): a real Chromium
 // plays an AV1 + 5.1 AC-3 film from the search page, the 440 Hz tone is measured after the decoder,
-// and it is still there after a seek. FILM=EAC3 plays the Dolby Digital Plus film instead (§28; start
+// and it is still there after a seek. FILM=EAC3 plays the Dolby Digital Plus film instead (§34; start
 // the demo with DEMO_EAC3=1). Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";

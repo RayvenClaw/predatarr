@@ -388,6 +388,23 @@ pub async fn stop_stream(
     if sessions.remove(&id, &p.actor()) { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::NOT_FOUND) }
 }
 
+/// The page of a stream was closed or reloaded: the stream stays for a short while, for the same
+/// user to come back to it (docs/specs/streaming.md §29). Asking for the stream again takes this
+/// back; so does anything else the owner requests of it. Leaving by navigation is `DELETE`.
+#[utoipa::path(
+    post, path = "/api/v1/stream/{id}/detach", tag = "streaming",
+    params(("id" = String, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn detach_stream(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let sessions = st.streams.current().await.ok_or(ApiError::NOT_FOUND)?;
+    if sessions.detach(&id, &p.actor()) { Ok(StatusCode::NO_CONTENT) } else { Err(ApiError::NOT_FOUND) }
+}
+
 /// The HLS master playlist.
 #[utoipa::path(
     get, path = "/api/v1/stream/{id}/master.m3u8", tag = "streaming",

@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { OwnNzbButton } from "../watch/OwnNzb";
 import { CheckMenu } from "../../components/CheckMenu";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import { SearchBox } from "../../components/SearchBox";
@@ -235,6 +236,7 @@ export function SearchPage() {
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Manual search"
         description="Search all your enabled indexers at once, whatever instance, tag or category they are linked with. Write {ImdbId:tt0133093}, {TvdbId:81189} or {TmdbId:603} in the box to search a movie or series by id (as Movies or TV); leave the box empty to list the newest releases. Every release each indexer has for the search is collected, so a big search makes several requests per indexer. Nothing is sent to Radarr or Sonarr. Searches count against each indexer's limits and show in the request log."
+        actions={<OwnNzbButton />}
       />
       <Card>
         <form className={s.form} role="search" aria-label="Manual search" onSubmit={submit}>
