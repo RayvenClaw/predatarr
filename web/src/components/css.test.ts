@@ -300,3 +300,25 @@ describe("settings", () => {
     expect(css).toMatch(/\.schedule,\n\.retention \{/);
   });
 });
+
+describe("phone targets and wrapping (browser audit, web/e2e-mocked)", () => {
+  it("lets a text-and-buttons row wrap, where .inline never does", () => {
+    const wrap = block(ui, ".inlineWrap");
+    expect(wrap).toContain("flex-wrap: wrap;");
+  });
+
+  it("gives breadcrumb links a 24px target", () => {
+    expect(block(ui, ".crumbs a")).toContain("min-height: 1.5rem;");
+  });
+
+  it("grows page links to 24px on touch screens", () => {
+    expect(styles).toMatch(
+      /@media \(pointer: coarse\) \{\n {2}main a \{\n {4}min-height: 1\.5rem;/,
+    );
+  });
+
+  it("wraps an unbroken release name inside the library card's two-line clamp", () => {
+    const lib = fs.readFileSync("src/pages/library/Library.module.css", "utf8");
+    expect(block(lib, ".cardTitle")).toContain("overflow-wrap: anywhere;");
+  });
+});

@@ -53,7 +53,7 @@ export function OriginalLanguage({
 
   if (!editing)
     return (
-      <span className={ui.inline}>
+      <span className={ui.inlineWrap}>
         {override && (
           <span className={ui.muted}>
             Set here: {languageName(langs.data, override)}, for {scope}.
@@ -71,8 +71,8 @@ export function OriginalLanguage({
       </span>
     );
   return (
-    <span className={ui.inline}>
-      <label className={ui.inline}>
+    <span className={ui.inlineWrap}>
+      <label className={ui.inlineWrap}>
         <span>Original language for {scope}</span>
         <Select value={pick} onChange={(e) => setPick(e.target.value)}>
           <option value="">Choose…</option>

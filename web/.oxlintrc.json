@@ -160,6 +160,13 @@
       }
     },
     {
+      "files": ["e2e-mocked/**"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "typescript/no-non-null-assertion": "off"
+      }
+    },
+    {
       "files": ["**/*.test.ts", "**/*.test.tsx"],
       "rules": {
         "react/globals": "off"

@@ -302,3 +302,11 @@ textarea:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+/* Links that are flex items of a page (crumbs, "Open item", card links) are 20px tall; a finger needs
+ * 24px (WCAG 2.5.8). Inline links inside a sentence ignore min-height, so only these grow. */
+@media (pointer: coarse) {
+  main a {
+    min-height: 1.5rem;
+  }
+}

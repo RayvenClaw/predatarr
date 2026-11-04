@@ -458,6 +458,10 @@ textarea.input {
 }
 
 .crumbs a {
+  display: inline-flex;
+  align-items: center;
+  /* A finger target: 24px (WCAG 2.5.8) on a phone, where the trail is the way back. */
+  min-height: 1.5rem;
   color: var(--text-muted);
   text-decoration: none;
 }
@@ -886,6 +890,16 @@ textarea.input {
   gap: var(--sp-2);
   font-size: var(--fs-sm);
   white-space: nowrap;
+}
+
+/* The same row for text and buttons that must wrap on a phone: .inline never wraps. */
+.inlineWrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-sm);
+  min-width: 0;
 }
 
 .inline select {

@@ -105,6 +105,13 @@
   overflow-wrap: anywhere;
 }
 
+/* A finger needs 24px (WCAG 2.5.8); the title is a flex item, so the box can grow without moving text. */
+@media (pointer: coarse) {
+  .rowTitle {
+    min-height: 1.5rem;
+  }
+}
+
 .rowTitle:hover {
   text-decoration: underline;
 }

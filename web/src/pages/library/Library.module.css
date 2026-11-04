@@ -107,6 +107,8 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  /* A release-style name has no spaces: without this the clamp cuts it sideways, no ellipsis. */
+  overflow-wrap: anywhere;
   font-size: var(--fs-sm);
   font-weight: 550;
   line-height: 1.3;

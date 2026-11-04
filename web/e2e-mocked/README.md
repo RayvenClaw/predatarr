@@ -1,0 +1,14 @@
+# Mocked-API browser audits
+
+Real Chromium (pinned Playwright image) against the built GUI with `/api/v1` answered from the
+OpenAPI document (`synth.ts`) plus per-spec overrides. No server, no data. Each `*.audit.ts` walks
+scenes (`scene.ts`) at 1280x800 and 390x844 (touch), light and dark, and fails on: console errors,
+sideways overflow, text clipped without an ellipsis, controls under 24 px on the phone, a missing
+focus ring, a dialog that does not take focus or close with Escape.
+
+    # build the GUI once (web container), then run:
+    docker run --rm -v "$PWD":/src:Z -v <pnpm volume>:/pnpm-store -v <node_modules volume>:/src/web/node_modules \
+      -w /src/web predatarr-web-dev:local sh -c 'pnpm install --frozen-lockfile && pnpm exec vite build --outDir /out' ...
+    sh web/e2e-mocked/run.sh <dist dir> <node_modules volume> [spec names]
+
+Kept out of `e2e/` because the CI `ui` run there needs the real stack. Not run in CI.
