@@ -283,3 +283,23 @@ fn write_fixture_outputs() {
         .unwrap();
     }
 }
+
+/// Decode time per frame, for the figures in docs/specs/streaming.md §28.5 (`cargo test --release`).
+#[test]
+#[ignore = "timing; run by hand with --nocapture"]
+fn decode_speed() {
+    for name in ["c51_48_640k.eac3", "c51_48_192k.eac3", "gen0.eac3"] {
+        let s = read(name);
+        let all = frames(&s);
+        let mut d = Eac3Decoder::new();
+        let start = std::time::Instant::now();
+        let mut n = 0;
+        for _ in 0..200 {
+            for f in &all {
+                n += usize::from(d.decode(f).is_ok());
+            }
+        }
+        let per = start.elapsed().as_secs_f64() * 1000.0 / n as f64;
+        println!("{name}: {per:.3} ms per frame ({n} frames), real time is 32 ms");
+    }
+}

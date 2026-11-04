@@ -260,6 +260,21 @@ describe("AC-3 converted on the server", () => {
     expect(p).toMatchObject({ kind: "ok", audio: null, missing: ["Dolby Digital (AC-3)"] });
   });
 
+  it("does the same for Dolby Digital Plus (E-AC-3)", async () => {
+    const eac3: Audio = { ...ac3, codec: "ec-3" };
+    const p = await checkPlayability(film([eac3, aac, copy]), lacking("ec-3"));
+    expect(p).toMatchObject({ kind: "ok", audio: 2, fellBackFrom: null, missing: [] });
+    expect(p.kind === "ok" && p.tracks.map((t) => t.index)).toEqual([2, 1]);
+    const real = await checkPlayability(film([eac3, aac, copy]), lacking());
+    expect(real).toMatchObject({ kind: "ok", audio: 0 });
+    const none = await checkPlayability(film([eac3, copy]), lacking("ec-3", "flac"));
+    expect(none).toMatchObject({
+      kind: "ok",
+      audio: null,
+      missing: ["Dolby Digital Plus (E-AC-3)"],
+    });
+  });
+
   it("names a copy for what it is", () => {
     expect(audioLabel(copy)).toBe("ENG · Converted on the server · 6 channels");
   });

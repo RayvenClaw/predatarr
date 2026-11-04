@@ -22,3 +22,9 @@ h264_aac_ac3_pgs.mkv: h264_aac_ac3_srt.mkv with its text track replaced by a PGS
 (mkvtoolnix 98, Alpine 3.24) made from gen_pgs.mjs's .sup: a picture at 1.0 s, cleared at 3.5 s.
   node gen_pgs.mjs   (writes /out/pgs.sup)
   mkvmerge -o pgs.mkv --no-subtitles h264_aac_ac3_srt.mkv --language 0:eng --track-name 0:English pgs.sup
+
+av1_eac3.mkv: the same film with the tone as 5.1 E-AC-3 at 448 kbit/s (ffmpeg's encoder, 6 blocks), for the
+tests of converted sound and the browser probe docs/specs/streaming-probe/ac3.cjs (E-AC-3 film), ffmpeg 8.1:
+  ffmpeg -i av1_flac.mkv -f lavfi -i sine=frequency=440:sample_rate=48000:duration=6 -map 0:v -map 1:a \
+    -c:v copy -af 'pan=5.1|FL=0.5*c0|FR=0.5*c0|FC=0.5*c0|LFE=0.5*c0|BL=0.5*c0|BR=0.5*c0' \
+    -c:a eac3 -b:a 448k -shortest av1_eac3.mkv

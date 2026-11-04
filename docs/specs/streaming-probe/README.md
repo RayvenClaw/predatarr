@@ -52,6 +52,9 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 # 3g. AC-3 sound in a browser without an AC-3 decoder (spec 21): the tone measured after the decoder, before
 #     and after a seek. Same docker run as 3c with `node /e2e/ac3.cjs`. Restart the demo first.
 
+# 3i. E-AC-3 sound (spec 28): the same probe with the Dolby Digital Plus film. Start the demo with
+#     `-e DEMO_EAC3=1` and run the browser step with `-e FILM=EAC3 ... node /e2e/ac3.cjs`. Restart the demo first.
+
 # 3h. The files of a release (spec 22): a shelf of a book, pictures and files nobody opens is listed, a
 #     picture opens and steps on, the book is read as text, and of two films the second is picked from the
 #     list. Same docker run as 3c with `node /e2e/files.cjs`. Restart the demo first.
@@ -175,3 +178,25 @@ docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/dts:/out:Z -w /src 
 
 2026-11-03, ffmpeg 8.1.3: see spec 25.5 for the numbers and the three findings (synthesis scale, 128-fold LFE
 order, sum/difference after the filter bank).
+
+## The E-AC-3 decoder against ffmpeg (spec 28)
+
+```sh
+# The tables come from the text of the standard (docs/specs/streaming-probe/eac3-tables.mjs, run in a
+# container with the extracted text mounted; it writes src/codec/eac3/tables.rs).
+# Streams from ffmpeg's own encoder and ffmpeg's decode of each (tests/fixtures/eac3/<name>.eac3 and .s16).
+docker run --rm --network none -u 0:0 -v $PWD/tests/fixtures/eac3:/o:Z --entrypoint sh \
+  predatarr-e2e-media:local /o/gen.sh
+# Random valid streams (every tool of Annex E) and this decoder's 16-bit output (gen<n>.eac3, gen<n>.ours).
+# EAC3_FRAMES=3 made the committed ones; EAC3_OFF is a mask of tools to leave out (1 coupling, 2 SPX, 4 AHT,
+# 8 frame exponent strategies, 16 short blocks, 32 delta allocation, 64 transient data), for bisecting.
+docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/gen:/out:Z -w /src -v predatarr_cargo-home:/cargo \
+  -v predatarr_cargo-target:/target -e CARGO_TARGET_DIR=/target/eac3 -e EAC3_OUT=/out -e EAC3_COUNT=240 \
+  predatarr-dev:local cargo test --lib codec::eac3::tests::write_generated_streams -- --ignored
+# ffmpeg's output for each; compare the two files of each stream (16-bit, ffmpeg's channel order).
+docker run --rm --network none -u 0:0 -v /tmp/gen:/g:Z --entrypoint sh predatarr-e2e-media:local \
+  -c 'for f in /g/*.eac3; do ffmpeg -v error -y -f eac3 -i $f -f s16le -c:a pcm_s16le ${f%.eac3}.s16; done'
+```
+
+Results are in spec 28.4. ffmpeg cannot decode the half rates (fscod2), so those streams only compare
+with themselves (a test reads the same bits as the full rate).

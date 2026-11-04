@@ -815,9 +815,12 @@ async fn an_mpeg_ts_release_plays_through_the_hls_routes_and_shows_in_the_ai_api
     let ready = &info["ready"];
     assert_eq!(
         (ready["video_codec"].as_str(), ready["segments"].as_u64(), ready["audio"].as_array().map(Vec::len)),
-        (Some("avc1.64000c"), Some(3), Some(2))
+        (Some("avc1.64000c"), Some(3), Some(3))
     );
     assert_eq!(ready["audio"][1]["language"], "deu");
+    // The E-AC-3 track has a FLAC copy beside it, for browsers that cannot decode it.
+    assert_eq!(ready["audio"][2]["converted_from"], 1, "{ready}");
+    assert_eq!(ready["audio"][2]["codec"], "flac", "{ready}");
     assert_eq!(ready["subtitles"].as_array().unwrap().len(), 0);
 
     let base = format!("/api/v1/stream/{id}");

@@ -1974,7 +1974,7 @@ on.
   was at hand); whether a given TV takes FLAC from §21 or HEVC; AirPlay of a link (rather than
   mirroring) from Safari.
 
-## 28. Converting E-AC-3 sound for the browser (written before the code)
+## 28. Converting E-AC-3 sound for the browser
 
 Dolby Digital Plus (E-AC-3) is the sound of nearly every streaming-service release (WEB-DL), and
 Chrome and Firefox cannot decode it: those films played without sound ("No sound: this browser
@@ -1985,91 +1985,134 @@ browser FLAC, the way §21 does for AC-3. Edge and Safari keep the real thing.
 
 - **The §21 mechanism, unchanged.** An `ec-3` track gets one extra FLAC track after the backend's,
   `converted_from` naming it; the page asks the browser about both forms (§12.2) and plays the one it
-  can. Playlists, init segments, `?audio=N`, the segment cache and the player learn nothing new.
+  can. Playlists, init segments, `?audio=N`, the segment cache and the player learn nothing new;
+  `codec.test.ts` pins that the page picks the copy for `ec-3`.
 - **One syncframe becomes one FLAC frame of the same length**: 256, 512, 768 or 1536 samples (1, 2,
-  3 or 6 blocks). The track's length comes from its first frame; a frame of another length or rate,
-  or one that cannot be decoded, is silence of the track's length. `flac.rs` learns the three short
-  lengths. A container sample that holds several syncframes (a 7.1 film puts the dependent substream
-  beside the independent one; MP4 may pack short frames to 1536 samples) is cut at the sync words and
-  timed by its frames, as AVI's AC-3 is.
-- **Rates**: 32, 44.1 and 48 kHz, and the half rates of `fscod2` (16, 22.05, 24 kHz), all of which
-  FLAC has codes for. `dec3` learns the half rates too, so such a track gets a sample entry at all.
-- **Channels**: independent substream 0 only, up to 5.1, in FLAC's order. **Dependent substreams
-  (`strmtyp` 1, the extra channels of 7.1) are skipped**: Annex E §3.8.2 says a decoder reproducing
-  5.1 or fewer channels decodes only substream 0, which carries the 5.1 downmix, so a 7.1 film plays
-  as 5.1. Other independent substreams (a second programme) are skipped too.
-- **AC-3 frames in an E-AC-3 track** (`bsid` 0 to 8; Annex E §2.3.1.6 requires a decoder to play
-  them) go to the §21 decoder, sharing its overlap.
+  3 or 6 blocks). The length comes from the container's frame duration when it states one, else six
+  blocks; a frame of another length or rate than the track's, or one that cannot be decoded, is
+  silence of the track's length. `flac.rs` learns the three short lengths.
+- **Substream 0 only.** Annex E §3.8.2 has a decoder that plays 5.1 or less decode only independent
+  substream 0, which carries the 5.1 downmix. **Dependent substreams (`strmtyp` 1, the extra channels
+  of 7.1) and further independent substreams are cut out and not played**: a 7.1 film plays as 5.1. A
+  container sample that holds the independent frame and a dependent one is cut at the sync words
+  and timed by its main frames. A track the container calls 7.1 is converted as six channels.
+- **AC-3 frames in an E-AC-3 track** (`bsid` 0 to 8, which Annex E §2.3.1.6 requires a decoder to
+  play) go to the §21 decoder and share its overlap.
+- **Rates**: 32, 44.1 and 48 kHz. The decoder also reads the half rates of `fscod2` (16, 22.05, 24
+  kHz), but the `dec3` box of MP4 and Matroska cannot name them, so no such track gets a sample entry
+  and none is converted.
 - **`dynrng` is applied, `dialnorm` is not**, as for AC-3 (§21.1). Mixing metadata, `pgmscl`,
-  `extpgmscl`, panning and the converter fields are read past and not used (they serve downmixing
-  and mixing with another programme, neither of which happens here).
-- **No setting**: a segment costs milliseconds of one core (measured below).
+  `extpgmscl`, panning and the converter fields are read past and not used.
+- **No setting**: a segment costs milliseconds of one core (28.5).
 
 ### 28.2 Decoder
 
-`src/codec/eac3`, written from ATSC A/52:2012 Annex E, the AC-3 parts shared with `src/codec/ac3`
-(bit reader, exponents, parametric bit allocation, grouped mantissas, coupling, rematrixing,
-dynamic range, transforms and window), not copied. Tables are generated from the standard's text
-by a script kept in the module's header comment, each citing its table.
+`src/codec/eac3`, written from ATSC A/52:2012 Annex E, with the AC-3 parts shared with `src/codec/ac3`
+(bit reader, exponents, parametric bit allocation, grouped mantissas, coupling, rematrixing, dynamic
+range, transforms and window), not copied. Tables are generated from the standard's text by
+`docs/specs/streaming-probe/eac3-tables.mjs`, each citing its table.
 
-What is decoded: `strmtyp` 0 and 2, substream 0; 1, 2, 3 and 6 blocks; the frame-based exponent
-strategies (table E2.10) besides the per-block ones; SNR offset strategies 1 to 3; the default
-bit allocation, fast gain and banding structures; block switching, dither (`dithflage` 0 means
-dither on), coupling with phase flags, rematrixing with the bands of E3.3.2; the Adaptive Hybrid
-Transform (the high efficiency bit allocation of table E3.1, vector quantization of tables E4.1 to
-E4.7, gain adaptive quantization with its tags and the remapping of table E3.6, the inverse DCT of
-E3.4.5); spectral extension (translation with wrapping, noise blending, the attenuation notch of
-table E3.14, the coordinates); skip fields, block start information and the converter fields read
-past.
+Decoded: `strmtyp` 0 and 2, substream 0; 1, 2, 3 and 6 blocks; frame-based exponent strategies
+(table E2.10) besides per-block ones; the default bit allocation, fast gain and banding structures;
+block switching, dither, coupling with phase flags, rematrixing (the band counts of E3.3.2); the
+Adaptive Hybrid Transform (the high efficiency bit allocation of table E3.1, vector quantization of
+tables E4.1 to E4.7, gain adaptive quantization in all four modes with its tags and the remapping of
+table E3.6, the inverse DCT of E3.4.5); spectral extension (translation with wrapping, noise
+blending, the attenuation notch of table E3.14); skip fields, block start information and the
+converter fields read past. Frames are checked by their one CRC (§3.2) before any block is read.
 
-What is refused, as an error for that frame (silence of its length, never noise):
+Two places where the text extracted from the PDF is wrong and the code follows ffmpeg's output:
+the radicals are lost in the inverse DCT of §3.4.5 (it is `sqrt(2) * R_j * cos(...)` with
+`R_0 = 1/sqrt(2)`, not `2 * R_j`), and a fast gain code absent from a later block is reused, not
+reset to the default (§2.3.3.28).
 
-- **Enhanced coupling** (`ecplinu`). It is in the standard for very low rates; no encoder in use
-  for films writes it as far as could be found (ffmpeg's encoder cannot, and ffmpeg's decoder,
-  which VLC, mpv and Kodi use, refuses it too, checked below), so a frame that uses it is silence.
-  It would need the tables E3.7 to E3.12 and the angle and chaos processing of E3.5, which nothing
-  could test.
-- A frame that fails its CRC (Annex E has one, over the whole frame, §3.2: a bad frame must not be
-  decoded), breaks the syntax (exponents out of range, reused before they were sent, a reserved
-  value), or says `bsid` 9, 10 or above 16 (§2.3.1.6: mute).
+Refused, as an error for that frame (silence of its length, never noise):
+
+- **Enhanced coupling** (`ecplinu`). No encoder in use for films writes it as far as could be found
+  (ffmpeg's encoder cannot, and ffmpeg's decoder, which VLC, mpv and Kodi use, does not handle it
+  either), and the tables E3.7 to E3.12 and the angle and chaos processing of E3.5 could not be tested.
+- **SNR offset strategies 2 and 3** (`snroffststr` 1 and 2, offsets sent per block). ffmpeg and the
+  text of Annex E place these fields differently (ffmpeg has one more bit in block 0 and none in the
+  later blocks); nothing settles which real encoders follow, and Dolby's send the frame-based form.
+- **Spectral extension or coupling switched on in a block after block 0.** The standard allows it;
+  ffmpeg decodes it differently and no encoder is known to do it. Switching off, or changing the
+  parameters of what is on, is decoded (and agrees with ffmpeg).
+- A frame that fails its CRC, breaks the syntax (exponents out of range, reused before they were
+  sent, a reserved value), or says `bsid` 9, 10 or above 16 (§2.3.1.6: mute).
 
 **Transient pre-noise processing is not applied.** Its data is read and checked. §3.7 describes it
 as something "the reference decoder shall implement", but leaves the output undefined: "nearly any
-pair of constant amplitude cross-fade windows may be used", the pseudo code names an undefined
-`tc`, indexes its fade-out windows past their length, and the start of the pre-noise
-(`aud_blk_samp_loc`) is given only by a figure. It can also reach into the next frame and back into
-the previous one, so it needs a frame of delay. What leaving it out costs is the pre-echo of a
-transient that any AC-3 decoder already plays, and ffmpeg's decoder leaves it out as well (checked
-below), so the film sounds as it does in VLC, mpv or Kodi. Applying a guessed form could add clicks
-that no reference could show.
+pair of constant amplitude cross-fade windows may be used", the pseudo code names an undefined `tc`,
+indexes its fade-out windows past their length, and the start of the pre-noise (`aud_blk_samp_loc`)
+is given only by a figure. It also reaches into neighbouring frames. What leaving it out costs is
+the pre-echo of a transient that any AC-3 decoder plays, and ffmpeg's decoder leaves it out as well
+(its output on streams that carry the data, generated with it, equals this decoder's), so the film
+sounds as it does in VLC, mpv or Kodi.
 
-Safety as in §21.2: no unsafe code, fixed arrays, every index from the stream validated where it
-is read or masked by its width, no allocation per block beyond what AC-3 does, and
+Safety as in §21.2: no unsafe code, fixed arrays, every index from the stream validated where it is
+read or masked by its width, no allocation per block beyond what AC-3 does, and
 `random_frames_never_panic` drives it with damaged frames past the CRC check.
 
 ### 28.3 Overlap across segments
 
 As §21.3: the last half block of the frame before overlaps into the first block, so a converted
-segment first decodes the last syncframe of the segment before (from the kept tail, or read once
-after a seek). A segment converts to the same bytes whichever way the viewer got there.
+segment first decodes the last main syncframe of the segment before (from the kept tail, or read once
+after a seek). A fragment converts to the same bytes however it was reached. Dither noise starts
+afresh in each fragment, so the bytes are not those of converting the whole file in one go, and
+differ from it only by that noise (below one step in 32768 for most films).
 
-### 28.4 Verification plan
+### 28.4 Verification
 
-- **ffmpeg's encoder** (8.1, in a throwaway container): stereo and 5.1 at three bit rates and at 32,
-  44.1 and 48 kHz, with ffmpeg's decoded PCM, committed under `tests/fixtures/eac3`; the test
-  allows 2/32768 as for AC-3. ffmpeg's encoder writes 6 blocks and none of AHT, SPX or the short
-  frames, so:
-- **Generated streams** (`testgen.rs`, as for AC-3): random valid E-AC-3 frames that use AHT (VQ,
-  GAQ in every mode, large mantissas), SPX (with attenuation, wrapping, coupling below it), 1, 2 and
-  3 blocks, frame exponent strategies, every SNR offset strategy, coupling, rematrixing, block
-  switching, delta allocation, skip fields and block start information, compared with ffmpeg's
-  decoder with dither off. SPX noise is random in both decoders: streams for the exact comparison
-  draw blend factors that give no noise, and noisy ones are compared by level.
-- **What ffmpeg does with enhanced coupling and transient pre-noise data**, from frames that carry
-  them, to back the two decisions above.
-- **The whole path**: an MKV and an MP4 film with E-AC-3 list a FLAC copy, convert every segment the
-  same way forward and seeking, and decode to the right length.
-- **Speed**: decode time per 5.1 frame at 48 kHz, debug and release; it must be far below real time
-  (32 ms per frame) on one core.
-- **Real Chromium**: the probe of §21.4, with a 5.1 E-AC-3 film: the tone comes out of the decoder,
-  before and after a seek.
+- **ffmpeg 8.1's decoder** (throwaway container, never in the product):
+  - Nine streams from ffmpeg's own encoder (`tests/fixtures/eac3`, `gen.sh`: stereo, mono and 5.1
+    at 32, 44.1 and 48 kHz and 64 to 640 kbit/s). The encoder leaves dither on, which is random in both
+    decoders, so these agree to an rms of 0.3 to 2.2 steps of 32768 (worst 22) rather than 2.
+  - 240 generated streams (`testgen.rs`, as for AC-3): random valid frames with 1, 2, 3 and 6 blocks,
+    every channel mode, LFE, coupling and phase flags, rematrixing, spectral extension with
+    attenuation and wrapping, AHT (VQ and GAQ, every mode), frame exponent strategies, block switching,
+    delta allocation, skip fields, block start information, mixing and informational metadata,
+    transient data, and AC-3 converted streams (`strmtyp` 2), dither off. Of the 218 that ffmpeg
+    decodes (it cannot decode the 22 half-rate ones), **all 218 agree within 2/32768 without AHT; with
+    AHT, 186 of 218 agree within 2/32768 and the other 32 within 259, most within 10** (see below). Eleven of them are committed with ffmpeg's output
+    (`generated_streams_sound_like_ffmpeg`, within 2/32768).
+  - The AHT streams were made with the AHT channels narrow and well supplied with bits: ffmpeg
+    dithers the empty bins of an AHT channel whatever `dithflag` says and its noise is random, so
+    channels with empty bins differ from this decoder (which dithers as the flag says).
+- **Half rates** are read like the full rates they halve (24 from 48, 22.05 from 44.1, 16 from 32
+  kHz, for the hearing threshold table) and a test checks that a half-rate stream decodes to the same
+  samples as its bits read at the full rate.
+- **The whole path**: `eac3_tracks_get_a_converted_copy_in_every_container` (MKV, MP4, MPEG-TS: the
+  copy is listed, converts the same way forward and seeking), the audioconv tests (FLAC frames of 256
+  to 1536 samples, 7.1 samples cut to their main frames, a primed fragment).
+- `random_frames_never_panic`: damaged frames past the CRC check.
+
+### 28.5 Speed
+
+Decoding 5.1 at 48 kHz (32 ms of sound per frame), one core, from `decode_speed`:
+
+| Stream | Release build | Debug build |
+|---|---|---|
+| 5.1, 48 kHz, 640 kbit/s (ffmpeg's encoder) | 0.29 ms per frame (1 % of real time) | 2.7 ms |
+| 5.1, 48 kHz, 192 kbit/s | 0.13 ms | 1.8 ms |
+| generated, AHT and SPX | 0.13 ms | 1.6 ms |
+
+Decoding alone; the remix and the FLAC encoder add the cost §21 measured. A six-second segment is
+about 190 frames, so decoding it costs 25 to 55 ms in a release build.
+
+### 28.6 In a browser
+
+`docs/specs/streaming-probe/ac3.cjs` with `FILM=EAC3`: a real Chromium (Playwright 1.64 image, no
+E-AC-3 decoder: `isTypeSupported('audio/mp4; codecs="ec-3"')` is false) plays the AV1 + 5.1 E-AC-3 film
+(`av1_eac3.mkv`, ffmpeg's encoder at 448 kbit/s) from the search page. The player asks for the
+converted track (`master.m3u8?audio=1`), the page says nothing about missing sound, the 440 Hz tone
+measured after the browser's decoder is at 441 Hz and -41 dB, and after a seek into the next segment
+it is there again (441 Hz, -36 dB); no Content Security Policy violation, no console error.
+
+### 28.7 Not verified
+
+Real films from Dolby encoders (the streams compared come from ffmpeg's encoder and from the
+generator), dependent substreams of a real 7.1 film (cut at the sync words in a test, never seen in
+a real file), E-AC-3 at fewer than six blocks in a real container, the frames refused above, any
+file that sets `snroffststr` 1 or 2 or switches SPX or coupling on after block 0 (silence in this
+decoder), Firefox playing the converted track through a real sound device, Edge and Safari choosing
+the real track.

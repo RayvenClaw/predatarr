@@ -1221,6 +1221,36 @@ mod tests {
         }
     }
 
+    /// Dolby Digital Plus gets its FLAC copy like AC-3 (docs/specs/streaming.md §28): MKV, MP4 and
+    /// MPEG-TS, the same bytes forward and seeking, one FLAC frame of 1536 samples for each syncframe.
+    #[tokio::test]
+    async fn eac3_tracks_get_a_converted_copy_in_every_container() {
+        use crate::remux::fixtures::MP4_HEVC;
+        const MKV: &[u8] = include_bytes!("../../tests/fixtures/mkv/av1_eac3.mkv");
+        const TS: &[u8] = include_bytes!("../../tests/fixtures/ts/h264_aac_eac3.ts");
+        for (name, bytes) in [("mkv", MKV), ("mp4", MP4_HEVC), ("ts", TS)] {
+            let s = Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap();
+            let last = s.audio().len() - 1;
+            let source = s.converted_from(last).unwrap_or_else(|| panic!("{name}: a converted track"));
+            assert_eq!(s.audio()[source].entry.codec_string, "ec-3", "{name}");
+            assert_eq!(s.audio()[last].entry.codec_string, "flac", "{name}");
+            let init = s.init_segment(Some(last)).unwrap();
+            assert!(init.windows(4).any(|w| w == b"fLaC") && init.windows(4).any(|w| w == b"dfLa"), "{name}");
+            assert!(!init.windows(4).any(|w| w == b"ec-3"), "{name}");
+
+            let count = s.segment_count();
+            let mut forward = Vec::new();
+            for n in 0..count {
+                forward.push(s.segment(n, Some(last)).await.unwrap());
+            }
+            let seeking = Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap();
+            for n in (0..count).rev() {
+                assert!(seeking.segment(n, Some(last)).await.unwrap() == forward[n], "{name}: segment {n}");
+            }
+            assert!(forward.iter().any(|seg| seg.windows(2).any(|w| w == [0xFF, 0xF8])), "{name}: FLAC frames");
+        }
+    }
+
     #[tokio::test]
     async fn a_track_that_is_not_ac3_gets_no_copy() {
         let s = Stream::open(Arc::new(MemFile(HEVC.to_vec()))).await.unwrap();

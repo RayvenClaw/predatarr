@@ -5,9 +5,10 @@
 
 /// Samples per frame of AC-3: one syncframe.
 pub const BLOCK: usize = 1536;
-/// Frame lengths this encoder makes: an AC-3 syncframe, and an MPEG audio frame of either kind
-/// (layer III: 1152 samples for MPEG-1, 576 for MPEG-2 and 2.5).
-pub const BLOCKS: [usize; 3] = [576, 1152, BLOCK];
+/// Frame lengths this encoder makes: an AC-3 syncframe, an MPEG audio frame of either kind (layer III:
+/// 1152 samples for MPEG-1, 576 for MPEG-2 and 2.5), and the 1, 2, 3 and 6 blocks of an E-AC-3 syncframe
+/// (256, 512, 768 and 1536).
+pub const BLOCKS: [usize; 6] = [256, 512, 576, 768, 1152, BLOCK];
 const BITS: u32 = 16;
 /// Partition orders tried; every length in [`BLOCKS`] divides by 16.
 const MAX_PARTITION_ORDER: u32 = 4;
@@ -455,6 +456,13 @@ mod tests {
                 assert_eq!(decode(&frame, block), channels, "{block} samples at {rate}");
                 assert_eq!(stream_info(rate, channels.len() as u32, block)[..2], (block as u16).to_be_bytes());
             }
+        }
+        for (block, rate) in
+            [(256usize, 48_000u32), (512, 44_100), (768, 32_000), (1536, 24_000), (256, 16_000), (768, 22_050)]
+        {
+            let channels = vec![noise(9, 12000).into_iter().cycle().take(block).collect::<Vec<i32>>(); 2];
+            let frame = encode_frame(3, rate, &channels).unwrap();
+            assert_eq!(decode(&frame, block), channels, "{block} samples at {rate}");
         }
         assert!(supports_rate(22_050) && !supports_rate(11_025) && !supports_rate(12_000));
         assert!(encode_frame(0, 44_100, &[vec![0; 1000]]).is_none(), "only the lengths in BLOCKS");
