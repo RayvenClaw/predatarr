@@ -14,6 +14,7 @@ import {
 } from "@videojs/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { audioLabel, type Ready } from "./codec";
+import { Pictures } from "./Pictures";
 import { savePosition, sharePosition } from "./resume";
 import s from "./Watch.module.css";
 
@@ -35,15 +36,22 @@ export function sameCaption<T extends Caption & { id: string }>(
   return tracks.find((t) => t.language === want.language && t.label === want.label);
 }
 
-function AudioMenu({
-  ready,
-  audio,
+type Item = { index: number; label: string };
+
+/** A button over the film with a menu of tracks to choose one from (audio, image subtitles). */
+function TrackMenu({
+  label,
+  button,
+  items,
+  current,
   visible,
   onPick,
   onOpenChange,
 }: {
-  ready: Ready;
-  audio: number | null;
+  label: string;
+  button: string;
+  items: Item[];
+  current: number | null;
   visible: boolean;
   onPick: (index: number) => void;
   onOpenChange: (open: boolean) => void;
@@ -102,26 +110,26 @@ function AudioMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={id}
-        aria-label="Audio track"
+        aria-label={label}
         onClick={() => toggle(!open)}
       >
-        Audio
+        {button}
       </button>
       {open && (
-        <div id={id} role="menu" aria-label="Audio track" className={s.menu}>
-          {ready.audio.map((a) => (
+        <div id={id} role="menu" aria-label={label} className={s.menu}>
+          {items.map((a) => (
             <button
               key={a.index}
               type="button"
               role="menuitemradio"
-              aria-checked={a.index === audio}
+              aria-checked={a.index === current}
               className={s.menuItem}
               onClick={() => {
                 toggle(false);
-                if (a.index !== audio) onPick(a.index);
+                if (a.index !== current) onPick(a.index);
               }}
             >
-              {audioLabel(a)}
+              {a.label}
             </button>
           ))}
         </div>
@@ -130,7 +138,11 @@ function AudioMenu({
   );
 }
 
+/** "Off" in the image subtitle menu. */
+const OFF = -1;
+
 export function PlayerExtras({
+  id,
   ready,
   audio,
   onSwitchAudio,
@@ -138,6 +150,8 @@ export function PlayerExtras({
   onFrame,
   waitNote,
 }: {
+  /** The stream, for its image subtitles. */
+  id: string;
   ready: Ready;
   audio: number | null;
   onSwitchAudio: (audio: number, resume: Resume) => void;
@@ -154,6 +168,11 @@ export function PlayerExtras({
   const tracks = usePlayer(selectTextTrack);
   const source = usePlayer(selectSource);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [picturesOpen, setPicturesOpen] = useState(false);
+  // The image subtitle track shown; the file's default one to start with.
+  const [picture, setPicture] = useState<number>(
+    () => ready.image_subtitles.find((t) => t.default || t.forced)?.index ?? OFF,
+  );
 
   // The state to put back once the source of an audio switch can play.
   const pending = useRef<{ rate: number; caption: Caption | null; from: string } | null>(null);
@@ -186,9 +205,9 @@ export function PlayerExtras({
   // Keep the controls up while the audio menu is open.
   const lock = controls?.requestControlsLock;
   useEffect(() => {
-    if (!menuOpen || !lock) return;
+    if (!(menuOpen || picturesOpen) || !lock) return;
     return lock();
-  }, [menuOpen, lock]);
+  }, [menuOpen, picturesOpen, lock]);
 
   // After an audio switch: the speed and the caption track come back with the new source.
   const canPlay = source?.canPlay ?? false;
@@ -223,18 +242,48 @@ export function PlayerExtras({
 
   // Only worth showing when there is something to choose. It stays mounted and fades with the
   // skin's controls, so a touch that wakes the controls can reach it.
-  const visible = controls?.controlsVisible === true || menuOpen;
+  const visible = controls?.controlsVisible === true || menuOpen || picturesOpen;
+  const pictureItems: Item[] = [
+    { index: OFF, label: "Off" },
+    ...ready.image_subtitles.map((t) => ({
+      index: t.index,
+      label: t.name || t.language || `Subtitles ${t.index + 1}`,
+    })),
+  ];
   return (
     <>
-      {ready.audio.length > 1 && (
-        <AudioMenu
-          ready={ready}
-          audio={audio}
-          visible={visible}
-          onPick={pick}
-          onOpenChange={setMenuOpen}
+      {picture !== OFF && (
+        <Pictures
+          id={id}
+          track={picture}
+          at={at}
+          aspect={ready.width > 0 && ready.height > 0 ? ready.width / ready.height : 16 / 9}
         />
       )}
+      <div className={s.menus}>
+        {ready.image_subtitles.length > 0 && (
+          <TrackMenu
+            label="Picture subtitles"
+            button="Subs"
+            items={pictureItems}
+            current={picture}
+            visible={visible}
+            onPick={setPicture}
+            onOpenChange={setPicturesOpen}
+          />
+        )}
+        {ready.audio.length > 1 && (
+          <TrackMenu
+            label="Audio track"
+            button="Audio"
+            items={ready.audio.map((a) => ({ index: a.index, label: audioLabel(a) }))}
+            current={audio}
+            visible={visible}
+            onPick={pick}
+            onOpenChange={setMenuOpen}
+          />
+        )}
+      </div>
       {onFrame && paused && at > 0 && (
         <button type="button" className={s.frameBtn} onClick={onFrame}>
           Use this frame as poster

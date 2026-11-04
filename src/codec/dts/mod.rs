@@ -1,5 +1,5 @@
 //! A decoder of the DTS Coherent Acoustics core after ETSI TS 102 114 V1.6.1 §5 and Annexes C and D
-//! (docs/specs/streaming.md §25). Extensions after the core (XCh, X96, XXCH, the extension substream with
+//! (docs/specs/streaming.md §26). Extensions after the core (XCh, X96, XXCH, the extension substream with
 //! XLL, XBR and LBR) are skipped, so a DTS-HD stream sounds as its core. Frames come from files nobody
 //! vetted and the core has no CRC a decoder may use, so every field is range-checked where it is read, the
 //! DSYNC words are checked, and a frame that fails gives an error, not noise. Indexing stays inside fixed
@@ -457,7 +457,7 @@ fn read_side(b: &mut Bits<'_>, h: &Header, c: &Coding) -> Result<Side, DtsError>
         }
     }
     if h.dynf {
-        b.skip(8); // RANGE, not applied (§25.1)
+        b.skip(8); // RANGE, not applied (§26.1)
     }
     if h.cpf {
         b.skip(16); // SICRC

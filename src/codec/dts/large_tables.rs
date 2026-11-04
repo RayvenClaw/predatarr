@@ -1,7 +1,7 @@
 //! The two code books ETSI TS 102 114 leaves out ("Due to its extensive size, this table is not included
 //! here", in every version from 1.1.1 to 1.6.1): D.10.1, the 4096 vectors of ADPCM prediction coefficients,
 //! and D.10.2, the 1024 vectors of high frequency VQ. Until a source that may be used fills them in, a frame
-//! that needs one is refused with `DtsError::NeedsTable` and becomes silence (docs/specs/streaming.md §25).
+//! that needs one is refused with `DtsError::NeedsTable` and becomes silence (docs/specs/streaming.md §26).
 //!
 //! Filling them in is this file alone:
 //! - `ADPCM`: entry `i` holds the four coefficients of VQ index `i` as printed, each the value times 2^13

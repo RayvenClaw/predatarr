@@ -72,6 +72,8 @@ pub enum StreamError {
     Flv(#[from] super::flv::FlvError),
     #[error(transparent)]
     Subtitle(#[from] super::vtt::VttError),
+    #[error(transparent)]
+    ImageSubtitle(#[from] super::imgsub::ImageSubError),
 }
 
 /// One audio track the player can choose.
@@ -145,7 +147,13 @@ impl MkvStream {
             }
         }
 
-        let text = index.tracks.iter().filter(|t| super::vtt::is_supported(t)).cloned().collect();
+        // Image subtitles ride with the text: both are small blocks read with the video's clusters.
+        let text = index
+            .tracks
+            .iter()
+            .filter(|t| super::vtt::is_supported(t) || super::imgsub::is_supported(t))
+            .cloned()
+            .collect();
         let text_kept = Mutex::default();
         let mut s = MkvStream { src, index, video, video_entry, audio: Vec::new(), text, text_kept, plan, shift: 0 };
         s.audio = s.load_audio().await?;
@@ -194,7 +202,28 @@ impl MkvStream {
 
     /// The text tracks that convert to WebVTT.
     pub fn subtitle_tracks(&self) -> Vec<Track> {
-        self.text.clone()
+        self.text.iter().filter(|t| super::vtt::is_supported(t)).cloned().collect()
+    }
+
+    /// The image subtitle tracks (PGS, VobSub): pictures the player lays over the film (§25).
+    pub fn image_tracks(&self) -> Vec<Track> {
+        self.text.iter().filter(|t| super::imgsub::is_supported(t)).cloned().collect()
+    }
+
+    /// The frames of the subtitle tracks over segment `n`, kept or read.
+    async fn text_of(&self, n: usize) -> Result<Arc<Vec<Frame>>, StreamError> {
+        let kept = self.text_kept.lock().unwrap_or_else(PoisonError::into_inner).segments.get(&n).cloned();
+        match kept {
+            Some(text) => Ok(text),
+            None => Ok(self.collect(n, None).await?.text),
+        }
+    }
+
+    /// Image track `track` over segment `n` as cues on the fMP4 timeline.
+    pub async fn image_segment(&self, track: &Track, n: usize) -> Result<Vec<super::imgsub::Cue>, StreamError> {
+        let text = self.text_of(n).await?;
+        let frames: Vec<Frame> = text.iter().filter(|f| f.track == track.number).cloned().collect();
+        Ok(super::imgsub::to_cues(&frames, track, self.index.timecode_scale, self.shift_ticks() / 90)?)
     }
 
     /// Whether the text of segment `n` is in memory, so asking for it reads nothing.
@@ -524,6 +553,18 @@ pub trait StreamBackend: Send + Sync {
     fn subtitle_segment<'a>(&'a self, _track: &'a Track, n: usize) -> BoxFuture<'a, Result<String, StreamError>> {
         Box::pin(std::future::ready(Err(StreamError::NoSuchSegment(n))))
     }
+    /// The image subtitle tracks (only Matroska has them yet).
+    fn image_tracks(&self) -> Vec<Track> {
+        Vec::new()
+    }
+    /// Image track `track` over segment `n` as cues.
+    fn image_segment<'a>(
+        &'a self,
+        _track: &'a Track,
+        n: usize,
+    ) -> BoxFuture<'a, Result<Vec<super::imgsub::Cue>, StreamError>> {
+        Box::pin(std::future::ready(Err(StreamError::NoSuchSegment(n))))
+    }
     /// The constant a backend shifted its timeline by, in video ticks (0 when it keeps the file's own).
     fn shift_ticks(&self) -> u64 {
         0
@@ -570,6 +611,16 @@ impl StreamBackend for MkvStream {
     }
     fn subtitle_segment<'a>(&'a self, track: &'a Track, n: usize) -> BoxFuture<'a, Result<String, StreamError>> {
         Box::pin(MkvStream::subtitle_segment(self, track, n))
+    }
+    fn image_tracks(&self) -> Vec<Track> {
+        MkvStream::image_tracks(self)
+    }
+    fn image_segment<'a>(
+        &'a self,
+        track: &'a Track,
+        n: usize,
+    ) -> BoxFuture<'a, Result<Vec<super::imgsub::Cue>, StreamError>> {
+        Box::pin(MkvStream::image_segment(self, track, n))
     }
     fn shift_ticks(&self) -> u64 {
         MkvStream::shift_ticks(self)
@@ -870,6 +921,14 @@ impl Stream {
 
     pub async fn subtitle_segment(&self, track: &Track, n: usize) -> Result<String, StreamError> {
         self.inner.subtitle_segment(track, n).await
+    }
+
+    pub fn image_tracks(&self) -> Vec<Track> {
+        self.inner.image_tracks()
+    }
+
+    pub async fn image_segment(&self, track: &Track, n: usize) -> Result<Vec<super::imgsub::Cue>, StreamError> {
+        self.inner.image_segment(track, n).await
     }
 
     pub fn shift_ticks(&self) -> u64 {
@@ -1209,6 +1268,33 @@ mod tests {
         *s.text_kept.lock().unwrap() = TextKept::default();
         let opened = file.1.load(std::sync::atomic::Ordering::Relaxed);
         (s, track, move || file.1.load(std::sync::atomic::Ordering::Relaxed) - opened)
+    }
+
+    /// A PGS track a real muxer (mkvmerge) wrote from a .sup of two display sets: a picture at 1.0 s,
+    /// cleared at 3.5 s. It is a picture track, not a text one.
+    #[tokio::test]
+    async fn pgs_pictures_come_out_of_the_segments_that_hold_them() {
+        let bytes = include_bytes!("../../tests/fixtures/mkv/h264_aac_ac3_pgs.mkv").to_vec();
+        let s = MkvStream::open(Arc::new(MemFile(bytes))).await.unwrap();
+        assert!(s.subtitle_tracks().is_empty(), "image tracks are not WebVTT tracks");
+        let track = s.image_tracks().remove(0);
+        assert_eq!((track.codec_id.as_str(), track.language.as_str()), ("S_HDMV/PGS", "en"));
+        let shift = s.shift_ticks() / 90;
+        let mut cues = Vec::new();
+        for n in 0..s.segment_count() {
+            for c in s.image_segment(&track, n).await.unwrap() {
+                cues.push((n, c));
+            }
+        }
+        assert_eq!(cues.len(), 2, "one picture and the clearing: {cues:?}");
+        let (n, shown) = &cues[0];
+        assert_eq!((shown.start_ms, shown.frame_width, shown.frame_height), (1000 + shift, 1920, 1080));
+        // Each cue comes out of exactly one segment, whichever one the plan puts it in.
+        assert!(*n <= cues[1].0 && cues[1].0 < s.segment_count());
+        let p = &shown.pictures[0];
+        assert_eq!((p.x, p.y, p.width, p.height), (100, 900, 4, 2));
+        assert_eq!(&p.png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!((cues[1].1.start_ms, cues[1].1.pictures.len()), (3500 + shift, 0));
     }
 
     #[tokio::test]

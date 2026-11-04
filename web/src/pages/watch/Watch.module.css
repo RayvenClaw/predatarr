@@ -133,12 +133,19 @@
 }
 
 /* Our additions sit on top of the skin, in its top-right corner; they also show in full screen. */
-.audioWrap {
+/* The track menus, side by side below the skin's own top-right buttons (picture in picture, full
+   screen on a phone). */
+.menus {
   position: absolute;
-  /* Below the skin's own top-right buttons (picture in picture, full screen on a phone). */
   top: 3.75rem;
   right: var(--sp-3);
   z-index: 30;
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.audioWrap {
+  position: relative;
 }
 
 /* Level with the audio button: above it the paused skin shows the film's title. */
@@ -267,4 +274,26 @@
     overflow-y: auto;
     z-index: 40;
   }
+}
+
+/* Image subtitles (§25): a box with the film's shape, centred and fitted like the picture. */
+.pictures {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  container-type: size;
+  z-index: 10;
+}
+
+.picturesFrame {
+  position: relative;
+  width: min(100cqw, 100cqh * var(--film-aspect, 16 / 9));
+  aspect-ratio: var(--film-aspect, 16 / 9);
+}
+
+.picture {
+  position: absolute;
+  image-rendering: auto;
 }

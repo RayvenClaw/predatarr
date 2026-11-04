@@ -132,7 +132,7 @@ function huffmanTables() {
   // The printed D65 stops at -30: levels 31, -31, 32 and -32 are missing, and so is exactly the code
   // space of four 15-bit codes (the prefix 1110000101100). They are filled in the order every other 65-level
   // table ends with (v odd, -v even, descending); generated frames compared with ffmpeg's decoder confirm it
-  // (docs/specs/streaming.md §25).
+  // (docs/specs/streaming.md §26).
   const d65 = tables.get("D65");
   if (d65 && d65.length === 61 && !d65.some((r) => Math.abs(r[0]) > 30)) {
     d65.push([31, 15, 28851], [-31, 15, 28850], [32, 15, 28849], [-32, 15, 28848]);

@@ -2734,6 +2734,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/{id}/pictures/{k}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Image subtitle track `k` (PGS, VobSub) around a time, as placed pictures
+         *     (docs/specs/streaming.md §25).
+         */
+        get: operations["image_subtitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/{id}/save": {
         parameters: {
             query?: never;
@@ -6964,6 +6984,46 @@ export interface components {
             /** Format: int64 */
             proposed: number;
         };
+        /** @description What shows from `start_ms` (on the player's clock): its pictures, none to clear the screen. */
+        PictureCue: {
+            /**
+             * Format: int64
+             * @description Absent: until the next cue.
+             */
+            end_ms?: number | null;
+            /** Format: int32 */
+            frame_height: number;
+            /** Format: int32 */
+            frame_width: number;
+            pictures: components["schemas"]["PicturePlace"][];
+            /** Format: int64 */
+            start_ms: number;
+        };
+        /** @description One picture of an image subtitle, placed on a frame of the cue's size. */
+        PicturePlace: {
+            /** Format: int32 */
+            height: number;
+            /** @description The picture as a `data:image/png;base64,…` URL. */
+            src: string;
+            /** Format: int32 */
+            width: number;
+            /** Format: int32 */
+            x: number;
+            /** Format: int32 */
+            y: number;
+        };
+        PictureSegmentOut: {
+            /** @description False when the pictures could not be had in time: ask again. */
+            complete: boolean;
+            cues: components["schemas"]["PictureCue"][];
+            /**
+             * Format: int64
+             * @description The stretch of the film this answer covers, in milliseconds.
+             */
+            from_ms: number;
+            /** Format: int64 */
+            to_ms: number;
+        };
         /**
          * @description Where a release's quality stands in a profile, for the explain view.
          * @enum {string}
@@ -8531,6 +8591,11 @@ export interface components {
             health: components["schemas"]["StreamHealth"];
             /** Format: int32 */
             height: number;
+            /**
+             * @description Image subtitles (PGS, VobSub): pictures from `/pictures/{index}`, laid over the film by the
+             *     player, since HLS carries text only.
+             */
+            image_subtitles: components["schemas"]["StreamSubtitle"][];
             /** Format: int64 */
             missing_articles: number;
             release_name: string;
@@ -16108,6 +16173,47 @@ export interface operations {
             };
             /** @description Too many tries, or the user has another stream running */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    image_subtitles: {
+        parameters: {
+            query: {
+                /** @description A time in the film, in milliseconds; the answer covers the segment that holds it. */
+                at: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+                k: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureSegmentOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

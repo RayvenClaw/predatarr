@@ -1471,3 +1471,54 @@ async fn a_book_written_by_a_real_tool_is_read_through_the_routes() {
         assert!(pictures >= 2, "{pictures}");
     }
 }
+
+const PGS_FILM: &[u8] = include_bytes!("fixtures/mkv/h264_aac_ac3_pgs.mkv");
+
+/// docs/specs/streaming.md §25: a PGS track (written by mkvmerge) is not an HLS subtitle but a list
+/// of pictures the player lays over the film, asked for around a time.
+#[tokio::test]
+async fn picture_subtitles_are_listed_and_served_as_placed_pngs() {
+    let r = rig_for([("Film.A.mkv", PGS_FILM), ("Film.B.mkv", PGS_FILM)]).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    let ready = &info["ready"];
+    assert_eq!(ready["subtitles"].as_array().unwrap().len(), 0, "a picture track is not a WebVTT track");
+    assert_eq!(ready["image_subtitles"][0]["language"], "en");
+    assert_eq!(ready["image_subtitles"][0]["name"], "English");
+    let base = format!("/api/v1/stream/{id}");
+    assert!(!r.get(&format!("{base}/master.m3u8?audio=0")).await.raw.contains("SUBTITLES"));
+
+    let seg = r.get(&format!("{base}/pictures/0?at=1500")).await;
+    assert_eq!(seg.status, StatusCode::OK, "{}", seg.raw);
+    assert_eq!(seg.headers["content-type"], "application/json");
+    assert_eq!(seg.body["complete"], true);
+    let span = (seg.body["from_ms"].as_u64().unwrap(), seg.body["to_ms"].as_u64().unwrap());
+    assert!(span.0 <= 1500 && 1500 < span.1, "{span:?}");
+    // The cue may sit in a neighbouring segment: ask along the film.
+    let mut shown = None;
+    for at in [500, 1500, 2500, 3500, 4500, 5500] {
+        let s = r.get(&format!("{base}/pictures/0?at={at}")).await;
+        for c in s.body["cues"].as_array().unwrap() {
+            if !c["pictures"].as_array().unwrap().is_empty() {
+                shown = Some(c.clone());
+            }
+        }
+    }
+    let cue = shown.expect("the picture is in one of the segments");
+    assert_eq!((cue["frame_width"].as_u64(), cue["frame_height"].as_u64()), (Some(1920), Some(1080)));
+    let p = &cue["pictures"][0];
+    assert_eq!(
+        (p["x"].as_u64(), p["y"].as_u64(), p["width"].as_u64(), p["height"].as_u64()),
+        (Some(100), Some(900), Some(4), Some(2))
+    );
+    assert!(p["src"].as_str().unwrap().starts_with("data:image/png;base64,iVBOR"));
+
+    // Not a track, not a time, not a session, not a login.
+    assert_eq!(r.get(&format!("{base}/pictures/1?at=0")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/pictures/0?at=99999999")).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.get(&format!("{base}/pictures/0?at=9999999999999")).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.get(&format!("{base}/pictures/0")).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.get("/api/v1/stream/nope/pictures/0?at=0").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.app.send(get(&format!("{base}/pictures/0?at=0"))).await.status, StatusCode::UNAUTHORIZED);
+}

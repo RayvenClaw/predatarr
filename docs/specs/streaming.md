@@ -489,7 +489,7 @@ played). Per segment, the text costs nothing extra:
   cue text, `BlockDuration` the length), `S_TEXT/ASS` and `S_TEXT/SSA` (the text is the last field
   of the dialogue line; the `Format:` line in CodecPrivate says which field that is). Blocks may be
   zlib-compressed (`ContentCompAlgo` 0, text tracks only) or have their header stripped. Image
-  tracks (PGS, VobSub) are not text and are not offered.
+  tracks (PGS, VobSub) are pictures, not text: §25 lays them over the film.
 - Text is untrusted. Only `<i>`, `<b>` and `<u>` (and their closing tags) survive; the other tags
   subtitle files use (`<font>`, `<c>`, `<v>`, `<span>`, `<ruby>`, `<rt>`, `<lang>`, `<br>`, `<s>`)
   are removed so they do not appear as text; `&`, `<` and `>` are escaped otherwise; ASS override
@@ -1774,6 +1774,41 @@ stopped on the phone goes on from the same place on the TV.
   within 2 s only loses the sharing; the film starts from the browser's own position.
 - **How often:** the browser's copy every 5 s as before; the server's every 30 s of playing and at
   once on pause.
+
+## 25. Image subtitles (PGS, VobSub)
+
+Blu-ray (`S_HDMV/PGS`) and DVD (`S_VOBSUB`) subtitles are pictures, and HLS carries text only, so
+they were not offered (§10). Many anime and disc releases have nothing else. OCR was rejected: heavy,
+and wrong often enough to show nonsense.
+
+- **Server:** `src/remux/imgsub.rs` decodes a track's blocks over one video segment (the same blocks
+  the text tracks ride with, read with the video's clusters and kept by `text_kept`) into cues: a
+  start, an end (absent: until the next cue; PGS ends a picture with an empty composition), the
+  frame size the subtitle was drawn for, and pictures, each an 8-bit indexed PNG with transparency
+  and its place. PGS: composition, palette (Y'CbCr → RGB, BT.709 above 576 lines, BT.601 below, as
+  players do), objects over several fragments, epochs, crop. VobSub: the `.idx` codec private (size,
+  16-colour palette), control sequences (start, stop, colours, alpha, area, field offsets),
+  interlaced 2-bit run lengths. Every size is bounded (4096 per side, 8 Mi pixels, 2000 cues and 8 MB
+  of PNG per segment) and every read checked; damaged data yields fewer pictures, never a panic.
+- **API:** `GET /api/v1/stream/{id}/pictures/{k}?at=<ms>`: the cues of the segment that holds `at`,
+  with its span (`from_ms`, `to_ms`) and the pictures as `data:image/png` URLs (the CSP allows
+  `img-src data:`). An answer that could not be built in time says `complete: false` with no cues;
+  the player asks again after 3 s. `StreamReady.image_subtitles` lists the tracks (index, language,
+  name, default, forced).
+- **Player:** a "Subs" menu beside Audio (Off and each track; the file's default or forced track to
+  start with). The overlay sits inside the skin, so it shows in full screen too, and places the
+  pictures on a box with the film's shape, fitted and centred like the picture itself (container
+  query units), by fractions of the subtitle's frame. It asks for the segment at the playing time and
+  the one 5 s ahead, keeps the 12 nearest, and shows the last cue that started while it lasts.
+- **Not done:** PGS in MPEG-TS/M2TS (§16 refuses graphics streams by name), DVB subtitles, MP4 image
+  tracks, forced-only display, and casting them (a TV gets the HLS, which has no pictures).
+- **Proof:** the PGS decoder runs on a track a real muxer wrote: `tests/fixtures/mkv/h264_aac_ac3_pgs.mkv`
+  is the existing fixture with its text track replaced by what mkvmerge (mkvtoolnix, Alpine 3.24) made
+  from a `.sup` (`gen_pgs.mjs`): a picture at 1.0 s, cleared at 3.5 s. The segmenter and the
+  `/pictures` route are tested on it. The VobSub decoder is tested on SPU packets built by hand
+  from the format's description, which caught a run-length bug.
+- **Unverified:** a real Blu-ray rip's PGS (palette updates, several objects, cropping) and a real
+  DVD's VobSub; the pictures' look in a browser (the overlay is tested for its placement only).
 
 ## 25. Converting DTS sound for the browser (written before the code)
 

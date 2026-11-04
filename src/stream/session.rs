@@ -237,6 +237,17 @@ struct Ready {
     health: Health,
     /// Text tracks that convert to WebVTT.
     subs: Vec<Track>,
+    /// Image subtitle tracks (PGS, VobSub), decoded to pictures (docs/specs/streaming.md §25).
+    pictures: Vec<Track>,
+}
+
+/// What image subtitle track `k` shows over one video segment.
+pub struct PictureSegment {
+    /// The segment, in milliseconds of the playlist.
+    pub from_ms: u64,
+    pub to_ms: u64,
+    /// `Err` when the pictures could not be had in time: the player asks again.
+    pub cues: Result<Vec<crate::remux::imgsub::Cue>, ()>,
 }
 
 type SegmentCell = Arc<OnceCell<Result<Arc<Vec<u8>>, ()>>>;
@@ -338,6 +349,9 @@ pub struct StreamReady {
     /// the first picture may take longer.
     pub video_converted: bool,
     pub subtitles: Vec<StreamSubtitle>,
+    /// Image subtitles (PGS, VobSub): pictures from `/pictures/{index}`, laid over the film by the
+    /// player, since HLS carries text only.
+    pub image_subtitles: Vec<StreamSubtitle>,
     pub release_name: String,
     /// What the browser files this release's playback position under: it says nothing about the
     /// release, so a release name never stays behind in the browser's storage.
@@ -705,6 +719,7 @@ impl Session {
                         slow: r.health.mbps > 0.0 && r.health.mbps < bitrate * 1.2,
                     },
                     subtitles: r.subs.iter().enumerate().map(|(index, t)| subtitle_info(index, t)).collect(),
+                    image_subtitles: r.pictures.iter().enumerate().map(|(index, t)| subtitle_info(index, t)).collect(),
                     release_name: r.release_name.clone(),
                     resume_key: String::new(),
                     duration_ms: r.stream.duration_ms(),
@@ -917,6 +932,42 @@ impl Session {
         Some(built.await.map_err(|error| {
             tracing::warn!(session = %self.id, track = k, segment = n, error, "subtitle segment left out");
         }))
+    }
+
+    /// Image subtitle track `k` over the segment that plays at `at_ms`. `None` if there is no
+    /// such track or time.
+    pub async fn picture_segment(&self, k: usize, at_ms: u64) -> Option<PictureSegment> {
+        let r = self.ready()?;
+        let track = r.pictures.get(k)?;
+        let mut from_ms = 0u64;
+        let mut found = None;
+        for n in 0..r.stream.segment_count() {
+            let ms = r.stream.segment_ms(n)?;
+            let to_ms = from_ms.saturating_add(ms);
+            if at_ms < to_ms {
+                found = Some((n, to_ms));
+                break;
+            }
+            from_ms = to_ms;
+        }
+        let (n, to_ms) = found?;
+        let built = in_time(SUBTITLE_LIMIT, async {
+            // As for text: the video is usually reading the same clusters right now.
+            let began = Instant::now();
+            while !r.stream.subtitle_ready(n) && began.elapsed() < VIDEO_HEAD_START {
+                tokio::time::sleep(SUBTITLE_POLL).await;
+            }
+            let _permit = if r.stream.subtitle_ready(n) {
+                None
+            } else {
+                Some(BUILDS.acquire().await.map_err(|e| e.to_string())?)
+            };
+            r.stream.image_segment(track, n).await.map_err(|e| e.to_string())
+        });
+        let cues = built.await.map_err(|error| {
+            tracing::warn!(session = %self.id, track = k, segment = n, error, "image subtitle segment left out");
+        });
+        Some(PictureSegment { from_ms, to_ms, cues })
     }
 
     pub fn media_playlist(&self, audio: Option<usize>) -> Option<String> {
@@ -1698,6 +1749,7 @@ async fn open_release<D: Dialer>(
             // Zeros standing in for a lost article must not become the film's index.
             let clean = gap_bytes(&release.gaps) == 0;
             let subs = stream.subtitle_tracks();
+            let pictures = stream.image_tracks();
             s.progress.enter(Stage::Idle, 0);
             if clean && remember {
                 *lock(&s.recall) = Some(recall);
@@ -1710,6 +1762,7 @@ async fn open_release<D: Dialer>(
                 gaps: release.gaps,
                 health,
                 subs,
+                pictures,
             })));
             Opening::Ready
         }

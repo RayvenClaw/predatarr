@@ -14,6 +14,7 @@ pub mod ebml;
 pub mod flv;
 pub mod flvstream;
 pub mod fmp4;
+pub mod imgsub;
 pub mod mkv;
 pub mod mp4;
 pub mod mp4stream;

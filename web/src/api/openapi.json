@@ -9576,6 +9576,74 @@
         }
       }
     },
+    "/api/v1/stream/{id}/pictures/{k}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Image subtitle track `k` (PGS, VobSub) around a time, as placed pictures\n(docs/specs/streaming.md §25).",
+        "operationId": "image_subtitles",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "k",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "at",
+            "in": "query",
+            "description": "A time in the film, in milliseconds; the answer covers the segment that holds it.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureSegmentOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/save": {
       "post": {
         "tags": [
@@ -20715,6 +20783,117 @@
           }
         }
       },
+      "PictureCue": {
+        "type": "object",
+        "description": "What shows from `start_ms` (on the player's clock): its pictures, none to clear the screen.",
+        "required": [
+          "start_ms",
+          "frame_width",
+          "frame_height",
+          "pictures"
+        ],
+        "properties": {
+          "end_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Absent: until the next cue.",
+            "minimum": 0
+          },
+          "frame_height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "frame_width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "pictures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PicturePlace"
+            }
+          },
+          "start_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "PicturePlace": {
+        "type": "object",
+        "description": "One picture of an image subtitle, placed on a frame of the cue's size.",
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height",
+          "src"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "src": {
+            "type": "string",
+            "description": "The picture as a `data:image/png;base64,…` URL."
+          },
+          "width": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "x": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "PictureSegmentOut": {
+        "type": "object",
+        "required": [
+          "from_ms",
+          "to_ms",
+          "complete",
+          "cues"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "False when the pictures could not be had in time: ask again."
+          },
+          "cues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PictureCue"
+            }
+          },
+          "from_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The stretch of the film this answer covers, in milliseconds.",
+            "minimum": 0
+          },
+          "to_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "Placement": {
         "type": "string",
         "description": "Where a release's quality stands in a profile, for the explain view.",
@@ -24881,6 +25060,7 @@
           "health",
           "video_converted",
           "subtitles",
+          "image_subtitles",
           "release_name",
           "resume_key",
           "duration_ms",
@@ -24926,6 +25106,13 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "image_subtitles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamSubtitle"
+            },
+            "description": "Image subtitles (PGS, VobSub): pictures from `/pictures/{index}`, laid over the film by the\nplayer, since HLS carries text only."
           },
           "missing_articles": {
             "type": "integer",

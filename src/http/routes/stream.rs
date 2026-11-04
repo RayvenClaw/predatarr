@@ -20,7 +20,7 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::search::file_name;
@@ -490,6 +490,96 @@ pub async fn subtitles(
     let (k, n): (usize, usize) = k.parse().ok().zip(n.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
     let doc = s.subtitle_segment(k, n).await.ok_or(ApiError::NOT_FOUND)?;
     Ok(subtitle_response(&headers, doc))
+}
+
+/// One picture of an image subtitle, placed on a frame of the cue's size.
+#[derive(Serialize, ToSchema)]
+pub struct PicturePlace {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    /// The picture as a `data:image/png;base64,…` URL.
+    pub src: String,
+}
+
+/// What shows from `start_ms` (on the player's clock): its pictures, none to clear the screen.
+#[derive(Serialize, ToSchema)]
+pub struct PictureCue {
+    pub start_ms: u64,
+    /// Absent: until the next cue.
+    pub end_ms: Option<u64>,
+    pub frame_width: u32,
+    pub frame_height: u32,
+    pub pictures: Vec<PicturePlace>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PictureSegmentOut {
+    /// The stretch of the film this answer covers, in milliseconds.
+    pub from_ms: u64,
+    pub to_ms: u64,
+    /// False when the pictures could not be had in time: ask again.
+    pub complete: bool,
+    pub cues: Vec<PictureCue>,
+}
+
+#[derive(Deserialize, IntoParams)]
+pub struct PictureQuery {
+    /// A time in the film, in milliseconds; the answer covers the segment that holds it.
+    pub at: u64,
+}
+
+/// Thirty days: no film runs that long.
+const MAX_AT_MS: u64 = 2_592_000_000;
+
+/// Image subtitle track `k` (PGS, VobSub) around a time, as placed pictures
+/// (docs/specs/streaming.md §25).
+#[utoipa::path(
+    get, path = "/api/v1/stream/{id}/pictures/{k}", tag = "streaming",
+    params(("id" = String, Path), ("k" = usize, Path), PictureQuery),
+    responses((status = 200, body = PictureSegmentOut), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn image_subtitles(
+    State(st): State<AppState>,
+    p: Principal,
+    Path((id, k)): Path<(String, usize)>,
+    Query(q): Query<PictureQuery>,
+) -> Result<Response, ApiError> {
+    if q.at > MAX_AT_MS {
+        return Err(ApiError::INVALID_REQUEST);
+    }
+    let s = session_of(&st, &p, &id).await?;
+    let seg = s.picture_segment(k, q.at).await.ok_or(ApiError::NOT_FOUND)?;
+    use base64::Engine as _;
+    let b64 = &base64::engine::general_purpose::STANDARD;
+    let complete = seg.cues.is_ok();
+    let cues = seg
+        .cues
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| PictureCue {
+            start_ms: c.start_ms,
+            end_ms: c.end_ms,
+            frame_width: c.frame_width,
+            frame_height: c.frame_height,
+            pictures: c
+                .pictures
+                .into_iter()
+                .map(|p| PicturePlace {
+                    x: p.x,
+                    y: p.y,
+                    width: p.width,
+                    height: p.height,
+                    src: format!("data:image/png;base64,{}", b64.encode(&p.png)),
+                })
+                .collect(),
+        })
+        .collect();
+    let body = serde_json::to_vec(&PictureSegmentOut { from_ms: seg.from_ms, to_ms: seg.to_ms, complete, cues })
+        .map_err(ApiError::internal)?;
+    let cache = if complete { "private, max-age=3600" } else { "no-store" };
+    Ok(media(body, "application/json", cache))
 }
 
 /// Always a document: hls.js ends the whole film over a subtitle it cannot load, and with one variant

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ready } from "./codec";
 import { Player } from "./Player";
+import { waitFor } from "@testing-library/react";
 import { sameCaption } from "./PlayerExtras";
 
 /**
@@ -10,6 +11,7 @@ import { sameCaption } from "./PlayerExtras";
  * was asked to play. What is tested is what predatarr adds around the skin (docs/specs/streaming.md
  * §12.3); the skin itself and hls.js are checked in a real browser (docs/specs/streaming-probe).
  */
+const pictures = vi.hoisted(() => ({ fetch: vi.fn() }));
 const player = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   let state: Record<string, unknown> = {};
@@ -57,6 +59,10 @@ vi.mock("@videojs/react/media/hlsjs-video", () => ({
   },
 }));
 vi.mock("@videojs/react/video/skin.css", () => ({}));
+vi.mock("./pictures", async (orig) => {
+  const real = await orig<typeof import("./pictures")>();
+  return { ...real, fetchPictures: pictures.fetch };
+});
 
 const release = "Film.2020.1080p.WEB";
 
@@ -93,6 +99,7 @@ function ready(over: Partial<Ready> = {}): Ready {
       },
     ],
     subtitles: [],
+    image_subtitles: [],
     health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
     video_converted: false,
     missing_articles: 0,
@@ -437,5 +444,102 @@ describe("status, position and lock screen", () => {
     unmount();
     expect(session.metadata).toBeNull();
     vi.unstubAllGlobals();
+  });
+
+  describe("image subtitles", () => {
+    // The test above leaves navigator.mediaSession in place but takes MediaMetadata away again.
+    beforeEach(() => {
+      vi.stubGlobal("MediaMetadata", vi.fn());
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+    const withPictures = (over: Partial<Ready> = {}) =>
+      ready({
+        image_subtitles: [
+          { index: 0, language: "eng", name: "English", default: false, forced: false },
+          { index: 1, language: "deu", name: "", default: false, forced: false },
+        ],
+        ...over,
+      });
+    const segment = {
+      from_ms: 0,
+      to_ms: 4000,
+      complete: true,
+      cues: [
+        {
+          start_ms: 1000,
+          end_ms: 3500,
+          frame_width: 1920,
+          frame_height: 1080,
+          pictures: [
+            { x: 960, y: 540, width: 192, height: 108, src: "data:image/png;base64,AA==" },
+          ],
+        },
+      ],
+    };
+
+    it("offers a menu only when the file has picture tracks, Off first", async () => {
+      const user = userEvent.setup();
+      setup(ready());
+      expect(screen.queryByRole("button", { name: "Picture subtitles" })).toBeNull();
+      setup(withPictures());
+      await user.click(screen.getByRole("button", { name: "Picture subtitles" }));
+      const items = within(screen.getByRole("menu", { name: "Picture subtitles" })).getAllByRole(
+        "menuitemradio",
+      );
+      expect(items.map((i) => i.textContent)).toEqual(["Off", "English", "deu"]);
+      expect(items[0]?.getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("asks for the track chosen and lays its picture by fractions of the subtitle's frame", async () => {
+      pictures.fetch.mockResolvedValue(segment);
+      player.set({ time: { currentTime: 2, duration: 7200 } });
+      const user = userEvent.setup();
+      setup(withPictures());
+      expect(pictures.fetch).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Picture subtitles" }));
+      await user.click(screen.getByRole("menuitemradio", { name: "English" }));
+      await waitFor(() => expect(pictures.fetch).toHaveBeenCalled());
+      expect(pictures.fetch.mock.calls[0]?.slice(0, 3)).toEqual(["s1", 0, 2000]);
+      const img = await waitFor(() => {
+        const el = document.querySelector("img[src^='data:image/png']") as HTMLElement | null;
+        if (!el) throw new Error("no picture");
+        return el;
+      });
+      expect([img.style.left, img.style.top, img.style.width, img.style.height]).toEqual([
+        "50%",
+        "50%",
+        "10%",
+        "10%",
+      ]);
+    });
+
+    it("starts on the file's default or forced track", async () => {
+      pictures.fetch.mockResolvedValue(segment);
+      player.set({ time: { currentTime: 2, duration: 7200 } });
+      setup(
+        withPictures({
+          image_subtitles: [
+            { index: 1, language: "deu", name: "Forced", default: false, forced: true },
+          ],
+        }),
+      );
+      await waitFor(() => expect(pictures.fetch.mock.calls[0]?.[1]).toBe(1));
+    });
+
+    it("shows nothing after the cue ends or before it starts", async () => {
+      pictures.fetch.mockResolvedValue(segment);
+      player.set({ time: { currentTime: 3.8, duration: 7200 } });
+      setup(
+        withPictures({
+          image_subtitles: [
+            { index: 0, language: "eng", name: "English", default: true, forced: false },
+          ],
+        }),
+      );
+      await waitFor(() => expect(pictures.fetch).toHaveBeenCalled());
+      expect(document.querySelector("img[src^='data:image/png']")).toBeNull();
+    });
   });
 });

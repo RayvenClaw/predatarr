@@ -82,6 +82,7 @@ export function Player({
             aria-label={ready.release_name}
           />
           <PlayerExtras
+            id={id}
             ready={ready}
             audio={plan.audio}
             onSwitchAudio={switchAudio}

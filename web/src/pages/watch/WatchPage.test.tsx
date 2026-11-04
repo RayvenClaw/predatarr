@@ -89,6 +89,7 @@ function ready(over: Partial<Ready> = {}): Ready {
       },
     ],
     subtitles: [{ index: 0, language: "eng", name: "English", default: false, forced: false }],
+    image_subtitles: [],
     health: { verdict: "ok", missing: 0, sampled: 20, mbps: 12, bitrate_mbps: 3, slow: false },
     video_converted: false,
     missing_articles: 0,
