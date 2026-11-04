@@ -79,8 +79,15 @@ pub fn target(a: &AudioChoice) -> Option<Target> {
         _ => return None,
     };
     let info = a.track.audio.as_ref()?;
-    let rate = info.sample_rate.round() as u32;
+    let mut rate = info.sample_rate.round() as u32;
     let mut channels = usize::try_from(info.channels).ok()?;
+    if source == Source::Eac3 {
+        // The sample entry says what the first frame did (the half rates of fscod2, 7.1); a container's own
+        // numbers may not name them.
+        if let Some((c, r)) = entry_format(&a.entry.sample_entry) {
+            (channels, rate) = (c, r);
+        }
+    }
     let mut eac3_block = eac3::FRAME_SAMPLES;
     if source == Source::Dts {
         // The core frame length is in the sample entry (`ddts`); a DTS-HD 7.1 track plays as its 5.1 core.
@@ -95,8 +102,9 @@ pub fn target(a: &AudioChoice) -> Option<Target> {
             .unwrap_or(512);
     }
     if source == Source::Eac3 {
-        // A 7.1 track (a dependent substream beside the 5.1 one) plays as the 5.1 of substream 0.
-        channels = channels.min(6);
+        // 7.1 (a dependent substream with the back pair beside the 5.1 one) has eight channels; a count of 7
+        // has no FLAC order that fits and plays as the 5.1 of substream 0.
+        channels = if channels >= 8 { 8 } else { channels.min(6) };
         if let Some(ns) = a.track.default_duration_ns {
             let samples = u128::from(ns).saturating_mul(u128::from(rate)) / 1_000_000_000;
             eac3_block = [256usize, 512, 768, 1536]
@@ -109,7 +117,8 @@ pub fn target(a: &AudioChoice) -> Option<Target> {
         Source::Ac3 => (1..=6).contains(&channels) && matches!(rate, 32_000 | 44_100 | 48_000),
         // The half rates of fscod2 (24, 22.05 and 16 kHz) have FLAC codes too.
         Source::Eac3 => {
-            (1..=6).contains(&channels) && matches!(rate, 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000)
+            ((1..=6).contains(&channels) || channels == 8)
+                && matches!(rate, 16_000 | 22_050 | 24_000 | 32_000 | 44_100 | 48_000)
         }
         Source::Dts => {
             (1..=6).contains(&channels)
@@ -128,6 +137,14 @@ pub fn target(a: &AudioChoice) -> Option<Target> {
     })
 }
 
+/// Channel count and sample rate of an audio sample entry (ISO 14496-12 AudioSampleEntry), if it is whole and its
+/// rate is the 16.16 field's.
+pub fn entry_format(sample_entry: &[u8]) -> Option<(usize, u32)> {
+    let channels = u16::from_be_bytes([*sample_entry.get(24)?, *sample_entry.get(25)?]);
+    let rate = u16::from_be_bytes([*sample_entry.get(32)?, *sample_entry.get(33)?]);
+    (channels > 0 && rate > 0).then_some((usize::from(channels), u32::from(rate)))
+}
+
 /// Samples in a core frame, from the `FrameDuration` of the `ddts` box in a DTS sample entry (512, 1024, 2048
 /// or 4096).
 pub fn ddts_samples(sample_entry: &[u8]) -> Option<usize> {
@@ -139,7 +156,7 @@ pub fn ddts_samples(sample_entry: &[u8]) -> Option<usize> {
 
 /// The planes of a DTS frame by role.
 fn dts_roles(d: &dts::Decoded, len: usize) -> Layout<'_> {
-    let mut roles: [Option<&[f32]>; 6] = [None; 6];
+    let mut roles: [Option<&[f32]>; 8] = [None; 8];
     let mut one_surround = false;
     for (speaker, plane) in d.header.speakers().iter().zip(d.pcm.iter()) {
         let slot = match speaker {
@@ -170,8 +187,9 @@ pub fn entry(t: &Target) -> Result<Entry, StreamError> {
 /// right surround. `None` for a channel this mode lacks.
 /// What `roles` and `remix` need of a decoded AC-3 or E-AC-3 frame.
 struct Layout<'a> {
-    /// The planes by role: left, right, centre, low frequencies, left and right surround.
-    roles: [Option<&'a [f32]>; 6],
+    /// The planes by role: left, right, centre, low frequencies, left and right surround (the sides), then the
+    /// left and right rear surround (the backs) that only 7.1 has.
+    roles: [Option<&'a [f32]>; 8],
     /// One surround channel, heard on both sides at -3 dB.
     one_surround: bool,
 }
@@ -179,14 +197,14 @@ struct Layout<'a> {
 fn ac3_roles<'a>(acmod: u8, lfe: bool, full: usize, pcm: &'a [[f32; FRAME_SAMPLES]; 6]) -> Layout<'a> {
     let plane = |i: usize| pcm.get(i).map(|p| p.as_slice());
     let mut out = match acmod {
-        1 => [None, None, plane(0), None, None, None],
-        3 => [plane(0), plane(2), plane(1), None, None, None],
+        1 => [None, None, plane(0), None, None, None, None, None],
+        3 => [plane(0), plane(2), plane(1), None, None, None, None, None],
         // One surround channel: below it is sent to both surround speakers at -3 dB.
-        4 => [plane(0), plane(1), None, None, plane(2), None],
-        5 => [plane(0), plane(2), plane(1), None, plane(3), None],
-        6 => [plane(0), plane(1), None, None, plane(2), plane(3)],
-        7 => [plane(0), plane(2), plane(1), None, plane(3), plane(4)],
-        _ => [plane(0), plane(1), None, None, None, None],
+        4 => [plane(0), plane(1), None, None, plane(2), None, None, None],
+        5 => [plane(0), plane(2), plane(1), None, plane(3), None, None, None],
+        6 => [plane(0), plane(1), None, None, plane(2), plane(3), None, None],
+        7 => [plane(0), plane(2), plane(1), None, plane(3), plane(4), None, None],
+        _ => [plane(0), plane(1), None, None, None, None, None, None],
     };
     if lfe {
         out[3] = plane(full);
@@ -213,7 +231,7 @@ fn remix(d: &Decoded, channels: usize) -> Vec<Vec<i32>> {
 
 /// [`remix`] for any frame layout, keeping the first `len` samples.
 fn remix_layout(d: &Layout<'_>, channels: usize, len: usize) -> Vec<Vec<i32>> {
-    let [l, r, c, lfe, ls, rs] = d.roles;
+    let [l, r, c, lfe, ls, rs, lrs, rrs] = d.roles;
     let one_surround = d.one_surround;
     let surround_gain = if one_surround { LOW } else { 1.0 };
     let mono = l.is_none();
@@ -224,7 +242,7 @@ fn remix_layout(d: &Layout<'_>, channels: usize, len: usize) -> Vec<Vec<i32>> {
         }
         out
     };
-    let has_centre = matches!(channels, 1 | 3 | 5 | 6);
+    let has_centre = matches!(channels, 1 | 3 | 5 | 6 | 8);
     let has_surround = channels >= 4;
     let centre = if has_centre {
         0.0
@@ -250,6 +268,17 @@ fn remix_layout(d: &Layout<'_>, channels: usize, len: usize) -> Vec<Vec<i32>> {
             left,
             right,
             plane(&[(c, 1.0)]),
+            plane(&[(ls, surround_gain)]),
+            plane(&[(if one_surround { ls } else { rs }, surround_gain)]),
+        ],
+        // FLAC's order for eight channels: front left and right, centre, LFE, back left and right, side left and right.
+        8 => vec![
+            left,
+            right,
+            plane(&[(c, 1.0)]),
+            plane(&[(lfe, 1.0)]),
+            plane(&[(lrs, 1.0)]),
+            plane(&[(rrs, 1.0)]),
             plane(&[(ls, surround_gain)]),
             plane(&[(if one_surround { ls } else { rs }, surround_gain)]),
         ],
@@ -327,6 +356,7 @@ fn frames_of(samples: &[Sample], t: &Target) -> Vec<Sample> {
         Source::Dts => {
             dts_span(&s.data).is_some_and(|n| s.data.get(n..).is_some_and(|r| !r.starts_with(&dts::CORE_SYNC)))
         }
+        Source::Eac3 => eac3::unit_len(&s.data) == Some(s.data.len()),
         _ => frame_len(&s.data) == Some(s.data.len()),
     };
     if samples.iter().filter(|s| whole(s)).count().saturating_mul(2) >= samples.len() {
@@ -341,8 +371,15 @@ fn frames_of(samples: &[Sample], t: &Target) -> Vec<Sample> {
         }
         match frame_len(rest) {
             Some(n) => {
-                // The dependent substreams of a 7.1 film follow each frame; they are not played (§34).
-                let skipped = t.source == Source::Eac3 && !eac3::parse_header(rest).is_ok_and(|h| h.is_main());
+                // An E-AC-3 access unit is substream 0 and the dependent frames behind it (7.1); frames of other
+                // programs are left out (§34).
+                let (skipped, n) = match t.source {
+                    Source::Eac3 => match eac3::unit_len(rest) {
+                        Some(unit) => (false, unit),
+                        None => (true, n),
+                    },
+                    _ => (false, n),
+                };
                 if !skipped {
                     let data = Bytes::copy_from_slice(rest.get(..n).unwrap_or_default());
                     out.push(Sample { duration: 0, flags: samples.first().map_or(0, |s| s.flags), cto: 0, data });
@@ -379,9 +416,18 @@ fn remix_mp3(d: &mp3::Decoded, channels: usize) -> Vec<Vec<i32>> {
 /// The decoder of a track's codec.
 enum Decoder {
     Ac3(Box<Ac3Decoder>),
-    Eac3(Box<Eac3Decoder>),
+    Eac3(Box<Eac3State>),
     Dts(Box<DtsDecoder>),
     Mp3(Box<Mp3Decoder>),
+}
+
+type Eac3Decoded = eac3::Decoded;
+
+/// Independent substream 0 and, for 7.1, a decoder for each dependent substream (each keeps its own overlap).
+#[derive(Default)]
+struct Eac3State {
+    main: Eac3Decoder,
+    deps: Vec<Eac3Decoder>,
 }
 
 /// Why a frame became silence.
@@ -450,10 +496,45 @@ impl Decoder {
                 let d = d.decode(data).map_err(|_| Silence::Damaged)?;
                 ok((d.header.sample_rate == t.rate).then(|| remix(&d, t.channels)))
             }
-            Decoder::Eac3(d) => {
-                let d = d.decode(data).map_err(|_| Silence::Damaged)?;
+            Decoder::Eac3(s) => {
+                let d = s.main.decode(data).map_err(|_| Silence::Damaged)?;
                 let samples = d.header.samples();
-                let layout = ac3_roles(d.header.acmod, d.header.lfe, d.header.full_channels(), &d.pcm);
+                // The dependent substreams are decoded only for a track that has their channels (§34.2); a
+                // missing, damaged or foreign one leaves the 5.1 of substream 0 (the back pair silent).
+                let mut deps: Vec<(Eac3Decoded, Vec<(usize, usize)>)> = Vec::new();
+                if t.channels > 6 {
+                    for (h, frame) in eac3::unit_parts(data).unwrap_or_default().into_iter().skip(1) {
+                        let id = usize::from(h.substream);
+                        while s.deps.len() <= id {
+                            s.deps.push(Eac3Decoder::new());
+                        }
+                        let Some(dec) = s.deps.get_mut(id) else { continue };
+                        match (dec.decode_dependent(frame), eac3::dependent_slots(&h)) {
+                            (Ok(dep), Some(slots))
+                                if dep.header.sample_rate == d.header.sample_rate
+                                    && dep.header.blocks == d.header.blocks =>
+                            {
+                                deps.push((dep, slots));
+                            }
+                            _ => *dec = Eac3Decoder::new(),
+                        }
+                    }
+                }
+                let mut layout = ac3_roles(d.header.acmod, d.header.lfe, d.header.full_channels(), &d.pcm);
+                if t.channels < 8 {
+                    layout.roles[6] = None;
+                    layout.roles[7] = None;
+                }
+                for (dep, slots) in &deps {
+                    for &(plane, slot) in slots {
+                        if let (Some(role), Some(p)) = (layout.roles.get_mut(slot), dep.pcm.get(plane)) {
+                            *role = Some(p.as_slice());
+                            if slot == eac3::SLOT_RS {
+                                layout.one_surround = false;
+                            }
+                        }
+                    }
+                }
                 ok((d.header.sample_rate == t.rate && samples == t.block())
                     .then(|| remix_layout(&layout, t.channels, samples)))
             }
@@ -755,30 +836,220 @@ mod tests {
         }
     }
 
+    /// A frame of another substream with the same sync word, made from `f` (stereo-sized junk is fine: only
+    /// the header and the CRC are read when it is skipped).
+    fn as_substream(f: &[u8], strmtyp: u8, id: u8) -> Vec<u8> {
+        let mut d = f.to_vec();
+        d[2] = (strmtyp << 6) | (id << 3) | (d[2] & 7);
+        let n = d.len();
+        let crc = crate::codec::ac3::crc16(&d[2..n - 2]);
+        d[n - 2..].copy_from_slice(&crc.to_be_bytes());
+        d
+    }
+
     #[test]
-    fn dependent_substreams_are_cut_out_and_do_not_shift_the_timing() {
+    fn access_units_keep_their_dependent_frames_and_drop_other_programs() {
         let all = eac3_frames(include_bytes!("../../tests/fixtures/eac3/c51_48_192k.eac3"));
-        let t = eac3_target(6, 48_000, 1536);
+        let t = eac3_target(8, 48_000, 1536);
         // A 7.1 film: every container sample is the frame and a dependent frame behind it.
-        let dependent = |f: &Bytes| {
-            let mut d = f.to_vec();
-            d[2] = (d[2] & 0x3F) | 0x40;
-            let n = d.len();
-            let crc = crate::codec::ac3::crc16(&d[2..n - 2]);
-            d[n - 2..].copy_from_slice(&crc.to_be_bytes());
-            d
-        };
-        let pairs: Vec<Sample> = all
-            .iter()
-            .map(|f| {
-                let mut data = f.to_vec();
-                data.extend(dependent(f));
-                Sample { duration: 1536, flags: 0, cto: 0, data: Bytes::from(data) }
-            })
+        let unit = |f: &Bytes| [f.to_vec(), as_substream(f, 1, 0)].concat();
+        let pairs: Vec<Sample> =
+            all.iter().map(|f| Sample { duration: 1536, flags: 0, cto: 0, data: Bytes::from(unit(f)) }).collect();
+        let kept = frames_of(&pairs, &t);
+        assert_eq!(kept.iter().map(|s| s.data.to_vec()).collect::<Vec<_>>(), all.iter().map(unit).collect::<Vec<_>>());
+        assert!(kept.iter().all(|s| s.duration == 1536));
+        // Cut anywhere and with a second program (independent substream 1 and its dependent frame) between the
+        // units, they are joined and cut again into the same units.
+        let joined: Vec<u8> =
+            all.iter().flat_map(|f| [unit(f), as_substream(f, 0, 1), as_substream(f, 1, 0)].concat()).collect();
+        let pieces: Vec<Sample> = joined
+            .chunks(1000)
+            .map(|c| Sample { duration: 1, flags: 0, cto: 0, data: Bytes::copy_from_slice(c) })
             .collect();
-        let cut = frames_of(&pairs, &t);
-        assert_eq!(cut.iter().map(|s| s.data.clone()).collect::<Vec<_>>(), all);
+        let cut = frames_of(&pieces, &t);
+        assert_eq!(cut.iter().map(|s| s.data.to_vec()).collect::<Vec<_>>(), all.iter().map(unit).collect::<Vec<_>>());
         assert!(cut.iter().all(|s| s.duration == 1536));
+    }
+
+    /// The half rates of fscod2 (24, 22.05 and 16 kHz) are the bits of the rate they halve with another code
+    /// (Annex E §2.3.1.5), so a stream rewritten that way must convert to exactly the samples of the full rate,
+    /// in FLAC frames of the half rate. ffmpeg cannot decode them, so this is what can be checked.
+    #[test]
+    fn half_rate_frames_convert_to_the_samples_of_the_rate_they_halve() {
+        for (name, channels, full, half) in [
+            ("c51_48_192k", 6, 48_000u32, 24_000u32),
+            ("c51_44_384k", 6, 44_100, 22_050),
+            ("c51_32_256k", 6, 32_000, 16_000),
+        ] {
+            let path = format!("{}/tests/fixtures/eac3/{name}.eac3", env!("CARGO_MANIFEST_DIR"));
+            let all = eac3_frames(&std::fs::read(path).unwrap());
+            let slow: Vec<Bytes> = all
+                .iter()
+                .map(|f| {
+                    let mut d = f.to_vec();
+                    crate::codec::eac3::testgen::make_half_rate(&mut d);
+                    Bytes::from(d)
+                })
+                .collect();
+            assert_eq!(eac3::parse_header(&slow[0]).unwrap().sample_rate, half);
+            let (t_full, t_half) = (eac3_target(channels, full, 1536), eac3_target(channels, half, 1536));
+            let (mut a, mut b) = (Decoder::new(&t_full), Decoder::new(&t_half));
+            let mut sound = 0;
+            for (f, h) in all.iter().zip(&slow) {
+                let want = a.frame(f, &t_full).unwrap();
+                assert_eq!(b.frame(h, &t_half).unwrap(), want, "{name}");
+                sound += usize::from(want.iter().flatten().any(|s| *s != 0));
+            }
+            assert!(sound > 3, "{name}: the tone is not silence");
+            // And as a fragment: FLAC frames of the half rate, as many as the frames.
+            let flac_frames = converted(&eac3_fragment(&slow, 0, 1536), &[], &t_half);
+            assert_eq!(flac_frames.len(), all.len());
+            let first = flac::encode_frame(0, half, &b.frame(&slow[0], &t_half).unwrap());
+            assert!(first.is_some(), "{name}: the half rate has a FLAC code");
+            // A frame of the wrong rate for the track is silence, not noise.
+            assert_eq!(a.frame(&slow[1], &t_full), Err(Silence::Damaged), "{name}");
+        }
+    }
+
+    /// Worst distance per channel (in 1/32768) between this converter and ffmpeg's decoder on an access-unit
+    /// stream, for `EAC3_OUT=<dir>` files `<name>.eac3` and `<name>.ff.s16` (see the probe README).
+    #[test]
+    #[ignore = "reads files; run with EAC3_OUT set"]
+    fn program_streams_against_ffmpeg() {
+        let dir = std::env::var("EAC3_OUT").unwrap();
+        for name in std::env::var("EAC3_NAMES").unwrap().split(',') {
+            let stream = std::fs::read(format!("{dir}/{name}.eac3")).unwrap();
+            let want: Vec<i16> = std::fs::read(format!("{dir}/{name}.ff.s16"))
+                .unwrap()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| i16::from_le_bytes(*c))
+                .collect();
+            let channels = std::env::var("EAC3_CHANNELS").ok().and_then(|c| c.parse().ok()).unwrap_or(8usize);
+            let t = eac3_target(channels, 48_000, 1536);
+            let sample = Sample { duration: 1536, flags: 0, cto: 0, data: Bytes::from(stream) };
+            let units = frames_of(&[sample], &t);
+            let mut d = Decoder::new(&t);
+            let mut worst = vec![0i32; channels];
+            let mut sum = vec![0f64; channels];
+            for (k, u) in units.iter().enumerate() {
+                let got = d.frame(&u.data, &t).unwrap();
+                for (c, plane) in got.iter().enumerate() {
+                    for (j, v) in plane.iter().enumerate() {
+                        let w = i32::from(want[(k * 1536 + j) * channels + c]);
+                        let e = (v - w).abs();
+                        worst[c] = worst[c].max(e);
+                        sum[c] += f64::from(e) * f64::from(e);
+                    }
+                }
+            }
+            let rms: Vec<f64> = sum.iter().map(|s| (s / (units.len() * 1536) as f64).sqrt()).collect();
+            eprintln!("{name}: {} units, worst per channel {worst:?}, rms {rms:.2?}", units.len());
+        }
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!("{}/tests/fixtures/eac3/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// The access units of a fixture converted to `channels` channels.
+    fn convert_units(stream: Vec<u8>, channels: usize) -> Vec<Vec<Vec<i32>>> {
+        let t = eac3_target(channels, 48_000, 1536);
+        let units = frames_of(&[Sample { duration: 1536, flags: 0, cto: 0, data: Bytes::from(stream) }], &t);
+        let mut d = Decoder::new(&t);
+        units.iter().map(|u| d.frame(&u.data, &t).unwrap()).collect()
+    }
+
+    /// Worst distance in 1/32768 of channel `c` from the 16-bit output of ffmpeg's decoder (`channels` wide).
+    fn worst_against(got: &[Vec<Vec<i32>>], want: &[u8], channels: usize, c: usize) -> i32 {
+        let want: Vec<i16> = want.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
+        assert_eq!(want.len(), got.len() * 1536 * channels);
+        let mut worst = 0;
+        for (k, unit) in got.iter().enumerate() {
+            for (j, v) in unit[c].iter().enumerate() {
+                worst = worst.max((v - i32::from(want[(k * 1536 + j) * channels + c])).abs());
+            }
+        }
+        worst
+    }
+
+    /// 7.1 as ffmpeg 8.1 decodes it (Annex E §3.8.2): independent substream 0 is 5.1 and a dependent substream
+    /// (`chanmap` Ls Rs Lrs Rrs) brings the sides again and the backs. Eight channels in FLAC's order, all
+    /// within 2/32768 of ffmpeg's. The streams are generated (`testgen::access_units`), 3 frames each.
+    #[test]
+    fn a_71_program_sounds_like_ffmpeg() {
+        for name in ["p71_a", "p71_b"] {
+            let got = convert_units(fixture(&format!("{name}.eac3")), 8);
+            assert_eq!(got.len(), 3);
+            for c in 0..8 {
+                let worst = worst_against(&got, &fixture(&format!("{name}.s16")), 8, c);
+                assert!(worst <= 2, "{name}: channel {c} is off by {worst}");
+            }
+            assert!(
+                got.iter().all(|u| u[4].iter().any(|v| *v != 0) && u[7].iter().any(|v| *v != 0)),
+                "backs and sides sound"
+            );
+        }
+    }
+
+    /// A dependent substream that only adds to 5.1 (here one centre channel without a channel map, which replaces
+    /// the centre) is not played by a 5.1 track: ffmpeg's 5.1 output equals ours.
+    #[test]
+    fn a_dependent_substream_is_not_played_by_a_51_track() {
+        let got = convert_units(fixture("p51_dep.eac3"), 6);
+        for c in 0..6 {
+            let worst = worst_against(&got, &fixture("p51_dep.s16"), 6, c);
+            assert!(worst <= 2, "channel {c} is off by {worst}");
+        }
+    }
+
+    /// A dependent substream with only the back pair (`chanmap` Lrs/Rrs): ffmpeg 8.1's own eight channels are not
+    /// consistent for it (its centre differs from its decode of substream 0 alone, its side left is silent), so
+    /// only the channels it gets right are compared with it (front, LFE and the backs); centre and sides are
+    /// those of substream 0 as the 5.1 track plays them.
+    #[test]
+    fn a_dependent_substream_with_the_back_pair_adds_two_channels() {
+        let eight = convert_units(fixture("p71_back.eac3"), 8);
+        let six = convert_units(fixture("p71_back.eac3"), 6);
+        for c in [0, 1, 3, 4, 5] {
+            let worst = worst_against(&eight, &fixture("p71_back.ffmpeg.s16"), 8, c);
+            assert!(worst <= 2, "channel {c} is off by {worst}");
+        }
+        for (k, (e, s)) in eight.iter().zip(&six).enumerate() {
+            // L R C LFE are the same in both; the sides of 5.1 (Ls Rs) are channels 6 and 7 of the 7.1.
+            assert_eq!([&e[0], &e[1], &e[2], &e[3]], [&s[0], &s[1], &s[2], &s[3]], "unit {k}");
+            assert_eq!([&e[6], &e[7]], [&s[4], &s[5]], "unit {k}");
+            assert!(e[4].iter().any(|v| *v != 0));
+        }
+    }
+
+    /// A missing or damaged dependent substream leaves the 5.1 of substream 0 with the back pair silent, and the
+    /// next unit is decoded as before.
+    #[test]
+    fn a_missing_or_damaged_dependent_substream_leaves_the_51() {
+        let stream = fixture("p71_a.eac3");
+        let t = eac3_target(8, 48_000, 1536);
+        let units = frames_of(&[Sample { duration: 1536, flags: 0, cto: 0, data: Bytes::from(stream) }], &t);
+        let all: Vec<Vec<Vec<i32>>> = {
+            let mut d = Decoder::new(&t);
+            units.iter().map(|u| d.frame(&u.data, &t).unwrap()).collect()
+        };
+        let parts: Vec<_> = units.iter().map(|u| eac3::unit_parts(&u.data).unwrap()).collect();
+        assert!(parts.iter().all(|p| p.len() == 2));
+        // Unit 1 without its dependent frame, and unit 2 with a damaged one.
+        let mut d = Decoder::new(&t);
+        d.frame(&units[0].data, &t).unwrap();
+        let cut = d.frame(parts[1][0].1, &t).unwrap();
+        assert!(cut[4].iter().chain(&cut[5]).all(|v| *v == 0), "the backs are silent");
+        assert_eq!(cut[0], all[1][0], "the fronts are those of substream 0");
+        assert!(cut[6].iter().any(|v| *v != 0), "the sides play");
+        let mut damaged = units[2].data.to_vec();
+        let at = damaged.len() - 40;
+        damaged[at] ^= 0x55;
+        let out = d.frame(&damaged, &t).unwrap();
+        assert!(out[4].iter().chain(&out[5]).all(|v| *v == 0), "a dependent frame that fails its CRC is left out");
+        assert_eq!(out[1], all[2][1]);
     }
 
     // ---- DTS ----

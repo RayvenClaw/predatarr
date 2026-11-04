@@ -204,12 +204,26 @@ pub(crate) fn av1_string(cp: &[u8]) -> Result<String, CodecError> {
 pub fn audio_entry(t: &Track, first_frame: Option<&[u8]>) -> Result<Entry, CodecError> {
     let a = t.audio.as_ref().ok_or_else(|| bad("audio track without audio settings"))?;
     let cp = &t.codec_private;
-    let channels = u16::try_from(a.channels).map_err(|_| bad("channel count"))?;
+    let mut channels = u16::try_from(a.channels).map_err(|_| bad("channel count"))?;
     let rate = a.sample_rate.round();
     if !(8_000.0..=384_000.0).contains(&rate) {
         return Err(bad("sample rate"));
     }
-    let rate = rate as u32;
+    let mut rate = rate as u32;
+    if t.codec_id == "A_EAC3" {
+        // The first access unit says what the track is (docs/specs/streaming.md §34): the half rates of fscod2
+        // that a container may not name, and the 7.1 that a dependent substream adds to a 5.1 one.
+        if let Some(unit) = first_frame {
+            let h = crate::codec::eac3::parse_header(unit).map_err(|_| bad("E-AC-3 header"))?;
+            let from_frame = crate::codec::eac3::unit_channels(unit).and_then(|c| u16::try_from(c).ok());
+            channels = match (from_frame, channels) {
+                (Some(8), _) | (_, 8) => 8,
+                (Some(c), _) => c,
+                (None, c) => c,
+            };
+            rate = h.sample_rate;
+        }
+    }
     let (fourcc, child, codec_string): (&[u8; 4], Vec<u8>, String) = match t.codec_id.as_str() {
         "A_AAC" => {
             let aot = aac_object_type(cp)?;
@@ -402,20 +416,19 @@ fn dec3(frame: &[u8]) -> Result<Vec<u8>, CodecError> {
     let b5 = at(frame, 5)?;
     let frmsiz = (u16::from(b2 & 0x07) << 8) | u16::from(b3);
     let fscod = b4 >> 6;
-    if fscod == 3 {
-        return Err(bad("E-AC-3 sample rate code"));
-    }
-    let blocks = match (b4 >> 4) & 3 {
-        0 => 1u32,
-        1 => 2,
-        2 => 3,
-        _ => 6,
+    // fscod 3 says a half rate (fscod2 follows, six blocks). The box has only the two bits and no name for the
+    // half rates, so it holds the reserved code 3; the sample entry's own rate field says which rate it is.
+    let blocks = match (fscod, (b4 >> 4) & 3) {
+        (3, _) | (_, 3) => 6u32,
+        (_, 0) => 1,
+        (_, 1) => 2,
+        _ => 3,
     };
     let acmod = (b4 >> 1) & 7;
     let lfeon = b4 & 1;
     let bsid = b5 >> 3;
     // Data rate in kbit/s: frame bytes * 8 * sample rate / (blocks * 256 samples) / 1000.
-    let rate_hz = [48_000u32, 44_100, 32_000].get(usize::from(fscod)).copied().unwrap_or(48_000);
+    let rate_hz = crate::codec::eac3::parse_header(frame).map_or(48_000, |h| h.sample_rate);
     let bytes = (u32::from(frmsiz) + 1) * 2;
     let data_rate = (bytes * 8 * (rate_hz / 100)).checked_div(blocks * 256 * 10).unwrap_or(0);
     let mut bits: u32 = 0;
@@ -603,6 +616,18 @@ mod tests {
         assert_eq!((v >> 11) & 7, 1, "acmod: 1/0 (mono)");
         assert_eq!((v >> 10) & 1, 0, "no LFE");
         assert_eq!((v >> 5) & 0x1F, 6, "bit rate code 6 = 96 kbit/s");
+    }
+
+    #[test]
+    fn a_half_rate_frame_gets_a_dec3_with_the_reserved_rate_code_and_six_blocks() {
+        // fscod 3, fscod2 0 (24 kHz), acmod 7, lfe 1, bsid 16; 1536 bytes per frame of 1536 samples at 24 kHz is 192 kbit/s.
+        let frame = [0x0B, 0x77, 0x02, 0xFF, 0xCF, 0x80, 0, 0];
+        let e = dec3(&frame).unwrap();
+        let body = boxes(&e)[0].1;
+        assert_eq!(u16::from_be_bytes([body[0], body[1]]) >> 3, 192);
+        assert_eq!(body[2] >> 6, 3, "fscod");
+        let sample_entry = audio_sample_entry(b"ec-3", 6, 24_000, &e).unwrap();
+        assert_eq!(crate::remux::audioconv::entry_format(&sample_entry), Some((6, 24_000)));
     }
 
     #[test]

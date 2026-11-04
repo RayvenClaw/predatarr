@@ -11,6 +11,8 @@
 
 #[rustfmt::skip]
 mod tables;
+mod units;
+pub use units::*;
 #[cfg(test)]
 pub(crate) mod testgen;
 #[cfg(test)]
@@ -50,6 +52,9 @@ pub struct Header {
     /// The column of the hearing threshold table: `fscod`, or `fscod2` at the half rates.
     pub(crate) rate_code: usize,
     pub(crate) half_rate: bool,
+    /// The custom channel map of a dependent substream (`chanmap`, table E2.5), if it sends one and the
+    /// bytes at hand reach it.
+    pub chanmap: Option<u16>,
 }
 
 impl Header {
@@ -92,6 +97,7 @@ pub fn parse_header(b: &[u8]) -> Result<Header, Ac3Error> {
             bsid,
             rate_code: h.fscod,
             half_rate: false,
+            chanmap: None,
         });
     }
     let strmtyp = b[2] >> 6;
@@ -118,7 +124,20 @@ pub fn parse_header(b: &[u8]) -> Result<Header, Ac3Error> {
         bsid,
         rate_code,
         half_rate: fscod == 3,
+        chanmap: if strmtyp == 1 { read_chanmap(b, (b[4] >> 1) & 7) } else { None },
     })
+}
+
+/// `chanmape` and `chanmap` of a dependent substream (Annex E §2.2.2, table E1.2), behind `dialnorm` and `compr`.
+fn read_chanmap(frame: &[u8], acmod: u8) -> Option<u16> {
+    let mut b = Bits { data: frame, pos: 16 + 29 };
+    for _ in 0..1 + usize::from(acmod == 0) {
+        b.skip(5); // dialnorm
+        if b.flag().ok()? {
+            b.skip(8); // compr
+        }
+    }
+    if b.flag().ok()? { u16::try_from(b.get(16).ok()?).ok() } else { None }
 }
 
 /// One decoded syncframe: `channels` planes of `header.samples()` samples (the rest of each plane is
@@ -276,6 +295,20 @@ impl Eac3Decoder {
         if h.bsid <= 8 {
             let d = self.ac3.decode(frame)?;
             return Ok(Decoded { header: h, channels: d.channels, pcm: d.pcm });
+        }
+        let result = self.decode_checked(&h, frame);
+        if result.is_err() {
+            *self.ac3.delay = [[0.0; BLOCK_SAMPLES]; 6];
+        }
+        result
+    }
+
+    /// Decodes a frame of a dependent substream (`strmtyp` 1): the channels it adds to, or replaces in, its
+    /// independent substream (Annex E §3.8.2). Each dependent substream needs a decoder of its own.
+    pub fn decode_dependent(&mut self, frame: &[u8]) -> Result<Decoded, Ac3Error> {
+        let h = parse_header(frame)?;
+        if h.strmtyp != 1 || h.bsid <= 8 {
+            return Err(Ac3Error::Skipped("not a dependent substream"));
         }
         let result = self.decode_checked(&h, frame);
         if result.is_err() {

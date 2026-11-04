@@ -794,7 +794,14 @@ impl Stream {
         for (source, choice) in backend.audio().iter().enumerate() {
             let Some(target) = audioconv::target(choice) else { continue };
             let Ok(entry) = audioconv::entry(&target) else { continue };
-            audio.push(AudioChoice { track: choice.track.clone(), entry });
+            // The copy has the channels and rate it is converted to, which may not be the container's (E-AC-3's
+            // half rates and 7.1, DTS-HD 7.1 played as its core).
+            let mut track = choice.track.clone();
+            if let Some(a) = track.audio.as_mut() {
+                a.channels = u32::try_from(target.channels).unwrap_or(a.channels);
+                a.sample_rate = f64::from(target.rate);
+            }
+            audio.push(AudioChoice { track, entry });
             converted.push(Some(Converted { source, target }));
         }
         Stream { inner: Box::new(backend), audio, converted, tails: Mutex::new(VecDeque::new()), stats: Arc::default() }
@@ -1315,6 +1322,73 @@ mod tests {
             // AVI chunks and TS packets can cut a frame at a segment's end: a few are lost, none is torn.
             assert!(other <= 2, "{name}: {other} silent frames");
         }
+    }
+
+    /// Rewrites every E-AC-3 frame in `bytes` (found by sync word, size and CRC) with `rewrite`.
+    fn rewrite_eac3_frames(bytes: &mut [u8], mut rewrite: impl FnMut(&mut [u8])) -> usize {
+        let (mut at, mut count) = (0, 0);
+        while at + 8 < bytes.len() {
+            let whole = (bytes[at] == 0x0B && bytes[at + 1] == 0x77)
+                .then(|| crate::codec::eac3::parse_header(&bytes[at..]).ok())
+                .flatten()
+                .map(|h| at + h.frame_bytes)
+                .filter(|end| *end <= bytes.len() && crate::codec::ac3::crc16(&bytes[at + 2..*end]) == 0);
+            if let Some(end) = whole {
+                rewrite(&mut bytes[at..end]);
+                count += 1;
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+        count
+    }
+
+    /// A half-rate E-AC-3 track (fscod2: 24 kHz here) gets its converted copy at the half rate even though
+    /// the container (Matroska, which says 48 kHz) and the `dec3` box cannot name it (docs/specs/streaming.md
+    /// §34.1). The file is the AV1 + E-AC-3 fixture with its audio frames rewritten as 24 kHz frames: same
+    /// bits, same bit allocation, and the same samples as the 48 kHz reading (checked in audioconv).
+    #[tokio::test]
+    async fn a_half_rate_eac3_track_gets_a_converted_copy_at_the_half_rate() {
+        let mut bytes = include_bytes!("../../tests/fixtures/mkv/av1_eac3.mkv").to_vec();
+        let frames = rewrite_eac3_frames(&mut bytes, crate::codec::eac3::testgen::make_half_rate);
+        assert!(frames > 150, "{frames} frames rewritten");
+        let s = Stream::open(Arc::new(MemFile(bytes.clone()))).await.unwrap();
+        let last = s.audio().len() - 1;
+        let source = s.converted_from(last).expect("a converted track for a half-rate track");
+        assert_eq!(s.audio()[source].entry.codec_string, "ec-3");
+        let info = s.audio()[last].track.audio.as_ref().unwrap();
+        assert_eq!((info.channels, info.sample_rate), (6, 24_000.0));
+        let init = s.init_segment(Some(last)).unwrap();
+        let streaminfo = crate::codec::flac::stream_info(24_000, 6, 1536);
+        assert!(init.windows(34).any(|w| w == streaminfo), "the FLAC header says 24 kHz, six channels");
+        for n in 0..s.segment_count() {
+            assert!(s.segment(n, Some(last)).await.is_ok());
+        }
+        let (sound, missing_table, other) = s.conversion_stats();
+        assert!(sound > 150 && missing_table == 0 && other == 0, "{sound} sound, {other} silent");
+    }
+
+    /// A 7.1 E-AC-3 track (each Matroska block holds substream 0 and a dependent substream with the sides and the
+    /// back pair) gets an eight-channel FLAC copy (docs/specs/streaming.md §34.2); the file was muxed by ffmpeg
+    /// from generated frames (`tests/fixtures/mkv/README`).
+    #[tokio::test]
+    async fn a_71_eac3_track_gets_an_eight_channel_copy() {
+        let bytes = include_bytes!("../../tests/fixtures/mkv/av1_eac3_71.mkv").to_vec();
+        let s = Stream::open(Arc::new(MemFile(bytes))).await.unwrap();
+        let last = s.audio().len() - 1;
+        let source = s.converted_from(last).expect("a converted track");
+        assert_eq!(s.audio()[source].entry.codec_string, "ec-3");
+        let info = s.audio()[last].track.audio.as_ref().unwrap();
+        assert_eq!((info.channels, info.sample_rate), (8, 48_000.0));
+        let init = s.init_segment(Some(last)).unwrap();
+        let streaminfo = crate::codec::flac::stream_info(48_000, 8, 1536);
+        assert!(init.windows(34).any(|w| w == streaminfo), "the FLAC header says eight channels");
+        for n in 0..s.segment_count() {
+            assert!(s.segment(n, Some(last)).await.is_ok());
+        }
+        let (sound, missing_table, other) = s.conversion_stats();
+        assert!(sound >= 12 && missing_table == 0 && other == 0, "{sound} sound, {other} silent");
     }
 
     #[tokio::test]

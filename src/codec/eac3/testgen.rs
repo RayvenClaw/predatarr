@@ -11,6 +11,9 @@ use crate::codec::ac3::testgen::Rng;
 use crate::codec::ac3::{BINS, CHANNELS, CPL, Delta, Header, LFE, MAX_COUPLING_BANDS, State, crc16};
 use crate::codec::flac::BitWriter;
 
+/// What a stream turned on after block 0 (coupling or spectral extension, at which block), for the experiments.
+pub static LATE_LOG: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
 /// What one stream may use.
 #[derive(Clone, Copy, Debug)]
 pub struct Plan {
@@ -32,6 +35,14 @@ pub struct Plan {
     /// Optional syntax that may be drawn, by bit (see the uses of `extras`): all of it normally.
     pub extras: u32,
     pub frames: usize,
+    /// A dependent substream (`strmtyp` 1) instead of an independent one: `Some(map)` with the `chanmap` it sends
+    /// (`None` for `chanmape` 0).
+    pub dependent: Option<Option<u16>>,
+    /// SNR offsets sent per block (`snroffststr` 1 or 2) and the placement rule of their fields, for finding which
+    /// one another decoder follows (the values are those of the frame-based stream with the same seed).
+    pub snr: (u32, u32),
+    /// Spectral extension and coupling may turn on in a block after block 0 (bit 1 coupling, bit 2 SPX).
+    pub late: u32,
 }
 
 /// Per-frame things the blocks share, as the decoder keeps them.
@@ -47,6 +58,9 @@ struct Gen {
     lfe_exp: [bool; 6],
     aht: [bool; CHANNELS],
     snr_strategy: u32,
+    snr_rule: u32,
+    /// `csnroffst` and the fine offset of every channel, sent per block.
+    snr_vals: (u64, u64),
     blksw: bool,
     bamode: bool,
     fgain: bool,
@@ -208,8 +222,15 @@ fn strategies(rng: &mut Rng, w: &mut BitWriter, st: &mut State, g: &mut Gen, blk
     let was_on = g.spx_in_use;
     g.spx_in_use = plan.spx && rng.chance(85);
     // Likewise for spectral extension: ffmpeg and the standard part where it turns on mid-frame.
-    if blk > 0 && !was_on {
+    if blk > 0 && !was_on && plan.late & 2 == 0 {
         g.spx_in_use = false;
+    }
+    if g.spx_in_use
+        && blk > 0
+        && !was_on
+        && let Ok(mut log) = LATE_LOG.lock()
+    {
+        log.push_str(&format!("spx@{blk} acmod{} ", st.acmod));
     }
     w.put(u64::from(g.spx_in_use), 1);
     if g.spx_in_use {
@@ -328,13 +349,13 @@ fn block(rng: &mut Rng, w: &mut BitWriter, st: &mut State, g: &mut Gen, blk: usi
         if g.cpl_in_use[blk] {
             w.put(0, 1); // no enhanced coupling
             for ch in 0..full {
-                st.in_coupling[ch] = st.acmod == 2 || ch == 0 || rng.chance(70);
+                st.in_coupling[ch] = st.acmod == 2 || ch == 0 || plan.late & 4 != 0 || rng.chance(70);
                 if st.acmod != 2 {
                     w.put(u64::from(st.in_coupling[ch]), 1);
                 }
             }
             if st.acmod == 2 {
-                st.phase_in_use = rng.chance(50);
+                st.phase_in_use = plan.late & 16 == 0 && rng.chance(50);
                 w.put(u64::from(st.phase_in_use), 1);
             }
             let (begin, stop) = if g.spx_in_use {
@@ -349,7 +370,7 @@ fn block(rng: &mut Rng, w: &mut BitWriter, st: &mut State, g: &mut Gen, blk: usi
                 w.put(endf as u64, 4);
                 (begin, endf + 3)
             };
-            let write = rng.chance(60);
+            let write = plan.late & 8 == 0 && rng.chance(60);
             w.put(u64::from(write), 1);
             if write {
                 for sub in begin + 1..stop {
@@ -480,6 +501,7 @@ fn block(rng: &mut Rng, w: &mut BitWriter, st: &mut State, g: &mut Gen, blk: usi
     } else {
         (st.sdcycod, st.fdcycod, st.sgaincod, st.dbpbcod, st.floorcod) = (2, 1, 1, 2, 7);
     }
+    snr_fields(w, st, g, blk);
     let fgain = g.fgain && rng.chance(60);
     if g.fgain {
         w.put(u64::from(fgain), 1);
@@ -632,6 +654,12 @@ fn bsi(rng: &mut Rng, w: &mut BitWriter, plan: &Plan, strmtyp: u32) {
             w.put(rng.below(256), 8);
         }
     }
+    if strmtyp == 1 {
+        w.put(u64::from(plan.dependent.flatten().is_some()), 1); // chanmape
+        if let Some(map) = plan.dependent.flatten() {
+            w.put(u64::from(map), 16);
+        }
+    }
     let optional = |rng: &mut Rng, w: &mut BitWriter, bits: usize| {
         let on = rng.chance(40);
         w.put(u64::from(on), 1);
@@ -739,7 +767,13 @@ fn frame(rng: &mut Rng, plan: &Plan, first: bool) -> Option<Vec<u8>> {
     let six = blocks == 6;
     let acmod = plan.acmod;
     let full = [2, 1, 2, 3, 3, 4, 4, 5][acmod as usize];
-    let strmtyp = if plan.extras & 8 != 0 && rng.chance(20) { 2 } else { 0 };
+    let strmtyp = if plan.dependent.is_some() {
+        1
+    } else if plan.extras & 8 != 0 && rng.chance(20) {
+        2
+    } else {
+        0
+    };
     let mut w = BitWriter::default();
     w.put(0x0B77, 16);
     w.put(strmtyp, 2);
@@ -781,7 +815,9 @@ fn frame(rng: &mut Rng, plan: &Plan, first: bool) -> Option<Vec<u8>> {
         ch_exp: [[0; 5]; 6],
         lfe_exp: [false; 6],
         aht: [false; CHANNELS],
-        snr_strategy: 0,
+        snr_strategy: plan.snr.0,
+        snr_rule: plan.snr.1,
+        snr_vals: (0, 0),
         blksw: first || (plan.short_blocks && rng.chance(70)),
         bamode: plan.extras & 64 != 0 && rng.chance(60),
         fgain: plan.extras & 128 != 0 && rng.chance(50),
@@ -818,8 +854,15 @@ fn frame(rng: &mut Rng, plan: &Plan, first: bool) -> Option<Vec<u8>> {
             g.cpl_in_use[blk] = if g.new[blk] {
                 // Coupling that was off in an earlier block of the frame stays off: ffmpeg does not agree with the
                 // standard on turning it on mid-frame (docs/specs/streaming.md §34.4).
-                let allowed = blk == 0 || g.cpl_in_use[blk - 1];
+                let allowed = blk == 0 || g.cpl_in_use[blk - 1] || plan.late & 1 != 0;
                 let on = allowed && plan.coupling && rng.chance(if ahte { 90 } else { 75 });
+                if on
+                    && blk > 0
+                    && !g.cpl_in_use[blk - 1]
+                    && let Ok(mut log) = LATE_LOG.lock()
+                {
+                    log.push_str(&format!("cpl@{blk} acmod{} ", st.acmod));
+                }
                 w.put(u64::from(on), 1);
                 on
             } else {
@@ -901,11 +944,14 @@ fn frame(rng: &mut Rng, plan: &Plan, first: bool) -> Option<Vec<u8>> {
             w.put(u64::from(g.aht[LFE]), 1);
         }
     }
-    if g.snr_strategy == 0 {
+    {
         st.csnr = (if ahte { 30 } else { 8 }) + rng.below(16) as i32;
         let f = rng.below(16) as i32;
-        w.put(st.csnr as u64, 6);
-        w.put(f as u64, 4);
+        if g.snr_strategy == 0 {
+            w.put(st.csnr as u64, 6);
+            w.put(f as u64, 4);
+        }
+        g.snr_vals = (st.csnr as u64, f as u64);
         st.fsnr = [f; CHANNELS];
     }
     if transproce {
@@ -984,5 +1030,85 @@ pub fn plan(i: u64) -> Plan {
         transients: i.is_multiple_of(3),
         extras: u32::MAX,
         frames: 6,
+        dependent: None,
+        snr: (0, 0),
+        late: 0,
+    }
+}
+
+/// Rewrites a six block frame of a full rate as the half rate with the same code (48 kHz as 24, 44.1 as 22.05,
+/// 32 as 16 kHz): the bits stay and so does the bit allocation, which the half rate takes from the rate it
+/// halves (Annex E §2.3.1.5), so the frame decodes like the full-rate one. ffmpeg's parser and decoder refuse
+/// the half rates, so this is how they are tested.
+pub(crate) fn make_half_rate(frame: &mut [u8]) {
+    assert!(frame[4] >> 6 < 3 && (frame[4] >> 4) & 3 == 3, "a six block frame at a full rate");
+    let fscod2 = frame[4] >> 6;
+    frame[4] = (3 << 6) | (fscod2 << 4) | (frame[4] & 0x0F);
+    let n = frame.len();
+    let crc = crc16(&frame[2..n - 2]);
+    frame[n - 2..].copy_from_slice(&crc.to_be_bytes());
+}
+
+/// A stream of access units: each frame of `main` followed by the frame of each of `deps` at the same position
+/// (same block count and rate, as Annex E §2.3.1.2 asks), the way a 7.1 file holds them.
+pub fn access_units(seed: u64, main: &Plan, deps: &[Plan]) -> Vec<u8> {
+    let split = |s: Vec<u8>| -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at < s.len() {
+            let Ok(h) = super::parse_header(&s[at..]) else { break };
+            let n = h.frame_bytes;
+            out.push(s[at..at + n].to_vec());
+            at += n;
+        }
+        out
+    };
+    let mains = split(stream(seed, main));
+    let deps: Vec<Vec<Vec<u8>>> =
+        deps.iter().enumerate().map(|(k, p)| split(stream(seed + 1000 + k as u64, p))).collect();
+    let mut out = Vec::new();
+    for (i, m) in mains.iter().enumerate() {
+        out.extend_from_slice(m);
+        for d in &deps {
+            out.extend_from_slice(&d[i]);
+        }
+    }
+    out
+}
+
+/// The SNR offsets of a block under `snroffststr` 1 or 2, written where `g.snr_rule` puts them. Every block says
+/// the values of the frame-based stream, so the sound is the same whichever rule a decoder reads. Rules: 0 the
+/// text of Annex E (block 0 has no `snroffste`, later blocks have one); 1 a flag in block 0 and nothing later;
+/// 2 a flag in block 0 and the fields without a flag later; 3 a flag in every block; 4 block 0 without a flag
+/// and nothing later.
+fn snr_fields(w: &mut BitWriter, st: &State, g: &Gen, blk: usize) {
+    if g.snr_strategy == 0 {
+        return;
+    }
+    let (csnr, f) = g.snr_vals;
+    let sent = blk % 2 == 1;
+    let (flag, fields) = match (g.snr_rule, blk) {
+        (0, 0) => (None, true),
+        (0, _) => (Some(sent), sent),
+        (1, 0) | (2, 0) | (3, 0) => (Some(true), true),
+        (1, _) => (None, false),
+        (2, _) => (None, true),
+        (3, _) => (Some(sent), sent),
+        (_, 0) => (None, true),
+        _ => (None, false),
+    };
+    if let Some(flag) = flag {
+        w.put(u64::from(flag), 1);
+    }
+    if fields {
+        w.put(csnr, 6);
+        if g.snr_strategy == 1 {
+            w.put(f, 4);
+        } else {
+            let count = usize::from(st.coupling) + g.full + usize::from(st.lfe);
+            for _ in 0..count {
+                w.put(f, 4);
+            }
+        }
     }
 }

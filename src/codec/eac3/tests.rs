@@ -303,3 +303,149 @@ fn decode_speed() {
         println!("{name}: {per:.3} ms per frame ({n} frames), real time is 32 ms");
     }
 }
+
+/// The 7.1 shapes the tests use: independent 5.1 plus one dependent substream, with the channel maps real
+/// encoders write (Ls Rs and the back pair; the back pair alone) or none (`chanmape` 0: centre replaced).
+fn program_plans(variant: u64) -> (Plan, Vec<Plan>) {
+    let tools = testgen::plan(variant / 3 + 1);
+    // No block start information and no AC-3 conversion in the main stream (ffmpeg does not read the first), and no
+    // AHT (its dither is random, §34.4).
+    let base = Plan {
+        rate: 0,
+        blocks: 6,
+        frames: std::env::var("EAC3_FRAMES").ok().and_then(|c| c.parse().ok()).unwrap_or(3),
+        aht: false,
+        extras: !(16 | 8),
+        ..tools
+    };
+    let main = Plan { acmod: 7, lfe: true, ..base };
+    let (acmod, map) = match variant % 3 {
+        0 => (6, Some(0x1A00)),
+        1 => (2, Some(0x0200)),
+        _ => (1, None),
+    };
+    (main, vec![Plan { acmod, lfe: false, dependent: Some(map), ..base }])
+}
+
+/// Writes 7.1 access-unit streams and the substreams alone (`EAC3_OUT=<dir>`), for the comparison in
+/// docs/specs/streaming-probe/README.md.
+#[test]
+#[ignore = "writes files; run with EAC3_OUT set"]
+fn write_program_streams() {
+    let Ok(dir) = std::env::var("EAC3_OUT") else { return };
+    for v in 0..std::env::var("EAC3_COUNT").ok().and_then(|c| c.parse().ok()).unwrap_or(3u64) {
+        let (main, deps) = program_plans(v);
+        let s = testgen::access_units(v * 5 + 1, &main, &deps);
+        std::fs::write(format!("{dir}/u{v}.eac3"), &s).unwrap();
+        std::fs::write(format!("{dir}/u{v}_main.eac3"), testgen::stream(v * 5 + 1, &main)).unwrap();
+    }
+}
+
+#[test]
+fn a_dependent_substream_says_where_its_channels_go() {
+    let stream = read("p71_a.eac3");
+    let parts = unit_parts(&stream).unwrap();
+    assert_eq!(parts.len(), 2);
+    let (main, dep) = (parts[0].0, parts[1].0);
+    assert!(main.is_main() && dep.strmtyp == 1 && !dep.is_main());
+    assert_eq!(unit_len(&stream), Some(parts[0].1.len() + parts[1].1.len()));
+    assert_eq!(unit_channels(&stream), Some(8));
+    // Ls Rs and the back pair, in the order of the map's bits.
+    assert_eq!(dep.chanmap, Some(0x1A00));
+    assert_eq!(dependent_slots(&dep), Some(vec![(0, SLOT_LS), (1, SLOT_RS), (2, SLOT_LRS), (3, SLOT_RRS)]));
+    // A map that names more or fewer channels than the frame codes is refused (§2.3.1.8) ...
+    assert_eq!(dependent_slots(&Header { chanmap: Some(0x1A00 | 0x8000), ..dep }), None);
+    assert_eq!(dependent_slots(&Header { chanmap: Some(0x1800), ..dep }), None);
+    // ... a pair that has no slot here is skipped but still counts for its two channels ...
+    assert_eq!(dependent_slots(&Header { chanmap: Some(0x1000 | 0x0800 | 0x0400 | 0x0100), ..dep }), None);
+    assert_eq!(
+        dependent_slots(&Header { chanmap: Some(0x0400 | 0x0200), ..dep }),
+        Some(vec![(2, SLOT_LRS), (3, SLOT_RRS)])
+    );
+    // ... and without a map the channels are those of acmod and lfeon.
+    assert_eq!(
+        dependent_slots(&Header { chanmap: None, acmod: 1, lfe: true, ..dep }),
+        Some(vec![(0, SLOT_C), (1, SLOT_LFE)])
+    );
+    // The stream of the 5.1 alone, and cut short, is no unit with a dependent part.
+    let five = read("c51_48_192k.eac3");
+    assert_eq!(unit_channels(&five), Some(6));
+    assert_eq!(unit_parts(&stream[..parts[0].1.len() + 20]).unwrap().len(), 1);
+}
+
+/// Writes, for the frame-based stream of each seed and for the same stream with its SNR offsets sent per block
+/// under each placement rule, `s<n>_ref.eac3` and `s<n>_<strategy>_<rule>.eac3` (`EAC3_OUT=<dir>`), to find the
+/// rule another decoder follows: the sound is the same under the right one.
+#[test]
+#[ignore = "writes files; run with EAC3_OUT set"]
+fn write_snr_streams() {
+    let Ok(dir) = std::env::var("EAC3_OUT") else { return };
+    for n in 0..8u64 {
+        let base = Plan { aht: false, extras: !(16 | 8), frames: 4, spx_noise: false, ..testgen::plan(n) };
+        std::fs::write(format!("{dir}/s{n}_ref.eac3"), testgen::stream(n + 11, &base)).unwrap();
+        for strategy in 1..=2 {
+            for rule in 0..5 {
+                let plan = Plan { snr: (strategy, rule), ..base };
+                std::fs::write(format!("{dir}/s{n}_{strategy}_{rule}.eac3"), testgen::stream(n + 11, &plan)).unwrap();
+            }
+        }
+    }
+}
+
+/// Streams where coupling (`EAC3_LATE=1`) or spectral extension (2) may turn on after block 0, `l<n>.eac3`
+/// (`EAC3_OUT=<dir>`), for comparing decoders on it.
+#[test]
+#[ignore = "writes files; run with EAC3_OUT set"]
+fn write_late_streams() {
+    let Ok(dir) = std::env::var("EAC3_OUT") else { return };
+    let var = |name: &str, default: u64| std::env::var(name).ok().and_then(|c| c.parse().ok()).unwrap_or(default);
+    for n in 0..var("EAC3_COUNT", 40) {
+        let mut plan = Plan {
+            aht: false,
+            extras: !(16 | 8),
+            frames: 4,
+            spx_noise: false,
+            blocks: 6,
+            late: var("EAC3_LATE", 3) as u32,
+            ..testgen::plan(n)
+        };
+        let off = var("EAC3_OFF", 0);
+        plan.spx &= off & 2 == 0;
+        plan.short_blocks &= off & 16 == 0;
+        plan.delta &= off & 32 == 0;
+        plan.transients &= off & 64 == 0;
+        plan.frame_exps &= off & 8 == 0;
+        testgen::LATE_LOG.lock().unwrap().clear();
+        let s = testgen::stream(n + 3, &plan);
+        std::fs::write(format!("{dir}/l{n}.eac3"), &s).unwrap();
+        std::fs::write(format!("{dir}/l{n}.late"), testgen::LATE_LOG.lock().unwrap().as_bytes()).unwrap();
+        let (_, pcm) = decode_all_lenient(&s);
+        std::fs::write(format!("{dir}/l{n}.ours"), pcm.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())
+            .unwrap();
+    }
+}
+
+/// [`decode_all`] where a frame that cannot be decoded gives a line of `i16::MIN`, so that a comparison shows it.
+fn decode_all_lenient(stream: &[u8]) -> (usize, Vec<i16>) {
+    let mut d = Eac3Decoder::new();
+    let (mut channels, mut out) = (0, Vec::new());
+    for f in frames(stream) {
+        match d.decode(f) {
+            Ok(r) => {
+                channels = r.channels;
+                for i in 0..r.header.samples() {
+                    for c in ffmpeg_order(r.header.acmod, r.channels) {
+                        out.push(to_i16(r.pcm[c][i]));
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("frame: {e:?}");
+                let h = parse_header(f).unwrap();
+                let n = h.samples() * (h.full_channels() + usize::from(h.lfe));
+                out.extend(std::iter::repeat_n(i16::MIN, n));
+            }
+        }
+    }
+    (channels, out)
+}

@@ -2188,18 +2188,36 @@ browser FLAC, the way §21 does for AC-3. Edge and Safari keep the real thing.
   3 or 6 blocks). The length comes from the container's frame duration when it states one, else six
   blocks; a frame of another length or rate than the track's, or one that cannot be decoded, is
   silence of the track's length. `flac.rs` learns the three short lengths.
-- **Substream 0 only.** Annex E §3.8.2 has a decoder that plays 5.1 or less decode only independent
-  substream 0, which carries the 5.1 downmix. **Dependent substreams (`strmtyp` 1, the extra channels
-  of 7.1) and further independent substreams are cut out and not played**: a 7.1 film plays as 5.1. A
-  container sample that holds the independent frame and a dependent one is cut at the sync words
-  and timed by its main frames. A track the container calls 7.1 is converted as six channels.
+- **Substream 0, and for 7.1 its dependent substreams.** Annex E §3.8.2: a decoder that plays 5.1 or less
+  decodes only independent substream 0, which carries the 5.1 downmix of a bigger program; one that plays more
+  also decodes the dependent substreams (`strmtyp` 1) behind it, whose channels replace or add to the
+  independent ones. An access unit is therefore substream 0 and the dependent frames right behind it, and
+  that is the unit the converter keeps (a container sample, or cut at the sync words when a container splits
+  them). **A track is eight channels** when a dependent substream of its first access unit puts channels on
+  the back pair (Lrs/Rrs, table E2.5; the container's own count of 8 counts too) and **otherwise six or
+  fewer**; a 5.1 track never decodes dependent frames. The eight channels are FLAC's order for 7.1: L R C LFE
+  Lrs Rrs Ls Rs (back pair before the sides). Where each coded channel of a dependent frame goes is its
+  `chanmap` (table E2.5, most significant bit first, a pair taking two adjacent coded channels): L, C, R, Ls,
+  Rs, Lrs/Rrs and LFE have slots, and each replaces what substream 0 had there; Lc/Rc, Cs, Ts, Lsd/Rsd,
+  Lw/Rw, Vhl/Vhr, Vhc, Lts/Rts and LFE2 have none and are left out. Without a `chanmap` (`chanmape` 0) the
+  channels are those of `acmod` and `lfeon`. A map whose locations do not add up to the coded channels is
+  refused. Each dependent substream id keeps its own overlap. A missing, damaged (CRC), foreign or
+  differently timed dependent frame leaves the 5.1 of substream 0 for that unit (the back pair silent, the
+  sides those of substream 0), and the next unit is decoded as normal. Further independent substreams (other
+  programs) are cut out.
 - **AC-3 frames in an E-AC-3 track** (`bsid` 0 to 8, which Annex E §2.3.1.6 requires a decoder to
   play) go to the §21 decoder and share its overlap.
-- **Rates**: 32, 44.1 and 48 kHz. The decoder also reads the half rates of `fscod2` (16, 22.05, 24
-  kHz), but the `dec3` box of MP4 and Matroska cannot name them, so no such track gets a sample entry
-  and none is converted.
+- **Rates**: 32, 44.1 and 48 kHz, and the half rates of `fscod2` (24, 22.05 and 16 kHz, always six blocks),
+  which FLAC has codes for. The `dec3` box has two bits for the rate and no name for a half rate, so the box
+  written for such a track holds the reserved code 3 and the sample entry's own rate field carries the rate;
+  the channel count and the rate of a track are read from its first syncframe, not from the container (a
+  container may state the wrong one or none), as for DTS (§26). The converted copy has the half rate in its
+  FLAC header (`flac::supports_rate`) and its frames are 1536 samples long.
 - **`dynrng` is applied, `dialnorm` is not**, as for AC-3 (§21.1). Mixing metadata, `pgmscl`,
-  `extpgmscl`, panning and the converter fields are read past and not used.
+  `extpgmscl`, panning and the converter fields are read past and not used. In 7.1 each substream's own
+  `dynrng` scales its own channels; §3.8.5 asks for the last dependent substream's `dynrng` and `compr` to
+  apply to the whole program, which is not done (ffmpeg does not either, and the 15 streams above, which
+  carry `dynrng` words, agree with it).
 - **No setting**: a segment costs milliseconds of one core (28.5).
 
 ### 34.2 Decoder
@@ -2209,7 +2227,7 @@ browser FLAC, the way §21 does for AC-3. Edge and Safari keep the real thing.
 range, transforms and window), not copied. Tables are generated from the standard's text by
 `docs/specs/streaming-probe/eac3-tables.mjs`, each citing its table.
 
-Decoded: `strmtyp` 0 and 2, substream 0; 1, 2, 3 and 6 blocks; frame-based exponent strategies
+Decoded: `strmtyp` 0 and 2, substream 0, and `strmtyp` 1 dependent substreams (`decode_dependent`, `units.rs`); 1, 2, 3 and 6 blocks; frame-based exponent strategies
 (table E2.10) besides per-block ones; the default bit allocation, fast gain and banding structures;
 block switching, dither, coupling with phase flags, rematrixing (the band counts of E3.3.2); the
 Adaptive Hybrid Transform (the high efficiency bit allocation of table E3.1, vector quantization of
@@ -2228,12 +2246,29 @@ Refused, as an error for that frame (silence of its length, never noise):
 - **Enhanced coupling** (`ecplinu`). No encoder in use for films writes it as far as could be found
   (ffmpeg's encoder cannot, and ffmpeg's decoder, which VLC, mpv and Kodi use, does not handle it
   either), and the tables E3.7 to E3.12 and the angle and chaos processing of E3.5 could not be tested.
+  Not attempted: ffmpeg's decoder answers "Enhanced coupling" with an error, so a generated stream
+  could not be compared with anything and the tables would stand on the extracted text alone.
 - **SNR offset strategies 2 and 3** (`snroffststr` 1 and 2, offsets sent per block). ffmpeg and the
   text of Annex E place these fields differently (ffmpeg has one more bit in block 0 and none in the
   later blocks); nothing settles which real encoders follow, and Dolby's send the frame-based form.
+  *Bisected against ffmpeg 8.1* (`write_snr_streams`: 8 generated streams, each once frame-based and once
+  per strategy and placement rule with the same offsets in every block, so the sound must be equal): with the
+  text's placement (no `snroffste` in block 0, one in each later block) ffmpeg reports errors and plays
+  something else in all 12 decodable pairs; with one flag bit in block 0 and nothing at all in later blocks
+  its output is identical to the frame-based stream in all 12 (both strategies). So ffmpeg reads the offsets
+  of block 0 only, which cannot be reconciled with the text for a stream that sends offsets or flag bits in
+  later blocks. No real encoder's output was available to decide, so the frames stay refused rather than
+  guessing one of two incompatible readings.
 - **Spectral extension or coupling switched on in a block after block 0.** The standard allows it;
   ffmpeg decodes it differently and no encoder is known to do it. Switching off, or changing the
   parameters of what is on, is decoded (and agrees with ffmpeg).
+  *Tried* (`write_late_streams`, generator option `late`, the refusals lifted for the experiment): decoding
+  the text's syntax, 41 of 51 streams with one late switch-on of coupling agree with ffmpeg within 2/32768
+  and 10 do not; in those ffmpeg itself reports "exponent out-of-range" or an impossible spectral
+  extension range, i.e. it loses the bit position, while this decoder reads the frame to its end. Neither
+  the channel mode, the block, the band structure, the channel flags nor the phase flags changed the ratio,
+  and the cause in ffmpeg was not found. Spectral extension switched on late was not separated from it.
+  The text reading may well be right, but that cannot be shown without an oracle, so they stay refused.
 - A frame that fails its CRC, breaks the syntax (exponents out of range, reused before they were
   sent, a reserved value), or says `bsid` 9, 10 or above 16 (§2.3.1.6: mute).
 
@@ -2277,7 +2312,33 @@ differ from it only by that noise (below one step in 32768 for most films).
     channels with empty bins differ from this decoder (which dithers as the flag says).
 - **Half rates** are read like the full rates they halve (24 from 48, 22.05 from 44.1, 16 from 32
   kHz, for the hearing threshold table) and a test checks that a half-rate stream decodes to the same
-  samples as its bits read at the full rate.
+  samples as its bits read at the full rate. **What this proves and what it does not**: ffmpeg's parser and
+  decoder refuse the half rates ("Reduced sampling rate is not implemented"), so no independent decoder
+  has ever played one and no encoder in reach writes one. What is checked is that the half-rate path is the
+  full-rate path with another rate code: `half_rate_frames_convert_to_the_samples_of_the_rate_they_halve`
+  rewrites ffmpeg-encoder streams (48, 44.1 and 32 kHz, 5.1) into 24, 22.05 and 16 kHz frames with the same
+  bits and checks that the converter's samples equal those of the full-rate frames, that the FLAC frames
+  carry the half rate, and that a frame of another rate is silence; `a_half_rate_eac3_track_gets_a_converted_copy_at_the_half_rate`
+  runs a Matroska file (the AV1 fixture, its audio frames rewritten to 24 kHz, the container still saying 48)
+  through `Stream`: the copy is listed with six channels at 24 kHz, its FLAC header says so, every segment
+  converts, no frame is silent. Whether a real Dolby tool writes the half rates the way the standard's text
+  says (bit allocation from the full rate halved, the hearing threshold column of the full rate) is not
+  known.
+- **7.1 (dependent substreams)**: ffmpeg 8.1 decodes them (`ffprobe` says 8 channels, 7.1, for a stream of
+  access units) and its eight channels are FLAC's native order, so they are an oracle for the shape real
+  encoders write. `testgen::access_units` makes an independent 5.1 substream with random tools plus a
+  dependent substream (acmod 2/2, `chanmap` Ls Rs Lrs Rrs); of 15 such streams (8 frames each, different
+  tool sets: coupling, SPX, block switching, delta allocation, skip fields, mixing metadata, dynrng) **all 15
+  agree on all eight channels within 2/32768** (worst 2, rms 0.02 to 0.14); two (3 frames) are committed
+  with ffmpeg's output (`p71_a`, `p71_b`, `a_71_program_sounds_like_ffmpeg`). With a dependent substream
+  of one centre channel and no `chanmap` (it only replaces the centre) ffmpeg plays 5.1 and ignores it, as
+  a 5.1 track does here: 15 of 15 equal (`p51_dep`). **With a dependent substream that carries only the back
+  pair (`chanmap` Lrs/Rrs) ffmpeg's eight channels contradict themselves** (its centre differs from its own
+  decode of substream 0 alone, in 6 of 15 streams by up to 34684, its side left channel is silent and its
+  side right a copy of the back left); ours agree with ffmpeg on L, R, LFE and the back pair (worst 1) and
+  take centre and sides from substream 0 as the standard says; the test (`p71_back`) compares only those
+  channels with ffmpeg. The standard's rule for the sides (a channel a dependent substream does not carry
+  stays) is followed there without an oracle.
 - **The whole path**: `eac3_tracks_get_a_converted_copy_in_every_container` (MKV, MP4, MPEG-TS: the
   copy is listed, converts the same way forward and seeking), the audioconv tests (FLAC frames of 256
   to 1536 samples, 7.1 samples cut to their main frames, a primed fragment).
@@ -2308,8 +2369,10 @@ it is there again (441 Hz, -36 dB); no Content Security Policy violation, no con
 ### 34.7 Not verified
 
 Real films from Dolby encoders (the streams compared come from ffmpeg's encoder and from the
-generator), dependent substreams of a real 7.1 film (cut at the sync words in a test, never seen in
-a real file), E-AC-3 at fewer than six blocks in a real container, the frames refused above, any
+generator), dependent substreams of a real 7.1 film (the access units were generated and
+muxed into Matroska by ffmpeg; no real 7.1 file, no MP4 or MPEG-TS holding one, no film whose first access
+unit lacks the dependent frame while later ones have it, which would be converted as 5.1), the real
+channel placement of Lsd/Rsd, Lc/Rc and the other locations left out, E-AC-3 at fewer than six blocks in a real container, the frames refused above, any
 file that sets `snroffststr` 1 or 2 or switches SPX or coupling on after block 0 (silence in this
 decoder), Firefox playing the converted track through a real sound device, Edge and Safari choosing
 the real track.

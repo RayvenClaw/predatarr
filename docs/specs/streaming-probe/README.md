@@ -203,7 +203,14 @@ docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/gen:/out:Z -w /src 
 # ffmpeg's output for each; compare the two files of each stream (16-bit, ffmpeg's channel order).
 docker run --rm --network none -u 0:0 -v /tmp/gen:/g:Z --entrypoint sh predatarr-e2e-media:local \
   -c 'for f in /g/*.eac3; do ffmpeg -v error -y -f eac3 -i $f -f s16le -c:a pcm_s16le ${f%.eac3}.s16; done'
+# 7.1: access units (independent 5.1 + dependent substream) as u<n>.eac3, and the substream 0 alone as u<n>_main.eac3.
+# Shapes by n mod 3: 0 chanmap Ls Rs Lrs Rrs (ffmpeg agrees), 1 back pair only (ffmpeg contradicts itself), 2 a centre
+# channel without a map (ffmpeg plays 5.1). Tool set from n / 3. EAC3_FRAMES sets the frames per stream.
+# Run the same cargo container with: EAC3_COUNT=45 ... write_program_streams -- --ignored, then ffmpeg as above
+# (ffmpeg's s16 for u<n>.eac3 has 8 channels in FLAC's order, 6 for shape 2), then this converter against it:
+#   EAC3_OUT=/out EAC3_NAMES=u0,u3 [EAC3_CHANNELS=6] cargo test --lib remux::audioconv::tests::program_streams_against_ffmpeg -- --ignored --nocapture
 ```
 
-Results are in spec 28.4. ffmpeg cannot decode the half rates (fscod2), so those streams only compare
-with themselves (a test reads the same bits as the full rate).
+Results are in spec 28.4. ffmpeg cannot decode the half rates (fscod2) and says "Reduced sampling rate is not
+implemented" even when only muxing them, so those streams only compare with themselves (tests read the same bits
+as the full rate).
