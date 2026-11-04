@@ -501,3 +501,19 @@ mod tests {
         assert!(place(&t, 5, None).is_ok(), "the top holds anything");
     }
 }
+
+/// A title of the Library page, as far as matching a saved release to it needs.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct TitleRef {
+    pub id: i64,
+    pub kind: String,
+    pub title: String,
+    pub year: Option<i64>,
+}
+
+/// The titles that have a poster, for suggestions: one read per bulk request, never per entry.
+pub async fn titles_with_poster(db: &SqlitePool) -> Result<Vec<TitleRef>, sqlx::Error> {
+    sqlx::query_as("SELECT id, kind, title, year FROM library_title WHERE images_json LIKE '%\"poster\"%' ORDER BY id")
+        .fetch_all(db)
+        .await
+}

@@ -13,6 +13,7 @@ pub mod auth;
 pub mod bazarr;
 pub mod clients;
 pub mod discover;
+pub mod download_client;
 pub mod dubs;
 pub mod forecast;
 pub mod group_block;

@@ -15,6 +15,7 @@ Besides targets, instance settings and assignments, indexers and links, title al
 |---|---|---|
 | `usenet_providers` | name, host, port, user name, connections, pipeline depth, primary/backup, on/off | password, extra CA |
 | `notify_channels` | name, kind, events, on/off | address, topic, token, password, recipients, proxy |
+| `download_clients` | name, kind, category, on/off | address, user name, API key or password, proxy |
 | `retention` | the data retention settings | — |
 | `snapshot_schedule` | when snapshots are written and how many are kept | — |
 | `stream_settings` | `convert_video`, `grab_check`, `cast_http`, stream limits per user and in all, idle and detach seconds, download and serving caps, saved NZB check days | the Usenet proxy (proxies hold secrets) |
@@ -71,7 +72,9 @@ a new setting cannot be forgotten.
 
 Delete anything; change a URL, key, password or proxy of something that exists; switch index sync
 or *arr writes on or off (as before); recreate a notification channel (its address is a secret: it
-is reported as `notify_channels_skipped`).
+is reported as `notify_channels_skipped`); recreate a download client (its address and key are secrets: it is
+reported as `download_clients_skipped`, and one that exists only gets its category and switch back); switch
+`allow_release_push` (sending releases to an *arr) on.
 
 Restoring `retention` with shorter periods deletes older records at the next cleanup; the preview
 says so.

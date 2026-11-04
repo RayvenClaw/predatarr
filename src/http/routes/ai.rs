@@ -70,7 +70,12 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/nzb-library",
         "",
-        "The NZB Library: every saved entry's id, indexer, sizes and when it was saved and last played. Release names, the NZBs and their keys are never returned.",
+        "The NZB Library: every saved entry's id, indexer, sizes and when it was saved and last played, plus counts of what the name suggestions would find (series, movies, would_rename). Release names, the NZBs and their keys are never returned.",
+    ),
+    (
+        "/download-clients",
+        "",
+        "Download clients releases can be sent to (SABnzbd, NZBGet): kind, whether on, whether a proxy and a category are set, https or http, the last send and its failure code, and how many instances have the release push on. No names, addresses, keys or categories.",
     ),
     ("/usenet/providers", "", "Usenet provider settings (password and CA never returned)."),
     (
@@ -327,6 +332,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/streams/history"), get(super::ai_streams::streams_history))
         .route(&format!("{BASE}/streams/{{id}}"), get(super::ai_streams::stream_one))
         .route(&format!("{BASE}/nzb-library"), get(super::ai_streams::nzb_library))
+        .route(&format!("{BASE}/download-clients"), get(super::ai_streams::download_clients))
         .route(&format!("{BASE}/usenet/providers"), get(super::ai_streams::providers))
         .route(&format!("{BASE}/usenet/guide"), get(super::usenet::guide))
         .route(&format!("{BASE}/usenet/runtime"), get(super::ai_streams::usenet_runtime))

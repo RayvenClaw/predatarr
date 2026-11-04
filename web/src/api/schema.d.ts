@@ -682,6 +682,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/download-clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every download client. */
+        get: operations["list_download_clients"];
+        put?: never;
+        /** Adds a download client. */
+        post: operations["create_download_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/download-clients/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes a download client. The stored key stays unless a new one is given, and a new one is
+         *     required when the address, user name or proxy changes: a stored key never goes to a new place.
+         */
+        put: operations["update_download_client"];
+        post?: never;
+        delete: operations["delete_download_client"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/download-clients/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks the client for its version and tries the login, without adding anything. */
+        post: operations["test_download_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -2178,6 +2233,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nzb-library/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the suggestions would change, for the whole library or the entries named. Nothing is changed. */
+        post: operations["suggest_nzb_names"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/suggest/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Applies the suggestions the user ticked, recomputed on the server. Folders are created as needed,
+         *     one per name.
+         */
+        post: operations["apply_nzb_suggestions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nzb-library/{id}": {
         parameters: {
             query?: never;
@@ -2259,6 +2351,23 @@ export interface paths {
         post?: never;
         /** Takes an entry's poster away. */
         delete: operations["clear_nzb_poster"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/{id}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a saved NZB to a download client or pushes it to an *arr. */
+        post: operations["send_saved_nzb"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2633,6 +2742,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a release found by the manual search. A push to an *arr keeps the NZB in the library first
+         *     (Unsorted): the *arr has to fetch it from predatarr.
+         */
+        post: operations["send_found_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search/{id}": {
         parameters: {
             query?: never;
@@ -2685,6 +2814,23 @@ export interface paths {
          *     is already finished is left as it is.
          */
         post: operations["search_stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/send-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where a release can be sent now. The GUI shows its Send buttons only when this is not empty. */
+        get: operations["send_targets"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4124,6 +4270,14 @@ export interface components {
             /** Format: int64 */
             requests_per_minute: number;
         };
+        /** @description A download client without its address and key (docs/specs/nzb-library.md, "Sending a release on"). */
+        BackupDownloadClient: {
+            category?: string | null;
+            enabled: boolean;
+            kind: string;
+            /** @description Restore matches an existing client by this name and kind, and sets its category and switch. */
+            name: string;
+        };
         /** @description An indexer without its API key and outbound proxy. */
         BackupIndexer: {
             allow_http: boolean;
@@ -4786,6 +4940,11 @@ export interface components {
             discovery_rules?: components["schemas"]["BackupRule"][];
             /** @description The discovery settings object, if any were saved. */
             discovery_settings?: Record<string, never> | null;
+            /**
+             * @description Download clients (SABnzbd, NZBGet) without their addresses and keys: a restore sets the category
+             *     and switch of the ones that exist here and lists the others as skipped.
+             */
+            download_clients?: components["schemas"]["BackupDownloadClient"][];
             /** Format: int64 */
             exported_at: number;
             /** @description Always `predatarr-config`. */
@@ -5060,6 +5219,56 @@ export interface components {
             low: boolean;
             /** Format: int64 */
             total_bytes: number;
+        };
+        DownloadClientIn: {
+            /** @description Allow an `http://` address (a client on your own network). Off: https only. */
+            allow_http?: boolean;
+            /** @description The client's address, without `/api`: `https://sab.lan:8090/sabnzbd`. */
+            base_url: string;
+            /** @description The category the downloads land in; empty for the client's default. */
+            category?: string | null;
+            enabled?: boolean;
+            kind: components["schemas"]["DownloadClientKind"];
+            name: string;
+            /**
+             * Format: int64
+             * @description A saved proxy to send through. If it cannot be used, nothing is sent.
+             */
+            proxy_id?: number | null;
+            /**
+             * @description Write-only: SABnzbd's API key, or NZBGet's password. Required for a new client and whenever the
+             *     address, user name, kind or proxy changes; omit to keep the stored one.
+             */
+            secret?: string | null;
+            /** @description NZBGet's user name (SABnzbd has none). */
+            username?: string | null;
+        };
+        /** @enum {string} */
+        DownloadClientKind: "sabnzbd" | "nzbget";
+        DownloadClientOut: {
+            allow_http: boolean;
+            base_url: string;
+            category?: string | null;
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            /** Format: int64 */
+            id: number;
+            /** @description `sabnzbd` or `nzbget`. */
+            kind: string;
+            /** @description The last send's failure code, until one goes through. */
+            last_error?: string | null;
+            /** Format: int64 */
+            last_error_at?: number | null;
+            /** Format: int64 */
+            last_sent_at?: number | null;
+            name: string;
+            /** Format: int64 */
+            proxy_id?: number | null;
+            /** Format: int64 */
+            updated_at: number;
+            /** @description NZBGet's user name. */
+            username?: string | null;
         };
         /** @description One language in one scope. */
         DubLanguage: {
@@ -6770,6 +6979,12 @@ export interface components {
         };
         InstanceSettings: {
             /**
+             * @description Allow sending a saved NZB or a search result to this instance through its release push
+             *     (docs/specs/nzb-library.md, "Sending a release on"). Off: it bypasses the *arr choosing.
+             * @default false
+             */
+            allow_release_push: boolean;
+            /**
              * Format: int32
              * @description Missing items searched per cycle (0 – 100; 0 disables).
              * @default 5
@@ -7884,6 +8099,8 @@ export interface components {
              */
             manual: number | null;
         };
+        /** @enum {string} */
+        MovieRule: "none" | "year";
         MovieSuggestion: {
             in_library: boolean;
             title: string;
@@ -8006,6 +8223,56 @@ export interface components {
         NzbRename: {
             /** @description 1–255 characters after trimming, no control characters. */
             name: string;
+        };
+        NzbSuggestApply: {
+            folders: boolean;
+            /** @description The entries the user chose from the preview. */
+            ids: number[];
+            movie_folders?: components["schemas"]["MovieRule"] | null;
+            posters: boolean;
+            rename: boolean;
+        };
+        NzbSuggestPreview: {
+            items: components["schemas"]["NzbSuggestion"][];
+            /** @description Folders that would be created. */
+            new_folders: number;
+            /** @description Entries read as a movie or a series, whatever would change. */
+            recognised: number;
+        };
+        NzbSuggestRequest: {
+            /** @description The entries to look at; leave out for every entry (up to 5000). */
+            ids?: number[] | null;
+            movie_folders?: components["schemas"]["MovieRule"] | null;
+        };
+        NzbSuggestResult: {
+            folders_created: number;
+            moved: number;
+            posters: number;
+            renamed: number;
+            /** @description Changes that could not be made (a full library of folders, a cover that is not there). */
+            skipped: number;
+        };
+        NzbSuggestion: {
+            /**
+             * Format: int64
+             * @description That folder's id when it exists already; `null` means it is created on apply.
+             */
+            folder_id?: number | null;
+            /** @description The folder to move it to, only for an entry still in Unsorted. */
+            folder_name?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** @description `movie`, `series`, or `unknown` (nothing is proposed for those). */
+            kind: string;
+            /** @description The name now. */
+            name: string;
+            /**
+             * Format: int64
+             * @description The Library title whose cover would become the poster (the entry has none yet).
+             */
+            poster_title_id?: number | null;
+            /** @description The clean name, only when it differs from the name now. */
+            suggested_name?: string | null;
         };
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
@@ -9075,6 +9342,10 @@ export interface components {
             /** @description Rules in the file that were not applied. */
             discovery_rules_ignored: number;
             discovery_settings_restored: boolean;
+            /** @description Download clients given their saved category and switch. */
+            download_clients_restored: string[];
+            /** @description Download clients not set up here: their address and key are not in the file. */
+            download_clients_skipped: string[];
             dry_run: boolean;
             /**
              * @description Instances whose backup had index sync switched on while it is off here; it stays off until
@@ -9516,6 +9787,76 @@ export interface components {
             size_on_disk: number;
             /** Format: int64 */
             total_episode_count: number;
+        };
+        SendArr: {
+            /** Format: int64 */
+            id: number;
+            kind: string;
+            name: string;
+        };
+        SendClient: {
+            /** Format: int64 */
+            id: number;
+            kind: string;
+            name: string;
+        };
+        SendIn: {
+            target: components["schemas"]["SendTarget"];
+        };
+        SendResult: {
+            /** @description The *arr's verdict, for a push: it approved the release and grabbed it. */
+            approved?: boolean | null;
+            code?: string | null;
+            /**
+             * Format: int64
+             * @description The library entry the NZB is kept in, when a push saved it there.
+             */
+            entry_id?: number | null;
+            /** @description What happened, in words that are safe to show. */
+            message: string;
+            /** @description The client took the file, or the *arr answered (see `approved`). */
+            ok: boolean;
+            /** @description Why the *arr did not take it, in its own words. */
+            rejections: string[];
+        };
+        SendSearchIn: {
+            /**
+             * Format: int64
+             * @description The release's indexer and token, as in `POST /stream`.
+             */
+            indexer: number;
+            target: components["schemas"]["SendTarget"];
+            token: string;
+        };
+        SendTarget: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "client";
+        } | {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "arr";
+            /** @description The address the *arr fetches the NZB from; omit for the one `GET /send-targets` names. */
+            origin?: string | null;
+        };
+        SendTargets: {
+            /** @description Instances the push is switched on for. */
+            arrs: components["schemas"]["SendArr"][];
+            /** @description Enabled download clients. */
+            clients: components["schemas"]["SendClient"][];
+            /**
+             * @description The address the *arr is told to fetch the NZB from, as worked out for this page: the configured
+             *     public origin, else the address the page was opened at.
+             */
+            origin?: string | null;
+        };
+        SendTestResult: {
+            code?: string | null;
+            /** @description What happened, in words that are safe to show. */
+            message: string;
+            ok: boolean;
         };
         /** @enum {string} */
         SequelMode: "library_only" | "filter" | "skip";
@@ -12549,6 +12890,169 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DiscoveryStatus"];
+                };
+            };
+        };
+    };
+    list_download_clients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadClientOut"][];
+                };
+            };
+        };
+    };
+    create_download_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadClientIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadClientOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_download_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadClientIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadClientOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_download_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_download_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendTestResult"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };
@@ -16494,6 +16998,68 @@ export interface operations {
             };
         };
     };
+    suggest_nzb_names: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NzbSuggestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbSuggestPreview"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    apply_nzb_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NzbSuggestApply"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbSuggestResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     delete_saved_nzb: {
         parameters: {
             query?: never;
@@ -16773,6 +17339,55 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    send_saved_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -17597,6 +18212,53 @@ export interface operations {
             };
         };
     };
+    send_found_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendSearchIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     search_status: {
         parameters: {
             query?: never;
@@ -17719,6 +18381,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    send_targets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendTargets"];
                 };
             };
         };

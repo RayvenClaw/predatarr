@@ -807,6 +807,20 @@ export const SETTING_GROUPS: {
     })),
   },
   {
+    section: "queue",
+    title: "Sending releases",
+    description:
+      "Lets you send a saved NZB or a search result to this instance. Normally the *arr chooses what it grabs; a pushed release skips that choice, though the *arr still applies its own profile and says why when it refuses.",
+    specs: [
+      {
+        key: "allow_release_push",
+        kind: "bool",
+        label: "Allow sending releases to this instance",
+        hint: "Off by default. It adds a Send button to the NZB library and the search results. The *arr fetches the NZB from predatarr, so it must be able to reach it.",
+      },
+    ],
+  },
+  {
     section: "titles",
     title: "Language titles",
     description:

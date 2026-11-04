@@ -169,6 +169,28 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
         ],
     ),
     (
+        "download_client",
+        &[
+            ("name", "BackupDownloadClient.name"),
+            ("kind", "BackupDownloadClient.kind"),
+            ("category", "BackupDownloadClient.category"),
+            ("enabled", "BackupDownloadClient.enabled"),
+        ],
+        &[
+            ("id", "key"),
+            ("base_url", "a restore changes no address"),
+            ("allow_http", "connection detail, a restore changes no address"),
+            ("username", "a restore changes no login"),
+            ("secret_enc", "secret (the API key or password)"),
+            ("proxy_id", "outbound proxies are not exported"),
+            ("last_sent_at", "state"),
+            ("last_error", "state"),
+            ("last_error_at", "state"),
+            ("created_at", "state"),
+            ("updated_at", "state"),
+        ],
+    ),
+    (
         "stream_settings",
         &[
             ("convert_video", "BackupStreamSettings.convert_video"),

@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Schemas } from "../../api/client";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { takes } from "./dnd";
@@ -677,5 +678,152 @@ describe("whether a saved NZB is still on Usenet", () => {
     await user.click(await screen.findByRole("button", { name: `Check ${entry().name}` }));
     await waitFor(() => expect(api.find("POST", "/nzb-library/1/check")).toHaveLength(1));
     expect(await screen.findByText("Gone from Usenet")).toBeTruthy();
+  });
+});
+
+describe("suggested names", () => {
+  const proposal = {
+    id: 1,
+    name: "Some.Show.S01E02.1080p.WEB.h264-GRP",
+    suggested_name: "Some Show S01E02 1080p WEB-DL",
+    kind: "series",
+    folder_name: "Some Show",
+    folder_id: null,
+    poster_title_id: null,
+  };
+
+  it("shows what would change and applies only what was left ticked", async () => {
+    const user = userEvent.setup();
+    const second = {
+      ...proposal,
+      id: 2,
+      name: "Other.Show.S01E01.720p.HDTV-X",
+      suggested_name: "Other Show S01E01 720p HDTV",
+      folder_name: "Other Show",
+    };
+    const api = page({
+      "GET /nzb-library": {
+        status: 200,
+        body: [entry({ id: 1, name: proposal.name }), entry({ id: 2, name: second.name })],
+      },
+      "POST /nzb-library/suggest": {
+        status: 200,
+        body: { items: [proposal, second], recognised: 2, new_folders: 2 },
+      },
+      "POST /nzb-library/suggest/apply": {
+        status: 200,
+        body: { renamed: 1, moved: 1, folders_created: 1, posters: 0, skipped: 0 },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Suggest names" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("Some Show S01E02 1080p WEB-DL")).toBeTruthy();
+    expect(within(dialog).getAllByText(/New folder:/)).toHaveLength(2);
+    // Nothing was changed by looking.
+    expect(api.find("POST", "/nzb-library/suggest/apply")).toHaveLength(0);
+    await user.click(within(dialog).getByRole("checkbox", { name: /Other Show S01E01 720p HDTV/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Apply to 1 entry" }));
+    await waitFor(() => expect(api.find("POST", "/nzb-library/suggest/apply")).toHaveLength(1));
+    expect(api.find("POST", "/nzb-library/suggest/apply")[0]?.body).toEqual({
+      ids: [1],
+      movie_folders: "none",
+      rename: true,
+      folders: true,
+      posters: true,
+    });
+    expect(await within(dialog).findByRole("status")).toHaveProperty(
+      "textContent",
+      expect.stringContaining("1 entry renamed"),
+    );
+  });
+
+  it("asks about one entry from its row", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry({ id: 1, name: proposal.name })] },
+      "POST /nzb-library/suggest": {
+        status: 200,
+        body: { items: [], recognised: 0, new_folders: 0 },
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: `Suggest a name for ${proposal.name}` }),
+    );
+    expect(await screen.findByText(/Nothing to suggest/)).toBeTruthy();
+    expect(api.find("POST", "/nzb-library/suggest")[0]?.body).toEqual({
+      ids: [1],
+      movie_folders: "none",
+    });
+  });
+});
+
+describe("sending a release on", () => {
+  const targets = (over: Partial<Schemas["SendTargets"]> = {}) => ({
+    status: 200,
+    body: { clients: [], arrs: [], origin: "https://predatarr.lan:9797", ...over },
+  });
+
+  it("shows no Send button until something is set up to send to", async () => {
+    page({ "GET /nzb-library": { status: 200, body: [entry()] }, "GET /send-targets": targets() });
+    await screen.findByRole("button", { name: `Rename ${entry().name}` });
+    expect(screen.queryByRole("button", { name: `Send ${entry().name}` })).toBeNull();
+  });
+
+  it("sends an entry to a download client", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry()] },
+      "GET /send-targets": targets({ clients: [{ id: 3, name: "SAB", kind: "sabnzbd" }] }),
+      "POST /nzb-library/{id}/send": {
+        status: 200,
+        body: {
+          ok: true,
+          code: null,
+          message: "Sent. The download client has it.",
+          approved: null,
+          rejections: [],
+          entry_id: null,
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: `Send ${entry().name}` }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText(/skips the \*arr/)).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Send" }));
+    expect(await within(dialog).findByText(/The download client has it/)).toBeTruthy();
+    expect(api.find("POST", "/nzb-library/1/send")[0]?.body).toEqual({
+      target: { kind: "client", id: 3 },
+    });
+  });
+
+  it("warns that a push skips the *arr's choice and shows its reasons", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry()] },
+      "GET /send-targets": targets({ arrs: [{ id: 2, name: "Radarr", kind: "radarr" }] }),
+      "POST /nzb-library/{id}/send": {
+        status: 200,
+        body: {
+          ok: true,
+          code: null,
+          message: "The *arr did not take the release.",
+          approved: false,
+          rejections: ["Not an upgrade"],
+          entry_id: 1,
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: `Send ${entry().name}` }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/skips the \*arr/)).toBeTruthy();
+    expect(within(dialog).getByLabelText(/Address the \*arr reaches/)).toHaveProperty(
+      "value",
+      "https://predatarr.lan:9797",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Send" }));
+    expect(await within(dialog).findByText("Not an upgrade")).toBeTruthy();
+    expect(api.find("POST", "/nzb-library/1/send")[0]?.body).toEqual({
+      target: { kind: "arr", id: 2, origin: null },
+    });
   });
 });

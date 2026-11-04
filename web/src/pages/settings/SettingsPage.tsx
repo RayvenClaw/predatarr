@@ -52,6 +52,9 @@ import s from "./Settings.module.css";
 const loadConnections = () => import("./connections");
 const UsenetCard = lazy(() => loadConnections().then((m) => ({ default: m.UsenetCard })));
 const ProxiesCard = lazy(() => loadConnections().then((m) => ({ default: m.ProxiesCard })));
+const DownloadClientsCard = lazy(() =>
+  loadConnections().then((m) => ({ default: m.DownloadClientsCard })),
+);
 const NotificationsCard = lazy(() =>
   loadConnections().then((m) => ({ default: m.NotificationsCard })),
 );
@@ -805,6 +808,7 @@ const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
   connections: [
     { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
     { id: "proxies", title: "Proxies", render: () => <ProxiesCard /> },
+    { id: "download-clients", title: "Download clients", render: () => <DownloadClientsCard /> },
     { id: "notifications", title: "Notifications", render: () => <NotificationsCard /> },
   ],
   access: [

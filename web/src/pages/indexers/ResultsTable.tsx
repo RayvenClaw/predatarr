@@ -1,12 +1,18 @@
 import { useMutation } from "@tanstack/react-query";
-import { Fragment } from "react";
+import { Fragment, lazy, Suspense, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { Button, Chip, ErrorText, RelTime, cx, ui } from "../../components/ui";
 import { formatBytes, formatCount, NO_VALUE, formatEpisode } from "../../lib/format";
 import { COLUMNS, type Column } from "./searchColumns";
 import type { Dir, FoundRelease, SortKey } from "./searchModel";
+import { useSendTargets } from "../nzb-library/sendTargets";
 import s from "./Search.module.css";
+
+// Rarely opened: its own chunk, shared with the NZB library.
+const SendDialog = lazy(() =>
+  import("../nzb-library/Send").then((m) => ({ default: m.SendDialog })),
+);
 
 const CATEGORY: Record<string, string> = {
   movies: "Movies",
@@ -111,6 +117,7 @@ const ACTION_ICON = {
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
   magnet: "M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4",
   details: "M14 5h5v5M19 5l-8 8M10 5H5v14h14v-5",
+  send: "M5 12h14M13 6l6 6-6 6",
 };
 
 function ActionIcon({ name }: { name: keyof typeof ACTION_ICON }) {
@@ -136,6 +143,8 @@ function Actions({ r }: { r: FoundRelease }) {
   const navigate = useNavigate();
   // The release token is the last part of its download link.
   const token = r.download?.split("/").pop();
+  const sendTargets = useSendTargets();
+  const [sending, setSending] = useState(false);
   const play = useMutation({
     mutationFn: () =>
       unwrap(api.POST("/api/v1/stream", { body: { indexer: r.indexer_id, token: token ?? "" } })),
@@ -176,6 +185,17 @@ function Actions({ r }: { r: FoundRelease }) {
             <ActionIcon name="download" />
           </a>
         )}
+        {r.protocol === "usenet" && token && sendTargets.any && (
+          <Button
+            size="sm"
+            icon
+            onClick={() => setSending(true)}
+            title="Send to a download client"
+            aria-label={`Send ${r.title}`}
+          >
+            <ActionIcon name="send" />
+          </Button>
+        )}
         {r.magnet_url && (
           <a
             className={actionLink}
@@ -203,6 +223,22 @@ function Actions({ r }: { r: FoundRelease }) {
         <div className={s.playError}>
           <ErrorText error={play.error} />
         </div>
+      )}
+      {sending && token && sendTargets.targets && (
+        <Suspense fallback={null}>
+          <SendDialog
+            title="Send this release"
+            targets={sendTargets.targets}
+            onClose={() => setSending(false)}
+            send={(target) =>
+              unwrap(
+                api.POST("/api/v1/search/send", {
+                  body: { indexer: r.indexer_id, token, target },
+                }),
+              )
+            }
+          />
+        </Suspense>
       )}
     </>
   );

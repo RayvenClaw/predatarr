@@ -206,3 +206,92 @@ a saved NZB says nothing about that until someone plays it.
   verdict and the date reader, `NzbLibrary.test.tsx`. Unverified: a real provider's STAT on old posts
   (some providers answer `430` for what they still hold in cold storage), and the periodic loop over
   a real library.
+
+## Suggestions: names, folders, posters
+
+Entries are named after the release (`The.Show.2019.S01E02.German.DL.1080p.WEB.h264-GRP`) and sit in
+Unsorted, so a library of a few hundred means a lot of renaming and moving by hand. predatarr proposes
+the work and the user chooses it: nothing is renamed, moved or given a poster on its own.
+
+- **Reading a name** (`src/suggest.rs`). The title is whatever stands before the first marker: a year, a
+  season and episode (`S01E02`, `S01`, `1x02`, a date), a resolution, a source, a codec, a language tag
+  or a release flag. A leading `[Group]`, a `{{key}}` and a file extension are dropped; dots and
+  underscores become spaces. The quality is read by the filter's title parser (`filter::quality`), the
+  one the release filter already trusts. A year or an episode makes it a movie or a series; a name with
+  neither is left alone, because a guess would rename the wrong thing.
+- **The clean name.** A movie: `Title (2019) 2160p BluRay`. A series: `Title S01E02 1080p WEB-DL`, `S01`
+  for a season pack, `2024-05-12` for a dated show. The quality part is left out when the parser is not
+  sure of it. The proposal reads back as itself (a clean name is never proposed again).
+- **The folder.** A series gets one folder named by its title, created when applied. An existing folder
+  whose name has the same letters and digits (case and punctuation ignored) is used instead, the
+  shallowest first, so folders the user made are never doubled. Movies stay where they are by default:
+  one folder for a single film is clutter, and a flat Unsorted is what the user had; the rule *One folder
+  per year* files them as `Movies 2019`. Only entries still in **Unsorted** are filed: an entry the user
+  put in a folder stays there.
+- **The poster.** An entry with no poster takes the cover of the Library page's title when one matches:
+  the same letters and digits, and for a movie the same year (when both are known), the lowest title id if
+  several instances hold it. The cover is the one predatarr already cached from the *arr (`library_title`,
+  `media::images`); it is stored as the entry's poster like an upload (type by first bytes, 1 MiB at most).
+  An entry with no match keeps the frame poster path (a frame of the film from the player).
+- **GUI.** *Suggest names* in the page header opens a list of what would change, each row with a checkbox
+  (old name struck through, the proposal, the folder, "Poster from the library"); options choose which kinds
+  apply and what happens to movies. *Suggest* on a row opens the same dialog for that entry. *Apply*
+  sends the chosen ids; the server works the proposal out again, so the client never supplies a name.
+- **API.** `POST /nzb-library/suggest {ids?, movie_folders?}` answers `items` (only entries with something to
+  change), `recognised` and `new_folders`, and changes nothing. `POST /nzb-library/suggest/apply {ids,
+  movie_folders?, rename, folders, posters}` answers the counts `renamed`, `moved`, `folders_created`,
+  `posters`, `skipped` (a full folder limit, a cover that is gone).
+- **Names stay out.** The answers carry names (they are the user's data); the audit log
+  (`nzb_library.suggest_apply`) and the AI API hold counts only.
+- **Proof.** Unit tests for the reader (`src/suggest.rs`), `tests/nzb_suggest.rs` (preview changes nothing,
+  apply, reuse of a folder, an own folder left alone, a second preview empty, a poster from a seeded
+  library title and cover, input checks, auth), `NzbLibrary.test.tsx`. Unverified: a real library of
+  hundreds of odd names (anime absolute numbering, `[Group]` names, non-English titles are read only as far
+  as the rules above go).
+
+## Sending a release on
+
+Until now this was a non-goal: predatarr did not hand releases to anything, because the *arr chooses what
+it grabs (SPEC §6.3) and the NZB library already keeps NZBs sealed in the database. The user now sends
+releases on by hand all day, so it is built, **opt-in and off by default**: nothing happens, and no button
+shows anywhere, until a download client is set up or an instance allows the push. It is for one release the
+user picked, never for the hunt.
+
+| Question | Decision |
+| --- | --- |
+| Where to | A **download client** (SABnzbd, NZBGet) under Settings, Connections, *Download clients*; or **Sonarr or Radarr** through their release push, for an instance whose setting *Allow sending releases to this instance* is on (Download manager tab; default off; a restore from a backup never switches it on) |
+| Download client settings | Name, kind, address, plain-http opt-in, NZBGet's user name, the API key (SABnzbd) or password (NZBGet), a category, an optional saved proxy, on or off. At most 5 |
+| The key | Sealed in the database (XChaCha, AAD `download_client:<id>`), typed, never returned or shown again, rotated by `predatarr rekey`. Changing the address, user name or proxy asks for it again: a stored key never goes to a new place |
+| The address | The indexers' rules: https, or http only with the explicit opt-in; no login in the URL; no query or fragment; link-local, unspecified and multicast literals refused (`validate_base_url`); the shared client refuses names that resolve to such addresses, never follows a redirect (`redirected`), verifies TLS (`unreachable`), and goes through the chosen proxy or, if that cannot be used, nowhere |
+| Test | *Test* asks SABnzbd for its version and a queue (which needs the key: `version` alone proves nothing) and NZBGet for its version, without adding anything |
+| How a file goes | SABnzbd: `mode=addfile` (multipart upload) with the category; NZBGet: JSON-RPC `append` with HTTP basic auth, the file in base64. The file is named `Name{{key}}.nzb` when the release has a key of safe characters, the way both clients read a password |
+| What is said back | Fixed words per code (`timeout`, `unreachable`, `auth_failed`, `rejected`, `redirected`, `server_error`, `protocol`, `proxy_unusable`, `unreadable`); the client's own text is never shown or stored: it can echo a key. The last send and its code are kept per client (`last_sent_at`, `last_error`) |
+| The *arr push | `POST /api/v3/release/push` with the title (`Name{{key}}`), `downloadUrl`, protocol `Usenet`, `publishDate` (the NZB's own date, else now), `size` and `indexer: "predatarr"`. The *arr parses the title, matches a series or movie it knows, applies its profile and rules, and grabs when it approves. The answer is shown as it is: approved, or the *arr's reasons. A refusal is not an error |
+| Why it is risky | It skips "the *arr chooses" (SPEC §6.3): the release was picked by a person, not by the *arr's search. The dialog says so, the setting is per instance, and the title is what the *arr parses: a name it cannot read (`Unnamed release`) is refused by the *arr. Rename or use *Suggest* first |
+| How the *arr gets the file | From predatarr, at `<origin>/torznab/nzb/<instance>/<entry>-<exp>-<tag>`: a capability link for one entry and one instance, 8 days (past the longest delay profile, as the *arr's own links), HMAC-tagged (`nzb-push`), compared in constant time, every failure the same 404 and counted in a lockout, and cut from the request log. It serves the NZB only. The `<origin>` is `PREDATARR_PUBLIC_ORIGIN`, else the address the page was opened at, and the dialog lets the user type the one the *arr reaches predatarr at (http or https, no login, link-local refused) |
+| A search result | To a client: fetched through the indexer's grab budget exactly as Play does, sent, and not kept. To an *arr: fetched, **kept in the library (Unsorted)** like Save NZB, then pushed from there, because the *arr must fetch it from predatarr. The same NZB again is the same entry. A torrent result cannot be sent (no client takes it here) |
+| A saved entry | Sent from its row (*Send*), the NZB read from the sealed body, nothing else changes |
+| Writing the NZB to a server folder | **Not built, not needed**: the library already stores NZBs sealed in the database, and a folder watched by a client would hold the same bytes in clear (with their key in the file name) on the disk. The download client's API and the push are the two ways out |
+| Audit and logs | `nzb_library.send` and `search.send` (with the entry id when there is one), `download_client_created`, `…updated`, `…deleted`: target kind and id, whether it worked, the code. No release, folder, client or category name, no address, no key, no title. The AI API's `/download-clients` has kind, on/off, https, whether a proxy and a category are set, the last send and its code, and the count of instances with the push on |
+| Where the buttons are | *Send* on an NZB library row and as a small button on a Usenet search result, only when `GET /send-targets` lists a client or an instance. Both open one dialog: the target (clients, then instances), for an instance the warning above and the address field, and the answer |
+| Backups and export | The config export lists each download client's name, kind, category and on/off, never its address, login or key, and a restore creates none (the key is a secret) and only gives an existing one its category and switch back: see config-transfer.md. `allow_release_push` is part of an instance's exported settings, but a restore never switches it on. The sealed rows are in database snapshots like the other sealed secrets, and the snapshot scrub is unchanged |
+
+API (all need a principal; the keys and passwords are write-only):
+
+| Route | What |
+| --- | --- |
+| `GET, POST /download-clients`, `PUT, DELETE /download-clients/{id}` | The clients. 409 `name_taken`; 400 `api_key_required` when the key is missing or must be typed again |
+| `POST /download-clients/{id}/test` | `{ok, code, message}` |
+| `GET /send-targets` | `{clients, arrs, origin}`: enabled clients, instances that allow the push, and the address the *arr would be told |
+| `POST /nzb-library/{id}/send` | `{target: {kind: "client", id} \| {kind: "arr", id, origin?}}` answers `{ok, code, message, approved, rejections, entry_id}`. 409 `client_disabled` or `push_disabled` before anything is read |
+| `POST /search/send` | The same with `{indexer, token}` of a search result; a push saves the NZB first (409 `library_full`) |
+| `GET /torznab/nzb/{instance}/{token}` | What the *arr fetches; no login, the link is the credential |
+
+Proof: `tests/send_to.rs` (mock SABnzbd, NZBGet, a mock Radarr release push and Newznab indexer: the key
+sealed and never returned, the address rules, a redirect not followed, multipart upload and the key in the
+file name, basic auth and base64, the *arr's verdict and reasons, the link opening once and only for its
+instance, forged links, audit without names, a search result to a client and to an *arr through the library,
+auth on every route), unit tests for the file names, categories and answers, `DownloadClientsCard.test.tsx`,
+`NzbLibrary.test.tsx`. **Unverified:** a real SABnzbd, NZBGet, Sonarr or Radarr (the mocks follow their
+documented APIs: SABnzbd's `addfile`, NZBGet's `append`, the *arr's `ReleaseResource`), whether an *arr behind
+a TLS-intercepting proxy can fetch the link, and how Sonarr words its rejections.

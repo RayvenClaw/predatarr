@@ -384,6 +384,14 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::nzb_library::download_saved_nzb))
         .routes(routes!(routes::nzb_library::stream_saved_nzb))
         .routes(routes!(routes::nzb_check::check_saved_nzb))
+        .routes(routes!(routes::nzb_suggest::suggest_nzb_names))
+        .routes(routes!(routes::nzb_suggest::apply_nzb_suggestions))
+        .routes(routes!(routes::sendto::send_saved_nzb))
+        .routes(routes!(routes::sendto::send_found_release))
+        .routes(routes!(routes::sendto::send_targets))
+        .routes(routes!(routes::sendto::list_download_clients, routes::sendto::create_download_client))
+        .routes(routes!(routes::sendto::update_download_client, routes::sendto::delete_download_client))
+        .routes(routes!(routes::sendto::test_download_client))
         .routes(routes!(routes::nzb_library::move_saved_nzb))
         .routes(routes!(routes::nzb_library::list_nzb_folders, routes::nzb_library::create_nzb_folder))
         .routes(routes!(routes::nzb_library::rename_nzb_folder, routes::nzb_library::delete_nzb_folder))
@@ -861,6 +869,10 @@ fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
     if let Some(i) = path.find("/cast/") {
         return format!("{}…", &path[..i + "/cast/".len()]).into();
     }
+    // The link a pushed release is fetched from is a credential too.
+    if let Some(i) = path.find("/torznab/nzb/") {
+        return format!("{}…", &path[..i + "/torznab/nzb/".len()]).into();
+    }
     let proxy = path.find("/torznab/").and_then(|i| path[i..].find("/dl/").map(|j| i + j + 4));
     let manual = || path.find(MANUAL).map(|i| i + MANUAL.len());
     match proxy.or_else(manual) {
@@ -947,6 +959,7 @@ mod tests {
     #[test]
     fn download_tokens_stay_out_of_the_access_log() {
         assert_eq!(loggable_path("/torznab/1/2/dl/secret"), "/torznab/1/2/dl/…");
+        assert_eq!(loggable_path("/torznab/nzb/1/5-99-abcd"), "/torznab/nzb/…");
         assert_eq!(loggable_path("/pdr/api/v1/search/download/7/secret"), "/pdr/api/v1/search/download/…");
         assert_eq!(loggable_path("/api/v1/search"), "/api/v1/search");
         assert_eq!(loggable_path("/cast/s1/1793000000/abcd/seg/3.m4s"), "/cast/…");

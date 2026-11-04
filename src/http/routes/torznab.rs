@@ -49,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .route("/torznab/{instance}/{indexer}/dl/{token}", get(download))
         .route("/torznab/client/{client}/{indexer}/api", get(client_api))
         .route("/torznab/client/{client}/{indexer}/dl/{token}", get(client_download))
+        .route("/torznab/nzb/{instance}/{token}", get(super::sendto::push_download))
 }
 
 fn reply(status: StatusCode, body: String, extra: &[(&'static str, String)]) -> Response {

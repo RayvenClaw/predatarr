@@ -140,6 +140,7 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
   named(done, "Usenet providers given their saved settings", r.usenet_providers_restored);
   named(done, "New Usenet providers, with the password you gave", r.usenet_providers_created);
   named(done, "Notification channels given their saved events", r.notify_channels_restored);
+  named(done, "Download clients given their saved category", r.download_clients_restored ?? []);
   named(
     done,
     "Settings replaced by the saved ones",
@@ -168,6 +169,12 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
     "Notification channels not set up here",
     r.notify_channels_skipped,
     "; their address is not in the file, add them in Settings → Connections",
+  );
+  named(
+    left,
+    "Download clients not set up here",
+    r.download_clients_skipped ?? [],
+    "; their address and key are not in the file, add them in Settings → Connections",
   );
   counted(left, "Indexer links to instances not set up here", r.links_skipped);
   named(

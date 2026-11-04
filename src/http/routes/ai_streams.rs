@@ -42,10 +42,24 @@ pub async fn nzb_library(State(st): State<AppState>) -> Result<Json<Value>, ApiE
         .iter()
         .map(|f| json!({ "id": f.id, "parent_id": f.parent_id, "icon": f.icon.is_some(), "image": f.image_version.is_some() }))
         .collect();
+    // What the suggestions would find, as counts (docs/specs/nzb-library.md): no name leaves this function.
+    let (mut series, mut movies, mut renames) = (0usize, 0usize, 0usize);
+    for r in &rows {
+        let Some(read) = crate::suggest::read(&r.name) else { continue };
+        match read.kind {
+            crate::suggest::Kind::Series => series += 1,
+            crate::suggest::Kind::Movie => movies += 1,
+            crate::suggest::Kind::Unknown => {}
+        }
+        renames += usize::from(read.display_name().is_some_and(|n| n != r.name));
+    }
+    let suggestions = json!({ "series": series, "movies": movies, "would_rename": renames });
     // Watch progress, as counts: rows saved, rows marked watched, rows tied to a library entry.
     let (rows, watched, tied) = crate::db::positions::counts(&st.db).await?;
     let positions = json!({ "rows": rows, "watched": watched, "in_library": tied });
-    Ok(Json(json!({ "count": entries.len(), "entries": entries, "folders": folders, "positions": positions })))
+    Ok(Json(
+        json!({ "count": entries.len(), "entries": entries, "folders": folders, "positions": positions, "suggestions": suggestions }),
+    ))
 }
 
 /// Every running session, newest first, and the registry they run in.
@@ -140,4 +154,32 @@ pub async fn providers(State(st): State<AppState>) -> Result<Json<Vec<Value>>, A
         out.push(v);
     }
     Ok(Json(out))
+}
+
+/// The download clients and the *arr push, without names, addresses, keys or categories
+/// (docs/specs/nzb-library.md, "Sending a release on").
+pub async fn download_clients(State(st): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let clients: Vec<Value> = crate::db::download_client::list(&st.db)
+        .await?
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "kind": c.kind,
+                "enabled": c.enabled,
+                "https": c.base_url.starts_with("https://"),
+                "proxy": c.proxy_id.is_some(),
+                "category": c.category.is_some(),
+                "last_sent_at": c.last_sent_at,
+                "last_error": c.last_error,
+                "last_error_at": c.last_error_at,
+            })
+        })
+        .collect();
+    let push = crate::db::library::list_instances(&st.db)
+        .await?
+        .iter()
+        .filter(|i| crate::settings::InstanceSettings::from_db(&i.settings_json).allow_release_push)
+        .count();
+    Ok(Json(json!({ "count": clients.len(), "clients": clients, "instances_with_release_push": push })))
 }

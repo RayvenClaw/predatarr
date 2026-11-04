@@ -30,8 +30,10 @@ pub mod remux;
 pub mod retention;
 pub mod rules;
 pub mod secrets;
+pub mod sendto;
 pub mod settings;
 pub mod stream;
+pub mod suggest;
 pub mod sysmon;
 #[doc(hidden)]
 pub mod testutil;

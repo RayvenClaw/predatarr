@@ -27,6 +27,7 @@ export const SETTINGS: Instance["settings"] = {
   health_gate: true,
   download_client_gate: true,
   rearm_on_config_change: false,
+  allow_release_push: false,
   batch_upgrade: 5,
   cycle_interval: 900,
   daily_search_cap: 200,

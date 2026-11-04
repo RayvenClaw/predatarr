@@ -33,6 +33,7 @@ const BY_ID: &[ById] = &[
     ById { table: "usenet_provider", id: "id", blob: "password_enc", aad: crate::db::usenet::password_aad },
     ById { table: "proxy_server", id: "id", blob: "url_enc", aad: crate::proxy::aad },
     ById { table: "notify_channel", id: "id", blob: "config_enc", aad: crate::db::notify::config_aad },
+    ById { table: "download_client", id: "id", blob: "secret_enc", aad: crate::db::download_client::secret_aad },
     ById { table: "client_key", id: "id", blob: "key_enc", aad: crate::db::clients::key_aad },
     ById {
         table: "user_totp",

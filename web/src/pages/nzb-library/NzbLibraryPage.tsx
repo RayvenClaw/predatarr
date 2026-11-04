@@ -3,7 +3,7 @@
  * the indexer (docs/specs/nzb-library.md).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
@@ -50,6 +50,11 @@ import { OwnNzbButton } from "../watch/OwnNzb";
 import { posterUrl, PosterThumb } from "./Poster";
 import { ContinueWatching } from "./ContinueWatching";
 import { PROGRESS_KEY, useProgress, where, type EntryProgress } from "./progress";
+import { useSendTargets } from "./sendTargets";
+
+// Rarely opened, and drawn from a long list: its own chunk keeps the page light.
+const SuggestDialog = lazy(() => import("./Suggest").then((m) => ({ default: m.SuggestDialog })));
+const SendDialog = lazy(() => import("./Send").then((m) => ({ default: m.SendDialog })));
 
 /** Rows shown at first and added by "Load more". */
 const ROWS = 200;
@@ -58,6 +63,8 @@ const ROWS = 200;
 type Open =
   | { what: "rename-entry" | "move-entry" | "poster"; entry: NzbEntry }
   | { what: "new-folder"; parent: number | null }
+  | { what: "suggest"; ids?: number[] }
+  | { what: "send"; entry: NzbEntry }
   | { what: "rename-folder" | "move-folder" | "icon"; folder: NzbFolder };
 
 /** What the last availability check found, and the age hint (spec nzb-library.md). */
@@ -93,6 +100,8 @@ function Row({
   onRename,
   onMove,
   onPoster,
+  onSuggest,
+  onSend,
 }: {
   entry: NzbEntry;
   /** Where the viewer is in it, if they started. */
@@ -102,6 +111,9 @@ function Row({
   onRename: () => void;
   onMove: () => void;
   onPoster: () => void;
+  onSuggest: () => void;
+  /** Absent when nothing is set up to send to. */
+  onSend?: () => void;
 }) {
   const queryClient = useQueryClient();
   const { pathname, search } = useLocation();
@@ -200,6 +212,14 @@ function Row({
           <Button size="sm" onClick={onRename} aria-label={`Rename ${entry.name}`}>
             Rename
           </Button>
+          {onSend && (
+            <Button size="sm" onClick={onSend} aria-label={`Send ${entry.name}`}>
+              Send
+            </Button>
+          )}
+          <Button size="sm" onClick={onSuggest} aria-label={`Suggest a name for ${entry.name}`}>
+            Suggest
+          </Button>
           <Confirm
             trigger={
               <Button size="sm" variant="danger" aria-label={`Delete ${entry.name}`}>
@@ -281,6 +301,7 @@ export function NzbLibraryPage() {
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
   const { move, run, refresh } = useMoves();
+  const sendTargets = useSendTargets();
   const { mutate } = move;
   const onDrop = useCallback(
     (d: Dragged, target: number | null) => mutate({ d, target }),
@@ -420,6 +441,10 @@ export function NzbLibraryPage() {
                       onRename={() => setOpen({ what: "rename-entry", entry: e })}
                       onMove={() => setOpen({ what: "move-entry", entry: e })}
                       onPoster={() => setOpen({ what: "poster", entry: e })}
+                      onSuggest={() => setOpen({ what: "suggest", ids: [e.id] })}
+                      onSend={
+                        sendTargets.any ? () => setOpen({ what: "send", entry: e }) : undefined
+                      }
                     />
                   ))}
                 </tbody>
@@ -520,7 +545,14 @@ export function NzbLibraryPage() {
       <PageHeader
         title="NZB library"
         description="Releases you saved from the stream page. Watching one needs no search and spends none of the indexer's downloads."
-        actions={<OwnNzbButton />}
+        actions={
+          <>
+            {entries.length > 0 && (
+              <Button onClick={() => setOpen({ what: "suggest" })}>Suggest names</Button>
+            )}
+            <OwnNzbButton />
+          </>
+        }
       />
       {body}
       {open?.what === "rename-entry" && (
@@ -538,6 +570,28 @@ export function NzbLibraryPage() {
             await refresh();
           }}
         />
+      )}
+      {open?.what === "send" && sendTargets.targets && (
+        <Suspense fallback={null}>
+          <SendDialog
+            title="Send this NZB"
+            targets={sendTargets.targets}
+            onClose={close}
+            send={(target) =>
+              unwrap(
+                api.POST("/api/v1/nzb-library/{id}/send", {
+                  params: { path: { id: open.entry.id } },
+                  body: { target },
+                }),
+              )
+            }
+          />
+        </Suspense>
+      )}
+      {open?.what === "suggest" && (
+        <Suspense fallback={null}>
+          <SuggestDialog ids={open.ids} onClose={close} />
+        </Suspense>
       )}
       {open?.what === "poster" && <PosterDialog entry={open.entry} onClose={close} />}
       {open?.what === "new-folder" && (

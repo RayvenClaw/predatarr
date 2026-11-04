@@ -254,6 +254,10 @@ pub struct ConfigBackup {
     /// updates the ones that exist here and lists the others as needing a new key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clients: Vec<BackupClient>,
+    /// Download clients (SABnzbd, NZBGet) without their addresses and keys: a restore sets the category
+    /// and switch of the ones that exist here and lists the others as skipped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub download_clients: Vec<super::transfer_settings::BackupDownloadClient>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_yield: Option<BackupYield>,
     /// The indexer cache's maximum age.
@@ -319,6 +323,10 @@ pub struct RestoreReport {
     pub clients_restored: Vec<String>,
     /// Client keys left as they are because an indexer they name is not here.
     pub clients_skipped: Vec<String>,
+    /// Download clients given their saved category and switch.
+    pub download_clients_restored: Vec<String>,
+    /// Download clients not set up here: their address and key are not in the file.
+    pub download_clients_skipped: Vec<String>,
     /// Ignored series put back; those without episodes in the library here are counted as skipped.
     pub series_ignores_restored: usize,
     pub series_ignores_skipped: usize,
@@ -483,6 +491,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         snapshot_schedule: Some(backup::State::load(&st.db).await?.schedule),
         stream_settings: Some(stream_settings(&st).await?),
         clients: transfer_settings::export_clients(&st).await?,
+        download_clients: transfer_settings::export_download_clients(&st).await?,
         title_yield: Some(transfer_settings::export_yield(&st).await?),
         cache: Some(transfer_settings::export_cache(&st).await?),
         secrets: None,
@@ -619,6 +628,8 @@ fn plan(
         inst.settings.formats_mode = local.formats_mode;
         inst.settings.delay_mode = local.delay_mode;
         inst.settings.keep_queue_modes(&local);
+        // Nor does it let a release be pushed to the *arr (docs/specs/nzb-library.md, "Sending a release on").
+        inst.settings.allow_release_push = local.allow_release_push;
         // A restore never creates a connection, and Bazarr needs one.
         if inst.settings.subtitle_fix == SubtitleFix::Bazarr && !with_bazarr.contains(&row.id) {
             inst.settings.subtitle_fix = SubtitleFix::Report;
@@ -867,6 +878,8 @@ pub async fn restore_config(
         secrets_needed: created.needed.clone(),
         clients_restored: vec![],
         clients_skipped: vec![],
+        download_clients_restored: vec![],
+        download_clients_skipped: vec![],
         series_ignores_restored: 0,
         series_ignores_skipped: 0,
         original_languages_restored: 0,
@@ -906,6 +919,8 @@ pub async fn restore_config(
     let rest = more_settings.apply(&st, &existing, &indexers_here, q.dry_run, &actor).await?;
     report.clients_restored = rest.clients_restored;
     report.clients_skipped = rest.clients_skipped;
+    report.download_clients_restored = rest.download_clients_restored;
+    report.download_clients_skipped = rest.download_clients_skipped;
     report.secrets_needed.extend(rest.needed);
     report.series_ignores_restored = rest.series_ignores_restored;
     report.series_ignores_skipped = rest.series_ignores_skipped;

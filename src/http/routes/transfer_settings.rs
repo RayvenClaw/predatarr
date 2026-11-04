@@ -24,6 +24,7 @@ use crate::http::{ApiError, AppState};
 use crate::lang::Lang;
 
 const MAX_CLIENTS: usize = 200;
+const MAX_DOWNLOAD_CLIENTS: usize = 5;
 const MAX_IGNORES: usize = 20_000;
 const MAX_ORIGINALS: usize = 50_000;
 
@@ -41,6 +42,17 @@ pub struct BackupClient {
     pub min_seeders: i64,
     pub requests_per_minute: i64,
     pub grabs_per_day: Option<i64>,
+}
+
+/// A download client without its address and key (docs/specs/nzb-library.md, "Sending a release on").
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupDownloadClient {
+    /// Restore matches an existing client by this name and kind, and sets its category and switch.
+    pub name: String,
+    pub kind: String,
+    pub category: Option<String>,
+    pub enabled: bool,
 }
 
 /// The switches on the extra searches of language titles.
@@ -89,6 +101,9 @@ pub struct MoreReport {
     pub clients_restored: Vec<String>,
     /// Clients whose indexers are not all here: left as they are.
     pub clients_skipped: Vec<String>,
+    pub download_clients_restored: Vec<String>,
+    /// Not set up here: their address and key are not in the file.
+    pub download_clients_skipped: Vec<String>,
     pub needed: Vec<NeededSecret>,
     pub series_ignores_restored: usize,
     pub series_ignores_skipped: usize,
@@ -114,6 +129,7 @@ struct IndexerLimits {
 /// The sections of a file taken out of it and checked, ready to apply.
 pub struct More {
     clients: Vec<BackupClient>,
+    download_clients: Vec<BackupDownloadClient>,
     title_yield: Option<BackupYield>,
     cache: Option<BackupCache>,
     instances: Vec<InstanceExtra>,
@@ -143,6 +159,20 @@ impl More {
                 && c.grabs_per_day.is_none_or(|g| (1..=1_000_000).contains(&g));
             if !ok {
                 return bad("A client key in the backup has a setting out of range.");
+            }
+        }
+        let download_clients = std::mem::take(&mut backup.download_clients);
+        let mut dl_names = std::collections::HashSet::new();
+        for d in &download_clients {
+            let ok = download_clients.len() <= MAX_DOWNLOAD_CLIENTS
+                && !d.name.is_empty()
+                && d.name.chars().count() <= 64
+                && !d.name.chars().any(char::is_control)
+                && dl_names.insert(d.name.to_lowercase())
+                && crate::sendto::Kind::parse(&d.kind).is_some()
+                && d.category.as_deref().is_none_or(crate::sendto::valid_category);
+            if !ok {
+                return bad("A download client in the backup has a setting out of range.");
             }
         }
         let title_yield = backup.title_yield.take();
@@ -216,7 +246,7 @@ impl More {
                 });
             }
         }
-        Ok(More { clients, title_yield, cache, instances, limits })
+        Ok(More { clients, download_clients, title_yield, cache, instances, limits })
     }
 
     /// Applies (or, in a dry run, only counts) these sections. `existing` and `indexers_here` are
@@ -279,6 +309,30 @@ impl More {
                     grabs_per_day: c.grabs_per_day,
                 };
                 cdb::update(&st.db, row.id, &s).await?;
+            }
+        }
+
+        let download_clients = crate::db::download_client::list(&st.db).await?;
+        for d in &self.download_clients {
+            match download_clients.iter().find(|r| same(&r.name, &d.name) && r.kind == d.kind) {
+                Some(row) => {
+                    out.download_clients_restored.push(row.name.clone());
+                    if !dry_run {
+                        // The address, login, key and proxy stay: a restore never sends a stored key somewhere new.
+                        let keep = crate::db::download_client::NewClient {
+                            name: &row.name,
+                            kind: &row.kind,
+                            base_url: &row.base_url,
+                            allow_http: row.allow_http,
+                            username: row.username.as_deref(),
+                            category: d.category.as_deref(),
+                            enabled: d.enabled,
+                            proxy_id: row.proxy_id,
+                        };
+                        crate::db::download_client::update(&st.db, row.id, &keep, None, now).await?;
+                    }
+                }
+                None => out.download_clients_skipped.push(d.name.clone()),
             }
         }
 
@@ -351,6 +405,7 @@ impl More {
         }
         if !dry_run
             && (!out.clients_restored.is_empty()
+                || !out.download_clients_restored.is_empty()
                 || !out.settings_restored.is_empty()
                 || out.series_ignores_restored > 0
                 || out.originals_restored > 0
@@ -364,6 +419,7 @@ impl More {
                 None,
                 json!({
                     "clients": out.clients_restored.len(),
+                    "download_clients": out.download_clients_restored.len(),
                     "indexer_limits": self.limits.len(),
                     "series_ignores": out.series_ignores_restored,
                     "original_languages": out.originals_restored,
@@ -433,4 +489,13 @@ pub async fn export_instance_extras(
         originals.entry(instance_id).or_default().push(BackupOriginal { kind, arr_id, lang });
     }
     Ok((ignores, originals))
+}
+
+/// Download clients without their addresses and keys.
+pub async fn export_download_clients(st: &AppState) -> Result<Vec<BackupDownloadClient>, ApiError> {
+    Ok(crate::db::download_client::list(&st.db)
+        .await?
+        .into_iter()
+        .map(|r| BackupDownloadClient { name: r.name, kind: r.kind, category: r.category, enabled: r.enabled })
+        .collect())
 }

@@ -315,6 +315,9 @@ pub struct InstanceSettings {
     /// client), give the exhausted and looping items another chance at once. Off for instances that
     /// existed when it came; on for new ones.
     pub rearm_on_config_change: bool,
+    /// Allow sending a saved NZB or a search result to this instance through its release push
+    /// (docs/specs/nzb-library.md, "Sending a release on"). Off: it bypasses the *arr choosing.
+    pub allow_release_push: bool,
 }
 
 impl Default for InstanceSettings {
@@ -406,6 +409,7 @@ impl Default for InstanceSettings {
             health_gate: true,
             download_client_gate: true,
             rearm_on_config_change: true,
+            allow_release_push: false,
         }
     }
 }

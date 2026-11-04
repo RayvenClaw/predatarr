@@ -2009,6 +2009,212 @@
         }
       }
     },
+    "/api/v1/download-clients": {
+      "get": {
+        "tags": [
+          "download-clients"
+        ],
+        "summary": "Every download client.",
+        "operationId": "list_download_clients",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DownloadClientOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "download-clients"
+        ],
+        "summary": "Adds a download client.",
+        "operationId": "create_download_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadClientIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadClientOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/download-clients/{id}": {
+      "put": {
+        "tags": [
+          "download-clients"
+        ],
+        "summary": "Changes a download client. The stored key stays unless a new one is given, and a new one is\nrequired when the address, user name or proxy changes: a stored key never goes to a new place.",
+        "operationId": "update_download_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadClientIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadClientOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "download-clients"
+        ],
+        "operationId": "delete_download_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/download-clients/{id}/test": {
+      "post": {
+        "tags": [
+          "download-clients"
+        ],
+        "summary": "Asks the client for its version and tries the login, without adding anything.",
+        "operationId": "test_download_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendTestResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -7683,6 +7889,84 @@
         }
       }
     },
+    "/api/v1/nzb-library/suggest": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "What the suggestions would change, for the whole library or the entries named. Nothing is changed.",
+        "operationId": "suggest_nzb_names",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NzbSuggestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbSuggestPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/suggest/apply": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Applies the suggestions the user ticked, recomputed on the server. Folders are created as needed,\none per name.",
+        "operationId": "apply_nzb_suggestions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NzbSuggestApply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbSuggestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nzb-library/{id}": {
       "delete": {
         "tags": [
@@ -8058,6 +8342,74 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/{id}/send": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Sends a saved NZB to a download client or pushes it to an *arr.",
+        "operationId": "send_saved_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -9209,6 +9561,63 @@
         }
       }
     },
+    "/api/v1/search/send": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Sends a release found by the manual search. A push to an *arr keeps the NZB in the library first\n(Unsorted): the *arr has to fetch it from predatarr.",
+        "operationId": "send_found_release",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendSearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/search/{id}": {
       "get": {
         "tags": [
@@ -9367,6 +9776,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/send-targets": {
+      "get": {
+        "tags": [
+          "download-clients"
+        ],
+        "summary": "Where a release can be sent now. The GUI shows its Send buttons only when this is not empty.",
+        "operationId": "send_targets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendTargets"
                 }
               }
             }
@@ -13574,6 +14003,34 @@
         },
         "additionalProperties": false
       },
+      "BackupDownloadClient": {
+        "type": "object",
+        "description": "A download client without its address and key (docs/specs/nzb-library.md, \"Sending a release on\").",
+        "required": [
+          "name",
+          "kind",
+          "enabled"
+        ],
+        "properties": {
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "Restore matches an existing client by this name and kind, and sets its category and switch."
+          }
+        },
+        "additionalProperties": false
+      },
       "BackupIndexer": {
         "type": "object",
         "description": "An indexer without its API key and outbound proxy.",
@@ -15601,6 +16058,13 @@
             ],
             "description": "The discovery settings object, if any were saved."
           },
+          "download_clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupDownloadClient"
+            },
+            "description": "Download clients (SABnzbd, NZBGet) without their addresses and keys: a restore sets the category\nand switch of the ones that exist here and lists the others as skipped."
+          },
           "exported_at": {
             "type": "integer",
             "format": "int64"
@@ -16368,6 +16832,154 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "DownloadClientIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "base_url"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean",
+            "description": "Allow an `http://` address (a client on your own network). Off: https only."
+          },
+          "base_url": {
+            "type": "string",
+            "description": "The client's address, without `/api`: `https://sab.lan:8090/sabnzbd`."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The category the downloads land in; empty for the client's default."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DownloadClientKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proxy_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A saved proxy to send through. If it cannot be used, nothing is sent."
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Write-only: SABnzbd's API key, or NZBGet's password. Required for a new client and whenever the\naddress, user name, kind or proxy changes; omit to keep the stored one."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NZBGet's user name (SABnzbd has none)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "DownloadClientKind": {
+        "type": "string",
+        "enum": [
+          "sabnzbd",
+          "nzbget"
+        ]
+      },
+      "DownloadClientOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "base_url",
+          "allow_http",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`sabnzbd` or `nzbget`."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last send's failure code, until one goes through."
+          },
+          "last_error_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_sent_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "proxy_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NZBGet's user name."
           }
         }
       },
@@ -20763,6 +21375,11 @@
       "InstanceSettings": {
         "type": "object",
         "properties": {
+          "allow_release_push": {
+            "type": "boolean",
+            "description": "Allow sending a saved NZB or a search result to this instance through its release push\n(docs/specs/nzb-library.md, \"Sending a release on\"). Off: it bypasses the *arr choosing.",
+            "default": false
+          },
           "batch_missing": {
             "type": "integer",
             "format": "int32",
@@ -23193,6 +23810,13 @@
           }
         }
       },
+      "MovieRule": {
+        "type": "string",
+        "enum": [
+          "none",
+          "year"
+        ]
+      },
       "MovieSuggestion": {
         "type": "object",
         "required": [
@@ -23514,6 +24138,184 @@
           }
         },
         "additionalProperties": false
+      },
+      "NzbSuggestApply": {
+        "type": "object",
+        "required": [
+          "ids",
+          "rename",
+          "folders",
+          "posters"
+        ],
+        "properties": {
+          "folders": {
+            "type": "boolean"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The entries the user chose from the preview."
+          },
+          "movie_folders": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MovieRule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "posters": {
+            "type": "boolean"
+          },
+          "rename": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NzbSuggestPreview": {
+        "type": "object",
+        "required": [
+          "items",
+          "recognised",
+          "new_folders"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NzbSuggestion"
+            }
+          },
+          "new_folders": {
+            "type": "integer",
+            "description": "Folders that would be created.",
+            "minimum": 0
+          },
+          "recognised": {
+            "type": "integer",
+            "description": "Entries read as a movie or a series, whatever would change.",
+            "minimum": 0
+          }
+        }
+      },
+      "NzbSuggestRequest": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The entries to look at; leave out for every entry (up to 5000)."
+          },
+          "movie_folders": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MovieRule",
+                "description": "What to do with movies. Series always get one folder each."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NzbSuggestResult": {
+        "type": "object",
+        "required": [
+          "renamed",
+          "moved",
+          "folders_created",
+          "posters",
+          "skipped"
+        ],
+        "properties": {
+          "folders_created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "moved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "posters": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "renamed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "description": "Changes that could not be made (a full library of folders, a cover that is not there).",
+            "minimum": 0
+          }
+        }
+      },
+      "NzbSuggestion": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "folder_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "That folder's id when it exists already; `null` means it is created on apply."
+          },
+          "folder_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder to move it to, only for an entry still in Unsorted."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`movie`, `series`, or `unknown` (nothing is proposed for those)."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name now."
+          },
+          "poster_title_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The Library title whose cover would become the poster (the entry has none yet)."
+          },
+          "suggested_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The clean name, only when it differs from the name now."
+          }
+        }
       },
       "Order": {
         "type": "string",
@@ -26249,6 +27051,8 @@
           "settings_restored",
           "clients_restored",
           "clients_skipped",
+          "download_clients_restored",
+          "download_clients_skipped",
           "series_ignores_restored",
           "series_ignores_skipped",
           "original_languages_restored",
@@ -26284,6 +27088,20 @@
           },
           "discovery_settings_restored": {
             "type": "boolean"
+          },
+          "download_clients_restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Download clients given their saved category and switch."
+          },
+          "download_clients_skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Download clients not set up here: their address and key are not in the file."
           },
           "dry_run": {
             "type": "boolean"
@@ -27407,6 +28225,229 @@
           "total_episode_count": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "SendArr": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SendClient": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SendIn": {
+        "type": "object",
+        "required": [
+          "target"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/SendTarget"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SendResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "rejections"
+        ],
+        "properties": {
+          "approved": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The *arr's verdict, for a push: it approved the release and grabbed it."
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The library entry the NZB is kept in, when a push saved it there."
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in words that are safe to show."
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "The client took the file, or the *arr answered (see `approved`)."
+          },
+          "rejections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Why the *arr did not take it, in its own words."
+          }
+        }
+      },
+      "SendSearchIn": {
+        "type": "object",
+        "required": [
+          "indexer",
+          "token",
+          "target"
+        ],
+        "properties": {
+          "indexer": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The release's indexer and token, as in `POST /stream`."
+          },
+          "target": {
+            "$ref": "#/components/schemas/SendTarget"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SendTarget": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "A download client set up under Settings.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "client"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Sonarr or Radarr, through its release push. The instance must have the push switched on.",
+            "required": [
+              "id",
+              "kind"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "arr"
+                ]
+              },
+              "origin": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The address the *arr fetches the NZB from; omit for the one `GET /send-targets` names."
+              }
+            }
+          }
+        ]
+      },
+      "SendTargets": {
+        "type": "object",
+        "required": [
+          "clients",
+          "arrs"
+        ],
+        "properties": {
+          "arrs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SendArr"
+            },
+            "description": "Instances the push is switched on for."
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SendClient"
+            },
+            "description": "Enabled download clients."
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The address the *arr is told to fetch the NZB from, as worked out for this page: the configured\npublic origin, else the address the page was opened at."
+          }
+        }
+      },
+      "SendTestResult": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in words that are safe to show."
+          },
+          "ok": {
+            "type": "boolean"
           }
         }
       },

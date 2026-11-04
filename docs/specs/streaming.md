@@ -326,13 +326,14 @@ it, or a reason it cannot be played.
    through its `ArticleFile`; `assemble` chains the pieces; the largest inner file that sniffs as
    EBML/MP4 wins and becomes a `Composite` over the volumes.
 5. **Split files** (`.001`, `.002`…, first piece sniffs as media): `Composite::concat`.
+6. **ZIP files** (§40.1): the entries of a posted ZIP; a stored one is a window on the file, a deflated one is decoded in order.
 
 Deferred: matching obfuscated RAR4 volumes to their order through PAR2 file descriptions (needs an
 MD5 of each file's first 16 KiB). RAR5 carries its volume numbers, and the common RAR4 posts keep
 their names or their NZB order, so these cases are the exception.
 
 Errors name the reason shown to the user: `NoMedia` (lists what was found), `Unsupported`
-(encrypted/solid RAR, 7z, ZIP, AVI), `Incomplete` (a RAR volume or the start of a file is
+(encrypted/solid RAR, an encrypted ZIP, AVI), `Incomplete` (a RAR volume or the start of a file is
 missing), `Corrupt`.
 
 ## 8. M3 in detail (written before the code): the remuxer
@@ -2519,9 +2520,40 @@ Fixtures: `tests/fixtures/chapters/gen.sh`. Not run in a real browser: the strip
 - **Vorbis** is not offered: no browser plays Vorbis inside fragmented MP4 or TS, and converting it needs a
   Vorbis decoder (floor, residue and MDCT stages) that does not exist here. A film whose only sound is
   Vorbis plays without sound; the audio menu does not list it.
-- **Video in a ZIP** release: not built. The ZIP reader (`vfs::zip`) opens stored and deflate entries for
-  EPUB, but a release's video path (`vfs::release`, packing kinds) has no ZIP packing; adding one means
-  a new `Packing`, seek-by-stored-entry and decompress-from-start for deflate, and encrypted ZIP refused
-  unless the typed-password flow (§18.5) covers it. Left open.
+- **Video in a ZIP** release: built (2026-11-04), see §40.1.
 - **Disc images** (ISO, BIN/CUE, VIDEO_TS, BDMV) are out of scope: they hold menus, several titles and
   protected or navigation-dependent streams that a segment copier cannot play.
+
+### 40.1 Video in a ZIP release
+
+A release can post its film inside one ZIP file (`film.zip`, usually with the files of the disc or the
+scene's `.nfo`). `vfs::release` opens a posted file that sniffs as ZIP (`PK\x03\x04`) with the ZIP reader
+(`vfs::zip`), lists its entries as the release's files, and plays the largest video among them like one
+from a RAR or 7z archive (`Packing::Zip`, shown as `zip`). It is tried after RAR and 7z, so a release that
+also holds those keeps its old behaviour.
+
+What plays, honestly:
+
+| In the ZIP | Plays | Why |
+|---|---|---|
+| A **stored** entry (method 0), the usual case: video does not compress | Yes, seeking as cheaply as in the posted file | The entry is a window on the posted file (`Extent`); a seek reads the articles it needs and no others |
+| A **deflated** entry (method 8) | Yes, if the container can be read from the front: MP4 with the index first (`faststart`), MPEG-TS, AVI and FLV, and Matroska (the Cues are read from the end, which costs a decode of the whole entry once). A seek ahead decodes and discards; a seek behind the 8 MiB window decodes again from the start | `seqread` (`SeqFile`), the same machinery as a compressed RAR or 7z member. It is slow on a big film and the stream's progress says so (`compressed`) |
+| **ZIP64** (a film past 4 GiB, or more than 65 535 entries) | Yes | Read from the ZIP64 end record and extra fields (this also lets the EPUB reader open them) |
+| **Encrypted** (traditional or AES) | No: "an encrypted ZIP archive" | Decrypting needs a typed password and a second cipher; not built. ZIP's traditional encryption is also broken. Release the archive from the password at the source, or use RAR or 7z, which are supported with a key |
+| Another compression method (bzip2, LZMA, zstd, deflate64) | No: "ZIP: a compression method" | Not built; a video rarely uses them |
+| An archive in several parts (`.z01`, `.zip.001`) | No | Several-part ZIPs are refused by the reader; a plain split `.zip.001`… is joined as a file but not opened |
+| A `.epub` | Not a film: left for the file browser | A book is a ZIP by name |
+| Bytes that only look like a ZIP (`PK` and nothing after) | Stay a plain file; the release then says "the release is a zip archive" as before | |
+
+Limits: at most 8 ZIP files of a release are opened and the 64 largest entries of each are looked into (one
+read for the first kilobyte of each, to tell what it is); more is reported as `truncated`. The central
+directory is read in one piece (4 MiB at most, 10 000 entries at most). Every size, count and offset is
+checked against the file it came from, and a deflated entry is inflated only up to the size the directory
+declares. The CRC-32 is checked when a whole entry is read (the EPUB path), not when a player reads part of
+one: every posted article carries its own yEnc checksum already.
+
+Tests: `vfs::zip` (stored window and seeks, deflate by decoding, ZIP64 end record and extra fields, refusals,
+corruption sweep), `vfs::release` (stored film among other files, deflated film, ZIP64 film, encrypted
+refusal, a ZIP of documents listed and an `.epub` left alone, junk that stays a plain file). Not verified: a
+real 8 GB ZIP release on a real provider, and the player's behaviour on a deflated Matroska film (the unit
+tests read bytes, no browser played one).

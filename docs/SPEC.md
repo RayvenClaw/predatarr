@@ -18,7 +18,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 |---|---|---|---|
 | Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
-| Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases itself (§6.3) |
+| Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)), sending one release the user picked to a download client or an *arr's release push, opt-in and off by default (§6.3, [feature spec](specs/nzb-library.md#sending-a-release-on)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases on its own (§6.3) |
 | Auth | local users (all admin), optional TOTP with recovery codes, reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
@@ -526,6 +526,16 @@ Interactive search (`GET /release`) plus a push-grab would let predatarr pick a 
 profile doesn't rate. The *arr then rejects the import as "not an upgrade", and the download sits
 in the queue. Fixing the profile (§6.2) is the only path that holds. Release availability is shown by
 a read-only release check (§6.4).
+
+**Exception, opt-in and off by default (2026-11-04).** predatarr still never picks a release for the
+hunt. But a person who found a release in the manual search, or saved it in the NZB library, may now send
+that one release on: to SABnzbd or NZBGet through their HTTP APIs, or to Sonarr or Radarr through
+`POST /api/v3/release/push` ([feature spec](specs/nzb-library.md#sending-a-release-on)). Why it was a
+non-goal and why it is allowed now: a person does the same by hand on the indexer's page, and the push
+is their choice of one release, not an automatic one. What it costs is the rule above: a pushed release skips
+the *arr's search and its choice. So it is off until the user adds a download client or switches the push on
+for an instance (`allow_release_push`, default off, never switched on by a restore), the dialog says so, and
+the *arr's own decision (approved, or why not) is shown, never hidden.
 
 ### 6.4 Release check: is a fix out there?
 

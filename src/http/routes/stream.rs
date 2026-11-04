@@ -96,7 +96,12 @@ pub(super) async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>,
 
 /// Fetches the NZB inside the session, counting against the indexer's grab budget like a manual
 /// download and logged the same way.
-async fn fetch_nzb(st: AppState, ix: IndexerRow, url: String, title: Option<String>) -> Result<Fetched, StreamFailure> {
+pub(super) async fn fetch_nzb(
+    st: AppState,
+    ix: IndexerRow,
+    url: String,
+    title: Option<String>,
+) -> Result<Fetched, StreamFailure> {
     let started = Instant::now();
     // Some indexers put the key at the end of the release title: `Release.Name{{key}}`. It is used for
     // the archive and kept out of the request log.
