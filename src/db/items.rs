@@ -523,6 +523,7 @@ pub async fn stats_of(
 pub struct PreviewRow {
     pub id: i64,
     pub instance_id: i64,
+    pub quality_profile_id: Option<i64>,
     pub kind: String,
     pub title: String,
     pub season: Option<i64>,
@@ -542,7 +543,7 @@ pub fn preview_rows(
     instance: Option<i64>,
 ) -> impl futures_util::Stream<Item = Result<PreviewRow, sqlx::Error>> + Send + '_ {
     sqlx::query_as(
-        "SELECT id, instance_id, kind, title, season, episode, monitored, available, original_lang, file_json, \
+        "SELECT id, instance_id, quality_profile_id, kind, title, season, episode, monitored, available, original_lang, file_json, \
          audio_langs, sub_langs FROM item WHERE (?1 IS NULL OR instance_id = ?1) \
          ORDER BY sort_title, season, episode, id",
     )

@@ -14,6 +14,7 @@ export const MAX_ALTERNATIVES = 8;
 export const MAX_LANGS = 16;
 export const NAME_MAX = 64;
 export const RESOLUTIONS = [480, 576, 720, 1080, 2160] as const;
+export const MAX_CF_SCORE = 1_000_000;
 
 export interface RuleModel {
   enabled: boolean;
@@ -39,6 +40,10 @@ export interface TargetModel {
   alternatives: AltModel[];
   useArrCutoff: boolean;
   minResolution: number | null;
+  /** Custom-format score floor as typed; empty means none. */
+  minCfScore: string;
+  meetsCutoffScore: boolean;
+  rejectLowSources: boolean;
   undeterminedAudio: UndeterminedAudio;
   /** Unclear subtitle data (an untagged track, external files not read yet). */
   undeterminedSubtitles: UndeterminedSubtitles;
@@ -68,7 +73,7 @@ export function emptyAlt(): AltModel {
 export const ENGLISH_HOUSEHOLD: TargetDef = {
   name: "English household",
   accept: [{ audio: { any_of: ["eng"] } }],
-  quality: { use_arr_cutoff: true, min_resolution: null },
+  quality: { use_arr_cutoff: true, min_resolution: null, reject_low_sources: true },
   undetermined_audio: "unknown",
   undetermined_subtitles: "fail",
 };
@@ -95,11 +100,23 @@ export function fromDef(def: TargetDef): TargetModel {
     }),
     useArrCutoff: def.quality?.use_arr_cutoff ?? true,
     minResolution: def.quality?.min_resolution ?? null,
+    minCfScore: def.quality?.min_cf_score == null ? "" : String(def.quality.min_cf_score),
+    meetsCutoffScore: def.quality?.meets_cutoff_score ?? false,
+    // Absent on targets saved before the setting existed: those keep accepting every source.
+    rejectLowSources: def.quality?.reject_low_sources ?? false,
     undeterminedAudio: def.undetermined_audio ?? "unknown",
     // Absent on targets saved before the setting existed: those keep "unknown".
     undeterminedSubtitles: def.undetermined_subtitles ?? "unknown",
     upgradeUntil: def.upgrade_until ?? null,
   };
+}
+
+/** The typed score floor as a whole number in range, else `null`. */
+export function cfScore(raw: string): number | null {
+  const t = raw.trim();
+  if (!/^-?\d{1,7}$/.test(t)) return null;
+  const n = Number(t);
+  return Math.abs(n) <= MAX_CF_SCORE ? n : null;
 }
 
 /** `upgradeUntil` if it still leaves a later alternative to fall back on, else `null`. */
@@ -125,7 +142,13 @@ export function toDef(m: TargetModel): TargetDef {
       }
       return alt;
     }),
-    quality: { use_arr_cutoff: m.useArrCutoff, min_resolution: m.minResolution },
+    quality: {
+      use_arr_cutoff: m.useArrCutoff,
+      min_resolution: m.minResolution,
+      ...(cfScore(m.minCfScore) !== null && { min_cf_score: cfScore(m.minCfScore) }),
+      ...(m.meetsCutoffScore && { meets_cutoff_score: true }),
+      reject_low_sources: m.rejectLowSources,
+    },
     undetermined_audio: m.undeterminedAudio,
     undetermined_subtitles: m.undeterminedSubtitles,
     ...(upgradeUntil !== null && { upgrade_until: upgradeUntil }),
@@ -144,6 +167,7 @@ export interface AltProblem {
 export interface Problems {
   name?: string;
   form?: string;
+  cfScore?: string;
   /** Per alternative index. */
   alts: (AltProblem | undefined)[];
 }
@@ -163,6 +187,8 @@ export function validate(m: TargetModel): Problems {
   const name = m.name.trim();
   if (!name) p.name = "Enter a name.";
   else if (name.length > NAME_MAX) p.name = `At most ${NAME_MAX} characters.`;
+  if (m.minCfScore.trim() && cfScore(m.minCfScore) === null)
+    p.cfScore = `A whole number from -${MAX_CF_SCORE} to ${MAX_CF_SCORE}.`;
   if (m.alternatives.length < 1 || m.alternatives.length > MAX_ALTERNATIVES) {
     p.form = `A target needs 1–${MAX_ALTERNATIVES} alternatives.`;
   }
@@ -187,4 +213,5 @@ export function validate(m: TargetModel): Problems {
   return p;
 }
 
-export const hasProblems = (p: Problems) => !!(p.name || p.form || p.alts.some(Boolean));
+export const hasProblems = (p: Problems) =>
+  !!(p.name || p.form || p.cfScore || p.alts.some(Boolean));

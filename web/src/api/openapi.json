@@ -22519,6 +22519,18 @@
       "QualityRule": {
         "type": "object",
         "properties": {
+          "meets_cutoff_score": {
+            "type": "boolean",
+            "description": "Violation iff the file's custom-format score is below the quality profile's\n`cutoffFormatScore` (when that is above 0): the point where the *arr stops upgrading on\ncustom formats."
+          },
+          "min_cf_score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Violation iff the file's custom-format score is below this (SPEC §4.1). Judged only for a\nfile whose score the *arr reported."
+          },
           "min_resolution": {
             "type": [
               "integer",
@@ -22527,6 +22539,13 @@
             "format": "int32",
             "description": "480, 576, 720, 1080 or 2160.",
             "minimum": 0
+          },
+          "reject_low_sources": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Violation iff the file is a CAM, telesync, telecine, workprint or screener (DVDSCR)\nrelease, from the *arr's quality source and name. Absent on targets saved before the\nsetting existed, which keep `false`; a new target created without it gets `true`."
           },
           "use_arr_cutoff": {
             "type": "boolean",
@@ -22544,8 +22563,35 @@
           "resolution"
         ],
         "properties": {
+          "cf_score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The file's custom-format score, when the *arr reported one."
+          },
           "cutoff_not_met": {
             "type": "boolean"
+          },
+          "cutoff_score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The profile's cutoff format score, when the target asks to meet it."
+          },
+          "low_source": {
+            "type": "boolean",
+            "description": "The file is a camera, telesync, telecine, workprint or screener source."
+          },
+          "min_cf_score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "min_resolution": {
             "type": [

@@ -23,7 +23,7 @@ vi.mock("./model", async (original) => ({
         subtitles: { any_of: ["deu"], source: "any", forced: "exclude", sdh: "include" },
       },
     ],
-    quality: { use_arr_cutoff: true, min_resolution: null },
+    quality: { use_arr_cutoff: true, min_resolution: null, reject_low_sources: true },
     undetermined_audio: "unknown",
     undetermined_subtitles: "fail",
   },
@@ -105,6 +105,23 @@ function pickLanguage(scope: HTMLElement, label: string, query: string, option: 
 describe("target model", () => {
   it("round-trips the SPEC §4.1 example", () => {
     expect(toDef(fromDef(ENGLISH_HOUSEHOLD))).toEqual(ENGLISH_HOUSEHOLD);
+  });
+
+  it("keeps accepting every source on a target saved before the setting, and checks the score", () => {
+    const { reject_low_sources: _, ...quality } = ENGLISH_HOUSEHOLD.quality ?? {};
+    const old = fromDef({ ...ENGLISH_HOUSEHOLD, quality });
+    expect(old.rejectLowSources).toBe(false);
+    expect(fromDef(ENGLISH_HOUSEHOLD).rejectLowSources).toBe(true);
+    const m = fromDef(ENGLISH_HOUSEHOLD);
+    m.minCfScore = "12x";
+    expect(validate(m).cfScore).toBeTruthy();
+    m.minCfScore = "2000000";
+    expect(validate(m).cfScore).toBeTruthy();
+    m.minCfScore = " -15 ";
+    expect(validate(m).cfScore).toBeUndefined();
+    expect(toDef(m).quality?.min_cf_score).toBe(-15);
+    m.minCfScore = "";
+    expect(toDef(m).quality).not.toHaveProperty("min_cf_score");
   });
 
   it("keeps unclear subtitles unknown on a target saved before the setting", () => {
@@ -361,6 +378,11 @@ describe("target builder", () => {
 
     fireEvent.click(screen.getByLabelText("Use the *arr's cutoff"));
     fireEvent.change(screen.getByLabelText("Minimum resolution"), { target: { value: "1080" } });
+    fireEvent.change(screen.getByLabelText("Minimum custom-format score"), {
+      target: { value: "-20" },
+    });
+    fireEvent.click(screen.getByLabelText("Meet the profile's cutoff score"));
+    fireEvent.click(screen.getByLabelText("Reject CAM, telesync and screener releases"));
     fireEvent.change(screen.getByLabelText("Undetermined audio"), {
       target: { value: "assume_original" },
     });
@@ -382,7 +404,13 @@ describe("target builder", () => {
           },
         },
       ],
-      quality: { use_arr_cutoff: false, min_resolution: 1080 },
+      quality: {
+        use_arr_cutoff: false,
+        min_resolution: 1080,
+        min_cf_score: -20,
+        meets_cutoff_score: true,
+        reject_low_sources: false,
+      },
       undetermined_audio: "assume_original",
       undetermined_subtitles: "unknown",
     });

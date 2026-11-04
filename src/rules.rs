@@ -154,6 +154,30 @@ pub struct QualityRule {
     /// 480, 576, 720, 1080 or 2160.
     #[serde(default)]
     pub min_resolution: Option<u32>,
+    /// Violation iff the file's custom-format score is below this (SPEC §4.1). Judged only for a
+    /// file whose score the *arr reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_cf_score: Option<i64>,
+    /// Violation iff the file's custom-format score is below the quality profile's
+    /// `cutoffFormatScore` (when that is above 0): the point where the *arr stops upgrading on
+    /// custom formats.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub meets_cutoff_score: bool,
+    /// Violation iff the file is a CAM, telesync, telecine, workprint or screener (DVDSCR)
+    /// release, from the *arr's quality source and name. Absent on targets saved before the
+    /// setting existed, which keep `false`; a new target created without it gets `true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reject_low_sources: Option<bool>,
+}
+
+/// Widest custom-format score a target may ask for.
+pub const MAX_CF_SCORE: i64 = 1_000_000;
+
+/// Whether the *arr's quality marks a pre-release or camera source: `source` is Radarr's
+/// `cam`, `telesync`, `telecine` or `workprint`; a screener is a `dvd` source named DVDSCR.
+pub fn low_source(q: &QualityInfo) -> bool {
+    matches!(q.source.to_ascii_lowercase().as_str(), "cam" | "telesync" | "telecine" | "workprint")
+        || q.name.eq_ignore_ascii_case("DVDSCR")
 }
 
 fn yes() -> bool {
@@ -162,7 +186,13 @@ fn yes() -> bool {
 
 impl Default for QualityRule {
     fn default() -> Self {
-        Self { use_arr_cutoff: true, min_resolution: None }
+        Self {
+            use_arr_cutoff: true,
+            min_resolution: None,
+            min_cf_score: None,
+            meets_cutoff_score: false,
+            reject_low_sources: None,
+        }
     }
 }
 
@@ -256,6 +286,9 @@ impl TargetDef {
             && !RESOLUTIONS.contains(&r)
         {
             return Err("min_resolution must be 480, 576, 720, 1080 or 2160.");
+        }
+        if self.quality.min_cf_score.is_some_and(|n| !(-MAX_CF_SCORE..=MAX_CF_SCORE).contains(&n)) {
+            return Err("min_cf_score must be between -1000000 and 1000000.");
         }
         if let Some(n) = self.upgrade_until
             && (n == 0 || usize::from(n) > self.accept.len())
@@ -414,11 +447,14 @@ fn langs_of<'a>(tracks: impl Iterator<Item = &'a Track>) -> Vec<Lang> {
 }
 
 /// Item facts the evaluator needs besides the file.
+#[derive(Default)]
 pub struct Facts<'a> {
     pub monitored: bool,
     pub available: bool,
     pub original: Option<Lang>,
     pub file: Option<&'a FileEvidence>,
+    /// The item's quality profile's `cutoffFormatScore`, when it has one above 0.
+    pub cutoff_score: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -511,6 +547,17 @@ pub struct QualityTrace {
     pub use_arr_cutoff: bool,
     pub resolution: u32,
     pub min_resolution: Option<u32>,
+    /// The file's custom-format score, when the *arr reported one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cf_score: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_cf_score: Option<i64>,
+    /// The profile's cutoff format score, when the target asks to meet it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff_score: Option<i64>,
+    /// The file is a camera, telesync, telecine, workprint or screener source.
+    #[serde(default)]
+    pub low_source: bool,
 }
 
 /// The "why" behind a finding, shown in the item drawer.
@@ -683,7 +730,7 @@ fn judge(target: &TargetDef, facts: &Facts<'_>, policy: Policy, unclear: Unclear
         alternatives.push(AlternativeTrace { result, clauses });
     }
 
-    let quality = quality_check(&target.quality, file);
+    let quality = quality_check(&target.quality, file, facts.cutoff_score);
     let mut bits = 0;
     if preferred == Tri::Fail {
         bits |= if audio_ok_subs_missing { kinds::SUBTITLE } else { kinds::AUDIO };
@@ -845,7 +892,7 @@ fn subtitle_clause(
     (ClauseTrace { clause: "subtitles".into(), mode: mode_name.into(), result, langs }, unclear_used)
 }
 
-fn quality_check(rule: &QualityRule, file: &FileEvidence) -> QualityTrace {
+fn quality_check(rule: &QualityRule, file: &FileEvidence, cutoff_score: Option<i64>) -> QualityTrace {
     let cutoff = if rule.use_arr_cutoff && file.cutoff_not_met { Tri::Fail } else { Tri::Pass };
     let resolution = match rule.min_resolution {
         None => Tri::Pass,
@@ -853,12 +900,26 @@ fn quality_check(rule: &QualityRule, file: &FileEvidence) -> QualityTrace {
         Some(min) if file.quality.resolution < min => Tri::Fail,
         Some(_) => Tri::Pass,
     };
+    // A score only counts when the *arr reported it: 0 also means "not scored".
+    let asks_cutoff = rule.meets_cutoff_score && cutoff_score.is_some_and(|c| c > 0);
+    let score = |floor: i64| match (file.scored, file.cf_score < floor) {
+        (false, _) => Tri::Unknown,
+        (true, true) => Tri::Fail,
+        (true, false) => Tri::Pass,
+    };
+    let min_score = rule.min_cf_score.map_or(Tri::Pass, score);
+    let meets_cutoff = if asks_cutoff { score(cutoff_score.unwrap_or(0)) } else { Tri::Pass };
+    let low = rule.reject_low_sources == Some(true) && low_source(&file.quality);
     QualityTrace {
-        result: cutoff.and(resolution),
+        result: cutoff.and(resolution).and(min_score).and(meets_cutoff).and(if low { Tri::Fail } else { Tri::Pass }),
         cutoff_not_met: file.cutoff_not_met,
         use_arr_cutoff: rule.use_arr_cutoff,
         resolution: file.quality.resolution,
         min_resolution: rule.min_resolution,
+        cf_score: file.scored.then_some(file.cf_score),
+        min_cf_score: rule.min_cf_score,
+        cutoff_score: cutoff_score.filter(|_| asks_cutoff),
+        low_source: low,
     }
 }
 
@@ -897,7 +958,7 @@ mod tests {
     }
 
     fn eval(target: &TargetDef, f: Option<&FileEvidence>, original: &str, available: bool) -> Finding {
-        let facts = Facts { monitored: true, available, original: Some(lang(original)), file: f };
+        let facts = Facts { monitored: true, available, original: Some(lang(original)), file: f, ..Facts::default() };
         evaluate(Some(target), &facts, Policy { monitored_only: true, skip_unreleased: true })
     }
 
@@ -987,7 +1048,8 @@ mod tests {
     fn exclusions_take_precedence() {
         let t = spec_target();
         let f = file("fre");
-        let facts = |monitored, available| Facts { monitored, available, original: None, file: Some(&f) };
+        let facts =
+            |monitored, available| Facts { monitored, available, original: None, file: Some(&f), ..Facts::default() };
         let on = Policy { monitored_only: true, skip_unreleased: true };
         assert_eq!(evaluate(None, &facts(true, true), on).trace.excluded.as_deref(), Some("tag"));
         assert_eq!(evaluate(Some(&t), &facts(false, true), on).trace.excluded.as_deref(), Some("unmonitored"));
@@ -999,7 +1061,7 @@ mod tests {
     fn original_unknown_makes_clause_unknown() {
         let t = spec_target();
         let f = file("eng");
-        let facts = Facts { monitored: true, available: true, original: None, file: Some(&f) };
+        let facts = Facts { monitored: true, available: true, original: None, file: Some(&f), ..Facts::default() };
         let r = evaluate(Some(&t), &facts, Policy { monitored_only: true, skip_unreleased: true });
         // alt1 fails (no deu); alt2 audio $original unknown → alt2 Unknown AND Fail(subs) = Fail.
         assert_eq!(r.trace.alternatives[1].clauses[0].result, Tri::Unknown);
@@ -1191,6 +1253,82 @@ mod tests {
         f.cutoff_not_met = true;
         let t = spec_target();
         assert_eq!(kinds::names(eval(&t, Some(&f), "eng", true).kinds), ["quality", "audio"]);
+    }
+
+    #[test]
+    fn custom_format_score_and_source_rules() {
+        let mut t = spec_target();
+        t.quality.use_arr_cutoff = false;
+        let scored = |score: i64, source: &str, name: &str| {
+            let mut f = file("ger");
+            f.scored = true;
+            f.cf_score = score;
+            f.quality.source = source.into();
+            f.quality.name = name.into();
+            f
+        };
+        let kinds_of = |t: &TargetDef, f: &FileEvidence, cutoff: Option<i64>| {
+            let facts =
+                Facts { monitored: true, available: true, file: Some(f), cutoff_score: cutoff, ..Facts::default() };
+            let r = evaluate(Some(t), &facts, Policy { monitored_only: true, skip_unreleased: true });
+            (r.status, kinds::names(r.kinds), r.trace.quality.unwrap())
+        };
+        // Floor: below it is a quality violation, at it is fine, unscored is unknown.
+        t.quality.min_cf_score = Some(100);
+        assert_eq!(kinds_of(&t, &scored(99, "bluray", "Bluray-1080p"), None).0, Status::Violation);
+        assert_eq!(kinds_of(&t, &scored(99, "bluray", "Bluray-1080p"), None).1, ["quality"]);
+        assert_eq!(kinds_of(&t, &scored(100, "bluray", "Bluray-1080p"), None).0, Status::Ok);
+        let mut unscored = scored(0, "bluray", "Bluray-1080p");
+        unscored.scored = false;
+        assert_eq!(kinds_of(&t, &unscored, None).0, Status::Unknown);
+        t.quality.min_cf_score = None;
+        // Profile cutoff: only with a cutoff above 0.
+        t.quality.meets_cutoff_score = true;
+        assert_eq!(kinds_of(&t, &scored(40, "web", "WEBDL-1080p"), Some(50)).0, Status::Violation);
+        assert_eq!(kinds_of(&t, &scored(50, "web", "WEBDL-1080p"), Some(50)).0, Status::Ok);
+        assert_eq!(kinds_of(&t, &scored(0, "web", "WEBDL-1080p"), None).0, Status::Ok, "no cutoff to meet");
+        assert_eq!(kinds_of(&t, &scored(0, "web", "WEBDL-1080p"), Some(0)).0, Status::Ok);
+        let trace = kinds_of(&t, &scored(40, "web", "WEBDL-1080p"), Some(50)).2;
+        assert_eq!((trace.cf_score, trace.cutoff_score), (Some(40), Some(50)));
+        t.quality.meets_cutoff_score = false;
+        // Sources: off unless asked for.
+        let cam = scored(0, "cam", "CAM");
+        assert_eq!(kinds_of(&t, &cam, None).0, Status::Ok);
+        t.quality.reject_low_sources = Some(false);
+        assert_eq!(kinds_of(&t, &cam, None).0, Status::Ok);
+        t.quality.reject_low_sources = Some(true);
+        for (source, name) in [
+            ("cam", "CAM"),
+            ("telesync", "TELESYNC"),
+            ("telecine", "TELECINE"),
+            ("workprint", "WORKPRINT"),
+            ("dvd", "DVDSCR"),
+        ] {
+            let (status, kinds, trace) = kinds_of(&t, &scored(0, source, name), None);
+            assert_eq!((status, kinds, trace.low_source), (Status::Violation, vec!["quality"], true), "{name}");
+        }
+        for (source, name) in [
+            ("dvd", "DVD"),
+            ("dvd", "Regional"),
+            ("bluray", "Bluray-1080p"),
+            ("web", "WEBRip-720p"),
+            ("unknown", "Unknown"),
+        ] {
+            assert_eq!(kinds_of(&t, &scored(0, source, name), None).0, Status::Ok, "{name}");
+        }
+        // Validation and the round trip.
+        t.quality.min_cf_score = Some(MAX_CF_SCORE + 1);
+        assert!(t.validate().is_err());
+        t.quality.min_cf_score = Some(-5);
+        t.validate().unwrap();
+        let json = serde_json::to_value(&t).unwrap();
+        assert_eq!(json["quality"]["min_cf_score"], -5);
+        assert!(json["quality"].get("meets_cutoff_score").is_none());
+        let old: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "old", "accept": [{ "audio": { "any_of": ["de"] } }], "quality": { "use_arr_cutoff": true }
+        }))
+        .unwrap();
+        assert_eq!(old.quality.reject_low_sources, None, "an old target keeps today's behaviour");
     }
 
     #[test]

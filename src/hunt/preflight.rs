@@ -119,6 +119,20 @@ impl Preflight {
         self
     }
 
+    /// The profile's `cutoffFormatScore`, when it has one above 0.
+    pub fn cutoff_score(&self, profile_id: Option<i64>) -> Option<i64> {
+        profile_id.and_then(|id| self.profiles.get(&id)).map(|p| p.cutoff_format_score).filter(|c| *c > 0)
+    }
+
+    /// Every profile's cutoff score above 0, by profile id.
+    pub fn cutoff_scores(&self) -> HashMap<i64, i64> {
+        self.profiles
+            .iter()
+            .filter(|(_, p)| p.cutoff_format_score > 0)
+            .map(|(id, p)| (*id, p.cutoff_format_score))
+            .collect()
+    }
+
     /// Custom formats in `p` with score > 0 that match `lang`.
     fn language_formats(&self, p: &QualityProfile, lang: Lang) -> Vec<String> {
         let Some(ids) = self.lang_ids.get(&lang) else { return vec![] };
@@ -339,7 +353,7 @@ mod tests {
             cutoff_not_met,
             ..FileEvidence::default()
         };
-        let facts = Facts { monitored: true, available: true, original: None, file: Some(&f) };
+        let facts = Facts { monitored: true, available: true, original: None, file: Some(&f), ..Facts::default() };
         (evaluate(Some(t), &facts, Policy { monitored_only: true, skip_unreleased: true }), f)
     }
 

@@ -137,6 +137,9 @@ to log. Redirects are not followed.
 | `subtitles.sdh` | `include`, `exclude` | `include` |
 | `quality.use_arr_cutoff` | violation iff `qualityCutoffNotMet` | `true` |
 | `quality.min_resolution` | `null`, 480, 576, 720, 1080, 2160 | `null` |
+| `quality.min_cf_score` | `null`, or a whole number from -1000000 to 1000000: violation `quality` iff the file's custom-format score is lower. Judged only for a file whose score the *arr reported (else `unknown`) | `null` |
+| `quality.meets_cutoff_score` | violation `quality` iff the file's score is below its quality profile's `cutoffFormatScore` (ignored while that is 0), the point where the *arr stops upgrading on custom formats | `false` |
+| `quality.reject_low_sources` | violation `quality` iff the *arr's quality source is `cam`, `telesync`, `telecine` or `workprint`, or its name is `DVDSCR` | `false`; a target created without it gets `true` |
 | `undetermined_audio` | `unknown`, `assume_original`, `fail` | `unknown` |
 | `undetermined_subtitles` | `unknown`, `fail`: what a wanted subtitle language counts as when nothing matched it and the subtitle data is unclear | `fail` for a new target; a target saved before the setting existed has no value and keeps `unknown` |
 | `upgrade_until` | `null`, or 1 – number of alternatives: keep hunting until one of alternatives 1–N passes | `null` |
@@ -423,6 +426,9 @@ of spending indexer hits:
 | `profile_ignores_language` | audio/subtitle finding, and no custom format in the profile has a Language condition for the required language with score > 0 and a reachable `cutoffFormatScore` |
 | `cutoff_below_target` | `quality.min_resolution` above the profile's cutoff quality |
 | `extras_not_imported` | subtitle clause with `source ≠ embedded` while `importExtraFiles` is off or the extension isn't listed (warning only; doesn't block) |
+
+A `min_cf_score` or `meets_cutoff_score` the profile's custom formats cannot reach is not blocked here:
+the hunt tries until `max_attempts`, then gives up like any other item.
 
 The Instances page shows the preflight matrix (profile × required language) with the fix for each
 row.

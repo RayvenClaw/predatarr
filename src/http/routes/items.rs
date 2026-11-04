@@ -383,7 +383,10 @@ pub async fn get_item(
     let resolver = Resolver::load(&st.db, row.instance_id).await?;
     let tag_ids: Vec<i64> = serde_json::from_str(&row.tags_json).unwrap_or_default();
     let original = row.original_lang.as_deref().and_then(Lang::parse);
-    let facts = Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref() };
+    let meta = crate::hunt::sync::Meta::from_cache(db::get_cache(&st.db, row.instance_id).await?.as_ref());
+    let cutoff_score = crate::hunt::preflight::Preflight::new(&meta).cutoff_score(row.quality_profile_id);
+    let facts =
+        Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref(), cutoff_score };
     let mut wanted = Wanted::default();
     let (target, trace) = match resolver.resolve(&tag_ids, SeriesType::of(row.series_type.as_deref())) {
         Resolved::Target(id, def) => {
@@ -400,7 +403,6 @@ pub async fn get_item(
         _ => ("series", row.series_arr_id.unwrap_or(0)),
     };
     let original_override = crate::db::overrides::original(&st.db, row.instance_id, title_kind, title_arr).await?;
-    let meta = crate::hunt::sync::Meta::from_cache(db::get_cache(&st.db, row.instance_id).await?.as_ref());
     let tags = tag_ids
         .iter()
         .map(|id| meta.tags.iter().find(|t| t.id == *id).map_or_else(|| format!("#{id}"), |t| t.label.clone()))

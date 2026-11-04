@@ -641,6 +641,60 @@ async fn a_waiver_takes_kinds_off_and_an_accepted_file_clears_when_it_changes() 
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }
 
+/// SPEC §4.1: a new target rejects camera sources unless it says otherwise, an old one keeps
+/// accepting them, and a score floor makes a low-scored file a quality violation.
+#[tokio::test]
+async fn quality_rules_judge_the_source_and_the_custom_format_score() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let mut def = arr::spec_target();
+    def["accept"][1]["subtitles"]["source"] = json!("embedded");
+    let target = c.create_target(def.clone()).await;
+    let made = c.get(&format!("/api/v1/targets/{target}")).await.body;
+    assert_eq!(made["definition"]["quality"]["reject_low_sources"], true, "a new target gets the better default");
+    c.radarr(&server.uri(), target).await;
+    let dual = c.get("/api/v1/items?q=Dual").await.body["items"][0]["id"].as_i64().unwrap();
+    async fn status(c: &Ctx, item: i64) -> Value {
+        c.get(&format!("/api/v1/items/{item}")).await.body["item"].clone()
+    }
+    async fn put(c: &Ctx, target: i64, def: Value) -> Resp {
+        c.send(Method::PUT, &format!("/api/v1/targets/{target}"), def).await
+    }
+    assert_eq!(status(&c, dual).await["status"], "ok");
+
+    sqlx::query("UPDATE item SET file_json = json_set(file_json, '$.quality.source', 'cam', '$.quality.name', 'CAM') WHERE id = ?")
+        .bind(dual)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    def["quality"] = json!({ "use_arr_cutoff": true, "reject_low_sources": true });
+    assert_eq!(put(&c, target, def.clone()).await.status, StatusCode::OK);
+    let item = status(&c, dual).await;
+    assert_eq!((item["status"].clone(), item["kinds"].clone()), (json!("violation"), json!(["quality"])));
+
+    // Saved explicitly without it (as an old target is): the camera copy is accepted.
+    def["quality"] = json!({ "use_arr_cutoff": true, "min_resolution": null, "reject_low_sources": false });
+    assert_eq!(put(&c, target, def.clone()).await.status, StatusCode::OK);
+    assert_eq!(status(&c, dual).await["status"], "ok");
+
+    // A score floor above what the file scored.
+    def["quality"]["min_cf_score"] = json!(5000);
+    assert_eq!(put(&c, target, def.clone()).await.status, StatusCode::OK);
+    let detail = c.get(&format!("/api/v1/items/{dual}")).await.body;
+    let scored: Option<i64> = sqlx::query_scalar("SELECT json_extract(file_json, '$.scored') FROM item WHERE id = ?")
+        .bind(dual)
+        .fetch_one(&c.app.state.db)
+        .await
+        .unwrap();
+    if scored == Some(1) {
+        assert_eq!(detail["trace"]["quality"]["result"], "fail");
+    } else {
+        assert_eq!(detail["trace"]["quality"]["result"], "unknown", "an unscored file is not judged");
+    }
+    def["quality"]["min_cf_score"] = json!(2_000_000);
+    assert_eq!(put(&c, target, def).await.status, StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn only_settings_that_change_statuses_reevaluate() {
     let c = Ctx::new().await;

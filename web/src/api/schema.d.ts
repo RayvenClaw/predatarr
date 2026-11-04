@@ -7564,15 +7564,47 @@ export interface components {
         };
         QualityRule: {
             /**
+             * @description Violation iff the file's custom-format score is below the quality profile's
+             *     `cutoffFormatScore` (when that is above 0): the point where the *arr stops upgrading on
+             *     custom formats.
+             */
+            meets_cutoff_score?: boolean;
+            /**
+             * Format: int64
+             * @description Violation iff the file's custom-format score is below this (SPEC §4.1). Judged only for a
+             *     file whose score the *arr reported.
+             */
+            min_cf_score?: number | null;
+            /**
              * Format: int32
              * @description 480, 576, 720, 1080 or 2160.
              */
             min_resolution?: number | null;
+            /**
+             * @description Violation iff the file is a CAM, telesync, telecine, workprint or screener (DVDSCR)
+             *     release, from the *arr's quality source and name. Absent on targets saved before the
+             *     setting existed, which keep `false`; a new target created without it gets `true`.
+             */
+            reject_low_sources?: boolean | null;
             /** @description Violation iff the *arr reports `qualityCutoffNotMet`. */
             use_arr_cutoff?: boolean;
         };
         QualityTrace: {
+            /**
+             * Format: int64
+             * @description The file's custom-format score, when the *arr reported one.
+             */
+            cf_score?: number | null;
             cutoff_not_met: boolean;
+            /**
+             * Format: int64
+             * @description The profile's cutoff format score, when the target asks to meet it.
+             */
+            cutoff_score?: number | null;
+            /** @description The file is a camera, telesync, telecine, workprint or screener source. */
+            low_source?: boolean;
+            /** Format: int64 */
+            min_cf_score?: number | null;
             /** Format: int32 */
             min_resolution?: number | null;
             /** Format: int32 */

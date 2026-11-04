@@ -59,7 +59,7 @@ pub struct Subject<'a> {
 const POLICY: Policy = Policy { monitored_only: false, skip_unreleased: false };
 
 fn evaluate(target: &TargetDef, original: Option<Lang>, file: &FileEvidence) -> rules::Finding {
-    let facts = Facts { monitored: true, available: true, original, file: Some(file) };
+    let facts = Facts { monitored: true, available: true, original, file: Some(file), ..Facts::default() };
     rules::evaluate(Some(target), &facts, POLICY)
 }
 

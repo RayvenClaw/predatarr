@@ -130,6 +130,8 @@ pub async fn create_target(
     // A new target counts unclear subtitle data as missing unless it says otherwise; targets saved
     // before the setting existed keep `unknown` (SPEC §4.1).
     def.undetermined_subtitles.get_or_insert(rules::UndeterminedSubtitles::Fail);
+    // And rejects camera, telesync, telecine, workprint and screener sources (SPEC §4.1).
+    def.quality.reject_low_sources.get_or_insert(true);
     let def = validated(def)?;
     let json = serde_json::to_string(&def).map_err(ApiError::internal)?;
     let id = db::insert_target(&st.db, &def.name, &json, crate::now()).await?.ok_or_else(conflict_name)?;
@@ -219,14 +221,18 @@ pub async fn preview_target(
     if let Some(id) = req.instance_id {
         db::get_instance(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
     }
-    let policies: HashMap<i64, Policy> = db::list_instances(&st.db)
-        .await?
-        .into_iter()
-        .map(|i| {
-            let s = InstanceSettings::from_db(&i.settings_json);
-            (i.id, Policy { monitored_only: s.monitored_only, skip_unreleased: s.skip_unreleased })
-        })
-        .collect();
+    let mut policies: HashMap<i64, InstanceRules> = HashMap::new();
+    for i in db::list_instances(&st.db).await? {
+        let s = InstanceSettings::from_db(&i.settings_json);
+        let meta = crate::hunt::sync::Meta::from_cache(db::get_cache(&st.db, i.id).await?.as_ref());
+        policies.insert(
+            i.id,
+            InstanceRules {
+                policy: Policy { monitored_only: s.monitored_only, skip_unreleased: s.skip_unreleased },
+                cutoff_scores: crate::hunt::preflight::Preflight::new(&meta).cutoff_scores(),
+            },
+        );
+    }
     let (def, policies) = (Arc::new(def), Arc::new(policies));
     let mut tally = Tally::default();
     let mut rows = std::pin::pin!(item_db::preview_rows(&st.db, req.instance_id).chunks(PREVIEW_BATCH));
@@ -240,6 +246,13 @@ pub async fn preview_target(
         .await?;
     }
     Ok(Json(tally.out()))
+}
+
+/// What a preview needs to know of an instance to judge its items.
+struct InstanceRules {
+    policy: Policy,
+    /// Quality profile id to its cutoff format score (above 0 only).
+    cutoff_scores: HashMap<i64, i64>,
 }
 
 /// Items judged at a time: a whole library at once held some 60 MB per edit of a target.
@@ -257,20 +270,20 @@ struct Tally {
 }
 
 impl Tally {
-    fn add(&mut self, def: &TargetDef, rows: &[item_db::PreviewRow], policies: &HashMap<i64, Policy>) {
+    fn add(&mut self, def: &TargetDef, rows: &[item_db::PreviewRow], policies: &HashMap<i64, InstanceRules>) {
         let Self { statuses, kind_counts, buckets, .. } = self;
         self.total += rows.len();
         for row in rows {
             let file: Option<FileEvidence> = row.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
-            let policy = policies
-                .get(&row.instance_id)
-                .copied()
-                .unwrap_or(Policy { monitored_only: true, skip_unreleased: true });
+            let rules_of = policies.get(&row.instance_id);
+            let policy = rules_of.map_or(Policy { monitored_only: true, skip_unreleased: true }, |r| r.policy);
+            let cutoff_score = rules_of.zip(row.quality_profile_id).and_then(|(r, p)| r.cutoff_scores.get(&p).copied());
             let facts = Facts {
                 monitored: row.monitored,
                 available: row.available,
                 original: row.original_lang.as_deref().and_then(Lang::parse),
                 file: file.as_ref(),
+                cutoff_score,
             };
             let f = rules::evaluate(Some(def), &facts, policy);
             self.subs_unclear += usize::from(f.trace.subtitles_unclear);

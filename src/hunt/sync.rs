@@ -358,6 +358,7 @@ pub(crate) fn movie_record(
                 available: true,
                 original: original_lang.as_deref().and_then(Lang::parse),
                 file: Some(f),
+                ..rules::Facts::default()
             };
             let policy = Policy { monitored_only: false, skip_unreleased: false };
             if rules::evaluate(Some(target), &facts, policy).trace.accept != Some(Tri::Pass) {

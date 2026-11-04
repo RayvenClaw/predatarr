@@ -119,7 +119,13 @@ pub fn compute(
             }
         };
         let original = row.original_lang.as_deref().and_then(Lang::parse);
-        let facts = Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref() };
+        let facts = Facts {
+            monitored: row.monitored,
+            available: row.available,
+            original,
+            file: file.as_ref(),
+            cutoff_score: preflight.cutoff_score(row.quality_profile_id),
+        };
         let (target_id, mut finding, target) = match resolver.resolve(&tags, SeriesType::of(row.series_type.as_deref()))
         {
             Resolved::Target(id, def) => (Some(id), rules::evaluate(Some(def), &facts, policy), Some(def)),

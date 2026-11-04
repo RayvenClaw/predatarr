@@ -279,6 +279,21 @@ function Editor({ target }: { target?: Target }) {
               )}
             </Field>
             <Field
+              label="Minimum custom-format score"
+              hint="Below target when the *arr's score for the file is lower. Empty: no minimum."
+              error={problems.cfScore}
+            >
+              {(p) => (
+                <input
+                  {...p}
+                  className={ui.input}
+                  inputMode="numeric"
+                  value={model.minCfScore}
+                  onChange={(e) => update((m) => ({ ...m, minCfScore: e.target.value }))}
+                />
+              )}
+            </Field>
+            <Field
               label="Undetermined audio"
               hint="Tracks with no language label, when the release name does not help."
             >
@@ -320,6 +335,18 @@ function Editor({ target }: { target?: Target }) {
               )}
             </Field>
             <div className={s.cutoff}>
+              <Checkbox
+                label="Meet the profile's cutoff score"
+                hint="Below target when the file's custom-format score is under the quality profile's cutoff format score."
+                checked={model.meetsCutoffScore}
+                onChange={(v) => update((m) => ({ ...m, meetsCutoffScore: v }))}
+              />
+              <Checkbox
+                label="Reject CAM, telesync and screener releases"
+                hint="Below target when the file is a CAM, telesync, telecine, workprint or DVD screener."
+                checked={model.rejectLowSources}
+                onChange={(v) => update((m) => ({ ...m, rejectLowSources: v }))}
+              />
               <Checkbox
                 label="Use the *arr's cutoff"
                 hint="Below target when the *arr reports the quality cutoff as not met."
