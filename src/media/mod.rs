@@ -1,6 +1,7 @@
 //! The library browser (docs/specs/library-browser.md): what predatarr keeps of every movie and
 //! series beyond what the hunt evaluates, and the images it caches for them.
 
+pub mod formats;
 pub mod images;
 
 use serde::{Deserialize, Serialize};

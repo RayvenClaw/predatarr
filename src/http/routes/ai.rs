@@ -200,6 +200,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Every movie and series as the Library page lists it: monitored, status, size, files on disk vs wanted.",
     ),
     (
+        "/library/formats",
+        "instance",
+        "File counts per video codec, HDR type, resolution, audio codec and container, per instance and in total.",
+    ),
+    (
         "/library/facets",
         "",
         "Library counts: movies, series, monitored, missing, per instance, status, genre, profile.",
@@ -352,6 +357,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/backup/schedule"), get(backup::get_schedule))
         .route(&format!("{BASE}/library"), get(library::list_library))
         .route(&format!("{BASE}/library/facets"), get(library::library_facets))
+        .route(&format!("{BASE}/library/formats"), get(library::library_formats))
         .route(&format!("{BASE}/library/{{id}}"), get(library::get_library_title))
         .route(&format!("{BASE}/library/{{id}}/dubs"), get(dubs::get_dubs))
         .route(&format!("{BASE}/items"), get(items::list_items))

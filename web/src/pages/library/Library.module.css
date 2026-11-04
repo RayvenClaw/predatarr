@@ -466,3 +466,49 @@
   min-height: var(--control-h-sm);
   font-size: var(--fs-sm);
 }
+
+/* The file-format counts: a closed section until asked for. */
+.formats {
+  margin-bottom: var(--sp-4);
+}
+
+.formats > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.formatGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--sp-4);
+  margin-top: var(--sp-3);
+}
+
+.formatList {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.formatList li {
+  display: grid;
+  grid-template-columns: minmax(5rem, 8rem) 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.formatBar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.formatBar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}

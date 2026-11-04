@@ -6175,6 +6175,46 @@
         }
       }
     },
+    "/api/v1/library/formats": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "operationId": "library_formats",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFormats"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/library/{id}": {
       "get": {
         "tags": [
@@ -16656,6 +16696,71 @@
           }
         }
       },
+      "FormatCounts": {
+        "type": "object",
+        "description": "Files per format: how many of an instance's files use each video codec, HDR type, resolution,\naudio codec and container (docs/specs/library-browser.md §7).",
+        "required": [
+          "files",
+          "video_codec",
+          "hdr",
+          "resolution",
+          "audio_codec",
+          "container"
+        ],
+        "properties": {
+          "audio_codec": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            }
+          },
+          "container": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            }
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files counted."
+          },
+          "hdr": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            }
+          },
+          "instance_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` for the total over the instances."
+          },
+          "instance_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolution": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "description": "Highest first."
+          },
+          "video_codec": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetCount"
+            },
+            "description": "Most files first; `Unknown` where the *arr gave no value."
+          }
+        }
+      },
       "FormatRow": {
         "type": "object",
         "required": [
@@ -20564,6 +20669,24 @@
           "total": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "LibraryFormats": {
+        "type": "object",
+        "required": [
+          "total",
+          "instances"
+        ],
+        "properties": {
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormatCounts"
+            }
+          },
+          "total": {
+            "$ref": "#/components/schemas/FormatCounts"
           }
         }
       },

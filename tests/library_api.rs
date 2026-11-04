@@ -218,3 +218,64 @@ async fn covers_are_fetched_once_per_version_and_kept_on_disk() {
     let r = app.send(post(&format!("/api/v1/library/{id}/refresh"), serde_json::json!({})).cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
 }
+
+/// Format counts (library-browser §7): the sync writes the columns, labels group the *arr's
+/// spellings, and the answer is per instance and in total.
+#[tokio::test]
+async fn files_are_counted_per_video_codec_hdr_resolution_audio_and_container() {
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let radarr = arr::radarr().await;
+    let rid = synced(&app, "radarr", &radarr.uri()).await;
+    let get_formats = |q: &str| app.send(get(&format!("/api/v1/library/formats{q}")).cookie(&cookie));
+
+    // What the sync wrote: the fixture's files carry no codecs, only a path.
+    let r = get_formats("").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let files = r.body["total"]["files"].as_i64().unwrap();
+    assert!(files >= 10, "{}", r.body);
+    assert_eq!(r.body["total"]["container"][0], serde_json::json!({ "value": "MKV", "count": files }));
+    assert_eq!(r.body["total"]["video_codec"][0]["value"], "Unknown");
+
+    // Spellings of one format fall into one group; SDR is what has no dynamic range; no media info
+    // is Unknown, not SDR.
+    for (arr_id, codec, hdr, res, audio) in [
+        (101, "x265", Some(""), Some(1080), "EAC3"),
+        (102, "hevc", Some("DV HDR10"), Some(2160), "TrueHD Atmos"),
+        (103, "h264", None, Some(720), "AAC"),
+    ] {
+        sqlx::query(
+            "UPDATE library_file SET video_codec = ?, dynamic_range = ?, resolution = ?, audio_codec = ?
+             WHERE instance_id = ? AND arr_id = ?",
+        )
+        .bind(codec)
+        .bind(hdr)
+        .bind(res)
+        .bind(audio.to_lowercase())
+        .bind(rid)
+        .bind(arr_id)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    let r = get_formats(&format!("?instance={rid}")).await;
+    let one = &r.body["instances"][0];
+    assert_eq!(r.body["instances"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (one["instance_id"].clone(), one["files"].clone()),
+        (serde_json::json!(rid), r.body["total"]["files"].clone())
+    );
+    let value = |dim: &str, label: &str| {
+        one[dim].as_array().unwrap().iter().find(|c| c["value"] == label).map(|c| c["count"].as_i64().unwrap())
+    };
+    assert_eq!(value("video_codec", "HEVC"), Some(2), "x265 and hevc are one codec");
+    assert_eq!(value("video_codec", "H.264"), Some(1));
+    assert_eq!((value("hdr", "SDR"), value("hdr", "Dolby Vision")), (Some(1), Some(1)));
+    assert_eq!(value("audio_codec", "E-AC-3"), Some(1));
+    assert_eq!(value("audio_codec", "TrueHD"), Some(1));
+    let res: Vec<&str> = one["resolution"].as_array().unwrap().iter().map(|c| c["value"].as_str().unwrap()).collect();
+    assert_eq!(&res[..3], ["2160p", "1080p", "720p"], "highest first: {res:?}");
+    // An unknown instance is 404.
+    assert_eq!(get_formats("?instance=9999").await.status, StatusCode::NOT_FOUND);
+    assert_eq!(app.send(get("/api/v1/library/formats")).await.status, StatusCode::UNAUTHORIZED);
+}

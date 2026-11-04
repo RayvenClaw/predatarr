@@ -432,6 +432,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::dubs::get_dubs, routes::dubs::put_dubs))
         .routes(routes!(routes::library::list_library))
         .routes(routes!(routes::library::library_facets))
+        .routes(routes!(routes::library::library_formats))
         .routes(routes!(routes::library::get_library_title))
         .routes(routes!(routes::library::library_image))
         .routes(routes!(routes::library::refresh_library_title))

@@ -561,3 +561,115 @@ pub async fn refresh_library_title(
     st.hunt.nudge(inst.id, hint);
     Ok(StatusCode::ACCEPTED)
 }
+
+/// Files per format: how many of an instance's files use each video codec, HDR type, resolution,
+/// audio codec and container (docs/specs/library-browser.md §7).
+#[derive(Serialize, ToSchema)]
+pub struct FormatCounts {
+    /// `null` for the total over the instances.
+    pub instance_id: Option<i64>,
+    pub instance_name: Option<String>,
+    /// Files counted.
+    pub files: i64,
+    /// Most files first; `Unknown` where the *arr gave no value.
+    pub video_codec: Vec<FacetCount>,
+    pub hdr: Vec<FacetCount>,
+    /// Highest first.
+    pub resolution: Vec<FacetCount>,
+    pub audio_codec: Vec<FacetCount>,
+    pub container: Vec<FacetCount>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct LibraryFormats {
+    pub total: FormatCounts,
+    pub instances: Vec<FormatCounts>,
+}
+
+#[derive(Default)]
+struct Tally {
+    files: i64,
+    dims: [HashMap<String, i64>; 5],
+}
+
+impl Tally {
+    fn add(&mut self, g: &db::FormatGroup) {
+        use crate::media::formats as f;
+        self.files += g.files;
+        let labels = [
+            f::video_label(g.video_codec.as_deref()),
+            f::hdr_label(g.dynamic_range.as_deref()),
+            f::resolution_label(g.resolution),
+            f::audio_label(g.audio_codec.as_deref()),
+            f::container_label(g.container.as_deref()),
+        ];
+        for (map, label) in self.dims.iter_mut().zip(labels) {
+            *map.entry(label).or_default() += g.files;
+        }
+    }
+
+    fn out(self, instance: Option<(i64, String)>) -> FormatCounts {
+        let [video, hdr, resolution, audio, container] = self.dims;
+        // Resolution reads best from the top: 2160p first, `Unknown` last.
+        let mut resolution = counted(resolution);
+        let rank = |v: &str| match v {
+            "2160p" => 5,
+            "1080p" => 4,
+            "720p" => 3,
+            "576p" => 2,
+            "480p" => 1,
+            "Below 480p" => 0,
+            _ => -1,
+        };
+        resolution.sort_by_key(|c| std::cmp::Reverse(rank(&c.value)));
+        FormatCounts {
+            instance_id: instance.as_ref().map(|i| i.0),
+            instance_name: instance.map(|i| i.1),
+            files: self.files,
+            video_codec: counted(video),
+            hdr: counted(hdr),
+            resolution,
+            audio_codec: counted(audio),
+            container: counted(container),
+        }
+    }
+}
+
+#[derive(Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct FormatsQuery {
+    /// Only this instance.
+    pub instance: Option<i64>,
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/library/formats", tag = "library", params(FormatsQuery),
+    responses((status = 200, body = LibraryFormats), (status = 404, body = ErrorBody)),
+)]
+pub async fn library_formats(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<FormatsQuery>,
+) -> Result<Json<LibraryFormats>, ApiError> {
+    let instances = lib::list_instances(&st.db).await?;
+    if let Some(id) = q.instance
+        && !instances.iter().any(|i| i.id == id)
+    {
+        return Err(ApiError::NOT_FOUND);
+    }
+    let groups = db::format_groups(&st.db, q.instance).await?;
+    let mut total = Tally::default();
+    let mut per: HashMap<i64, Tally> = HashMap::new();
+    for g in &groups {
+        total.add(g);
+        per.entry(g.instance_id).or_default().add(g);
+    }
+    let mut out = Vec::new();
+    for inst in instances {
+        if let Some(t) = per.remove(&inst.id) {
+            out.push(t.out(Some((inst.id, inst.name))));
+        }
+    }
+    Ok(Json(LibraryFormats { total: total.out(None), instances: out }))
+}

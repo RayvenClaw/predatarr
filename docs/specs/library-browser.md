@@ -44,6 +44,7 @@ All behind a session (or API key), like every other `/api/v1` route.
 |------------------------------------------|--------------|
 | `GET /library`                           | A page of titles. Filters: `instance`, `media` (`movie`/`series`), `q`, `monitored`, `status` (comma list), `genre`, `files` (`complete`, `missing`, `none`), `profile`. `sort` = `title`, `added`, `year`, `released`, `size`, `rating`, `-` reverses; `match` puts titles that start with `q` first, then by title, and has no reverse. `offset`, `limit` (1–500). Answers `total`. |
 | `GET /library/facets`                    | Counts over the whole library for the filter menus: per instance, status, genre, quality profile; monitored and missing totals. |
+| `GET /library/formats`                   | File counts per video codec, HDR type, resolution, audio codec and container, for each instance and in total (`?instance=` for one; 404 for an unknown one). See §5a. |
 | `GET /library/{id}`                      | One title: everything above, its seasons, episodes (from `item`, with the finding status), files, the profile and tag names, the *arr page URL. |
 | `GET /library/{id}/images/{cover}`       | `poster`, `fanart`, `banner` or `clearlogo`, from the image cache. |
 | `POST /library/{id}/refresh`             | Ask the instance's worker to read the title again (the webhook path, with its rate limit). 409 when the instance is paused. |
@@ -95,6 +96,27 @@ to the *arr's web UI and redirects an API key to `/login` when forms or basic lo
   (`immutable`); any other answer is `no-cache` with an `ETag`. Files are written to a temporary
   name and renamed into place; a failed write only costs the next request a fetch.
 
+## 5a. Format counts
+
+The counts come from columns of `library_file` (migration 0091): `video_codec`, `dynamic_range`,
+`resolution`, `audio_codec`, `container`, written with the file at every sync and filled for the
+files already stored by the migration itself. They hold the *arr's raw values (lowercase codec and
+container; the dynamic range text as it is, empty for SDR, `NULL` when the *arr has no media info;
+the quality's resolution; the container is the file name's extension of one to five letters or
+digits). Labels are made when the counts are read (`src/media/formats.rs`): `x265`, `h265` and
+`hevc` are HEVC, `x264` and `h264` H.264, any text with `DV` is Dolby Vision, `HDR10Plus` is HDR10+,
+`PQ` and `HDR` are HDR10, an empty range is SDR, no media info is `Unknown`; audio `EAC3` is
+E-AC-3, `TrueHD Atmos` TrueHD, and so on; resolutions fall into 2160p, 1080p, 720p, 576p, 480p and
+below. A new spelling needs a label, not a migration.
+
+One `GROUP BY` over the covering index `library_file_formats` answers the whole library (the plan
+is asserted by a test, so it never reads the file documents), and the labels are summed in Rust over
+the few hundred groups. The Library page has a closed "File formats" section that asks only when
+opened; the AI API serves the same counts (`/library/formats`).
+
+Not covered: audio tracks other than the main one (the *arr reports one audio codec per file),
+and the bit depth.
+
 ## 5. Tests
 
 - `src/media/mod.rs`: records from Radarr and Sonarr JSON; odd field types never sink a record.
@@ -104,3 +126,6 @@ to the *arr's web UI and redirects an API key to `/login` when forms or basic lo
   movie is deleted with its file; covers fetched once and served from disk, versioned cache
   headers, stale files removed by the warm pass, refresh accepted.
 - `web/src/pages/library/Library.test.tsx`: the grid, filters in the address, the detail page.
+- `src/media/formats.rs`, `src/db/media.rs` (covering index plan), `tests/library_api.rs` (format counts
+  per instance and in total, grouping of spellings, auth, 404) and
+  `web/src/pages/library/FormatsCard.test.tsx`.

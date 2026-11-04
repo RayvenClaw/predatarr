@@ -1800,6 +1800,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/formats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["library_formats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/library/{id}": {
         parameters: {
             query?: never;
@@ -5136,6 +5152,30 @@ export interface components {
             action: string;
             name: string;
         };
+        /**
+         * @description Files per format: how many of an instance's files use each video codec, HDR type, resolution,
+         *     audio codec and container (docs/specs/library-browser.md §7).
+         */
+        FormatCounts: {
+            audio_codec: components["schemas"]["FacetCount"][];
+            container: components["schemas"]["FacetCount"][];
+            /**
+             * Format: int64
+             * @description Files counted.
+             */
+            files: number;
+            hdr: components["schemas"]["FacetCount"][];
+            /**
+             * Format: int64
+             * @description `null` for the total over the instances.
+             */
+            instance_id?: number | null;
+            instance_name?: string | null;
+            /** @description Highest first. */
+            resolution: components["schemas"]["FacetCount"][];
+            /** @description Most files first; `Unknown` where the *arr gave no value. */
+            video_codec: components["schemas"]["FacetCount"][];
+        };
         FormatRow: {
             /** Format: int64 */
             cutoff_after: number;
@@ -6873,6 +6913,10 @@ export interface components {
             statuses: components["schemas"]["FacetCount"][];
             /** Format: int64 */
             total: number;
+        };
+        LibraryFormats: {
+            instances: components["schemas"]["FormatCounts"][];
+            total: components["schemas"]["FormatCounts"];
         };
         LibraryPage: {
             items: components["schemas"]["LibraryEntry"][];
@@ -14298,6 +14342,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryFacets"];
+                };
+            };
+        };
+    };
+    library_formats: {
+        parameters: {
+            query?: {
+                /** @description Only this instance. */
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFormats"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

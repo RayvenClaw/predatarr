@@ -30,6 +30,7 @@ import {
 import { loadMore } from "../../api/queries";
 import { formatCount, plural } from "../../lib/format";
 import { LoadMore } from "../../components/LoadMore";
+import { FormatsCard } from "./FormatsCard";
 import { useLibrary, useLibraryFacets } from "./queries";
 import s from "./Library.module.css";
 import { fingerprint, LIBRARY_SCROLL_KEY } from "../../lib/traces";
@@ -289,6 +290,7 @@ export function LibraryPage() {
             : "Every movie and series of your Radarr and Sonarr instances."
         }
       />
+      <FormatsCard />
       <div className={ui.toolbar} role="search" aria-label="Library filters">
         <SearchBox
           id="library-search"

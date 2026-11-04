@@ -88,12 +88,19 @@ async fn upsert_file(
     f: &FileRecord,
     now: i64,
 ) -> Result<bool, sqlx::Error> {
+    let format = crate::media::formats::FileFormat::of(&f.detail);
     let done = sqlx::query(
-        "INSERT INTO library_file (instance_id, kind, title_arr_id, arr_id, detail_json, synced_at)
-         VALUES (?, ?, ?, ?, ?, ?)
+        "INSERT INTO library_file (instance_id, kind, title_arr_id, arr_id, detail_json, synced_at, video_codec,
+                                   dynamic_range, resolution, audio_codec, container)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
-           title_arr_id = excluded.title_arr_id, detail_json = excluded.detail_json, synced_at = excluded.synced_at
-         WHERE (library_file.title_arr_id, library_file.detail_json) IS NOT (excluded.title_arr_id, excluded.detail_json)",
+           title_arr_id = excluded.title_arr_id, detail_json = excluded.detail_json, synced_at = excluded.synced_at,
+           video_codec = excluded.video_codec, dynamic_range = excluded.dynamic_range,
+           resolution = excluded.resolution, audio_codec = excluded.audio_codec, container = excluded.container
+         WHERE (library_file.title_arr_id, library_file.detail_json, library_file.video_codec,
+                library_file.dynamic_range, library_file.resolution, library_file.audio_codec, library_file.container)
+               IS NOT (excluded.title_arr_id, excluded.detail_json, excluded.video_codec, excluded.dynamic_range,
+                       excluded.resolution, excluded.audio_codec, excluded.container)",
     )
     .bind(instance_id)
     .bind(f.kind)
@@ -101,6 +108,11 @@ async fn upsert_file(
     .bind(f.detail.id)
     .bind(json(&f.detail))
     .bind(now)
+    .bind(&format.video_codec)
+    .bind(&format.dynamic_range)
+    .bind(format.resolution)
+    .bind(&format.audio_codec)
+    .bind(&format.container)
     .execute(conn)
     .await?;
     Ok(done.rows_affected() > 0)
@@ -565,5 +577,47 @@ mod list_end_tests {
         assert_eq!(list_end(0, 120, 120), None);
         // Past the end, nothing says where it was.
         assert_eq!(list_end(240, 120, 0), None);
+    }
+}
+
+/// One group of the format counts: the raw values of the files it holds.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct FormatGroup {
+    pub instance_id: i64,
+    pub video_codec: Option<String>,
+    pub dynamic_range: Option<String>,
+    pub resolution: Option<i64>,
+    pub audio_codec: Option<String>,
+    pub container: Option<String>,
+    pub files: i64,
+}
+
+/// Files grouped by their format, for one instance or all. Read from the covering index
+/// `library_file_formats` alone, so it does not touch the file documents.
+pub const FORMAT_GROUPS: &str = "SELECT instance_id, video_codec, dynamic_range, resolution, audio_codec, container,
+        COUNT(*) AS files
+    FROM library_file WHERE (?1 IS NULL OR instance_id = ?1)
+    GROUP BY instance_id, video_codec, dynamic_range, resolution, audio_codec, container";
+
+pub async fn format_groups(db: &SqlitePool, instance: Option<i64>) -> Result<Vec<FormatGroup>, sqlx::Error> {
+    sqlx::query_as(FORMAT_GROUPS).bind(instance).fetch_all(db).await
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_format_counts_read_a_covering_index_only() {
+        let db = crate::db::open_memory().await.unwrap();
+        let plan: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {FORMAT_GROUPS}")))
+                .bind(1)
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        let plan: Vec<_> = plan.into_iter().map(|r| r.3).collect();
+        assert!(plan.iter().any(|d| d.contains("COVERING INDEX library_file_formats")), "{plan:?}");
+        assert!(!plan.iter().any(|d| d.contains("TEMP B-TREE")), "no sort needed: {plan:?}");
     }
 }
