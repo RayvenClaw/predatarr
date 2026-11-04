@@ -50,6 +50,39 @@ function countText(n: number, what: string) {
   return n === 0 ? "" : plural(n, what);
 }
 
+/** A library answer the sync held back because it had far fewer items than are stored. */
+function HeldLibrary({ inst }: { inst: Instance }) {
+  const held = inst.last_sync.report?.held;
+  return held ? <HeldAlert inst={inst} held={held} /> : null;
+}
+
+function HeldAlert({ inst, held }: { inst: Instance; held: { returned: number; stored: number } }) {
+  const qc = useQueryClient();
+  const accept = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.POST("/api/v1/instances/{id}/accept-library", { params: { path: { id: inst.id } } }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.instances }),
+  });
+  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+  return (
+    <Alert tone="warn" icon="!">
+      <strong>The library was not updated</strong>
+      <span>
+        {app} returned {plural(held.returned, "item")}, was {formatCount(held.stored)}; not applied.
+        If the next sync returns the same, it is applied then.
+      </span>
+      <div className={ui.actions}>
+        <Button size="sm" busy={accept.isPending} onClick={() => accept.mutate()}>
+          Apply it now
+        </Button>
+      </div>
+      <ErrorText error={accept.error} />
+    </Alert>
+  );
+}
+
 export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdit?: boolean }) {
   return (
     <>
@@ -90,6 +123,7 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
           <span>{syncErrorText(inst.last_sync.error)}</span>
         </Alert>
       )}
+      <HeldLibrary inst={inst} />
       {inst.health.errors + inst.health.warnings > 0 && (
         <Alert tone={inst.health.errors > 0 ? "danger" : "warn"} icon="⚠">
           <strong>
@@ -100,7 +134,11 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
           </strong>
           {inst.health.first && <span>{inst.health.first}</span>}
           {inst.health.gate && (
-            <span>Automatic searches are held back until it can search again.</span>
+            <span>
+              {inst.health.gate_reason === "download_client"
+                ? "Automatic searches are held back until a download client works again."
+                : "Automatic searches are held back until it can search again."}
+            </span>
           )}
         </Alert>
       )}

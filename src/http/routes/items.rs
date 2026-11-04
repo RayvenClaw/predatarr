@@ -154,6 +154,16 @@ pub struct ItemSummary {
     pub has_poster: bool,
     /// Kinds a waiver took off the finding (SPEC §4.4): `quality`, `audio`, `subtitle`.
     pub waived: Vec<String>,
+    /// The item's last release check, if any (SPEC §6.4).
+    pub release_check: Option<RowCheck>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RowCheck {
+    pub verdict: String,
+    pub checked_at: i64,
+    /// About the item's current file and newer than the last change of the *arr's setup.
+    pub current: bool,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -198,6 +208,11 @@ fn summary(row: &ItemRow, file: Option<&FileEvidence>) -> ItemSummary {
         ignored_until: row.ignored_until,
         has_poster: row.poster_path.is_some(),
         waived: kinds::names(row.waived as u8).into_iter().map(str::to_owned).collect(),
+        release_check: row.check_verdict.clone().zip(row.check_at).map(|(verdict, checked_at)| RowCheck {
+            verdict,
+            checked_at,
+            current: row.check_current,
+        }),
     }
 }
 
@@ -318,17 +333,20 @@ pub struct ReleaseCheckOut {
 pub struct ReleaseCheckState {
     /// A check of this item is running; it can take a minute.
     pub running: bool,
+    /// The check waits for others of its batch to finish.
+    pub queued: bool,
     /// Error code of the last check, if it failed.
     pub error: Option<String>,
     pub last: Option<ReleaseCheckOut>,
 }
 
-fn check_out(row: &CheckRow, valid_for: i64, file_id: i64, now: i64) -> Option<ReleaseCheckOut> {
+/// `changed_at`: when the *arr's setup last changed; a check made before it is out of date.
+fn check_out(row: &CheckRow, valid_for: i64, file_id: i64, changed_at: i64, now: i64) -> Option<ReleaseCheckOut> {
     let detail: Detail = serde_json::from_str(&row.detail_json).unwrap_or_default();
     Some(ReleaseCheckOut {
         checked_at: row.checked_at,
         verdict: CheckVerdict::parse(&row.verdict)?,
-        current: now - row.checked_at < valid_for && row.file_id == file_id,
+        current: probes::current(row, valid_for, file_id, changed_at, now),
         total: row.total,
         better: row.better,
         grabbable: row.grabbable,
@@ -441,10 +459,14 @@ pub async fn get_item(
             let now = crate::now();
             let file_id = file.as_ref().map_or(0, |f| f.file_id);
             let valid_for = i64::from(settings.release_check_valid_for);
+            let changed_at = db::get_config(&st.db, row.instance_id).await?.config_changed_at.unwrap_or(0);
             ReleaseCheckState {
                 running: st.hunt.is_checking(row.instance_id, row.id),
+                queued: st.hunt.is_check_queued(row.id),
                 error: st.hunt.check_error(row.id).map(str::to_owned),
-                last: probes::get(&st.db, row.id).await?.and_then(|r| check_out(&r, valid_for, file_id, now)),
+                last: probes::get(&st.db, row.id)
+                    .await?
+                    .and_then(|r| check_out(&r, valid_for, file_id, changed_at, now)),
             }
         },
         upgrade_loop,
@@ -542,6 +564,120 @@ pub async fn release_check(
     let item_id = row.id;
     st.hunt.spawn_check(inst, row, slot);
     Ok((StatusCode::ACCEPTED, Json(CheckStarted { item_id })))
+}
+
+/// Items a bulk release check takes at once. Each is an interactive search at the indexers, run one
+/// after the other.
+const MAX_BULK_CHECKS: usize = 20;
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkChecks {
+    /// 1–20 item ids.
+    pub item_ids: Vec<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct BulkChecksResult {
+    /// Checks started or waiting their turn; each costs one search unit.
+    pub started: u64,
+    /// Left out: a recent result for the current file already exists.
+    pub fresh: u64,
+    /// Left out: nothing to fix, no target, or its instance is paused.
+    pub ineligible: u64,
+    /// Left out: the instance is checking something else, or the search limits are used up.
+    pub refused: u64,
+}
+
+/// Check up to 20 items for releases, one after the other, in the background. A check that is
+/// recent for the item's current file is not repeated, and the batch stops short of the hourly and
+/// daily search limits. Poll the items (or listen for `item.updated`) for the results.
+#[utoipa::path(
+    post, path = "/api/v1/items/release-checks", tag = "items", request_body = BulkChecks,
+    responses((status = 202, body = BulkChecksResult), (status = 400, body = ErrorBody)),
+)]
+pub async fn release_checks(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<BulkChecks>,
+) -> Result<(StatusCode, Json<BulkChecksResult>), ApiError> {
+    if req.item_ids.is_empty() || req.item_ids.len() > MAX_BULK_CHECKS {
+        return Err(ApiError::invalid("item_ids must hold 1–20 ids."));
+    }
+    if req.item_ids.iter().any(|&id| id <= 0) {
+        return Err(ApiError::invalid("Item ids must be positive."));
+    }
+    let mut ids = req.item_ids.clone();
+    ids.sort_unstable();
+    ids.dedup();
+    let now = crate::now();
+    let deps = st.hunt.deps();
+    let mut out = BulkChecksResult { started: 0, fresh: 0, ineligible: 0, refused: 0 };
+    // Per instance, in the order asked for.
+    let mut by_instance: BTreeMap<i64, Vec<ItemRow>> = BTreeMap::new();
+    for id in &req.item_ids {
+        if !ids.contains(id) {
+            continue;
+        }
+        ids.retain(|i| i != id);
+        let Some(row) = item_db::get(&st.db, *id, now).await? else {
+            out.ineligible += 1;
+            continue;
+        };
+        by_instance.entry(row.instance_id).or_default().push(row);
+    }
+    for (instance_id, rows) in by_instance {
+        let Some(inst) = db::get_instance(&st.db, instance_id).await? else { continue };
+        let settings = InstanceSettings::from_db(&inst.settings_json);
+        let valid_for = i64::from(settings.release_check_valid_for);
+        let changed_at = db::get_config(&st.db, inst.id).await?.config_changed_at.unwrap_or(0);
+        if !inst.enabled || inst.paused_reason.is_some() {
+            out.ineligible += rows.len() as u64;
+            continue;
+        }
+        let mut room = probe::room(deps, &inst, now).await?;
+        let mut batch = Vec::new();
+        for row in rows {
+            if probe::precheck(deps, &inst, &row, now).await.is_err_and(|e| !matches!(e, CheckError::CapReached)) {
+                out.ineligible += 1;
+                continue;
+            }
+            let file_id = row
+                .file_json
+                .as_deref()
+                .and_then(|j| serde_json::from_str::<FileEvidence>(j).ok())
+                .map_or(0, |f| f.file_id);
+            if let Some(last) = probes::get(&st.db, row.id).await?
+                && probes::current(&last, valid_for, file_id, changed_at, now)
+            {
+                out.fresh += 1;
+                continue;
+            }
+            if room <= 0 {
+                out.refused += 1;
+                continue;
+            }
+            room -= 1;
+            batch.push(row);
+        }
+        let Some(first) = batch.first() else { continue };
+        let Some(slot) = st.hunt.begin_check(inst.id, first.id) else {
+            out.refused += batch.len() as u64;
+            continue;
+        };
+        out.started += batch.len() as u64;
+        st.hunt.spawn_checks(inst, batch, slot);
+    }
+    crate::db::auth::audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        "release_checks_started",
+        None,
+        json!({ "items": req.item_ids.len(), "started": out.started }),
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(out)))
 }
 
 /// `/MediaCover/7/poster-250.jpg` for `/MediaCover/7/poster.jpg`: the copy Radarr and Sonarr resize
@@ -646,6 +782,10 @@ pub async fn item_actions(
         return Err(ApiError::invalid("until and reason only apply to ignore."));
     }
     let now = crate::now();
+    // Ignoring one episode of a multi-episode file ignores the others too: they are one download.
+    if matches!(req.action, ItemAction::Ignore | ItemAction::Unignore) {
+        ids = hunts::with_file_mates(&st.db, &ids).await?;
+    }
     let (affected, action) = match req.action {
         ItemAction::Ignore => {
             if let Some(r) = &req.reason
@@ -697,6 +837,74 @@ pub async fn item_actions(
     )
     .await?;
     Ok(Json(ActionResult { affected }))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupHunt {
+    pub instance_id: i64,
+    /// The series' id in the *arr.
+    pub series_arr_id: i64,
+    /// One season (0 is the specials); omit for every season of the series.
+    pub season: Option<i64>,
+    /// Count only, queue nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct GroupHuntResult {
+    /// Episodes that need a fix and are not ignored or being searched: the ones the hunt covers.
+    pub items: u64,
+    /// Season searches the hunt sends, which is also the search units it costs.
+    pub searches: u64,
+    /// Episodes queued (0 for a dry run).
+    pub queued: u64,
+}
+
+/// Hunt a whole season, or every season, of a series with season searches: one search unit per
+/// season, however many of its episodes need a fix. Sonarr only.
+#[utoipa::path(
+    post, path = "/api/v1/items/group-hunt", tag = "items", request_body = GroupHunt,
+    responses((status = 200, body = GroupHuntResult), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn group_hunt(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<GroupHunt>,
+) -> Result<Json<GroupHuntResult>, ApiError> {
+    if req.series_arr_id <= 0 || req.season.is_some_and(|s| !(0..=10_000).contains(&s)) {
+        return Err(ApiError::invalid("The series or season is out of range."));
+    }
+    let inst = db::get_instance(&st.db, valid_id(req.instance_id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    if inst.kind != "sonarr" {
+        return Err(ApiError::invalid("Only a Sonarr series has seasons."));
+    }
+    let now = crate::now();
+    let found = hunts::group_items(&st.db, inst.id, req.series_arr_id, req.season, now).await?;
+    let ids: Vec<i64> = found.iter().map(|(id, _)| *id).collect();
+    let seasons: std::collections::BTreeSet<i64> = found.iter().map(|(_, s)| *s).filter(|s| *s >= 0).collect();
+    let items = ids.len() as u64;
+    let searches = seasons.len() as u64;
+    if req.dry_run || ids.is_empty() {
+        return Ok(Json(GroupHuntResult { items, searches, queued: 0 }));
+    }
+    let queued = hunts::queue_items_scoped(&st.db, &ids, now, Some("season")).await?;
+    crate::db::auth::audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        "group_hunt_requested",
+        None,
+        json!({ "items": items, "searches": searches, "queued": queued }),
+    )
+    .await?;
+    if queued > 0 {
+        st.hunt.start(inst.id);
+        st.hunt.send(inst.id, Control::Cycle);
+        let _ = st.hunt.events.send(Event::ItemsUpdated { instance_id: inst.id });
+    }
+    Ok(Json(GroupHuntResult { items, searches, queued }))
 }
 
 #[derive(Serialize, ToSchema)]

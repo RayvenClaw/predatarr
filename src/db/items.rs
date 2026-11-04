@@ -130,6 +130,11 @@ pub struct ItemRow {
     pub hunt_note: Option<String>,
     /// Kinds a waiver took off the finding.
     pub waived: i64,
+    /// The stored release check: its verdict and time, and whether it is about the item's current
+    /// file and newer than the last change of the *arr's setup.
+    pub check_verdict: Option<String>,
+    pub check_at: Option<i64>,
+    pub check_current: bool,
     /// When the item was taken out of the hunt as an upgrade loop (read by `get` only).
     #[sqlx(default)]
     pub looped_at: Option<i64>,
@@ -153,11 +158,16 @@ const SELECT: &str = "SELECT i.id, i.instance_id, n.name AS instance_name, n.kin
 /// start from the few `instance` rows, which loses the order of the item indexes `list` walks: every
 /// page then sorted the whole library (40 ms in a large library, 140 ms by date added).
 const JOINS: &str = " CROSS JOIN instance n ON n.id = i.instance_id \
-    LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id";
+    LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
+    LEFT JOIN release_check rc ON rc.item_id = i.id";
 
 const COLUMNS: &str = " AS status, COALESCE(f.kinds, 0) AS kinds, COALESCE(f.inferred, 0) AS inferred, f.blocked_reason, \
     f.warnings_json, f.target_id, f.evaluated_at, h.state AS hunt_state, h.attempts, h.last_searched_at, \
-    h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note, COALESCE(f.waived, 0) AS waived";
+    h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note, COALESCE(f.waived, 0) AS waived, \
+    rc.verdict AS check_verdict, rc.checked_at AS check_at, \
+    COALESCE(rc.file_id = COALESCE(json_extract(i.file_json, '$.file_id'), 0) \
+      AND rc.checked_at >= COALESCE((SELECT c.config_changed_at FROM checkpoint c WHERE c.instance_id = i.instance_id), 0), 0) \
+      AS check_current";
 
 fn push_from(qb: &mut QueryBuilder<Sqlite>) {
     qb.push(" FROM item i").push(JOINS).push(" WHERE 1 = 1");

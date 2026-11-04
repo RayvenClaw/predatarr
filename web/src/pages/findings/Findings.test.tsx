@@ -1696,6 +1696,93 @@ describe("group by series", () => {
   });
 });
 
+describe("hunting a whole season or series", () => {
+  const ep = (id: number, series: number, season: number) =>
+    item(id, {
+      media: "episode",
+      title: `Show ${series}`,
+      series_arr_id: series,
+      season,
+      episode: id,
+    });
+
+  it("counts what the server would cover, then sends one dry run and one real request", async () => {
+    const api = mockApi({
+      "GET /items": {
+        status: 200,
+        body: { items: [ep(1, 1, 1), ep(2, 1, 1), ep(3, 1, 2)], next_cursor: null },
+      },
+      "GET /items/facets": { status: 200, body: FACETS },
+      "GET /instances": { status: 200, body: [] },
+      "GET /languages": { status: 200, body: [] },
+      "POST /items/group-hunt": (call) => ({
+        status: 200,
+        body: (call.body as { dry_run: boolean }).dry_run
+          ? { items: 12, searches: 1, queued: 0 }
+          : { items: 12, searches: 1, queued: 12 },
+      }),
+    });
+    renderFindings("/findings?group=series");
+    await grid();
+    fireEvent.click(await screen.findByRole("button", { name: "Hunt season 1 of Show 1" }));
+    const dialog = await screen.findByRole("alertdialog");
+    // Twelve episodes, though only two are loaded.
+    await within(dialog).findByText(/12 episodes of season 1 need a fix/);
+    expect(within(dialog).getByText(/1 season search.*1 search unit/)).toBeTruthy();
+    expect(api.find("POST", "/items/group-hunt").map((c) => c.body)).toEqual([
+      { instance_id: 1, series_arr_id: 1, season: 1, dry_run: true },
+    ]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hunt" }));
+    await waitFor(() => expect(api.find("POST", "/items/group-hunt")).toHaveLength(2));
+    expect(api.find("POST", "/items/group-hunt")[1]?.body).toEqual({
+      instance_id: 1,
+      series_arr_id: 1,
+      season: 1,
+      dry_run: false,
+    });
+  });
+
+  it("offers the whole series on the series row without a season", async () => {
+    const api = mockApi({
+      "GET /items": { status: 200, body: { items: [ep(1, 7, 1)], next_cursor: null } },
+      "GET /items/facets": { status: 200, body: FACETS },
+      "GET /instances": { status: 200, body: [] },
+      "GET /languages": { status: 200, body: [] },
+      "POST /items/group-hunt": { status: 200, body: { items: 0, searches: 0, queued: 0 } },
+    });
+    renderFindings("/findings?group=series");
+    await grid();
+    fireEvent.click(await screen.findByRole("button", { name: "Hunt this series of Show 7" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await within(dialog).findByText(/No episode of this series needs a fix/);
+    expect(api.find("POST", "/items/group-hunt")[0]?.body).toEqual({
+      instance_id: 1,
+      series_arr_id: 7,
+      dry_run: true,
+    });
+  });
+});
+
+describe("checking several items for releases", () => {
+  it("sends the selection to the bulk endpoint and tells what it did", async () => {
+    const api = server({
+      "POST /items/release-checks": {
+        status: 202,
+        body: { started: 3, fresh: 1, ineligible: 0, refused: 0 },
+      },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(await screen.findByLabelText(/^Select Movie 1/));
+    fireEvent.click(screen.getByLabelText(/^Select Movie 2/));
+    fireEvent.click(screen.getByRole("button", { name: "Check releases" }));
+    await waitFor(() => expect(api.find("POST", "/items/release-checks")).toHaveLength(1));
+    expect(api.find("POST", "/items/release-checks")[0]?.body).toEqual({ item_ids: [1, 2] });
+    expect(await screen.findByText(/Checking 3 items one after the other/)).toBeTruthy();
+    expect(screen.getByText(/1 item had a recent check/)).toBeTruthy();
+  });
+});
+
 describe("findings quick views", () => {
   it("switches between what needs fixing, can't tell and everything, with their counts", async () => {
     server({

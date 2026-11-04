@@ -116,6 +116,8 @@ export const ADVANCED_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   "max_queue",
   "max_queue_gb",
   "health_gate",
+  "download_client_gate",
+  "rearm_on_config_change",
   "order",
   "series_stragglers_first",
   "use_release_checks",
@@ -378,6 +380,12 @@ export const SETTING_GROUPS: {
         hint: "Its health check “No indexers available with Automatic Search” holds automatic searches back; your own hunts still go out.",
       },
       {
+        key: "download_client_gate",
+        kind: "bool",
+        label: "Pause while no download client works",
+        hint: "Its health checks “No download client is available” and “All download clients are unavailable” hold automatic searches back, so no attempt is spent on a grab that has nowhere to go; your own hunts still go out.",
+      },
+      {
         key: "order",
         kind: "enum",
         label: "Search order",
@@ -540,6 +548,12 @@ export const SETTING_GROUPS: {
         hint: "0 (never) – 365 days",
         min: 0,
         max: 365 * DAY,
+      },
+      {
+        key: "rearm_on_config_change",
+        kind: "bool",
+        label: "Try given-up items again when the *arr's setup changes",
+        hint: "A quality profile, custom format, indexer or download client that changed (seen at the next full sync) gives exhausted items and upgrade loops a fresh start. Otherwise the instance page offers it with one click.",
       },
       {
         key: "import_timeout",

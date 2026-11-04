@@ -303,10 +303,13 @@ pub struct Candidate {
     pub file_json: Option<String>,
     /// The target the finding was judged against (its hunt policy applies, SPEC §5.7).
     pub target_id: Option<i64>,
+    /// `season` on a queued item: its season is searched as a whole (Findings group hunt).
+    pub queued_scope: Option<String>,
 }
 
 const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id, i.season, f.kinds, \
-    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state, i.quality_profile_id, i.file_json, f.target_id \
+    i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state, i.quality_profile_id, i.file_json, f.target_id, \
+    h.queued_scope \
     FROM item i JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
     WHERE i.instance_id = ";
 
@@ -336,7 +339,41 @@ pub async fn candidates_with(
     q.push(
         " AND COALESCE(h.state, 'idle') NOT IN ('dispatched', 'searched', 'grabbed', 'exhausted', 'looping', 'queued')",
     );
+    if !include_blocked {
+        // The *arr is downloading it already: a search would only cost a unit (a recent read only).
+        q.push(
+            " AND NOT EXISTS (SELECT 1 FROM queue_item d WHERE d.instance_id = i.instance_id AND d.kind = i.kind \
+             AND d.arr_id = i.arr_id AND d.seen_at >= ",
+        )
+        .push_bind(now - DOWNLOADING_FRESH)
+        .push(")");
+    }
     q.build_query_as().fetch_all(db).await
+}
+
+/// A read of the *arr's queue older than this no longer keeps its items out of a search.
+pub const DOWNLOADING_FRESH: i64 = 3600;
+
+/// Store the movies / episodes (`kind`, *arr id) the *arr's queue is downloading: exactly these.
+pub async fn replace_downloading(
+    db: &SqlitePool,
+    instance_id: i64,
+    rows: &[(&'static str, i64)],
+    now: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    sqlx::query("DELETE FROM queue_item WHERE instance_id = ?").bind(instance_id).execute(&mut *tx).await?;
+    for (kind, arr_id) in rows {
+        sqlx::query("INSERT OR IGNORE INTO queue_item (instance_id, kind, arr_id, seen_at) VALUES (?, ?, ?, ?)")
+            .bind(instance_id)
+            .bind(kind)
+            .bind(arr_id)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Items a user asked to hunt (`queued`), in request order. An ignored item is
@@ -518,6 +555,17 @@ pub async fn revive_exhausted(
     Ok(res.rows_affected())
 }
 
+/// Items of the instance the hunt has given up on: exhausted, or looping (what a re-arm covers).
+pub async fn given_up(db: &SqlitePool, instance_id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM item_hunt h JOIN item i ON i.id = h.item_id
+         WHERE h.state IN ('exhausted', 'looping') AND i.instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_one(db)
+    .await
+}
+
 /// Rows one statement of [`reset_exhausted`] updates.
 const RESET_BATCH: i64 = 1000;
 
@@ -527,11 +575,15 @@ pub async fn reset_exhausted(db: &SqlitePool, instance_id: i64, now: i64) -> Res
     let mut bulk = super::Bulk::new(db);
     let mut n = 0;
     loop {
+        // Upgrade loops too: they are given up on in the same way, and a fixed cause (a custom
+        // format that now scores the language) is as good a reason to try again. Imports count afresh.
         let batch = sqlx::query(
-            "UPDATE item_hunt SET state = 'idle', attempts = 0, exhausted_at = NULL, cooldown_until = NULL, updated_at = ?
+            "UPDATE item_hunt SET state = 'idle', attempts = 0, exhausted_at = NULL, cooldown_until = NULL,
+               looped_at = NULL, loop_since = CASE WHEN state = 'looping' THEN ? ELSE loop_since END, updated_at = ?
              WHERE item_id IN (SELECT h.item_id FROM item_hunt h JOIN item i ON i.id = h.item_id
-                               WHERE h.state = 'exhausted' AND i.instance_id = ? LIMIT ?)",
+                               WHERE h.state IN ('exhausted', 'looping') AND i.instance_id = ? LIMIT ?)",
         )
+        .bind(now)
         .bind(now)
         .bind(instance_id)
         .bind(RESET_BATCH)
@@ -595,18 +647,32 @@ fn in_list(q: &mut QueryBuilder<Sqlite>, ids: &[i64]) {
 /// ignored are skipped (not counted). Like `request_rescan`, written through `Bulk`: a commit per
 /// item, back to back, left other writers no gap to get in.
 pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
+    queue_items_scoped(db, item_ids, now, None).await
+}
+
+/// [`queue_items`] with a `scope`: `Some("season")` asks for each item's season as a whole.
+pub async fn queue_items_scoped(
+    db: &SqlitePool,
+    item_ids: &[i64],
+    now: i64,
+    scope: Option<&str>,
+) -> Result<u64, sqlx::Error> {
     let mut bulk = super::Bulk::new(db);
     let mut n = 0;
     for id in item_ids {
         n += sqlx::query(
-            "INSERT INTO item_hunt (item_id, state, updated_at) SELECT ?, 'queued', ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
-             ON CONFLICT (item_id) DO UPDATE SET state = 'queued', looped_at = NULL, updated_at = excluded.updated_at
+            "INSERT INTO item_hunt (item_id, state, updated_at, queued_scope)
+             SELECT ?, 'queued', ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
+             ON CONFLICT (item_id) DO UPDATE SET state = 'queued', looped_at = NULL, updated_at = excluded.updated_at,
+                                                 queued_scope = ?
              WHERE item_hunt.state NOT IN ('dispatched', 'searched', 'grabbed')
                AND (item_hunt.ignored_until IS NULL OR item_hunt.ignored_until <= ?)",
         )
         .bind(id)
         .bind(now)
+        .bind(scope)
         .bind(id)
+        .bind(scope)
         .bind(now)
         .execute(bulk.conn().await?)
         .await?
@@ -614,6 +680,55 @@ pub async fn queue_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<
     }
     bulk.commit().await?;
     Ok(n)
+}
+
+/// The episodes of a series (one season, or all) a group hunt would search for: findings that
+/// are violating or missing, not ignored and not being searched already. `(item id, season)`.
+pub async fn group_items(
+    db: &SqlitePool,
+    instance_id: i64,
+    series_arr_id: i64,
+    season: Option<i64>,
+    now: i64,
+) -> Result<Vec<(i64, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.id, COALESCE(i.season, -1) FROM item i JOIN finding f ON f.item_id = i.id
+         LEFT JOIN item_hunt h ON h.item_id = i.id
+         WHERE i.instance_id = ?1 AND i.kind = 'episode' AND i.series_arr_id = ?2
+           AND (?3 IS NULL OR i.season = ?3)
+           AND f.status IN ('violation', 'missing')
+           AND (h.ignored_until IS NULL OR h.ignored_until <= ?4)
+           AND COALESCE(h.state, 'idle') NOT IN ('dispatched', 'searched', 'grabbed')
+         ORDER BY i.season, i.episode, i.id",
+    )
+    .bind(instance_id)
+    .bind(series_arr_id)
+    .bind(season)
+    .bind(now)
+    .fetch_all(db)
+    .await
+}
+
+/// `item_ids` plus the other episodes that share an episode file with one of them (a multi-episode
+/// file lists several episodes): ignoring one of them ignores the file, so the others are not
+/// searched for. Sorted, each id once.
+pub async fn with_file_mates(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<i64>, sqlx::Error> {
+    let mut all: std::collections::BTreeSet<i64> = item_ids.iter().copied().collect();
+    for chunk in item_ids.chunks(500) {
+        let mates: Vec<i64> = sqlx::query_scalar(
+            "SELECT o.id FROM item i
+             JOIN item o ON o.instance_id = i.instance_id AND o.series_arr_id = i.series_arr_id
+                        AND o.season = i.season AND o.kind = 'episode'
+                        AND json_extract(o.file_json, '$.file_id') = json_extract(i.file_json, '$.file_id')
+             WHERE i.id IN (SELECT value FROM json_each(?)) AND i.kind = 'episode'
+               AND COALESCE(json_extract(i.file_json, '$.file_id'), 0) > 0",
+        )
+        .bind(serde_json::to_string(chunk).unwrap_or_else(|_| "[]".into()))
+        .fetch_all(db)
+        .await?;
+        all.extend(mates);
+    }
+    Ok(all.into_iter().collect())
 }
 
 /// Clear attempts, cooldown, exhaustion and an upgrade loop (imports count afresh).

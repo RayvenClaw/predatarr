@@ -12,6 +12,7 @@ const CHECK_ERROR: Record<string, string> = {
   ...SYNC_ERROR_LABEL,
   search_cap_reached: "The hourly or daily search limit is used up.",
   nothing_to_fix: "This item has nothing to fix.",
+  indexers_unavailable: "No indexer linked to the instance can search right now.",
   no_target: "This item has no target.",
   internal: "The check failed. See the logs.",
 };
@@ -99,10 +100,13 @@ export function ReleaseCheck({
   itemId,
   check,
   arr,
+  episode = false,
 }: {
   itemId: number;
   check: Check;
   arr: string;
+  /** The item is an episode: the check searched for it alone, not for its season. */
+  episode?: boolean;
 }) {
   const qc = useQueryClient();
   const start = useMutation({
@@ -140,6 +144,12 @@ export function ReleaseCheck({
         <>
           <Result last={check.last} arr={arr} />
           <Best last={check.last} />
+          {episode && (
+            <p className={ui.hint}>
+              This looked for this episode alone. A season pack is not covered, so a verdict of
+              “nothing out there” does not stop a season search for its season.
+            </p>
+          )}
           <p className={ui.hint}>
             Checked <RelTime at={check.last.checked_at} />.
             {check.last.current

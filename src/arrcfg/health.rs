@@ -78,6 +78,47 @@ pub fn cannot_search(items: &[HealthItem]) -> bool {
     items.iter().any(|i| i.source == SEARCH_CHECK)
 }
 
+/// Does the list say no download client works? `DownloadClientStatusCheck` is an error only when
+/// every client is backed off after failures (a warning names the failing ones among others), and
+/// `DownloadClientCheck` says "No download client is available" when none is enabled. Its other
+/// error, "Unable to communicate with <client>", names one client and says nothing of the rest, so
+/// it does not count.
+pub fn cannot_download(items: &[HealthItem]) -> bool {
+    items.iter().any(|i| {
+        (i.source == "DownloadClientStatusCheck" && i.kind == "error")
+            || (i.source == "DownloadClientCheck" && i.message.to_ascii_lowercase().contains("no download client"))
+    })
+}
+
+/// Why the hunt sends no automatic search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateReason {
+    /// The *arr says no indexer can search.
+    Indexers,
+    /// The *arr says no download client works.
+    DownloadClient,
+}
+
+impl GateReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Indexers => "indexers",
+            Self::DownloadClient => "download_client",
+        }
+    }
+}
+
+/// The reason the list holds automatic searches back under the instance's settings, if any.
+pub fn gate(items: &[HealthItem], settings: &crate::settings::InstanceSettings) -> Option<GateReason> {
+    if settings.health_gate && cannot_search(items) {
+        Some(GateReason::Indexers)
+    } else if settings.download_client_gate && cannot_download(items) {
+        Some(GateReason::DownloadClient)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,6 +146,39 @@ mod tests {
         assert!(!cannot_search(&items[1..]));
         let many: Vec<Value> = (0..60).map(|_| json!({ "source": "X", "type": "notice", "message": "" })).collect();
         assert_eq!(validate(&many).len(), 50);
+    }
+
+    #[test]
+    fn only_a_list_with_no_working_download_client_gates() {
+        let item = |source: &str, kind: &str, message: &str| HealthItem {
+            source: source.into(),
+            kind: kind.into(),
+            message: message.into(),
+            wiki_url: None,
+        };
+        // As the *arr words them (not probed against a real one: see docs/specs/arr-health.md §4).
+        assert!(cannot_download(&[item("DownloadClientCheck", "error", "No download client is available")]));
+        assert!(cannot_download(&[item(
+            "DownloadClientStatusCheck",
+            "error",
+            "All download clients are unavailable due to failures"
+        )]));
+        assert!(!cannot_download(&[item(
+            "DownloadClientStatusCheck",
+            "warning",
+            "Download clients are unavailable due to failures: SAB"
+        )]));
+        assert!(!cannot_download(&[item("DownloadClientCheck", "error", "Unable to communicate with SAB")]));
+        assert!(!cannot_download(&[item("RootFolderCheck", "error", "Missing root folder")]));
+
+        let down = [item("DownloadClientCheck", "error", "No download client is available")];
+        let on = crate::settings::InstanceSettings::default();
+        assert_eq!(gate(&down, &on), Some(GateReason::DownloadClient));
+        let off = on.patched(&serde_json::json!({ "download_client_gate": false })).unwrap();
+        assert_eq!(gate(&down, &off), None);
+        // Indexers come first when both apply.
+        let both = [item(SEARCH_CHECK, "warning", "x"), down[0].clone()];
+        assert_eq!(gate(&both, &on), Some(GateReason::Indexers));
     }
 
     #[test]

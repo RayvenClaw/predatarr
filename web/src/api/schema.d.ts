@@ -914,6 +914,26 @@ export interface paths {
         patch: operations["update_instance"];
         trace?: never;
     };
+    "/api/v1/instances/{id}/accept-library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a library answer the sync held back because it had far fewer items than are stored, and
+         *     apply it with a sync now. 409 `nothing_held` when no answer is held.
+         */
+        post: operations["accept_library"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/assignments": {
         parameters: {
             query?: never;
@@ -1387,7 +1407,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Give every exhausted item of the instance another chance now: attempts and cooldown are
+         * Give every exhausted or looping item of the instance another chance now: attempts and cooldown are
          *     cleared, and the next cycles hunt them again under the usual caps. Works on the whole library
          *     at once, however large; resetting items one by one goes through `/items/actions`.
          */
@@ -1590,6 +1610,47 @@ export interface paths {
         get: operations["item_facets"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/group-hunt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hunt a whole season, or every season, of a series with season searches: one search unit per
+         *     season, however many of its episodes need a fix. Sonarr only.
+         */
+        post: operations["group_hunt"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/release-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check up to 20 items for releases, one after the other, in the background. A check that is
+         *     recent for the item's current file is not repeated, and the batch stops short of the hourly and
+         *     daily search limits. Poll the items (or listen for `item.updated`) for the results.
+         */
+        post: operations["release_checks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3761,6 +3822,32 @@ export interface components {
         };
         /** @enum {string} */
         BulkAction: "enable" | "disable" | "delete" | "edit" | "link_all";
+        BulkChecks: {
+            /** @description 1–20 item ids. */
+            item_ids: number[];
+        };
+        BulkChecksResult: {
+            /**
+             * Format: int64
+             * @description Left out: a recent result for the current file already exists.
+             */
+            fresh: number;
+            /**
+             * Format: int64
+             * @description Left out: nothing to fix, no target, or its instance is paused.
+             */
+            ineligible: number;
+            /**
+             * Format: int64
+             * @description Left out: the instance is checking something else, or the search limits are used up.
+             */
+            refused: number;
+            /**
+             * Format: int64
+             * @description Checks started or waiting their turn; each costs one search unit.
+             */
+            started: number;
+        };
         /** @description The fields a bulk edit can set; absent ones stay. Same ranges as an indexer's own form. */
         BulkEdit: {
             /** Format: int64 */
@@ -5149,6 +5236,39 @@ export interface components {
             /** @description Its title, when the library has it. */
             title?: string | null;
         };
+        GroupHunt: {
+            /** @description Count only, queue nothing. */
+            dry_run?: boolean;
+            /** Format: int64 */
+            instance_id: number;
+            /**
+             * Format: int64
+             * @description One season (0 is the specials); omit for every season of the series.
+             */
+            season?: number | null;
+            /**
+             * Format: int64
+             * @description The series' id in the *arr.
+             */
+            series_arr_id: number;
+        };
+        GroupHuntResult: {
+            /**
+             * Format: int64
+             * @description Episodes that need a fix and are not ignored or being searched: the ones the hunt covers.
+             */
+            items: number;
+            /**
+             * Format: int64
+             * @description Episodes queued (0 for a dry run).
+             */
+            queued: number;
+            /**
+             * Format: int64
+             * @description Season searches the hunt sends, which is also the search units it costs.
+             */
+            searches: number;
+        };
         Guide: {
             /**
              * Format: int64
@@ -5211,8 +5331,13 @@ export interface components {
         HealthOut: {
             /** Format: int64 */
             fetched_at?: number | null;
-            /** @description Automatic searches are held back while `IndexerSearchCheck` is listed (and the gate is on). */
+            /**
+             * @description Automatic searches are held back while `IndexerSearchCheck` is listed, or while no download
+             *     client works (and the gates are on).
+             */
             gate: boolean;
+            /** @description Why: `indexers` or `download_client`. */
+            gate_reason?: string | null;
             items: components["schemas"]["HealthCheck"][];
             last_error?: string | null;
         };
@@ -5220,9 +5345,21 @@ export interface components {
             errors: number;
             /** @description The first error or warning about searching, downloading or importing. */
             first?: string | null;
-            /** @description Automatic searches are held back: the *arr says it cannot search. */
+            /**
+             * @description Automatic searches are held back: the *arr says it cannot search or has no working
+             *     download client.
+             */
             gate: boolean;
+            /** @description Why: `indexers` or `download_client`. */
+            gate_reason?: string | null;
             warnings: number;
+        };
+        /** @description A library answer held back by the shrink guard. */
+        HeldLibrary: {
+            /** @description Items the *arr returned. */
+            returned: number;
+            /** @description Items stored before. */
+            stored: number;
         };
         /** @description One UTC day, or one UTC hour when asked for hours. */
         HistoryDay: {
@@ -5906,6 +6043,7 @@ export interface components {
             paused_reason?: string | null;
             run: components["schemas"]["RunState"];
             settings: components["schemas"]["InstanceSettings"];
+            setup_change?: components["schemas"]["SetupChange"] | null;
             /** Format: int64 */
             updated_at: number;
             version?: string | null;
@@ -5984,6 +6122,12 @@ export interface components {
              * @default off
              */
             delay_mode: components["schemas"]["ArrWriteMode"];
+            /**
+             * @description Also hold them back while the *arr says no download client works (the same list, §4): a grab
+             *     would have nowhere to go, and the item would be charged an attempt for it.
+             * @default true
+             */
+            download_client_gate: boolean;
             /**
              * Format: int32
              * @description Titles looked up per day that no hunt may ever search, unmonitored ones first (0 – 1 000;
@@ -6278,6 +6422,13 @@ export interface components {
              */
             queue_stalled_after: number;
             /**
+             * @description When the *arr's setup changes (a quality profile, custom format, indexer or download
+             *     client), give the exhausted and looping items another chance at once. Off for instances that
+             *     existed when it came; on for new ones.
+             * @default true
+             */
+            rearm_on_config_change: boolean;
+            /**
              * Format: int32
              * @description Seconds a release check stays valid (3 600 – 2 592 000).
              * @default 259200
@@ -6489,6 +6640,7 @@ export interface components {
             media: string;
             monitored: boolean;
             quality?: string | null;
+            release_check?: components["schemas"]["RowCheck"] | null;
             /** Format: int64 */
             season?: number | null;
             /** Format: int64 */
@@ -7804,6 +7956,8 @@ export interface components {
             /** @description Error code of the last check, if it failed. */
             error?: string | null;
             last?: components["schemas"]["ReleaseCheckOut"] | null;
+            /** @description The check waits for others of its batch to finish. */
+            queued: boolean;
             /** @description A check of this item is running; it can take a minute. */
             running: boolean;
         };
@@ -8028,7 +8182,7 @@ export interface components {
         ResetExhaustedResult: {
             /**
              * Format: int64
-             * @description Exhausted items given another chance.
+             * @description Exhausted and looping items given another chance.
              */
             affected: number;
         };
@@ -8152,6 +8306,13 @@ export interface components {
              */
             removed: number;
             settings: components["schemas"]["Retention"];
+        };
+        RowCheck: {
+            /** Format: int64 */
+            checked_at: number;
+            /** @description About the item's current file and newer than the last change of the *arr's setup. */
+            current: boolean;
+            verdict: string;
         };
         /**
          * @description A stored rule's definition (everything but id and position). It points at
@@ -8510,6 +8671,20 @@ export interface components {
             /** Format: int64 */
             last_seen_at: number;
             username: string;
+        };
+        SetupChange: {
+            /**
+             * Format: int64
+             * @description Unix seconds of the sync that saw the change.
+             */
+            at: number;
+            /**
+             * Format: int64
+             * @description Items the re-arm covers: exhausted and looping ones. Counted while `pending`.
+             */
+            given_up: number;
+            /** @description Given-up items (exhausted or looping) are waiting for a person to re-arm them. */
+            pending: boolean;
         };
         /** @description An indexer behind a combined entry that was not asked. */
         SkippedOut: {
@@ -9086,6 +9261,7 @@ export interface components {
             extras_fetched: number;
             /** @description Sonarr series whose episodes could not be fetched (their items were kept). */
             failed_series: number;
+            held?: components["schemas"]["HeldLibrary"] | null;
             items: number;
             /** @description Records that failed validation and were skipped. */
             skipped: number;
@@ -11857,6 +12033,41 @@ export interface operations {
             };
         };
     };
+    accept_library: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_assignments: {
         parameters: {
             query?: never;
@@ -13693,6 +13904,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Facets"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    group_hunt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupHunt"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupHuntResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    release_checks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkChecks"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkChecksResult"];
                 };
             };
             400: {

@@ -103,11 +103,16 @@ impl Spec {
         };
         let num = |key: &str| cmd.body.get(key).and_then(Value::as_i64);
         match self {
-            Self::MoviesSearch(want) | Self::EpisodeSearch(want) => {
-                let key = if matches!(self, Self::MoviesSearch(_)) { "movieIds" } else { "episodeIds" };
+            Self::MoviesSearch(want) => {
                 let mut want = want.clone();
                 want.sort_unstable();
-                ids(key) == want
+                ids("movieIds") == want
+            }
+            // The hunt's items may be more than the command's episodes: some ride along on a
+            // search made for another episode of their file.
+            Self::EpisodeSearch(want) => {
+                let sent = ids("episodeIds");
+                !sent.is_empty() && sent.iter().all(|id| want.contains(id))
             }
             Self::SeasonSearch { series, season } => {
                 num("seriesId") == Some(*series) && num("seasonNumber") == Some(*season)
@@ -180,7 +185,10 @@ pub async fn track(
     let cooldown = i64::from(settings.item_cooldown);
     let max_attempts = i64::from(settings.max_attempts);
 
-    // 1. Outstanding hunts.
+    // 1. Outstanding hunts. A finished rescan changed nothing predatarr has read yet: its movie or
+    //    series is refetched below, like one a history event touched.
+    let mut rescanned_movies: HashSet<i64> = HashSet::new();
+    let mut rescanned_series: HashSet<i64> = HashSet::new();
     for h in hdb::open_hunts(&deps.db, inst.id).await? {
         if h.command == hdb::BAZARR_COMMAND && h.state == hunt_state::DISPATCHED {
             // With Bazarr, not the *arr: there is no command to poll.
@@ -207,12 +215,16 @@ pub async fn track(
                 };
                 hdb::finish_hunt(&deps.db, h.id, state, now).await?;
                 report.finished_hunts.push(h.id);
+                if state == hunt_state::COMPLETED {
+                    rescanned(deps, &h, &mut rescanned_movies, &mut rescanned_series).await?;
+                }
             }
             Ok(_) => {}
             // The *arr keeps commands in memory; after its restart the id is gone.
             Err(ArrError::Status(404)) => {
                 hdb::finish_hunt(&deps.db, h.id, hunt_state::COMPLETED, now).await?;
                 report.finished_hunts.push(h.id);
+                rescanned(deps, &h, &mut rescanned_movies, &mut rescanned_series).await?;
             }
             Err(e) => return Err(e.into()),
         }
@@ -250,8 +262,8 @@ pub async fn track(
     // The download each pending grab started; kept up to date as grabs are read below.
     let mut downloads = outcomes::pending_downloads(&deps.db, inst.id).await?;
     let mut touched_hunts: HashSet<i64> = HashSet::new();
-    let mut touched_movies: HashSet<i64> = HashSet::new();
-    let mut touched_series: HashSet<i64> = HashSet::new();
+    let mut touched_movies: HashSet<i64> = rescanned_movies;
+    let mut touched_series: HashSet<i64> = rescanned_series;
     let mut touching: HashSet<i64> = HashSet::new();
     let mut imported: HashSet<i64> = HashSet::new();
     let mut failed: HashSet<i64> = HashSet::new();
@@ -409,6 +421,24 @@ pub async fn track(
         write_outcome(deps, *h).await?;
     }
     Ok(report)
+}
+
+/// The movie or series a finished `RescanMovie` / `RescanSeries` hunt looked at, to read it back.
+async fn rescanned(
+    deps: &Deps,
+    h: &hdb::HuntRow,
+    movies: &mut HashSet<i64>,
+    series: &mut HashSet<i64>,
+) -> Result<(), sqlx::Error> {
+    match h.command.as_str() {
+        "RescanMovie" => {
+            let arr = hdb::arr_ids_of(&deps.db, &h.item_ids()).await?;
+            movies.extend(arr.values().copied());
+        }
+        "RescanSeries" => series.extend(h.series_arr_id),
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Tell a hunt's outcome from where its items stand now: how many it covered, how many still
@@ -722,6 +752,28 @@ fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, thresho
     out
 }
 
+/// A person's requests as picks: items asked for as a season (Findings group hunt, Sonarr) become
+/// one `SeasonSearch` per season, however many of its episodes were asked for; the rest are singles.
+fn queued_picks(kind: ArrKind, queued: Vec<Candidate>) -> Vec<Pick> {
+    let mut seasons: BTreeMap<(i64, i64), Vec<i64>> = BTreeMap::new();
+    let mut picks = Vec::new();
+    for c in queued {
+        match (kind, c.queued_scope.as_deref(), c.series_arr_id, c.season) {
+            (ArrKind::Sonarr, Some("season"), Some(series), Some(season)) => {
+                seasons.entry((series, season)).or_default().push(c.item_id);
+            }
+            _ => picks.push(Pick::One(c)),
+        }
+    }
+    picks.extend(seasons.into_iter().map(|((series, season), items)| Pick::Season {
+        series,
+        season,
+        items,
+        upgrade: false,
+    }));
+    picks
+}
+
 /// Turn picks into commands: one MoviesSearch/EpisodeSearch for singles plus
 /// one SeasonSearch per pack.
 fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Planned> {
@@ -731,11 +783,19 @@ fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Plann
     let mut singles_arr = Vec::new();
     let mut singles_upgrades = Vec::new();
     let mut out = Vec::new();
+    // The episodes of one multi-episode file are one search: the *arr looks for the release that
+    // covers them, whichever of them it is asked about.
+    let mut files: HashSet<(i64, i64)> = HashSet::new();
+    let mut riders = Vec::new();
     for p in picks {
         match p {
             Pick::One(c) => {
-                singles_items.push(c.item_id);
-                singles_arr.push(c.arr_id);
+                if kind == ArrKind::Radarr || shared_file(&c).is_none_or(|f| files.insert(f)) {
+                    singles_items.push(c.item_id);
+                    singles_arr.push(c.arr_id);
+                } else {
+                    riders.push(c.item_id);
+                }
                 if counts && c.kinds as u8 & kinds::MISSING == 0 {
                     singles_upgrades.push(c.item_id);
                 }
@@ -746,6 +806,9 @@ fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Plann
             }
         }
     }
+    // Items after the first `singles_arr.len()` ride along on a search made for another episode of
+    // their file: `keep_only` and `trim` rely on that order.
+    singles_items.extend(riders);
     if !singles_items.is_empty() {
         let spec = match kind {
             ArrKind::Radarr => Spec::MoviesSearch(singles_arr),
@@ -761,6 +824,19 @@ fn pick_items(p: &Pick) -> i64 {
         Pick::One(_) => 1,
         Pick::Season { items, .. } => items.len() as i64,
     }
+}
+
+/// The file a candidate episode shares with others, if it has one (a multi-episode file: one
+/// episode file lists several episodes). Movies and episodes without a file have none.
+fn shared_file(c: &Candidate) -> Option<(i64, i64)> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        #[serde(default)]
+        file_id: i64,
+    }
+    let series = c.series_arr_id?;
+    let file: File = serde_json::from_str(c.file_json.as_deref()?).ok()?;
+    (file.file_id > 0).then_some((series, file.file_id))
 }
 
 fn pick_units(p: &Pick) -> u32 {
@@ -792,7 +868,7 @@ pub async fn plan(
         .filter(|c| !(policies.via_bazarr(c.target_id, settings) && crate::bazarr::engine::subtitle_only(c.kinds)))
         .collect();
     if !queued.is_empty() {
-        out.extend(commands(kind, queued.into_iter().map(Pick::One).collect(), "manual"));
+        out.extend(commands(kind, queued_picks(kind, queued), "manual"));
     }
 
     // Outside the schedule window only what a person asked for goes out (SPEC §5.6).
@@ -839,7 +915,13 @@ pub async fn plan(
     } else {
         HashMap::new()
     };
-    cands.retain(|c| !checks.get(&c.item_id).is_some_and(|v| v.futile()));
+    // The check asked the *arr about one episode, and a single-episode search does not find season
+    // packs. A Sonarr episode with a futile verdict therefore stays in the running for a season
+    // search (it counts toward the pack and rides along), and is only left out as a single.
+    let futile = |c: &Candidate| checks.get(&c.item_id).is_some_and(|v| v.futile());
+    if kind == ArrKind::Radarr {
+        cands.retain(|c| !futile(c));
+    }
     order(&mut cands, settings.order);
     let fixable = |c: &Candidate| checks.get(&c.item_id) == Some(&CheckVerdict::Fixable);
     cands.sort_by_key(|c| !fixable(c));
@@ -871,9 +953,16 @@ pub async fn plan(
             ArrKind::Radarr => group.into_iter().map(Pick::One).collect(),
         };
         let (mut used, mut items) = (0, 0);
+        let mut files: HashSet<(i64, i64)> = HashSet::new();
         for p in grouped {
-            if used >= batch {
-                break;
+            if matches!(&p, Pick::One(c) if futile(c)) {
+                continue;
+            }
+            // Another episode of a file already picked rides along on that search for free.
+            let rides = kind == ArrKind::Sonarr
+                && matches!(&p, Pick::One(c) if shared_file(c).is_some_and(|f| files.contains(&f)));
+            if used >= batch && !rides {
+                continue;
             }
             // A season pack may not fit what is left of today's upgrades; smaller picks still can.
             let n = pick_items(&p);
@@ -881,12 +970,50 @@ pub async fn plan(
                 continue;
             }
             items += n;
-            used += pick_units(&p);
+            if !rides {
+                used += pick_units(&p);
+            }
+            if kind == ArrKind::Sonarr
+                && let Pick::One(c) = &p
+                && let Some(f) = shared_file(c)
+            {
+                files.insert(f);
+            }
             picks.push(p);
         }
     }
     out.extend(commands(kind, picks, "auto"));
     Ok(out)
+}
+
+/// What in the *arr's queue is on its way: a failed or ignored entry is not.
+pub fn downloading(records: &[crate::arr::models::QueueRecord], kind: ArrKind) -> Vec<(&'static str, i64)> {
+    records
+        .iter()
+        .filter(|r| {
+            r.status != "failed"
+                && !matches!(r.tracked_download_state.as_deref(), Some("failed" | "failedPending" | "ignored"))
+        })
+        .filter_map(|r| match kind {
+            ArrKind::Radarr => r.movie_id.filter(|&m| m > 0).map(|m| ("movie", m)),
+            ArrKind::Sonarr => r.episode_id.filter(|&e| e > 0).map(|e| ("episode", e)),
+        })
+        .collect()
+}
+
+/// Read the *arr's queue and remember which movies / episodes it is downloading, so the plan that
+/// follows leaves them out (SPEC §5.2). A failed read keeps the last one, which stops counting
+/// after `DOWNLOADING_FRESH`.
+pub async fn read_downloading(deps: &Deps, inst: &InstanceRow, client: &ArrClient, now: i64) {
+    match crate::queue::engine::fetch_queue(client).await {
+        Ok(records) => {
+            if let Err(e) = hdb::replace_downloading(&deps.db, inst.id, &downloading(&records, client.kind), now).await
+            {
+                tracing::warn!(instance = inst.id, error = %e, "storing what the *arr is downloading failed");
+            }
+        }
+        Err(e) => tracing::warn!(instance = inst.id, code = e.code(), "reading the queue before a cycle failed"),
+    }
 }
 
 /// Why nothing was dispatched.
@@ -903,14 +1030,20 @@ pub enum Gate {
     Indexers,
     /// The *arr's health list says it cannot search automatically (docs/specs/arr-health.md §4).
     ArrHealth,
+    /// The *arr's health list says no download client works, so a grab would have nowhere to go.
+    DownloadClient,
 }
 
-/// Does the stored health list of the instance say it cannot search?
-pub async fn health_holds(deps: &Deps, instance_id: i64) -> Result<bool, SyncError> {
+/// Does the stored health list of the instance hold automatic searches back, and why?
+pub async fn health_holds(
+    deps: &Deps,
+    instance_id: i64,
+    settings: &InstanceSettings,
+) -> Result<Option<crate::arrcfg::health::GateReason>, SyncError> {
     let row = crate::db::arrcfg::health(&deps.db, instance_id).await?;
     let items: Vec<crate::arrcfg::health::HealthItem> =
         row.and_then(|r| serde_json::from_str(&r.items_json).ok()).unwrap_or_default();
-    Ok(crate::arrcfg::health::cannot_search(&items))
+    Ok(crate::arrcfg::health::gate(&items, settings))
 }
 
 /// With `max_queue_gb` set: the bytes the queue still has to download when that is at or over the
@@ -974,9 +1107,12 @@ pub async fn dispatch_next(
         }
         // The *arr itself says no indexer can search: the search would be "nothing found", and the
         // item would be charged an attempt for it.
-        if settings.health_gate && health_holds(deps, inst.id).await? {
+        if let Some(reason) = health_holds(deps, inst.id, settings).await? {
             queue.retain(|p| !p.spec.is_search() || p.trigger == "manual");
-            return Ok(Some(Err(Gate::ArrHealth)));
+            return Ok(Some(Err(match reason {
+                crate::arrcfg::health::GateReason::Indexers => Gate::ArrHealth,
+                crate::arrcfg::health::GateReason::DownloadClient => Gate::DownloadClient,
+            })));
         }
     }
     if planned.spec.is_search() {
@@ -1070,6 +1206,11 @@ fn keep_only(p: &mut Planned, wanted: &HashMap<i64, i64>) -> bool {
     if p.items.iter().all(|i| wanted.contains_key(i)) {
         return true;
     }
+    // Episodes riding along on another's search (they come after the searched ones) go when the
+    // plan changes: the next cycle plans them again.
+    if let Spec::EpisodeSearch(ids) = &p.spec {
+        p.items.truncate(ids.len());
+    }
     p.items.retain(|i| wanted.contains_key(i));
     p.upgrades.retain(|i| wanted.contains_key(i));
     let ids = p.items.iter().map(|i| wanted[i]).collect();
@@ -1158,6 +1299,7 @@ mod tests {
             quality_profile_id: None,
             file_json: None,
             target_id: None,
+            queued_scope: None,
         }
     }
 

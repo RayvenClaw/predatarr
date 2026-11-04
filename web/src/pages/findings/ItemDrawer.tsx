@@ -463,6 +463,7 @@ function Body({ detail }: { detail: ItemDetail }) {
             itemId={item.id}
             check={detail.release_check}
             arr={item.media === "movie" ? "Radarr" : "Sonarr"}
+            episode={item.media === "episode"}
           />
         </Section>
       )}

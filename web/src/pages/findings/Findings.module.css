@@ -302,7 +302,12 @@
   padding-left: var(--sp-6);
 }
 
+.groupAction {
+  margin-left: auto;
+}
+
 .groupCell {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: var(--sp-2);

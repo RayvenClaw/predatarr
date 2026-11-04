@@ -269,3 +269,185 @@ async fn a_series_type_picks_the_target_of_its_episodes() {
     }
     panic!("the anime was not moved to the default target: {:?}", used().await);
 }
+
+/// Fillers that make the stored library much larger than the mock's 13 items.
+async fn add_fillers(db: &sqlx::SqlitePool, instance: i64, n: i64) {
+    for i in 0..n {
+        sqlx::query(
+            "INSERT INTO item (instance_id, kind, arr_id, title, sort_title, monitored, available, synced_at)
+             VALUES (?, 'movie', ?, 'Filler', 'filler', 1, 1, 0)",
+        )
+        .bind(instance)
+        .bind(10_000 + i)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+}
+
+#[test]
+fn only_a_big_and_large_loss_counts_as_shrunk() {
+    use predatarr::hunt::sync::shrunk;
+    assert!(shrunk(56_000, 0));
+    assert!(shrunk(100, 49));
+    assert!(!shrunk(100, 50), "half is a clean-up, not a failed read");
+    assert!(!shrunk(24, 5), "a small library may change freely");
+    assert!(!shrunk(0, 0));
+}
+
+#[tokio::test]
+async fn a_far_smaller_library_answer_is_held_until_it_repeats_or_is_accepted() {
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::radarr().await;
+    let id = arr::add_instance(&app.state, "radarr", &server.uri()).await;
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    add_fillers(db, id, 60).await;
+    assert_eq!(lib::item_count(db, id).await.unwrap(), 73);
+
+    // First short answer: nothing is applied and the report says so.
+    let report = app.state.hunt.sync_now(&inst).await.unwrap();
+    let held = report.held.expect("held");
+    assert_eq!((held.returned, held.stored), (13, 73));
+    assert_eq!(lib::item_count(db, id).await.unwrap(), 73);
+    let cp = lib::get_checkpoint(db, id).await.unwrap();
+    assert!(cp.last_sync_report.unwrap().contains("\"held\":{"));
+
+    // The same answer again is believed.
+    let report = app.state.hunt.sync_now(&inst).await.unwrap();
+    assert!(report.held.is_none());
+    assert_eq!(lib::item_count(db, id).await.unwrap(), 13);
+    assert!(lib::get_held(db, id).await.unwrap().held_items.is_none());
+
+    // A person can accept a held answer at once.
+    add_fillers(db, id, 60).await;
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    assert_eq!(lib::item_count(db, id).await.unwrap(), 73);
+    assert!(lib::confirm_held(db, id).await.unwrap());
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    assert_eq!(lib::item_count(db, id).await.unwrap(), 13);
+    assert!(!lib::confirm_held(db, id).await.unwrap(), "nothing held any more");
+}
+
+/// The list `GET /api/v3/downloadclient` answers, changed by the test between syncs.
+struct Clients(std::sync::Arc<std::sync::Mutex<serde_json::Value>>);
+impl wiremock::Respond for Clients {
+    fn respond(&self, _: &wiremock::Request) -> wiremock::ResponseTemplate {
+        wiremock::ResponseTemplate::new(200).set_body_json(self.0.lock().unwrap().clone())
+    }
+}
+
+#[tokio::test]
+async fn a_changed_setup_makes_old_release_checks_stale_and_rearms_given_up_items() {
+    use wiremock::matchers::{method, path};
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::radarr().await;
+    let clients = std::sync::Arc::new(std::sync::Mutex::new(serde_json::json!([
+        { "id": 1, "name": "SAB", "enable": true, "protocol": "usenet", "priority": 1 }
+    ])));
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v3/indexer"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            { "id": 1, "name": "Predatarr", "enableRss": true, "enableAutomaticSearch": true, "priority": 25,
+              "protocol": "usenet", "implementation": "Newznab", "fields": [] }
+        ])))
+        .mount(&server)
+        .await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v3/downloadclient"))
+        .respond_with(Clients(clients.clone()))
+        .mount(&server)
+        .await;
+    let id = arr::add_instance(&app.state, "radarr", &server.uri()).await;
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    let first = lib::get_config(db, id).await.unwrap();
+    assert!(first.config_print.is_some() && first.config_changed_at.is_none(), "{first:?}");
+
+    // One exhausted item, one looping, and a release check of the exhausted one.
+    let item: i64 = sqlx::query_scalar("SELECT id FROM item WHERE title = 'French'").fetch_one(db).await.unwrap();
+    let other: i64 = sqlx::query_scalar("SELECT id FROM item WHERE title = 'Missing'").fetch_one(db).await.unwrap();
+    for (i, state) in [(item, "exhausted"), (other, "looping")] {
+        sqlx::query("INSERT OR REPLACE INTO item_hunt (item_id, state, attempts, looped_at) VALUES (?, ?, 3, 5)")
+            .bind(i)
+            .bind(state)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    let now = predatarr::now();
+    predatarr::db::probes::put(
+        db,
+        &predatarr::db::probes::CheckRow {
+            item_id: item,
+            checked_at: now - 5,
+            file_id: sqlx::query_scalar(
+                "SELECT COALESCE(json_extract(file_json, '$.file_id'), 0) FROM item WHERE id = ?",
+            )
+            .bind(item)
+            .fetch_one(db)
+            .await
+            .unwrap(),
+            verdict: "no_releases".into(),
+            total: 0,
+            better: 0,
+            grabbable: 0,
+            unverifiable: 0,
+            detail_json: "{}".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let fresh = || async { predatarr::db::probes::fresh(db, id, now - 100).await.unwrap().len() };
+    assert_eq!(fresh().await, 1);
+
+    // The same setup again changes nothing.
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    assert!(lib::get_config(db, id).await.unwrap().config_changed_at.is_none());
+    assert_eq!(fresh().await, 1);
+
+    // A download client's priority changes: automatic re-arm (on for a new instance).
+    *clients.lock().unwrap() = serde_json::json!([
+        { "id": 1, "name": "SAB", "enable": true, "protocol": "usenet", "priority": 5 }
+    ]);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    let changed = lib::get_config(db, id).await.unwrap();
+    assert!(changed.config_changed_at.is_some() && !changed.rearm_pending);
+    assert_eq!(fresh().await, 0, "a check from before the change is stale");
+    let states: Vec<String> = sqlx::query_scalar("SELECT state FROM item_hunt WHERE item_id IN (?, ?)")
+        .bind(item)
+        .bind(other)
+        .fetch_all(db)
+        .await
+        .unwrap();
+    assert_eq!(states, ["idle", "idle"], "exhausted and looping items are armed again");
+    let audit: String = sqlx::query_scalar("SELECT detail_json FROM audit WHERE action = 'instance_setup_changed'")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(audit, r#"{"automatic":true,"rearmed":2}"#, "counts only");
+
+    // With the option off the change waits for a person, who re-arms from the instance page.
+    sqlx::query("UPDATE instance SET settings_json = json_set(settings_json, '$.rearm_on_config_change', json('false')) WHERE id = ?")
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE item_hunt SET state = 'exhausted' WHERE item_id = ?").bind(item).execute(db).await.unwrap();
+    *clients.lock().unwrap() = serde_json::json!([]);
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    assert!(lib::get_config(db, id).await.unwrap().rearm_pending);
+    let cookie = app.login().await;
+    let list = app.send(common::get("/api/v1/instances").cookie(&cookie)).await;
+    assert_eq!(list.body[0]["setup_change"]["pending"], true);
+    assert_eq!(list.body[0]["setup_change"]["given_up"], 1);
+    let reset = app
+        .send(common::post(&format!("/api/v1/instances/{id}/reset-exhausted"), serde_json::json!({})).cookie(&cookie))
+        .await;
+    assert_eq!(reset.body["affected"], 1);
+    assert!(!lib::get_config(db, id).await.unwrap().rearm_pending);
+}

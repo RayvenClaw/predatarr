@@ -36,7 +36,15 @@ import {
 } from "../../lib/format";
 import { liveStaleTime } from "../../lib/events";
 import { NARROW, useMediaQuery } from "../../lib/hooks";
-import { HUNT_CONFIRM_OVER, skippedText, useItemAction, type ItemActionName } from "./actions";
+import {
+  bulkCheckText,
+  HUNT_CONFIRM_OVER,
+  MAX_BULK_CHECKS,
+  skippedText,
+  useBulkCheck,
+  useItemAction,
+  type ItemActionName,
+} from "./actions";
 import {
   activeFilterCount,
   clearFilters,
@@ -267,6 +275,7 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
 
 function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
   const action = useItemAction();
+  const check = useBulkCheck();
   const [ignoring, setIgnoring] = useState(false);
   const [confirmHunt, setConfirmHunt] = useState(false);
   const [running, setRunning] = useState<ItemActionName | null>(null);
@@ -315,6 +324,23 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
               onClick={() => (ids.length > HUNT_CONFIRM_OVER ? setConfirmHunt(true) : hunt())}
             >
               Hunt now
+            </Button>
+            <Button
+              size="sm"
+              busy={check.isPending}
+              disabled={action.isPending || check.isPending}
+              title={`Asks ${ids.length > MAX_BULK_CHECKS ? `the first ${MAX_BULK_CHECKS} items'` : "each item's"} *arr for releases, one at a time. Each counts as one search toward your limits. Nothing is grabbed.`}
+              onClick={() => {
+                setNote("");
+                check.mutate(ids, {
+                  onSuccess: (r) => {
+                    setNote(bulkCheckText(r, ids.length));
+                    onClear();
+                  },
+                });
+              }}
+            >
+              Check releases
             </Button>
             <Button
               size="sm"
@@ -369,7 +395,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
             </Button>
           </div>
           <span className={ui.hint}>Manual hunts still obey the search limits.</span>
-          {!ignoring && !confirmHunt && <ErrorText error={action.error} />}
+          {!ignoring && !confirmHunt && <ErrorText error={action.error ?? check.error} />}
         </div>
       )}
       {/* Visible where the bar was: the selection, and with it the bar, is gone after an action. */}

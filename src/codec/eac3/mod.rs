@@ -1,5 +1,5 @@
 //! An E-AC-3 (Dolby Digital Plus) decoder after ATSC A/52:2012 Annex E (docs/specs/streaming.md
-//! §25). It plays independent substream 0 (`strmtyp` 0 and 2) with 1, 2, 3 or 6 blocks, the Adaptive
+//! §28). It plays independent substream 0 (`strmtyp` 0 and 2) with 1, 2, 3 or 6 blocks, the Adaptive
 //! Hybrid Transform and spectral extension, and hands AC-3 frames (`bsid` up to 8) to the AC-3
 //! decoder, whose bit allocation, mantissas, coupling and transforms it shares. Frames come from
 //! files nobody vetted: each is checked against its CRC, sizes and ranges before it counts, and a
@@ -581,7 +581,7 @@ impl Eac3Decoder {
     }
 }
 
-/// Reads `bsi` past `bsid`, keeping nothing: mixing and informational metadata are not used (§25.1).
+/// Reads `bsi` past `bsid`, keeping nothing: mixing and informational metadata are not used (§28.1).
 fn read_bsi(b: &mut Bits<'_>, h: &Header) -> Result<(), Ac3Error> {
     let acmod = h.acmod;
     for _ in 0..1 + usize::from(acmod == 0) {
@@ -689,7 +689,7 @@ fn read_audfrm(b: &mut Bits<'_>, h: &Header, words: usize) -> Result<Box<Frame>,
         return Err(Ac3Error::Bad("a reserved SNR offset strategy"));
     }
     if snr_strategy != 0 {
-        // ffmpeg and the text of Annex E disagree about where these offsets lie (§25.2).
+        // ffmpeg and the text of Annex E disagree about where these offsets lie (§28.2).
         return Err(Ac3Error::Skipped("SNR offsets sent per block"));
     }
     let transproce = b.flag()?;
@@ -779,7 +779,7 @@ fn read_audfrm(b: &mut Bits<'_>, h: &Header, words: usize) -> Result<Box<Frame>,
         fr.frm_fsnr = b.get(4)? as i32;
     }
     if transproce {
-        // Transient pre-noise processing: read, not applied (§25.2).
+        // Transient pre-noise processing: read, not applied (§28.2).
         for _ in 0..full {
             if b.flag()? {
                 b.skip(10 + 8);

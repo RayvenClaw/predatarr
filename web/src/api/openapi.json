@@ -2822,6 +2822,47 @@
         }
       }
     },
+    "/api/v1/instances/{id}/accept-library": {
+      "post": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "Accept a library answer the sync held back because it had far fewer items than are stored, and\napply it with a sync now. 409 `nothing_held` when no answer is held.",
+        "operationId": "accept_library",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/assignments": {
       "get": {
         "tags": [
@@ -4586,7 +4627,7 @@
         "tags": [
           "instances"
         ],
-        "summary": "Give every exhausted item of the instance another chance now: attempts and cooldown are\ncleared, and the next cycles hunt them again under the usual caps. Works on the whole library\nat once, however large; resetting items one by one goes through `/items/actions`.",
+        "summary": "Give every exhausted or looping item of the instance another chance now: attempts and cooldown are\ncleared, and the next cycles hunt them again under the usual caps. Works on the whole library\nat once, however large; resetting items one by one goes through `/items/actions`.",
         "operationId": "reset_exhausted",
         "parameters": [
           {
@@ -5560,6 +5601,93 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Facets"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/group-hunt": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Hunt a whole season, or every season, of a series with season searches: one search unit per\nseason, however many of its episodes need a fix. Sonarr only.",
+        "operationId": "group_hunt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupHunt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupHuntResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/release-checks": {
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Check up to 20 items for releases, one after the other, in the background. A check that is\nrecent for the item's current file is not repeated, and the batch stops short of the hourly and\ndaily search limits. Poll the items (or listen for `item.updated`) for the results.",
+        "operationId": "release_checks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkChecks"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkChecksResult"
                 }
               }
             }
@@ -12718,6 +12846,58 @@
           "link_all"
         ]
       },
+      "BulkChecks": {
+        "type": "object",
+        "required": [
+          "item_ids"
+        ],
+        "properties": {
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "1–20 item ids."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BulkChecksResult": {
+        "type": "object",
+        "required": [
+          "started",
+          "fresh",
+          "ineligible",
+          "refused"
+        ],
+        "properties": {
+          "fresh": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: a recent result for the current file already exists.",
+            "minimum": 0
+          },
+          "ineligible": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: nothing to fix, no target, or its instance is paused.",
+            "minimum": 0
+          },
+          "refused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Left out: the instance is checking something else, or the search limits are used up.",
+            "minimum": 0
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Checks started or waiting their turn; each costs one search unit.",
+            "minimum": 0
+          }
+        }
+      },
       "BulkEdit": {
         "type": "object",
         "description": "The fields a bulk edit can set; absent ones stay. Same ranges as an indexer's own form.",
@@ -16739,6 +16919,65 @@
           }
         }
       },
+      "GroupHunt": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "series_arr_id"
+        ],
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "description": "Count only, queue nothing."
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "One season (0 is the specials); omit for every season of the series."
+          },
+          "series_arr_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The series' id in the *arr."
+          }
+        },
+        "additionalProperties": false
+      },
+      "GroupHuntResult": {
+        "type": "object",
+        "required": [
+          "items",
+          "searches",
+          "queued"
+        ],
+        "properties": {
+          "items": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Episodes that need a fix and are not ignored or being searched: the ones the hunt covers.",
+            "minimum": 0
+          },
+          "queued": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Episodes queued (0 for a dry run).",
+            "minimum": 0
+          },
+          "searches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Season searches the hunt sends, which is also the search units it costs.",
+            "minimum": 0
+          }
+        }
+      },
       "Guide": {
         "type": "object",
         "required": [
@@ -16910,7 +17149,14 @@
           },
           "gate": {
             "type": "boolean",
-            "description": "Automatic searches are held back while `IndexerSearchCheck` is listed (and the gate is on)."
+            "description": "Automatic searches are held back while `IndexerSearchCheck` is listed, or while no download\nclient works (and the gates are on)."
+          },
+          "gate_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why: `indexers` or `download_client`."
           },
           "items": {
             "type": "array",
@@ -16947,10 +17193,37 @@
           },
           "gate": {
             "type": "boolean",
-            "description": "Automatic searches are held back: the *arr says it cannot search."
+            "description": "Automatic searches are held back: the *arr says it cannot search or has no working\ndownload client."
+          },
+          "gate_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why: `indexers` or `download_client`."
           },
           "warnings": {
             "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "HeldLibrary": {
+        "type": "object",
+        "description": "A library answer held back by the shrink guard.",
+        "required": [
+          "returned",
+          "stored"
+        ],
+        "properties": {
+          "returned": {
+            "type": "integer",
+            "description": "Items the *arr returned.",
+            "minimum": 0
+          },
+          "stored": {
+            "type": "integer",
+            "description": "Items stored before.",
             "minimum": 0
           }
         }
@@ -18506,6 +18779,17 @@
           "settings": {
             "$ref": "#/components/schemas/InstanceSettings"
           },
+          "setup_change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SetupChange",
+                "description": "When the *arr's setup (profiles, formats, indexers, download clients) last changed, and what\na re-arm of the given-up items would cover (SPEC §5.4)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "updated_at": {
             "type": "integer",
             "format": "int64"
@@ -18635,6 +18919,11 @@
             "$ref": "#/components/schemas/ArrWriteMode",
             "description": "Delay profiles (docs/specs/arr-delay-profiles.md). A restore keeps the local mode.",
             "default": "off"
+          },
+          "download_client_gate": {
+            "type": "boolean",
+            "description": "Also hold them back while the *arr says no download client works (the same list, §4): a grab\nwould have nowhere to go, and the item would be charged an attempt for it.",
+            "default": true
           },
           "dub_checks_per_day": {
             "type": "integer",
@@ -18945,6 +19234,11 @@
             "description": "Seconds without progress before a download counts as stalled (3 600 – 2 592 000).",
             "default": 86400,
             "minimum": 0
+          },
+          "rearm_on_config_change": {
+            "type": "boolean",
+            "description": "When the *arr's setup changes (a quality profile, custom format, indexer or download\nclient), give the exhausted and looping items another chance at once. Off for instances that\nexisted when it came; on for new ones.",
+            "default": true
           },
           "release_check_valid_for": {
             "type": "integer",
@@ -19499,6 +19793,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "release_check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RowCheck",
+                "description": "The item's last release check, if any (SPEC §6.4)."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "season": {
@@ -23062,7 +23367,8 @@
       "ReleaseCheckState": {
         "type": "object",
         "required": [
-          "running"
+          "running",
+          "queued"
         ],
         "properties": {
           "error": {
@@ -23081,6 +23387,10 @@
                 "type": "null"
               }
             ]
+          },
+          "queued": {
+            "type": "boolean",
+            "description": "The check waits for others of its batch to finish."
           },
           "running": {
             "type": "boolean",
@@ -23621,7 +23931,7 @@
           "affected": {
             "type": "integer",
             "format": "int64",
-            "description": "Exhausted items given another chance.",
+            "description": "Exhausted and looping items given another chance.",
             "minimum": 0
           }
         }
@@ -23893,6 +24203,27 @@
           },
           "settings": {
             "$ref": "#/components/schemas/Retention"
+          }
+        }
+      },
+      "RowCheck": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "checked_at",
+          "current"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "About the item's current file and newer than the last change of the *arr's setup."
+          },
+          "verdict": {
+            "type": "string"
           }
         }
       },
@@ -24845,6 +25176,30 @@
           },
           "username": {
             "type": "string"
+          }
+        }
+      },
+      "SetupChange": {
+        "type": "object",
+        "required": [
+          "at",
+          "pending",
+          "given_up"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds of the sync that saw the change."
+          },
+          "given_up": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items the re-arm covers: exhausted and looping ones. Counted while `pending`."
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "Given-up items (exhausted or looping) are waiting for a person to re-arm them."
           }
         }
       },
@@ -26419,6 +26774,17 @@
             "type": "integer",
             "description": "Sonarr series whose episodes could not be fetched (their items were kept).",
             "minimum": 0
+          },
+          "held": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeldLibrary",
+                "description": "Set when the *arr answered with far fewer items than are stored and the answer was not\napplied (SPEC §5.1)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "items": {
             "type": "integer",

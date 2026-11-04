@@ -244,6 +244,14 @@ pub async fn precheck(deps: &Deps, inst: &InstanceRow, item: &ItemRow, now: i64)
     Ok(())
 }
 
+/// Search units left under the hourly and daily caps: what a batch of checks may still spend.
+pub async fn room(deps: &Deps, inst: &InstanceRow, now: i64) -> Result<i64, sqlx::Error> {
+    let settings = InstanceSettings::from_db(&inst.settings_json);
+    let hour = hunts::units_since(&deps.db, inst.id, now - 3600).await?;
+    let day = hunts::units_since(&deps.db, inst.id, now - 86_400).await?;
+    Ok((i64::from(settings.hourly_search_cap) - hour).min(i64::from(settings.daily_search_cap) - day).max(0))
+}
+
 /// Ask the *arr for the item's releases, judge them, and store the result. The
 /// check costs about one search at the indexers, so it counts against the caps
 /// and is never retried.

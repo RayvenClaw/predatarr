@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
-import { formatCount } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 
 const MAX_IDS = 1000;
 export const REASON_MAX = 200;
@@ -96,6 +96,46 @@ export function useItemAction() {
       void qc.invalidateQueries({ queryKey: keys.instances });
     },
   });
+}
+
+/** Items one bulk release check takes (the server's limit). */
+export const MAX_BULK_CHECKS = 20;
+
+/** Check the first `MAX_BULK_CHECKS` of the items for releases, one after the other. */
+export function useBulkCheck() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (ids: number[]) =>
+      unwrap(
+        api.POST("/api/v1/items/release-checks", {
+          body: { item_ids: ids.slice(0, MAX_BULK_CHECKS) },
+        }),
+      ),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: keys.items });
+      void qc.invalidateQueries({ queryKey: ["item"] });
+    },
+  });
+}
+
+/** What a bulk check did with the items it was given. */
+export function bulkCheckText(
+  r: { started: number; fresh: number; ineligible: number; refused: number },
+  asked: number,
+): string {
+  const parts = [
+    r.started > 0
+      ? `Checking ${plural(r.started, "item")} one after the other; results appear on the rows.`
+      : "Nothing was started.",
+  ];
+  if (r.fresh > 0) parts.push(`${plural(r.fresh, "item")} had a recent check.`);
+  if (r.ineligible > 0) parts.push(`${plural(r.ineligible, "item")} had nothing to check.`);
+  if (r.refused > 0)
+    parts.push(
+      `${plural(r.refused, "item")} left out: a check is running, or the search limits are used up.`,
+    );
+  if (asked > MAX_BULK_CHECKS) parts.push(`Only the first ${MAX_BULK_CHECKS} were taken.`);
+  return parts.join(" ");
 }
 
 /** Local midnight at the start of `yyyy-mm-dd`, as Unix seconds. */

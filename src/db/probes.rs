@@ -48,12 +48,20 @@ pub async fn get(db: &SqlitePool, item_id: i64) -> Result<Option<CheckRow>, sqlx
     .await
 }
 
+/// Is the check still good for the item? Recent (`valid_for`), made on the item's current file
+/// (`file_id`), and after the *arr's setup last changed (`changed_at`, 0 when it never did).
+pub fn current(row: &CheckRow, valid_for: i64, file_id: i64, changed_at: i64, now: i64) -> bool {
+    now - row.checked_at < valid_for && row.file_id == file_id && row.checked_at >= changed_at
+}
+
 /// `(item id, verdict)` of the instance's checks made at or after `since` on
 /// the item's current file: an item whose file changed since is not covered.
 pub async fn fresh(db: &SqlitePool, instance_id: i64, since: i64) -> Result<Vec<(i64, String)>, sqlx::Error> {
     sqlx::query_as(
         "SELECT c.item_id, c.verdict FROM release_check c JOIN item i ON i.id = c.item_id
-         WHERE i.instance_id = ? AND c.checked_at >= ?
+         WHERE i.instance_id = ?1 AND c.checked_at >= ?2
+           -- A change in the *arr's setup (profiles, formats, indexers, clients) makes older checks stale.
+           AND c.checked_at >= COALESCE((SELECT config_changed_at FROM checkpoint WHERE instance_id = ?1), 0)
            AND c.file_id = COALESCE(json_extract(i.file_json, '$.file_id'), 0)",
     )
     .bind(instance_id)

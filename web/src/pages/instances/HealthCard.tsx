@@ -43,8 +43,11 @@ export function HealthCard({ inst }: { inst: Instance }) {
         {d && d.items.length === 0 && <p className={ui.hint}>{app} reports no problems.</p>}
         {d?.gate && (
           <p className={ui.hint}>
-            Automatic searches are held back: {app} says it cannot search. Hunts you start still go
-            out.
+            Automatic searches are held back:{" "}
+            {d.gate_reason === "download_client"
+              ? `${app} says no download client works, so a grab would have nowhere to go.`
+              : `${app} says it cannot search.`}{" "}
+            Hunts you start still go out.
           </p>
         )}
         {d && d.items.length > 0 && (

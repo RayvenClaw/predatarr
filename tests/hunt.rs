@@ -1202,6 +1202,28 @@ async fn requested_rescans_are_manual_and_cost_no_units() {
     assert_eq!(hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap(), 0);
 }
 
+/// A rescan changes what the *arr knows about the file; the movie is read back as soon as the
+/// command is done, not at the next full sync.
+#[tokio::test]
+async fn a_finished_rescan_is_read_back_at_once() {
+    async fn reads(h: &Hunt) -> usize {
+        h.server.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/api/v3/movie/2").count()
+    }
+    let mut h = Hunt::new(json!({ "batch_missing": 0, "batch_upgrade": 0 })).await;
+    mount_movie(&h, 2).await;
+    let dual = h.item("Dual").await;
+    hdb::request_rescan(&h.app.state.db, &[dual], predatarr::now()).await.unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1);
+    h.tick(false).await;
+    assert_eq!(reads(&h).await, 0, "the command is still running");
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+    assert_eq!(reads(&h).await, 1, "done: the movie is read again");
+    h.tick(false).await;
+    assert_eq!(reads(&h).await, 1, "and only once");
+}
+
 #[tokio::test]
 async fn the_daily_upgrade_cap_counts_real_upgrades_not_searches() {
     // Subtitle searches on: Eng Only (1), External Forced (5) and French (8) are upgrade candidates.
@@ -1422,7 +1444,7 @@ async fn a_release_check_judges_the_releases_and_counts_as_a_search() {
     )
     .await;
     let before = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
-    assert_eq!(before["release_check"], json!({ "running": false, "error": null, "last": null }));
+    assert_eq!(before["release_check"], json!({ "running": false, "queued": false, "error": null, "last": null }));
 
     let c = run_check(&h, &cookie, french).await;
     let last = &c["last"];
@@ -1442,6 +1464,65 @@ async fn a_release_check_judges_the_releases_and_counts_as_a_search() {
     assert!(h.arr.posts().is_empty());
     // Nothing was touched on the item's hunt state.
     assert_eq!(h.hunt_state_opt("French").await, None);
+}
+
+/// Wait until no item of the instance is running or waiting for a check.
+async fn wait_for_checks(h: &Hunt, items: &[i64]) {
+    for _ in 0..400 {
+        if items.iter().all(|i| !h.app.state.hunt.is_checking(h.id, *i) && !h.app.state.hunt.is_check_queued(*i)) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the checks did not finish");
+}
+
+#[tokio::test]
+async fn many_items_are_checked_one_after_the_other_within_the_limits() {
+    let h = Hunt::new(json!({ "hourly_search_cap": 3 })).await;
+    let cookie = h.app.login().await;
+    let (french, missing, eng) = (h.item("French").await, h.item("Missing").await, h.item("Eng Only").await);
+    for movie in [8, 9, 1] {
+        mount_releases(&h, movie, 200, json!([release("Any.2020.GERMAN.1080p", &["German"], false, &[])])).await;
+    }
+    // One of them was checked a moment ago on the same file: it is not asked again.
+    stored_check(&h, "Missing", "fixable", 60, None).await;
+    let post = |ids: Value| common::post("/api/v1/items/release-checks", json!({ "item_ids": ids })).cookie(&cookie);
+    let r = h.app.send(post(json!([french, missing, eng]))).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
+    assert_eq!((r.body["started"].clone(), r.body["fresh"].clone()), (json!(2), json!(1)));
+    wait_for_checks(&h, &[french, missing, eng]).await;
+    // Two checks, two search units; both items show a result, and the cap (3) is not passed.
+    assert_eq!(hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap(), 2);
+    for item in [french, eng] {
+        let d = h.app.send(common::get(&format!("/api/v1/items/{item}")).cookie(&cookie)).await.body;
+        assert_eq!(d["release_check"]["last"]["verdict"], "fixable", "{item}");
+    }
+    // The rows carry the verdict too.
+    let list = h.app.send(common::get("/api/v1/items?limit=50").cookie(&cookie)).await;
+    let verdicts: Vec<_> = list.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| !i["release_check"].is_null())
+        .map(|i| (i["title"].as_str().unwrap().to_owned(), i["release_check"]["current"].clone()))
+        .collect();
+    assert_eq!(verdicts.len(), 3, "{verdicts:?}");
+    assert!(verdicts.iter().all(|(_, current)| current == &json!(true)));
+
+    // A second batch: one item was just checked, one has nothing to fix.
+    let dual = h.item("Dual").await;
+    let r = h.app.send(post(json!([dual, french]))).await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
+    assert_eq!(
+        (r.body["started"].clone(), r.body["fresh"].clone(), r.body["ineligible"].clone()),
+        (json!(0), json!(1), json!(1))
+    );
+    // Bad input is refused.
+    for bad in [json!([]), json!([0]), Value::Array((1..=21).map(Value::from).collect())] {
+        let r = h.app.send(post(bad)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    }
 }
 
 #[tokio::test]
@@ -2325,6 +2406,48 @@ async fn the_arr_saying_it_cannot_search_holds_automatic_searches_back() {
     h.tick(true).await;
     assert_eq!(h.arr.posts().len(), 2, "{:?}", h.arr.posts());
     assert_eq!(movie_ids(&h.arr.posts()[1]), [9]);
+}
+
+fn no_download_client() -> Value {
+    json!([{ "source": "DownloadClientCheck", "type": "error", "message": "No download client is available",
+             "wikiUrl": "https://wiki.servarr.com/radarr/system#no-download-client-is-available" }])
+}
+
+#[tokio::test]
+async fn no_working_download_client_holds_automatic_searches_back_for_its_own_reason() {
+    let (mut h, health) = with_health(json!({}), no_download_client()).await;
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "{:?}", h.arr.posts());
+    assert_eq!(h.hunt_state_opt("French").await, None, "no attempt is charged");
+    let cookie = h.app.login().await;
+    let health_api = h.app.send(common::get(&format!("/api/v1/instances/{}/health", h.id)).cookie(&cookie)).await;
+    assert_eq!(
+        (health_api.body["gate"].clone(), health_api.body["gate_reason"].clone()),
+        (json!(true), json!("download_client"))
+    );
+    let list = h.app.send(common::get("/api/v1/instances").cookie(&cookie)).await;
+    assert_eq!(list.body[0]["health"]["gate_reason"], "download_client");
+    // The AI API says why nothing happens.
+    let key = h.app.send(common::post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&cookie)).await;
+    let key = key.body["key"].as_str().unwrap().to_owned();
+    let overview =
+        h.app.send(common::get("/api/v1/ai/overview").header("authorization", &format!("Bearer {key}"))).await;
+    assert!(
+        overview.body["problems"].to_string().contains("no download client works"),
+        "{}",
+        overview.body["problems"]
+    );
+    // A client back: the next cycle searches.
+    *health.0.lock().unwrap() = json!([]);
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1, "{:?}", h.arr.posts());
+}
+
+#[tokio::test]
+async fn the_download_client_gate_can_be_switched_off() {
+    let (mut h, _health) = with_health(json!({ "download_client_gate": false }), no_download_client()).await;
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1);
 }
 
 #[tokio::test]

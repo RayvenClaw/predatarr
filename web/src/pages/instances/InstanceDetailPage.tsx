@@ -56,33 +56,57 @@ type Outcome =
 function ResetExhausted({ inst }: { inst: Instance }) {
   const qc = useQueryClient();
   const [note, setNote] = useState("");
+  const change = inst.setup_change;
+  const app = inst.kind === "radarr" ? "Radarr" : "Sonarr";
+  const reset = async () => {
+    const r = await unwrap(
+      api.POST("/api/v1/instances/{id}/reset-exhausted", {
+        params: { path: { id: inst.id } },
+      }),
+    );
+    setNote(
+      r.affected === 0
+        ? "No item was given up on."
+        : `Reset ${plural(r.affected, "given-up item")}.`,
+    );
+    // Hunt states, statuses and counts changed; the event stream says so too, when open.
+    void qc.invalidateQueries({ queryKey: keys.items });
+    void qc.invalidateQueries({ queryKey: keys.stats });
+    void qc.invalidateQueries({ queryKey: keys.facets });
+    void qc.invalidateQueries({ queryKey: keys.instances });
+  };
   return (
     <div className={s.stack}>
+      {change?.pending && change.given_up > 0 && (
+        <Alert tone="info" icon="i">
+          <strong>{app}&apos;s setup changed</strong>
+          <span>
+            A quality profile, custom format, indexer or download client changed{" "}
+            <RelTime at={change.at} />. {plural(change.given_up, "item")} given up on may find a
+            release now.
+          </span>
+          <div className={ui.actions}>
+            <Confirm
+              trigger={<Button size="sm">Re-arm {plural(change.given_up, "item")}</Button>}
+              title={`Re-arm ${plural(change.given_up, "item")} of “${inst.name}”?`}
+              description="Attempts and cooldown are cleared, and the next hunt cycles search for them again under the usual caps."
+              confirmLabel="Re-arm"
+              confirmVariant="primary"
+              onOpen={() => setNote("")}
+              onConfirm={reset}
+            />
+          </div>
+        </Alert>
+      )}
       <div className={ui.actions}>
         <Confirm
           trigger={<Button size="sm">Reset given-up items</Button>}
           title={`Reset given-up items of “${inst.name}”?`}
-          description="Every item that used up its search attempts gets a fresh start: attempts and cooldown are cleared, and the next hunt cycles search for them again under the usual caps."
+          description="Every item that used up its search attempts, and every upgrade loop, gets a fresh start: attempts and cooldown are cleared, and the next hunt cycles search for them again under the usual caps."
           confirmLabel="Reset given-up items"
           confirmVariant="primary"
           onOpen={() => setNote("")}
-          onConfirm={async () => {
-            const r = await unwrap(
-              api.POST("/api/v1/instances/{id}/reset-exhausted", {
-                params: { path: { id: inst.id } },
-              }),
-            );
-            setNote(
-              r.affected === 0
-                ? "No item was given up on."
-                : `Reset ${plural(r.affected, "given-up item")}.`,
-            );
-            // Hunt states, statuses and counts changed; the event stream says so too, when open.
-            void qc.invalidateQueries({ queryKey: keys.items });
-            void qc.invalidateQueries({ queryKey: keys.stats });
-            void qc.invalidateQueries({ queryKey: keys.facets });
-            void qc.invalidateQueries({ queryKey: keys.instances });
-          }}
+          onConfirm={reset}
         />
       </div>
       <p role="status" className={note ? ui.hint : "visually-hidden"}>

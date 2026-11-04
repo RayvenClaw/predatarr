@@ -51,6 +51,15 @@ affected. The setting `health_gate` (default on) switches the gate off.
 
 `IndexerStatusCheck` (some indexers failing) does not gate: the others may still answer.
 
+**Download clients.** The list can also hold automatic searches back because no download client works: a
+`DownloadClientCheck` whose message says "No download client is available", or a `DownloadClientStatusCheck`
+of type `error` (the *arr's text when every client is backed off after failures; a warning lists only the
+failing ones). `DownloadClientCheck`'s other error, "Unable to communicate with <client>", names one client and
+says nothing of the others, so it does not gate. The gate is a setting of its own, `download_client_gate`, on by
+default: with no client a grab goes nowhere and the item would be charged an attempt for it. The wording above is
+the *arr's code as remembered, not probed against a real Radarr or Sonarr. The instance page, `/instances`
+(`health.gate_reason`: `indexers` or `download_client`) and the AI API's problems say which gate holds and why.
+
 ## 5. Data model (migration, STRICT)
 
 | Table | Columns |

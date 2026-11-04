@@ -88,6 +88,29 @@ pub struct SyncReport {
     pub failed_series: usize,
     pub duration_ms: u64,
     pub version: String,
+    /// Set when the *arr answered with far fewer items than are stored and the answer was not
+    /// applied (SPEC §5.1).
+    #[serde(default)]
+    pub held: Option<HeldLibrary>,
+}
+
+/// A library answer held back by the shrink guard.
+#[derive(Debug, Clone, Copy, Serialize, serde::Deserialize, ToSchema)]
+pub struct HeldLibrary {
+    /// Items the *arr returned.
+    pub returned: usize,
+    /// Items stored before.
+    pub stored: usize,
+}
+
+/// A library answer is held back when it has fewer than half of the stored items and at least
+/// this many fewer. Smaller libraries can change freely.
+pub(crate) const SHRINK_MIN_LOST: usize = 20;
+
+/// Whether an answer of `returned` items against `stored` ones looks like a failed read rather
+/// than a cleaned-up library.
+pub fn shrunk(stored: usize, returned: usize) -> bool {
+    stored.saturating_sub(returned) >= SHRINK_MIN_LOST && returned * 2 < stored
 }
 
 /// Build a client for a stored instance.
@@ -136,6 +159,51 @@ pub(crate) fn parse_each<T: DeserializeOwned>(
 }
 
 pub(crate) async fn fetch_meta(client: &ArrClient, now: i64) -> Result<CacheRow, ArrError> {
+    fetch_meta_print(client, now, false).await.map(|(meta, _)| meta)
+}
+
+/// The keys of an indexer or download client that decide whether a search can find and grab
+/// something. Names, tags and the rest do not.
+const SETUP_KEYS: [&str; 7] =
+    ["id", "enable", "enableRss", "enableAutomaticSearch", "enableInteractiveSearch", "priority", "protocol"];
+
+/// A fingerprint of the setup a search depends on: the quality profiles and custom formats as read,
+/// and which indexers and download clients exist, enabled and in what order. Hex SHA-256.
+fn setup_print(meta: &CacheRow, indexers: &[Value], clients: &[Value]) -> String {
+    use sha2::{Digest, Sha256};
+    fn project(raw: &[Value]) -> Vec<Value> {
+        let mut rows: Vec<(i64, Value)> = raw
+            .iter()
+            .filter_map(|r| {
+                let obj = r.as_object()?;
+                let kept: serde_json::Map<String, Value> =
+                    SETUP_KEYS.iter().filter_map(|k| obj.get(*k).map(|v| ((*k).to_owned(), v.clone()))).collect();
+                Some((obj.get("id").and_then(Value::as_i64).unwrap_or(0), Value::Object(kept)))
+            })
+            .collect();
+        rows.sort_by_key(|(id, _)| *id);
+        rows.into_iter().map(|(_, v)| v).collect()
+    }
+    let doc = serde_json::json!({
+        "profiles": meta.profiles_json,
+        "formats": meta.custom_formats_json,
+        "indexers": project(indexers),
+        "clients": project(clients),
+    });
+    let digest = Sha256::digest(doc.to_string().as_bytes());
+    digest.iter().fold(String::with_capacity(64), |mut s, b| {
+        s.push_str(&format!("{b:02x}"));
+        s
+    })
+}
+
+/// [`fetch_meta`], plus the setup fingerprint: `None` when the indexers or download clients
+/// could not be read, so a failed read is never taken for a change.
+pub(crate) async fn fetch_meta_print(
+    client: &ArrClient,
+    now: i64,
+    with_print: bool,
+) -> Result<(CacheRow, Option<String>), ArrError> {
     let mut skipped = 0;
     let languages: Vec<LanguageRef> =
         parse_each(client.get("/api/v3/language", &[]).await?, |l: &LanguageRef| l.name.len() <= 64, &mut skipped);
@@ -147,14 +215,15 @@ pub(crate) async fn fetch_meta(client: &ArrClient, now: i64) -> Result<CacheRow,
         parse_each(client.get("/api/v3/tag", &[]).await?, |t: &Tag| t.id > 0 && t.label.len() <= 256, &mut skipped);
     let media: MediaManagement = client.get("/api/v3/config/mediamanagement", &[]).await?;
     // Only for the release filter's multi-language rule: a failure leaves it unknown, not the sync.
-    let indexers = match client.get::<Vec<Value>>("/api/v3/indexer", &[]).await {
-        Ok(raw) => ArrIndexer::from_list(&raw),
+    let raw_indexers = match client.get::<Vec<Value>>("/api/v3/indexer", &[]).await {
+        Ok(raw) => Some(raw),
         Err(e) => {
             tracing::debug!(error = %e, "reading the *arr's indexers failed");
-            Vec::new()
+            None
         }
     };
-    Ok(CacheRow {
+    let indexers = raw_indexers.as_deref().map(ArrIndexer::from_list).unwrap_or_default();
+    let meta = CacheRow {
         languages_json: to_json(&languages),
         profiles_json: to_json(&profiles),
         custom_formats_json: to_json(&formats),
@@ -162,7 +231,20 @@ pub(crate) async fn fetch_meta(client: &ArrClient, now: i64) -> Result<CacheRow,
         media_mgmt_json: to_json(&media),
         indexers_json: to_json(&indexers),
         fetched_at: now,
-    })
+    };
+    // Only for the setup fingerprint (SPEC §5.4).
+    if !with_print {
+        return Ok((meta, None));
+    }
+    let clients = match client.get::<Vec<Value>>("/api/v3/downloadclient", &[]).await {
+        Ok(raw) => Some(raw),
+        Err(e) => {
+            tracing::debug!(error = %e, "reading the *arr's download clients failed");
+            None
+        }
+    };
+    let print = raw_indexers.zip(clients).map(|(i, c)| setup_print(&meta, &i, &c));
+    Ok((meta, print))
 }
 
 fn to_json<T: Serialize>(v: &T) -> String {
@@ -247,7 +329,7 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     let status = check_status(&client).await?;
     db::set_version(&deps.db, inst.id, &status.version.chars().take(32).collect::<String>()).await?;
     progress.set_phase("metadata", 0);
-    let meta = fetch_meta(&client, now).await?;
+    let (meta, print) = fetch_meta_print(&client, now, true).await?;
     let resolver = Resolver::load(&deps.db, inst.id).await?;
     let settings = InstanceSettings::from_db(&inst.settings_json);
 
@@ -269,6 +351,24 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     report.items = items.len();
     let before = db::get_cache(&deps.db, inst.id).await?;
     db::put_cache(&deps.db, inst.id, &meta).await?;
+    // A library that shrank by more than half is more likely a failed read than a clean-up: keep
+    // what is stored until the same answer comes twice or a person accepts it.
+    let stored = usize::try_from(db::item_count(&deps.db, inst.id).await?).unwrap_or(0);
+    if shrunk(stored, items.len()) {
+        let held = db::get_held(&deps.db, inst.id).await?;
+        let returned = i64::try_from(items.len()).unwrap_or(i64::MAX);
+        if held.held_items != Some(returned) && !held.held_confirmed {
+            db::set_held(&deps.db, inst.id, Some((returned, i64::try_from(stored).unwrap_or(i64::MAX)))).await?;
+            tracing::warn!(instance = inst.id, returned = items.len(), stored, "library answer held back");
+            report.held = Some(HeldLibrary { returned: items.len(), stored });
+            report.duration_ms = started.elapsed().as_millis() as u64;
+            return Ok(report);
+        }
+    }
+    db::set_held(&deps.db, inst.id, None).await?;
+    if let Some(print) = print {
+        note_setup(deps, inst, &settings, &print, now).await?;
+    }
     let mut changed = db::replace_items(&deps.db, inst.id, &items, &keep_series, now).await?;
     // The title store must never hold a sync back; it is rebuilt from what was just read.
     match crate::db::titles::replace_library(&deps.db, inst.id, &library, now).await {
@@ -293,6 +393,43 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     }
     report.duration_ms = started.elapsed().as_millis() as u64;
     Ok(report)
+}
+
+/// Remember the *arr's setup fingerprint. When it differs from the last one, release checks made
+/// before are stale from now on, and the given-up items are armed again (with
+/// `rearm_on_config_change`) or wait for a person to do it from the instance page.
+async fn note_setup(
+    deps: &Deps,
+    inst: &InstanceRow,
+    settings: &InstanceSettings,
+    print: &str,
+    now: i64,
+) -> Result<(), SyncError> {
+    let stored = db::get_config(&deps.db, inst.id).await?;
+    match stored.config_print.as_deref() {
+        None => db::set_config(&deps.db, inst.id, print, None, false).await?,
+        Some(old) if old == print => {}
+        Some(_) => {
+            let auto = settings.rearm_on_config_change;
+            db::set_config(&deps.db, inst.id, print, Some(now), !auto).await?;
+            let mut affected = 0;
+            if auto {
+                affected = crate::db::hunts::reset_exhausted(&deps.db, inst.id, now).await?;
+                db::clear_rearm_pending(&deps.db, inst.id).await?;
+            }
+            tracing::info!(instance = inst.id, affected, automatic = auto, "the *arr's setup changed");
+            crate::db::auth::audit(
+                &deps.db,
+                now,
+                "predatarr",
+                "instance_setup_changed",
+                Some(&inst.id.to_string()),
+                serde_json::json!({ "rearmed": affected, "automatic": auto }),
+            )
+            .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the item's target could be satisfied by external subtitle files.
@@ -380,6 +517,7 @@ pub(crate) fn movie_record(
         tags: m.tags,
         poster_path: poster_path(&m.images),
         added_at: parse_time(m.added.as_deref()),
+        ext: db::ExtIds::new(m.tmdb_id, None, m.imdb_id.as_deref()),
         ..ItemRecord::default()
     };
     (rec, file, fetch)
@@ -418,6 +556,7 @@ pub(crate) fn series_records(
     let poster = poster_path(&s.images);
     let added = parse_time(s.added.as_deref());
     let series_type = SeriesType::of(s.info.series_type.as_deref());
+    let ext = db::ExtIds::new(s.tmdb_id, s.tvdb_id, s.imdb_id.as_deref());
     episodes
         .into_iter()
         .map(|ep| {
@@ -451,6 +590,7 @@ pub(crate) fn series_records(
                 poster_path: poster.clone(),
                 added_at: added,
                 air_date: air,
+                ext: ext.clone(),
                 ..ItemRecord::default()
             };
             finish(rec, file)

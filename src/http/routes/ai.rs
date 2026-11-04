@@ -635,6 +635,17 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
         if i.enabled && i.last_sync.at.is_none() {
             problems.push(problem("warn", scope.clone(), "Never synced.".into(), see.clone()));
         }
+        if let Some(h) = i.last_sync.report.as_ref().and_then(|r| r.held) {
+            problems.push(problem(
+                "warn",
+                scope.clone(),
+                format!(
+                    "The *arr returned {} items, was {}; not applied until it repeats or is accepted.",
+                    h.returned, h.stored
+                ),
+                see.clone(),
+            ));
+        }
         if i.hunt.consecutive_failures > 0 {
             let err = i.hunt.last_cycle_error.as_deref().unwrap_or("unknown error");
             let n = i.hunt.consecutive_failures;
@@ -699,6 +710,28 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
                 sev,
                 scope.clone(),
                 format!("{app} health: {}: {}", c.source, c.message),
+                format!("{BASE}/instances/{}/health", i.id),
+            ));
+        }
+        if let Some(c) = i.setup_change.as_ref().filter(|c| c.pending && c.given_up > 0) {
+            problems.push(problem(
+                "info",
+                scope.clone(),
+                format!(
+                    "The *arr's setup changed {}s ago and {} given-up item(s) wait to be armed again (the instance page has \
+                     a Re-arm button; rearm_on_config_change does it by itself).",
+                    now - c.at,
+                    c.given_up
+                ),
+                see.clone(),
+            ));
+        }
+        if let Some(reason) = &i.health.gate_reason {
+            let why = if reason == "download_client" { "no download client works" } else { "no indexer can search" };
+            problems.push(problem(
+                "warn",
+                scope.clone(),
+                format!("Automatic searches are held back: the *arr says {why}. Hunts a person starts still go out."),
                 format!("{BASE}/instances/{}/health", i.id),
             ));
         }

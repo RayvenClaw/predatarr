@@ -126,16 +126,32 @@ pub struct InstanceOut {
     pub bazarr: BazarrOut,
     /// The *arr's own health checks, counted (docs/specs/arr-health.md §6).
     pub health: HealthSummary,
+    /// When the *arr's setup (profiles, formats, indexers, download clients) last changed, and what
+    /// a re-arm of the given-up items would cover (SPEC §5.4).
+    pub setup_change: Option<SetupChange>,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct SetupChange {
+    /// Unix seconds of the sync that saw the change.
+    pub at: i64,
+    /// Given-up items (exhausted or looping) are waiting for a person to re-arm them.
+    pub pending: bool,
+    /// Items the re-arm covers: exhausted and looping ones. Counted while `pending`.
+    pub given_up: i64,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct HealthSummary {
     pub errors: usize,
     pub warnings: usize,
-    /// Automatic searches are held back: the *arr says it cannot search.
+    /// Automatic searches are held back: the *arr says it cannot search or has no working
+    /// download client.
     pub gate: bool,
+    /// Why: `indexers` or `download_client`.
+    pub gate_reason: Option<String>,
     /// The first error or warning about searching, downloading or importing.
     pub first: Option<String>,
 }
@@ -248,10 +264,21 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         schedule_changes_at: settings.next_window_change(now),
     };
     let (checks, _) = crate::arrcfg::stored_health(st.hunt.deps(), row.id).await.map_err(|_| ApiError::INTERNAL)?;
+    let config = db::get_config(&st.db, row.id).await?;
+    let setup_change = match config.config_changed_at {
+        Some(at) => Some(SetupChange {
+            at,
+            pending: config.rearm_pending,
+            given_up: if config.rearm_pending { hunts::given_up(&st.db, row.id).await? } else { 0 },
+        }),
+        None => None,
+    };
+    let gate = crate::arrcfg::health::gate(&checks, &settings);
     let health = HealthSummary {
         errors: checks.iter().filter(|c| c.kind == "error").count(),
         warnings: checks.iter().filter(|c| c.kind == "warning").count(),
-        gate: settings.health_gate && crate::arrcfg::health::cannot_search(&checks),
+        gate: gate.is_some(),
+        gate_reason: gate.map(|g| g.as_str().to_owned()),
         first: checks
             .iter()
             .filter(|c| c.kind != "notice" && crate::arrcfg::health::affects(&c.source) != "other")
@@ -274,6 +301,7 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         hunt,
         bazarr: BazarrOut::from_row(crate::db::bazarr::get(&st.db, row.id).await?),
         health,
+        setup_change,
         last_sync: LastSync {
             at: cp.last_full_sync_at,
             ok: cp.last_sync_ok,
@@ -540,6 +568,26 @@ pub async fn sync_instance(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// Accept a library answer the sync held back because it had far fewer items than are stored, and
+/// apply it with a sync now. 409 `nothing_held` when no answer is held.
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/accept-library", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 202), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+)]
+pub async fn accept_library(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let row = load(&st, id).await?;
+    if !db::confirm_held(&st.db, row.id).await? {
+        return Err(ApiError::new(StatusCode::CONFLICT, "nothing_held", "No library answer is held back."));
+    }
+    audit(&st, &principal, "instance_library_accepted", row.id, json!({})).await?;
+    st.hunt.request_sync(row.id);
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// Start a hunt cycle now, ahead of the schedule. Returns at once; the cycle
 /// plans and sends searches under the usual caps and schedule window.
 #[utoipa::path(
@@ -570,11 +618,11 @@ pub async fn hunt_instance(
 
 #[derive(Serialize, ToSchema)]
 pub struct ResetExhaustedResult {
-    /// Exhausted items given another chance.
+    /// Exhausted and looping items given another chance.
     pub affected: u64,
 }
 
-/// Give every exhausted item of the instance another chance now: attempts and cooldown are
+/// Give every exhausted or looping item of the instance another chance now: attempts and cooldown are
 /// cleared, and the next cycles hunt them again under the usual caps. Works on the whole library
 /// at once, however large; resetting items one by one goes through `/items/actions`.
 #[utoipa::path(
@@ -588,6 +636,7 @@ pub async fn reset_exhausted(
 ) -> Result<Json<ResetExhaustedResult>, ApiError> {
     let row = load(&st, id).await?;
     let affected = hunts::reset_exhausted(&st.db, row.id, crate::now()).await?;
+    db::clear_rearm_pending(&st.db, row.id).await?;
     audit(&st, &principal, "instance_exhausted_reset", row.id, json!({ "affected": affected })).await?;
     if affected > 0 {
         // Statuses and counts changed: every open GUI refetches them.

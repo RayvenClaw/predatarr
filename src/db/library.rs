@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde_json::Value;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use super::Bulk;
@@ -298,6 +299,28 @@ pub struct ItemRecord {
     pub audio_langs: String,
     pub sub_langs: String,
     pub quality_name: Option<String>,
+    /// TMDB / TVDB / IMDb ids of the movie, or of the episode's series.
+    pub ext: ExtIds,
+}
+
+/// The external ids that tell a title across its removal and re-adding.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExtIds {
+    pub tmdb: Option<i64>,
+    pub tvdb: Option<i64>,
+    pub imdb: Option<String>,
+}
+
+impl ExtIds {
+    /// From what the *arr lists; an id that does not look like one is dropped.
+    pub fn new(tmdb: Option<i64>, tvdb: Option<i64>, imdb: Option<&str>) -> Self {
+        let imdb = imdb
+            .filter(|s| {
+                s.len() >= 3 && s.len() <= 12 && s.starts_with("tt") && s[2..].bytes().all(|b| b.is_ascii_digit())
+            })
+            .map(str::to_owned);
+        Self { tmdb: tmdb.filter(|&i| i > 0), tvdb: tvdb.filter(|&i| i > 0), imdb }
+    }
 }
 
 pub struct ExistingFile {
@@ -369,18 +392,26 @@ pub async fn replace_items(
             .bind(instance_id)
             .fetch_all(db)
             .await?;
-    let mut changes = upsert(db, instance_id, items, now).await?;
     let seen: HashSet<(&str, i64)> = items.iter().map(|it| (it.kind, it.arr_id)).collect();
     let keep: HashSet<i64> = keep_series.iter().copied().collect();
+    let gone: Vec<(i64, String, i64, Option<i64>)> = stored
+        .into_iter()
+        .filter(|(_, kind, arr_id, series)| {
+            !(seen.contains(&(kind.as_str(), *arr_id))
+                || (kind == "episode" && series.is_some_and(|s| keep.contains(&s))))
+        })
+        .collect();
+    // What the removed items had is kept first, so that a title which is back in this very answer
+    // (removed and added again, with new ids) gets it back from `upsert` below.
+    ghost_items(db, &gone.iter().map(|g| g.0).collect::<Vec<_>>(), now).await?;
+    let mut changes = ItemChanges::default();
     let mut bulk = Bulk::new(db);
-    for (id, kind, arr_id, series) in stored {
-        if seen.contains(&(kind.as_str(), arr_id)) || (kind == "episode" && series.is_some_and(|s| keep.contains(&s))) {
-            continue;
-        }
+    for (id, kind, arr_id, series) in gone {
         sqlx::query("DELETE FROM item WHERE id = ?").bind(id).execute(bulk.conn().await?).await?;
         changes.add_item(&kind, arr_id, series);
     }
     bulk.commit().await?;
+    changes.extend(upsert(db, instance_id, items, now).await?);
     Ok(changes)
 }
 
@@ -396,6 +427,13 @@ pub async fn upsert_items(
 
 /// Remove one movie, or the episodes of `series` not in `keep` (refetch saw them gone).
 pub async fn delete_movie(db: &SqlitePool, instance_id: i64, arr_id: i64) -> Result<(), sqlx::Error> {
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM item WHERE instance_id = ? AND kind = 'movie' AND arr_id = ?")
+            .bind(instance_id)
+            .bind(arr_id)
+            .fetch_all(db)
+            .await?;
+    ghost_items(db, &ids, crate::now()).await?;
     sqlx::query("DELETE FROM item WHERE instance_id = ? AND kind = 'movie' AND arr_id = ?")
         .bind(instance_id)
         .bind(arr_id)
@@ -410,16 +448,24 @@ pub async fn delete_series_except(
     series: i64,
     keep: &[i64],
 ) -> Result<(), sqlx::Error> {
-    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("DELETE FROM item WHERE kind = 'episode' AND instance_id = ");
-    q.push_bind(instance_id).push(" AND series_arr_id = ").push_bind(series);
-    if !keep.is_empty() {
-        q.push(" AND arr_id NOT IN (");
-        let mut sep = q.separated(", ");
-        for k in keep {
-            sep.push_bind(*k);
+    let tail = |q: &mut QueryBuilder<Sqlite>| {
+        q.push_bind(instance_id).push(" AND series_arr_id = ").push_bind(series);
+        if !keep.is_empty() {
+            q.push(" AND arr_id NOT IN (");
+            let mut sep = q.separated(", ");
+            for k in keep {
+                sep.push_bind(*k);
+            }
+            sep.push_unseparated(")");
         }
-        sep.push_unseparated(")");
-    }
+    };
+    let mut ids: QueryBuilder<Sqlite> =
+        QueryBuilder::new("SELECT id FROM item WHERE kind = 'episode' AND instance_id = ");
+    tail(&mut ids);
+    let ids: Vec<i64> = ids.build_query_scalar().fetch_all(db).await?;
+    ghost_items(db, &ids, crate::now()).await?;
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("DELETE FROM item WHERE kind = 'episode' AND instance_id = ");
+    tail(&mut q);
     q.build().execute(db).await?;
     Ok(())
 }
@@ -434,12 +480,12 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
             "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
                                sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
                                tags_json, file_json, poster_path, added_at, air_date, audio_langs, sub_langs,
-                               quality_name, series_type, synced_at)
+                               quality_name, series_type, tmdb_id, tvdb_id, imdb_id, synced_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                      -- A language set here wins over the *arr's (db::overrides).
                      COALESCE((SELECT o.original_lang FROM title_original o
                                WHERE o.instance_id = ? AND o.kind = ? AND o.arr_id = ?), ?),
-                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
                series_arr_id = excluded.series_arr_id, season = excluded.season, episode = excluded.episode,
                title = excluded.title, episode_title = excluded.episode_title, year = excluded.year,
@@ -449,17 +495,20 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
                file_json = excluded.file_json, poster_path = excluded.poster_path, added_at = excluded.added_at,
                air_date = excluded.air_date, audio_langs = excluded.audio_langs, sub_langs = excluded.sub_langs,
                quality_name = excluded.quality_name, series_type = excluded.series_type,
+               tmdb_id = excluded.tmdb_id, tvdb_id = excluded.tvdb_id, imdb_id = excluded.imdb_id,
                synced_at = excluded.synced_at
              WHERE (item.series_arr_id, item.season, item.episode, item.title, item.episode_title, item.year,
                     item.sort_title, item.monitored, item.available, item.quality_profile_id, item.original_lang,
                     item.original_lang_raw, item.tags_json, item.file_json, item.poster_path, item.added_at,
-                    item.air_date, item.audio_langs, item.sub_langs, item.quality_name, item.series_type)
+                    item.air_date, item.audio_langs, item.sub_langs, item.quality_name, item.series_type,
+                    item.tmdb_id, item.tvdb_id, item.imdb_id)
                IS NOT (excluded.series_arr_id, excluded.season, excluded.episode, excluded.title,
                     excluded.episode_title, excluded.year, excluded.sort_title, excluded.monitored,
                     excluded.available, excluded.quality_profile_id, excluded.original_lang,
                     excluded.original_lang_raw, excluded.tags_json, excluded.file_json, excluded.poster_path,
                     excluded.added_at, excluded.air_date, excluded.audio_langs, excluded.sub_langs,
-                    excluded.quality_name, excluded.series_type)",
+                    excluded.quality_name, excluded.series_type, excluded.tmdb_id, excluded.tvdb_id,
+                    excluded.imdb_id)",
         )
         .bind(instance_id)
         .bind(it.kind)
@@ -488,6 +537,9 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         .bind(&it.sub_langs)
         .bind(&it.quality_name)
         .bind(&it.series_type)
+        .bind(it.ext.tmdb)
+        .bind(it.ext.tvdb)
+        .bind(&it.ext.imdb)
         .bind(now)
         .execute(bulk.conn().await?)
         .await?;
@@ -496,11 +548,205 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         }
     }
     bulk.commit().await?;
+    // A title that was removed and added again gets back what its old items had (below).
+    if !items.is_empty() {
+        carry_ghosts(db, instance_id, now).await?;
+    }
     // Episodes the sync added to an ignored series are ignored with it (SPEC §4.5).
     if !items.is_empty() {
         super::series_ignore::apply(db, instance_id, now).await?;
     }
     Ok(changes)
+}
+
+/// How long what a removed item had is kept, in case the title comes back.
+const GHOST_TTL: i64 = 30 * 86_400;
+
+/// Items snapshotted per statement.
+const GHOST_CHUNK: usize = 500;
+
+/// Keep what the items have that a person or the hunt built up (an ignore, a note, attempts, a
+/// waiver, outcome history) before they are deleted, for titles with an external id. One statement
+/// per `GHOST_CHUNK` items; the ones with nothing to keep write nothing.
+pub async fn ghost_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<(), sqlx::Error> {
+    for chunk in item_ids.chunks(GHOST_CHUNK) {
+        sqlx::query(
+            "INSERT INTO item_ghost (instance_id, kind, tmdb_id, tvdb_id, imdb_id, season, episode, removed_at,
+                                     state_json)
+             SELECT i.instance_id, i.kind, i.tmdb_id, i.tvdb_id, i.imdb_id, i.season, i.episode, ?,
+                    json_object(
+                      'hunt', json((SELECT json_object('state', h.state, 'attempts', h.attempts,
+                                      'last_searched_at', h.last_searched_at, 'cooldown_until', h.cooldown_until,
+                                      'ignored_until', h.ignored_until, 'ignore_reason', h.ignore_reason,
+                                      'note', h.note, 'exhausted_at', h.exhausted_at, 'looped_at', h.looped_at,
+                                      'loop_since', h.loop_since, 'series_ignored', h.series_ignored)
+                                    FROM item_hunt h WHERE h.item_id = i.id)),
+                      'waiver', json((SELECT json_object('kinds', w.kinds, 'file_key', w.file_key,
+                                      'file_kinds', w.file_kinds, 'file_source', w.file_source, 'note', w.note,
+                                      'updated_at', w.updated_at)
+                                    FROM item_waiver w WHERE w.item_id = i.id)),
+                      'outcomes', json((SELECT json_group_array(json_object('target_id', o.target_id,
+                                      'kinds', o.kinds, 'opened_at', o.opened_at, 'closed_at', o.closed_at,
+                                      'searches', o.searches, 'fixed_by', o.fixed_by))
+                                    FROM item_outcome o WHERE o.item_id = i.id)),
+                      'grabs', json((SELECT json_group_array(json_object('indexer', g.indexer,
+                                      'grabbed_at', g.grabbed_at, 'result', g.result, 'finished_at', g.finished_at,
+                                      'release', g.release, 'release_group', g.release_group, 'kinds', g.kinds,
+                                      'audio', g.audio, 'download_id', g.download_id, 'upgrade', g.upgrade))
+                                    FROM grab g WHERE g.item_id = i.id AND g.result IS NOT NULL)))
+             FROM item i
+             WHERE i.id IN (SELECT value FROM json_each(?))
+               AND (i.tmdb_id IS NOT NULL OR i.tvdb_id IS NOT NULL OR i.imdb_id IS NOT NULL)
+               AND (EXISTS (SELECT 1 FROM item_hunt h WHERE h.item_id = i.id
+                              AND (h.attempts > 0 OR h.ignored_until IS NOT NULL OR h.note IS NOT NULL
+                                   OR h.state IN ('exhausted', 'looping') OR h.series_ignored <> 0))
+                    OR EXISTS (SELECT 1 FROM item_waiver w WHERE w.item_id = i.id)
+                    OR EXISTS (SELECT 1 FROM item_outcome o WHERE o.item_id = i.id))",
+        )
+        .bind(now)
+        .bind(serde_json::to_string(chunk).unwrap_or_else(|_| "[]".into()))
+        .execute(db)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Give items that came back what their ghosts kept, then forget the ghosts that were used or are
+/// older than `GHOST_TTL`. A ghost costs one indexed lookup, and only while one exists.
+async fn carry_ghosts(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM item_ghost WHERE instance_id = ? AND removed_at < ?")
+        .bind(instance_id)
+        .bind(now - GHOST_TTL)
+        .execute(db)
+        .await?;
+    type Ghost = (i64, String, Option<i64>, Option<i64>, Option<String>, Option<i64>, Option<i64>, String);
+    let ghosts: Vec<Ghost> = sqlx::query_as(
+        "SELECT id, kind, tmdb_id, tvdb_id, imdb_id, season, episode, state_json FROM item_ghost
+         WHERE instance_id = ? ORDER BY removed_at DESC LIMIT 10000",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await?;
+    for (ghost, kind, tmdb, tvdb, imdb, season, episode, state) in ghosts {
+        let mut found: Option<i64> = None;
+        for (column, value) in
+            [("tmdb_id", tmdb.map(Value::from)), ("tvdb_id", tvdb.map(Value::from)), ("imdb_id", imdb.map(Value::from))]
+        {
+            let Some(value) = value else { continue };
+            let sql = format!(
+                "SELECT id FROM item WHERE instance_id = ?1 AND {column} = ?2 AND kind = ?3
+                   AND (?4 IS NULL OR season = ?4) AND (?5 IS NULL OR episode = ?5) LIMIT 1"
+            );
+            let q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(sql)).bind(instance_id);
+            let q = match &value {
+                Value::Number(n) => q.bind(n.as_i64()),
+                other => q.bind(other.as_str().map(str::to_owned)),
+            };
+            found = q.bind(&kind).bind(season).bind(episode).fetch_optional(db).await?;
+            if found.is_some() {
+                break;
+            }
+        }
+        let Some(item) = found else { continue };
+        let state: Value = serde_json::from_str(&state).unwrap_or(Value::Null);
+        carry_state(db, item, &state, now).await?;
+        sqlx::query("DELETE FROM item_ghost WHERE id = ?").bind(ghost).execute(db).await?;
+    }
+    Ok(())
+}
+
+/// Write a ghost's state onto the item. An item that has activity of its own is left alone.
+async fn carry_state(db: &SqlitePool, item: i64, state: &Value, now: i64) -> Result<(), sqlx::Error> {
+    let int = |v: &Value, k: &str| v.get(k).and_then(Value::as_i64);
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+    let mut tx = super::begin_write(db).await?;
+    if let Some(h) = state.get("hunt").filter(|h| h.is_object()) {
+        // An in-flight state means nothing for an item that was never searched: it is idle.
+        let kept =
+            text(h, "state").filter(|s| matches!(s.as_str(), "exhausted" | "looping")).unwrap_or_else(|| "idle".into());
+        sqlx::query(
+            "INSERT INTO item_hunt (item_id, state, attempts, last_searched_at, cooldown_until, ignored_until,
+                                    ignore_reason, note, exhausted_at, looped_at, loop_since, series_ignored,
+                                    updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (item_id) DO UPDATE SET state = excluded.state, attempts = excluded.attempts,
+               last_searched_at = excluded.last_searched_at, cooldown_until = excluded.cooldown_until,
+               ignored_until = excluded.ignored_until, ignore_reason = excluded.ignore_reason,
+               note = excluded.note, exhausted_at = excluded.exhausted_at, looped_at = excluded.looped_at,
+               loop_since = excluded.loop_since, series_ignored = excluded.series_ignored,
+               updated_at = excluded.updated_at
+             WHERE item_hunt.state = 'idle' AND item_hunt.attempts = 0 AND item_hunt.ignored_until IS NULL",
+        )
+        .bind(item)
+        .bind(kept)
+        .bind(int(h, "attempts").unwrap_or(0))
+        .bind(int(h, "last_searched_at"))
+        .bind(int(h, "cooldown_until"))
+        .bind(int(h, "ignored_until"))
+        .bind(text(h, "ignore_reason"))
+        .bind(text(h, "note"))
+        .bind(int(h, "exhausted_at"))
+        .bind(int(h, "looped_at"))
+        .bind(int(h, "loop_since"))
+        .bind(int(h, "series_ignored").unwrap_or(0))
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if let Some(w) = state.get("waiver").filter(|w| w.is_object()) {
+        sqlx::query(
+            "INSERT OR IGNORE INTO item_waiver (item_id, kinds, file_key, file_kinds, file_source, note, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(item)
+        .bind(int(w, "kinds").unwrap_or(0))
+        .bind(text(w, "file_key"))
+        .bind(int(w, "file_kinds").unwrap_or(0))
+        .bind(text(w, "file_source"))
+        .bind(text(w, "note"))
+        .bind(int(w, "updated_at").unwrap_or(now))
+        .execute(&mut *tx)
+        .await?;
+    }
+    for o in state.get("outcomes").and_then(Value::as_array).into_iter().flatten() {
+        sqlx::query(
+            "INSERT OR IGNORE INTO item_outcome (item_id, instance_id, target_id, kinds, opened_at, closed_at, searches,
+                                                 fixed_by)
+             SELECT ?, instance_id, ?, ?, ?, ?, ?, ? FROM item WHERE id = ?",
+        )
+        .bind(item)
+        .bind(int(o, "target_id"))
+        .bind(int(o, "kinds").unwrap_or(0))
+        .bind(int(o, "opened_at").unwrap_or(now))
+        .bind(int(o, "closed_at"))
+        .bind(int(o, "searches").unwrap_or(0))
+        .bind(text(o, "fixed_by"))
+        .bind(item)
+        .execute(&mut *tx)
+        .await?;
+    }
+    for g in state.get("grabs").and_then(Value::as_array).into_iter().flatten() {
+        sqlx::query(
+            "INSERT INTO grab (instance_id, item_id, indexer, grabbed_at, result, finished_at, release, release_group,
+                               kinds, audio, download_id, upgrade)
+             SELECT instance_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM item WHERE id = ?",
+        )
+        .bind(item)
+        .bind(text(g, "indexer").unwrap_or_default())
+        .bind(int(g, "grabbed_at").unwrap_or(now))
+        .bind(text(g, "result"))
+        .bind(int(g, "finished_at"))
+        .bind(text(g, "release"))
+        .bind(text(g, "release_group"))
+        .bind(int(g, "kinds"))
+        .bind(text(g, "audio"))
+        .bind(text(g, "download_id"))
+        .bind(int(g, "upgrade").unwrap_or(0))
+        .bind(item)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
 }
 
 /// What the evaluator reads per item.
@@ -862,4 +1108,95 @@ pub async fn title_tags(
     .bind(arr_id)
     .fetch_optional(db)
     .await
+}
+
+/// A sync held back because the *arr answered with far fewer items than are stored.
+#[derive(Debug, Clone, Copy, Default, sqlx::FromRow)]
+pub struct HeldRow {
+    pub held_items: Option<i64>,
+    pub held_stored: Option<i64>,
+    pub held_confirmed: bool,
+}
+
+pub async fn get_held(db: &SqlitePool, instance_id: i64) -> Result<HeldRow, sqlx::Error> {
+    let row = sqlx::query_as("SELECT held_items, held_stored, held_confirmed FROM checkpoint WHERE instance_id = ?")
+        .bind(instance_id)
+        .fetch_optional(db)
+        .await?;
+    Ok(row.unwrap_or_default())
+}
+
+/// Remember the held answer (`None` clears it, and the confirmation with it).
+pub async fn set_held(db: &SqlitePool, instance_id: i64, held: Option<(i64, i64)>) -> Result<(), sqlx::Error> {
+    let (items, stored) = held.unzip();
+    sqlx::query(
+        "INSERT INTO checkpoint (instance_id, held_items, held_stored, held_confirmed) VALUES (?, ?, ?, 0)
+         ON CONFLICT (instance_id) DO UPDATE SET held_items = excluded.held_items,
+           held_stored = excluded.held_stored, held_confirmed = 0",
+    )
+    .bind(instance_id)
+    .bind(items)
+    .bind(stored)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A person accepted the held answer: the next sync applies it. False when nothing is held.
+pub async fn confirm_held(db: &SqlitePool, instance_id: i64) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query("UPDATE checkpoint SET held_confirmed = 1 WHERE instance_id = ? AND held_items IS NOT NULL")
+        .bind(instance_id)
+        .execute(db)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// The setup fingerprint of the last full sync, and when it last changed.
+#[derive(Debug, Clone, Default, sqlx::FromRow)]
+pub struct ConfigRow {
+    pub config_print: Option<String>,
+    pub config_changed_at: Option<i64>,
+    pub rearm_pending: bool,
+}
+
+pub async fn get_config(db: &SqlitePool, instance_id: i64) -> Result<ConfigRow, sqlx::Error> {
+    let row =
+        sqlx::query_as("SELECT config_print, config_changed_at, rearm_pending FROM checkpoint WHERE instance_id = ?")
+            .bind(instance_id)
+            .fetch_optional(db)
+            .await?;
+    Ok(row.unwrap_or_default())
+}
+
+/// Store the fingerprint. `changed_at` marks a change (and waits for a re-arm when `pending`).
+pub async fn set_config(
+    db: &SqlitePool,
+    instance_id: i64,
+    print: &str,
+    changed_at: Option<i64>,
+    pending: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO checkpoint (instance_id, config_print, config_changed_at, rearm_pending) VALUES (?, ?, ?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET config_print = excluded.config_print,
+           config_changed_at = COALESCE(excluded.config_changed_at, checkpoint.config_changed_at),
+           rearm_pending = CASE WHEN excluded.config_changed_at IS NULL THEN checkpoint.rearm_pending
+                                ELSE excluded.rearm_pending END",
+    )
+    .bind(instance_id)
+    .bind(print)
+    .bind(changed_at)
+    .bind(pending)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// A re-arm happened: no change waits for one any more.
+pub async fn clear_rearm_pending(db: &SqlitePool, instance_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE checkpoint SET rearm_pending = 0 WHERE instance_id = ? AND rearm_pending <> 0")
+        .bind(instance_id)
+        .execute(db)
+        .await?;
+    Ok(())
 }

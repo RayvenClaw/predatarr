@@ -290,6 +290,29 @@ to SSE.
   `*FolderImported` are refetched.
 - A record that fails validation (§8.2) is skipped and counted in the sync report. It does not
   abort the sync.
+- **Shrink guard.** A full sync whose answer has fewer than half of the stored items, and at least
+  20 fewer, is not applied: a failed or half-empty read must not delete the library, with its ignores
+  and history. The stored library stays, the sync report says `held` (the *arr returned N items, was M),
+  the instance page and the AI API's problems show it, and the answer is applied when the next sync
+  returns the same count, or when a person accepts it (`POST /instances/{id}/accept-library`, "Apply
+  it now"). A library that is smaller by less, or small to begin with, changes freely.
+- **Setup fingerprint.** Each full sync also hashes what a search depends on: the quality profiles and
+  custom formats as read, and the *arr's indexers and download clients (id, enabled flags, priority,
+  protocol; names do not count). A read that fails leaves the fingerprint alone. When it differs from
+  the last one, the instance remembers when (`setup_change.at`), release checks made before are out
+  of date (§6.4), and the exhausted and looping items are armed again (§5.4).
+- **Titles that come back.** Items store the external ids of their movie or series (TMDB, TVDB, IMDb;
+  an episode has its series') and an index lets them be found. A title removed from the *arr and added
+  again gets new *arr ids, so its items are new rows. Before items are deleted (a full sync, or a
+  refetch that finds a movie gone) what they had built up (an ignore with its reason, a note, attempts,
+  exhausted or looping state, a waiver, outcome and grab history) is kept in `item_ghost` for 30 days,
+  one statement per 500 items and only for items that have something. When items are written and ghosts
+  exist, each ghost is matched by one indexed lookup (external id, plus season and episode) and its
+  state is written onto the new item, unless that item has hunt activity of its own. A sync costs
+  nothing extra while no ghost exists. The first sync after the ids were added rewrites every item once.
+- **Rescans are read back.** When a `RescanMovie` / `RescanSeries` command finishes, its movie or series is
+  fetched again and re-evaluated at the next tick, so the Rescan button and the automatic rescans
+  show their effect within one cycle instead of at the next full sync.
 
 ### 5.2 Select
 
@@ -317,6 +340,24 @@ to SSE.
   Missing items and manual hunts don't count.
 - **Sonarr grouping:** if ≥ `season_pack_threshold` of a season's aired, monitored episodes share
   the same violation kind, send one `SeasonSearch` instead of per-episode searches.
+- **Already downloading:** each cycle reads the *arr's queue (one request) and remembers the movies and
+  episodes it is downloading (`queue_item`); automatic searches leave them out, since the grab is under
+  way and a search would only spend a unit. A failed or ignored queue entry does not count, a read older
+  than an hour is not trusted, and a person's hunt still goes out.
+- **One file, one search:** the episodes of a multi-episode file (the same *arr episode file) share one
+  `EpisodeSearch` id and one search unit, whichever of them is asked about; the others ride along in the
+  same hunt (and cooldown, attempts) and fit into the batch for free. Ignoring or unignoring an
+  episode does the same for the other episodes of its file.
+- **Release checks and packs:** a release check asks about one episode, and a single-episode search does
+  not return season packs, so a verdict of nothing out there (`rejected`, `nothing_better`, `no_releases`)
+  keeps a Sonarr episode out of a single search only. It still counts toward a season search, which
+  carries it along. (Not verified against a real Sonarr: the interactive search's treatment of packs is
+  Sonarr's code, not probed.)
+- **Hunting a season or series by hand:** the Findings group rows have a "Hunt season" / "Hunt series"
+  action (`POST /items/group-hunt`). It counts first (how many episodes need a fix, how many season
+  searches that costs) and then queues the not-ignored violating or missing episodes as
+  `queued_scope = season`: the cycle sends one `SeasonSearch` per season, one search unit each, however many
+  episodes it covers. The limits and the schedule apply as for any manual hunt.
 
 ### 5.3 Dispatch
 
@@ -333,6 +374,8 @@ to SSE.
     it becomes `dispatch_unknown` and its items enter cooldown, never a blind resend.
 - Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. A
   rescan costs no indexer hits but still counts as the outstanding command.
+- The *arr's health list can hold automatic searches back (`health_gate`, `download_client_gate`;
+  [arr-health](specs/arr-health.md) §4): no indexer that can search, or no download client that works.
 
 ### 5.4 Track (per item)
 
@@ -343,7 +386,8 @@ queued → dispatched → searched ─┬─ no grab within the command  → coo
                                            ├─ downloadFailed           → attempt+1 → cooldown
                                            └─ no import in import_timeout → stalled → cooldown
 attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after; manual reset anytime,
-                                       per item or for a whole instance)
+                                       per item or for a whole instance; re-armed when the *arr's
+                                       setup changes, below)
 loop_imports imports without a fix → looping   (auto-retry after loop_retry_after; manual reset anytime)
 ```
 
@@ -367,6 +411,14 @@ ends when its days pass, and with the title leaving the library. A group is neve
 Existing instances keep today's behaviour (off); an instance added later starts with it on.
 
 A grab or import for the item in history after `dispatched_at` is attributed to the hunt.
+
+**Re-arming after a fix.** Nothing about an item changes when its cause is fixed in the *arr (a quality
+profile edited, a custom format added, an indexer or download client added or repaired), so the instance-wide
+reset covers exhausted and looping items alike, and the setup fingerprint (§5.1) tells when to offer it. With
+`rearm_on_config_change` (on for instances made from now on, off for those that existed) the next full sync
+after a change re-arms them by itself; otherwise the instance page shows "Re-arm N items" with the count.
+Either way an audit entry (`instance_setup_changed`, counts only, no names) records it, and release checks made
+before the change are out of date.
 
 ### 5.5 Settings per instance
 
@@ -394,6 +446,8 @@ A grab or import for the item in history after `dispatched_at` is attributed to 
 | `monitored_only` / `skip_unreleased` | on / on | bool |
 | `http_concurrency` | 4 | 1 – 16 |
 | `series_stragglers_first` | on | bool; Sonarr only (§5.2) |
+| `download_client_gate` | on | bool; hold automatic searches while the *arr says no download client works ([arr-health](specs/arr-health.md) §4). On because a grab with nowhere to go only burns an attempt |
+| `rearm_on_config_change` | on (off for instances that existed) | bool; re-arm given-up items when the *arr's setup changes (§5.4) |
 | `window_mode` | `always` | `always`, `only_within`, `never_within` (§5.6) |
 | `window_start` / `window_end` | 18:00 / 23:00 | minutes after local midnight, 0 – 1439, not equal |
 | `window_days` | all | weekday bitmask, bit 0 Monday, 1 – 127 |
@@ -500,7 +554,14 @@ back; the *arr's own automatic search stays the only thing that grabs.
   (`release_check_valid_for`, default 3 days) and made on the item's current file steers the
   cycle: items whose verdict is `rejected`, `nothing_better` or `no_releases` are skipped, and
   items with a `fixable` verdict are picked first, ahead of the gain ranking. Manual hunts ignore
-  it.
+  it. A result is also out of date once the *arr's setup changed after it was made (§5.1), whatever its age.
+- **Scope.** A check of a Sonarr episode asks about that episode alone; it says nothing of a season pack,
+  and the drawer says so. A futile verdict only keeps the episode out of a single-episode search (§5.2).
+- **Many at once.** `POST /items/release-checks` takes up to 20 items and runs their checks one after the
+  other, under the same one-check-per-instance slot. A result that is current for the item's file is not
+  repeated; the batch takes no more units than the hourly and daily caps leave, and ends when the caps are
+  spent, no linked indexer can answer, or the *arr cannot be reached. The rows of Findings show the
+  verdict as a chip while it is current.
 
 ## 7. Backend
 

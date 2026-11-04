@@ -308,6 +308,13 @@ pub struct InstanceSettings {
     /// Hold automatic searches back while the *arr's health list says it cannot search
     /// (docs/specs/arr-health.md §4).
     pub health_gate: bool,
+    /// Also hold them back while the *arr says no download client works (the same list, §4): a grab
+    /// would have nowhere to go, and the item would be charged an attempt for it.
+    pub download_client_gate: bool,
+    /// When the *arr's setup changes (a quality profile, custom format, indexer or download
+    /// client), give the exhausted and looping items another chance at once. Off for instances that
+    /// existed when it came; on for new ones.
+    pub rearm_on_config_change: bool,
 }
 
 impl Default for InstanceSettings {
@@ -397,6 +404,8 @@ impl Default for InstanceSettings {
             delay_minutes: 360,
             delay_default_profile: false,
             health_gate: true,
+            download_client_gate: true,
+            rearm_on_config_change: true,
         }
     }
 }

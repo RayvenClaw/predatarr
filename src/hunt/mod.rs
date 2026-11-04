@@ -271,6 +271,8 @@ struct Worker {
 struct Checks {
     running: HashMap<i64, i64>,
     failed: HashMap<i64, &'static str>,
+    /// Items of a batch waiting for their turn, with their instance.
+    queued: HashMap<i64, i64>,
 }
 
 /// Held while a release check runs against an instance.
@@ -279,9 +281,22 @@ pub struct CheckSlot {
     instance_id: i64,
 }
 
+impl CheckSlot {
+    /// The batch moves on to `item_id`.
+    fn advance(&self, item_id: i64) {
+        let mut c = self.checks.lock().unwrap_or_else(|e| e.into_inner());
+        c.running.insert(self.instance_id, item_id);
+        c.queued.remove(&item_id);
+        c.failed.remove(&item_id);
+    }
+}
+
 impl Drop for CheckSlot {
     fn drop(&mut self) {
-        self.checks.lock().unwrap_or_else(|e| e.into_inner()).running.remove(&self.instance_id);
+        let mut c = self.checks.lock().unwrap_or_else(|e| e.into_inner());
+        c.running.remove(&self.instance_id);
+        let id = self.instance_id;
+        c.queued.retain(|_, inst| *inst != id);
     }
 }
 
@@ -363,6 +378,11 @@ impl Supervisor {
         self.checks.lock().unwrap_or_else(|e| e.into_inner()).running.get(&instance_id) == Some(&item_id)
     }
 
+    /// Is the item's release check waiting behind others of its batch?
+    pub fn is_check_queued(&self, item_id: i64) -> bool {
+        self.checks.lock().unwrap_or_else(|e| e.into_inner()).queued.contains_key(&item_id)
+    }
+
     /// The error code of the item's last failed release check, until the next one starts.
     pub fn check_error(&self, item_id: i64) -> Option<&'static str> {
         self.checks.lock().unwrap_or_else(|e| e.into_inner()).failed.get(&item_id).copied()
@@ -371,19 +391,56 @@ impl Supervisor {
     /// Run the check in the background (an interactive search can take minutes;
     /// the HTTP request would be cut off), then tell the GUI.
     pub fn spawn_check(self: &Arc<Self>, inst: db::InstanceRow, item: crate::db::items::ItemRow, slot: CheckSlot) {
+        self.spawn_checks(inst, vec![item], slot);
+    }
+
+    /// Run the checks of a batch one after another under one slot: a slow interactive search is
+    /// never stacked on another. The batch ends at once when the caps are spent, no indexer can
+    /// answer, or the *arr cannot be reached; the rest then show that error.
+    pub fn spawn_checks(
+        self: &Arc<Self>,
+        inst: db::InstanceRow,
+        items: Vec<crate::db::items::ItemRow>,
+        slot: CheckSlot,
+    ) {
+        {
+            let mut c = self.checks.lock().unwrap_or_else(|e| e.into_inner());
+            for item in items.iter().skip(1) {
+                c.queued.insert(item.id, inst.id);
+            }
+        }
         let me = self.clone();
         tokio::spawn(async move {
-            let result = probe::check_item(&me.deps, &inst, &item, crate::now()).await;
-            if let Err(e) = &result {
-                tracing::warn!(instance = inst.id, item = item.id, error = %e, "release check failed");
-                let code = match e {
-                    probe::CheckError::Sync(s) => s.code(),
-                    probe::CheckError::CapReached => "search_cap_reached",
-                    probe::CheckError::NothingToFix => "nothing_to_fix",
-                    probe::CheckError::NoTarget => "no_target",
-                    _ => "internal",
-                };
-                me.checks.lock().unwrap_or_else(|e| e.into_inner()).failed.insert(item.id, code);
+            let mut stop: Option<&'static str> = None;
+            for (n, item) in items.iter().enumerate() {
+                if n > 0 {
+                    slot.advance(item.id);
+                }
+                let now = crate::now();
+                if stop.is_none() && n > 0 && db_indexers_down(&me.deps, inst.id, now).await {
+                    stop = Some("indexers_unavailable");
+                }
+                if let Some(code) = stop {
+                    me.checks.lock().unwrap_or_else(|e| e.into_inner()).failed.insert(item.id, code);
+                    continue;
+                }
+                let result = probe::check_item(&me.deps, &inst, item, now).await;
+                if let Err(e) = &result {
+                    tracing::warn!(instance = inst.id, error = %e, "release check failed");
+                    let code = match e {
+                        probe::CheckError::Sync(s) => s.code(),
+                        probe::CheckError::CapReached => "search_cap_reached",
+                        probe::CheckError::NothingToFix => "nothing_to_fix",
+                        probe::CheckError::NoTarget => "no_target",
+                        _ => "internal",
+                    };
+                    me.checks.lock().unwrap_or_else(|e| e.into_inner()).failed.insert(item.id, code);
+                    // Another check would meet the same wall.
+                    if matches!(code, "search_cap_reached" | "instance_unreachable" | "instance_auth_failed") {
+                        stop = Some(code);
+                    }
+                }
+                me.emit(Event::ItemsUpdated { instance_id: inst.id });
             }
             drop(slot);
             me.emit(Event::ItemsUpdated { instance_id: inst.id });
@@ -697,6 +754,7 @@ impl Supervisor {
                 Ok(false) => {}
                 Err(e) => tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed"),
             }
+            cycle::read_downloading(&self.deps, inst, &client, now).await;
             *plan = cycle::plan(&self.deps, inst, settings, now).await?.into();
             hunts::record_cycle(&self.deps.db, inst.id, now, None).await?;
             // Hunts and imports change findings between syncs; keep today's counts current.
@@ -936,6 +994,11 @@ impl StatusBeat {
         self.last = Some(status);
         due
     }
+}
+
+/// No indexer linked to the instance can search now (the same test the hunt's dispatch makes).
+async fn db_indexers_down(deps: &Deps, instance_id: i64, now: i64) -> bool {
+    crate::db::indexers::all_linked_unavailable(&deps.db, instance_id, now).await.unwrap_or(false)
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  lazy,
+  Suspense,
   useState,
   type KeyboardEvent,
   type MouseEvent,
@@ -22,10 +24,15 @@ import {
 import { Link } from "react-router";
 import type { ItemSummary } from "../../api/queries";
 import { StatusChips } from "../../components/StatusChips";
-import { Button, cx, ErrorText, Lang, RelTime, Spinner } from "../../components/ui";
+import { Button, Chip, cx, ErrorText, Lang, RelTime, Spinner } from "../../components/ui";
 import { HuntStateChip } from "../../components/HuntChips";
 import { itemTitle, plural } from "../../lib/format";
 import s from "./Findings.module.css";
+
+/** Loaded when a grouped list first shows a header: most lists never group. */
+const GroupHuntButton = lazy(() =>
+  import("./GroupHunt").then((m) => ({ default: m.GroupHuntButton })),
+);
 
 /** Marks a drawer opened from this list, so closing it can step back instead of adding an entry. */
 const DRAWER_STATE = { drawer: true };
@@ -53,8 +60,24 @@ interface SavedScroll {
 
 type Entry =
   | { type: "item"; key: string; item: ItemSummary }
-  | { type: "series"; key: string; title: string; instance: string; count: number }
-  | { type: "season"; key: string; season: number | null; count: number };
+  | {
+      type: "series";
+      key: string;
+      title: string;
+      instance: string;
+      instanceId: number;
+      seriesArrId: number | null;
+      count: number;
+    }
+  | {
+      type: "season";
+      key: string;
+      season: number | null;
+      instanceId: number;
+      seriesArrId: number | null;
+      title: string;
+      count: number;
+    };
 
 const seriesKeyOf = (item: ItemSummary) =>
   `s:${item.instance_id}:${item.series_arr_id ?? item.title}`;
@@ -112,6 +135,8 @@ export function buildEntries(
           key: sk,
           title: item.title,
           instance: item.instance_name,
+          instanceId: item.instance_id,
+          seriesArrId: item.series_arr_id ?? null,
           count: 0,
         };
         out.push(seriesHeader);
@@ -119,7 +144,15 @@ export function buildEntries(
       const ssk = `${sk}:${item.season ?? "x"}`;
       if (ssk !== seasonKey) {
         seasonKey = ssk;
-        seasonHeader = { type: "season", key: ssk, season: item.season ?? null, count: 0 };
+        seasonHeader = {
+          type: "season",
+          key: ssk,
+          season: item.season ?? null,
+          instanceId: item.instance_id,
+          seriesArrId: item.series_arr_id ?? null,
+          title: item.title,
+          count: 0,
+        };
         if (!collapsed.has(sk)) out.push(seasonHeader);
       }
       if (seriesHeader) seriesHeader.count++;
@@ -177,11 +210,33 @@ function Quality({ item }: { item: ItemSummary }) {
   );
 }
 
+const CHECK_CHIP: Record<string, { tone: "ok" | "warn" | "neutral"; icon: string; text: string }> =
+  {
+    fixable: { tone: "ok", icon: "✓", text: "Fix out there" },
+    rejected: { tone: "warn", icon: "!", text: "Fix rejected" },
+    nothing_better: { tone: "neutral", icon: "–", text: "Nothing better" },
+    no_releases: { tone: "neutral", icon: "–", text: "No releases" },
+    unverifiable: { tone: "neutral", icon: "?", text: "Can't tell" },
+  };
+
+/** The item's last release check, while it is about the current file and the *arr's setup. */
+function CheckChip({ item }: { item: ItemSummary }) {
+  const check = item.release_check;
+  const chip = check?.current ? CHECK_CHIP[check.verdict] : undefined;
+  if (!check || !chip) return null;
+  return (
+    <Chip tone={chip.tone} icon={chip.icon} title="Release check">
+      {chip.text}
+    </Chip>
+  );
+}
+
 function Hunt({ item }: { item: ItemSummary }) {
   return (
     <span className={s.chips}>
       <HuntStateChip state={item.hunt_state} attempts={item.attempts} />
       {item.attempts > 0 && <span className={s.cf}>{item.attempts}×</span>}
+      <CheckChip item={item} />
     </span>
   );
 }
@@ -556,6 +611,10 @@ export function FindingsTable({
     const index = target === e.currentTarget ? activeIndex : row ? Number(row.dataset.index) : -1;
     const entry = entries[index];
     if (!entry) return;
+    // A dialog or a button in a group row (Hunt season) is theirs: its keys are not the grid's.
+    if (target.closest("dialog")) return;
+    if (entry.type !== "item" && target.closest("button") && (e.key === "Enter" || e.key === " "))
+      return;
     const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 480) / 48) - 1);
     switch (e.key) {
       case "ArrowDown":
@@ -716,6 +775,20 @@ export function FindingsTable({
                     </strong>
                   )}
                   <span className={s.groupMeta}>{plural(entry.count, "loaded episode")}</span>
+                  {entry.seriesArrId !== null &&
+                    entry.seriesArrId > 0 &&
+                    (entry.type === "series" || entry.season !== null) && (
+                      <span className={s.groupAction} onClick={(e) => e.stopPropagation()}>
+                        <Suspense fallback={null}>
+                          <GroupHuntButton
+                            instanceId={entry.instanceId}
+                            seriesArrId={entry.seriesArrId}
+                            season={entry.type === "season" ? entry.season : null}
+                            title={entry.title}
+                          />
+                        </Suspense>
+                      </span>
+                    )}
                 </div>
               </div>
             );

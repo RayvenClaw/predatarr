@@ -31,8 +31,11 @@ pub struct HealthOut {
     pub fetched_at: Option<i64>,
     pub last_error: Option<String>,
     pub items: Vec<HealthCheck>,
-    /// Automatic searches are held back while `IndexerSearchCheck` is listed (and the gate is on).
+    /// Automatic searches are held back while `IndexerSearchCheck` is listed, or while no download
+    /// client works (and the gates are on).
     pub gate: bool,
+    /// Why: `indexers` or `download_client`.
+    pub gate_reason: Option<String>,
 }
 
 #[utoipa::path(
@@ -66,7 +69,8 @@ pub async fn instance_health(
     Ok(Json(HealthOut {
         fetched_at: row.as_ref().and_then(|r| r.fetched_at),
         last_error: row.and_then(|r| r.last_error),
-        gate: settings.health_gate && health::cannot_search(&items),
+        gate: health::gate(&items, &settings).is_some(),
+        gate_reason: health::gate(&items, &settings).map(|g| g.as_str().to_owned()),
         items: items
             .into_iter()
             .map(|i| HealthCheck {

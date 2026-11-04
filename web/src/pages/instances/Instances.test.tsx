@@ -569,6 +569,59 @@ describe("instances pages", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("offers to re-arm the given-up items after the *arr's setup changed, with their count", async () => {
+    const api = mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [{ ...INST, setup_change: { at: 1_700_000_000, pending: true, given_up: 42 } }],
+      },
+      "GET /hunts": { status: 200, body: [] },
+      "POST /instances/{id}/reset-exhausted": { status: 200, body: { affected: 42 } },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    expect(await screen.findByText(/Radarr's setup changed/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Re-arm 42 items" }));
+    const confirm = await screen.findByRole("alertdialog", {
+      name: "Re-arm 42 items of “Movies”?",
+    });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Re-arm" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/reset-exhausted")).toHaveLength(1));
+  });
+
+  it("says a sync held a far smaller library back, and applies it on request", async () => {
+    const api = mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [
+          {
+            ...INST,
+            last_sync: {
+              ...INST.last_sync,
+              report: {
+                items: 0,
+                skipped: 0,
+                extras_fetched: 0,
+                extras_failed: 0,
+                failed_series: 0,
+                duration_ms: 5,
+                version: "5.0",
+                held: { returned: 3, stored: 56000 },
+              },
+            },
+          },
+        ],
+      },
+      "GET /hunts": { status: 200, body: [] },
+      "POST /instances/{id}/accept-library": { status: 202 },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    expect(
+      await screen.findByText(/Radarr returned 3 items, was 56,000; not applied/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply it now" }));
+    await waitFor(() => expect(api.find("POST", "/instances/7/accept-library")).toHaveLength(1));
+  });
+
   it("loads a kept-mounted tab's data on its first visit, not with the page", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [INST] },
@@ -1219,8 +1272,8 @@ describe("settings spec", () => {
     expect(rangeError(spec("loop_imports"), 0)).toBeNull();
     expect(rangeError(spec("loop_imports"), 21)).toBe("Use 0 – 20.");
     expect(rangeError(spec("loop_retry_after"), 366 * 86_400)).toBe("Use 0 – 365 days.");
-    // 57 fields plus the title languages (the features' master switches have no field of their own).
-    expect(all).toHaveLength(82);
+    // 59 fields plus the title languages (the features' master switches have no field of their own).
+    expect(all).toHaveLength(84);
     expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
     expect(rangeError(spec("titles_languages"), ["fr"])).toBeNull();
     expect(bestUnit(604_800)).toBe("days");
