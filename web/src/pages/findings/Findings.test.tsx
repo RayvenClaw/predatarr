@@ -1400,7 +1400,8 @@ describe("item drawer", () => {
 
   it("says why an upgrade loop is no longer searched, and when it is again", async () => {
     const at = 1_790_000_000;
-    server({
+    const api = server({
+      "DELETE /group-blocks/{id}": { status: 204 },
       "GET /items/{id}": {
         status: 200,
         body: {
@@ -1427,6 +1428,7 @@ describe("item drawer", () => {
                 audio: ["fra"],
               },
             ],
+            blocked: [{ id: 5, release_group: "flux", expires_at: at + 30 * 86_400 }],
           },
         },
       },
@@ -1443,6 +1445,11 @@ describe("item drawer", () => {
     expect(imports.textContent).toMatch(
       /group FLUX, via NZBdemo, imported .* still lacked audio · audio: French/,
     );
+    // The group the proxy leaves out for the title, and the way back.
+    const out = within(dialog).getByRole("list", { name: "Groups left out" });
+    expect(out.textContent).toContain(`until ${formatDateTime(at + 30 * 86_400)}`);
+    fireEvent.click(within(out).getByRole("button", { name: "Allow again" }));
+    await waitFor(() => expect(api.find("DELETE", "/group-blocks/5")).toHaveLength(1));
   });
 });
 

@@ -278,6 +278,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/titles/sources", "", "Title sources and their state."),
     ("/titles/stats", "instance_id, days=1-365", "Release-title matching statistics."),
     (
+        "/instances/{id}/group-blocks",
+        "",
+        "Release groups left out for a title after an upgrade loop, with the title, the imports and when each ends.",
+    ),
+    (
         "/titles/yield",
         "instance_id, days=1-90",
         "What the extra searches of language titles brought, per link and title source: searches, new releases, sent, grabbed.",
@@ -378,6 +383,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/titles/languages"), get(titles::title_languages))
         .route(&format!("{BASE}/titles/sources"), get(titles::title_sources))
         .route(&format!("{BASE}/titles/stats"), get(titles::title_stats))
+        .route(&format!("{BASE}/instances/{{id}}/group-blocks"), get(super::group_blocks::list_group_blocks))
         .route(&format!("{BASE}/titles/yield"), get(titles::title_yield))
         .route(&format!("{BASE}/titles/renames"), get(titles::title_renames))
         .route(&format!("{BASE}/titles/{{id}}"), get(titles::get_title))

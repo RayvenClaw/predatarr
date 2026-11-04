@@ -471,6 +471,16 @@ async fn upgrade_loop(
     let looping = row.hunt_state.as_deref() == Some(hunts::state::LOOPING);
     let looped_at = row.looped_at.filter(|_| looping);
     let retry_after = i64::from(settings.loop_retry_after);
+    let blocked = match crate::db::group_block::title_of_item(&st.db, row.id).await? {
+        Some((instance, kind, arr_id)) => {
+            crate::db::group_block::of_title(&st.db, instance, &kind, arr_id, crate::now())
+                .await?
+                .into_iter()
+                .map(|b| loops::BlockedGroup { id: b.id, release_group: b.release_group, expires_at: b.expires_at })
+                .collect()
+        }
+        None => Vec::new(),
+    };
     Ok(Some(UpgradeLoop {
         imports,
         threshold: settings.loop_imports,
@@ -479,6 +489,7 @@ async fn upgrade_loop(
         summary,
         advice,
         grabs: grabs.iter().map(LoopImport::from).collect(),
+        blocked,
     }))
 }
 

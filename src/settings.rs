@@ -160,6 +160,11 @@ pub struct InstanceSettings {
     pub loop_imports: u32,
     /// Seconds before an item in an upgrade loop is hunted again (0 = never).
     pub loop_retry_after: u32,
+    /// After an upgrade loop, leave the releases of the group behind it out for that title (spec
+    /// indexer-proxy §5.10). Off for an instance that exists; one added later starts with it on.
+    pub loop_block_group: bool,
+    /// Days that group stays out (1 – 365).
+    pub loop_block_days: u32,
     /// Whether an audio upgrade no release exists for stays out of the hunt.
     pub dub_mode: DubMode,
     /// Days with a working search that did not bring a language before it counts as none found
@@ -323,6 +328,8 @@ impl Default for InstanceSettings {
             exhausted_retry_after: 30 * DAY,
             loop_imports: 3,
             loop_retry_after: 60 * DAY,
+            loop_block_group: false,
+            loop_block_days: 30,
             dub_mode: DubMode::On,
             dub_search_days: 3,
             dub_retry_after: 60 * DAY,
@@ -414,6 +421,7 @@ impl InstanceSettings {
         range(self.exhausted_retry_after, 0, 365 * DAY, "exhausted_retry_after must be 0 – 365 d.")?;
         range(self.loop_imports, 0, 20, "loop_imports must be 0 – 20.")?;
         range(self.loop_retry_after, 0, 365 * DAY, "loop_retry_after must be 0 – 365 d.")?;
+        range(self.loop_block_days, 1, 365, "loop_block_days must be 1 – 365.")?;
         range(self.dub_search_days, 1, 30, "dub_search_days must be 1 – 30.")?;
         range(self.dub_retry_after, 0, 365 * DAY, "dub_retry_after must be 0 – 365 d.")?;
         range(self.dub_checks_per_day, 0, 1000, "dub_checks_per_day must be 0 – 1 000.")?;

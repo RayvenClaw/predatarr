@@ -583,6 +583,20 @@ export const SETTING_GROUPS: {
         min: 0,
         max: 365 * DAY,
       },
+      {
+        key: "loop_block_group",
+        kind: "bool",
+        label: "Leave out the group behind a loop",
+        hint: "After a loop, the proxy drops that group's releases of the same title (movie or series) for the days below. The item says which group, and you can allow it again.",
+      },
+      {
+        key: "loop_block_days",
+        kind: "int",
+        label: "Leave the group out for",
+        hint: "1 – 365 days",
+        min: 1,
+        max: 365,
+      },
     ],
   },
   {

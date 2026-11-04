@@ -240,6 +240,8 @@ struct Ctx<'a> {
     filter: Option<std::sync::Arc<crate::filter::service::Inst>>,
     /// The library item an id search is for: its releases of other titles are dropped (§5.7).
     expected: Option<Expected>,
+    /// Titles with release groups left out after an upgrade loop (spec §5.10).
+    blocked: std::sync::Arc<Vec<std::sync::Arc<crate::titles::service::Blocked>>>,
     /// What this request says about dubs (docs/specs/dub-availability.md).
     heard: Mutex<Heard>,
 }
@@ -326,6 +328,38 @@ fn drop_other_titles(expected: &Expected, page: &mut Page, entries: &mut [(Strin
 
 /// The request log's rule for a release that names another title than the one searched by id.
 const OTHER_TITLE: &str = "other_title";
+
+/// Drop the releases of a group left out for the title they name (spec §5.10): the group is read from
+/// the name, and only a name that clearly names the title counts, so a release of another title, or
+/// one that cannot be told, stays. Logged as filtered by the rule `blocked_group`. Returns how many went.
+fn drop_blocked_groups(
+    blocked: &[std::sync::Arc<crate::titles::service::Blocked>],
+    page: &mut Page,
+    entries: &mut [(String, ReleaseAdd)],
+) -> usize {
+    let mut sc = Scratch::default();
+    let gone: Vec<bool> = page
+        .releases
+        .iter()
+        .map(|r| {
+            let Some(group) = crate::indexers::relinfo::parse(&r.title).group else { return false };
+            let group = group.to_lowercase();
+            blocked.iter().any(|b| b.groups.contains(&group) && b.names.judge(&r.title, &mut sc) == Belongs::Yes)
+        })
+        .collect();
+    // The entries of releases an earlier drop took out of the page are `filtered` already; the page
+    // holds the rest, in the same order.
+    for ((_, e), _) in entries.iter_mut().filter(|(_, e)| e.decision == "sent").zip(&gone).filter(|(_, g)| **g) {
+        e.decision = "filtered";
+        e.rule = Some(BLOCKED_GROUP);
+    }
+    let mut flags = gone.iter();
+    page.releases.retain(|_| !flags.next().copied().unwrap_or(false));
+    gone.iter().filter(|g| **g).count()
+}
+
+/// The request log's rule for a release of a group left out for its title.
+const BLOCKED_GROUP: &str = "blocked_group";
 
 /// One indexer's answer to a search or RSS request, with download links minted.
 struct OneAnswer {
@@ -574,6 +608,9 @@ impl Ctx<'_> {
                 );
             }
         }
+        if !self.blocked.is_empty() {
+            drop_blocked_groups(&self.blocked, &mut page, &mut releases);
+        }
         if let Some(f) = &self.filter {
             // The library item a release names, for the facts that need it (release-filter §6.5):
             // only a release that carries the *arr's own title of exactly one item.
@@ -685,6 +722,7 @@ async fn api(
         titles: st.titles.snapshot(),
         filter: st.filter.instance(instance_id),
         expected,
+        blocked: st.titles.blocked(instance_id).await,
         heard: Mutex::default(),
     };
     let response = match entry {
@@ -709,6 +747,7 @@ pub async fn look_up(st: &AppState, instance_id: i64, query: Query) {
         titles: st.titles.snapshot(),
         filter: st.filter.instance(instance_id),
         expected: Expected::of(st, instance_id, &query).await,
+        blocked: st.titles.blocked(instance_id).await,
         heard: Mutex::default(),
     };
     for torrent in [true, false] {

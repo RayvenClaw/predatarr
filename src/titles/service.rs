@@ -9,6 +9,7 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
 
+use super::belongs::ItemNames;
 use super::index::{Ctx, IdKind, MediaKind, TitleIndex, Verdict, Why};
 use super::lang::Langs;
 use super::normalize::Scratch;
@@ -89,6 +90,21 @@ struct Trim {
 /// How often the trimmed links are worked out again.
 const TRIM_EVERY_SECS: i64 = 300;
 
+/// How long the list of blocked groups is used before it is read again (spec indexer-proxy §5.10).
+const BLOCKS_EVERY_SECS: i64 = 60;
+
+/// A title with release groups left out: the groups (lower case) and every name the title has.
+pub struct Blocked {
+    pub groups: HashSet<String>,
+    pub names: ItemNames,
+}
+
+#[derive(Default)]
+struct BlockCache {
+    at: i64,
+    by_instance: HashMap<i64, Arc<Vec<Arc<Blocked>>>>,
+}
+
 pub struct Titles {
     db: SqlitePool,
     http: HttpClient,
@@ -102,6 +118,7 @@ pub struct Titles {
     generation: AtomicU64,
     trim: RwLock<Trim>,
     trim_at: AtomicI64,
+    blocks: Mutex<BlockCache>,
 }
 
 fn in_kind_range(kind: MediaKind, categories: &[u32]) -> bool {
@@ -138,6 +155,7 @@ impl Titles {
             generation: AtomicU64::new(0),
             trim: RwLock::new(Trim::default()),
             trim_at: AtomicI64::new(0),
+            blocks: Mutex::default(),
         })
     }
 
@@ -230,6 +248,55 @@ impl Titles {
     }
 
     /// An id search was expanded by `extra` text searches.
+    /// Read the blocked groups again at the next request (one was lifted or added).
+    pub fn forget_blocks(&self) {
+        self.blocks.lock().unwrap_or_else(|e| e.into_inner()).at = 0;
+    }
+
+    /// The titles of `instance_id` with release groups left out after an upgrade loop. Read from the
+    /// database at most once a minute; empty for most instances.
+    pub async fn blocked(&self, instance_id: i64) -> Arc<Vec<Arc<Blocked>>> {
+        let now = crate::now();
+        {
+            let c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+            if now - c.at < BLOCKS_EVERY_SECS {
+                return c.by_instance.get(&instance_id).cloned().unwrap_or_default();
+            }
+        }
+        match self.load_blocks(now).await {
+            Ok(by_instance) => {
+                let mut c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+                c.by_instance = by_instance;
+                c.at = now;
+                c.by_instance.get(&instance_id).cloned().unwrap_or_default()
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "reading the blocked release groups failed");
+                let mut c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+                c.at = now;
+                c.by_instance.get(&instance_id).cloned().unwrap_or_default()
+            }
+        }
+    }
+
+    async fn load_blocks(&self, now: i64) -> Result<HashMap<i64, Arc<Vec<Arc<Blocked>>>>, sqlx::Error> {
+        use crate::db::group_block as gb;
+        let mut titles: std::collections::BTreeMap<(i64, String, i64), HashSet<String>> = Default::default();
+        for b in gb::active(&self.db, now).await? {
+            titles.entry((b.instance_id, b.kind, b.arr_id)).or_default().insert(b.release_group);
+        }
+        let _ = gb::trim(&self.db, now - 86_400).await;
+        let mut out: HashMap<i64, Vec<Arc<Blocked>>> = HashMap::new();
+        for ((instance, kind, arr_id), groups) in titles {
+            let Some(kind) = MediaKind::parse(&kind) else { continue };
+            let names = ItemNames::new(&db::names_of(&self.db, instance, kind, arr_id).await?);
+            if !names.is_empty() {
+                out.entry(instance).or_default().push(Arc::new(Blocked { groups, names }));
+            }
+        }
+        Ok(out.into_iter().map(|(i, v)| (i, Arc::new(v))).collect())
+    }
+
     /// Count what extra searches brought on a link (spec §7.3): searches run, releases the *arr's
     /// own search did not bring, those sent on, those grabbed; all of one title source.
     #[allow(clippy::too_many_arguments)]

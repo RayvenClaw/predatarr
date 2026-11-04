@@ -1833,6 +1833,38 @@
         }
       }
     },
+    "/api/v1/group-blocks/{id}": {
+      "delete": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "Let a group through again for its title.",
+        "operationId": "delete_group_block",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -3546,6 +3578,49 @@
             }
           },
           "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/group-blocks": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "The groups left out for the instance's titles, newest first.",
+        "operationId": "list_group_blocks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupBlockOut"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -12610,6 +12685,29 @@
           }
         }
       },
+      "BlockedGroup": {
+        "type": "object",
+        "description": "A group left out for the title after the loop (indexer-proxy spec §5.10).",
+        "required": [
+          "id",
+          "release_group",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds: when the group is let through again."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "release_group": {
+            "type": "string"
+          }
+        }
+      },
       "BulkAction": {
         "type": "string",
         "enum": [
@@ -16589,6 +16687,58 @@
           }
         }
       },
+      "GroupBlockOut": {
+        "type": "object",
+        "description": "A group left out for one movie or series.",
+        "required": [
+          "id",
+          "kind",
+          "arr_id",
+          "release_group",
+          "imports",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "arr_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The *arr's id of the movie or series."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix seconds: when the group is let through again."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "imports": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Imports of the looping item that brought the block."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "release_group": {
+            "type": "string"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its title, when the library has it."
+          }
+        }
+      },
       "Guide": {
         "type": "object",
         "required": [
@@ -18610,6 +18760,18 @@
             "description": "Seconds an item waits after a search (3 600 – 31 536 000).",
             "default": 604800,
             "minimum": 0
+          },
+          "loop_block_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days that group stays out (1 – 365).",
+            "default": 30,
+            "minimum": 0
+          },
+          "loop_block_group": {
+            "type": "boolean",
+            "description": "After an upgrade loop, leave the releases of the group behind it out for that title (spec\nindexer-proxy §5.10). Off for an instance that exists; one added later starts with it on.",
+            "default": false
           },
           "loop_imports": {
             "type": "integer",
@@ -27365,7 +27527,8 @@
           "imports",
           "threshold",
           "summary",
-          "grabs"
+          "grabs",
+          "blocked"
         ],
         "properties": {
           "advice": {
@@ -27374,6 +27537,13 @@
               "null"
             ],
             "description": "What to look at to end the loop, when the imports point at something."
+          },
+          "blocked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BlockedGroup"
+            },
+            "description": "Groups left out for the title because of this loop and still in force."
           },
           "grabs": {
             "type": "array",

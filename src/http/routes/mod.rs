@@ -11,6 +11,7 @@ pub mod extra_files;
 pub mod filter;
 pub mod forecast;
 pub mod formats;
+pub mod group_blocks;
 pub mod health;
 pub mod history;
 pub mod hooks;

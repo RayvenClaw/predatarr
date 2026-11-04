@@ -14,6 +14,7 @@ pub mod bazarr;
 pub mod discover;
 pub mod dubs;
 pub mod forecast;
+pub mod group_block;
 pub mod history;
 pub mod hunts;
 pub mod indexers;

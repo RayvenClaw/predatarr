@@ -349,6 +349,25 @@ Newznab `500`/`501`), predatarr looks for the same release elsewhere before it a
   indexer whose limit was spent: `GET /indexers/{id}/usage` and `grabs_elsewhere` in
   `GET /indexers/stats` (the AI API serves both). The log line names only indexer ids.
 
+### 5.10 Releases of the group behind an upgrade loop **[built 2026-11-04]**
+
+When an item becomes an upgrade loop (SPEC §5.4) and the instance has `loop_block_group` on, the group most of
+its counted imports came from is blocked for that movie or series (`group_block`: instance, `kind`, the *arr's
+id, group, when it ends, the item and the imports behind it; migration `0081`). Every answer of the proxy, search or
+feed, then drops the releases that carry that group and name that title, before the release filter and as the rule
+`blocked_group` (an entry in the request log of §8.6, decision `filtered`):
+
+- **Group:** read from the release name with the manual search's lenient reader (`relinfo`), compared in lower case
+  with the *arr's own group of the imports.
+- **Title:** the same name check as §5.7 (`ItemNames`), over every name the library knows for the title; a release
+  whose name cannot be told (`unclear`) or that names another title is kept.
+- **Cost:** the blocks are loaded into memory once a minute (and when one is lifted), so a request does one hash
+  probe per release against a handful of groups, and the name check only for releases of a blocked group.
+- **Seen and undone:** `upgrade_loop.blocked` on the item (the group, until when, `id`) in the item detail and the AI
+  API, with "Allow again" in the GUI (`DELETE /api/v1/group-blocks/{id}`); `GET /api/v1/instances/{id}/group-blocks`
+  lists them. A block ends by itself after `loop_block_days`; after a manual hunt reset (the item leaves `looping`)
+  it stays until then, since the group was the cause.
+
 ## 6. Index sync
 
 ### 6.1 Levels (per instance)

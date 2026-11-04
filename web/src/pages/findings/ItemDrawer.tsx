@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
@@ -107,15 +107,37 @@ function Poster({ id, has, title }: { id: number; has: boolean; title: string })
   );
 }
 
+/** A release group the proxy leaves out for the title after the loop, and the way to let it through. */
+function BlockedGroup({ block, itemId }: { block: Schemas["BlockedGroup"]; itemId: number }) {
+  const qc = useQueryClient();
+  const lift = useMutation({
+    mutationFn: () =>
+      unwrap(api.DELETE("/api/v1/group-blocks/{id}", { params: { path: { id: block.id } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.item(itemId) }),
+  });
+  return (
+    <li>
+      Releases of the group <strong>{block.release_group}</strong> are left out for this title until{" "}
+      {formatDateTime(block.expires_at)}.{" "}
+      <Button size="sm" busy={lift.isPending} onClick={() => lift.mutate()}>
+        Allow again
+      </Button>
+      <ErrorText error={lift.error} />
+    </li>
+  );
+}
+
 /**
  * Imports of the hunt's grabs that left the item still violating its target, and whether they
  * took it out of the hunt as an upgrade loop.
  */
 function UpgradeLoop({
   loop,
+  itemId,
   langs,
 }: {
   loop: Schemas["UpgradeLoop"];
+  itemId: number;
   langs: Schemas["LanguageOut"][] | undefined;
 }) {
   return (
@@ -143,6 +165,13 @@ function UpgradeLoop({
         </p>
       )}
       {loop.advice && <p>{loop.advice}</p>}
+      {loop.blocked.length > 0 && (
+        <ul className={s.tracks} aria-label="Groups left out">
+          {loop.blocked.map((b) => (
+            <BlockedGroup key={b.id} block={b} itemId={itemId} />
+          ))}
+        </ul>
+      )}
       <ul className={s.tracks} aria-label="Imports without a fix">
         {loop.grabs.map((g) => (
           <li key={`${g.imported_at}-${g.grabbed_at}-${g.release ?? ""}`}>
@@ -424,7 +453,7 @@ function Body({ detail }: { detail: ItemDetail }) {
 
       {detail.upgrade_loop && (
         <Section title="Imports without a fix">
-          <UpgradeLoop loop={detail.upgrade_loop} langs={langs} />
+          <UpgradeLoop loop={detail.upgrade_loop} itemId={detail.item.id} langs={langs} />
         </Section>
       )}
 

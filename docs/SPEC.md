@@ -1,5 +1,3 @@
-| `loop_imports` | 3 | 0 (never stop) – 20 imports without a fix (§5.4) |
-| `loop_retry_after` | 60 d | 0 (never) – 365 d |
 # predatarr — specification
 
 Draft 0.1 · 2026-10-18 · status: proposed
@@ -359,6 +357,15 @@ lacked, the audio the files had, the group and indexer they came from — and wh
 group that keeps mislabelling its releases, a custom format that does not score the language, the
 profile cutoff. A manual hunt still goes out; the Outcomes report counts loops per target.
 
+**Leaving out the group.** With `loop_block_group` on, an item that becomes `looping` also blocks the release
+group most of its counted imports came from (at least two imports, and more than half of them), for that
+movie or series only and for `loop_block_days` (the movie's or the series' other episodes included: a group
+that mislabels one release usually does for the whole series). The proxy then drops that group's releases of
+that title from every answer, searches and feeds alike, before the release filter, as the rule `blocked_group`
+(indexer-proxy §5.10). The item detail says which group is left out until when, and "Allow again" lifts it; it also
+ends when its days pass, and with the title leaving the library. A group is never blocked for other titles.
+Existing instances keep today's behaviour (off); an instance added later starts with it on.
+
 A grab or import for the item in history after `dispatched_at` is attributed to the hunt.
 
 ### 5.5 Settings per instance
@@ -375,6 +382,10 @@ A grab or import for the item in history after `dispatched_at` is attributed to 
 | `item_cooldown` | 7 d | 1 h – 365 d |
 | `max_attempts` | 3 | 1 – 20 |
 | `exhausted_retry_after` | 30 d | 0 (never) – 365 d |
+| `loop_imports` | 3 | 0 (never stop) – 20 imports without a fix (§5.4) |
+| `loop_retry_after` | 60 d | 0 (never) – 365 d |
+| `loop_block_group` | off (on for an instance added from now on) | bool: after a loop, the proxy leaves out the releases of its group for that title (§5.4) |
+| `loop_block_days` | 30 | 1 – 365 days the group is left out |
 | `import_timeout` | 48 h | 1 h – 30 d |
 | `season_pack_threshold` | 0.5 | 0.1 – 1.0 |
 | `hunt_missing` / `hunt_quality` / `hunt_audio` | on / on / on | bool |

@@ -31,6 +31,35 @@ pub struct UpgradeLoop {
     pub advice: Option<String>,
     /// The newest imports, newest first (at most 20).
     pub grabs: Vec<LoopImport>,
+    /// Groups left out for the title because of this loop and still in force.
+    pub blocked: Vec<BlockedGroup>,
+}
+
+/// A group left out for the title after the loop (indexer-proxy spec §5.10).
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct BlockedGroup {
+    pub id: i64,
+    pub release_group: String,
+    /// Unix seconds: when the group is let through again.
+    pub expires_at: i64,
+}
+
+/// The group most of `grabs` came from, lower case, and how many: at least two imports and more than
+/// half of them. `None` when the imports name no group that clearly.
+pub fn blocked_group(grabs: &[NoFix]) -> Option<(String, usize)> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for g in grabs.iter().filter_map(|g| g.release_group.as_deref()).map(str::trim) {
+        if g.is_empty() || g.len() > 64 {
+            continue;
+        }
+        let lc = g.to_lowercase();
+        match counts.iter_mut().find(|(k, _)| *k == lc) {
+            Some(e) => e.1 += 1,
+            None => counts.push((lc, 1)),
+        }
+    }
+    let (group, n) = counts.into_iter().max_by_key(|(_, n)| *n)?;
+    (n >= 2 && n * 2 > grabs.len()).then_some((group, n))
 }
 
 /// One import that did not fix the item.
@@ -218,6 +247,25 @@ mod tests {
             kinds: kinds.map(i64::from),
             audio: audio.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn the_blocked_group_is_the_one_most_imports_share() {
+        let g = |group: Option<&str>| grab(group, "NZBdemo", Some(kinds::AUDIO), None);
+        let flux = vec![g(Some("FLUX")), g(Some("flux")), g(Some(" FLUX "))];
+        assert_eq!(blocked_group(&flux), Some(("flux".to_owned(), 3)), "case and spaces do not matter");
+        // Two of three, still more than half.
+        assert_eq!(blocked_group(&[g(Some("FLUX")), g(Some("FLUX")), g(Some("OTHER"))]), Some(("flux".to_owned(), 2)));
+        // Two of four is not more than half; one is not a pattern; unnamed imports name nothing.
+        assert_eq!(blocked_group(&[g(Some("A")), g(Some("A")), g(Some("B")), g(Some("C"))]), None);
+        assert_eq!(blocked_group(&[g(Some("A"))]), None);
+        assert_eq!(blocked_group(&[g(None), g(None)]), None);
+        assert_eq!(
+            blocked_group(&[g(Some(&"x".repeat(65))), g(Some(&"x".repeat(65)))]),
+            None,
+            "an absurd group is no group"
+        );
+        assert_eq!(blocked_group(&[]), None);
     }
 
     fn german() -> Wanted {

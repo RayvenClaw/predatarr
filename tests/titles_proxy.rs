@@ -572,3 +572,63 @@ async fn trimming_stops_a_source_that_never_paid_off_on_a_link_and_only_that() {
     s.app.state.titles.refresh_trim().await.unwrap();
     assert!(!s.app.state.titles.skips(s.instance, s.indexer, "imdb"));
 }
+
+// ---- a group left out after an upgrade loop (indexer-proxy spec §5.10) ---------------------------
+
+#[tokio::test]
+async fn a_group_left_out_for_a_title_is_dropped_for_that_title_only_until_it_is_lifted() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(
+        &s.upstream,
+        "cat",
+        "2000,2040",
+        &[
+            item(&h, "a", "The.Godfather.1972.1080p.BluRay.x264-GRP"),
+            item(&h, "b", "The.Godfather.1972.720p.BluRay.x264-OTHER"),
+            item(&h, "c", "The.Matrix.1999.1080p.BluRay.x264-GRP"),
+            item(&h, "d", "Godfather.Unknown.Title.Without.Marker"),
+        ],
+    )
+    .await;
+    enable(&s, TitleRewrite::Off, &[godfather(), matrix()]).await;
+    let db = &s.app.state.db;
+    let now = predatarr::now();
+    // The Godfather (arr id 1) looped on releases of GRP; nothing is left out yet.
+    let all = s.api(RSS).await;
+    assert_eq!(titles_of(&all).len(), 4, "{}", all.raw);
+
+    predatarr::db::group_block::put(db, (s.instance, "movie", 1, "grp"), 7, 3, now, now + 3600).await.unwrap();
+    s.app.state.titles.forget_blocks();
+    let r = s.api(RSS).await;
+    assert_eq!(
+        titles_of(&r),
+        vec![
+            "The.Godfather.1972.720p.BluRay.x264-OTHER",
+            "The.Matrix.1999.1080p.BluRay.x264-GRP",
+            "Godfather.Unknown.Title.Without.Marker",
+        ],
+        "only GRP's release of that title goes: other groups, other titles and unreadable names stay"
+    );
+    // The request detail says which and why.
+    let d = s.last_arr_request().await;
+    let dropped: Vec<_> = d["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["decision"] == "filtered" && x["rule"] == "blocked_group")
+        .map(|x| x["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(dropped, vec!["The.Godfather.1972.1080p.BluRay.x264-GRP"], "{d}");
+
+    // Lifted: back at the next request. An expired block does nothing either.
+    let list = s.app.send(get(&format!("/api/v1/instances/{}/group-blocks", s.instance)).cookie(&s.cookie)).await;
+    let id = list.body[0]["id"].as_i64().unwrap_or_else(|| panic!("{}", list.raw));
+    let lifted =
+        s.app.send(req(axum::http::Method::DELETE, &format!("/api/v1/group-blocks/{id}")).cookie(&s.cookie)).await;
+    assert_eq!(lifted.status, StatusCode::NO_CONTENT, "{}", lifted.raw);
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 4);
+    predatarr::db::group_block::put(db, (s.instance, "movie", 1, "grp"), 7, 3, now - 7200, now - 3600).await.unwrap();
+    s.app.state.titles.forget_blocks();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 4, "a block that ended is not applied");
+}

@@ -353,6 +353,9 @@ pub async fn track(
                 let n = outcomes::loop_imports(&deps.db, item).await?;
                 if n >= loop_imports {
                     hdb::set_looping(&deps.db, item, now).await?;
+                    if settings.loop_block_group {
+                        block_group(deps, item, n, i64::from(settings.loop_block_days), now).await?;
+                    }
                     tracing::info!(
                         instance = inst.id,
                         item,
@@ -1108,6 +1111,26 @@ fn trim(p: &mut Planned, left: i64) -> bool {
         }
         _ => false,
     }
+}
+
+/// Leave the release group behind an upgrade loop out for the title (indexer-proxy spec §5.10).
+async fn block_group(deps: &Deps, item: i64, imports: i64, days: i64, now: i64) -> Result<(), sqlx::Error> {
+    let grabs = outcomes::loop_grabs(&deps.db, item, super::loops::SHOWN).await?;
+    let Some((group, _)) = super::loops::blocked_group(&grabs) else { return Ok(()) };
+    let Some((instance, kind, arr_id)) = crate::db::group_block::title_of_item(&deps.db, item).await? else {
+        return Ok(());
+    };
+    crate::db::group_block::put(
+        &deps.db,
+        (instance, &kind, arr_id, &group),
+        item,
+        imports,
+        now,
+        now.saturating_add(days.saturating_mul(86_400)),
+    )
+    .await?;
+    tracing::info!(instance, item, "a release group is left out for the title after an upgrade loop");
+    Ok(())
 }
 
 #[cfg(test)]

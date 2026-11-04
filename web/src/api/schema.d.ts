@@ -654,6 +654,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/group-blocks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Let a group through again for its title. */
+        delete: operations["delete_group_block"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -1084,6 +1101,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["remove_formats"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/instances/{id}/group-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The groups left out for the instance's titles, newest first. */
+        get: operations["list_group_blocks"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3714,6 +3748,17 @@ export interface components {
             ok: boolean;
             version?: string | null;
         };
+        /** @description A group left out for the title after the loop (indexer-proxy spec §5.10). */
+        BlockedGroup: {
+            /**
+             * Format: int64
+             * @description Unix seconds: when the group is let through again.
+             */
+            expires_at: number;
+            /** Format: int64 */
+            id: number;
+            release_group: string;
+        };
         /** @enum {string} */
         BulkAction: "enable" | "disable" | "delete" | "edit" | "link_all";
         /** @description The fields a bulk edit can set; absent ones stay. Same ranges as an indexer's own form. */
@@ -5077,6 +5122,33 @@ export interface components {
              */
             unchecked: number;
         };
+        /** @description A group left out for one movie or series. */
+        GroupBlockOut: {
+            /**
+             * Format: int64
+             * @description The *arr's id of the movie or series.
+             */
+            arr_id: number;
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description Unix seconds: when the group is let through again.
+             */
+            expires_at: number;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description Imports of the looping item that brought the block.
+             */
+            imports: number;
+            /** @description `movie` or `series`. */
+            kind: string;
+            release_group: string;
+            /** @description Its title, when the library has it. */
+            title?: string | null;
+        };
         Guide: {
             /**
              * Format: int64
@@ -6026,6 +6098,18 @@ export interface components {
              * @default 604800
              */
             item_cooldown: number;
+            /**
+             * Format: int32
+             * @description Days that group stays out (1 – 365).
+             * @default 30
+             */
+            loop_block_days: number;
+            /**
+             * @description After an upgrade loop, leave the releases of the group behind it out for that title (spec
+             *     indexer-proxy §5.10). Off for an instance that exists; one added later starts with it on.
+             * @default false
+             */
+            loop_block_group: boolean;
             /**
              * Format: int32
              * @description Imports without a fix after which an item counts as an upgrade loop and is no longer hunted
@@ -9409,6 +9493,8 @@ export interface components {
         UpgradeLoop: {
             /** @description What to look at to end the loop, when the imports point at something. */
             advice?: string | null;
+            /** @description Groups left out for the title because of this loop and still in force. */
+            blocked: components["schemas"]["BlockedGroup"][];
             /** @description The newest imports, newest first (at most 20). */
             grabs: components["schemas"]["LoopImport"][];
             /**
@@ -11070,6 +11156,33 @@ export interface operations {
             };
         };
     };
+    delete_group_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -12312,6 +12425,35 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_group_blocks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupBlockOut"][];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

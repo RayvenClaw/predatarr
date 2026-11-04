@@ -638,6 +638,68 @@ async fn imports_without_a_fix_make_an_upgrade_loop_that_is_explained_and_retrie
 }
 
 #[tokio::test]
+async fn a_loop_can_leave_its_release_group_out_for_that_title_and_it_can_be_lifted() {
+    let mut h = Hunt::new(json!({ "loop_imports": 2, "max_attempts": 10, "loop_block_group": true })).await;
+    plain_french(&h).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    import_without_a_fix(&mut h, 1).await;
+    let none: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_block").fetch_one(&h.app.state.db).await.unwrap();
+    assert_eq!(none, 0, "one import is no loop");
+    import_without_a_fix(&mut h, 2).await;
+    assert_eq!(h.hunt_state("French").await.0, "looping");
+
+    let row: (i64, String, i64, String, i64, i64) = sqlx::query_as(
+        "SELECT instance_id, kind, arr_id, release_group, imports, expires_at - created_at FROM group_block",
+    )
+    .fetch_one(&h.app.state.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (h.id, "movie".into(), 8, "flux".into(), 2, 30 * 86_400),
+        "the movie, the group in lower case, 30 days"
+    );
+
+    // The item says so, and the list names the title.
+    let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(d["upgrade_loop"]["blocked"][0]["release_group"], "flux");
+    let id = d["upgrade_loop"]["blocked"][0]["id"].as_i64().unwrap();
+    let list = h.app.send(common::get(&format!("/api/v1/instances/{}/group-blocks", h.id)).cookie(&cookie)).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    assert_eq!(
+        (list.body[0]["title"].as_str(), list.body[0]["release_group"].as_str()),
+        (Some("French"), Some("flux"))
+    );
+    let ai = h.app.send(common::get(&format!("/api/v1/ai/instances/{}/group-blocks", h.id))).await;
+    assert_eq!(ai.status, StatusCode::UNAUTHORIZED, "the AI API wants its own key");
+
+    // Lifted: gone from the item and the list; unknown and anonymous calls are refused.
+    let anon = h.app.send(common::req(axum::http::Method::DELETE, &format!("/api/v1/group-blocks/{id}"))).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    let gone = h
+        .app
+        .send(common::req(axum::http::Method::DELETE, &format!("/api/v1/group-blocks/{id}")).cookie(&cookie))
+        .await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.raw);
+    let again = h
+        .app
+        .send(common::req(axum::http::Method::DELETE, &format!("/api/v1/group-blocks/{id}")).cookie(&cookie))
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+    let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(d["upgrade_loop"]["blocked"], json!([]));
+
+    // Off (the default for an instance that exists): nothing is blocked.
+    let mut off = Hunt::new(json!({ "loop_imports": 1, "max_attempts": 10 })).await;
+    plain_french(&off).await;
+    import_without_a_fix(&mut off, 1).await;
+    assert_eq!(off.hunt_state("French").await.0, "looping");
+    let none: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_block").fetch_one(&off.app.state.db).await.unwrap();
+    assert_eq!(none, 0);
+}
+
+#[tokio::test]
 async fn a_reset_ends_a_loop_and_zero_never_flags_one() {
     let mut h = Hunt::new(json!({ "loop_imports": 1, "loop_retry_after": 0, "max_attempts": 10 })).await;
     plain_french(&h).await;

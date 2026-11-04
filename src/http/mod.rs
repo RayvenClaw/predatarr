@@ -400,6 +400,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::titles::title_sources))
         .routes(routes!(routes::titles::title_languages))
         .routes(routes!(routes::titles::title_stats))
+        .routes(routes!(routes::group_blocks::list_group_blocks))
+        .routes(routes!(routes::group_blocks::delete_group_block))
         .routes(routes!(routes::titles::title_yield))
         .routes(routes!(routes::titles::put_title_yield_settings))
         .routes(routes!(routes::titles::title_renames))

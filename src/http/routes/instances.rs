@@ -310,10 +310,15 @@ pub async fn create_instance(
     let name = validate_name(&req.name)?;
     let url = validate_base_url(&req.base_url, req.allow_http).map_err(url_error)?;
     validate_key(&req.api_key)?;
-    let settings = match &req.settings {
+    let mut settings = match &req.settings {
         Some(patch) => InstanceSettings::default().patched(patch).map_err(ApiError::invalid)?,
         None => InstanceSettings::default(),
     };
+    // An instance added now starts with the group block of upgrade loops on (an existing one keeps
+    // today's behaviour); a patch that names it decides.
+    if req.settings.as_ref().and_then(|p| p.get("loop_block_group")).is_none() {
+        settings.loop_block_group = true;
+    }
     require_bazarr(&st, None, &settings).await?;
     let settings_json = serde_json::to_string(&settings).map_err(ApiError::internal)?;
     let new = NewInstance {
