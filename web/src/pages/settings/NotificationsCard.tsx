@@ -47,6 +47,8 @@ export const EVENTS: { kind: Kind; label: string }[] = [
   { kind: "login_locked", label: "Sign-in or two-factor codes were locked" },
   { kind: "discovery_proposed", label: "Discovery found titles to approve" },
   { kind: "queue_no_progress", label: "A download in the queue made no progress for a while" },
+  { kind: "integrity_failed", label: "The database integrity check found damage" },
+  { kind: "disk_low", label: "Free disk space on the data volume is low" },
 ];
 
 const KIND_LABEL: Record<ChannelKind, string> = {

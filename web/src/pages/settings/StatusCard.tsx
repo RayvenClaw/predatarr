@@ -1,10 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { api, unwrap } from "../../api/client";
 import { Card, ErrorState, Loading, ui } from "../../components/ui";
 import { formatBytes, formatDuration } from "../../lib/format";
 import s from "./Settings.module.css";
 
-/** predatarr itself: which version runs, since when, and how large its database has grown. */
+// Free space, the database check and the job table load with the card, not with the page.
+const SystemDetails = lazy(() =>
+  import("./SystemDetails").then((m) => ({ default: m.SystemDetails })),
+);
+
+/** predatarr itself: version, uptime, database size, and everything that runs in the background. */
 export function StatusCard() {
   const status = useQuery({
     queryKey: ["system", "status"],
@@ -27,14 +33,19 @@ export function StatusCard() {
         />
       )}
       {d && (
-        <dl className={s.facts}>
-          <dt>Version</dt>
-          <dd>{d.version}</dd>
-          <dt>Running for</dt>
-          <dd>{formatDuration(d.uptime_seconds)}</dd>
-          <dt>Database size</dt>
-          <dd>{formatBytes(d.db_size_bytes)}</dd>
-        </dl>
+        <>
+          <dl className={s.facts}>
+            <dt>Version</dt>
+            <dd>{d.version}</dd>
+            <dt>Running for</dt>
+            <dd>{formatDuration(d.uptime_seconds)}</dd>
+            <dt>Database size</dt>
+            <dd>{formatBytes(d.db_size_bytes)}</dd>
+          </dl>
+          <Suspense fallback={<Loading />}>
+            <SystemDetails status={d} />
+          </Suspense>
+        </>
       )}
     </Card>
   );

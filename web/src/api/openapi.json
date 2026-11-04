@@ -8726,6 +8726,38 @@
         }
       }
     },
+    "/api/v1/ready": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Readiness: the database answers a query and every migration this build ships is applied. Public\nlike `/health` and just as terse; a load balancer or orchestrator uses it to hold traffic back.",
+        "operationId": "ready",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ready"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/retention": {
       "get": {
         "tags": [
@@ -10578,6 +10610,90 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/integrity": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "`POST /system/integrity`: check the database now. The check reads the whole file, so it runs\nin the background; the result shows in the status.",
+        "operationId": "run_integrity",
+        "responses": {
+          "202": {},
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/jobs/{id}/run": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "`POST /system/jobs/{id}/run`: start a job now. Only jobs that are safe to start by hand\n(`can_run` in the list): they cannot lose data and a job already running is not started twice.",
+        "operationId": "run_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/problems": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "`GET /system/problems`: everything wrong right now.",
+        "operationId": "problems",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Problem"
+                  }
                 }
               }
             }
@@ -14940,6 +15056,31 @@
           "writes_last_24h": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "Disk": {
+        "type": "object",
+        "required": [
+          "total_bytes",
+          "free_bytes",
+          "low"
+        ],
+        "properties": {
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Free to this user (not the root-only reserve).",
+            "minimum": 0
+          },
+          "low": {
+            "type": "boolean",
+            "description": "Free space is under [`LOW_FREE_BYTES`] or under the database's own size (a snapshot or a\n`VACUUM` writes a second copy)."
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
@@ -19848,6 +19989,35 @@
           }
         }
       },
+      "Integrity": {
+        "type": "object",
+        "required": [
+          "ran_at",
+          "ok",
+          "took_ms",
+          "messages"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What SQLite reported, at most 10 lines; empty when `ok`."
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "ran_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "took_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Inventory": {
         "type": "object",
         "required": [
@@ -20308,6 +20478,66 @@
           }
         }
       },
+      "JobOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "running",
+          "can_run"
+        ],
+        "properties": {
+          "can_run": {
+            "type": "boolean",
+            "description": "`POST /system/jobs/{id}/run` starts it now."
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable id: `backup`, `retention`, `integrity`, `discovery`, `sync:<instance id>`,\n`hunt:<instance id>` or `indexer-sync:<instance id>`."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A fixed code, never an upstream error text."
+          },
+          "last_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`null` when it has not run since the data was created."
+          },
+          "last_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_run_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The instance it belongs to."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "Kind": {
         "type": "string",
         "description": "What can be notified about. Each channel picks its own.",
@@ -20319,7 +20549,9 @@
           "backup_failed",
           "login_locked",
           "discovery_proposed",
-          "queue_no_progress"
+          "queue_no_progress",
+          "integrity_failed",
+          "disk_low"
         ]
       },
       "KindStatsOut": {
@@ -22741,6 +22973,42 @@
           "proxy"
         ]
       },
+      "Problem": {
+        "type": "object",
+        "required": [
+          "severity",
+          "kind",
+          "page"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A fixed code or short reason, never an upstream error text."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`."
+          },
+          "page": {
+            "type": "string",
+            "description": "The GUI page that deals with it, relative to the base path."
+          },
+          "severity": {
+            "type": "string",
+            "description": "`error` needs a hand; `warning` may pass."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The instance, indexer or provider concerned (a name the user gave it)."
+          }
+        }
+      },
       "ProfileAnswer": {
         "type": "object",
         "description": "One judging profile's answer.",
@@ -23656,6 +23924,17 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "Ready": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
           }
         }
       },
@@ -25715,6 +25994,23 @@
           "starttls"
         ]
       },
+      "SnapshotOut": {
+        "type": "object",
+        "required": [
+          "name",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "SnapshotSchedule": {
         "type": "object",
         "required": [
@@ -27390,12 +27686,67 @@
         "required": [
           "version",
           "uptime_seconds",
-          "db_size_bytes"
+          "db_size_bytes",
+          "schema_version",
+          "integrity_running",
+          "jobs",
+          "migration_snapshots",
+          "problems"
         ],
         "properties": {
           "db_size_bytes": {
             "type": "integer",
             "format": "int64"
+          },
+          "disk": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Disk",
+                "description": "The data volume; `null` when the system does not say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "integrity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Integrity",
+                "description": "The last database check; `null` before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "integrity_running": {
+            "type": "boolean",
+            "description": "A database check is running now."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOut"
+            },
+            "description": "Background jobs with their last and next run."
+          },
+          "migration_snapshots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotOut"
+            },
+            "description": "Copies of the database kept from before schema changes, newest first."
+          },
+          "problems": {
+            "type": "integer",
+            "description": "How many problems `/system/problems` lists.",
+            "minimum": 0
+          },
+          "schema_version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The newest database migration applied."
           },
           "uptime_seconds": {
             "type": "integer",

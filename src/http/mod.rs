@@ -260,6 +260,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::auth::login))
         .routes(routes!(routes::two_factor::login_code))
         .routes(routes!(routes::system::health))
+        .routes(routes!(routes::system::ready))
         .split_for_parts();
     let (protected, protected_doc) = OpenApiRouter::new()
         .routes(routes!(routes::auth::logout))
@@ -271,6 +272,9 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::two_factor::two_factor_disable))
         .routes(routes!(routes::two_factor::two_factor_recovery_codes))
         .routes(routes!(routes::system::status))
+        .routes(routes!(routes::system::problems))
+        .routes(routes!(routes::system::run_integrity))
+        .routes(routes!(routes::system::run_job))
         .routes(routes!(routes::system::certificate))
         .routes(routes!(routes::system::certificate_download))
         .routes(routes!(routes::retention::get_retention, routes::retention::put_retention))
@@ -595,7 +599,7 @@ async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Re
         let base = st.cfg.base_path.trim_end_matches('/');
         let path = req.uri().path();
         let proxy = path.strip_prefix(base).is_some_and(|p| p.starts_with("/torznab/")) && !path.contains("..");
-        let health = path.strip_prefix(base) == Some("/api/v1/health");
+        let health = matches!(path.strip_prefix(base), Some("/api/v1/health" | "/api/v1/ready"));
         // A TV or a player app that cannot trust our certificate: the cast link, if Settings allow
         // it. The handler checks that setting and the link; nothing else is served in clear.
         let cast = path.strip_prefix(base).is_some_and(|p| p.starts_with("/cast/")) && !path.contains("..");

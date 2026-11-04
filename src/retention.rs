@@ -181,15 +181,17 @@ pub fn start(db: SqlitePool) {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
+            let started = std::time::Instant::now();
             let removed = match Retention::load(&db).await {
                 Ok(r) => apply(&db, &r, crate::now()).await,
                 Err(e) => Err(e),
             };
-            match removed {
+            match &removed {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(removed = n, "deleted records past their retention"),
                 Err(e) => tracing::warn!(error = %e, "deleting records past their retention failed"),
             }
+            crate::sysmon::record("retention", removed.as_ref().map(|_| ()).map_err(|_| "failed"), started);
         }
     });
 }

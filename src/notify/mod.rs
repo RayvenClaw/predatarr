@@ -43,10 +43,14 @@ pub enum Kind {
     DiscoveryProposed,
     /// A download in the *arr queue made no progress for the warning time.
     QueueNoProgress,
+    /// The weekly (or manual) database integrity check found damage.
+    IntegrityFailed,
+    /// Free space on the data volume is low.
+    DiskLow,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 10] = [
         Kind::ItemsExhausted,
         Kind::QueueAction,
         Kind::UsenetPaused,
@@ -55,6 +59,8 @@ impl Kind {
         Kind::LoginLocked,
         Kind::DiscoveryProposed,
         Kind::QueueNoProgress,
+        Kind::IntegrityFailed,
+        Kind::DiskLow,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -67,12 +73,17 @@ impl Kind {
             Kind::LoginLocked => "login_locked",
             Kind::DiscoveryProposed => "discovery_proposed",
             Kind::QueueNoProgress => "queue_no_progress",
+            Kind::IntegrityFailed => "integrity_failed",
+            Kind::DiskLow => "disk_low",
         }
     }
 
     /// Something is wrong and may need a hand, rather than news.
     pub fn urgent(self) -> bool {
-        matches!(self, Kind::UsenetPaused | Kind::BackupFailed | Kind::LoginLocked)
+        matches!(
+            self,
+            Kind::UsenetPaused | Kind::BackupFailed | Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow
+        )
     }
 
     /// The GUI page about it, under the base path.
@@ -82,7 +93,7 @@ impl Kind {
             Kind::QueueAction | Kind::QueueNoProgress => "/downloads",
             Kind::UsenetPaused | Kind::UsenetBack => "/streams",
             Kind::BackupFailed => "/settings/data",
-            Kind::LoginLocked => "/settings/system",
+            Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow => "/settings/system",
             Kind::DiscoveryProposed => "/discovery",
         }
     }
@@ -175,6 +186,14 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
         Kind::DiscoveryProposed => (
             "New titles to approve".to_owned(),
             format!("Discovery found {} waiting for approval.", plural(count, "title", "titles")),
+        ),
+        Kind::IntegrityFailed => (
+            "Database check failed".to_owned(),
+            "The database integrity check found damage. Stop predatarr and restore a snapshot (`predatarr restore`) before more is lost.".to_owned(),
+        ),
+        Kind::DiskLow => (
+            "Disk space is low".to_owned(),
+            "The data volume is nearly full. Free space before snapshots and the database fail.".to_owned(),
         ),
         Kind::QueueNoProgress => (
             "Downloads without progress".to_owned(),

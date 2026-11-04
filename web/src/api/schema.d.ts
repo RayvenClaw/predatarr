@@ -2465,6 +2465,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Readiness: the database answers a query and every migration this build ships is applied. Public
+         *     like `/health` and just as terse; a load balancer or orchestrator uses it to hold traffic back.
+         */
+        get: operations["ready"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/retention": {
         parameters: {
             query?: never;
@@ -3068,6 +3088,63 @@ export interface paths {
          *     rest of the API it answers only to someone signed in.
          */
         get: operations["certificate_download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/integrity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /system/integrity`: check the database now. The check reads the whole file, so it runs
+         *     in the background; the result shows in the status.
+         */
+        post: operations["run_integrity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/jobs/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /system/jobs/{id}/run`: start a job now. Only jobs that are safe to start by hand
+         *     (`can_run` in the list): they cannot lose data and a job already running is not started twice.
+         */
+        post: operations["run_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/problems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `GET /system/problems`: everything wrong right now. */
+        get: operations["problems"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4515,6 +4592,20 @@ export interface components {
             sources: components["schemas"]["SourcesHealth"];
             /** Format: int64 */
             writes_last_24h: number;
+        };
+        Disk: {
+            /**
+             * Format: int64
+             * @description Free to this user (not the root-only reserve).
+             */
+            free_bytes: number;
+            /**
+             * @description Free space is under [`LOW_FREE_BYTES`] or under the database's own size (a snapshot or a
+             *     `VACUUM` writes a second copy).
+             */
+            low: boolean;
+            /** Format: int64 */
+            total_bytes: number;
         };
         /** @description One language in one scope. */
         DubLanguage: {
@@ -6692,6 +6783,15 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        Integrity: {
+            /** @description What SQLite reported, at most 10 lines; empty when `ok`. */
+            messages: string[];
+            ok: boolean;
+            /** Format: int64 */
+            ran_at: number;
+            /** Format: int64 */
+            took_ms: number;
+        };
         Inventory: {
             blocked: number;
             items: components["schemas"]["InventoryItem"][];
@@ -6805,11 +6905,32 @@ export interface components {
             /** Format: int64 */
             year?: number | null;
         };
+        JobOut: {
+            /** @description `POST /system/jobs/{id}/run` starts it now. */
+            can_run: boolean;
+            /**
+             * @description Stable id: `backup`, `retention`, `integrity`, `discovery`, `sync:<instance id>`,
+             *     `hunt:<instance id>` or `indexer-sync:<instance id>`.
+             */
+            id: string;
+            /** @description A fixed code, never an upstream error text. */
+            last_error?: string | null;
+            /** @description `null` when it has not run since the data was created. */
+            last_ok?: boolean | null;
+            /** Format: int64 */
+            last_run_at?: number | null;
+            /** Format: int64 */
+            next_run_at?: number | null;
+            running: boolean;
+            /** @description The instance it belongs to. */
+            subject?: string | null;
+            title: string;
+        };
         /**
          * @description What can be notified about. Each channel picks its own.
          * @enum {string}
          */
-        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress";
+        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -7696,6 +7817,21 @@ export interface components {
         };
         /** @enum {string} */
         PrincipalKind: "user" | "api_key" | "proxy";
+        Problem: {
+            /** @description A fixed code or short reason, never an upstream error text. */
+            detail?: string | null;
+            /**
+             * @description Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,
+             *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`.
+             */
+            kind: string;
+            /** @description The GUI page that deals with it, relative to the base path. */
+            page: string;
+            /** @description `error` needs a hand; `warning` may pass. */
+            severity: string;
+            /** @description The instance, indexer or provider concerned (a name the user gave it). */
+            subject?: string | null;
+        };
         /** @description One judging profile's answer. */
         ProfileAnswer: {
             /** Format: int64 */
@@ -8041,6 +8177,9 @@ export interface components {
             value: number;
             /** Format: int64 */
             votes?: number | null;
+        };
+        Ready: {
+            status: string;
         };
         /**
          * @description How one kind of queue action is decided (docs/specs/queue-automation.md §2).
@@ -8861,6 +9000,11 @@ export interface components {
          * @enum {string}
          */
         SmtpSecurity: "tls" | "starttls";
+        SnapshotOut: {
+            /** Format: int64 */
+            bytes: number;
+            name: string;
+        };
         SnapshotSchedule: {
             /** @description Where the snapshots are written, inside the container. */
             dir: string;
@@ -9458,6 +9602,21 @@ export interface components {
         SystemStatus: {
             /** Format: int64 */
             db_size_bytes: number;
+            disk?: components["schemas"]["Disk"] | null;
+            integrity?: components["schemas"]["Integrity"] | null;
+            /** @description A database check is running now. */
+            integrity_running: boolean;
+            /** @description Background jobs with their last and next run. */
+            jobs: components["schemas"]["JobOut"][];
+            /** @description Copies of the database kept from before schema changes, newest first. */
+            migration_snapshots: components["schemas"]["SnapshotOut"][];
+            /** @description How many problems `/system/problems` lists. */
+            problems: number;
+            /**
+             * Format: int64
+             * @description The newest database migration applied.
+             */
+            schema_version: number;
             /** Format: int64 */
             uptime_seconds: number;
             version: string;
@@ -16314,6 +16473,33 @@ export interface operations {
             };
         };
     };
+    ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
+                };
+            };
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Ready"];
+                };
+            };
+        };
+    };
     get_retention: {
         parameters: {
             query?: never;
@@ -17714,6 +17900,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_integrity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    run_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    problems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Problem"][];
                 };
             };
         };

@@ -1,3 +1,5 @@
+| `integrity_failed` | The database integrity check (weekly, or run by hand in Settings → System) found damage | "The database integrity check found damage. …" |
+| `disk_low` | Free space on the data volume fell under 512 MiB or under the database size (at most once a day while it stays low) | "The data volume is nearly full. …" |
 # Notifications
 
 Status: built 2026-11-03 (draft 0.1). Companion to [SPEC.md](../SPEC.md) §1 (Ops, "Later": notifications).

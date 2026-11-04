@@ -7,8 +7,12 @@ use axum::http::{Method, StatusCode};
 use common::*;
 use serde_json::{Value, json};
 
-const PUBLIC: &[(&str, &str)] =
-    &[("post", "/api/v1/auth/login"), ("post", "/api/v1/auth/login/2fa"), ("get", "/api/v1/health")];
+const PUBLIC: &[(&str, &str)] = &[
+    ("post", "/api/v1/auth/login"),
+    ("post", "/api/v1/auth/login/2fa"),
+    ("get", "/api/v1/health"),
+    ("get", "/api/v1/ready"),
+];
 
 /// Every (method, path) in the OpenAPI document, and whether it declares `security: [{}]`.
 fn operations() -> Vec<(String, String, bool)> {

@@ -687,8 +687,9 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `POST /auth/logout`, `GET /auth/me`, `POST /auth/password` | |
 | `POST /auth/login/2fa` *public* · `GET /auth/2fa` · `POST /auth/2fa/{setup,enable,disable,recovery-codes}` | §8.1 |
 | `GET, POST /proxies` · `PUT, DELETE /proxies/{id}` · `POST /proxies/test` | §7.11. The password is write-only. |
-| `GET /health` *public* | `{"status":"ok"}` only, no version |
-| `GET /system/status` | version, uptime, DB size |
+| `GET /health`, `GET /ready` | public liveness, readiness (§7.13) |
+| `GET /system/status` | version, uptime, DB and disk, jobs, integrity (§7.13) |
+| `GET /system/problems`, `POST /system/integrity`, `POST /system/jobs/{id}/run` | §7.13 |
 | `GET, POST /instances` · `GET, PATCH, DELETE /instances/{id}` | `api_key` is write-only. Responses carry `api_key_set: bool`. |
 | `POST /instances/{id}/test` · `/sync` `{full}` · `/pause` · `/resume` | |
 | `GET /instances/{id}/preflight` · `/tags` · `GET, PUT /instances/{id}/assignments` | |
@@ -909,6 +910,39 @@ all look like slow ones, and upgrades are ordered by gain, so when a round outla
 of magnitude. The estimate shares nothing between instances, though they may share an indexer.
 
 The History page shows it under the charts, and the AI API serves it at `/stats/forecast`.
+
+### 7.13 System status, readiness and problems (`src/sysmon.rs`)
+
+- **`GET /health`** stays a static `ok`, public and cheap: the container's liveness probe.
+  **`GET /ready`** is public too and answers 200 `{"status":"ready"}` when the database answers a
+  query and every migration this build ships is applied, else 503 `not_ready`. The answer is
+  reused for 2 s, so a probe polling every second costs one query per two seconds. Both are
+  allowed in clear on the shared port.
+- **`GET /system/status`** adds to version, uptime and database size: the schema version, free
+  and total space of the data volume (`statvfs` through the `nix` crate, which has the safe call;
+  `low` means under 512 MiB or under the database's own size), the last integrity check, the
+  copies kept from before schema changes, the count of problems, and `jobs`.
+- **Jobs.** One list, built from where each job already keeps its result, so nothing new writes
+  per run: library sync and hunt cycle per instance (`checkpoint`, next run from the instance's
+  intervals), indexer sync per instance (`indexer_sync`), snapshot (`backup_schedule`), discovery
+  (`discovery_run`), retention (kept in memory, since the last start) and the integrity check.
+  Each has `last_run_at`, `last_ok`, a fixed `last_error` code, `next_run_at` and `running`.
+  `POST /system/jobs/{id}/run` (202) starts the safe ones: `sync:<instance>`, `indexer-sync:<instance>`,
+  `backup`, `retention`, `discovery`, `integrity`; a job already running gives 409, an unknown id
+  404. Hunt cycles have no run-now (the hunt's own pace is the point). Each is audited (`job_run`).
+- **Integrity.** `PRAGMA quick_check(10)` runs weekly (an hour-by-hour look at the clock; the first
+  five minutes after the first start) and on demand (`POST /system/integrity`, 202, one at a
+  time). The result is one row (`integrity_check`, 0093): when, ok, how long, at most 10 clipped
+  messages. A failed or impossible check raises `integrity_failed`; low disk raises `disk_low`
+  (checked every 5 min, repeated at most daily while it stays low). Both are urgent
+  notifications (notifications.md).
+- **Problems.** `GET /system/problems` (also `/ai/system/problems`) is one list, errors first:
+  `instance_paused`, `instance_sync_failed` (enabled instances only), `indexer_failing` and
+  `indexer_disabled` (an enabled indexer whose state is not `ok`; one the user switched off is not
+  a problem), `usenet_provider_paused` (a breaker that is not closed), `disk_low`,
+  `integrity_failed`, `backup_failed`. Each names the instance, indexer or provider by the name
+  the user gave it, a fixed detail code, and the GUI page. The Dashboard shows them in a "Needs
+  attention" card when there are any; Settings → System shows jobs, disk and the check.
 
 ## 8. Security
 

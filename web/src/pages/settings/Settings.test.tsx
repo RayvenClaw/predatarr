@@ -712,7 +712,7 @@ describe("settings page", () => {
     server({
       "GET /system/status": {
         status: 200,
-        body: { version: "1.2.3", uptime_seconds: 93_600, db_size_bytes: 3 * 1024 * 1024 },
+        body: STATUS,
       },
     });
     renderApp("/settings/system");
@@ -720,6 +720,25 @@ describe("settings page", () => {
     expect(await within(card).findByText("1.2.3")).toBeTruthy();
     expect(within(card).getByText("1 day 2 h")).toBeTruthy();
     expect(within(card).getByText("3.0 MB")).toBeTruthy();
+  });
+
+  it("lists the background jobs and the disk, and runs a job now", async () => {
+    const api = server({
+      "GET /system/status": { status: 200, body: STATUS },
+      "POST /system/jobs/retention/run": { status: 202, body: null },
+    });
+    renderApp("/settings/system");
+    const card = await screen.findByRole("region", { name: "Status" });
+    expect(await within(card).findByText("Library sync · Radarr")).toBeTruthy();
+    expect(within(card).getByText(/40.0 GB of 100.0 GB/)).toBeTruthy();
+    expect(within(card).getByText("Failed (failed)")).toBeTruthy();
+    expect(within(card).getByText("No damage found", { exact: false })).toBeTruthy();
+    // A job that cannot be started by hand has no button.
+    expect(within(card).queryByRole("button", { name: /Hunt cycle/ })).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Run Retention now" }));
+    await waitFor(() => expect(api.find("POST", "/system/jobs/retention/run")).toHaveLength(1));
+    fireEvent.click(within(card).getByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(api.find("POST", "/system/integrity")).toHaveLength(1));
   });
 
   it("pages the audit log with before=", async () => {
@@ -1249,3 +1268,50 @@ describe("settings navigation", () => {
     expect(screen.queryByRole("region", { name: "Two-factor sign-in" })).toBeNull();
   });
 });
+
+const STATUS = {
+  version: "1.2.3",
+  uptime_seconds: 93_600,
+  db_size_bytes: 3 * 1024 * 1024,
+  schema_version: 91,
+  disk: { total_bytes: 100 * 1024 ** 3, free_bytes: 40 * 1024 ** 3, low: false },
+  integrity: { ran_at: 1_700_000_000, ok: true, took_ms: 5, messages: [] },
+  integrity_running: false,
+  migration_snapshots: [],
+  problems: 0,
+  jobs: [
+    {
+      id: "sync:1",
+      title: "Library sync",
+      subject: "Radarr",
+      last_run_at: 1_700_000_000,
+      last_ok: false,
+      last_error: "failed",
+      next_run_at: 1_800_000_000,
+      running: false,
+      can_run: true,
+    },
+    {
+      id: "hunt:1",
+      title: "Hunt cycle",
+      subject: "Radarr",
+      last_run_at: null,
+      last_ok: null,
+      last_error: null,
+      next_run_at: null,
+      running: false,
+      can_run: false,
+    },
+    {
+      id: "retention",
+      title: "Retention",
+      subject: null,
+      last_run_at: 1_700_000_000,
+      last_ok: true,
+      last_error: null,
+      next_run_at: null,
+      running: false,
+      can_run: true,
+    },
+  ],
+};

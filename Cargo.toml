@@ -8,6 +8,7 @@ description = "Language-aware hunting for Radarr and Sonarr"
 license = "GPL-3.0-only"
 
 [dependencies]
+nix = { version = "0.31", default-features = false, features = ["fs"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "matched-path"] }
 bytes = "1"

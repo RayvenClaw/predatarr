@@ -83,7 +83,16 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "",
         "Live state of each provider's connection pool: connections in use, idle and allowed, the circuit breaker, dials ok and failed, the last error, reuse, broken and cancelled returns; the fetcher's counters and article cache; configured providers next to the ones the registry was built from; whether XviD/DivX video is converted.",
     ),
-    ("/system/status", "", "Version, uptime, database size."),
+    (
+        "/system/status",
+        "",
+        "Version, uptime, database and disk size, schema version, the last integrity check, every background job with its last and next run, the pre-migration snapshots.",
+    ),
+    (
+        "/system/problems",
+        "",
+        "Everything wrong now in one list: paused instances, failing or disabled indexers, paused Usenet providers, low disk, a failed integrity check or snapshot.",
+    ),
     ("/instances", "", "Radarr/Sonarr connections: settings, sync and hunt state, schedule, Bazarr link."),
     ("/instances/{id}", "", "One instance."),
     (
@@ -322,6 +331,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/usenet/guide"), get(super::usenet::guide))
         .route(&format!("{BASE}/usenet/runtime"), get(super::ai_streams::usenet_runtime))
         .route(&format!("{BASE}/system/status"), get(system::status))
+        .route(&format!("{BASE}/system/problems"), get(system::problems))
         .route(&format!("{BASE}/instances"), get(instances::list_instances))
         .route(&format!("{BASE}/instances/{{id}}"), get(instances::get_instance))
         .route(&format!("{BASE}/instances/{{id}}/preflight"), get(instances::instance_preflight))

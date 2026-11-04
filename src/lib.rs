@@ -31,6 +31,7 @@ pub mod rules;
 pub mod secrets;
 pub mod settings;
 pub mod stream;
+pub mod sysmon;
 #[doc(hidden)]
 pub mod testutil;
 pub mod titles;

@@ -1639,6 +1639,7 @@ dependencies = [
  "ipnet",
  "log",
  "md-5",
+ "nix",
  "proptest",
  "qrcode",
  "quick-xml",

@@ -310,6 +310,7 @@ async fn serve() -> Result<()> {
     state.discover.start();
     state.indexers.start_janitor();
     predatarr::retention::start(state.db.clone());
+    predatarr::sysmon::start(state.db.clone(), state.cfg.data_dir.clone());
     predatarr::backup::start(state.db.clone(), state.cfg.data_dir.clone());
     predatarr::notify::start(predatarr::http::routes::notify::sender(&state));
     predatarr::db::start_maintenance(state.db.clone());

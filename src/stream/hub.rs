@@ -143,6 +143,11 @@ impl Hub {
     }
 
     /// The registry, its providers, the fetcher's counters and the running sessions.
+    /// The providers' pools (breakers, counters) without the sessions; `None` before the registry exists.
+    pub async fn provider_snapshots(&self) -> Option<Vec<crate::usenet::fetch::ProviderSnapshot>> {
+        self.built.lock().await.as_ref().map(|b| b.sessions.fetch_snapshot().providers)
+    }
+
     pub async fn diagnostics(&self) -> HubDiag {
         let l = self.limits;
         let limits = LimitsDiag {
