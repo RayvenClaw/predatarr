@@ -731,9 +731,19 @@ sorted, filtered and text-searched there, so a few thousand rows cost the browse
 
 #### Endpoints
 
-- `POST /api/v1/search` `{q, kind?: search|movie|tv, categories?, indexers?, season?, ep?}` (the
-  validation of before: `q` 1–256 characters, at most 32 categories and 200 indexers, season and
+- `POST /api/v1/search` `{q?, kind?: search|movie|tv, categories?, indexers?, season?, ep?, imdb_id?,
+  tvdb_id?, tmdb_id?}` (`q` 0–256 characters, at most 32 categories and 200 indexers, season and
   episode only for `tv`) starts a search and answers `202 {"id": "<32 hex>"}` at once.
+  **By id** **[built 2026-11-04]**: the ids are `imdb_id` (`tt` and 7–10 digits, or just the digits),
+  `tvdb_id` and `tmdb_id` (digits, at most 12), or written in the text as `{ImdbId:tt0133093}`,
+  `{TvdbId:81189}`, `{TmdbId:603}` (letter case free, as Radarr and Sonarr write them; the token is
+  cut out of the text and the rest stays the text query; a token and a field that disagree are
+  refused). They need `kind` movie or tv (`tvdb_id` only tv, since TVDB numbers series) and go to
+  the indexers whose caps list the id for that function. An indexer without it gets the text query
+  when there is one, else it is `skipped` (`not_supported`). **Browse**: no text and no id lists the
+  newest releases of each indexer, RSS style, one page each (walking everything an indexer has would
+  spend its limits for nothing); `q` is no longer required. Ids, like the text, never reach logs, the
+  request log or the AI API.
 - `GET /api/v1/search/{id}` is the status (below); 404 once the search is gone.
 - `POST /api/v1/search/{id}/releases` takes the view as its JSON body and answers one page of the
   releases, with the facet counts (below). A body, because a query string with the filter words
@@ -786,18 +796,31 @@ Query parameters (anything else is a 400): `q`, `sort`, `dir` (`asc`|`desc`), `o
   `codec`, `audio`, `hdr`, `group`, `category` (`movies`,`tv`,`audio`,`pc`,`console`,`xxx`,`books`,
   `other`), `language`, `min_size`, `max_size` (bytes), `max_age` (days), `min_seeders`, `min_grabs`,
   `password` (`any` default | `no` | `yes`), `playable` (`true`: a Usenet release with a download
-  link, i.e. the Play button works).
+  link, i.e. the Play button works), and the indexer's own flags **[built 2026-11-04]**: `freeleech`
+  (`true`: only releases whose download counts for nothing), `max_download_factor` (0–10: at most
+  that share of the download counts, `0.5` is half), `tag` (the indexer's tags, any of them).
 
 Answer: `{ total, matched, offset, limit, releases: [Release], facets }` where `total` is every
 release of the search and `matched` those passing the filters. A `Release` is
 `{ id, indexer_id, indexer, protocol, title, size, published|null, categories: [u32], category|null,
 seeders|null, peers|null, grabs|null, files|null, passworded|null, info_url|null, magnet_url|null,
-download|null, parsed: { resolution|null, source|null, codec|null, audio|null, hdr|null, group|null,
+freeleech, download_factor|null, upload_factor|null, min_ratio|null, min_seed_time|null (seconds),
+tags: [], download|null, parsed: { resolution|null, source|null, codec|null, audio|null, hdr|null, group|null,
 year|null, season|null, episode|null, season_pack, languages: [], flags: [] } }`. `id` is the row's
 number within the search. `facets` holds, for `indexers` (value = id), `protocols`, `resolutions`,
-`sources`, `codecs`, `audios`, `hdrs`, `categories`, `languages` and `groups` (the 30 most common),
-a list of `{value, label, count}` counted over the releases that pass every filter **except that
-facet's own**, so choosing 1080p still shows how many 720p there are.
+`sources`, `codecs`, `audios`, `hdrs`, `categories`, `languages`, `groups` (the 30 most common) and
+`tags` (the 30 most common), a list of `{value, label, count}` counted over the releases that pass
+every filter **except that facet's own**, so choosing 1080p still shows how many 720p there are.
+
+**The indexer's flags.** A Torznab indexer says how a release counts toward the ratio:
+`downloadvolumefactor` (0 = freeleech, 0.5 = half), `uploadvolumefactor` (2 = double credit),
+`minimumratio`, `minimumseedtime` (seconds), and may tag it (`tag` attributes, kept up to 8 per
+release of at most 32 characters, lower-cased). They are read from the attributes the proxy already
+keeps (and `tag`, which now goes to the *arr with the rest, as Torznab defines it).
+Numbers outside 0–1000 (ratio, factors) or 0–10 years
+(seed time) are not believed. `freeleech` is true when the download factor is 0 or a tag is
+`freeleech`. The table shows them as a **Flags** column of badges (Freeleech, the factors, the ratio and
+seed time, the tags) and the filter panel has "Freeleech only" and the tags as a facet.
 
 #### Reading a title (`indexers::relinfo`)
 

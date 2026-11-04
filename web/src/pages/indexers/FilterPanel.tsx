@@ -216,6 +216,11 @@ export function FilterPanel({
           checked={f.playable}
           onChange={(playable) => set({ playable })}
         />
+        <Checkbox
+          label="Freeleech only"
+          checked={f.freeleech}
+          onChange={(freeleech) => set({ freeleech })}
+        />
         {LIST_FILTERS.map(({ key, facet, label }) => (
           <FacetGroup
             key={key}

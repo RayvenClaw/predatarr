@@ -7662,6 +7662,8 @@ export interface components {
             codec?: string | null;
             /** @description `asc` or `desc`. */
             dir?: string | null;
+            /** @description `true`: only freeleech releases (download factor 0 or tagged `freeleech`). */
+            freeleech?: boolean | null;
             group?: string | null;
             hdr?: string | null;
             /** @description Indexer ids. */
@@ -7674,6 +7676,11 @@ export interface components {
              * @description Days.
              */
             max_age?: number | null;
+            /**
+             * Format: double
+             * @description At most this share of the download counts (0–10; 0.5 = half); a release that does not say does not pass.
+             */
+            max_download_factor?: number | null;
             /** Format: int64 */
             max_size?: number | null;
             /** Format: int64 */
@@ -7697,6 +7704,8 @@ export interface components {
              */
             sort?: string | null;
             source?: string | null;
+            /** @description The indexer's tags, any of them. */
+            tag?: string | null;
         };
         /** @description One removal, for the report (spec §7). `would`: counted in `log` mode, not removed. */
         Removal: {
@@ -8089,6 +8098,8 @@ export interface components {
             protocols: components["schemas"]["FacetValue"][];
             resolutions: components["schemas"]["FacetValue"][];
             sources: components["schemas"]["FacetValue"][];
+            /** @description The 30 most common tags of the indexers. */
+            tags: components["schemas"]["FacetValue"][];
         };
         SearchIn: {
             /** @description Newznab category ids (at most 32); empty = every category. */
@@ -8098,16 +8109,32 @@ export interface components {
              * @description TV search only, with a season: 0–9999.
              */
             ep?: number | null;
+            /** @description Search by IMDb id (`tt` and 7–10 digits, or the digits). Movie or TV searches only. */
+            imdb_id?: string | null;
             /** @description The indexers to ask (at most 200); empty = every enabled indexer. */
             indexers?: number[];
             kind?: components["schemas"]["SearchKind"];
-            /** @description The text to search for, 1–256 characters. */
-            q: string;
+            /**
+             * @description The text to search for, 0–256 characters. It may hold ids as `{ImdbId:tt0133093}`,
+             *     `{TvdbId:81189}` or `{TmdbId:603}`. Empty text with no id lists the newest releases of each
+             *     indexer (one page each).
+             */
+            q?: string;
             /**
              * Format: int32
              * @description TV search only: 0–9999.
              */
             season?: number | null;
+            /**
+             * Format: int64
+             * @description Search by TMDB id (digits, up to 12). Movie or TV searches only.
+             */
+            tmdb_id?: number | null;
+            /**
+             * Format: int64
+             * @description Search by TVDB id (digits, up to 12). TV searches only.
+             */
+            tvdb_id?: number | null;
         };
         /** @enum {string} */
         SearchKind: "search" | "movie" | "tv";
@@ -8133,10 +8160,18 @@ export interface components {
              */
             download?: string | null;
             /**
+             * Format: double
+             * @description How much of the download counts toward the ratio (0 = free, 0.5 = half) and the upload credit
+             *     (2 = double), when the indexer says.
+             */
+            download_factor?: number | null;
+            /**
              * Format: int64
              * @description How many files the release has, when the indexer says.
              */
             files?: number | null;
+            /** @description The download costs nothing (download factor 0, or the indexer tags it `freeleech`). */
+            freeleech: boolean;
             /**
              * Format: int64
              * @description How often the release was downloaded, when the indexer says.
@@ -8154,6 +8189,13 @@ export interface components {
             info_url?: string | null;
             /** @description `magnet:?…` when the indexer gives one. */
             magnet_url?: string | null;
+            /**
+             * Format: double
+             * @description The ratio and the seed time in seconds the tracker asks for, when it says.
+             */
+            min_ratio?: number | null;
+            /** Format: int64 */
+            min_seed_time?: number | null;
             /** @description What the title says. */
             parsed: components["schemas"]["ParsedRelease"];
             /** @description The indexer flags the release as password protected. */
@@ -8174,7 +8216,11 @@ export interface components {
             seeders?: number | null;
             /** Format: int64 */
             size: number;
+            /** @description The indexer's tags for the release, lower case, at most 8. */
+            tags: string[];
             title: string;
+            /** Format: double */
+            upload_factor?: number | null;
         };
         /** @description `202` answer of `POST /search`. */
         SearchStarted: {

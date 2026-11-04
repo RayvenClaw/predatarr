@@ -485,3 +485,10 @@
     justify-content: center;
   }
 }
+
+/* The indexer's flags of a release (freeleech, factors, ratio, seed time, tags) as badges. */
+.flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}

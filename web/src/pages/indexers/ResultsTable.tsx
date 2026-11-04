@@ -265,6 +265,12 @@ function Cell({ column, r }: { column: Column; r: FoundRelease }) {
             : `${formatCount(r.seeders)}${r.peers === null || r.peers === undefined ? "" : ` / ${formatCount(r.peers)}`}`}
         </td>
       );
+    case "flags":
+      return (
+        <td>
+          <Flags r={r} />
+        </td>
+      );
     case "files":
       return <td className={s.num}>{number(r.files)}</td>;
     case "languages":
@@ -278,6 +284,55 @@ function Cell({ column, r }: { column: Column; r: FoundRelease }) {
         </td>
       );
   }
+}
+
+/** How long a seed time is, in the biggest whole unit. */
+function seedTime(seconds: number): string {
+  if (seconds >= 86_400 && seconds % 86_400 === 0) return `${seconds / 86_400} d`;
+  if (seconds >= 3_600) return `${Math.round(seconds / 3_600)} h`;
+  return `${Math.max(1, Math.round(seconds / 60))} min`;
+}
+
+/** A factor as the trackers write it: 0.5 is "50%", 2 is "×2". */
+const factor = (n: number) => (n < 1 ? `${Math.round(n * 100)}%` : `×${n}`);
+
+/** The indexer's flags of a release as badges: freeleech, the volume factors, ratio, seed time, tags. */
+function Flags({ r }: { r: FoundRelease }) {
+  const shown = [
+    r.freeleech && (
+      <Chip key="free" tone="ok" title="The download does not count toward your ratio.">
+        Freeleech
+      </Chip>
+    ),
+    !r.freeleech && r.download_factor != null && r.download_factor !== 1 && (
+      <Chip key="down" tone="outline" title="How much of the download counts toward your ratio.">
+        Download {factor(r.download_factor)}
+      </Chip>
+    ),
+    r.upload_factor != null && r.upload_factor !== 1 && (
+      <Chip key="up" tone="outline" title="How much of the upload counts toward your ratio.">
+        Upload {factor(r.upload_factor)}
+      </Chip>
+    ),
+    r.min_ratio != null && r.min_ratio > 0 && (
+      <Chip key="ratio" tone="outline" title="The ratio the tracker asks you to reach.">
+        Ratio {r.min_ratio}
+      </Chip>
+    ),
+    r.min_seed_time != null && r.min_seed_time > 0 && (
+      <Chip key="seed" tone="outline" title="How long the tracker asks you to seed.">
+        Seed {seedTime(r.min_seed_time)}
+      </Chip>
+    ),
+    ...r.tags
+      .filter((t) => t !== "freeleech" || !r.freeleech)
+      .map((t) => (
+        <Chip key={`t:${t}`} tone="neutral">
+          {t}
+        </Chip>
+      )),
+  ].filter(Boolean);
+  return shown.length ? <span className={s.flags}>{shown}</span> : dash;
 }
 
 function aria(

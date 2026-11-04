@@ -8,6 +8,7 @@ import { loadPrefs, loadSaved } from "./savedSearch";
 import { SearchPage, indexerError } from "./SearchPage";
 import { COLUMNS } from "./searchColumns";
 import {
+  activeCount,
   amount,
   filterChips,
   releaseQuery,
@@ -40,6 +41,12 @@ function release(over: Partial<FoundRelease> = {}): FoundRelease {
     passworded: null,
     info_url: "https://nzbs.example/details/1",
     magnet_url: null,
+    freeleech: false,
+    download_factor: null,
+    upload_factor: null,
+    min_ratio: null,
+    min_seed_time: null,
+    tags: [],
     download: "/api/v1/search/download/1/abcd",
     parsed: {
       resolution: 1080,
@@ -114,6 +121,7 @@ function facets(over: Partial<Facets> = {}): Facets {
     categories: [facet("movies", "Movies", 120)],
     languages: [facet("german", "German", 10)],
     groups: [facet("GRP", "GRP", 50)],
+    tags: [],
     ...over,
   };
 }
@@ -309,13 +317,15 @@ describe("starting a search", () => {
     expect(screen.getAllByText("1–3 of 125").length).toBeGreaterThan(0);
   });
 
-  it("keeps Search off until there is text, and sends a TV search with season and episode", async () => {
+  it("lists the newest without text, and sends a TV search with season and episode", async () => {
     const { api } = serve();
     renderSearch();
     await screen.findByRole("heading", { name: "Manual search" });
-    const button = within(form()).getByRole("button", { name: "Search" });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    // No text: the button browses.
+    expect(within(form()).getByRole("button", { name: "Show newest" })).toBeTruthy();
     fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "show" } });
+    const button = within(form()).getByRole("button", { name: "Search" });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(within(form()).getByRole("combobox", { name: "Search as" }), {
       target: { value: "tv" },
     });
@@ -879,6 +889,7 @@ describe("the columns", () => {
       "Group",
       "Downloads",
       "Seeders / peers",
+      "Flags",
       "Actions",
     ]);
     fireEvent.click(screen.getByRole("button", { name: /Columns/ }));
@@ -1363,5 +1374,50 @@ describe("accessibility", () => {
     expect(toggle.getAttribute("aria-controls")).toBeTruthy();
     expect(screen.getAllByRole("navigation", { name: /pages of results/i }).length).toBe(2);
     await act(async () => {});
+  });
+});
+
+describe("flags and browsing", () => {
+  it("shows the indexer's flags as badges and filters on freeleech", async () => {
+    const free = release({
+      id: 1,
+      freeleech: true,
+      download_factor: 0,
+      upload_factor: 2,
+      min_ratio: 1.5,
+      min_seed_time: 172_800,
+      tags: ["freeleech", "internal"],
+    });
+    const half = release({ id: 2, title: "Other.2020", download_factor: 0.5, tags: ["scene"] });
+    const { api } = serve({
+      status: () => withTorrents(),
+      page: () => results({ releases: [free, half], total: 2, matched: 2 }),
+    });
+    renderSearch();
+    fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "x" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Freeleech")).toBeTruthy();
+    expect(within(table).getByText("Upload ×2")).toBeTruthy();
+    expect(within(table).getByText("Ratio 1.5")).toBeTruthy();
+    expect(within(table).getByText("Seed 2 d")).toBeTruthy();
+    expect(within(table).getByText("Download 50%")).toBeTruthy();
+    expect(within(table).getByText("internal")).toBeTruthy();
+    expect(within(table).getAllByText("scene")).toHaveLength(1);
+
+    fireEvent.click(within(filtersPanel()).getByRole("checkbox", { name: "Freeleech only" }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ freeleech: "true" }));
+  });
+
+  it("describes freeleech as a chip that can be removed", () => {
+    const view = {
+      ...DEFAULT_VIEW,
+      filters: { ...EMPTY_FILTERS, freeleech: true, tag: ["scene"] },
+    };
+    expect(activeCount(view.filters)).toBe(2);
+    const chips = filterChips(view, facets());
+    expect(chips.map((c) => c.label)).toEqual(["Tag: scene", "Freeleech only"]);
+    expect(chips[1]?.remove(view).filters.freeleech).toBe(false);
+    expect(releaseQuery(view)).toMatchObject({ freeleech: true, tag: "scene" });
   });
 });

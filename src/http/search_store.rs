@@ -111,6 +111,17 @@ pub struct Row {
     pub passworded: Option<bool>,
     pub info_url: Option<String>,
     pub magnet_url: Option<String>,
+    /// How much of the download counts toward the ratio (0 = freeleech, 0.5 = half), and the upload
+    /// credit (2 = double); Torznab `downloadvolumefactor` and `uploadvolumefactor`.
+    pub download_factor: Option<f64>,
+    pub upload_factor: Option<f64>,
+    /// The ratio and the seed time (seconds) the tracker asks for.
+    pub min_ratio: Option<f64>,
+    pub min_seed_time: Option<i64>,
+    /// The indexer's tags, lower case, at most 8.
+    pub tags: Vec<String>,
+    /// The download costs nothing: factor 0, or tagged `freeleech`.
+    pub freeleech: bool,
     pub download: Option<String>,
     pub parsed: ParsedRelease,
 }
@@ -172,10 +183,40 @@ fn count(r: &Release, name: &str) -> Option<i64> {
     attr(r, name).and_then(|v| v.trim().parse::<i64>().ok()).filter(|n| *n >= 0)
 }
 
+/// A ratio or volume factor an indexer reports: a number from 0 to 1000, else not believed.
+fn factor(r: &Release, name: &str) -> Option<f64> {
+    attr(r, name).and_then(|v| v.trim().parse::<f64>().ok()).filter(|n| n.is_finite() && (0.0..=1000.0).contains(n))
+}
+
+/// Most tags a release shows, and the longest one.
+const MAX_TAGS: usize = 8;
+const MAX_TAG: usize = 32;
+
+/// The indexer's tags of a release: lower case, trimmed, letters, digits and `-_. ` only, no repeats.
+fn tags_of(r: &Release) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (k, v) in &r.attrs {
+        if k != "tag" {
+            continue;
+        }
+        let t = v.trim().to_lowercase();
+        let fits = !t.is_empty()
+            && t.chars().count() <= MAX_TAG
+            && t.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '));
+        if fits && !out.contains(&t) && out.len() < MAX_TAGS {
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// A release of an indexer's answer as a row; `download` is the minted link, if one could be made.
 pub fn to_row(indexer: usize, r: Release, download: Option<String>) -> Row {
     let title = cut(&r.title, MAX_TITLE).to_owned();
     let parsed = relinfo::parse(&title);
+    let download_factor = factor(&r, "downloadvolumefactor");
+    let tags = tags_of(&r);
+    let freeleech = download_factor.is_some_and(|f| f <= 0.0) || tags.iter().any(|t| t == "freeleech");
     let published = Some(combine::published(&r)).filter(|t| *t > 0);
     // Links the browser opens on a click: an indexer must not pick the application that handles them.
     let link = |s: &str, schemes: &[&str]| {
@@ -196,6 +237,12 @@ pub fn to_row(indexer: usize, r: Release, download: Option<String>) -> Row {
         passworded: attr(&r, "password").and_then(|v| v.trim().parse::<i64>().ok()).map(|n| n > 0),
         info_url: r.comments.as_deref().and_then(|s| link(s, &["http", "https"])),
         magnet_url: attr(&r, "magneturl").and_then(|s| link(s, &["magnet"])),
+        download_factor,
+        upload_factor: factor(&r, "uploadvolumefactor"),
+        min_ratio: factor(&r, "minimumratio"),
+        min_seed_time: count(&r, "minimumseedtime").filter(|s| *s <= 315_360_000),
+        tags,
+        freeleech,
         download,
         categories: r.categories,
         parsed,
@@ -280,6 +327,12 @@ pub struct Filters {
     pub min_grabs: Option<i64>,
     pub password: PasswordFilter,
     pub playable: bool,
+    /// Only releases whose download costs nothing.
+    pub freeleech: bool,
+    /// At most this share of the download counts; a release that does not say does not pass.
+    pub max_download_factor: Option<f64>,
+    /// Any of these tags.
+    pub tags: Option<HashSet<String>>,
 }
 
 pub struct Params {
@@ -364,6 +417,13 @@ impl Params {
             min_grabs: q.min_grabs,
             password,
             playable: q.playable == Some(true),
+            freeleech: q.freeleech == Some(true),
+            max_download_factor: match q.max_download_factor {
+                None => None,
+                Some(f) if f.is_finite() && (0.0..=10.0).contains(&f) => Some(f),
+                Some(_) => return Err("The download factor is 0 to 10."),
+            },
+            tags: set(&q.tag)?,
         };
         Ok(Params { text, sort, dir, offset: q.offset.unwrap_or(0), limit, filters })
     }
@@ -381,6 +441,7 @@ const B_HDR: u16 = 1 << 6;
 const B_CATEGORY: u16 = 1 << 7;
 const B_LANGUAGE: u16 = 1 << 8;
 const B_GROUP: u16 = 1 << 9;
+const B_TAG: u16 = 1 << 10;
 /// Text, size, age, seeders, grabs, password and playable: always counted, never a facet.
 const B_OTHER: u16 = 1 << 15;
 
@@ -425,6 +486,9 @@ impl Filters {
         if self.languages.as_ref().is_some_and(|s| !r.parsed.languages.iter().any(|l| s.contains(l.as_str()))) {
             m |= B_LANGUAGE;
         }
+        if self.tags.as_ref().is_some_and(|s| !r.tags.iter().any(|t| s.contains(t.as_str()))) {
+            m |= B_TAG;
+        }
         let other_fails = !text.matches(&r.norm)
             || self.min_size.is_some_and(|v| r.size < v)
             || self.max_size.is_some_and(|v| r.size > v)
@@ -433,7 +497,9 @@ impl Filters {
             || self.min_grabs.is_some_and(|v| r.grabs.is_none_or(|g| g < v))
             || (self.password == PasswordFilter::No && r.passworded == Some(true))
             || (self.password == PasswordFilter::Yes && r.passworded != Some(true))
-            || (self.playable && !(meta.protocol == "usenet" && r.download.is_some()));
+            || (self.playable && !(meta.protocol == "usenet" && r.download.is_some()))
+            || (self.freeleech && !r.freeleech)
+            || self.max_download_factor.is_some_and(|f| r.download_factor.is_none_or(|d| d > f));
         if other_fails {
             m |= B_OTHER;
         }
@@ -510,6 +576,7 @@ struct Tally<'a> {
     languages: HashMap<&'a str, usize>,
     /// Lower-case group: (count, the spelling first seen).
     groups: HashMap<&'a str, (usize, &'a str)>,
+    tags: HashMap<&'a str, usize>,
 }
 
 fn bump<K: std::hash::Hash + Eq>(m: &mut HashMap<K, usize>, k: K) {
@@ -657,6 +724,11 @@ pub fn run(rows: &[Row], metas: &[IndexerMeta], p: &Params) -> Outcome {
                 bump(&mut t.languages, l.as_str());
             }
         }
+        if ok_but(B_TAG) {
+            for tag in &r.tags {
+                bump(&mut t.tags, tag.as_str());
+            }
+        }
         if ok_but(B_GROUP)
             && let (Some(lc), Some(orig)) = (r.group_lc.as_deref(), r.parsed.group.as_deref())
         {
@@ -697,6 +769,7 @@ pub fn run(rows: &[Row], metas: &[IndexerMeta], p: &Params) -> Outcome {
             t.groups.iter().map(|(v, (c, orig))| ((*v).to_owned(), (*orig).to_owned(), *c)),
             Some(MAX_GROUP_FACETS),
         ),
+        tags: facet(t.tags.iter().map(|(v, c)| ((*v).to_owned(), (*v).to_owned(), *c)), Some(MAX_GROUP_FACETS)),
     };
     Outcome { matched: n, page, facets }
 }
@@ -722,6 +795,12 @@ pub fn to_release(id: u32, r: &Row, metas: &[IndexerMeta]) -> SearchRelease {
         passworded: r.passworded,
         info_url: r.info_url.clone(),
         magnet_url: r.magnet_url.clone(),
+        freeleech: r.freeleech,
+        download_factor: r.download_factor,
+        upload_factor: r.upload_factor,
+        min_ratio: r.min_ratio,
+        min_seed_time: r.min_seed_time,
+        tags: r.tags.clone(),
         download: r.download.clone(),
         parsed: r.parsed.clone(),
     }
@@ -1015,6 +1094,8 @@ pub struct Job {
     pub idx: usize,
     pub query: Query,
     pub page_size: u32,
+    /// No text and no id: the newest releases, one page, not everything the indexer has.
+    pub browse: bool,
 }
 
 /// The page size to ask for: the caps' `max` within 50 to 500, 100 when unknown.
@@ -1145,6 +1226,10 @@ async fn collect_one(search: &Arc<Search>, indexers: &Arc<Indexers>, job: Job, l
         if n == 0 {
             break;
         }
+        if job.browse {
+            more = n as u64 >= u64::from(job.page_size);
+            break;
+        }
         if believable {
             if u64::from(offset) >= reported {
                 break;
@@ -1195,6 +1280,12 @@ mod tests {
             passworded: None,
             info_url: None,
             magnet_url: None,
+            download_factor: None,
+            upload_factor: None,
+            min_ratio: None,
+            min_seed_time: None,
+            tags: vec![],
+            freeleech: false,
             download: None,
             parsed,
         })

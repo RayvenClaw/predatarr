@@ -56,7 +56,8 @@ const CATEGORIES: Record<string, string> = {
 };
 
 const HIDEABLE = COLUMNS.filter((c) => !(FIXED as readonly string[]).includes(c.key));
-const PEERS_COLUMN = ["peers"];
+// A Usenet release has no seeders and no ratio rules: those columns could only hold dashes.
+const PEERS_COLUMN = ["peers", "flags"];
 const NO_COLUMNS: string[] = [];
 
 function ColumnsMenu({
@@ -189,7 +190,7 @@ export function SearchPage() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!text || search.starting) return;
+    if (search.starting) return;
     search.start({
       q: text.slice(0, TEXT_MAX),
       kind,
@@ -233,7 +234,7 @@ export function SearchPage() {
       <PageHeader
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Manual search"
-        description="Search all your enabled indexers at once, whatever instance, tag or category they are linked with. Every release each indexer has for the search is collected, so a big search makes several requests per indexer. Nothing is sent to Radarr or Sonarr. Searches count against each indexer's limits and show in the request log."
+        description="Search all your enabled indexers at once, whatever instance, tag or category they are linked with. Write {ImdbId:tt0133093}, {TvdbId:81189} or {TmdbId:603} in the box to search a movie or series by id (as Movies or TV); leave the box empty to list the newest releases. Every release each indexer has for the search is collected, so a big search makes several requests per indexer. Nothing is sent to Radarr or Sonarr. Searches count against each indexer's limits and show in the request log."
       />
       <Card>
         <form className={s.form} role="search" aria-label="Manual search" onSubmit={submit}>
@@ -245,14 +246,14 @@ export function SearchPage() {
                 type="search"
                 name="q"
                 autoComplete="off"
-                placeholder="Title, release name, anything…"
+                placeholder="Title, release name, or {ImdbId:tt0133093}"
                 maxLength={TEXT_MAX}
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
               />
             </label>
-            <Button type="submit" variant="primary" busy={search.starting} disabled={!text}>
-              Search
+            <Button type="submit" variant="primary" busy={search.starting}>
+              {text ? "Search" : "Show newest"}
             </Button>
           </div>
           <div className={ui.toolbar}>

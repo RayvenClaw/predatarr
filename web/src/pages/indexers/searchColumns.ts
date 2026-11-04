@@ -35,6 +35,7 @@ export const COLUMNS: readonly Column[] = [
     shown: true,
     numeric: true,
   },
+  { key: "flags", label: "Flags", shown: true },
   { key: "files", label: "Files", sort: "files", first: "desc", shown: false, numeric: true },
   { key: "languages", label: "Languages", shown: false },
   { key: "year", label: "Year", sort: "year", first: "desc", shown: false, numeric: true },

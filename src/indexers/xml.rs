@@ -35,6 +35,7 @@ const KEPT_ATTRS: &[&str] = &[
     "uploadvolumefactor",
     "minimumratio",
     "minimumseedtime",
+    "tag",
     "size",
     "usenetdate",
     "files",
@@ -86,6 +87,9 @@ fn local(name: &str) -> &str {
 pub const ORIGINAL_TITLE: &str = "predatarr_original_title";
 pub const WOULD_TITLE: &str = "predatarr_would_title";
 pub const AMBIGUOUS_TITLE: &str = "predatarr_title_ambiguous";
+/// Which title source the extra search that brought a release searched for (language-titles spec
+/// §7.3); only for the yield statistics, never sent on.
+pub const VIA: &str = "predatarr_via";
 
 /// Whether the proxy passes a release attribute of this (lowercase) name on to the *arr.
 pub fn kept_attr(name: &str) -> bool {
@@ -623,7 +627,7 @@ pub fn page_xml(page: &Page, torrent: bool, link_for: impl Fn(&Release) -> Strin
         for (k, v) in &r.attrs {
             // A magnet stays behind the download link: an *arr that saw one would hand it straight
             // to the download client, and the grab would pass predatarr by.
-            if k == "size" || k == "magneturl" || k == WOULD_TITLE || k == AMBIGUOUS_TITLE {
+            if k == "size" || k == "magneturl" || k == WOULD_TITLE || k == AMBIGUOUS_TITLE || k == VIA {
                 continue;
             }
             s.push_str(&format!("<{ns}:attr name=\"{}\" value=\"{}\"/>", esc(k), esc(v)));

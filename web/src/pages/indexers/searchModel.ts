@@ -52,6 +52,7 @@ export const LIST_FILTERS = [
   { key: "category", facet: "categories", label: "Category" },
   { key: "language", facet: "languages", label: "Language" },
   { key: "group", facet: "groups", label: "Group" },
+  { key: "tag", facet: "tags", label: "Tag" },
 ] as const satisfies readonly { key: string; facet: keyof Facets; label: string }[];
 export type ListKey = (typeof LIST_FILTERS)[number]["key"];
 
@@ -69,6 +70,7 @@ export interface Filters {
   category: string[];
   language: string[];
   group: string[];
+  tag: string[];
   /** Numbers as typed; empty = no limit. */
   minSize: string;
   maxSize: string;
@@ -79,6 +81,8 @@ export interface Filters {
   minGrabs: string;
   password: PasswordFilter;
   playable: boolean;
+  /** Only releases whose download costs nothing. */
+  freeleech: boolean;
 }
 
 export const EMPTY_FILTERS: Filters = {
@@ -92,6 +96,7 @@ export const EMPTY_FILTERS: Filters = {
   category: [],
   language: [],
   group: [],
+  tag: [],
   minSize: "",
   maxSize: "",
   sizeUnit: "MB",
@@ -100,6 +105,7 @@ export const EMPTY_FILTERS: Filters = {
   minGrabs: "",
   password: "any",
   playable: false,
+  freeleech: false,
 };
 
 export const AGES = [
@@ -163,6 +169,7 @@ export function releaseQuery(v: View): ReleasesParams {
   if (grabs !== null) q.min_grabs = Math.floor(grabs);
   if (f.password !== "any") q.password = f.password;
   if (f.playable) q.playable = true;
+  if (f.freeleech) q.freeleech = true;
   return q;
 }
 
@@ -176,6 +183,7 @@ export function activeCount(f: Filters): number {
   if (amount(f.minGrabs) !== null) n++;
   if (f.password !== "any") n++;
   if (f.playable) n++;
+  if (f.freeleech) n++;
   return n;
 }
 
@@ -258,6 +266,13 @@ export function filterChips(v: View, facets: Facets | undefined): FilterChip[] {
       id: "playable",
       label: "Playable only",
       remove: (x) => withFilters(x, { playable: false }),
+    });
+  }
+  if (f.freeleech) {
+    chips.push({
+      id: "freeleech",
+      label: "Freeleech only",
+      remove: (x) => withFilters(x, { freeleech: false }),
     });
   }
   return chips;

@@ -22771,6 +22771,13 @@
             ],
             "description": "`asc` or `desc`."
           },
+          "freeleech": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true`: only freeleech releases (download factor 0 or tagged `freeleech`)."
+          },
           "group": {
             "type": [
               "string",
@@ -22812,6 +22819,14 @@
             "format": "int32",
             "description": "Days.",
             "minimum": 0
+          },
+          "max_download_factor": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "At most this share of the download counts (0–10; 0.5 = half); a release that does not say does not pass."
           },
           "max_size": {
             "type": [
@@ -22895,6 +22910,13 @@
               "string",
               "null"
             ]
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The indexer's tags, any of them."
           }
         },
         "additionalProperties": false
@@ -23796,7 +23818,8 @@
           "hdrs",
           "categories",
           "languages",
-          "groups"
+          "groups",
+          "tags"
         ],
         "properties": {
           "audios": {
@@ -23859,14 +23882,18 @@
             "items": {
               "$ref": "#/components/schemas/FacetValue"
             }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetValue"
+            },
+            "description": "The 30 most common tags of the indexers."
           }
         }
       },
       "SearchIn": {
         "type": "object",
-        "required": [
-          "q"
-        ],
         "properties": {
           "categories": {
             "type": "array",
@@ -23886,6 +23913,13 @@
             "description": "TV search only, with a season: 0–9999.",
             "minimum": 0
           },
+          "imdb_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Search by IMDb id (`tt` and 7–10 digits, or the digits). Movie or TV searches only."
+          },
           "indexers": {
             "type": "array",
             "items": {
@@ -23899,7 +23933,7 @@
           },
           "q": {
             "type": "string",
-            "description": "The text to search for, 1–256 characters."
+            "description": "The text to search for, 0–256 characters. It may hold ids as `{ImdbId:tt0133093}`,\n`{TvdbId:81189}` or `{TmdbId:603}`. Empty text with no id lists the newest releases of each\nindexer (one page each)."
           },
           "season": {
             "type": [
@@ -23908,6 +23942,24 @@
             ],
             "format": "int32",
             "description": "TV search only: 0–9999.",
+            "minimum": 0
+          },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Search by TMDB id (digits, up to 12). Movie or TV searches only.",
+            "minimum": 0
+          },
+          "tvdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Search by TVDB id (digits, up to 12). TV searches only.",
             "minimum": 0
           }
         },
@@ -23973,6 +24025,8 @@
           "title",
           "size",
           "categories",
+          "freeleech",
+          "tags",
           "parsed"
         ],
         "properties": {
@@ -23998,6 +24052,14 @@
             ],
             "description": "Path of `/api/v1/search/download/{indexer}/{token}` for the release file, valid 24 h;\n`null` when no link could be made."
           },
+          "download_factor": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How much of the download counts toward the ratio (0 = free, 0.5 = half) and the upload credit\n(2 = double), when the indexer says."
+          },
           "files": {
             "type": [
               "integer",
@@ -24005,6 +24067,10 @@
             ],
             "format": "int64",
             "description": "How many files the release has, when the indexer says."
+          },
+          "freeleech": {
+            "type": "boolean",
+            "description": "The download costs nothing (download factor 0, or the indexer tags it `freeleech`)."
           },
           "grabs": {
             "type": [
@@ -24040,6 +24106,21 @@
               "null"
             ],
             "description": "`magnet:?…` when the indexer gives one."
+          },
+          "min_ratio": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The ratio and the seed time in seconds the tracker asks for, when it says."
+          },
+          "min_seed_time": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "parsed": {
             "$ref": "#/components/schemas/ParsedRelease",
@@ -24084,8 +24165,22 @@
             "format": "int64",
             "minimum": 0
           },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The indexer's tags for the release, lower case, at most 8."
+          },
           "title": {
             "type": "string"
+          },
+          "upload_factor": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
           }
         }
       },

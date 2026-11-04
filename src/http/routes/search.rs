@@ -52,10 +52,19 @@ pub enum SearchKind {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchIn {
-    /// The text to search for, 1–256 characters.
+    /// The text to search for, 0–256 characters. It may hold ids as `{ImdbId:tt0133093}`,
+    /// `{TvdbId:81189}` or `{TmdbId:603}`. Empty text with no id lists the newest releases of each
+    /// indexer (one page each).
+    #[serde(default)]
     pub q: String,
     #[serde(default)]
     pub kind: SearchKind,
+    /// Search by IMDb id (`tt` and 7–10 digits, or the digits). Movie or TV searches only.
+    pub imdb_id: Option<String>,
+    /// Search by TVDB id (digits, up to 12). TV searches only.
+    pub tvdb_id: Option<u64>,
+    /// Search by TMDB id (digits, up to 12). Movie or TV searches only.
+    pub tmdb_id: Option<u64>,
     /// Newznab category ids (at most 32); empty = every category.
     #[serde(default)]
     pub categories: Vec<u32>,
@@ -161,6 +170,17 @@ pub struct SearchRelease {
     pub info_url: Option<String>,
     /// `magnet:?…` when the indexer gives one.
     pub magnet_url: Option<String>,
+    /// The download costs nothing (download factor 0, or the indexer tags it `freeleech`).
+    pub freeleech: bool,
+    /// How much of the download counts toward the ratio (0 = free, 0.5 = half) and the upload credit
+    /// (2 = double), when the indexer says.
+    pub download_factor: Option<f64>,
+    pub upload_factor: Option<f64>,
+    /// The ratio and the seed time in seconds the tracker asks for, when it says.
+    pub min_ratio: Option<f64>,
+    pub min_seed_time: Option<i64>,
+    /// The indexer's tags for the release, lower case, at most 8.
+    pub tags: Vec<String>,
     /// Path of `/api/v1/search/download/{indexer}/{token}` for the release file, valid 24 h;
     /// `null` when no link could be made.
     pub download: Option<String>,
@@ -192,6 +212,8 @@ pub struct SearchFacets {
     pub languages: Vec<FacetValue>,
     /// The 30 most common groups.
     pub groups: Vec<FacetValue>,
+    /// The 30 most common tags of the indexers.
+    pub tags: Vec<FacetValue>,
 }
 
 /// One page of a search's releases.
@@ -327,14 +349,137 @@ pub struct ReleasesQuery {
     pub password: Option<String>,
     /// `true`: only releases with a Play button (Usenet with a download link).
     pub playable: Option<bool>,
+    /// `true`: only freeleech releases (download factor 0 or tagged `freeleech`).
+    pub freeleech: Option<bool>,
+    /// At most this share of the download counts (0–10; 0.5 = half); a release that does not say does not pass.
+    pub max_download_factor: Option<f64>,
+    /// The indexer's tags, any of them.
+    pub tag: Option<String>,
 }
 
-/// The validated search as a Newznab query.
-fn to_query(req: &SearchIn) -> Result<Query, ApiError> {
-    let q = req.q.split_whitespace().collect::<Vec<_>>().join(" ");
-    if q.is_empty() || q.chars().count() > MAX_Q || q.chars().any(char::is_control) {
-        return Err(ApiError::invalid("Search for 1–256 characters of text."));
+/// The ids a search names, digits only (an IMDb id without its `tt`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Ids {
+    imdb: Option<String>,
+    tvdb: Option<String>,
+    tmdb: Option<String>,
+}
+
+impl Ids {
+    fn any(&self) -> bool {
+        self.imdb.is_some() || self.tvdb.is_some() || self.tmdb.is_some()
     }
+}
+
+/// Digits only, 1 to 12 of them, no leading sign: a TVDB or TMDB id.
+fn numeric_id(v: &str) -> Option<String> {
+    let t = v.trim();
+    (!t.is_empty() && t.len() <= 12 && t.bytes().all(|b| b.is_ascii_digit()) && t.bytes().any(|b| b != b'0'))
+        .then(|| t.trim_start_matches('0').to_owned())
+}
+
+/// An IMDb id: `tt` (any case) and 1 to 10 digits, or just the digits.
+fn imdb_id(v: &str) -> Option<String> {
+    let t = v.trim();
+    let lower = t.to_ascii_lowercase();
+    let digits = lower.strip_prefix("tt").unwrap_or(&lower);
+    (!digits.is_empty()
+        && digits.len() <= 10
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && digits.bytes().any(|b| b != b'0'))
+    .then(|| digits.to_owned())
+}
+
+/// Longest token `{Name:value}` looked at; a longer brace is just text.
+const TOKEN_MAX: usize = 40;
+
+/// Cut `{ImdbId:…}`, `{TvdbId:…}` and `{TmdbId:…}` out of the text (as Radarr and Sonarr write
+/// them); any other braces stay. A recognised token with a bad value is refused.
+fn split_tokens(text: &str) -> Result<(String, Ids), ApiError> {
+    let mut rest = text;
+    let mut out = String::with_capacity(text.len());
+    let mut ids = Ids::default();
+    let bad =
+        || ApiError::invalid("An id in the text is not valid ({ImdbId:tt0133093}, {TvdbId:81189}, {TmdbId:603}).");
+    while let Some(open) = rest.find('{') {
+        out.push_str(rest.get(..open).unwrap_or_default());
+        let after = rest.get(open..).unwrap_or_default();
+        let Some(close) = after.find('}').filter(|c| *c <= TOKEN_MAX) else {
+            out.push('{');
+            rest = after.get(1..).unwrap_or_default();
+            continue;
+        };
+        let inner = after.get(1..close).unwrap_or_default();
+        let (name, value) = inner.split_once(':').unwrap_or((inner, ""));
+        let kind = name.trim().to_ascii_lowercase();
+        if matches!(kind.as_str(), "imdbid" | "tvdbid" | "tmdbid") {
+            let imdb = kind == "imdbid";
+            let id = if imdb { imdb_id(value) } else { numeric_id(value) }.ok_or_else(bad)?;
+            let slot = match kind.as_str() {
+                "imdbid" => &mut ids.imdb,
+                "tvdbid" => &mut ids.tvdb,
+                _ => &mut ids.tmdb,
+            };
+            if slot.as_ref().is_some_and(|old| *old != id) {
+                return Err(ApiError::invalid("The text names two different ids of one kind."));
+            }
+            *slot = Some(id);
+        } else {
+            out.push_str(after.get(..=close).unwrap_or_default());
+        }
+        rest = after.get(close + 1..).unwrap_or_default();
+    }
+    out.push_str(rest);
+    Ok((out, ids))
+}
+
+/// What a request becomes: the query, the same without its ids (for an indexer that cannot search by
+/// id, when there is text to search by), and whether it only lists the newest releases.
+struct Built {
+    query: Query,
+    text_only: Option<Query>,
+    browse: bool,
+}
+
+/// The validated search as Newznab queries.
+fn to_query(req: &SearchIn) -> Result<Built, ApiError> {
+    if req.q.chars().count() > MAX_Q * 2 {
+        return Err(ApiError::invalid("Search for at most 256 characters of text."));
+    }
+    let (text, mut ids) = split_tokens(&req.q)?;
+    let q = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if q.chars().count() > MAX_Q || q.chars().any(char::is_control) {
+        return Err(ApiError::invalid("Search for at most 256 characters of text."));
+    }
+    // A field and a token for the same kind must agree.
+    let merge = |slot: &mut Option<String>, field: Option<String>, what: &str| -> Result<(), ApiError> {
+        if let Some(f) = field {
+            if slot.as_ref().is_some_and(|t| *t != f) {
+                return Err(ApiError::invalid(match what {
+                    "IMDb id" => "The IMDb id in the text and in its field differ.",
+                    "TVDB id" => "The TVDB id in the text and in its field differ.",
+                    _ => "The TMDB id in the text and in its field differ.",
+                }));
+            }
+            *slot = Some(f);
+        }
+        Ok(())
+    };
+    let field_imdb = match &req.imdb_id {
+        Some(v) => Some(imdb_id(v).ok_or_else(|| ApiError::invalid("The IMDb id is tt and up to 10 digits."))?),
+        None => None,
+    };
+    let field_tvdb = match req.tvdb_id {
+        Some(v) => Some(numeric_id(&v.to_string()).ok_or_else(|| ApiError::invalid("The TVDB id is 1 to 12 digits."))?),
+        None => None,
+    };
+    let field_tmdb = match req.tmdb_id {
+        Some(v) => Some(numeric_id(&v.to_string()).ok_or_else(|| ApiError::invalid("The TMDB id is 1 to 12 digits."))?),
+        None => None,
+    };
+    merge(&mut ids.imdb, field_imdb, "IMDb id")?;
+    merge(&mut ids.tvdb, field_tvdb, "TVDB id")?;
+    merge(&mut ids.tmdb, field_tmdb, "TMDB id")?;
     if req.categories.len() > MAX_CATEGORIES || req.categories.iter().any(|c| !(1..=999_999).contains(c)) {
         return Err(ApiError::invalid("Pick at most 32 categories (Newznab category ids)."));
     }
@@ -345,29 +490,49 @@ fn to_query(req: &SearchIn) -> Result<Query, ApiError> {
     if req.season.is_some_and(|s| s > 9999) || req.ep.is_some_and(|e| e > 9999) {
         return Err(ApiError::invalid("Season and episode must be 0–9999."));
     }
+    if ids.any() && req.kind == SearchKind::Search {
+        return Err(ApiError::invalid("Search as Movies or TV to search by an id."));
+    }
+    if ids.tvdb.is_some() && req.kind == SearchKind::Movie {
+        return Err(ApiError::invalid("A TVDB id numbers a series: search as TV."));
+    }
     let t = match req.kind {
         SearchKind::Search => "search",
         SearchKind::Movie => "movie",
         SearchKind::Tv => "tvsearch",
     };
-    let mut pairs = vec![
-        ("t".to_owned(), t.to_owned()),
-        ("q".to_owned(), q),
-        ("extended".to_owned(), "1".to_owned()),
-        ("offset".to_owned(), "0".to_owned()),
-        ("limit".to_owned(), "100".to_owned()),
-    ];
-    if !req.categories.is_empty() {
-        let cats: Vec<String> = req.categories.iter().map(u32::to_string).collect();
-        pairs.push(("cat".to_owned(), cats.join(",")));
-    }
-    if let Some(s) = req.season {
-        pairs.push(("season".to_owned(), s.to_string()));
-    }
-    if let Some(e) = req.ep {
-        pairs.push(("ep".to_owned(), e.to_string()));
-    }
-    Query::parse(&pairs).map_err(|_| ApiError::INVALID_REQUEST)
+    let build = |with_ids: bool| -> Result<Query, ApiError> {
+        let mut pairs = vec![("t".to_owned(), t.to_owned())];
+        if !q.is_empty() {
+            pairs.push(("q".to_owned(), q.clone()));
+        }
+        pairs.extend([
+            ("extended".to_owned(), "1".to_owned()),
+            ("offset".to_owned(), "0".to_owned()),
+            ("limit".to_owned(), "100".to_owned()),
+        ]);
+        if with_ids {
+            for (name, id) in [("imdbid", &ids.imdb), ("tvdbid", &ids.tvdb), ("tmdbid", &ids.tmdb)] {
+                if let Some(id) = id {
+                    pairs.push((name.to_owned(), id.clone()));
+                }
+            }
+        }
+        if !req.categories.is_empty() {
+            let cats: Vec<String> = req.categories.iter().map(u32::to_string).collect();
+            pairs.push(("cat".to_owned(), cats.join(",")));
+        }
+        if let Some(s) = req.season {
+            pairs.push(("season".to_owned(), s.to_string()));
+        }
+        if let Some(e) = req.ep {
+            pairs.push(("ep".to_owned(), e.to_string()));
+        }
+        Query::parse(&pairs).map_err(|_| ApiError::INVALID_REQUEST)
+    };
+    let query = build(true)?;
+    let text_only = if ids.any() && !q.is_empty() { Some(build(false)?) } else { None };
+    Ok(Built { query, text_only, browse: q.is_empty() && !ids.any() })
 }
 
 /// The indexers to ask: the ones named (enabled or not: the proxy refuses a disabled one itself),
@@ -404,7 +569,7 @@ pub async fn manual_search(
     _: Principal,
     ApiJson(req): ApiJson<SearchIn>,
 ) -> Result<(StatusCode, Json<SearchStarted>), ApiError> {
-    let query = to_query(&req)?;
+    let Built { query, text_only, browse } = to_query(&req)?;
     let mut indexers = chosen(&st, &req.indexers).await?;
     indexers.sort_by_key(|ix| (ix.name.to_lowercase(), ix.id));
 
@@ -420,11 +585,15 @@ pub async fn manual_search(
             .as_deref()
             .and_then(|j| serde_json::from_str::<Caps>(j).ok())
             .map(|c| combine::effective(c, ix.ignores_ids));
-        match combine::fit(&query, caps.as_ref(), None) {
+        // An indexer that lists none of the ids for this function is asked the text alone, when there is
+        // text; otherwise it cannot search this way.
+        let fitted = combine::fit(&query, caps.as_ref(), None)
+            .or_else(|| text_only.as_ref().and_then(|t| combine::fit(t, caps.as_ref(), None)));
+        match fitted {
             None => skipped.push(true),
             Some(fitted) => {
                 skipped.push(false);
-                jobs.push(Job { page_size: page_size(caps.as_ref().map(|c| c.max)), query: fitted, idx, ix });
+                jobs.push(Job { page_size: page_size(caps.as_ref().map(|c| c.max)), query: fitted, idx, ix, browse });
             }
         }
     }
@@ -602,6 +771,9 @@ mod tests {
         SearchIn {
             q: q.to_owned(),
             kind: SearchKind::Search,
+            imdb_id: None,
+            tvdb_id: None,
+            tmdb_id: None,
             categories: vec![],
             indexers: vec![],
             season: None,
@@ -611,8 +783,9 @@ mod tests {
 
     #[test]
     fn queries_are_validated() {
-        assert_eq!(to_query(&input("  the   matrix ")).unwrap().q.as_deref(), Some("the matrix"));
-        assert!(to_query(&input("  ")).is_err());
+        assert_eq!(to_query(&input("  the   matrix ")).unwrap().query.q.as_deref(), Some("the matrix"));
+        let blank = to_query(&input("  ")).unwrap();
+        assert!(blank.browse && blank.query.q.is_none(), "no text and no id lists the newest");
         assert!(to_query(&input(&"x".repeat(257))).is_err());
         assert!(to_query(&input("a\u{7}b")).is_err());
         let mut season_without_tv = input("x");
@@ -627,10 +800,67 @@ mod tests {
         tv.season = Some(2);
         tv.ep = Some(3);
         tv.categories = vec![5000, 5040];
-        let q = to_query(&tv).unwrap();
+        let q = to_query(&tv).unwrap().query;
         assert_eq!((q.season.as_deref(), q.ep.as_deref(), q.cat.as_slice()), (Some("2"), Some("3"), &[5000, 5040][..]));
         let mut too_many = input("x");
         too_many.categories = (1..=33).collect();
         assert!(to_query(&too_many).is_err());
+    }
+
+    fn ids(q: &str, kind: SearchKind) -> SearchIn {
+        SearchIn { kind, ..input(q) }
+    }
+
+    #[test]
+    fn ids_come_from_fields_or_from_tokens_in_the_text() {
+        let b = to_query(&ids("{ImdbId:tt0133093} the matrix", SearchKind::Movie)).unwrap();
+        assert_eq!(
+            (b.query.imdbid.as_deref(), b.query.q.as_deref(), b.browse),
+            (Some("0133093"), Some("the matrix"), false)
+        );
+        assert!(b.text_only.is_some_and(|t| t.imdbid.is_none() && t.q.as_deref() == Some("the matrix")));
+        let tv = to_query(&ids("{tvdbid:81189}{TmdbId:1396}", SearchKind::Tv)).unwrap();
+        assert_eq!(
+            (tv.query.tvdbid.as_deref(), tv.query.tmdbid.as_deref(), tv.query.q.as_deref()),
+            (Some("81189"), Some("1396"), None)
+        );
+        assert!(tv.text_only.is_none(), "no text to fall back to");
+        let mut field = ids("", SearchKind::Movie);
+        field.imdb_id = Some("TT0133093".into());
+        field.tmdb_id = Some(603);
+        let f = to_query(&field).unwrap().query;
+        assert_eq!((f.imdbid.as_deref(), f.tmdbid.as_deref()), (Some("0133093"), Some("603")));
+        // Other braces stay text.
+        assert_eq!(
+            to_query(&ids("a {b} c {x:1}", SearchKind::Search)).unwrap().query.q.as_deref(),
+            Some("a {b} c {x:1}")
+        );
+        assert_eq!(
+            to_query(&ids("{ImdbId:0133093}", SearchKind::Movie)).unwrap().query.imdbid.as_deref(),
+            Some("0133093")
+        );
+    }
+
+    #[test]
+    fn bad_ids_are_refused() {
+        for (q, kind) in [
+            ("{ImdbId:abc}", SearchKind::Movie),
+            ("{ImdbId:tt01234567890}", SearchKind::Movie),
+            ("{TvdbId:}", SearchKind::Tv),
+            ("{TmdbId:12a}", SearchKind::Movie),
+            ("{TmdbId:1234567890123}", SearchKind::Movie),
+            ("{TmdbId:0}", SearchKind::Movie),
+            ("{TmdbId:1}{TmdbId:2}", SearchKind::Movie),
+            ("{ImdbId:tt0133093}", SearchKind::Search),
+            ("{TvdbId:81189}", SearchKind::Movie),
+        ] {
+            assert!(to_query(&ids(q, kind)).is_err(), "{q}");
+        }
+        let mut clash = ids("{TmdbId:1}", SearchKind::Movie);
+        clash.tmdb_id = Some(2);
+        assert!(to_query(&clash).is_err());
+        let mut agree = ids("{TmdbId:2}", SearchKind::Movie);
+        agree.tmdb_id = Some(2);
+        assert!(to_query(&agree).is_ok());
     }
 }

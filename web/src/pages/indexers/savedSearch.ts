@@ -60,7 +60,7 @@ const record = (v: unknown): Record<string, unknown> | null =>
 function request(v: unknown): SearchIn | null {
   const r = record(v);
   if (!r) return null;
-  if (!isText(r.q) || r.q.trim() === "" || !isKind(r.kind)) return null;
+  if (!isText(r.q) || !isKind(r.kind)) return null;
   if (!isNumbers(r.categories) || !isNumbers(r.indexers)) return null;
   const out: SearchIn = { q: r.q, kind: r.kind, categories: r.categories, indexers: r.indexers };
   if (Number.isInteger(r.season)) out.season = r.season as number;
@@ -74,6 +74,8 @@ function filters(v: unknown): Filters | null {
   if (!r) return null;
   const out: Filters = { ...EMPTY_FILTERS };
   for (const { key } of LIST_FILTERS) {
+    // A tab saved before tags existed has none: that is no filter, not a broken save.
+    if (key === "tag" && r[key] === undefined) continue;
     if (!isTexts(r[key])) return null;
     out[key] = r[key];
   }
@@ -87,6 +89,7 @@ function filters(v: unknown): Filters | null {
   out.password = r.password;
   if (typeof r.playable !== "boolean") return null;
   out.playable = r.playable;
+  out.freeleech = r.freeleech === true;
   return out;
 }
 
