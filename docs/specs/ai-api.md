@@ -73,7 +73,7 @@ New for this API:
 `problems` are derived: a paused or never-synced instance, a failed last sync, hunt cycles
 failing in a row (with the error code), a closed schedule window, a hunt past the import timeout,
 an indexer that is degraded or disabled (with its last error) or out of daily budget, indexer
-links whose sync to the *arr failed, a Bazarr error, failed or stalled downloads and finished ones
+links whose sync to the *arr failed, a Bazarr error, failed or stalled downloads, downloads without progress (`queue_no_progress_after`, queue-automation §5.8) and finished ones
 waiting for an import past `queue_blocked_after`, queue actions waiting for approval, downloaded
 files below the quality their release name claimed in the last 7 days (`info`, queue-automation
 §10), a failed (or

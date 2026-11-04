@@ -128,6 +128,7 @@ const KIND_LABEL: Record<string, string> = {
   arr_upgrade: "The *arr's own upgrades",
   failed: "Failed",
   stalled: "Stalled",
+  no_progress: "No progress",
   unimportable: "Can't be imported",
   not_upgrade: "No upgrade",
   pending_not_upgrade: "Would be no upgrade",

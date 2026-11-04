@@ -27,6 +27,7 @@ export const entryKey = (e: QueueEntry) => `${e.instance_id}-${e.queue_id}`;
 function why(e: QueueEntry) {
   if (e.arr_block) return label(QUEUE_ARR_BLOCK_LABEL, e.arr_block);
   if (e.note) return label(QUEUE_NOTE_LABEL, e.note);
+  if (e.no_progress) return "Made no progress for a while";
   return e.status;
 }
 
@@ -69,7 +70,10 @@ function Details({ e }: { e: QueueEntry }) {
  */
 const QueueCells = memo(function QueueCells({ e, narrow }: { e: QueueEntry; narrow: boolean }) {
   const chip = (
-    <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
+    <>
+      <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
+      {e.no_progress && <Chip tone="warn">No progress</Chip>}
+    </>
   );
   const seen = <RelTime at={e.first_seen_at} />;
   const progress = (

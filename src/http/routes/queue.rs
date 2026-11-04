@@ -89,6 +89,8 @@ async fn names(st: &AppState) -> Result<HashMap<i64, String>, ApiError> {
 #[derive(Serialize, ToSchema)]
 pub struct PendingOut {
     pub proposed: i64,
+    /// Downloads that made no progress for the instance's warning time (`queue_no_progress_after`).
+    pub no_progress: i64,
 }
 
 /// The navigation's badge, on every page: the number alone, however many are open.
@@ -98,7 +100,15 @@ pub struct PendingOut {
 )]
 pub async fn pending(State(st): State<AppState>, _: Principal) -> Result<Json<PendingOut>, ApiError> {
     let proposed = qdb::pending_counts(&st.db).await?.into_iter().map(|(_, n)| n).sum();
-    Ok(Json(PendingOut { proposed }))
+    let now = crate::now();
+    let mut no_progress = 0;
+    for inst in lib::list_instances(&st.db).await? {
+        let after = i64::from(InstanceSettings::from_db(&inst.settings_json).queue_no_progress_after);
+        if after > 0 {
+            no_progress += qdb::no_progress_groups(&st.db, inst.id, now - after).await?;
+        }
+    }
+    Ok(Json(PendingOut { proposed, no_progress }))
 }
 
 /// Imports and removals, newest first.
@@ -248,6 +258,9 @@ pub struct EntryOut {
     pub open_action: Option<String>,
     /// A person chose to leave it alone: it does not count toward the hunt's queue gate.
     pub left: bool,
+    /// It should be moving but made no progress for the instance's warning time
+    /// (`queue_no_progress_after`).
+    pub no_progress: bool,
 }
 
 /// What is in the *arr queues, as of each instance's last scan.
@@ -265,6 +278,8 @@ pub async fn list_entries(
         if q.instance.is_some_and(|i| i != inst.id) {
             continue;
         }
+        let after = i64::from(InstanceSettings::from_db(&inst.settings_json).queue_no_progress_after);
+        let now = crate::now();
         let left = qdb::left(&st.db, inst.id).await?;
         let open: HashMap<String, String> =
             qdb::open_actions(&st.db, inst.id).await?.into_iter().map(|a| (a.group_key, a.reason)).collect();
@@ -284,6 +299,8 @@ pub async fn list_entries(
                 group_key,
                 ..
             } = r;
+            let no_progress =
+                crate::queue::classify::no_progress(&class, &status, sizeleft, last_progress_at, now, after);
             out.push(EntryOut {
                 instance_id: inst.id,
                 instance_name: inst.name.clone(),
@@ -300,6 +317,7 @@ pub async fn list_entries(
                 bytes_left: sizeleft,
                 open_action: open.get(&group_key).cloned(),
                 left: left.contains(&group_key),
+                no_progress,
             });
         }
     }

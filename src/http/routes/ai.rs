@@ -819,11 +819,18 @@ async fn queue_problems(
             _ => {}
         }
     }
-    let parts: Vec<String> = [(failed, "failed"), (stalled, "stalled"), (blocked, "waiting for an import too long")]
-        .into_iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, what)| format!("{n} {what}"))
-        .collect();
+    let after = i64::from(i.settings.queue_no_progress_after);
+    let idle = if after > 0 { crate::db::queue::no_progress_groups(&st.db, i.id, now - after).await? } else { 0 };
+    let parts: Vec<String> = [
+        (failed, "failed"),
+        (stalled, "stalled"),
+        (idle, "without progress (queue_no_progress_after)"),
+        (blocked, "waiting for an import too long"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, what)| format!("{n} {what}"))
+    .collect();
     if !parts.is_empty() {
         out.push(problem(
             "warn",

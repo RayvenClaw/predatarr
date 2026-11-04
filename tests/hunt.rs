@@ -177,7 +177,7 @@ impl Hunt {
     async fn tick(&mut self, cycle_due: bool) {
         let inst = lib::get_instance(&self.app.state.db, self.id).await.unwrap().unwrap();
         let settings = InstanceSettings::from_db(&inst.settings_json);
-        self.app.state.hunt.tick(&inst, &settings, &mut self.plan, cycle_due).await.unwrap();
+        Box::pin(self.app.state.hunt.tick(&inst, &settings, &mut self.plan, cycle_due)).await.unwrap();
     }
 
     async fn item(&self, title: &str) -> i64 {
@@ -2330,4 +2330,34 @@ async fn a_stream_that_fell_behind_ends_so_the_gui_reloads() {
     // The GUI reconnects after a lost stream and fetches everything again, so ending it is how
     // it learns that it missed something.
     assert!(ends_within(&mut open, Duration::from_secs(2)).await, "the stream ends after a lag");
+}
+
+#[tokio::test]
+async fn a_queue_with_too_many_bytes_left_skips_the_cycle_unless_a_person_left_the_download() {
+    let mut h = Hunt::new(json!({ "max_queue": 0, "max_queue_gb": 5 })).await;
+    let gib = 1_i64 << 30;
+    let entry = |id: i64, dl: &str, left: i64| {
+        json!({ "id": id, "downloadId": dl, "movieId": 8, "status": "downloading", "title": "Big.Release",
+                "size": (4 * gib) as f64, "sizeleft": left as f64 })
+    };
+    let listed = Arc::new(Mutex::new(vec![entry(5, "AAA", 3 * gib), entry(6, "BBB", 3 * gib)]));
+    Mock::given(method("GET"))
+        .and(path("/api/v3/queue"))
+        .respond_with(QueuePage(listed))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "6 GiB left is over the 5 GiB limit");
+    let cp = hdb::hunt_checkpoint(&h.app.state.db, h.id).await.unwrap();
+    assert_eq!(cp.queue_bytes, Some(6 * gib), "the whole queue's figure is shown");
+
+    // The person leaves one download alone: 3 GiB count, and the hunt goes on.
+    sqlx::query("INSERT INTO queue_left (instance_id, group_key, left_at) VALUES (?, 'd:BBB', 0)")
+        .bind(h.id)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 1);
 }

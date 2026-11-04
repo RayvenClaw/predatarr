@@ -12,6 +12,7 @@ Each channel picks the events it wants. Nothing is on by default.
 | Event | Raised when | Text (counts and the instance name only) |
 |---|---|---|
 | `items_exhausted` | An item's failed search attempts reach `max_attempts` | "4 items on Sonarr used every search attempt without a fix." |
+| `queue_no_progress` | A download that should be moving has made no progress for `queue_no_progress_after` | "3 downloads in the queue made no progress for a while on Radarr." |
 | `queue_action` | Queue automation records a proposal or an automatic action | "Queue automation proposed or took 2 imports or removals on Radarr." |
 | `usenet_paused` | A provider's breaker opens after repeated failures | "A Usenet provider was paused after repeated failures." |
 | `usenet_back` | A paused provider answers again | "A paused Usenet provider answers again." |

@@ -316,7 +316,7 @@ describe("shell", () => {
       "GET /auth/me": { status: 200, body: ME },
       "GET /instances": { status: 200, body: [] },
       "GET /stats": { status: 200, body: [statuses(3, 1), { ...statuses(2, 0), instance_id: 2 }] },
-      "GET /queue/pending": { status: 200, body: { proposed: 2 } },
+      "GET /queue/pending": { status: 200, body: { proposed: 2, no_progress: 0 } },
       "GET /discovery/status": { status: 200, body: { counts: { added: 4 } } },
     });
     renderApp();
@@ -340,7 +340,7 @@ describe("shell", () => {
       "GET /instances": { status: 200, body: [] },
       "GET /stats": { status: 200, body: [] },
       "GET /targets": { status: 200, body: [] },
-      "GET /queue/pending": { status: 200, body: { proposed: 0 } },
+      "GET /queue/pending": { status: 200, body: { proposed: 0, no_progress: 0 } },
       "GET /discovery/status": { status: 200, body: { counts: {}, running: false } },
     });
     renderApp("/targets");

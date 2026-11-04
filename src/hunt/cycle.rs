@@ -897,6 +897,8 @@ pub enum Gate {
     /// The schedule window forbids automatic commands right now.
     Window,
     Queue(i64),
+    /// The queue still has `max_queue_gb` or more to download (bytes left).
+    QueueBytes(i64),
     Caps,
     /// No indexer linked to the instance can search now (day's limit spent, backing off, or refused).
     Indexers,
@@ -910,6 +912,25 @@ pub async fn health_holds(deps: &Deps, instance_id: i64) -> Result<bool, SyncErr
     let items: Vec<crate::arrcfg::health::HealthItem> =
         row.and_then(|r| serde_json::from_str(&r.items_json).ok()).unwrap_or_default();
     Ok(crate::arrcfg::health::cannot_search(&items))
+}
+
+/// With `max_queue_gb` set: the bytes the queue still has to download when that is at or over the
+/// limit (downloads a person left alone do not count), else `None`.
+async fn queue_bytes_held(
+    deps: &Deps,
+    inst: &InstanceRow,
+    client: &ArrClient,
+    settings: &InstanceSettings,
+) -> Result<Option<i64>, SyncError> {
+    if settings.max_queue_gb == 0 {
+        return Ok(None);
+    }
+    let records = crate::queue::engine::fetch_queue(client).await?;
+    let left = crate::db::queue::left(&deps.db, inst.id).await?;
+    // The figure the instance page shows is the whole queue's; the gate leaves out what was left alone.
+    hdb::record_queue_bytes(&deps.db, inst.id, crate::queue::engine::bytes_waiting(&records, &HashSet::new())).await?;
+    let counted = crate::queue::engine::bytes_waiting(&records, &left);
+    Ok((counted >= i64::from(settings.max_queue_gb) << 30).then_some(counted))
 }
 
 /// Dispatch the next planned command, if the gates allow (SPEC §5.3).
@@ -970,6 +991,10 @@ pub async fn dispatch_next(
                 queue.retain(|p| !p.spec.is_search());
                 return Ok(Some(Err(Gate::Queue(counted))));
             }
+        }
+        if let Some(bytes) = Box::pin(queue_bytes_held(deps, inst, client, settings)).await? {
+            queue.retain(|p| !p.spec.is_search());
+            return Ok(Some(Err(Gate::QueueBytes(bytes))));
         }
         let hour = hdb::units_since(&deps.db, inst.id, now - 3600).await?;
         let day = hdb::units_since(&deps.db, inst.id, now - 86_400).await?;

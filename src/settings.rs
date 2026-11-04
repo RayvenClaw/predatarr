@@ -147,6 +147,9 @@ pub struct InstanceSettings {
     pub daily_upgrade_cap: u32,
     /// Skip a cycle while the *arr queue holds at least this many items (0 disables).
     pub max_queue: u32,
+    /// Skip a cycle while the *arr queue still has this many GiB to download (0 disables;
+    /// 0 – 100 000). Counts bytes, where `max_queue` counts entries.
+    pub max_queue_gb: u32,
     /// Seconds an item waits after a search (3 600 – 31 536 000).
     pub item_cooldown: u32,
     pub max_attempts: u32,
@@ -222,6 +225,16 @@ pub struct InstanceSettings {
     pub queue_mode_not_upgrade: ReasonMode,
     /// How removals of downloads in progress that would be no upgrade are decided.
     pub queue_mode_pending_not_upgrade: ReasonMode,
+    /// How removals of downloads that made no progress are decided.
+    pub queue_mode_no_progress: ReasonMode,
+    /// Seconds without progress before a download in the *arr queue is shown with a warning
+    /// (3 600 – 2 592 000; 0 switches the warning off). Only warns: nothing is removed.
+    pub queue_no_progress_after: u32,
+    /// Remove downloads that made no progress for `queue_no_progress_remove_after` and are not
+    /// yet counted as stalled (queued ones, or any when `queue_stalled_after` is longer).
+    pub queue_remove_no_progress: bool,
+    /// Seconds without progress before such a download is removed (3 600 – 7 776 000).
+    pub queue_no_progress_remove_after: u32,
     /// Automatic imports and removals per 24 hours, all kinds together (1 – 1 000). Actions a
     /// person approved don't count.
     pub queue_daily_actions: u32,
@@ -304,6 +317,7 @@ impl Default for InstanceSettings {
             daily_search_cap: 200,
             daily_upgrade_cap: 50,
             max_queue: 10,
+            max_queue_gb: 0,
             item_cooldown: 7 * DAY,
             max_attempts: 3,
             exhausted_retry_after: 30 * DAY,
@@ -342,6 +356,10 @@ impl Default for InstanceSettings {
             queue_mode_unimportable: ReasonMode::Inherit,
             queue_mode_not_upgrade: ReasonMode::Inherit,
             queue_mode_pending_not_upgrade: ReasonMode::Inherit,
+            queue_mode_no_progress: ReasonMode::Inherit,
+            queue_no_progress_after: 6 * HOUR,
+            queue_remove_no_progress: false,
+            queue_no_progress_remove_after: 3 * DAY,
             queue_daily_actions: 25,
             queue_actions_per_scan: 10,
             window_mode: WindowMode::Always,
@@ -390,6 +408,7 @@ impl InstanceSettings {
         range(self.daily_search_cap, 1, 10_000, "daily_search_cap must be 1 – 10 000.")?;
         range(self.daily_upgrade_cap, 1, 10_000, "daily_upgrade_cap must be 1 – 10 000.")?;
         range(self.max_queue, 0, 1000, "max_queue must be 0 – 1000.")?;
+        range(self.max_queue_gb, 0, 100_000, "max_queue_gb must be 0 – 100 000.")?;
         range(self.item_cooldown, HOUR, 365 * DAY, "item_cooldown must be 1 h – 365 d.")?;
         range(self.max_attempts, 1, 20, "max_attempts must be 1 – 20.")?;
         range(self.exhausted_retry_after, 0, 365 * DAY, "exhausted_retry_after must be 0 – 365 d.")?;
@@ -405,6 +424,15 @@ impl InstanceSettings {
         range(self.http_concurrency, 1, 16, "http_concurrency must be 1 – 16.")?;
         range(self.queue_stalled_after, HOUR, 30 * DAY, "queue_stalled_after must be 1 h – 30 d.")?;
         range(self.queue_blocked_after, HOUR, 30 * DAY, "queue_blocked_after must be 1 h – 30 d.")?;
+        if self.queue_no_progress_after != 0 {
+            range(self.queue_no_progress_after, HOUR, 30 * DAY, "queue_no_progress_after must be 0 or 1 h – 30 d.")?;
+        }
+        range(
+            self.queue_no_progress_remove_after,
+            HOUR,
+            90 * DAY,
+            "queue_no_progress_remove_after must be 1 h – 90 d.",
+        )?;
         range(self.queue_daily_actions, 1, 1000, "queue_daily_actions must be 1 – 1 000.")?;
         range(self.queue_actions_per_scan, 1, 1000, "queue_actions_per_scan must be 1 – 1 000.")?;
         range(self.window_start, 0, 1439, "window_start must be 0 – 1 439 minutes after midnight.")?;
@@ -521,6 +549,7 @@ impl InstanceSettings {
             "unimportable" => self.queue_mode_unimportable,
             "not_upgrade" => self.queue_mode_not_upgrade,
             "pending_not_upgrade" => self.queue_mode_pending_not_upgrade,
+            "no_progress" => self.queue_mode_no_progress,
             _ => ReasonMode::Propose,
         };
         match (self.queue_mode, own) {
@@ -533,7 +562,7 @@ impl InstanceSettings {
 
     /// Does any kind of action run by itself?
     pub fn queue_auto_any(&self) -> bool {
-        ["better_download", "failed", "stalled", "unimportable", "not_upgrade", "pending_not_upgrade"]
+        ["better_download", "failed", "stalled", "unimportable", "not_upgrade", "pending_not_upgrade", "no_progress"]
             .iter()
             .any(|r| self.queue_mode_for(r) == QueueMode::Auto)
     }
@@ -547,6 +576,7 @@ impl InstanceSettings {
         self.queue_mode_unimportable = local.queue_mode_unimportable;
         self.queue_mode_not_upgrade = local.queue_mode_not_upgrade;
         self.queue_mode_pending_not_upgrade = local.queue_mode_pending_not_upgrade;
+        self.queue_mode_no_progress = local.queue_mode_no_progress;
     }
 
     /// Stored settings; falls back to defaults if the row is somehow invalid.
@@ -588,6 +618,7 @@ mod tests {
             json!({ "daily_upgrade_cap": 0 }),
             json!({ "daily_upgrade_cap": 10_001 }),
             json!({ "max_queue": 1001 }),
+            json!({ "max_queue_gb": 100_001 }),
             json!({ "item_cooldown": 3599 }),
             json!({ "max_attempts": 0 }),
             json!({ "max_attempts": 21 }),
@@ -600,6 +631,10 @@ mod tests {
             json!({ "http_concurrency": 17 }),
             json!({ "queue_stalled_after": 3599 }),
             json!({ "queue_blocked_after": 30 * 86_400 + 1 }),
+            json!({ "queue_no_progress_after": 3599 }),
+            json!({ "queue_no_progress_after": 30 * 86_400 + 1 }),
+            json!({ "queue_no_progress_remove_after": 3599 }),
+            json!({ "queue_no_progress_remove_after": 90 * 86_400 + 1 }),
             json!({ "queue_daily_actions": 0 }),
             json!({ "queue_daily_actions": 1001 }),
             json!({ "queue_actions_per_scan": 0 }),

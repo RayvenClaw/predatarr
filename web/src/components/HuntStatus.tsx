@@ -3,7 +3,14 @@ import { Link } from "react-router";
 import { api, unwrap } from "../api/client";
 import type { Hunt, Instance } from "../api/queries";
 import { useLiveStatus } from "../lib/events";
-import { COMMAND_LABEL, cycleErrorText, formatCount, label, plural } from "../lib/format";
+import {
+  COMMAND_LABEL,
+  cycleErrorText,
+  formatBytes,
+  formatCount,
+  label,
+  plural,
+} from "../lib/format";
 import { HuntRecordChip, outcomeText } from "./HuntChips";
 import s from "./HuntStatus.module.css";
 import { Alert, cx, ErrorText, RelTime, ui } from "./ui";
@@ -119,6 +126,9 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
             {h.queue_total == null
               ? "not checked yet"
               : `${formatCount(h.queue_total)} in the *arr queue`}
+            {h.queue_bytes != null &&
+              h.queue_bytes > 0 &&
+              ` · ${formatBytes(h.queue_bytes)} still to download`}
             {h.queue_checked_at ? (
               <>
                 {" "}
@@ -129,6 +139,10 @@ export function HuntStatusBlock({ inst, recent = true }: { inst: Instance; recen
               inst.settings.max_queue > 0 &&
               h.queue_total >= inst.settings.max_queue &&
               " · hunting waits for the queue"}
+            {h.queue_bytes != null &&
+              inst.settings.max_queue_gb > 0 &&
+              h.queue_bytes >= inst.settings.max_queue_gb * 1024 ** 3 &&
+              " · hunting waits for the queue to download"}
           </dd>
         </div>
         <div>

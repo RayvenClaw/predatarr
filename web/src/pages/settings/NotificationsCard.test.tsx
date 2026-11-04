@@ -67,7 +67,7 @@ describe("Notifications card", () => {
     });
     renderPage(<NotificationsCard />);
     expect(await screen.findByText("Failed: timeout")).toBeTruthy();
-    expect(screen.getByText("2 of 7")).toBeTruthy();
+    expect(screen.getByText("2 of 8")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/never shown again/)).toBeTruthy();

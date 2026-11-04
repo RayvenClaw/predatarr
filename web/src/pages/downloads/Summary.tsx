@@ -28,8 +28,13 @@ export function Summary({
     { label: "to review", value: proposals, tone: "warn" },
     { label: "waiting for import", value: count("import_wait"), tone: "info" },
     { label: "stalled", value: count("stalled"), tone: "warn" },
+    { label: "no progress", value: entries.filter((e) => e.no_progress).length, tone: "warn" },
     { label: "failed", value: count("failed"), tone: "danger" },
-    { label: "downloading", value: count("healthy"), tone: "neutral" },
+    {
+      label: "downloading",
+      value: entries.filter((e) => e.class === "healthy" && !e.no_progress).length,
+      tone: "neutral",
+    },
   ];
   return (
     <div className={s.summary} role="group" aria-label="Queue summary">

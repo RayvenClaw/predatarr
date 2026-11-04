@@ -41,10 +41,12 @@ pub enum Kind {
     LoginLocked,
     /// Discovery found titles that wait for approval.
     DiscoveryProposed,
+    /// A download in the *arr queue made no progress for the warning time.
+    QueueNoProgress,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::ItemsExhausted,
         Kind::QueueAction,
         Kind::UsenetPaused,
@@ -52,6 +54,7 @@ impl Kind {
         Kind::BackupFailed,
         Kind::LoginLocked,
         Kind::DiscoveryProposed,
+        Kind::QueueNoProgress,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -63,6 +66,7 @@ impl Kind {
             Kind::BackupFailed => "backup_failed",
             Kind::LoginLocked => "login_locked",
             Kind::DiscoveryProposed => "discovery_proposed",
+            Kind::QueueNoProgress => "queue_no_progress",
         }
     }
 
@@ -75,7 +79,7 @@ impl Kind {
     fn page(self) -> &'static str {
         match self {
             Kind::ItemsExhausted => "/findings",
-            Kind::QueueAction => "/downloads",
+            Kind::QueueAction | Kind::QueueNoProgress => "/downloads",
             Kind::UsenetPaused | Kind::UsenetBack => "/streams",
             Kind::BackupFailed => "/settings/data",
             Kind::LoginLocked => "/settings/system",
@@ -171,6 +175,10 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
         Kind::DiscoveryProposed => (
             "New titles to approve".to_owned(),
             format!("Discovery found {} waiting for approval.", plural(count, "title", "titles")),
+        ),
+        Kind::QueueNoProgress => (
+            "Downloads without progress".to_owned(),
+            format!("{} in the queue made no progress for a while.", plural(count, "download", "downloads")),
         ),
     };
     Message {

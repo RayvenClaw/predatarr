@@ -139,6 +139,29 @@ pub fn class_of(rec: &QueueRecord, seen: &Seen, now: i64, stalled_after: i64) ->
     }
 }
 
+/// Statuses of a download that is on its way and should be moving: not paused (on purpose), not
+/// held by a delay profile, not finished or failed.
+pub const MOVING_STATUSES: [&str; 3] = ["downloading", "warning", "queued"];
+
+/// Is an entry in `class`/`status` with `bytes_left` one that has made no progress for `after`
+/// seconds (0 = never)? The Downloads warning of docs/specs/queue-automation.md §5.8; a stalled
+/// download has its own class and is not counted again. SQL in `db::queue::no_progress_groups`
+/// states the same.
+pub fn no_progress(
+    class: &str,
+    status: &str,
+    bytes_left: Option<i64>,
+    last_progress_at: i64,
+    now: i64,
+    after: i64,
+) -> bool {
+    after > 0
+        && class == Class::Healthy.as_str()
+        && MOVING_STATUSES.contains(&status)
+        && bytes_left.is_some_and(|b| b > 0)
+        && now - last_progress_at >= after
+}
+
 /// One download: the queue entries that share it.
 #[derive(Debug, Clone)]
 pub struct Group {
@@ -149,9 +172,17 @@ pub struct Group {
     pub blocked_since: Option<i64>,
     /// What the *arr says holds a finished download back.
     pub arr_block: Option<ArrBlock>,
+    /// When a healthy download last moved (latest of its entries), if every entry is on its way
+    /// with bytes left; `None` for a finished, failed, paused or delayed one.
+    pub moving_since: Option<i64>,
 }
 
 impl Group {
+    /// Seconds a healthy download that should be moving has stood still.
+    pub fn idle_for(&self, now: i64) -> Option<i64> {
+        (self.class == Class::Healthy).then_some(self.moving_since).flatten().map(|t| (now - t).max(0))
+    }
+
     pub fn title(&self) -> String {
         let t = self.records.iter().find_map(|r| r.title.clone().filter(|t| !t.is_empty()));
         t.unwrap_or_else(|| format!("queue entry {}", self.records[0].id)).chars().take(300).collect()
@@ -170,7 +201,8 @@ impl Group {
 /// or waiting only if all of them are; else healthy.
 pub fn group(records: Vec<QueueRecord>, seen: &HashMap<i64, Seen>, now: i64, stalled_after: i64) -> Vec<Group> {
     let mut order: Vec<String> = vec![];
-    let mut by_key: HashMap<String, Vec<(QueueRecord, Class, Option<i64>)>> = HashMap::new();
+    type Member = (QueueRecord, Class, Option<i64>, i64);
+    let mut by_key: HashMap<String, Vec<Member>> = HashMap::new();
     for rec in records {
         let Some(s) = seen.get(&rec.id) else { continue };
         let class = class_of(&rec, s, now, stalled_after);
@@ -178,7 +210,7 @@ pub fn group(records: Vec<QueueRecord>, seen: &HashMap<i64, Seen>, now: i64, sta
         if !by_key.contains_key(&key) {
             order.push(key.clone());
         }
-        by_key.entry(key).or_default().push((rec, class, s.blocked_since));
+        by_key.entry(key).or_default().push((rec, class, s.blocked_since, s.last_progress_at));
     }
     order
         .into_iter()
@@ -194,9 +226,13 @@ pub fn group(records: Vec<QueueRecord>, seen: &HashMap<i64, Seen>, now: i64, sta
             };
             let blocked_since =
                 members.iter().map(|m| m.2).collect::<Option<Vec<_>>>().and_then(|v| v.into_iter().max());
+            let moving = members
+                .iter()
+                .all(|m| MOVING_STATUSES.contains(&m.0.status.as_str()) && m.0.bytes_left().is_some_and(|b| b > 0));
+            let moving_since = if moving { members.iter().map(|m| m.3).max() } else { None };
             let records: Vec<QueueRecord> = members.into_iter().map(|m| m.0).collect();
             let arr_block = (class == Class::ImportWait).then(|| arr_block(&records)).flatten();
-            Some(Group { key, records, class, blocked_since, arr_block })
+            Some(Group { key, records, class, blocked_since, arr_block, moving_since })
         })
         .collect()
 }
@@ -332,6 +368,31 @@ mod tests {
         let moving =
             QueueRecord { status: "downloading".into(), tracked_download_state: Some("downloading".into()), ..r };
         assert_eq!(group(vec![moving], &seen, 0, H)[0].arr_block, None);
+    }
+
+    #[test]
+    fn a_download_that_stands_still_is_told_apart_from_one_that_waits_on_purpose() {
+        let mut seen = HashMap::new();
+        let moving = rec(1, "downloading", "downloading", 900.0);
+        let queued = rec(2, "queued", "downloading", 900.0);
+        let paused = rec(3, "paused", "downloading", 900.0);
+        for r in [&moving, &queued, &paused] {
+            seen.insert(r.id, next_seen(None, r, 0));
+        }
+        let idle = |r: &QueueRecord| {
+            let g = group(vec![r.clone()], &seen, 8 * H, 24 * H);
+            g[0].idle_for(8 * H)
+        };
+        assert_eq!(idle(&moving), Some(8 * H));
+        assert_eq!(idle(&queued), Some(8 * H), "a queued download is not stalled, but it is not moving either");
+        assert_eq!(idle(&paused), None, "paused on purpose");
+        // A stalled one has its own class and is not counted twice.
+        assert_eq!(group(vec![moving.clone()], &seen, 25 * H, 24 * H)[0].idle_for(25 * H), None);
+        assert!(no_progress("healthy", "queued", Some(10), 0, 8 * H, 6 * H));
+        assert!(!no_progress("healthy", "queued", Some(10), 0, 8 * H, 0), "0 switches it off");
+        assert!(!no_progress("healthy", "paused", Some(10), 0, 8 * H, 6 * H));
+        assert!(!no_progress("healthy", "queued", Some(0), 0, 8 * H, 6 * H));
+        assert!(!no_progress("stalled", "downloading", Some(10), 0, 8 * H, 6 * H));
     }
 
     #[test]

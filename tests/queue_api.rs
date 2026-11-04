@@ -278,3 +278,50 @@ async fn importing_or_removing_by_hand_makes_an_approved_manual_action() {
     let r = app.send(decide(11, "leave").cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn a_download_without_progress_is_counted_and_flagged_by_the_warning_time() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    let now = predatarr::now();
+    let mut idle = seen_row(7, "d:X", "healthy");
+    (idle.status, idle.last_progress_at, idle.sizeleft, idle.blocked_since) =
+        ("queued".into(), now - 7 * 3600, Some(500), None);
+    let mut paused = seen_row(8, "d:Y", "healthy");
+    (paused.status, paused.last_progress_at, paused.sizeleft, paused.blocked_since) =
+        ("paused".into(), now - 7 * 3600, Some(500), None);
+    let mut fresh = seen_row(9, "d:Z", "healthy");
+    (fresh.status, fresh.last_progress_at, fresh.sizeleft, fresh.blocked_since) =
+        ("downloading".into(), now - 600, Some(500), None);
+    qdb::replace_seen(&app.state.db, inst, &[idle, paused, fresh]).await.unwrap();
+
+    let r = app.send(get("/api/v1/queue/pending").cookie(&cookie)).await;
+    assert_eq!((r.body["proposed"].as_i64(), r.body["no_progress"].as_i64()), (Some(0), Some(1)));
+    let r = app.send(get("/api/v1/queue/entries").cookie(&cookie)).await;
+    let flags: Vec<(i64, bool)> = r
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["queue_id"].as_i64().unwrap(), e["no_progress"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(flags, [(7, true), (8, false), (9, false)]);
+
+    // A shorter warning time catches the fresh one too; 0 switches the warning off.
+    let set = |after: u32| {
+        let s = predatarr::settings::InstanceSettings::default()
+            .patched(&json!({ "queue_mode": "propose", "queue_no_progress_after": after }))
+            .unwrap();
+        sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+            .bind(serde_json::to_string(&s).unwrap())
+            .bind(inst)
+            .execute(&app.state.db)
+    };
+    set(3600).await.unwrap();
+    let r = app.send(get("/api/v1/queue/pending").cookie(&cookie)).await;
+    assert_eq!(r.body["no_progress"], 1, "ten minutes is under an hour");
+    set(0).await.unwrap();
+    let r = app.send(get("/api/v1/queue/pending").cookie(&cookie)).await;
+    assert_eq!(r.body["no_progress"], 0);
+}

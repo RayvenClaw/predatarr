@@ -89,6 +89,9 @@ pub struct HuntStatus {
     pub daily_upgrade_cap: u32,
     /// The *arr download queue size when last checked.
     pub queue_total: Option<i64>,
+    /// Bytes still to download in the *arr queue when last checked (downloads a person left
+    /// alone are included here; the hunt's byte gate leaves them out).
+    pub queue_bytes: Option<i64>,
     pub queue_checked_at: Option<i64>,
     pub last_cycle_at: Option<i64>,
     pub consecutive_failures: i64,
@@ -235,6 +238,7 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         upgrades_downloading: downloading,
         daily_upgrade_cap: settings.daily_upgrade_cap,
         queue_total: hcp.queue_total,
+        queue_bytes: hcp.queue_bytes,
         queue_checked_at: hcp.queue_checked_at,
         last_cycle_at: hcp.last_cycle_at,
         consecutive_failures: hcp.consecutive_failures,

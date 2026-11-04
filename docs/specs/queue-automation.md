@@ -64,9 +64,12 @@ it, "DUAL", "Tri Audio" and unlabelled anime downloads would be removed as
 | `queue_blocked_after` | 6 h (1 h – 30 d) | how long a finished download waits for the *arr's own import before predatarr judges it |
 | `queue_blocklist` | true | blocklist removed releases |
 | `queue_remove_from_client` | true | also remove the download and its data from the download client |
+| `queue_no_progress_after` | 6 h (0 or 1 h – 30 d) | warn about a download that should be moving and made no progress for this long; 0 = no warning (§5.8) |
+| `queue_remove_no_progress` | false | remove such downloads (a *remove* proposal `no_progress`) after `queue_no_progress_remove_after` (§5.8) |
+| `queue_no_progress_remove_after` | 3 d (1 h – 90 d) | time without progress before that removal |
 | `queue_daily_actions` | 25 (1 – 1000) | automatic actions per 24 h, all kinds together (§3.1) |
 | `queue_actions_per_scan` | 10 (1 – 1000) | approved actions run per scan |
-| `queue_mode_import`, `queue_mode_failed`, `queue_mode_stalled`, `queue_mode_unimportable`, `queue_mode_not_upgrade`, `queue_mode_pending_not_upgrade` | `inherit` | how that kind of action is decided (§3.1) |
+| `queue_mode_import`, `queue_mode_failed`, `queue_mode_stalled`, `queue_mode_unimportable`, `queue_mode_not_upgrade`, `queue_mode_pending_not_upgrade`, `queue_mode_no_progress` | `inherit` | how that kind of action is decided (§3.1) |
 
 ### 3.1 Per kind
 
@@ -232,13 +235,48 @@ demand (approval, "scan now").
    Manual actions need the instance's queue automation on (they run in its scans) and never use
    the daily limit. A dismissal never blocks them.
 
+### 5.8 No progress
+
+Downloads that have not moved for hours would look healthy, because a download only counts as
+*stalled* when it is downloading and `queue_stalled_after` (a day) has passed.
+
+A download **should be moving** when every entry of it has the status `downloading`, `warning` or
+`queued` and bytes left; paused (on purpose), delayed, finished and failed ones never count. The
+bytes left come from the scan (§5 step 2: `last_progress_at` moves when they shrink). One that stood
+still for `queue_no_progress_after` and is not yet stalled (class `healthy`) is **without progress**:
+the Downloads table marks it with a "No progress" chip (the entries carry `no_progress`), the
+summary counts it, the navigation's Downloads count adds the number of such downloads to the
+proposals, and the AI API's overview lists "N without progress" among the instance's problems
+(`/queue/pending` carries `no_progress`). It is only a warning; the setting's 0 switches it off. A
+`queue_no_progress` notification is raised once when a download crosses the time (the text names
+nothing). The warning needs the queue scan, so it exists only while `queue_mode` is not `off`.
+
+With `queue_remove_no_progress` (off by default) such a download is proposed for removal, reason
+`no_progress`, after `queue_no_progress_remove_after`, and decided like any removal (its own
+`queue_mode_no_progress`, §3.1): removed from the queue with `queue_blocklist` and
+`queue_remove_from_client`, `skipRedownload=true`. It no longer applies the moment the download
+moves again. A *stalled* download keeps its own rule (`queue_remove_stalled`); this one is for the
+rest, which is why queued downloads are covered too. Paused ones are never touched.
+
+### 5.9 Bytes waiting
+
+`max_queue` (SPEC §5.3) counts entries, so ten tiny downloads and ten season packs weigh the same,
+and a queue can hold terabytes under a limit of entries. `max_queue_gb`
+(default 0 = off, 0 – 100 000) is the same gate in bytes: while the *arr queue still has that many
+GiB to download (the sum of the entries' bytes left; finished ones add none), the cycle sends no
+searches, and manual requests still go. It reads the queue itself, so it works with the download
+manager off, and it leaves out the downloads a person left alone (§5.7), as `max_queue` does. Both
+gates apply when both are set. The instance's `hunt.queue_bytes` is the whole queue's bytes left as
+of the last check (a scan or the gate, migration 0082), shown beside the entry count on the instance
+page and in the AI API's instances.
+
 ## 6. Storage (migration 0007)
 
 - `queue_seen(instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
   last_progress_at, sizeleft, blocked_since, class, note, arr_block, arr_message)`: replaced
   wholesale each scan (`arr_*` since migration 0017).
 - `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
-  reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade|manual_import|manual_remove, item_ids_json, detail_json, state, trigger
+  reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade|no_progress|manual_import|manual_remove, item_ids_json, detail_json, state, trigger
   auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →
   executing → done | failed`; `dismissed`, `expired`. A unique index allows one open action per
   download and kind.
@@ -257,7 +295,8 @@ All need a session or `X-Api-Key`.
 | `POST /api/v1/queue/actions/{id}/dismiss` | proposed → dismissed; audit-logged |
 | `POST /api/v1/queue/actions/{id}/undismiss` | dismissed → expired (`dismissal_undone`), with every other dismissal of that download and kind, so it may be proposed again; 409 `not_dismissed`; audit-logged |
 | `POST /api/v1/queue/entries/{instance}/{queue_id}/decide` | `{"decision": "import" \| "remove" \| "leave" \| "count"}` on the download of that queue entry (§5.7); 409 `queue_off`, `instance_paused` (import, remove), `not_finished` (import), `action_open`; 404 for an entry the last scan didn't see; audit-logged |
-| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`), the open action's reason (`open_action`) and whether a person left it alone (`left`) |
+| `GET /api/v1/queue/pending` | the proposals waiting (`proposed`) and the downloads without progress (`no_progress`), for the navigation's badge |
+| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`), the open action's reason (`open_action`) whether a person left it alone (`left`) and `no_progress` (§5.8) |
 | `POST /api/v1/instances/{id}/queue/scan` | scan now (202; 409 when off or paused) |
 | `GET /api/v1/queue/quality-claims?instance=&verdict=&q=&days=&before=&limit=` | the stored quality claims (§10), newest first, each with its release-name `markers` |
 | `GET /api/v1/queue/quality-claims/summary?instance=&days=&limit=` | the claims grouped by `claimed → file` quality, marker, release group, indexer, and where predatarr's parser disagrees with the *arr's |

@@ -46,6 +46,7 @@ export const EVENTS: { kind: Kind; label: string }[] = [
   { kind: "backup_failed", label: "A scheduled database snapshot failed" },
   { kind: "login_locked", label: "Sign-in or two-factor codes were locked" },
   { kind: "discovery_proposed", label: "Discovery found titles to approve" },
+  { kind: "queue_no_progress", label: "A download in the queue made no progress for a while" },
 ];
 
 const KIND_LABEL: Record<ChannelKind, string> = {

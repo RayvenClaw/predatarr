@@ -65,13 +65,22 @@ function useInstanceFilter() {
 }
 
 /** Which queue entries the table shows: those needing attention, all, or one class. */
-const SHOW = ["attention", "all", "import_wait", "stalled", "failed", "healthy"] as const;
+const SHOW = [
+  "attention",
+  "all",
+  "import_wait",
+  "stalled",
+  "no_progress",
+  "failed",
+  "healthy",
+] as const;
 type Show = (typeof SHOW)[number];
 const SHOW_LABEL: Record<Show, string> = {
   attention: "Needs attention",
   all: "All downloads",
   import_wait: QUEUE_CLASS_LABEL.import_wait ?? "Waiting for import",
   stalled: QUEUE_CLASS_LABEL.stalled ?? "Stalled",
+  no_progress: "No progress",
   failed: QUEUE_CLASS_LABEL.failed ?? "Failed",
   healthy: QUEUE_CLASS_LABEL.healthy ?? "Downloading",
 };
@@ -122,7 +131,12 @@ function useQueueFilter() {
 
 /** A download you chose to leave alone is not something that needs attention. */
 const shows = (show: Show, e: QueueEntry) =>
-  show === "all" || (show === "attention" ? e.class !== "healthy" && !e.left : e.class === show);
+  show === "all" ||
+  (show === "attention"
+    ? (e.class !== "healthy" || e.no_progress) && !e.left
+    : show === "no_progress"
+      ? e.no_progress
+      : e.class === show);
 
 /** Everything a search can match on one entry, lower-cased once. */
 const haystack = (e: QueueEntry) =>
@@ -338,8 +352,8 @@ export function DownloadsPage() {
       [...(entries.data ?? [])].sort(SORTERS[filter.sort]).map((e) => ({ e, text: haystack(e) })),
     [entries.data, filter.sort],
   );
-  const waiting = indexed.filter(({ e }) => e.class !== "healthy" && !e.left);
-  const healthy = indexed.filter(({ e }) => e.class === "healthy").length;
+  const waiting = indexed.filter(({ e }) => (e.class !== "healthy" || e.no_progress) && !e.left);
+  const healthy = indexed.filter(({ e }) => e.class === "healthy" && !e.no_progress).length;
   const needle = filter.q.trim().toLowerCase();
   const matching = useMemo(
     () =>

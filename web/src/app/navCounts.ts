@@ -41,7 +41,8 @@ export function useNavCounts({ fetchStats = true }: { fetchStats?: boolean } = {
       (n, s) => n + (s.statuses.violation ?? 0) + (s.statuses.missing ?? 0),
       0,
     ),
-    downloads: proposed.data?.proposed,
+    // Proposals to decide on, and downloads that stopped moving (a look decides what to do).
+    downloads: proposed.data && proposed.data.proposed + proposed.data.no_progress,
     // The server lists only the states that hold something: none listed here means none.
     upcoming: discovery.data && (discovery.data.counts.proposed ?? 0),
   };

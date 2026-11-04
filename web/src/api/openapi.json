@@ -13961,7 +13961,8 @@
           "class",
           "first_seen_at",
           "last_progress_at",
-          "left"
+          "left",
+          "no_progress"
         ],
         "properties": {
           "arr_block": {
@@ -14015,6 +14016,10 @@
           "left": {
             "type": "boolean",
             "description": "A person chose to leave it alone: it does not count toward the hunt's queue gate."
+          },
+          "no_progress": {
+            "type": "boolean",
+            "description": "It should be moving but made no progress for the instance's warning time\n(`queue_no_progress_after`)."
           },
           "note": {
             "type": [
@@ -16671,6 +16676,14 @@
               }
             ]
           },
+          "queue_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes still to download in the *arr queue when last checked (downloads a person left\nalone are included here; the hunt's byte gate leaves them out)."
+          },
           "queue_checked_at": {
             "type": [
               "integer",
@@ -18053,6 +18066,13 @@
             "default": 10,
             "minimum": 0
           },
+          "max_queue_gb": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Skip a cycle while the *arr queue still has this many GiB to download (0 disables;\n0 – 100 000). Counts bytes, where `max_queue` counts entries.",
+            "default": 0,
+            "minimum": 0
+          },
           "monitored_only": {
             "type": "boolean",
             "default": true
@@ -18106,6 +18126,11 @@
             "description": "How imports (`better_download`, `arr_upgrade`) are decided; `inherit` follows `queue_mode`.",
             "default": "inherit"
           },
+          "queue_mode_no_progress": {
+            "$ref": "#/components/schemas/ReasonMode",
+            "description": "How removals of downloads that made no progress are decided.",
+            "default": "inherit"
+          },
           "queue_mode_not_upgrade": {
             "$ref": "#/components/schemas/ReasonMode",
             "description": "How removals of finished downloads that are no upgrade are decided.",
@@ -18126,6 +18151,20 @@
             "description": "How removals of finished downloads that can't be imported are decided.",
             "default": "inherit"
           },
+          "queue_no_progress_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds without progress before a download in the *arr queue is shown with a warning\n(3 600 – 2 592 000; 0 switches the warning off). Only warns: nothing is removed.",
+            "default": 21600,
+            "minimum": 0
+          },
+          "queue_no_progress_remove_after": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds without progress before such a download is removed (3 600 – 7 776 000).",
+            "default": 259200,
+            "minimum": 0
+          },
           "queue_not_upgrade_trust_arr": {
             "type": "boolean",
             "description": "Act on the *arr's own \"Not an upgrade for existing … file(s)\" at once, without waiting\nfor `queue_blocked_after` or for predatarr's own comparison to agree, and always\nblocklist the release. Only with `queue_remove_not_upgrade`.",
@@ -18145,6 +18184,11 @@
             "type": "boolean",
             "description": "Also remove the download (and its data) from the download client.",
             "default": true
+          },
+          "queue_remove_no_progress": {
+            "type": "boolean",
+            "description": "Remove downloads that made no progress for `queue_no_progress_remove_after` and are not\nyet counted as stalled (queued ones, or any when `queue_stalled_after` is longer).",
+            "default": false
           },
           "queue_remove_not_upgrade": {
             "type": "boolean",
@@ -18751,7 +18795,8 @@
           "usenet_back",
           "backup_failed",
           "login_locked",
-          "discovery_proposed"
+          "discovery_proposed",
+          "queue_no_progress"
         ]
       },
       "KindStatsOut": {
@@ -20605,9 +20650,15 @@
         "type": "object",
         "description": "How many proposals wait for a decision.",
         "required": [
-          "proposed"
+          "proposed",
+          "no_progress"
         ],
         "properties": {
+          "no_progress": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Downloads that made no progress for the instance's warning time (`queue_no_progress_after`)."
+          },
           "proposed": {
             "type": "integer",
             "format": "int64"

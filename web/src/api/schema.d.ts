@@ -4202,6 +4202,11 @@ export interface components {
             /** @description A person chose to leave it alone: it does not count toward the hunt's queue gate. */
             left: boolean;
             /**
+             * @description It should be moving but made no progress for the instance's warning time
+             *     (`queue_no_progress_after`).
+             */
+            no_progress: boolean;
+            /**
              * @description Why predatarr is holding back, if it looked: `waiting`, `no_files`,
              *     `listing_failed`, `rejected_by_arr`, `not_matched`, `no_target`,
              *     `current_meets_target`, `language_unverified`, `no_improvement`…, or why a judged
@@ -5127,6 +5132,12 @@ export interface components {
             /** @description Error code of the last cycle, if it failed (e.g. `instance_auth_failed`). */
             last_cycle_error?: string | null;
             outstanding?: components["schemas"]["HuntOut"] | null;
+            /**
+             * Format: int64
+             * @description Bytes still to download in the *arr queue when last checked (downloads a person left
+             *     alone are included here; the hunt's byte gate leaves them out).
+             */
+            queue_bytes?: number | null;
             /** Format: int64 */
             queue_checked_at?: number | null;
             /**
@@ -5853,6 +5864,13 @@ export interface components {
              * @default 10
              */
             max_queue: number;
+            /**
+             * Format: int32
+             * @description Skip a cycle while the *arr queue still has this many GiB to download (0 disables;
+             *     0 – 100 000). Counts bytes, where `max_queue` counts entries.
+             * @default 0
+             */
+            max_queue_gb: number;
             /** @default true */
             monitored_only: boolean;
             /** @default least_recently_searched */
@@ -5900,6 +5918,11 @@ export interface components {
              */
             queue_mode_import: components["schemas"]["ReasonMode"];
             /**
+             * @description How removals of downloads that made no progress are decided.
+             * @default inherit
+             */
+            queue_mode_no_progress: components["schemas"]["ReasonMode"];
+            /**
              * @description How removals of finished downloads that are no upgrade are decided.
              * @default inherit
              */
@@ -5919,6 +5942,19 @@ export interface components {
              * @default inherit
              */
             queue_mode_unimportable: components["schemas"]["ReasonMode"];
+            /**
+             * Format: int32
+             * @description Seconds without progress before a download in the *arr queue is shown with a warning
+             *     (3 600 – 2 592 000; 0 switches the warning off). Only warns: nothing is removed.
+             * @default 21600
+             */
+            queue_no_progress_after: number;
+            /**
+             * Format: int32
+             * @description Seconds without progress before such a download is removed (3 600 – 7 776 000).
+             * @default 259200
+             */
+            queue_no_progress_remove_after: number;
             /**
              * @description Act on the *arr's own "Not an upgrade for existing … file(s)" at once, without waiting
              *     for `queue_blocked_after` or for predatarr's own comparison to agree, and always
@@ -5943,6 +5979,12 @@ export interface components {
              * @default true
              */
             queue_remove_from_client: boolean;
+            /**
+             * @description Remove downloads that made no progress for `queue_no_progress_remove_after` and are not
+             *     yet counted as stalled (queued ones, or any when `queue_stalled_after` is longer).
+             * @default false
+             */
+            queue_remove_no_progress: boolean;
             /**
              * @description Remove finished downloads the *arr calls no upgrade ("Not a Custom
              *     Format upgrade…") when predatarr finds them no better either.
@@ -6190,7 +6232,7 @@ export interface components {
          * @description What can be notified about. Each channel picks its own.
          * @enum {string}
          */
-        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed";
+        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -6886,6 +6928,11 @@ export interface components {
         };
         /** @description How many proposals wait for a decision. */
         PendingOut: {
+            /**
+             * Format: int64
+             * @description Downloads that made no progress for the instance's warning time (`queue_no_progress_after`).
+             */
+            no_progress: number;
             /** Format: int64 */
             proposed: number;
         };

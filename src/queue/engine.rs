@@ -62,6 +62,8 @@ pub mod reason {
     pub const MANUAL_IMPORT: &str = "manual_import";
     /// A person chose to remove a download predatarr made no proposal for.
     pub const MANUAL_REMOVE: &str = "manual_remove";
+    /// A download that should be moving made no progress for `queue_no_progress_remove_after`.
+    pub const NO_PROGRESS: &str = "no_progress";
 }
 
 pub fn action_for(reason: &str) -> &'static str {
@@ -103,6 +105,15 @@ pub(crate) async fn fetch_queue(client: &ArrClient) -> Result<Vec<QueueRecord>, 
 fn unique(records: impl IntoIterator<Item = QueueRecord>) -> Vec<QueueRecord> {
     let mut ids = HashSet::new();
     records.into_iter().filter(|r| ids.insert(r.id)).collect()
+}
+
+/// Bytes still to download over `records`, leaving out the downloads in `left` (by group key).
+pub(crate) fn bytes_waiting(records: &[QueueRecord], left: &HashSet<String>) -> i64 {
+    records
+        .iter()
+        .filter(|r| left.is_empty() || !left.contains(&r.group_key()))
+        .filter_map(QueueRecord::bytes_left)
+        .fold(0_i64, i64::saturating_add)
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -644,6 +655,7 @@ pub async fn run(
     // The instance's queue figure: otherwise only the max_queue gate wrote it, so with that gate
     // off it showed a count from days ago.
     crate::db::hunts::record_queue(&deps.db, inst.id, records.len() as i64, now).await?;
+    crate::db::hunts::record_queue_bytes(&deps.db, inst.id, bytes_waiting(&records, &HashSet::new())).await?;
     let result = scan(&Env { deps, inst, client, settings, ctx: &ctx }, records, now).await;
     // Every scan rewrites what the Downloads page shows and may expire actions, also one an
     // error cut short, so tell it each time.
@@ -680,7 +692,27 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
     let mut judged = 0;
     for g in &groups {
         let offer = Offer { deps, inst, settings, g, now };
+        // Told once, when a download that should be moving has stood still for the warning time.
+        let after = i64::from(settings.queue_no_progress_after);
+        if after > 0
+            && let Some(idle) = g.idle_for(now)
+            && idle >= after
+            && g.records
+                .first()
+                .and_then(|r| prev.get(&r.id))
+                .is_none_or(|p| p.last_seen_at - p.last_progress_at < after)
+        {
+            crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::QueueNoProgress).instance(inst.id));
+        }
         match g.class {
+            Class::Healthy
+                if settings.queue_remove_no_progress
+                    && g.idle_for(now).is_some_and(|t| t >= i64::from(settings.queue_no_progress_remove_after)) =>
+            {
+                let mut detail = evidence(g, now, &seen);
+                detail["waited_secs"] = json!(g.idle_for(now));
+                report.proposed += offer.make(reason::NO_PROGRESS, &[], detail, &mut daily_left).await? as usize;
+            }
             Class::Healthy if settings.queue_precheck_downloads && in_progress(g) => {
                 match precheck(deps, inst, ctx, client.kind, g).await? {
                     Precheck::Remove(files) => {
@@ -873,7 +905,7 @@ async fn reconcile(
             None => {
                 qdb::transition(&deps.db, a.id, open, state::EXPIRED, Some("gone_from_queue"), now).await?;
             }
-            Some(g) if !still_applies(&a.reason, g, settings) => {
+            Some(g) if !still_applies(&a.reason, g, settings, now) => {
                 qdb::transition(&deps.db, a.id, open, state::EXPIRED, Some("no_longer_applies"), now).await?;
             }
             Some(_) if a.state == state::EXECUTING && now - a.updated_at > STUCK_EXECUTING => {
@@ -926,7 +958,7 @@ fn trust_not_upgrade(s: &InstanceSettings, g: &Group) -> bool {
 }
 
 /// Does the download still fall under `reason`, and is that still switched on?
-fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
+fn still_applies(reason: &str, g: &Group, s: &InstanceSettings, now: i64) -> bool {
     match reason {
         reason::FAILED => g.class == Class::Failed && s.queue_remove_failed,
         reason::STALLED => g.class == Class::Stalled && s.queue_remove_stalled,
@@ -936,6 +968,10 @@ fn still_applies(reason: &str, g: &Group, s: &InstanceSettings) -> bool {
         }
         reason::UNIMPORTABLE => g.class == Class::ImportWait && s.queue_remove_unimportable,
         reason::PENDING_NOT_UPGRADE => in_progress(g) && s.queue_precheck_downloads,
+        reason::NO_PROGRESS => {
+            s.queue_remove_no_progress
+                && g.idle_for(now).is_some_and(|t| t >= i64::from(s.queue_no_progress_remove_after))
+        }
         // A person's own decision holds as long as the download is there to act on.
         reason::MANUAL_IMPORT => g.class == Class::ImportWait,
         reason::MANUAL_REMOVE => true,
@@ -1019,7 +1055,7 @@ struct Env<'a> {
 
 async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Report) -> Result<Outcome, SyncError> {
     let Env { deps, inst, client, settings, ctx } = *env;
-    if !still_applies(&action.reason, g, settings) {
+    if !still_applies(&action.reason, g, settings, crate::now()) {
         return Ok(Outcome::Expired("no_longer_applies"));
     }
     match action.reason.as_str() {

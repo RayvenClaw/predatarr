@@ -790,6 +790,19 @@ pub async fn record_queue(db: &SqlitePool, instance_id: i64, total: i64, now: i6
     Ok(())
 }
 
+/// Remember the bytes still to download in the instance's queue (queue-automation spec §5.9).
+pub async fn record_queue_bytes(db: &SqlitePool, instance_id: i64, bytes: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO checkpoint (instance_id, queue_bytes) VALUES (?, ?)
+         ON CONFLICT (instance_id) DO UPDATE SET queue_bytes = excluded.queue_bytes",
+    )
+    .bind(instance_id)
+    .bind(bytes)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Record a cycle; `error` is the error code of a failed one.
 pub async fn record_cycle(db: &SqlitePool, instance_id: i64, now: i64, error: Option<&str>) -> Result<(), sqlx::Error> {
     let ok = error.is_none();
@@ -826,6 +839,7 @@ pub struct HuntCheckpoint {
     pub history_since: Option<i64>,
     pub queue_total: Option<i64>,
     pub queue_checked_at: Option<i64>,
+    pub queue_bytes: Option<i64>,
     pub last_cycle_at: Option<i64>,
     pub consecutive_failures: i64,
     pub last_cycle_error: Option<String>,
@@ -833,7 +847,7 @@ pub struct HuntCheckpoint {
 
 pub async fn hunt_checkpoint(db: &SqlitePool, instance_id: i64) -> Result<HuntCheckpoint, sqlx::Error> {
     Ok(sqlx::query_as(
-        "SELECT history_since, queue_total, queue_checked_at, last_cycle_at, consecutive_failures, last_cycle_error
+        "SELECT history_since, queue_total, queue_checked_at, queue_bytes, last_cycle_at, consecutive_failures, last_cycle_error
          FROM checkpoint WHERE instance_id = ?",
     )
     .bind(instance_id)

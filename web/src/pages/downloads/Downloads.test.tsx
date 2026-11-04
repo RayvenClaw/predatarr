@@ -95,6 +95,7 @@ function entry(id: number, over: Partial<QueueEntry> = {}): QueueEntry {
     bytes_left: 0,
     open_action: null,
     left: false,
+    no_progress: false,
     ...over,
   };
 }
@@ -1475,6 +1476,41 @@ describe("downloads page", () => {
     await waitFor(() => expect(api.find("POST", "/queue/actions/4/undismiss")).toHaveLength(1));
   });
 
+  it("warns about a download that made no progress and counts it", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1, {
+            title: "Stuck",
+            class: "healthy",
+            status: "queued",
+            note: null,
+            bytes_left: 5e9,
+            no_progress: true,
+          }),
+          entry(2, {
+            title: "Moving",
+            class: "healthy",
+            status: "downloading",
+            note: null,
+            bytes_left: 5e9,
+          }),
+        ],
+      },
+    });
+    renderDownloads();
+    const rows = await queueRows();
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0] as HTMLElement).getByText("No progress")).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText("Made no progress for a while")).toBeTruthy();
+    const summary = screen.getByRole("group", { name: "Queue summary" });
+    expect(within(summary).getByText("no progress").textContent).toBe("1 no progress");
+    expect(within(summary).getByText("downloading").textContent).toBe("1 downloading");
+  });
+
   it("selects every proposal of one kind for a bulk decision", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [on()] },
@@ -1655,7 +1691,7 @@ describe("a decision without the live stream", () => {
         body: c.url.searchParams.get("state") === "proposed" ? [action(5)] : [],
       }),
       "GET /queue/entries": { status: 200, body: [] },
-      "GET /queue/pending": { status: 200, body: { proposed: 1 } },
+      "GET /queue/pending": { status: 200, body: { proposed: 1, no_progress: 0 } },
       "GET /discovery/status": { status: 200, body: { counts: {} } },
       "POST /queue/actions/{id}/dismiss": { status: 200, body: action(5, { state: "dismissed" }) },
     });

@@ -444,7 +444,7 @@ describe("getting started", () => {
         status: 200,
         body: [{ instance_id: 3, statuses: { violation: 2, missing: 1 }, kinds: {}, blocked: 0 }],
       },
-      "GET /queue/pending": { status: 200, body: { proposed: 0 } },
+      "GET /queue/pending": { status: 200, body: { proposed: 0, no_progress: 0 } },
     });
     renderPage(<DashboardPage />);
     const waiting = await screen.findByRole("link", { name: /^3 below target or without a file/ });
@@ -456,7 +456,7 @@ describe("getting started", () => {
     mockApi({
       "GET /instances": { status: 200, body: [instance({ id: 3, name: "Movies" })] },
       "GET /stats": { status: 200, body: [counts(3, 0)] },
-      "GET /queue/pending": { status: 200, body: { proposed: 0 } },
+      "GET /queue/pending": { status: 200, body: { proposed: 0, no_progress: 0 } },
       "GET /discovery/status": { status: 200, body: { counts: {} } },
     });
     renderPage(<DashboardPage />);

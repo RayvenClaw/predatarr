@@ -277,7 +277,9 @@ export function ActionCard({
           )}
           {ev.waitedSecs != null && ev.waitedSecs > 0 && (
             <span className={ui.muted}>
-              {a.reason === "stalled" ? "No progress for" : "Waiting for"}{" "}
+              {a.reason === "stalled" || a.reason === "no_progress"
+                ? "No progress for"
+                : "Waiting for"}{" "}
               {formatDuration(ev.waitedSecs)}
             </span>
           )}

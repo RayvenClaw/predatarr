@@ -207,6 +207,7 @@ export const QUEUE_REASON_LABEL: Record<string, string> = {
   unimportable: "Remove a download that can't be imported",
   not_upgrade: "Remove a download the *arr calls no upgrade",
   pending_not_upgrade: "Remove a download that would be no upgrade",
+  no_progress: "Remove a download that made no progress",
   manual_import: "Import a download anyway (you chose it)",
   manual_remove: "Remove a download (you chose it)",
 };

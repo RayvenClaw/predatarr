@@ -277,7 +277,7 @@ to SSE.
 
 ### 5.3 Dispatch
 
-- Skip the cycle if `queue/status.totalCount ≥ max_queue`.
+- Skip the cycle if `queue/status.totalCount ≥ max_queue`, or if the queue still has `max_queue_gb` GiB or more to download (queue-automation §5.9).
 - Skip if the hourly or daily search units are exhausted. Windows are sliding and computed from
   persisted hunt rows, so they survive restarts.
 - At most **one outstanding predatarr command per instance**. The next batch waits until the
@@ -326,6 +326,7 @@ A grab or import for the item in history after `dispatched_at` is attributed to 
 | `hourly_search_cap` / `daily_search_cap` | 20 / 200 | 1 – 1000 / 1 – 10000 |
 | `daily_upgrade_cap` | 50 | 1 – 10000 (real upgrades per 24 h, §5.2) |
 | `max_queue` | 10 | 0 – 1000 (0 disables gate) |
+| `max_queue_gb` | 0 | 0 – 100 000 GiB still to download in the queue (0 disables gate; queue-automation §5.9) |
 | `item_cooldown` | 7 d | 1 h – 365 d |
 | `max_attempts` | 3 | 1 – 20 |
 | `exhausted_retry_after` | 30 d | 0 (never) – 365 d |

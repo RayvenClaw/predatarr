@@ -40,6 +40,7 @@ describe("hunt status block", () => {
         upgrades_downloading: 4,
         daily_upgrade_cap: 50,
         queue_total: 12,
+        queue_bytes: 3 * 1024 ** 4,
         queue_checked_at: null,
         last_cycle_at: null,
         consecutive_failures: 3,
@@ -73,7 +74,11 @@ describe("hunt status block", () => {
     expect(upgrades.getAttribute("aria-valuetext")).toMatch(/ upgrades$/);
     expect(upgrades.getAttribute("aria-valuemax")).toBe("50");
     expect(screen.getByText("50 / 50 · 4 still downloading · limit reached")).toBeTruthy();
-    expect(screen.getByText(/12 in the \*arr queue · hunting waits for the queue/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /12 in the \*arr queue · 3.0 TB still to download · hunting waits for the queue/,
+      ),
+    ).toBeTruthy();
     expect(screen.getByText(/Movie search: Heat/)).toBeTruthy();
     expect(screen.getByText("Last hunt cycle failed (3 times in a row)")).toBeTruthy();
     expect(screen.getByText("Could not reach the instance.")).toBeTruthy();

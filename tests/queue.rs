@@ -1366,3 +1366,34 @@ async fn a_better_file_matched_by_id_is_imported_only_under_one_of_the_items_nam
     assert!(q.arr.posts().is_empty(), "nothing imported");
     assert_eq!(notes(&q).await[&11].as_deref(), Some("name_mismatch"));
 }
+
+#[tokio::test]
+async fn a_download_that_stands_still_is_removed_only_when_asked_and_never_while_paused() {
+    let q = Q::new().await;
+    let entry = |id: i64, dl: &str, status: &str| {
+        json!({
+            "id": id, "downloadId": dl, "movieId": 8, "title": format!("Slow.{dl}"), "status": status,
+            "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading", "size": 100.0, "sizeleft": 50.0
+        })
+    };
+    q.arr.set(|s| s.queue = vec![entry(31, "Q1", "queued"), entry(32, "P1", "paused")]);
+    let off = on(json!({ "queue_stalled_after": 30 * 86_400 }));
+    q.scan(off.clone(), 0).await;
+    assert_eq!(q.scan(off, 4 * 24 * HOUR).await.proposed, 0, "off unless asked for");
+
+    let asked = on(json!({ "queue_stalled_after": 30 * 86_400, "queue_remove_no_progress": true }));
+    // Two days is short of the three the setting waits for.
+    assert_eq!(q.scan(asked.clone(), 2 * 24 * HOUR).await.proposed, 0);
+    let r = q.scan(asked.clone(), 4 * 24 * HOUR + 60).await;
+    assert_eq!(r.proposed, 1, "{r:?}");
+    let a = q.actions().await;
+    assert_eq!((a[0].reason.as_str(), a[0].action.as_str(), a[0].title.as_str()), ("no_progress", "remove", "Slow.Q1"));
+    let detail: Value = serde_json::from_str(&a[0].detail_json).unwrap();
+    assert!(detail["waited_secs"].as_i64().unwrap() >= 4 * 24 * 3600);
+
+    // It moves again: the proposal no longer holds.
+    q.arr.set(|s| s.queue[0]["sizeleft"] = json!(40.0));
+    q.scan(asked, 4 * 24 * HOUR + 120).await;
+    let a = q.actions().await;
+    assert_eq!((a[0].state.as_str(), a[0].error.as_deref()), ("expired", Some("no_longer_applies")));
+}

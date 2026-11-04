@@ -611,3 +611,17 @@ pub async fn left_entries(db: &SqlitePool, instance_id: i64) -> Result<i64, sqlx
     .fetch_one(db)
     .await
 }
+
+/// Downloads of the instance that should be moving and made no progress since `cutoff`
+/// (`queue::classify::no_progress`, spec §5.8).
+pub async fn no_progress_groups(db: &SqlitePool, instance_id: i64, cutoff: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT group_key) FROM queue_seen
+         WHERE instance_id = ? AND class = 'healthy' AND status IN ('downloading', 'warning', 'queued')
+           AND sizeleft > 0 AND last_progress_at <= ?",
+    )
+    .bind(instance_id)
+    .bind(cutoff)
+    .fetch_one(db)
+    .await
+}
