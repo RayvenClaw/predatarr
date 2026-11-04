@@ -23,7 +23,7 @@ export const shelf = (progress: readonly EntryProgress[]) =>
   progress.filter((p) => !p.watched && p.seconds > 0).slice(0, SHELF_MAX);
 
 /** "41:12 of 2:01:30", or just the position when the length is not known. */
-export function where(p: EntryProgress): string {
+export function where(p: Pick<EntryProgress, "seconds" | "duration">): string {
   const clock = (n: number) => {
     const s = Math.max(0, Math.floor(n));
     const h = Math.floor(s / 3600);

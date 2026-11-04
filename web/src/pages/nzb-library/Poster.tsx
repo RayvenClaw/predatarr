@@ -3,7 +3,7 @@ import { baseUrl } from "../../api/client";
 import type { NzbEntry } from "./model";
 import s from "./NzbLibrary.module.css";
 
-export const posterUrl = (e: NzbEntry) =>
+export const posterUrl = (e: Pick<NzbEntry, "id" | "poster_version">) =>
   e.poster_version ? `${baseUrl()}/api/v1/nzb-library/${e.id}/poster?v=${e.poster_version}` : null;
 
 /**
