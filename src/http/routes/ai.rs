@@ -608,7 +608,7 @@ async fn index(principal: Principal) -> Json<Value> {
     };
     Json(json!({
         "name": "predatarr AI API",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": crate::version::VERSION,
         "read_only": true,
         "key": key,
         "auth": "Authorization: Bearer <ai key>  (or X-Api-Key: <ai key>). Create keys in Settings, AI keys.",

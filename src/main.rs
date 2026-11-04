@@ -187,7 +187,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Version => {
-            println!("predatarr {}", env!("CARGO_PKG_VERSION"));
+            println!("predatarr {}", predatarr::version::VERSION);
             Ok(())
         }
         Command::GenKey => {
@@ -368,12 +368,12 @@ async fn serve() -> Result<()> {
             .await
             .context("PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE: cannot load a PEM certificate chain and key")?;
         let plain = plain.then_some((plain_nets, plain_conns));
-        tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = true, plain_http = plain.is_some(), "listening");
+        tracing::info!(%bind, version = predatarr::version::VERSION, commit = predatarr::version::COMMIT.unwrap_or("-"), tls = true, plain_http = plain.is_some(), "listening");
         let acceptor = predatarr::listener::SniffAcceptor::new(config, plain);
         predatarr::tls::watch(acceptor.handle(), cert, key, predatarr::tls::WATCH_EVERY);
         predatarr::listener::serve(listener, Some(acceptor), app, limits, stop).await;
     } else {
-        tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
+        tracing::info!(%bind, version = predatarr::version::VERSION, commit = predatarr::version::COMMIT.unwrap_or("-"), tls = false, "listening");
         predatarr::listener::serve(listener, None, app, limits, stop).await;
     }
     tracing::info!("server stopped; writing out pending counters");

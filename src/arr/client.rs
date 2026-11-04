@@ -322,7 +322,7 @@ impl HttpClient {
             .read_timeout(read_stall)
             .tcp_keepalive(TCP_KEEPALIVE)
             .dns_resolver(Arc::new(GuardedResolver(refused)))
-            .user_agent(concat!("predatarr/", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("predatarr/{}", crate::version::VERSION))
             .pool_idle_timeout(Duration::from_secs(60));
         if let Some(url) = proxy_url {
             builder = builder.proxy(reqwest::Proxy::all(url).map_err(|_| "the proxy URL is not usable")?);

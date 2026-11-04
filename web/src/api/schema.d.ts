@@ -10088,6 +10088,8 @@ export interface components {
             purge_before_hunt: boolean;
         };
         SystemStatus: {
+            /** @description The commit the image was built from (12 characters), when the build said. */
+            commit?: string | null;
             /** Format: int64 */
             db_size_bytes: number;
             disk?: components["schemas"]["Disk"] | null;

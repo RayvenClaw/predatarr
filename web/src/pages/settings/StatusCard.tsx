@@ -37,6 +37,12 @@ export function StatusCard() {
           <dl className={s.facts}>
             <dt>Version</dt>
             <dd>{d.version}</dd>
+            {d.commit && (
+              <>
+                <dt>Build</dt>
+                <dd>{d.commit}</dd>
+              </>
+            )}
             <dt>Running for</dt>
             <dd>{formatDuration(d.uptime_seconds)}</dd>
             <dt>Database size</dt>

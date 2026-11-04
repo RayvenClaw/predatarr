@@ -53,7 +53,7 @@ impl Endpoints {
             fribb: url("https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-mini.json"),
             tvmaze: url("https://api.tvmaze.com/schedule/full"),
             wikidata: url("https://query.wikidata.org/sparql"),
-            agent: concat!("predatarr/", env!("CARGO_PKG_VERSION")).to_owned(),
+            agent: format!("predatarr/{}", crate::version::VERSION),
             pace: true,
         }
     }

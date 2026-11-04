@@ -660,8 +660,8 @@ impl Titles {
 
     pub(crate) fn user_agent(&self) -> String {
         match &self.contact {
-            Some(c) => format!("predatarr/{} ({c})", env!("CARGO_PKG_VERSION")),
-            None => format!("predatarr/{}", env!("CARGO_PKG_VERSION")),
+            Some(c) => format!("predatarr/{} ({c})", crate::version::VERSION),
+            None => format!("predatarr/{}", crate::version::VERSION),
         }
     }
 

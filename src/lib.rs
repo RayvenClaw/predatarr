@@ -40,6 +40,7 @@ pub mod tls;
 pub mod totp;
 pub mod usenet;
 pub mod users;
+pub mod version;
 pub mod vfs;
 pub mod vpn;
 pub mod webhook;

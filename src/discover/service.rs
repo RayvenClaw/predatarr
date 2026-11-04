@@ -270,7 +270,7 @@ impl Discovery {
     pub fn set_contact(&self, contact: Option<&str>) {
         if let Some(c) = contact {
             let mut e = self.endpoints();
-            e.agent = format!("predatarr/{} ({c})", env!("CARGO_PKG_VERSION"));
+            e.agent = format!("predatarr/{} ({c})", crate::version::VERSION);
             self.set_endpoints(e);
         }
     }

@@ -28891,6 +28891,13 @@
           "problems"
         ],
         "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit the image was built from (12 characters), when the build said."
+          },
           "db_size_bytes": {
             "type": "integer",
             "format": "int64"

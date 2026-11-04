@@ -29,8 +29,11 @@ COPY .cargo .cargo
 COPY Cargo.toml Cargo.lock ./
 COPY migrations migrations
 COPY src src
+# What this build is, shown in the status page and by `--version` (src/version.rs reads them at compile time).
+ARG VERSION=
+ARG COMMIT=
 # musl targets link statically, so the binary needs nothing from the image it runs in.
-RUN cargo build --release --locked \
+RUN PREDATARR_VERSION="$VERSION" PREDATARR_COMMIT="$COMMIT" cargo build --release --locked \
  && mkdir /data
 # A child of what is copied, because COPY gives the directory it is told to create default modes.
 RUN mkdir -p -m 755 /image && mkdir -m 1777 /image/tmp
@@ -39,6 +42,11 @@ RUN mkdir -p -m 755 /image && mkdir -m 1777 /image/tmp
 # the user is a number, so no CA bundle, time zones or passwd file are needed. Docker adds /dev and
 # the resolver files itself.
 FROM scratch
+ARG VERSION=
+ARG COMMIT=
+LABEL org.opencontainers.image.title="predatarr" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.revision="$COMMIT"
 COPY --from=build /src/target/release/predatarr /predatarr
 COPY --from=web /web/dist /web
 # An empty /data owned by the runtime user; named volumes inherit it.

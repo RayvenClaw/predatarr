@@ -19,6 +19,8 @@ pub struct Health {
 #[derive(Serialize, ToSchema)]
 pub struct SystemStatus {
     pub version: &'static str,
+    /// The commit the image was built from (12 characters), when the build said.
+    pub commit: Option<&'static str>,
     pub uptime_seconds: u64,
     pub db_size_bytes: i64,
     /// The newest database migration applied.
@@ -101,7 +103,8 @@ pub async fn status(State(st): State<AppState>, _: Principal) -> Result<Json<Sys
     let migration_snapshots =
         snapshots.unwrap_or_default().into_iter().map(|(name, bytes)| SnapshotOut { name, bytes }).collect();
     Ok(Json(SystemStatus {
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::version::VERSION,
+        commit: crate::version::short_commit(),
         uptime_seconds: st.started.elapsed().as_secs(),
         db_size_bytes,
         schema_version: schema_version.unwrap_or(0),
