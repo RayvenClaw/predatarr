@@ -3781,6 +3781,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/watch/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The saved NZBs this principal stopped part way through, newest first, at most eight: the data of
+         *     the Continue watching row on the dashboard. Empty when there is nothing to continue.
+         */
+        get: operations["continue_watching"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/watch/progress": {
         parameters: {
             query?: never;
@@ -4073,6 +4093,13 @@ export interface components {
             id: number;
             target?: string | null;
         };
+        BackupCache: {
+            /**
+             * Format: int64
+             * @description Minutes, or `null` for no maximum age.
+             */
+            max_age_minutes?: number | null;
+        };
         /** @description A notification channel without its address, token, password or recipients. */
         BackupChannel: {
             enabled: boolean;
@@ -4080,6 +4107,22 @@ export interface components {
             kind: string;
             /** @description Restore matches an existing channel by this name and kind, and sets its events and switch. */
             name: string;
+        };
+        /** @description A key for another tool, without the key. */
+        BackupClient: {
+            /** @description Category ids; empty = every category. */
+            categories: number[];
+            enabled: boolean;
+            /** Format: int64 */
+            grabs_per_day?: number | null;
+            /** @description Names of the indexers it may use; empty = every enabled one. */
+            indexers: string[];
+            /** Format: int64 */
+            min_seeders: number;
+            /** @description Restore matches an existing client by this name (case-insensitive). */
+            name: string;
+            /** Format: int64 */
+            requests_per_minute: number;
         };
         /** @description An indexer without its API key and outbound proxy. */
         BackupIndexer: {
@@ -4095,6 +4138,7 @@ export interface components {
             enabled: boolean;
             /** Format: int64 */
             grabs_per_day?: number | null;
+            grabs_unit?: string | null;
             /** @description Searched by title because it ignores ids; absent (in older backups too) = no. */
             ignores_ids?: boolean;
             links: components["schemas"]["BackupLink"][];
@@ -4110,12 +4154,19 @@ export interface components {
             /** Format: int64 */
             queries_per_day?: number | null;
             /**
+             * @description What the daily query and grab limits count over: `day`, `rolling` or `hour`. Absent (older
+             *     backups) keeps what is set here.
+             */
+            queries_unit?: string | null;
+            /**
              * Format: int64
              * @description Minutes between RSS prefetches; absent (in older backups too) = off.
              */
             rss_prefetch_minutes?: number | null;
             /** Format: int64 */
             timeout_s: number;
+            /** @description Whether the limits the indexer reports in its caps apply. */
+            use_reported_limits?: boolean | null;
         };
         BackupInstance: {
             /** @description Informational. Restore never changes the URL or the API key. */
@@ -4126,7 +4177,11 @@ export interface components {
             kind: components["schemas"]["ArrKind"];
             /** @description Restore matches an existing instance by this name (case-insensitive). */
             name: string;
+            /** @description Original languages the user set per title. */
+            original_languages?: components["schemas"]["BackupOriginal"][];
             overrides: components["schemas"]["BackupOverride"][];
+            /** @description Series the user ignored as a whole (Sonarr). */
+            series_ignores?: components["schemas"]["BackupSeriesIgnore"][];
             settings: components["schemas"]["InstanceSettings"];
             /** @description Targets for one series type, after the overrides and before the default (Sonarr). */
             type_defaults?: components["schemas"]["BackupTypeDefault"][];
@@ -4148,6 +4203,14 @@ export interface components {
             tags?: string[];
             /** @description Older backups have no such field: on, as every link was then. */
             titles_expand?: boolean;
+        };
+        /** @description An original language the user set for a title. */
+        BackupOriginal: {
+            /** Format: int64 */
+            arr_id: number;
+            /** @description `movie` or `series`. */
+            kind: string;
+            lang: string;
         };
         BackupOverride: {
             series_type?: components["schemas"]["SeriesType"] | null;
@@ -4173,6 +4236,21 @@ export interface components {
              * @description 0 = primary, 1 = backup.
              */
             priority: number;
+            /**
+             * Format: int64
+             * @description Days of the quota's period.
+             */
+            quota_days?: number | null;
+            /**
+             * Format: int64
+             * @description Gigabytes per period, 0 = no quota; absent (older backups) keeps the quota here.
+             */
+            quota_gb?: number | null;
+            /**
+             * Format: int64
+             * @description Days of posts the provider keeps, 0 = not stated.
+             */
+            retention_days?: number | null;
             username: string;
         };
         BackupRule: {
@@ -4180,8 +4258,39 @@ export interface components {
             /** Format: int64 */
             position: number;
         };
+        /** @description A series the user ignored as a whole. */
+        BackupSeriesIgnore: {
+            reason?: string | null;
+            /** Format: int64 */
+            series_arr_id: number;
+            /**
+             * Format: int64
+             * @description Unix seconds; absent = for good.
+             */
+            until?: number | null;
+        };
         BackupStreamSettings: {
+            cast_http?: boolean | null;
             convert_video: boolean;
+            /**
+             * Format: int64
+             * @description Megabits per second, 0 = no cap.
+             */
+            download_limit_mbps?: number | null;
+            /** @description The settings below are absent in older backups: what is set here stays. */
+            grab_check?: boolean | null;
+            /** Format: int64 */
+            library_check_days?: number | null;
+            /** Format: int64 */
+            serve_limit_mbps?: number | null;
+            /** Format: int64 */
+            stream_detach_s?: number | null;
+            /** Format: int64 */
+            stream_idle_s?: number | null;
+            /** Format: int64 */
+            stream_per_user?: number | null;
+            /** Format: int64 */
+            stream_total?: number | null;
         };
         BackupSync: {
             /** Format: int64 */
@@ -4216,6 +4325,17 @@ export interface components {
             series_type: components["schemas"]["SeriesType"];
             /** @description Target name; `null` excludes series of this type. */
             target?: string | null;
+        };
+        /** @description The switches on the extra searches of language titles. */
+        BackupYield: {
+            /** Format: int64 */
+            min_grabs: number;
+            /** Format: int64 */
+            min_queries: number;
+            off_sources: string[];
+            trim: boolean;
+            /** Format: int64 */
+            window_days: number;
         };
         BazarrOut: {
             allow_http: boolean;
@@ -4656,6 +4776,12 @@ export interface components {
             username?: string | null;
         };
         ConfigBackup: {
+            cache?: components["schemas"]["BackupCache"] | null;
+            /**
+             * @description Keys for other tools (docs/specs/indexer-proxy.md §5.11) without the keys: a restore
+             *     updates the ones that exist here and lists the others as needing a new key.
+             */
+            clients?: components["schemas"]["BackupClient"][];
             /** @description Exported for reference; restore leaves rules alone because they point at Sonarr instance ids. */
             discovery_rules?: components["schemas"]["BackupRule"][];
             /** @description The discovery settings object, if any were saved. */
@@ -4674,6 +4800,7 @@ export interface components {
             targets: components["schemas"]["BackupTarget"][];
             /** @description The user's own title aliases and blocks (never the ones a source found). */
             title_aliases?: components["schemas"]["BackupTitleAlias"][];
+            title_yield?: components["schemas"]["BackupYield"] | null;
             /** @description Usenet providers without their passwords and CAs (docs/specs/config-transfer.md). */
             usenet_providers?: components["schemas"]["BackupProvider"][];
             /** Format: int32 */
@@ -4687,6 +4814,18 @@ export interface components {
             /** Format: int64 */
             instance_id?: number | null;
             kind: components["schemas"]["ArrKind"];
+        };
+        /** @description A saved NZB this principal stopped part way through. */
+        ContinueItem: {
+            /** Format: int64 */
+            duration: number;
+            /** Format: int64 */
+            library_id: number;
+            name: string;
+            /** @description The poster's version, when the entry has one: pass it as `v` to the poster route. */
+            poster_version?: string | null;
+            /** Format: int64 */
+            seconds: number;
         };
         Count: {
             count: number;
@@ -8929,6 +9068,10 @@ export interface components {
              *     they were restored with subtitle_fix = report. Connect Bazarr, then set it again.
              */
             bazarr_not_connected: string[];
+            /** @description Client keys whose settings were restored. */
+            clients_restored: string[];
+            /** @description Client keys left as they are because an indexer they name is not here. */
+            clients_skipped: string[];
             /** @description Rules in the file that were not applied. */
             discovery_rules_ignored: number;
             discovery_settings_restored: boolean;
@@ -8958,11 +9101,16 @@ export interface components {
              *     Settings.
              */
             notify_channels_skipped: string[];
+            original_languages_restored: number;
+            original_languages_skipped: number;
             /**
              * @description What the file has and this predatarr lacks: give its key or password in `secrets` and it is
              *     created.
              */
             secrets_needed: components["schemas"]["NeededSecret"][];
+            /** @description Ignored series put back; those without episodes in the library here are counted as skipped. */
+            series_ignores_restored: number;
+            series_ignores_skipped: number;
             /** @description Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced. */
             settings_restored: string[];
             targets_created: string[];
@@ -20080,6 +20228,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    continue_watching: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContinueItem"][];
                 };
             };
         };

@@ -442,8 +442,9 @@ async fn the_streams_page_shows_streams_and_providers_without_names_or_error_tex
     assert!(provider["throttled"].as_u64().unwrap() >= 1, "{provider}");
     assert!(provider["last_error_at"].is_i64(), "{provider}");
     assert!(s.body["fetch"]["waits"].as_u64().unwrap() >= 1, "{}", s.raw);
-    // The text of the error stays with the AI API, and no row names what was watched.
-    assert!(provider.get("last_error").is_none() && !s.raw.contains("502"), "{}", s.raw);
+    // The text of the error stays with the AI API (a status code in a string, not a digit run inside a
+    // number such as a byte count or a timestamp), and no row names what was watched.
+    assert!(provider.get("last_error").is_none() && !s.raw.contains("\"502") && !s.raw.contains("502 "), "{}", s.raw);
     assert!(!s.raw.contains("Film."), "{}", s.raw);
 
     let stop = r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;

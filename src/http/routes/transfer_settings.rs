@@ -1,0 +1,436 @@
+//! More of the configuration export and restore (docs/specs/config-transfer.md): the settings that
+//! live in their own tables rather than in an instance's or a target's JSON. Client keys for other
+//! tools export their settings and names, never the key; a restore lists the ones that are missing
+//! here so that the user creates them (and their keys) again.
+//!
+//! `tests/config_export.rs` fails when a settings column or table is added without a decision on
+//! whether it belongs here.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use utoipa::ToSchema;
+
+use super::backup::ConfigBackup;
+use super::transfer::NeededSecret;
+use crate::arr::ArrKind;
+use crate::db::auth::audit;
+use crate::db::indexers::{self as idb, IndexerRow, LimitUnit};
+use crate::db::library::{IGNORE_FOREVER, InstanceRow};
+use crate::db::titles as tdb;
+use crate::db::{clients as cdb, overrides, series_ignore};
+use crate::http::{ApiError, AppState};
+use crate::lang::Lang;
+
+const MAX_CLIENTS: usize = 200;
+const MAX_IGNORES: usize = 20_000;
+const MAX_ORIGINALS: usize = 50_000;
+
+/// A key for another tool, without the key.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupClient {
+    /// Restore matches an existing client by this name (case-insensitive).
+    pub name: String,
+    pub enabled: bool,
+    /// Names of the indexers it may use; empty = every enabled one.
+    pub indexers: Vec<String>,
+    /// Category ids; empty = every category.
+    pub categories: Vec<u32>,
+    pub min_seeders: i64,
+    pub requests_per_minute: i64,
+    pub grabs_per_day: Option<i64>,
+}
+
+/// The switches on the extra searches of language titles.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupYield {
+    pub trim: bool,
+    pub min_queries: i64,
+    pub min_grabs: i64,
+    pub window_days: i64,
+    pub off_sources: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupCache {
+    /// Minutes, or `null` for no maximum age.
+    pub max_age_minutes: Option<i64>,
+}
+
+/// A series the user ignored as a whole.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupSeriesIgnore {
+    pub series_arr_id: i64,
+    /// Unix seconds; absent = for good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// An original language the user set for a title.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupOriginal {
+    /// `movie` or `series`.
+    pub kind: String,
+    pub arr_id: i64,
+    pub lang: String,
+}
+
+/// What the restore of these settings did, or would do.
+#[derive(Default)]
+pub struct MoreReport {
+    pub clients_restored: Vec<String>,
+    /// Clients whose indexers are not all here: left as they are.
+    pub clients_skipped: Vec<String>,
+    pub needed: Vec<NeededSecret>,
+    pub series_ignores_restored: usize,
+    pub series_ignores_skipped: usize,
+    pub originals_restored: usize,
+    pub originals_skipped: usize,
+    pub settings_restored: Vec<&'static str>,
+}
+
+struct InstanceExtra {
+    name: String,
+    kind: ArrKind,
+    ignores: Vec<BackupSeriesIgnore>,
+    originals: Vec<(String, i64, Lang)>,
+}
+
+struct IndexerLimits {
+    name: String,
+    queries: Option<LimitUnit>,
+    grabs: Option<LimitUnit>,
+    use_reported: Option<bool>,
+}
+
+/// The sections of a file taken out of it and checked, ready to apply.
+pub struct More {
+    clients: Vec<BackupClient>,
+    title_yield: Option<BackupYield>,
+    cache: Option<BackupCache>,
+    instances: Vec<InstanceExtra>,
+    limits: Vec<IndexerLimits>,
+}
+
+impl More {
+    /// Takes these sections out of `backup` and checks them against the ranges of the screens that
+    /// set them.
+    pub fn take(backup: &mut ConfigBackup) -> Result<More, ApiError> {
+        let bad = |m: &'static str| Err(ApiError::invalid(m));
+        let clients = std::mem::take(&mut backup.clients);
+        if clients.len() > MAX_CLIENTS {
+            return bad("The backup holds too many client keys.");
+        }
+        let mut names = std::collections::HashSet::new();
+        for c in &clients {
+            let ok = !c.name.is_empty()
+                && c.name.chars().count() <= 64
+                && !c.name.chars().any(char::is_control)
+                && names.insert(c.name.to_lowercase())
+                && c.indexers.len() <= 200
+                && c.categories.len() <= 64
+                && c.categories.iter().all(|c| (1..=999_999).contains(c))
+                && (0..=1000).contains(&c.min_seeders)
+                && (1..=600).contains(&c.requests_per_minute)
+                && c.grabs_per_day.is_none_or(|g| (1..=1_000_000).contains(&g));
+            if !ok {
+                return bad("A client key in the backup has a setting out of range.");
+            }
+        }
+        let title_yield = backup.title_yield.take();
+        if let Some(y) = &title_yield {
+            let sources_ok = y.off_sources.len() <= tdb::YIELD_SOURCES.len()
+                && y.off_sources.iter().all(|s| tdb::YIELD_SOURCES.contains(&s.as_str()));
+            if !(20..=100_000).contains(&y.min_queries)
+                || !(1..=1000).contains(&y.min_grabs)
+                || !(7..=90).contains(&y.window_days)
+                || !sources_ok
+            {
+                return bad("The title search settings in the backup are out of range.");
+            }
+        }
+        let cache = backup.cache.take();
+        if cache
+            .as_ref()
+            .and_then(|c| c.max_age_minutes)
+            .is_some_and(|m| !crate::http::routes::indexers::CACHE_MAX_AGE_MINUTES.contains(&m))
+        {
+            return bad("The cache setting in the backup is out of range.");
+        }
+
+        let (mut instances, mut ignores_total, mut originals_total) = (Vec::new(), 0, 0);
+        for inst in &mut backup.instances {
+            let ignores = std::mem::take(&mut inst.series_ignores);
+            let originals = std::mem::take(&mut inst.original_languages);
+            ignores_total += ignores.len();
+            originals_total += originals.len();
+            if ignores_total > MAX_IGNORES || originals_total > MAX_ORIGINALS {
+                return bad("The backup holds too many ignored series or original languages.");
+            }
+            if inst.kind != ArrKind::Sonarr && !ignores.is_empty() {
+                return bad("Only a Sonarr instance has ignored series.");
+            }
+            for i in &ignores {
+                if i.series_arr_id <= 0
+                    || i.reason.as_ref().is_some_and(|r| r.chars().count() > 200 || r.chars().any(char::is_control))
+                {
+                    return bad("An ignored series in the backup is not valid.");
+                }
+            }
+            let mut parsed = Vec::with_capacity(originals.len());
+            for o in originals {
+                let kind_ok = (o.kind == "movie" && inst.kind == ArrKind::Radarr)
+                    || (o.kind == "series" && inst.kind == ArrKind::Sonarr);
+                match Lang::parse(&o.lang) {
+                    Some(l) if kind_ok && o.arr_id > 0 => parsed.push((o.kind, o.arr_id, l)),
+                    _ => return bad("An original language in the backup is not valid."),
+                }
+            }
+            if !ignores.is_empty() || !parsed.is_empty() {
+                instances.push(InstanceExtra { name: inst.name.clone(), kind: inst.kind, ignores, originals: parsed });
+            }
+        }
+
+        let mut limits = Vec::new();
+        for ix in &backup.indexers {
+            let unit = |s: &Option<String>| match s.as_deref().map(LimitUnit::parse) {
+                None => Ok(None),
+                Some(Some(u)) => Ok(Some(u)),
+                Some(None) => Err(ApiError::invalid("An indexer limit unit in the backup is not valid.")),
+            };
+            let (queries, grabs) = (unit(&ix.queries_unit)?, unit(&ix.grabs_unit)?);
+            if queries.is_some() || grabs.is_some() || ix.use_reported_limits.is_some() {
+                limits.push(IndexerLimits {
+                    name: ix.name.clone(),
+                    queries,
+                    grabs,
+                    use_reported: ix.use_reported_limits,
+                });
+            }
+        }
+        Ok(More { clients, title_yield, cache, instances, limits })
+    }
+
+    /// Applies (or, in a dry run, only counts) these sections. `existing` and `indexers_here` are
+    /// read after anything the restore created.
+    pub async fn apply(
+        &self,
+        st: &AppState,
+        existing: &[InstanceRow],
+        indexers_here: &[IndexerRow],
+        dry_run: bool,
+        actor: &str,
+    ) -> Result<MoreReport, ApiError> {
+        let mut out = MoreReport::default();
+        let now = crate::now();
+        let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+
+        for l in &self.limits {
+            if let Some(row) = indexers_here.iter().find(|r| same(&r.name, &l.name))
+                && !dry_run
+            {
+                idb::set_limit_options(&st.db, row.id, l.queries, l.grabs, l.use_reported).await?;
+            }
+        }
+
+        let clients = cdb::list(&st.db).await?;
+        let ids: HashMap<String, i64> = indexers_here.iter().map(|r| (r.name.trim().to_lowercase(), r.id)).collect();
+        for c in &self.clients {
+            let Some(row) = clients.iter().find(|r| same(&r.name, &c.name)) else {
+                out.needed.push(NeededSecret { kind: "client_key", name: c.name.clone() });
+                continue;
+            };
+            let mut wanted: Vec<i64> = Vec::new();
+            for n in &c.indexers {
+                match ids.get(&n.trim().to_lowercase()) {
+                    Some(id) => wanted.push(*id),
+                    None => break,
+                }
+            }
+            // An unknown indexer is never dropped: an empty list would let the client use all.
+            if wanted.len() != c.indexers.len() {
+                out.clients_skipped.push(c.name.clone());
+                continue;
+            }
+            wanted.sort_unstable();
+            wanted.dedup();
+            let mut categories = c.categories.clone();
+            categories.sort_unstable();
+            categories.dedup();
+            out.clients_restored.push(row.name.clone());
+            if !dry_run {
+                let indexer_ids = serde_json::to_string(&wanted).map_err(ApiError::internal)?;
+                let categories = serde_json::to_string(&categories).map_err(ApiError::internal)?;
+                let s = cdb::ClientSettings {
+                    name: &row.name,
+                    enabled: c.enabled,
+                    indexer_ids: &indexer_ids,
+                    categories: &categories,
+                    min_seeders: c.min_seeders,
+                    requests_per_minute: c.requests_per_minute,
+                    grabs_per_day: c.grabs_per_day,
+                };
+                cdb::update(&st.db, row.id, &s).await?;
+            }
+        }
+
+        if let Some(y) = &self.title_yield {
+            out.settings_restored.push("title_yield");
+            if !dry_run {
+                let mut off = y.off_sources.clone();
+                off.sort();
+                off.dedup();
+                let s = tdb::YieldSettings {
+                    trim: y.trim,
+                    min_queries: y.min_queries,
+                    min_grabs: y.min_grabs,
+                    window_days: y.window_days,
+                    off_sources: off,
+                };
+                tdb::set_yield_settings(&st.db, &s).await?;
+                st.titles.refresh_trim().await?;
+            }
+        }
+        if let Some(c) = &self.cache {
+            out.settings_restored.push("cache");
+            if !dry_run {
+                let max_age = c.max_age_minutes.map(|m| m * 60);
+                idb::set_cache_max_age(&st.db, max_age, now).await?;
+                st.indexers.set_max_age(max_age);
+            }
+        }
+
+        for extra in &self.instances {
+            let Some(inst) =
+                existing.iter().find(|r| same(&r.name, &extra.name) && ArrKind::parse(&r.kind) == Some(extra.kind))
+            else {
+                out.series_ignores_skipped += extra.ignores.len();
+                out.originals_skipped += extra.originals.len();
+                continue;
+            };
+            for i in &extra.ignores {
+                let until = match i.until {
+                    Some(t) if t <= now => {
+                        out.series_ignores_skipped += 1;
+                        continue;
+                    }
+                    Some(t) => t.min(IGNORE_FOREVER),
+                    None => IGNORE_FOREVER,
+                };
+                let reason = i.reason.as_deref().map(str::trim).filter(|r| !r.is_empty());
+                if dry_run || series_ignore::set(&st.db, inst.id, i.series_arr_id, until, reason, now).await? > 0 {
+                    out.series_ignores_restored += 1;
+                } else {
+                    // No episodes of it in the library here (yet).
+                    out.series_ignores_skipped += 1;
+                }
+            }
+            for (kind, arr_id, lang) in &extra.originals {
+                if dry_run || overrides::set_original(&st.db, inst.id, kind, *arr_id, Some(*lang), now).await? {
+                    out.originals_restored += 1;
+                } else {
+                    out.originals_skipped += 1;
+                }
+            }
+        }
+        if !dry_run && (out.series_ignores_restored > 0 || out.originals_restored > 0) {
+            for extra in &self.instances {
+                if let Some(inst) = existing.iter().find(|r| same(&r.name, &extra.name)) {
+                    // The findings follow the new ignores and languages.
+                    st.hunt.send(inst.id, crate::hunt::Control::Reload);
+                }
+            }
+        }
+        if !dry_run
+            && (!out.clients_restored.is_empty()
+                || !out.settings_restored.is_empty()
+                || out.series_ignores_restored > 0
+                || out.originals_restored > 0
+                || !self.limits.is_empty())
+        {
+            audit(
+                &st.db,
+                now,
+                actor,
+                "config_restored_more",
+                None,
+                json!({
+                    "clients": out.clients_restored.len(),
+                    "indexer_limits": self.limits.len(),
+                    "series_ignores": out.series_ignores_restored,
+                    "original_languages": out.originals_restored,
+                    "settings": out.settings_restored,
+                }),
+            )
+            .await?;
+        }
+        Ok(out)
+    }
+}
+
+/// Client keys without their keys, by indexer name.
+pub async fn export_clients(st: &AppState) -> Result<Vec<BackupClient>, ApiError> {
+    let names: HashMap<i64, String> = idb::list(&st.db).await?.into_iter().map(|r| (r.id, r.name)).collect();
+    Ok(cdb::list(&st.db)
+        .await?
+        .into_iter()
+        .map(|r| {
+            let ids = r.allowed_indexers();
+            let indexers: Vec<String> = ids.iter().filter_map(|i| names.get(i).cloned()).collect();
+            // Ids of deleted indexers can't be named: a client that named only those exports switched
+            // off, as an empty list would mean every indexer.
+            let enabled = r.enabled && (ids.is_empty() || !indexers.is_empty());
+            BackupClient {
+                categories: r.allowed_categories(),
+                name: r.name,
+                enabled,
+                indexers,
+                min_seeders: r.min_seeders,
+                requests_per_minute: r.requests_per_minute,
+                grabs_per_day: r.grabs_per_day,
+            }
+        })
+        .collect())
+}
+
+pub async fn export_yield(st: &AppState) -> Result<BackupYield, ApiError> {
+    let s = tdb::yield_settings(&st.db).await?;
+    Ok(BackupYield {
+        trim: s.trim,
+        min_queries: s.min_queries,
+        min_grabs: s.min_grabs,
+        window_days: s.window_days,
+        off_sources: s.off_sources,
+    })
+}
+
+pub async fn export_cache(st: &AppState) -> Result<BackupCache, ApiError> {
+    Ok(BackupCache { max_age_minutes: idb::cache_max_age(&st.db).await?.map(|s| s / 60) })
+}
+
+/// Ignored series and original languages by instance id.
+pub async fn export_instance_extras(
+    st: &AppState,
+) -> Result<(HashMap<i64, Vec<BackupSeriesIgnore>>, HashMap<i64, Vec<BackupOriginal>>), ApiError> {
+    let mut ignores: HashMap<i64, Vec<BackupSeriesIgnore>> = HashMap::new();
+    for s in series_ignore::list(&st.db, crate::now()).await?.into_iter().take(MAX_IGNORES) {
+        ignores.entry(s.instance_id).or_default().push(BackupSeriesIgnore {
+            series_arr_id: s.series_arr_id,
+            until: s.until_at(),
+            reason: s.reason.clone(),
+        });
+    }
+    let mut originals: HashMap<i64, Vec<BackupOriginal>> = HashMap::new();
+    for (instance_id, kind, arr_id, lang) in overrides::list_originals(&st.db).await?.into_iter().take(MAX_ORIGINALS) {
+        originals.entry(instance_id).or_default().push(BackupOriginal { kind, arr_id, lang });
+    }
+    Ok((ignores, originals))
+}

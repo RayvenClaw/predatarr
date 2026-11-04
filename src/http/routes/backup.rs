@@ -51,6 +51,9 @@ use crate::titles::library::clean_title;
 use crate::titles::normalize;
 
 use super::transfer::{self, BackupChannel, BackupProvider, BackupStreamSettings, Extra, NeededSecret, RestoreSecrets};
+use super::transfer_settings::{
+    self, BackupCache, BackupClient, BackupOriginal, BackupSeriesIgnore, BackupYield, More,
+};
 
 fn default_true() -> bool {
     true
@@ -111,6 +114,12 @@ pub struct BackupInstance {
     /// The drift check and purge setting come back, and the address too where the sync is off.
     #[serde(default)]
     pub indexer_sync: Option<BackupSync>,
+    /// Series the user ignored as a whole (Sonarr).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series_ignores: Vec<BackupSeriesIgnore>,
+    /// Original languages the user set per title.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub original_languages: Vec<BackupOriginal>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -189,6 +198,15 @@ pub struct BackupIndexer {
     /// Searched by title because it ignores ids; absent (in older backups too) = no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ignores_ids: bool,
+    /// What the daily query and grab limits count over: `day`, `rolling` or `hour`. Absent (older
+    /// backups) keeps what is set here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queries_unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grabs_unit: Option<String>,
+    /// Whether the limits the indexer reports in its caps apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_reported_limits: Option<bool>,
     pub links: Vec<BackupLink>,
 }
 
@@ -232,6 +250,15 @@ pub struct ConfigBackup {
     pub snapshot_schedule: Option<Schedule>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_settings: Option<BackupStreamSettings>,
+    /// Keys for other tools (docs/specs/indexer-proxy.md §5.11) without the keys: a restore
+    /// updates the ones that exist here and lists the others as needing a new key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<BackupClient>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_yield: Option<BackupYield>,
+    /// The indexer cache's maximum age.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache: Option<BackupCache>,
     /// Restore only, never exported: the API keys and passwords to create what is missing here.
     #[serde(default, skip_serializing)]
     pub secrets: Option<RestoreSecrets>,
@@ -288,6 +315,15 @@ pub struct RestoreReport {
     pub notify_channels_skipped: Vec<String>,
     /// Which of `retention`, `snapshot_schedule` and `stream_settings` were replaced.
     pub settings_restored: Vec<String>,
+    /// Client keys whose settings were restored.
+    pub clients_restored: Vec<String>,
+    /// Client keys left as they are because an indexer they name is not here.
+    pub clients_skipped: Vec<String>,
+    /// Ignored series put back; those without episodes in the library here are counted as skipped.
+    pub series_ignores_restored: usize,
+    pub series_ignores_skipped: usize,
+    pub original_languages_restored: usize,
+    pub original_languages_skipped: usize,
     /// What the file has and this predatarr lacks: give its key or password in `secrets` and it is
     /// created.
     pub secrets_needed: Vec<NeededSecret>,
@@ -310,6 +346,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
 
+    let (mut ignores, mut originals) = transfer_settings::export_instance_extras(&st).await?;
     let mut instances = Vec::new();
     for row in db::list_instances(&st.db).await? {
         let rows = db::assignments(&st.db, row.id).await?;
@@ -345,6 +382,8 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
                 drift_check_hours: r.drift_check_hours,
                 purge_before_hunt: r.purge_before_hunt,
             }),
+            series_ignores: ignores.remove(&row.id).unwrap_or_default(),
+            original_languages: originals.remove(&row.id).unwrap_or_default(),
             name: row.name,
             base_url: row.base_url,
         });
@@ -392,6 +431,9 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
             rss_prefetch_minutes: ix.rss_prefetch_minutes,
             cache_max_age_minutes: ix.cache_max_age_minutes,
             ignores_ids: ix.ignores_ids,
+            queries_unit: Some(ix.queries_unit),
+            grabs_unit: Some(ix.grabs_unit),
+            use_reported_limits: Some(ix.use_reported_limits),
             links,
         });
     }
@@ -439,9 +481,28 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         notify_channels: transfer::export_channels(&st).await?,
         retention: Some(crate::retention::Retention::load(&st.db).await?),
         snapshot_schedule: Some(backup::State::load(&st.db).await?.schedule),
-        stream_settings: Some(BackupStreamSettings { convert_video: crate::db::usenet::convert_video(&st.db).await? }),
+        stream_settings: Some(stream_settings(&st).await?),
+        clients: transfer_settings::export_clients(&st).await?,
+        title_yield: Some(transfer_settings::export_yield(&st).await?),
+        cache: Some(transfer_settings::export_cache(&st).await?),
         secrets: None,
     }))
+}
+
+async fn stream_settings(st: &AppState) -> Result<BackupStreamSettings, ApiError> {
+    let l = crate::db::usenet::stream_limits(&st.db).await?;
+    Ok(BackupStreamSettings {
+        convert_video: crate::db::usenet::convert_video(&st.db).await?,
+        grab_check: Some(crate::db::usenet::grab_check(&st.db).await?),
+        cast_http: Some(crate::db::usenet::cast_http(&st.db).await?),
+        stream_per_user: Some(l.per_user),
+        stream_total: Some(l.total),
+        stream_idle_s: Some(l.idle_s),
+        stream_detach_s: Some(l.detach_s),
+        download_limit_mbps: Some(l.download_mbps),
+        serve_limit_mbps: Some(l.serve_mbps),
+        library_check_days: Some(l.library_check_days),
+    })
 }
 
 /// A fully validated restore, ready to apply.
@@ -735,6 +796,7 @@ pub async fn restore_config(
         stream: backup.stream_settings.take(),
     };
     extra.validate()?;
+    let more_settings = More::take(&mut backup)?;
     let settings = match &backup.discovery_settings {
         Some(patch) => Some(
             st.discover
@@ -803,6 +865,12 @@ pub async fn restore_config(
         notify_channels_skipped: vec![],
         settings_restored: vec![],
         secrets_needed: created.needed.clone(),
+        clients_restored: vec![],
+        clients_skipped: vec![],
+        series_ignores_restored: 0,
+        series_ignores_skipped: 0,
+        original_languages_restored: 0,
+        original_languages_skipped: 0,
     };
     if q.dry_run {
         // What a key creates is listed as created, not as left out.
@@ -835,6 +903,15 @@ pub async fn restore_config(
     report.notify_channels_skipped = more.channels_skipped;
     report.settings_restored = more.settings_restored.into_iter().map(str::to_owned).collect();
     report.secrets_needed.extend(more.needed);
+    let rest = more_settings.apply(&st, &existing, &indexers_here, q.dry_run, &actor).await?;
+    report.clients_restored = rest.clients_restored;
+    report.clients_skipped = rest.clients_skipped;
+    report.secrets_needed.extend(rest.needed);
+    report.series_ignores_restored = rest.series_ignores_restored;
+    report.series_ignores_skipped = rest.series_ignores_skipped;
+    report.original_languages_restored = rest.originals_restored;
+    report.original_languages_skipped = rest.originals_skipped;
+    report.settings_restored.extend(rest.settings_restored.into_iter().map(str::to_owned));
     for (id, _) in &created.instances {
         // Started once it holds its restored settings, not before.
         st.hunt.start(*id);

@@ -117,6 +117,44 @@ pub async fn library_progress(State(st): State<AppState>, p: Principal) -> Resul
     ))
 }
 
+/// Most entries the Continue watching shelf shows.
+const SHELF_MAX: usize = 8;
+
+/// A saved NZB this principal stopped part way through.
+#[derive(Serialize, ToSchema)]
+pub struct ContinueItem {
+    pub library_id: i64,
+    pub name: String,
+    pub seconds: i64,
+    pub duration: i64,
+    /// The poster's version, when the entry has one: pass it as `v` to the poster route.
+    pub poster_version: Option<String>,
+}
+
+/// The saved NZBs this principal stopped part way through, newest first, at most eight: the data of
+/// the Continue watching row on the dashboard. Empty when there is nothing to continue.
+#[utoipa::path(
+    get, path = "/api/v1/watch/continue", tag = "streaming",
+    responses((status = 200, body = [ContinueItem])),
+)]
+pub async fn continue_watching(State(st): State<AppState>, p: Principal) -> Result<Json<Vec<ContinueItem>>, ApiError> {
+    let rows = db::library_progress(&st.db, &p.actor()).await?;
+    let mut out = Vec::new();
+    // Bounded: at most eight lookups by primary key, whatever the history holds.
+    for r in rows.into_iter().filter(|r| !r.watched && r.seconds > 0).take(SHELF_MAX) {
+        if let Some(e) = crate::db::nzb_library::get(&st.db, r.library_id).await? {
+            out.push(ContinueItem {
+                library_id: r.library_id,
+                name: e.name,
+                seconds: r.seconds,
+                duration: r.duration,
+                poster_version: e.poster_version,
+            });
+        }
+    }
+    Ok(Json(out))
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WatchedIn {

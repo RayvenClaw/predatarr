@@ -99,3 +99,13 @@ pub async fn original_count(db: &SqlitePool, instance_id: i64) -> Result<i64, sq
         .fetch_one(db)
         .await
 }
+
+/// Every original language set here: (instance id, `movie` or `series`, arr id, language), for the
+/// configuration export.
+pub async fn list_originals(db: &SqlitePool) -> Result<Vec<(i64, String, i64, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT instance_id, kind, arr_id, original_lang FROM title_original ORDER BY instance_id, kind, arr_id",
+    )
+    .fetch_all(db)
+    .await
+}

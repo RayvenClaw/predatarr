@@ -46,6 +46,15 @@ pub struct BackupProvider {
     /// 0 = primary, 1 = backup.
     pub priority: i64,
     pub enabled: bool,
+    /// Gigabytes per period, 0 = no quota; absent (older backups) keeps the quota here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_gb: Option<i64>,
+    /// Days of the quota's period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_days: Option<i64>,
+    /// Days of posts the provider keeps, 0 = not stated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retention_days: Option<i64>,
 }
 
 /// A notification channel without its address, token, password or recipients.
@@ -63,6 +72,54 @@ pub struct BackupChannel {
 #[serde(deny_unknown_fields)]
 pub struct BackupStreamSettings {
     pub convert_video: bool,
+    /// The settings below are absent in older backups: what is set here stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grab_check: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_http: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_per_user: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_total: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_idle_s: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_detach_s: Option<i64>,
+    /// Megabits per second, 0 = no cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_limit_mbps: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serve_limit_mbps: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_check_days: Option<i64>,
+}
+
+impl BackupStreamSettings {
+    /// The limits this file asks for on top of `now`, checked against the ranges of
+    /// `PATCH /usenet/settings`.
+    pub fn limits(&self, now: udb::StreamLimits) -> Result<udb::StreamLimits, ApiError> {
+        let mut l = now;
+        for (new, field, lo, hi) in [
+            (self.stream_per_user, &mut l.per_user, 1, 10),
+            (self.stream_total, &mut l.total, 1, 32),
+            (self.stream_idle_s, &mut l.idle_s, 30, 3600),
+            (self.stream_detach_s, &mut l.detach_s, 5, 300),
+            (self.download_limit_mbps, &mut l.download_mbps, 0, 100_000),
+            (self.serve_limit_mbps, &mut l.serve_mbps, 0, 100_000),
+            (self.library_check_days, &mut l.library_check_days, 0, 365),
+        ] {
+            if let Some(v) = new {
+                if !(lo..=hi).contains(&v) {
+                    return Err(ApiError::invalid("A stream limit or cap in the backup is outside its range."));
+                }
+                *field = v;
+            }
+        }
+        if l.per_user > l.total {
+            return Err(ApiError::invalid("One user cannot have more streams than the server allows in all."));
+        }
+        Ok(l)
+    }
 }
 
 /// Secrets for what is missing here, by name. Only in a restore request; an export never has it.
@@ -261,6 +318,14 @@ impl Extra {
             {
                 return Err(ApiError::invalid("A Usenet provider in the backup has a setting out of range."));
             }
+            if p.quota_gb.is_some_and(|g| !(0..=1_000_000).contains(&g))
+                || p.quota_days.is_some_and(|d| !(1..=366).contains(&d))
+                || p.retention_days.is_some_and(|d| !(0..=20_000).contains(&d))
+            {
+                return Err(ApiError::invalid(
+                    "A Usenet provider in the backup has a quota or retention out of range.",
+                ));
+            }
             if !names.insert(p.name.to_lowercase()) {
                 return Err(ApiError::invalid("A Usenet provider is listed twice."));
             }
@@ -270,6 +335,10 @@ impl Extra {
         }
         if let Some(s) = &self.schedule {
             s.validate().map_err(ApiError::invalid)?;
+        }
+        if let Some(s) = &self.stream {
+            // Ranges only: the pair of per-user and total is checked against what is set here.
+            s.limits(udb::StreamLimits { per_user: 1, total: 32, ..udb::StreamLimits::default() })?;
         }
         Ok(())
     }
@@ -317,6 +386,7 @@ pub async fn apply_extra(
                     // The password and an extra CA stay as they are here.
                     let keep = NewProvider { ca_pem: row.ca_pem.as_deref(), ..fields };
                     udb::update(&st.db, row.id, &keep, None, now).await?;
+                    set_quota_if_changed(&st.db, row, p).await?;
                     changed_providers = true;
                 }
             }
@@ -325,13 +395,16 @@ pub async fn apply_extra(
                     check::credential(password, "password").map_err(ApiError::invalid)?;
                     out.providers_created.push(p.name.clone());
                     if !dry_run {
-                        udb::insert(
+                        let id = udb::insert(
                             &st.db,
                             &fields,
                             |id| st.key.encrypt(password.as_bytes(), &udb::password_aad(id)),
                             now,
                         )
                         .await?;
+                        if let Some(row) = udb::get(&st.db, id).await? {
+                            set_quota_if_changed(&st.db, &row, p).await?;
+                        }
                         changed_providers = true;
                     }
                 }
@@ -380,6 +453,23 @@ pub async fn apply_extra(
         out.settings_restored.push("stream_settings");
         if !dry_run {
             udb::set_convert_video(&st.db, s.convert_video).await?;
+            if let Some(on) = s.grab_check {
+                udb::set_grab_check(&st.db, on).await?;
+            }
+            if let Some(on) = s.cast_http {
+                udb::set_cast_http(&st.db, on).await?;
+            }
+            let before = udb::stream_limits(&st.db).await?;
+            let limits = s.limits(before)?;
+            if limits != before {
+                udb::set_stream_limits(&st.db, &limits).await?;
+                if let Some(sessions) = st.streams.current().await {
+                    super::stream::apply_limits(st, &sessions).await?;
+                } else {
+                    let bytes = u64::try_from(limits.serve_mbps).unwrap_or(0).saturating_mul(125_000);
+                    st.streams.serve().set_rate(bytes);
+                }
+            }
         }
     }
     if !dry_run && changed_providers {
@@ -422,6 +512,9 @@ pub async fn export_providers(st: &AppState) -> Result<Vec<BackupProvider>, ApiE
             pipeline_depth: r.pipeline_depth,
             priority: r.priority,
             enabled: r.enabled,
+            quota_gb: Some(r.quota_gb),
+            quota_days: Some(r.quota_days),
+            retention_days: Some(r.retention_days),
         })
         .collect())
 }
@@ -437,4 +530,20 @@ pub async fn export_channels(st: &AppState) -> Result<Vec<BackupChannel>, ApiErr
             enabled: r.enabled,
         })
         .collect())
+}
+
+/// A quota's period starts over when it changes, so it is only written when the file's differs.
+async fn set_quota_if_changed(
+    db: &sqlx::SqlitePool,
+    row: &udb::ProviderRow,
+    p: &BackupProvider,
+) -> Result<(), ApiError> {
+    let (gb, days) = (p.quota_gb.unwrap_or(row.quota_gb), p.quota_days.unwrap_or(row.quota_days));
+    if (gb, days) != (row.quota_gb, row.quota_days) {
+        udb::set_quota(db, row.id, gb, days).await?;
+    }
+    if let Some(r) = p.retention_days.filter(|r| *r != row.retention_days) {
+        udb::set_retention(db, row.id, r).await?;
+    }
+    Ok(())
 }

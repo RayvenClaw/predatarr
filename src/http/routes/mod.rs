@@ -45,6 +45,7 @@ pub mod targets;
 pub mod titles;
 pub mod torznab;
 pub mod transfer;
+pub mod transfer_settings;
 pub mod two_factor;
 pub mod usenet;
 pub mod users;

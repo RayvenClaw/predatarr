@@ -12671,6 +12671,29 @@
         }
       }
     },
+    "/api/v1/watch/continue": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The saved NZBs this principal stopped part way through, newest first, at most eight: the data of\nthe Continue watching row on the dashboard. Empty when there is nothing to continue.",
+        "operationId": "continue_watching",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ContinueItem"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/watch/progress": {
       "get": {
         "tags": [
@@ -13455,6 +13478,20 @@
           }
         }
       },
+      "BackupCache": {
+        "type": "object",
+        "properties": {
+          "max_age_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes, or `null` for no maximum age."
+          }
+        },
+        "additionalProperties": false
+      },
       "BackupChannel": {
         "type": "object",
         "description": "A notification channel without its address, token, password or recipients.",
@@ -13480,6 +13517,59 @@
           "name": {
             "type": "string",
             "description": "Restore matches an existing channel by this name and kind, and sets its events and switch."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupClient": {
+        "type": "object",
+        "description": "A key for another tool, without the key.",
+        "required": [
+          "name",
+          "enabled",
+          "indexers",
+          "categories",
+          "min_seeders",
+          "requests_per_minute"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Category ids; empty = every category."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "indexers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the indexers it may use; empty = every enabled one."
+          },
+          "min_seeders": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "Restore matches an existing client by this name (case-insensitive)."
+          },
+          "requests_per_minute": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -13529,6 +13619,12 @@
             ],
             "format": "int64"
           },
+          "grabs_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ignores_ids": {
             "type": "boolean",
             "description": "Searched by title because it ignores ids; absent (in older backups too) = no."
@@ -13565,6 +13661,13 @@
             ],
             "format": "int64"
           },
+          "queries_unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the daily query and grab limits count over: `day`, `rolling` or `hour`. Absent (older\nbackups) keeps what is set here."
+          },
           "rss_prefetch_minutes": {
             "type": [
               "integer",
@@ -13576,6 +13679,13 @@
           "timeout_s": {
             "type": "integer",
             "format": "int64"
+          },
+          "use_reported_limits": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the limits the indexer reports in its caps apply."
           }
         },
         "additionalProperties": false
@@ -13619,11 +13729,25 @@
             "type": "string",
             "description": "Restore matches an existing instance by this name (case-insensitive)."
           },
+          "original_languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupOriginal"
+            },
+            "description": "Original languages the user set per title."
+          },
           "overrides": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/BackupOverride"
             }
+          },
+          "series_ignores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupSeriesIgnore"
+            },
+            "description": "Series the user ignored as a whole (Sonarr)."
           },
           "settings": {
             "$ref": "#/components/schemas/InstanceSettings"
@@ -13703,6 +13827,29 @@
         },
         "additionalProperties": false
       },
+      "BackupOriginal": {
+        "type": "object",
+        "description": "An original language the user set for a title.",
+        "required": [
+          "kind",
+          "arr_id",
+          "lang"
+        ],
+        "properties": {
+          "arr_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "lang": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "BackupOverride": {
         "type": "object",
         "required": [
@@ -13775,6 +13922,30 @@
             "format": "int64",
             "description": "0 = primary, 1 = backup."
           },
+          "quota_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Days of the quota's period."
+          },
+          "quota_gb": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Gigabytes per period, 0 = no quota; absent (older backups) keeps the quota here."
+          },
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Days of posts the provider keeps, 0 = not stated."
+          },
           "username": {
             "type": "string"
           }
@@ -13798,14 +13969,105 @@
         },
         "additionalProperties": false
       },
+      "BackupSeriesIgnore": {
+        "type": "object",
+        "description": "A series the user ignored as a whole.",
+        "required": [
+          "series_arr_id"
+        ],
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series_arr_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds; absent = for good."
+          }
+        },
+        "additionalProperties": false
+      },
       "BackupStreamSettings": {
         "type": "object",
         "required": [
           "convert_video"
         ],
         "properties": {
+          "cast_http": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "convert_video": {
             "type": "boolean"
+          },
+          "download_limit_mbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Megabits per second, 0 = no cap."
+          },
+          "grab_check": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The settings below are absent in older backups: what is set here stays."
+          },
+          "library_check_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "serve_limit_mbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_detach_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_idle_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_per_user": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -13922,6 +14184,41 @@
               "null"
             ],
             "description": "Target name; `null` excludes series of this type."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupYield": {
+        "type": "object",
+        "description": "The switches on the extra searches of language titles.",
+        "required": [
+          "trim",
+          "min_queries",
+          "min_grabs",
+          "window_days",
+          "off_sources"
+        ],
+        "properties": {
+          "min_grabs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "min_queries": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "off_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "trim": {
+            "type": "boolean"
+          },
+          "window_days": {
+            "type": "integer",
+            "format": "int64"
           }
         },
         "additionalProperties": false
@@ -15272,6 +15569,24 @@
           "instances"
         ],
         "properties": {
+          "cache": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupCache",
+                "description": "The indexer cache's maximum age."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupClient"
+            },
+            "description": "Keys for other tools (docs/specs/indexer-proxy.md §5.11) without the keys: a restore\nupdates the ones that exist here and lists the others as needing a new key."
+          },
           "discovery_rules": {
             "type": "array",
             "items": {
@@ -15356,6 +15671,16 @@
             },
             "description": "The user's own title aliases and blocks (never the ones a source found)."
           },
+          "title_yield": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BackupYield"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "usenet_providers": {
             "type": "array",
             "items": {
@@ -15403,6 +15728,40 @@
           }
         },
         "additionalProperties": false
+      },
+      "ContinueItem": {
+        "type": "object",
+        "description": "A saved NZB this principal stopped part way through.",
+        "required": [
+          "library_id",
+          "name",
+          "seconds",
+          "duration"
+        ],
+        "properties": {
+          "duration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "poster_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The poster's version, when the entry has one: pass it as `v` to the poster route."
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Count": {
         "type": "object",
@@ -25888,6 +26247,12 @@
           "notify_channels_restored",
           "notify_channels_skipped",
           "settings_restored",
+          "clients_restored",
+          "clients_skipped",
+          "series_ignores_restored",
+          "series_ignores_skipped",
+          "original_languages_restored",
+          "original_languages_skipped",
           "secrets_needed"
         ],
         "properties": {
@@ -25897,6 +26262,20 @@
               "type": "string"
             },
             "description": "Instances whose backup chose Bazarr for subtitles but that have no Bazarr connection here;\nthey were restored with subtitle_fix = report. Connect Bazarr, then set it again."
+          },
+          "clients_restored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client keys whose settings were restored."
+          },
+          "clients_skipped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Client keys left as they are because an indexer they name is not here."
           },
           "discovery_rules_ignored": {
             "type": "integer",
@@ -25976,12 +26355,29 @@
             },
             "description": "Channels not set up here: their address is a secret the file does not hold. Add them in\nSettings."
           },
+          "original_languages_restored": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "original_languages_skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
           "secrets_needed": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/NeededSecret"
             },
             "description": "What the file has and this predatarr lacks: give its key or password in `secrets` and it is\ncreated."
+          },
+          "series_ignores_restored": {
+            "type": "integer",
+            "description": "Ignored series put back; those without episodes in the library here are counted as skipped.",
+            "minimum": 0
+          },
+          "series_ignores_skipped": {
+            "type": "integer",
+            "minimum": 0
           },
           "settings_restored": {
             "type": "array",

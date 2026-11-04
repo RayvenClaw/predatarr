@@ -107,3 +107,47 @@ async fn watched_marks_come_by_progress_or_by_hand_and_the_library_shows_them() 
     let anon = app.send(get("/api/v1/watch/progress")).await;
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn continue_watching_lists_at_most_eight_unfinished_entries_of_this_viewer() {
+    let app = app_with_user(&[]).await;
+    app.add_user("other", PASSWORD).await;
+    let cookie = app.login().await;
+    let other = app.login_as("other", PASSWORD).await;
+    for id in 1..=10 {
+        sqlx::query(
+            "INSERT INTO nzb_library (id, name, digest, files, posted_bytes, nzb_bytes, created_at, body_enc)
+             VALUES (?, ?, randomblob(32), 1, 1, 1, 1, zeroblob(1))",
+        )
+        .bind(id)
+        .bind(format!("Film {id}"))
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    }
+    let save = |who: &str, id: i64, seconds: i64| {
+        let key = format!("{id:064x}");
+        app.send(
+            req(Method::PUT, &format!("/api/v1/positions/{key}"))
+                .body(json!({ "seconds": seconds, "duration": 1000, "library": id }).to_string())
+                .cookie(who),
+        )
+    };
+    assert_eq!(app.send(get("/api/v1/watch/continue").cookie(&cookie)).await.body, json!([]));
+    for id in 1..=10 {
+        assert_eq!(save(&cookie, id, 100 + id).await.status, StatusCode::NO_CONTENT);
+    }
+    // Finished (nine tenths) and not started are not shown; another viewer's are not either.
+    save(&cookie, 3, 950).await;
+    save(&other, 4, 500).await;
+    let list = app.send(get("/api/v1/watch/continue").cookie(&cookie)).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    let items = list.body.as_array().unwrap();
+    assert_eq!(items.len(), 8, "{}", list.raw);
+    assert!(items.iter().all(|i| i["library_id"] != 3), "a finished entry is not on the shelf");
+    assert_eq!(items[0]["name"].as_str().map(|n| n.starts_with("Film ")), Some(true));
+    assert_eq!(items[0]["duration"], 1000);
+    let theirs = app.send(get("/api/v1/watch/continue").cookie(&other)).await;
+    assert_eq!(theirs.body.as_array().unwrap().len(), 1);
+    assert_eq!(app.send(get("/api/v1/watch/continue")).await.status, StatusCode::UNAUTHORIZED);
+}

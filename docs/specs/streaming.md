@@ -2333,10 +2333,15 @@ Built on the server's positions (§24); the table `stream_position` gains `durat
   `resume_seconds`, from one query; the list shows a *Watched* chip and a toggle.
 - **Library page:** a *Watched* chip or "41:12 of 2:01:30" on each row, a toggle, and a Continue
   watching row (eight entries at most, not watched, with a position) above the list, linking to
-  `/watch/library/<id>` (§29). The Dashboard has no such row yet.
+  `/watch/library/<id>` (§29).
+- **Dashboard:** the same row sits under the problems card (2026-11-04): `GET /api/v1/watch/continue`
+  answers up to eight unfinished entries of the principal with their name, position, length and
+  poster version (eight lookups by primary key at most), and the card is its own chunk, loaded after
+  the dashboard shows; it is absent when the list is empty or cannot be read. The names stay out of
+  the AI API, as above.
 - **AI API:** `/ai/nzb-library` gains `positions` with three counts (rows, watched, tied to an
   entry); keys and names stay out.
-- **Proof:** `db::positions` tests, `tests/positions_api.rs`, `Files.test.tsx`, `NzbLibrary.test.tsx`.
+- **Proof:** `db::positions` tests, `tests/positions_api.rs`, `Files.test.tsx`, `NzbLibrary.test.tsx`, `ContinueCard.test.tsx`.
 
 ## 36. Stream limits and bandwidth caps as settings
 

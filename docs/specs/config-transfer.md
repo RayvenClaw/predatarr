@@ -17,7 +17,18 @@ Besides targets, instance settings and assignments, indexers and links, title al
 | `notify_channels` | name, kind, events, on/off | address, topic, token, password, recipients, proxy |
 | `retention` | the data retention settings | — |
 | `snapshot_schedule` | when snapshots are written and how many are kept | — |
-| `stream_settings` | `convert_video` | the Usenet proxy (proxies hold secrets) |
+| `stream_settings` | `convert_video`, `grab_check`, `cast_http`, stream limits per user and in all, idle and detach seconds, download and serving caps, saved NZB check days | the Usenet proxy (proxies hold secrets) |
+| `usenet_providers` (more) | quota gigabytes and days, retention days | what was used this period |
+| `indexers` (more) | what the daily query and grab limits count over (`queries_unit`, `grabs_unit`) and `use_reported_limits` | — |
+| `clients` | name, on/off, the indexers it may use (by name), categories, minimum seeders, requests per minute, grabs per day | the key itself |
+| `title_yield` | the switches on the extra searches of language titles | — |
+| `cache` | the indexer cache's maximum age | — |
+| per instance `series_ignores`, `original_languages` | ignored series (with end and reason) and original languages set per title | — |
+
+Instance settings (`settings`) and targets already carry the rest: queue modes, `max_queue_gb`, the
+no-progress settings, `download_client_gate`, `rearm_on_config_change`, group-block settings, and the
+target fields (`undetermined_subtitles`, quality rules, per-target hunt policy). A restore keeps the
+queue modes and the formats and delay modes set here, as before.
 
 The format stays `predatarr-config` version 1: every new section is optional, so older files restore
 as before. A predatarr from before this change refuses a new file (unknown fields), with its usual
@@ -41,6 +52,20 @@ with the name); the GUI asks for those, empty fields skip. Everything is validat
 is created: the whole plan runs once on a copy first. Creation happens before the transaction that
 writes the rest, so a failure in that transaction leaves the created rows; restoring again then
 finds them by name.
+
+A new section is optional in the file and keeps what is set here when absent (units, quotas, stream
+limits), so older files restore as before.
+
+**Client keys.** The export lists each client with its settings and no key. A restore updates the
+settings of a client with the same name; one that does not exist here is listed in `secrets_needed`
+as `client_key` and must be created again in Settings (a new key is shown once). A client that names
+an indexer missing here is left as it is (`clients_skipped`): dropping the name would widen the list.
+An export of a client whose indexers were all deleted is switched off.
+
+**Keeping it complete.** `tests/config_export.rs` lists every table and column of the database as
+exported (mapped to a field of the file), left out with a reason (state, a secret, derived data), or
+not configuration. A migration that adds a column or table without a decision fails that test, so
+a new setting cannot be forgotten.
 
 ## 3. What a restore never does
 
