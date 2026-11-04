@@ -186,6 +186,47 @@ enum Capture {
     Password,
 }
 
+/// The position of `needle` in `hay`.
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return None;
+    }
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// When the oldest file of the NZB was posted, Unix seconds, from the `date` attribute of its `<file>`
+/// elements (docs/specs/nzb-library.md, availability). Dates that cannot be right (before 1990 or more
+/// than a day ahead of `now`) are ignored, so a bad NZB cannot make an entry look ancient or new.
+pub fn oldest_post_date(xml: &[u8], now: i64) -> Option<i64> {
+    const FIRST: i64 = 631_152_000;
+    let latest = now.saturating_add(86_400);
+    let mut oldest: Option<i64> = None;
+    let mut rest = xml;
+    while let Some(at) = find(rest, b"<file ") {
+        let after = rest.get(at.saturating_add(6)..)?;
+        let end = find(after, b">").unwrap_or(after.len());
+        let tag = after.get(..end)?;
+        if let Some(i) = find(tag, b"date=\"")
+            && (i == 0 || tag.get(i.saturating_sub(1)).is_some_and(|b| b.is_ascii_whitespace()))
+        {
+            let digits: Vec<u8> = tag
+                .get(i.saturating_add(6)..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|b| b.is_ascii_digit())
+                .copied()
+                .collect();
+            if let Some(d) = std::str::from_utf8(&digits).ok().and_then(|t| t.parse::<i64>().ok())
+                && (FIRST..=latest).contains(&d)
+            {
+                oldest = Some(oldest.map_or(d, |o| o.min(d)));
+            }
+        }
+        rest = after.get(end..).unwrap_or_default();
+    }
+    oldest
+}
+
 pub fn parse(xml: &[u8]) -> Result<Nzb, NzbError> {
     if xml.len() > MAX_NZB_BYTES {
         return Err(NzbError::TooLarge);
@@ -370,6 +411,24 @@ fn floor_boundary(s: &str, max: usize) -> usize {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
+    #[test]
+    fn the_oldest_post_date_is_read_and_nonsense_is_ignored() {
+        let now = 1_800_000_000;
+        let nzb = |dates: &[&str]| {
+            let files: String = dates
+                .iter()
+                .map(|d| format!(r#"<file poster="p" date="{d}" subject="s"><segments/></file>"#))
+                .collect();
+            format!("<nzb>{files}</nzb>").into_bytes()
+        };
+        assert_eq!(super::oldest_post_date(&nzb(&["1700000000", "1600000000"]), now), Some(1_600_000_000));
+        assert_eq!(super::oldest_post_date(&nzb(&["0", "5", "x", "9999999999"]), now), None);
+        assert_eq!(super::oldest_post_date(&nzb(&["1", "1700000000"]), now), Some(1_700_000_000));
+        assert_eq!(super::oldest_post_date(b"<nzb><file poster=\"p\" xdate=\"1700000000\"></file></nzb>", now), None);
+        assert_eq!(super::oldest_post_date(b"", now), None);
+        assert_eq!(super::oldest_post_date(b"<file ", now), None);
+    }
+
     use super::*;
 
     const SAMPLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

@@ -60,6 +60,32 @@ type Open =
   | { what: "new-folder"; parent: number | null }
   | { what: "rename-folder" | "move-folder" | "icon"; folder: NzbFolder };
 
+/** What the last availability check found, and the age hint (spec nzb-library.md). */
+function Availability({ entry }: { entry: NzbEntry }) {
+  const gone = entry.missing_articles;
+  const asked = entry.checked_articles;
+  return (
+    <>
+      {entry.availability === "ok" && (
+        <Chip tone="ok" title={`${asked} articles asked about`}>
+          Checked: all there
+        </Chip>
+      )}
+      {entry.availability === "partial" && (
+        <Chip tone="warn" title={`${gone} of ${asked} articles asked about are gone`}>
+          Partly gone
+        </Chip>
+      )}
+      {entry.availability === "expired" && <Chip tone="warn">Gone from Usenet</Chip>}
+      {entry.beyond_retention && !entry.availability && (
+        <Chip tone="warn" title={`Posted ${entry.age_days} days ago`}>
+          Older than your provider keeps
+        </Chip>
+      )}
+    </>
+  );
+}
+
 function Row({
   entry,
   progress,
@@ -80,6 +106,15 @@ function Row({
   const queryClient = useQueryClient();
   const { pathname, search } = useLocation();
   const params = { params: { path: { id: entry.id } } };
+  // Asks the providers now whether the NZB is still there; the answer lands in the list at once.
+  const check = useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/api/v1/nzb-library/{id}/check", { params: { path: { id: entry.id } } })),
+    onSuccess: (next) =>
+      queryClient.setQueryData<NzbEntry[]>(NZB_LIBRARY_KEY, (old) =>
+        old?.map((e) => (e.id === next.id ? next : e)),
+      ),
+  });
   const mark = useMutation({
     mutationFn: (watched: boolean) =>
       unwrap(
@@ -110,6 +145,7 @@ function Row({
       <th scope="row" className={s.name}>
         {entry.name}
         {progress?.watched && <Chip tone="ok">Watched</Chip>}
+        <Availability entry={entry} />
         {progress && !progress.watched && progress.seconds > 0 && (
           <span className={s.where}>{where(progress)}</span>
         )}
@@ -124,6 +160,7 @@ function Row({
         <RelTime at={entry.last_played_at} />
       </td>
       <td className={s.actions}>
+        {check.error && <ErrorText error={check.error} />}
         <div className={s.actionButtons}>
           <Link
             className={buttonClass("primary", "sm")}
@@ -142,6 +179,14 @@ function Row({
           >
             Download
           </a>
+          <Button
+            size="sm"
+            busy={check.isPending}
+            onClick={() => check.mutate()}
+            aria-label={`Check ${entry.name}`}
+          >
+            Check
+          </Button>
           <Button
             size="sm"
             onClick={() => mark.mutate(!progress?.watched)}

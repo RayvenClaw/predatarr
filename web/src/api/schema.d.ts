@@ -2194,6 +2194,23 @@ export interface paths {
         patch: operations["rename_saved_nzb"];
         trace?: never;
     };
+    "/api/v1/nzb-library/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks whether a saved NZB is still on Usenet now. */
+        post: operations["check_saved_nzb"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nzb-library/{id}/download": {
         parameters: {
             query?: never;
@@ -7097,7 +7114,7 @@ export interface components {
          * @description What can be notified about. Each channel picks its own.
          * @enum {string}
          */
-        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low";
+        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -7608,6 +7625,22 @@ export interface components {
             ok: boolean;
         };
         NzbEntry: {
+            /**
+             * Format: int64
+             * @description Days since then.
+             */
+            age_days?: number | null;
+            /** @description The last availability check: `ok`, `partial` (some articles gone) or `expired`; absent if never checked. */
+            availability?: string | null;
+            /** @description A provider states how many days it keeps, and this NZB is older: it has probably expired. */
+            beyond_retention: boolean;
+            /**
+             * Format: int64
+             * @description Articles asked about at the last check, and how many of them were gone.
+             */
+            checked_articles: number;
+            /** Format: int64 */
+            checked_at?: number | null;
             /** Format: int64 */
             files: number;
             /** Format: int64 */
@@ -7618,12 +7651,19 @@ export interface components {
             indexer?: string | null;
             /** Format: int64 */
             last_played_at?: number | null;
+            /** Format: int64 */
+            missing_articles: number;
             name: string;
             /**
              * Format: int64
              * @description What the NZB file itself weighs.
              */
             nzb_bytes: number;
+            /**
+             * Format: int64
+             * @description When the oldest file of the NZB was posted (its own `date`), Unix seconds, when known.
+             */
+            posted_at?: number | null;
             /**
              * Format: int64
              * @description What the release weighs on Usenet.
@@ -8146,6 +8186,11 @@ export interface components {
              * @description Bytes counted in the current period when last stored (the live count is in the status).
              */
             quota_used_bytes: number;
+            /**
+             * Format: int64
+             * @description Days of posts the provider keeps; 0 = not stated.
+             */
+            retention_days: number;
             /** Format: int64 */
             updated_at: number;
             username: string;
@@ -8378,6 +8423,12 @@ export interface components {
              * @description Gigabytes per period, 0 to 1 000 000; 0 removes the quota.
              */
             gb: number;
+            /**
+             * Format: int64
+             * @description How many days of posts the provider keeps (0 to 20 000; 0 = not stated). Only used for an age
+             *     hint in the NZB library. Absent: leave it as it is.
+             */
+            retention_days?: number | null;
         };
         /** @description A provider's data quota (docs/specs/streaming.md §37). */
         QuotaStatus: {
@@ -9765,6 +9816,11 @@ export interface components {
             grab_check: boolean;
             /**
              * Format: int64
+             * @description Days between automatic availability checks of the NZB library (0 to 365); 0 = off.
+             */
+            library_check_days: number;
+            /**
+             * Format: int64
              * @description The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
              *     no proxy of its own; `null` = direct.
              */
@@ -9801,6 +9857,8 @@ export interface components {
             /** Format: int64 */
             download_limit_mbps?: number | null;
             grab_check?: boolean | null;
+            /** Format: int64 */
+            library_check_days?: number | null;
             /**
              * Format: int64
              * @description A proxy id sets it, `null` goes direct, absent keeps it.
@@ -16113,6 +16171,53 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    check_saved_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            /** @description No Usenet provider is set up */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The providers could not be asked */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

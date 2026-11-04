@@ -24,6 +24,7 @@ pub mod keys;
 pub mod library;
 pub mod logs;
 pub mod notify;
+pub mod nzb_check;
 pub mod nzb_library;
 pub mod outcomes;
 pub mod overrides;

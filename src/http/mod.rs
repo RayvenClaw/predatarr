@@ -375,6 +375,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::nzb_library::rename_saved_nzb, routes::nzb_library::delete_saved_nzb))
         .routes(routes!(routes::nzb_library::download_saved_nzb))
         .routes(routes!(routes::nzb_library::stream_saved_nzb))
+        .routes(routes!(routes::nzb_check::check_saved_nzb))
         .routes(routes!(routes::nzb_library::move_saved_nzb))
         .routes(routes!(routes::nzb_library::list_nzb_folders, routes::nzb_library::create_nzb_folder))
         .routes(routes!(routes::nzb_library::rename_nzb_folder, routes::nzb_library::delete_nzb_folder))

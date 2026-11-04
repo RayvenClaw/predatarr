@@ -48,6 +48,8 @@ pub struct ProviderOut {
     pub quota_days: i64,
     /// Bytes counted in the current period when last stored (the live count is in the status).
     pub quota_used_bytes: i64,
+    /// Days of posts the provider keeps; 0 = not stated.
+    pub retention_days: i64,
 }
 
 impl From<ProviderRow> for ProviderOut {
@@ -69,6 +71,7 @@ impl From<ProviderRow> for ProviderOut {
             quota_gb: r.quota_gb,
             quota_days: r.quota_days,
             quota_used_bytes: r.quota_used_bytes,
+            retention_days: r.retention_days,
         }
     }
 }
@@ -81,6 +84,9 @@ pub struct QuotaIn {
     pub gb: i64,
     /// Length of the period in days, 1 to 366.
     pub days: i64,
+    /// How many days of posts the provider keeps (0 to 20 000; 0 = not stated). Only used for an age
+    /// hint in the NZB library. Absent: leave it as it is.
+    pub retention_days: Option<i64>,
 }
 
 /// Sets how much data the account allows per period (docs/specs/streaming.md §37). Near the cap the
@@ -100,7 +106,13 @@ pub async fn set_quota(
     if !(0..=1_000_000).contains(&req.gb) || !(1..=366).contains(&req.days) {
         return Err(invalid("The quota or its period is outside its range."));
     }
+    if req.retention_days.is_some_and(|d| !(0..=20_000).contains(&d)) {
+        return Err(invalid("The retention is outside its range."));
+    }
     db::set_quota(&st.db, id, req.gb, req.days).await?;
+    if let Some(days) = req.retention_days {
+        db::set_retention(&st.db, id, days).await?;
+    }
     audit(
         &st.db,
         crate::now(),
@@ -593,6 +605,8 @@ pub struct StreamSettings {
     pub download_limit_mbps: i64,
     /// Cap on what is sent to players and downloads, megabits per second; 0 = no cap.
     pub serve_limit_mbps: i64,
+    /// Days between automatic availability checks of the NZB library (0 to 365); 0 = off.
+    pub library_check_days: i64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -604,6 +618,7 @@ pub struct StreamSettingsPatch {
     pub stream_detach_s: Option<i64>,
     pub download_limit_mbps: Option<i64>,
     pub serve_limit_mbps: Option<i64>,
+    pub library_check_days: Option<i64>,
     pub convert_video: Option<bool>,
     pub grab_check: Option<bool>,
     pub cast_http: Option<bool>,
@@ -622,6 +637,7 @@ async fn settings(st: &AppState) -> Result<StreamSettings, ApiError> {
         stream_detach_s: l.detach_s,
         download_limit_mbps: l.download_mbps,
         serve_limit_mbps: l.serve_mbps,
+        library_check_days: l.library_check_days,
         convert_video: db::convert_video(&st.db).await?,
         cast_http: db::cast_http(&st.db).await?,
         grab_check: db::grab_check(&st.db).await?,
@@ -652,6 +668,7 @@ pub async fn patch_settings(
         (req.stream_detach_s, &mut limits.detach_s, 5, 300),
         (req.download_limit_mbps, &mut limits.download_mbps, 0, 100_000),
         (req.serve_limit_mbps, &mut limits.serve_mbps, 0, 100_000),
+        (req.library_check_days, &mut limits.library_check_days, 0, 365),
     ] {
         if let Some(v) = new {
             if !(lo..=hi).contains(&v) {
@@ -681,7 +698,7 @@ pub async fn patch_settings(
             json!({
                 "stream_per_user": limits.per_user, "stream_total": limits.total, "stream_idle_s": limits.idle_s,
                 "stream_detach_s": limits.detach_s, "download_limit_mbps": limits.download_mbps,
-                "serve_limit_mbps": limits.serve_mbps,
+                "serve_limit_mbps": limits.serve_mbps, "library_check_days": limits.library_check_days,
             }),
         )
         .await?;

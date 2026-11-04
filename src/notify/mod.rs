@@ -47,10 +47,12 @@ pub enum Kind {
     IntegrityFailed,
     /// Free space on the data volume is low.
     DiskLow,
+    /// A saved NZB in the library is partly or wholly gone from Usenet.
+    LibraryRotted,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::ItemsExhausted,
         Kind::QueueAction,
         Kind::UsenetPaused,
@@ -61,6 +63,7 @@ impl Kind {
         Kind::QueueNoProgress,
         Kind::IntegrityFailed,
         Kind::DiskLow,
+        Kind::LibraryRotted,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -75,6 +78,7 @@ impl Kind {
             Kind::QueueNoProgress => "queue_no_progress",
             Kind::IntegrityFailed => "integrity_failed",
             Kind::DiskLow => "disk_low",
+            Kind::LibraryRotted => "library_rotted",
         }
     }
 
@@ -95,6 +99,7 @@ impl Kind {
             Kind::BackupFailed => "/settings/data",
             Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow => "/settings/system",
             Kind::DiscoveryProposed => "/discovery",
+            Kind::LibraryRotted => "/nzb-library",
         }
     }
 }
@@ -194,6 +199,10 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
         Kind::DiskLow => (
             "Disk space is low".to_owned(),
             "The data volume is nearly full. Free space before snapshots and the database fail.".to_owned(),
+        ),
+        Kind::LibraryRotted => (
+            "Saved NZB is gone".to_owned(),
+            format!("{} in the NZB library can no longer be fully downloaded from Usenet.", plural(count, "saved NZB", "saved NZBs")),
         ),
         Kind::QueueNoProgress => (
             "Downloads without progress".to_owned(),

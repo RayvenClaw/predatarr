@@ -67,7 +67,7 @@ pub struct AudioQuery {
 }
 
 /// The providers as configured, with their passwords opened.
-async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> {
+pub(super) async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> {
     let proxy = super::proxies::usenet_endpoint(st).await?;
     let mut out = Vec::new();
     for r in db::list(&st.db).await?.into_iter().filter(|r| r.enabled) {

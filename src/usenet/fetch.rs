@@ -323,6 +323,12 @@ impl<D: Dialer> Fetcher<D> {
         if self.cache.contains(id) {
             return Ok(true);
         }
+        self.stat_providers(id).await
+    }
+
+    /// [`Self::stat`] without looking in the cache: whether the providers have it now, for a check
+    /// of what is stored there (the NZB library's availability).
+    pub async fn stat_providers(&self, id: &str) -> Result<bool, FetchError> {
         let mut unavailable = false;
         let order = self.plan();
         if order.is_empty() && !self.providers.is_empty() {

@@ -1798,3 +1798,69 @@ async fn stream_limits_and_caps_are_settings_with_ranges_that_take_effect_at_onc
     assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS, "{}", third.raw);
     assert!(third.raw.contains("Settings, Usenet") || third.code() == "stream_limit", "{}", third.raw);
 }
+
+#[tokio::test]
+async fn a_saved_nzb_is_checked_against_the_providers_and_says_ok_partly_or_expired() {
+    let r = rig(true).await;
+    let nzb = post_film(&r.news, "chk-", "Chk.mkv", FILM);
+    let started = r.app.send(post("/api/v1/stream/nzb", json!({ "text": nzb })).cookie(&r.cookie)).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    let saved = r.app.send(post(&format!("/api/v1/stream/{id}/save"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
+    let entry = saved.body["id"].as_i64().unwrap();
+    assert_eq!(saved.body["availability"], serde_json::Value::Null, "never checked");
+    let check = || r.app.send(post(&format!("/api/v1/nzb-library/{entry}/check"), json!({})).cookie(&r.cookie));
+
+    let ok = check().await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    assert_eq!(ok.body["availability"], "ok");
+    assert!(ok.body["checked_articles"].as_i64().unwrap() >= 2 && ok.body["checked_at"].as_i64().unwrap() > 0);
+    // The fixture's articles carry date="1": too old to be real, so no age is claimed.
+    assert_eq!(ok.body["posted_at"], serde_json::Value::Null);
+
+    // One of the two ends gone: partly. Both gone: expired. Even though the stream cached them.
+    r.news.fault("chk-1@t", Fault::Missing);
+    assert_eq!(check().await.body["availability"], "partial");
+    let last = (FILM.len()).div_ceil(PART);
+    r.news.fault(&format!("chk-{last}@t"), Fault::Missing);
+    let gone = check().await;
+    assert_eq!(gone.body["availability"], "expired", "{}", gone.raw);
+    assert_eq!(gone.body["missing_articles"], gone.body["checked_articles"]);
+    let list = r.get("/api/v1/nzb-library").await;
+    assert_eq!(list.body[0]["availability"], "expired");
+
+    // The NZB's own date gives an age, and a provider's stated retention turns it into a hint.
+    r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
+    let old_day = predatarr::now() - 4000 * 86_400;
+    let old = post_film(&r.news, "old-", "Old.mkv", FILM).replace("date=\"1\"", &format!("date=\"{old_day}\""));
+    let started = r.app.send(post("/api/v1/stream/nzb", json!({ "text": old })).cookie(&r.cookie)).await;
+    let sid = started.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&sid).await["phase"], "ready");
+    let saved = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!((saved.body["posted_at"].as_i64(), saved.body["age_days"].as_i64()), (Some(old_day), Some(4000)));
+    assert_eq!(saved.body["beyond_retention"], false, "no provider states a retention yet");
+    let provider = r.get("/api/v1/usenet/providers").await.body[0]["id"].as_i64().unwrap();
+    let quota = |body: Value| {
+        r.app.send(
+            req(Method::PUT, &format!("/api/v1/usenet/providers/{provider}/quota"))
+                .body(body.to_string())
+                .cookie(&r.cookie),
+        )
+    };
+    assert_eq!(quota(json!({ "gb": 0, "days": 30, "retention_days": 20001 })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(quota(json!({ "gb": 0, "days": 30, "retention_days": 3000 })).await.body["retention_days"], 3000);
+    let list = r.get("/api/v1/nzb-library").await;
+    let beyond: Vec<_> =
+        list.body.as_array().unwrap().iter().map(|e| e["beyond_retention"].as_bool().unwrap()).collect();
+    assert_eq!(beyond.iter().filter(|b| **b).count(), 1, "only the 4000-day-old entry is past 3000 days: {beyond:?}");
+
+    assert_eq!(
+        r.app.send(post("/api/v1/nzb-library/999/check", json!({})).cookie(&r.cookie)).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        r.app.send(post(&format!("/api/v1/nzb-library/{entry}/check"), json!({}))).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}

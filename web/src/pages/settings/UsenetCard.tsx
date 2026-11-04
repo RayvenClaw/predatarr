@@ -382,7 +382,11 @@ function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
   const qc = useQueryClient();
   const [gb, setGb] = useState(String(p.quota_gb));
   const [days, setDays] = useState(String(p.quota_days));
+  const [keep, setKeep] = useState(String(p.retention_days));
   const ok =
+    Number.isInteger(Number(keep)) &&
+    Number(keep) >= 0 &&
+    Number(keep) <= 20_000 &&
     Number.isInteger(Number(gb)) &&
     Number(gb) >= 0 &&
     Number(gb) <= 1_000_000 &&
@@ -394,7 +398,7 @@ function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
       unwrap(
         api.PUT("/api/v1/usenet/providers/{id}/quota", {
           params: { path: { id: p.id } },
-          body: { gb: Number(gb), days: Number(days) },
+          body: { gb: Number(gb), days: Number(days), retention_days: Number(keep) },
         }),
       ),
     onSuccess: () => {
@@ -407,7 +411,7 @@ function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
     <Modal
       open
       onOpenChange={(open) => !open && onClose()}
-      title={`Data quota of “${p.name}”`}
+      title={`Quota and retention of “${p.name}”`}
       description="For a block account that allows so much data per period. Near the cap the provider stops being a primary and is asked last; at the cap it is not asked until the period ends. 0 gigabytes: no quota."
       busy={save.isPending}
       footer={
@@ -452,6 +456,22 @@ function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
             max={366}
             value={days}
             onChange={(e) => setDays(e.target.value)}
+          />
+        )}
+      </Field>
+      <Field
+        label="Days of posts the provider keeps"
+        hint="Optional, 0 if you do not know. The NZB library marks a saved NZB older than this as probably gone."
+      >
+        {(f) => (
+          <input
+            {...f}
+            className={ui.input}
+            type="number"
+            min={0}
+            max={20_000}
+            value={keep}
+            onChange={(e) => setKeep(e.target.value)}
           />
         )}
       </Field>
@@ -726,6 +746,13 @@ const LIMITS = [
     min: 0,
     max: 100_000,
     hint: "Limits what is sent to players and downloads. 0: no cap.",
+  },
+  {
+    key: "library_check_days",
+    label: "Check saved NZBs every … days",
+    min: 0,
+    max: 365,
+    hint: "Asks your providers about a few articles of one saved NZB every few minutes, the longest unchecked first, and tells you when one has gone. 0: only when you press Check.",
   },
 ] as const;
 

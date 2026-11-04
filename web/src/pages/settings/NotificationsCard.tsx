@@ -49,6 +49,7 @@ export const EVENTS: { kind: Kind; label: string }[] = [
   { kind: "queue_no_progress", label: "A download in the queue made no progress for a while" },
   { kind: "integrity_failed", label: "The database integrity check found damage" },
   { kind: "disk_low", label: "Free disk space on the data volume is low" },
+  { kind: "library_rotted", label: "A saved NZB is partly or wholly gone from Usenet" },
 ];
 
 const KIND_LABEL: Record<ChannelKind, string> = {

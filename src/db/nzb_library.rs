@@ -28,12 +28,20 @@ pub struct EntryRow {
     pub poster_version: Option<String>,
     /// Size of what the entry's last start left, sealed.
     pub start_bytes: Option<i64>,
+    /// When the oldest file of the NZB was posted (its own `date`), if known.
+    pub posted_at: Option<i64>,
+    /// The last availability check: `ok`, `partial` or `expired`; none yet if absent.
+    pub avail_state: Option<String>,
+    pub avail_checked_at: Option<i64>,
+    pub avail_sampled: i64,
+    pub avail_missing: i64,
 }
 
 /// Reads no sealed column and no image: the poster's version and the record's size sit ahead of their bytes.
 const ENTRIES: &str =
     "SELECT l.id, l.name, l.indexer, l.files, l.posted_bytes, l.nzb_bytes, l.created_at, l.last_played_at,
-        l.folder_id, p.image_version AS poster_version, s.bytes AS start_bytes
+        l.folder_id, p.image_version AS poster_version, s.bytes AS start_bytes,
+        l.posted_at, l.avail_state, l.avail_checked_at, l.avail_sampled, l.avail_missing
      FROM nzb_library l LEFT JOIN nzb_poster p ON p.entry_id = l.id
      LEFT JOIN nzb_start s ON s.entry_id = l.id";
 
@@ -234,6 +242,52 @@ pub async fn insert(db: &SqlitePool, e: &NewEntry<'_>, now: i64) -> Result<Inser
     .await?;
     tx.commit().await?;
     Ok(Inserted::New(id))
+}
+
+/// Remembers when the NZB's oldest file was posted.
+pub async fn set_posted_at(db: &SqlitePool, id: i64, at: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE nzb_library SET posted_at = ? WHERE id = ?").bind(at).bind(id).execute(db).await?;
+    Ok(())
+}
+
+/// Stores what the last check of an entry found.
+pub async fn set_availability(
+    db: &SqlitePool,
+    id: i64,
+    state: &str,
+    checked_at: i64,
+    sampled: i64,
+    missing: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE nzb_library SET avail_state = ?, avail_checked_at = ?, avail_sampled = ?, avail_missing = ? WHERE id = ?",
+    )
+    .bind(state)
+    .bind(checked_at)
+    .bind(sampled)
+    .bind(missing)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The entry whose check is the oldest (never checked first), if it is older than `before`.
+pub async fn next_to_check(db: &SqlitePool, before: i64) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM nzb_library WHERE avail_checked_at IS NULL OR avail_checked_at < ?
+         ORDER BY avail_checked_at IS NOT NULL, avail_checked_at, id LIMIT 1",
+    )
+    .bind(before)
+    .fetch_optional(db)
+    .await
+}
+
+/// The longest retention, in days, any enabled provider advertises; 0 when none says.
+pub async fn max_retention(db: &SqlitePool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT COALESCE(MAX(retention_days), 0) FROM usenet_provider WHERE enabled = 1")
+        .fetch_one(db)
+        .await
 }
 
 /// Whether the entry exists.

@@ -24,6 +24,13 @@ const entry = (over: Partial<NzbEntry> = {}): NzbEntry => ({
   last_played_at: null,
   folder_id: 1,
   poster_version: null,
+  posted_at: null,
+  age_days: null,
+  beyond_retention: false,
+  availability: null,
+  checked_at: null,
+  checked_articles: 0,
+  missing_articles: 0,
   ...over,
 });
 
@@ -620,5 +627,55 @@ describe("what was watched", () => {
     await user.click(await screen.findByRole("button", { name: `Mark watched ${entry().name}` }));
     await waitFor(() => expect(api.find("PUT", "/nzb-library/1/watched")).toHaveLength(1));
     expect(api.find("PUT", "/nzb-library/1/watched")[0]?.body).toEqual({ watched: true });
+  });
+});
+
+describe("whether a saved NZB is still on Usenet", () => {
+  it("shows what the last check found and an age hint for one never checked", async () => {
+    page({
+      "GET /nzb-library": {
+        status: 200,
+        body: [
+          entry({ id: 1, name: "Fine.Film", availability: "ok", checked_articles: 40 }),
+          entry({
+            id: 2,
+            name: "Half.Film",
+            availability: "partial",
+            checked_articles: 40,
+            missing_articles: 7,
+          }),
+          entry({
+            id: 3,
+            name: "Lost.Film",
+            availability: "expired",
+            checked_articles: 40,
+            missing_articles: 40,
+          }),
+          entry({ id: 4, name: "Old.Film", beyond_retention: true, age_days: 4000 }),
+        ],
+      },
+    });
+    expect(await screen.findByText("Checked: all there")).toBeTruthy();
+    expect(screen.getByText("Partly gone").getAttribute("title")).toBe(
+      "7 of 40 articles asked about are gone",
+    );
+    expect(screen.getByText("Gone from Usenet")).toBeTruthy();
+    expect(screen.getByText("Older than your provider keeps").getAttribute("title")).toBe(
+      "Posted 4000 days ago",
+    );
+  });
+
+  it("checks an entry on demand and shows the answer", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry()] },
+      "POST /nzb-library/{id}/check": {
+        status: 200,
+        body: entry({ availability: "expired", checked_articles: 12, missing_articles: 12 }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: `Check ${entry().name}` }));
+    await waitFor(() => expect(api.find("POST", "/nzb-library/1/check")).toHaveLength(1));
+    expect(await screen.findByText("Gone from Usenet")).toBeTruthy();
   });
 });

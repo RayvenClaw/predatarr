@@ -65,6 +65,34 @@ pub struct NzbEntry {
     pub folder_id: i64,
     /// The poster's version, when there is one: pass it as `v` to the poster route.
     pub poster_version: Option<String>,
+    /// When the oldest file of the NZB was posted (its own `date`), Unix seconds, when known.
+    pub posted_at: Option<i64>,
+    /// Days since then.
+    pub age_days: Option<i64>,
+    /// A provider states how many days it keeps, and this NZB is older: it has probably expired.
+    pub beyond_retention: bool,
+    /// The last availability check: `ok`, `partial` (some articles gone) or `expired`; absent if never checked.
+    pub availability: Option<String>,
+    pub checked_at: Option<i64>,
+    /// Articles asked about at the last check, and how many of them were gone.
+    pub checked_articles: i64,
+    pub missing_articles: i64,
+}
+
+impl NzbEntry {
+    /// Adds the age hint: `retention` is the longest any enabled provider keeps (0 = none says).
+    fn with_age(mut self, retention: i64, now: i64) -> Self {
+        self.age_days = self.posted_at.map(|t| now.saturating_sub(t).max(0) / 86_400);
+        self.beyond_retention = retention > 0 && self.age_days.is_some_and(|d| d > retention);
+        self
+    }
+}
+
+/// An entry as the list shows it, with its age hint.
+pub(super) async fn entry_of(st: &AppState, id: i64) -> Result<NzbEntry, ApiError> {
+    let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    let retention = db::max_retention(&st.db).await?;
+    Ok(NzbEntry::from(row).with_age(retention, crate::now()))
 }
 
 impl From<EntryRow> for NzbEntry {
@@ -80,6 +108,13 @@ impl From<EntryRow> for NzbEntry {
             last_played_at: r.last_played_at,
             folder_id: r.folder_id,
             poster_version: r.poster_version,
+            posted_at: r.posted_at,
+            age_days: None,
+            beyond_retention: false,
+            availability: r.avail_state,
+            checked_at: r.avail_checked_at,
+            checked_articles: r.avail_sampled,
+            missing_articles: r.avail_missing,
         }
     }
 }
@@ -250,7 +285,7 @@ fn unreadable(id: i64) -> ApiError {
 }
 
 /// The NZB and the title's key of an entry. Inflating up to 32 MiB is left to the blocking pool.
-async fn open(st: &AppState, id: i64, row: SealedRow) -> Option<(Zeroizing<Vec<u8>>, Option<Password>)> {
+pub(super) async fn open(st: &AppState, id: i64, row: SealedRow) -> Option<(Zeroizing<Vec<u8>>, Option<Password>)> {
     let key = Arc::clone(&st.key);
     let digest = row.digest;
     let sealed_body = row.body_enc;
@@ -349,7 +384,9 @@ async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
 
 #[utoipa::path(get, path = "/api/v1/nzb-library", tag = "nzb-library", responses((status = 200, body = [NzbEntry])))]
 pub async fn list_saved_nzbs(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<NzbEntry>>, ApiError> {
-    Ok(Json(db::list(&st.db).await?.into_iter().map(NzbEntry::from).collect()))
+    let retention = db::max_retention(&st.db).await?;
+    let now = crate::now();
+    Ok(Json(db::list(&st.db).await?.into_iter().map(|r| NzbEntry::from(r).with_age(retention, now)).collect()))
 }
 
 /// Saves the NZB of a running stream. Saving the same NZB again answers with its entry.
@@ -397,8 +434,10 @@ pub async fn save_nzb(
             if let Some(recall) = session.recall() {
                 store_start(&st, src.digest, recall).await;
             }
-            let row = db::get(&st.db, entry).await?.ok_or(ApiError::NOT_FOUND)?;
-            Ok((StatusCode::CREATED, Json(row.into())))
+            if let Some(at) = nzb::oldest_post_date(&src.bytes, crate::now()) {
+                db::set_posted_at(&st.db, entry, at).await?;
+            }
+            Ok((StatusCode::CREATED, Json(entry_of(&st, entry).await?)))
         }
         Inserted::Existing(entry) => existing(&st, entry).await,
         Inserted::Full => Err(ApiError::new(

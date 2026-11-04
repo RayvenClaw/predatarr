@@ -7770,6 +7770,66 @@
         }
       }
     },
+    "/api/v1/nzb-library/{id}/check": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Asks whether a saved NZB is still on Usenet now.",
+        "operationId": "check_saved_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No Usenet provider is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The providers could not be asked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nzb-library/{id}/download": {
       "get": {
         "tags": [
@@ -20999,7 +21059,8 @@
           "discovery_proposed",
           "queue_no_progress",
           "integrity_failed",
-          "disk_low"
+          "disk_low",
+          "library_rotted"
         ]
       },
       "KindStatsOut": {
@@ -22411,9 +22472,43 @@
           "posted_bytes",
           "nzb_bytes",
           "saved_at",
-          "folder_id"
+          "folder_id",
+          "beyond_retention",
+          "checked_articles",
+          "missing_articles"
         ],
         "properties": {
+          "age_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Days since then."
+          },
+          "availability": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last availability check: `ok`, `partial` (some articles gone) or `expired`; absent if never checked."
+          },
+          "beyond_retention": {
+            "type": "boolean",
+            "description": "A provider states how many days it keeps, and this NZB is older: it has probably expired."
+          },
+          "checked_articles": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Articles asked about at the last check, and how many of them were gone."
+          },
+          "checked_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "files": {
             "type": "integer",
             "format": "int64"
@@ -22440,6 +22535,10 @@
             ],
             "format": "int64"
           },
+          "missing_articles": {
+            "type": "integer",
+            "format": "int64"
+          },
           "name": {
             "type": "string"
           },
@@ -22447,6 +22546,14 @@
             "type": "integer",
             "format": "int64",
             "description": "What the NZB file itself weighs."
+          },
+          "posted_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the oldest file of the NZB was posted (its own `date`), Unix seconds, when known."
           },
           "posted_bytes": {
             "type": "integer",
@@ -23724,7 +23831,8 @@
           "updated_at",
           "quota_gb",
           "quota_days",
-          "quota_used_bytes"
+          "quota_used_bytes",
+          "retention_days"
         ],
         "properties": {
           "created_at": {
@@ -23783,6 +23891,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Bytes counted in the current period when last stored (the live count is in the status)."
+          },
+          "retention_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days of posts the provider keeps; 0 = not stated."
           },
           "updated_at": {
             "type": "integer",
@@ -24420,6 +24533,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Gigabytes per period, 0 to 1 000 000; 0 removes the quota."
+          },
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How many days of posts the provider keeps (0 to 20 000; 0 = not stated). Only used for an age\nhint in the NZB library. Absent: leave it as it is."
           }
         },
         "additionalProperties": false
@@ -27902,7 +28023,8 @@
           "stream_idle_s",
           "stream_detach_s",
           "download_limit_mbps",
-          "serve_limit_mbps"
+          "serve_limit_mbps",
+          "library_check_days"
         ],
         "properties": {
           "cast_http": {
@@ -27921,6 +28043,11 @@
           "grab_check": {
             "type": "boolean",
             "description": "Check a Usenet release's articles on these providers before Sonarr or Radarr get its NZB, and\nrefuse a clearly incomplete one so they take the next release (indexer-proxy spec §5.8). Acts\nonly while a provider is enabled."
+          },
+          "library_check_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days between automatic availability checks of the NZB library (0 to 365); 0 = off."
           },
           "proxy_id": {
             "type": [
@@ -27984,6 +28111,13 @@
               "boolean",
               "null"
             ]
+          },
+          "library_check_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           },
           "proxy_id": {
             "type": [

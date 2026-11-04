@@ -174,3 +174,35 @@ storage, folders, their limits and images, posters. `web/src/pages/nzb-library/N
 `image.test.ts`, `web/src/pages/watch/frame.test.ts`, `Player.test.tsx` and `WatchPage.test.tsx` cover the
 GUI, and `web/e2e/nzb-folders.e2e.ts` drags in a real browser. `docs/specs/streaming-probe/poster.cjs` takes
 frames of a playing film in a real Chromium, through hls.js and the real Content Security Policy.
+
+## Availability
+
+Is a saved NZB still on Usenet, or has it rotted? Usenet providers keep posts for a limited time, and
+a saved NZB says nothing about that until someone plays it.
+
+- **Check:** a sample of the NZB's articles is asked about with `STAT` through the stream providers'
+  pools (not through the cache, so it says what the providers hold now): the first and last article
+  of every file and about one in fifty of the rest, at most 60 in all, 60 ms apart so it is slow and
+  light. `ok`: all there. `partial`: some are gone. `expired`: all of the sample is gone. When more
+  questions go unanswered than answered (providers down) there is no verdict and nothing is stored.
+  Only one check runs at a time.
+- **On demand:** `POST /api/v1/nzb-library/{id}/check` answers the entry with `availability`,
+  `checked_at`, `checked_articles` and `missing_articles`. The library has a Check button per row.
+- **Periodic:** the setting *Check saved NZBs every … days* (Settings, Usenet; 0 = off, the default; up
+  to 365). Every five minutes one entry is checked, the one checked longest ago (never-checked first),
+  if its last check is older than the setting. So a library of 300 entries is gone through in about a
+  day, a few STATs a minute.
+- **Notification:** the kind `library_rotted` (Settings, Notifications) is raised once when an entry
+  turns `partial` or `expired`, not at every check of one that is already known bad. The text names
+  nothing: "N saved NZBs … can no longer be fully downloaded".
+- **Age hint:** the NZB's own `date` attributes (the oldest of its files) are read when it is saved or
+  first checked (`posted_at`, `age_days`). A provider can state how many days it keeps (Settings,
+  Usenet, Quota button, `retention_days`, 0 = not stated); when the longest retention among enabled
+  providers is shorter than the NZB's age, `beyond_retention` is true and a never-checked entry shows
+  "Older than your provider keeps". Dates before 1990 or more than a day ahead are ignored.
+- **Names:** like everything of the library, no name reaches a log or the AI API.
+- **Proof:** `tests/stream_api.rs` (`a_saved_nzb_is_checked_against_the_providers_…`: ok, partly,
+  expired with the articles cached by the stream, age and retention), unit tests for the sample, the
+  verdict and the date reader, `NzbLibrary.test.tsx`. Unverified: a real provider's STAT on old posts
+  (some providers answer `430` for what they still hold in cold storage), and the periodic loop over
+  a real library.

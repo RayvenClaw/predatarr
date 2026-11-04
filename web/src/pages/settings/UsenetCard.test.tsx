@@ -21,6 +21,7 @@ const MAIN = {
   quota_gb: 0,
   quota_days: 30,
   quota_used_bytes: 0,
+  retention_days: 0,
 };
 
 const BACKUP = {
@@ -82,6 +83,7 @@ function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] =
     stream_detach_s: 30,
     download_limit_mbps: 0,
     serve_limit_mbps: 0,
+    library_check_days: 0,
   };
   return mockApi({
     "GET /usenet/settings": () => ({ status: 200, body: settings }),
@@ -141,7 +143,11 @@ describe("Usenet providers card", () => {
     fireEvent.change(screen.getByLabelText("Days in a period"), { target: { value: "7" } });
     fireEvent.click(screen.getByRole("button", { name: "Save quota" }));
     await waitFor(() =>
-      expect(sent(api, "PUT", "/usenet/providers/1/quota")).toEqual({ gb: 500, days: 7 }),
+      expect(sent(api, "PUT", "/usenet/providers/1/quota")).toEqual({
+        gb: 500,
+        days: 7,
+        retention_days: 0,
+      }),
     );
     fireEvent.click(await screen.findByRole("button", { name: "Quota" }));
     fireEvent.change(screen.getByLabelText("Days in a period"), { target: { value: "400" } });
@@ -428,6 +434,7 @@ describe("Usenet providers card", () => {
           stream_detach_s: 30,
           download_limit_mbps: 0,
           serve_limit_mbps: 0,
+          library_check_days: 0,
         },
       },
       "POST /usenet/providers/{id}/test": {

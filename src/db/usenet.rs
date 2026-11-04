@@ -22,6 +22,8 @@ pub struct ProviderRow {
     pub quota_days: i64,
     pub quota_used_bytes: i64,
     pub quota_started: i64,
+    /// Days of posts the provider keeps; 0 = not stated.
+    pub retention_days: i64,
 }
 
 impl ProviderRow {
@@ -55,7 +57,7 @@ pub struct NewProvider<'a> {
     pub ca_pem: Option<&'a str>,
 }
 
-const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at, quota_gb, quota_days, quota_used_bytes, quota_started";
+const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at, quota_gb, quota_days, quota_used_bytes, quota_started, retention_days";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<ProviderRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM usenet_provider ORDER BY priority, name")))
@@ -206,6 +208,12 @@ pub async fn set_quota(db: &SqlitePool, id: i64, gb: i64, days: i64) -> Result<b
         > 0)
 }
 
+/// Sets how many days of posts a provider keeps (0 = not stated).
+pub async fn set_retention(db: &SqlitePool, id: i64, days: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE usenet_provider SET retention_days = ? WHERE id = ?").bind(days).bind(id).execute(db).await?;
+    Ok(())
+}
+
 /// Stores what the fetcher counted for the provider called `name`.
 pub async fn save_usage(db: &SqlitePool, name: &str, used: i64, started: i64) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE usenet_provider SET quota_used_bytes = ?, quota_started = ? WHERE name = ?")
@@ -227,18 +235,28 @@ pub struct StreamLimits {
     /// Megabits per second; 0 = no cap.
     pub download_mbps: i64,
     pub serve_mbps: i64,
+    /// Days between checks of a saved NZB (docs/specs/nzb-library.md); 0 = no periodic check.
+    pub library_check_days: i64,
 }
 
 impl Default for StreamLimits {
     fn default() -> Self {
-        StreamLimits { per_user: 1, total: 3, idle_s: 120, detach_s: 30, download_mbps: 0, serve_mbps: 0 }
+        StreamLimits {
+            per_user: 1,
+            total: 3,
+            idle_s: 120,
+            detach_s: 30,
+            download_mbps: 0,
+            serve_mbps: 0,
+            library_check_days: 0,
+        }
     }
 }
 
 pub async fn stream_limits(db: &SqlitePool) -> Result<StreamLimits, sqlx::Error> {
     let found = sqlx::query_as(
         "SELECT stream_per_user AS per_user, stream_total AS total, stream_idle_s AS idle_s, stream_detach_s AS detach_s,
-                download_limit_mbps AS download_mbps, serve_limit_mbps AS serve_mbps
+                download_limit_mbps AS download_mbps, serve_limit_mbps AS serve_mbps, library_check_days
          FROM stream_settings WHERE id = 1",
     )
     .fetch_optional(db)
@@ -248,11 +266,12 @@ pub async fn stream_limits(db: &SqlitePool) -> Result<StreamLimits, sqlx::Error>
 
 pub async fn set_stream_limits(db: &SqlitePool, l: &StreamLimits) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO stream_settings (id, stream_per_user, stream_total, stream_idle_s, stream_detach_s, download_limit_mbps, serve_limit_mbps)
-         VALUES (1, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO stream_settings (id, stream_per_user, stream_total, stream_idle_s, stream_detach_s, download_limit_mbps, serve_limit_mbps, library_check_days)
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET stream_per_user = excluded.stream_per_user, stream_total = excluded.stream_total,
              stream_idle_s = excluded.stream_idle_s, stream_detach_s = excluded.stream_detach_s,
-             download_limit_mbps = excluded.download_limit_mbps, serve_limit_mbps = excluded.serve_limit_mbps",
+             download_limit_mbps = excluded.download_limit_mbps, serve_limit_mbps = excluded.serve_limit_mbps,
+             library_check_days = excluded.library_check_days",
     )
     .bind(l.per_user)
     .bind(l.total)
@@ -260,6 +279,7 @@ pub async fn set_stream_limits(db: &SqlitePool, l: &StreamLimits) -> Result<(), 
     .bind(l.detach_s)
     .bind(l.download_mbps)
     .bind(l.serve_mbps)
+    .bind(l.library_check_days)
     .execute(db)
     .await?;
     Ok(())
