@@ -1,0 +1,165 @@
+//! Keys for tools other than Radarr and Sonarr (indexer-proxy spec §5.11).
+
+mod common;
+
+use axum::http::{Method, StatusCode};
+use common::indexer::*;
+use common::*;
+use serde_json::{Value, json};
+
+const SEARCH: &str = "t=movie&cat=2000,2040&extended=1&offset=0&limit=100";
+
+async fn create(s: &Setup, body: Value) -> (i64, String) {
+    let r = s.app.send(post("/api/v1/client-keys", body).cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    (r.body["client"]["id"].as_i64().unwrap(), r.body["key"].as_str().unwrap().to_owned())
+}
+
+async fn put(s: &Setup, id: i64, body: Value) -> Resp {
+    s.app.send(req(Method::PUT, &format!("/api/v1/client-keys/{id}")).body(body.to_string()).cookie(&s.cookie)).await
+}
+
+fn url(c: i64, ix: i64, query: &str, key: &str) -> String {
+    format!("/torznab/client/{c}/{ix}/api?{query}&apikey={key}")
+}
+
+fn dl_paths(raw: &str) -> Vec<String> {
+    raw.split("<link>")
+        .skip(1)
+        .filter_map(|p| p.split("</link>").next())
+        .filter_map(|u| u.find("/torznab/").map(|i| u[i..].to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_client_key_opens_only_its_own_indexers_and_nothing_else() {
+    let s = setup().await;
+    let (c, key) = create(&s, json!({ "name": "cross-seed", "indexer_ids": [s.indexer] })).await;
+
+    let caps = s.app.send(get(&url(c, s.indexer, "t=caps", &key))).await;
+    assert_eq!(caps.status, StatusCode::OK, "{}", caps.raw);
+    assert!(caps.raw.contains("<caps"));
+    let found = s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.raw);
+    let links = dl_paths(&found.raw);
+    assert_eq!(links.len(), 2, "{}", found.raw);
+    assert!(links.iter().all(|l| l.starts_with(&format!("/torznab/client/{c}/{}/dl/", s.indexer))));
+    assert!(!found.raw.contains(UPSTREAM_KEY) && !found.raw.contains(&key));
+    assert_eq!(s.app.send(get(&links[0])).await.status, StatusCode::OK, "the file comes through predatarr");
+
+    // Everything else is the one 401: a wrong key, the instance's key, a session, an indexer it may not
+    // use, another client's number, and the client key on the *arr's own path.
+    let (other, other_key) = create(&s, json!({ "name": "autobrr", "indexer_ids": [] })).await;
+    let denied = [
+        get(&url(c, s.indexer, SEARCH, "wrong")),
+        get(&url(c, s.indexer, SEARCH, &s.proxy_key)),
+        get(&url(c, s.indexer, SEARCH, "")).cookie(&s.cookie),
+        get(&url(c, s.indexer + 1, SEARCH, &key)),
+        get(&url(other, s.indexer, SEARCH, &key)),
+        get(&url(c + 99, s.indexer, SEARCH, &key)),
+        get(&format!("/torznab/{}/{}/api?{SEARCH}&apikey={key}", s.instance, s.indexer)),
+    ];
+    for r in denied {
+        let r = s.app.send(r).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{}", r.raw);
+    }
+    // Another client's key does open an indexer it was given (none chosen = all).
+    assert_eq!(s.app.send(get(&url(other, s.indexer, SEARCH, &other_key))).await.status, StatusCode::OK);
+    // A link of one client is no link of another, nor of the *arr.
+    let forged = links[0].replace(&format!("/client/{c}/"), &format!("/client/{other}/"));
+    assert_eq!(s.app.send(get(&forged)).await.status, StatusCode::NOT_FOUND);
+    // The key opens no GUI or API either.
+    let api = s.app.send(get("/api/v1/indexers").header("x-api-key", &key)).await;
+    assert_eq!(api.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_client_has_its_own_filters_and_limits() {
+    let s = setup().await;
+    let (c, key) = create(&s, json!({ "name": "t", "indexer_ids": [s.indexer], "min_seeders": 50 })).await;
+    let r = s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await;
+    assert!(!r.raw.contains("<item>"), "12 seeders is below 50: {}", r.raw);
+
+    let upstream_before = searches(&s.upstream).await;
+    let ok = put(&s, c, json!({ "name": "t", "indexer_ids": [s.indexer], "categories": [5000] })).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    let r = s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await;
+    assert!(!r.raw.contains("<item>"));
+    assert_eq!(searches(&s.upstream).await, upstream_before, "a search outside its categories asked nobody");
+
+    // Per minute: the third call of two is refused with a wait.
+    let (slow, slow_key) =
+        create(&s, json!({ "name": "slow", "indexer_ids": [s.indexer], "requests_per_minute": 2 })).await;
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        let r = s.app.send(get(&url(slow, s.indexer, "t=caps", &slow_key))).await;
+        codes.push((r.status, r.headers.contains_key("retry-after")));
+    }
+    assert_eq!(codes, vec![(StatusCode::OK, false), (StatusCode::OK, false), (StatusCode::TOO_MANY_REQUESTS, true)]);
+
+    // Downloads per day: the second release past one is refused; the first again is its copy.
+    put(&s, c, json!({ "name": "t", "indexer_ids": [s.indexer], "requests_per_minute": 600, "grabs_per_day": 1 }))
+        .await;
+    let links = dl_paths(&s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await.raw);
+    assert_eq!(s.app.send(get(&links[0])).await.status, StatusCode::OK);
+    assert_eq!(s.app.send(get(&links[0])).await.status, StatusCode::OK, "a retry is served from the copy");
+    assert_eq!(s.app.send(get(&links[1])).await.status, StatusCode::NOT_FOUND, "the day's one download is spent");
+    let listed = s.app.send(get("/api/v1/client-keys").cookie(&s.cookie)).await;
+    let mine = listed.body.as_array().unwrap().iter().find(|x| x["id"] == c).unwrap();
+    assert_eq!(mine["grabs_today"], 1, "{}", listed.raw);
+}
+
+#[tokio::test]
+async fn calls_are_logged_as_the_client_and_keys_are_managed_safely() {
+    let s = setup().await;
+    let (c, key) = create(&s, json!({ "name": "autobrr", "indexer_ids": [s.indexer] })).await;
+    s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await;
+    let log = s.app.send(get("/api/v1/indexers/requests?source=client").cookie(&s.cookie)).await;
+    assert_eq!(log.status, StatusCode::OK, "{}", log.raw);
+    let row = &log.body["requests"][0];
+    assert_eq!(
+        (row["source"].as_str(), row["client"].as_str(), row["kind"].as_str()),
+        (Some("client"), Some("autobrr"), Some("rss")),
+        "{}",
+        log.raw
+    );
+    assert!(!log.raw.contains(&key) && !log.raw.contains("apikey"), "no key in the log");
+    assert!(row["instance_id"].is_null());
+
+    // Disable, rotate, delete: each takes effect at once; the list never shows a key.
+    let list = s.app.send(get("/api/v1/client-keys").cookie(&s.cookie)).await;
+    assert!(!list.raw.contains(&key));
+    assert_eq!(put(&s, c, json!({ "name": "autobrr", "enabled": false })).await.status, StatusCode::OK);
+    assert_eq!(s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await.status, StatusCode::UNAUTHORIZED);
+    put(&s, c, json!({ "name": "autobrr", "enabled": true })).await;
+    let rot = s.app.send(post(&format!("/api/v1/client-keys/{c}/rotate"), json!({})).cookie(&s.cookie)).await;
+    assert_eq!(rot.status, StatusCode::OK, "{}", rot.raw);
+    let fresh = rot.body["key"].as_str().unwrap().to_owned();
+    assert_ne!(fresh, key);
+    assert_eq!(s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.app.send(get(&url(c, s.indexer, SEARCH, &fresh))).await.status, StatusCode::OK);
+    let gone = s.app.send(req(Method::DELETE, &format!("/api/v1/client-keys/{c}")).cookie(&s.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    assert_eq!(s.app.send(get(&url(c, s.indexer, SEARCH, &fresh))).await.status, StatusCode::UNAUTHORIZED);
+    // Its log rows stay, without a name.
+    let log = s.app.send(get("/api/v1/indexers/requests?source=client").cookie(&s.cookie)).await;
+    assert!(log.body["requests"][0]["client"].is_null());
+
+    // Validation and login.
+    for bad in [
+        json!({ "name": "" }),
+        json!({ "name": "x", "indexer_ids": [9999] }),
+        json!({ "name": "x", "min_seeders": 1001 }),
+        json!({ "name": "x", "requests_per_minute": 0 }),
+        json!({ "name": "x", "grabs_per_day": 0 }),
+        json!({ "name": "x", "categories": [0] }),
+        json!({ "name": "x", "bogus": 1 }),
+    ] {
+        let r = s.app.send(post("/api/v1/client-keys", bad.clone()).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    create(&s, json!({ "name": "dup" })).await;
+    let dup = s.app.send(post("/api/v1/client-keys", json!({ "name": "dup" })).cookie(&s.cookie)).await;
+    assert_eq!(dup.status, StatusCode::CONFLICT);
+    assert_eq!(s.app.send(post("/api/v1/client-keys", json!({ "name": "y" }))).await.status, StatusCode::UNAUTHORIZED);
+}

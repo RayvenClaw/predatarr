@@ -33,6 +33,7 @@ function request(id: number, over: Partial<LoggedRequest> = {}): LoggedRequest {
     filtered: 0,
     extras: 0,
     arr_request_id: null,
+    client: null,
     ...over,
   };
 }

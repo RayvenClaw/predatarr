@@ -207,6 +207,9 @@ export function IndexersPage() {
             <Link className={buttonClass()} to="/indexers/requests">
               Request log
             </Link>
+            <Link className={buttonClass()} to="/indexers/clients">
+              Client keys
+            </Link>
             <Link className={buttonClass()} to="/indexers/import">
               Import from Prowlarr
             </Link>

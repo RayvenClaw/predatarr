@@ -38,6 +38,13 @@ const LINKED_PAGES: Jump[] = [
     hint: "Every search, RSS poll and download Radarr and Sonarr sent through predatarr.",
   },
   {
+    key: "p:/indexers/clients",
+    label: "Client keys",
+    kind: "Indexers",
+    to: "/indexers/clients",
+    hint: "Keys for cross-seed, autobrr and other tools.",
+  },
+  {
     key: "p:/indexers/import",
     label: "Prowlarr import",
     kind: "Indexers",

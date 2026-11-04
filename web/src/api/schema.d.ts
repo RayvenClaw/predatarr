@@ -410,6 +410,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/client-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_clients"];
+        put?: never;
+        post: operations["create_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-keys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["update_client"];
+        post?: never;
+        delete: operations["delete_client"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/client-keys/{id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rotate_client"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discovery/actions": {
         parameters: {
             query?: never;
@@ -4139,6 +4187,69 @@ export interface components {
             /** @description `any_of` or `all_of`. */
             mode: string;
             result: components["schemas"]["Tri"];
+        };
+        /** @description A new key, shown once. */
+        ClientCreated: {
+            client: components["schemas"]["ClientOut"];
+            /** @description Enter it as the API key in the tool. It cannot be read again. */
+            key: string;
+        };
+        ClientIn: {
+            /** @description Up to 64 category ids. */
+            categories?: number[];
+            enabled?: boolean;
+            /**
+             * Format: int64
+             * @description 1–1000000 release downloads per UTC day; omit for none.
+             */
+            grabs_per_day?: number | null;
+            /** @description Up to 200 indexer ids; every one must exist. Empty = every enabled indexer. */
+            indexer_ids?: number[];
+            /**
+             * Format: int64
+             * @description 0–1000.
+             */
+            min_seeders?: number;
+            /** @description 1–64 characters, no control characters, unique. */
+            name: string;
+            /**
+             * Format: int64
+             * @description 1–600, default 60.
+             */
+            requests_per_minute?: number;
+        };
+        /** @description What a client may do. The key itself is never listed. */
+        ClientOut: {
+            /** @description Categories it may search; empty = all. */
+            categories: number[];
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            /** Format: int64 */
+            grabs_per_day?: number | null;
+            /**
+             * Format: int64
+             * @description Release files it took today (UTC).
+             */
+            grabs_today: number;
+            /** Format: int64 */
+            id: number;
+            /** @description Indexers it may use; empty = every enabled indexer. */
+            indexer_ids: number[];
+            /** Format: int64 */
+            last_used_at?: number | null;
+            /**
+             * Format: int64
+             * @description Torrent releases with fewer seeders are left out.
+             */
+            min_seeders: number;
+            name: string;
+            /** @description Path of its URL for indexer `<id>`: `/torznab/client/<this id>/<id>`. */
+            path: string;
+            /** Format: int64 */
+            requests_per_minute: number;
+            /** Format: int64 */
+            rotated_at?: number | null;
         };
         /** @enum {string} */
         Confidence: "confirmed" | "inferred" | "conflict" | "unmapped";
@@ -8167,6 +8278,8 @@ export interface components {
              * @description Unix seconds.
              */
             at: number;
+            /** @description The client key that asked, for source `client`. */
+            client?: string | null;
             /**
              * @description Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited`,
              *     `indexer_backing_off`, `grab_limit_reached`, …
@@ -8209,7 +8322,7 @@ export interface components {
             query?: string | null;
             /** Format: int64 */
             releases: number;
-            /** @description `arr`, `prefetch` or `manual`. */
+            /** @description `arr`, `prefetch`, `manual` or `client`. */
             source: string;
             /** @description A grab's release title, as the *arr saw it; `null` for a manual search or download. */
             title?: string | null;
@@ -10733,6 +10846,161 @@ export interface operations {
             };
         };
     };
+    list_clients: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientOut"][];
+                };
+            };
+        };
+    };
+    create_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClientIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rotate_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientCreated"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     discovery_actions: {
         parameters: {
             query?: never;
@@ -11611,7 +11879,7 @@ export interface operations {
                 kind?: string;
                 /**
                  * @description `arr` (Radarr or Sonarr asked), `prefetch` (predatarr's own RSS fetch) or `manual` (a
-                 *     search or download from the manual search page).
+                 *     search or download from the manual search page). `client` (a tool with a client key).
                  */
                 source?: string;
                 /** @description `hit`, `miss`, `coalesced`, `stale` or `error`. */

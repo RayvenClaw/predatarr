@@ -11,6 +11,7 @@ use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 pub mod arrcfg;
 pub mod auth;
 pub mod bazarr;
+pub mod clients;
 pub mod discover;
 pub mod dubs;
 pub mod forecast;

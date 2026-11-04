@@ -1967,7 +1967,7 @@ pub struct RequestsQuery {
     /// `caps`, `rss`, `search` or `grab`.
     pub kind: Option<String>,
     /// `arr` (Radarr or Sonarr asked), `prefetch` (predatarr's own RSS fetch) or `manual` (a
-    /// search or download from the manual search page).
+    /// search or download from the manual search page). `client` (a tool with a client key).
     pub source: Option<String>,
     /// `hit`, `miss`, `coalesced`, `stale` or `error`.
     pub origin: Option<String>,
@@ -1994,8 +1994,10 @@ pub struct RequestOut {
     pub indexer_name: String,
     /// `caps`, `rss`, `search` or `grab`.
     pub kind: String,
-    /// `arr`, `prefetch` or `manual`.
+    /// `arr`, `prefetch`, `manual` or `client`.
     pub source: String,
+    /// The client key that asked, for source `client`.
+    pub client: Option<String>,
     /// The validated request as predatarr understood it (`t=movie&cat=2000&imdbid=…`), never with
     /// a key; `null` for a grab and for a manual search, which stays anonymous.
     pub query: Option<String>,
@@ -2037,6 +2039,7 @@ fn request_out(r: db::RequestRow) -> RequestOut {
         filtered: r.filtered,
         extras: r.extras,
         arr_request_id: r.arr_request_id,
+        client: r.client_name,
     }
 }
 
@@ -2082,7 +2085,11 @@ pub async fn indexer_requests(
         indexer: positive(q.indexer, "indexer must be an id.")?,
         instance: positive(q.instance, "instance must be an id.")?,
         kind: one_of(&q.kind, &["caps", "rss", "search", "grab"], "kind must be caps, rss, search or grab.")?,
-        source: one_of(&q.source, &["arr", "prefetch", "manual"], "source must be arr, prefetch or manual.")?,
+        source: one_of(
+            &q.source,
+            &["arr", "prefetch", "manual", "client"],
+            "source must be arr, prefetch, manual or client.",
+        )?,
         origin: one_of(&q.origin, &stats::ORIGINS, "origin must be hit, miss, coalesced, stale or error.")?,
         release: match q.release.as_deref() {
             Some(t) if t.trim().is_empty() || t.chars().count() > 200 || t.chars().any(char::is_control) => {

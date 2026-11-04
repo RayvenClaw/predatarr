@@ -282,6 +282,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/titles/languages", "", "Languages titles can be kept in."),
     ("/titles/sources", "", "Title sources and their state."),
     ("/titles/stats", "instance_id, days=1-365", "Release-title matching statistics."),
+    ("/client-keys", "", "Keys of other tools (names, settings and use only; never the keys)."),
     (
         "/instances/{id}/group-blocks",
         "",
@@ -389,6 +390,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/titles/languages"), get(titles::title_languages))
         .route(&format!("{BASE}/titles/sources"), get(titles::title_sources))
         .route(&format!("{BASE}/titles/stats"), get(titles::title_stats))
+        .route(&format!("{BASE}/client-keys"), get(super::clients::list_clients))
         .route(&format!("{BASE}/instances/{{id}}/group-blocks"), get(super::group_blocks::list_group_blocks))
         .route(&format!("{BASE}/titles/yield"), get(titles::title_yield))
         .route(&format!("{BASE}/titles/renames"), get(titles::title_renames))

@@ -197,6 +197,8 @@ pub struct Indexers {
     rated: Mutex<HashMap<i64, Rated>>,
     /// Completeness verdicts of Usenet releases the *arr fetched (spec §5.8).
     pub verdicts: super::complete::Verdicts,
+    /// When each client key made its recent requests, for its per-minute limit (spec §5.11).
+    client_hits: Mutex<HashMap<i64, std::collections::VecDeque<std::time::Instant>>>,
 }
 
 type AuthCache = HashMap<(i64, i64), (Instant, Arc<AuthEntry>)>;
@@ -362,6 +364,7 @@ impl Indexers {
             max_age: AtomicI64::new(0),
             rated: Mutex::new(HashMap::new()),
             verdicts: Default::default(),
+            client_hits: Mutex::new(HashMap::new()),
         })
     }
 
@@ -1333,6 +1336,55 @@ impl Indexers {
         self.mint(url, title, magnet, same, LINK_TTL_SECS, &dl_aad(instance_id, indexer_id))
     }
 
+    /// A link for a release a client key asked for: bound to the client and the indexer, never valid
+    /// on the *arr's paths (spec §5.11).
+    pub fn mint_client_link(
+        &self,
+        client_id: i64,
+        indexer_id: i64,
+        stored_link: &str,
+        title: &str,
+        magnet: Option<&str>,
+    ) -> Option<String> {
+        let url = self.stored_url(indexer_id, stored_link)?;
+        let magnet = magnet.filter(|_| !xml::is_magnet(&url));
+        self.mint(url, title, magnet, LinkSame::default(), LINK_TTL_SECS, &client_dl_aad(client_id, indexer_id))
+    }
+
+    pub fn open_client_link(&self, client_id: i64, indexer_id: i64, token: &str) -> Result<OpenLink, LinkRefused> {
+        self.open(token, &client_dl_aad(client_id, indexer_id))
+    }
+
+    /// Let a client key make a request if it has made fewer than `per_minute` in the last minute; else
+    /// the seconds to wait. Bounded: a client holds at most 600 timestamps.
+    pub fn client_allow(&self, client_id: i64, per_minute: usize) -> Result<(), u64> {
+        let now = std::time::Instant::now();
+        let mut all = self.client_hits.lock().unwrap_or_else(|e| e.into_inner());
+        if all.len() > 1024 && !all.contains_key(&client_id) {
+            all.retain(|_, q| q.back().is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60)));
+        }
+        let q = all.entry(client_id).or_default();
+        while q.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60)) {
+            q.pop_front();
+        }
+        if q.len() >= per_minute.clamp(1, 600) {
+            let wait = q.front().map_or(1, |t| 60u64.saturating_sub(now.duration_since(*t).as_secs()));
+            return Err(wait.max(1));
+        }
+        q.push_back(now);
+        Ok(())
+    }
+
+    /// Log a client key's request (spec §5.11).
+    pub fn log_client_request(&self, r: RequestAdd, client_id: i64) {
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if p.requests.len() >= REQUESTS_PENDING_MAX {
+            p.requests_dropped += 1;
+        } else {
+            p.requests.push(Logged::Client(r, client_id));
+        }
+    }
+
     /// What a token holds, if it is genuine and for this pair and has not expired.
     pub fn open_link(&self, instance_id: i64, indexer_id: i64, token: &str) -> Result<OpenLink, LinkRefused> {
         self.open(token, &dl_aad(instance_id, indexer_id))
@@ -1547,6 +1599,10 @@ fn cache_body_aad(indexer_id: i64, key: &[u8; 32]) -> Vec<u8> {
 
 fn cache_link_aad(indexer_id: i64) -> Vec<u8> {
     format!("cachelink:{indexer_id}").into_bytes()
+}
+
+fn client_dl_aad(client_id: i64, indexer_id: i64) -> Vec<u8> {
+    format!("dl-client:{client_id}:{indexer_id}").into_bytes()
 }
 
 fn dl_aad(instance_id: i64, indexer_id: i64) -> Vec<u8> {

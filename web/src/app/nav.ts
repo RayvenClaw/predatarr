@@ -144,8 +144,13 @@ export const NAV_GROUPS: NavGroup[] = [
         hint: "Your Newznab and Torznab indexers, which predatarr caches for Radarr and Sonarr.",
         icon: ICON.indexers,
         end: true,
-        // The Prowlarr import and the request log are reached from the indexer list.
-        also: ["/indexers/import", "/indexers/requests", "/indexers/requests/arr/:id"],
+        // The Prowlarr import, the client keys and the request log are reached from the indexer list.
+        also: [
+          "/indexers/import",
+          "/indexers/clients",
+          "/indexers/requests",
+          "/indexers/requests/arr/:id",
+        ],
       },
       {
         to: "/indexers/search",

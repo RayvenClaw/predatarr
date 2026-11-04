@@ -980,6 +980,199 @@
         }
       }
     },
+    "/api/v1/client-keys": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "list_clients",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClientOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "create_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client-keys/{id}": {
+      "put": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "update_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "delete_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/client-keys/{id}/rotate": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "operationId": "rotate_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCreated"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/discovery/actions": {
       "post": {
         "tags": [
@@ -2205,7 +2398,7 @@
           {
             "name": "source",
             "in": "query",
-            "description": "`arr` (Radarr or Sonarr asked), `prefetch` (predatarr's own RSS fetch) or `manual` (a\nsearch or download from the manual search page).",
+            "description": "`arr` (Radarr or Sonarr asked), `prefetch` (predatarr's own RSS fetch) or `manual` (a\nsearch or download from the manual search page). `client` (a tool with a client key).",
             "required": false,
             "schema": {
               "type": "string"
@@ -13795,6 +13988,162 @@
           }
         }
       },
+      "ClientCreated": {
+        "type": "object",
+        "description": "A new key, shown once.",
+        "required": [
+          "client",
+          "key"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "#/components/schemas/ClientOut"
+          },
+          "key": {
+            "type": "string",
+            "description": "Enter it as the API key in the tool. It cannot be read again."
+          }
+        }
+      },
+      "ClientIn": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Up to 64 category ids."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1–1000000 release downloads per UTC day; omit for none."
+          },
+          "indexer_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Up to 200 indexer ids; every one must exist. Empty = every enabled indexer."
+          },
+          "min_seeders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "0–1000."
+          },
+          "name": {
+            "type": "string",
+            "description": "1–64 characters, no control characters, unique."
+          },
+          "requests_per_minute": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1–600, default 60."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClientOut": {
+        "type": "object",
+        "description": "What a client may do. The key itself is never listed.",
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "indexer_ids",
+          "categories",
+          "min_seeders",
+          "requests_per_minute",
+          "grabs_today",
+          "created_at",
+          "path"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Categories it may search; empty = all."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "grabs_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "grabs_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Release files it took today (UTC)."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexer_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Indexers it may use; empty = every enabled indexer."
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "min_seeders": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Torrent releases with fewer seeders are left out."
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path of its URL for indexer `<id>`: `/torznab/client/<this id>/<id>`."
+          },
+          "requests_per_minute": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "rotated_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "Confidence": {
         "type": "string",
         "enum": [
@@ -23944,6 +24293,13 @@
             "format": "int64",
             "description": "Unix seconds."
           },
+          "client": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client key that asked, for source `client`."
+          },
           "error": {
             "type": [
               "string",
@@ -24011,7 +24367,7 @@
           },
           "source": {
             "type": "string",
-            "description": "`arr`, `prefetch` or `manual`."
+            "description": "`arr`, `prefetch`, `manual` or `client`."
           },
           "title": {
             "type": [

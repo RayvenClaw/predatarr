@@ -1590,7 +1590,7 @@ pub struct RequestAdd {
 pub async fn requests_add_many(db: &SqlitePool, rows: &[RequestAdd]) -> Result<(), sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
     for r in rows {
-        insert_request(&mut tx, r, None).await?;
+        insert_request(&mut tx, r, None, None).await?;
     }
     tx.commit().await
 }
@@ -1599,13 +1599,14 @@ async fn insert_request(
     conn: &mut sqlx::SqliteConnection,
     r: &RequestAdd,
     arr_request: Option<i64>,
+    client: Option<i64>,
 ) -> Result<(), sqlx::Error> {
     // A manual search stays anonymous whoever logs it: what was asked and taken is never stored.
     let manual = r.source == "manual";
     sqlx::query(
         "INSERT INTO indexer_request (at, instance_id, indexer_id, kind, source, query, title, origin, error, ms,
-           releases, filtered, extras, arr_request_id)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           releases, filtered, extras, arr_request_id, client_id)
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE EXISTS (SELECT 1 FROM indexer WHERE id = ?)
            AND (? IS NULL OR EXISTS (SELECT 1 FROM instance WHERE id = ?))",
     )
@@ -1623,6 +1624,7 @@ async fn insert_request(
     .bind(r.filtered)
     .bind(r.extras)
     .bind(arr_request)
+    .bind(client)
     .bind(r.indexer_id)
     .bind(r.instance_id)
     .bind(r.instance_id)
@@ -1651,6 +1653,8 @@ pub struct RequestRow {
     pub extras: i64,
     /// The *arr request this answer was part of (§8.6), while it is kept.
     pub arr_request_id: Option<i64>,
+    /// The client key that asked, for source `client`.
+    pub client_name: Option<String>,
 }
 
 /// Which logged requests to list; every field narrows.
@@ -1678,8 +1682,9 @@ fn contains_pattern(text: &str) -> String {
 /// answered in the 30 s allowed. Uncorrelated, SQLite runs it once into a temporary index.
 const REQUESTS_LIST: &str = "SELECT r.id, r.at, r.instance_id, i.name AS instance_name, r.indexer_id,
        x.name AS indexer_name, r.kind, r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered,
-       r.extras, r.arr_request_id
+       r.extras, r.arr_request_id, c.name AS client_name
      FROM indexer_request r JOIN indexer x ON x.id = r.indexer_id LEFT JOIN instance i ON i.id = r.instance_id
+       LEFT JOIN client_key c ON c.id = r.client_id
      WHERE (? IS NULL OR r.indexer_id = ?) AND (? IS NULL OR r.instance_id = ?) AND (? IS NULL OR r.kind = ?)
        AND (? IS NULL OR r.source = ?) AND (? IS NULL OR r.origin = ?) AND (? IS NULL OR r.id < ?)
        AND (? IS NULL OR (r.arr_request_id, r.indexer_id) IN (SELECT request_id, indexer_id FROM arr_request_release
@@ -1781,6 +1786,8 @@ pub const ARR_REQUEST_RELEASES_MAX: usize = 500;
 pub enum Logged {
     Request(RequestAdd),
     Arr(ArrRequestAdd),
+    /// A call of a client key (spec §5.11) and the client.
+    Client(RequestAdd, i64),
 }
 
 /// Write what was logged, in order, so ids follow arrival. A row for an instance
@@ -1794,7 +1801,8 @@ pub async fn log_add_many(db: &SqlitePool, rows: &[Logged]) -> Result<(), sqlx::
     for row in rows {
         let conn = bulk.conn().await?;
         match row {
-            Logged::Request(r) => insert_request(conn, r, None).await?,
+            Logged::Request(r) => insert_request(conn, r, None, None).await?,
+            Logged::Client(r, client) => insert_request(conn, r, None, Some(*client)).await?,
             Logged::Arr(a) => insert_arr_request(conn, a).await?,
         }
     }
@@ -1837,7 +1845,7 @@ async fn insert_arr_request(conn: &mut sqlx::SqliteConnection, r: &ArrRequestAdd
         .await?;
         let Some(id) = id else { return Ok(()) };
         for l in &r.legs {
-            insert_request(&mut *conn, l, Some(id)).await?;
+            insert_request(&mut *conn, l, Some(id), None).await?;
         }
         // Several rows per statement: a search can bring hundreds.
         let kept = &r.releases[..r.releases.len().min(ARR_REQUEST_RELEASES_MAX)];
@@ -1902,8 +1910,10 @@ pub async fn arr_request_get(db: &SqlitePool, id: i64) -> Result<Option<ArrReque
 pub async fn arr_request_legs(db: &SqlitePool, id: i64) -> Result<Vec<RequestRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT r.id, r.at, r.instance_id, i.name AS instance_name, r.indexer_id, x.name AS indexer_name, r.kind,
-           r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered, r.extras, r.arr_request_id
+           r.source, r.query, r.title, r.origin, r.error, r.ms, r.releases, r.filtered, r.extras, r.arr_request_id,
+           c.name AS client_name
          FROM indexer_request r JOIN indexer x ON x.id = r.indexer_id LEFT JOIN instance i ON i.id = r.instance_id
+           LEFT JOIN client_key c ON c.id = r.client_id
          WHERE r.arr_request_id = ? ORDER BY r.id",
     )
     .bind(id)

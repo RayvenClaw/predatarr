@@ -368,6 +368,38 @@ feed, then drops the releases that carry that group and name that title, before 
   lists them. A block ends by itself after `loop_block_days`; after a manual hunt reset (the item leaves `looping`)
   it stays until then, since the group was the cause.
 
+### 5.11 Client keys for other tools **[built 2026-11-04]**
+
+Tools that are not Radarr or Sonarr (cross-seed, autobrr, a script) can use an indexer through predatarr with a
+**client key**, which belongs to no instance:
+
+```
+GET /torznab/client/{client_id}/{indexer_id}/api?t=…&apikey=<client key>
+GET /torznab/client/{client_id}/{indexer_id}/dl/{link}
+```
+
+One URL per indexer, as such tools expect. The key is another credential class: it opens only these two paths for
+its own client and only the indexers the client may use; an instance's proxy key, a session or an API key does
+not, and a client key opens nothing else. Deny by default, in this order:
+
+- The client exists, is enabled, the key matches (constant time, a missing client is compared against a dummy) and
+  the indexer is enabled and one of the client's (none chosen = every enabled indexer). Anything else is the one
+  `401` of §5.1, so ids cannot be probed; failures count in the per-IP lockout like the instance key's.
+- **Limits.** `requests_per_minute` (1–600, default 60, a sliding minute in memory): over it answers `429` with
+  `Retry-After`. `grabs_per_day` (1–1 000 000, empty = none): a release download past it is the `404` of §5.4.
+  Both come on top of the indexer's own budgets, which every call spends as any other.
+- **Filter.** The client has its own: `categories` (a search can only ask for these; empty = all) and
+  `min_seeders` (torrent releases below it are dropped). The *arr release filter, language titles, the other-title
+  drop and group blocks do not apply: nothing here knows an item.
+- **What is answered.** The allowlisted parameters of §5.2, caps (the client's categories only) and searches
+  through the cache and budgets as for an *arr; download links are bound to the client and the indexer (AAD
+  `dl-client:<client>:<indexer>`, 8 days). A grab goes through the same file fetch as §5.4 (indexer limit,
+  10-minute copy, magnets by `302`).
+- **Logged as the client.** Each call is a request-log row with `source = client` and the client's name (migration
+  `0092`; the log's `source` filter and its page know it). It holds the canonical request, never the key.
+- **Keys.** Created or rotated through `/api/v1/client-keys`, shown once, stored encrypted (AAD
+  `clientkey:<id>`); the lists show names, settings and use only.
+
 ## 6. Index sync
 
 ### 6.1 Levels (per instance)
@@ -964,6 +996,7 @@ trust store reads it (§12.6), or set the *arr's *Certificate Validation* to *Di
 | `GET /indexers/{id}/usage?days=` **[built]** | queries, hits, stale, grabs, errors per UTC day, with the limits |
 | `GET /indexers/stats?days=\|hours=` **[built]** | §8.3: per indexer, response times (avg, p50, p95, max), outcomes, results per search, by kind, failures by reason, per UTC day or hour, estimated 24-hour limits |
 | `GET /indexers/answers?hours=&instance=&indexer=` **[built]** | §8.4: predatarr's answers to the *arr per UTC hour, by origin (cache, indexer, stale, error), with answer times |
+| `GET/POST /client-keys`, `PUT/DELETE /client-keys/{id}`, `POST /client-keys/{id}/rotate` **[built]** | §5.11: the keys of other tools: `{name, enabled, indexer_ids, categories, min_seeders, requests_per_minute, grabs_per_day}`; the key is returned once on create and rotate |
 | `GET /indexers/requests?indexer=&instance=&kind=&source=&origin=&before=&limit=` **[built]** | §8.5: the request log, newest first, with `next_before` |
 | `POST /search` · `GET /search/{id}` · `GET /search/{id}/releases` · `POST /search/{id}/stop` · `DELETE /search/{id}` · `GET /search/download/{indexer}/{token}` | §8.7: manual search that pages through every enabled indexer, its status, the releases (sorted, filtered, paginated) · its release file |
 

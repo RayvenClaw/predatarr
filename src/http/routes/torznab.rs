@@ -47,6 +47,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/torznab/{instance}/{indexer}/api", get(api))
         .route("/torznab/{instance}/{indexer}/dl/{token}", get(download))
+        .route("/torznab/client/{client}/{indexer}/api", get(client_api))
+        .route("/torznab/client/{client}/{indexer}/dl/{token}", get(client_download))
 }
 
 fn reply(status: StatusCode, body: String, extra: &[(&'static str, String)]) -> Response {
@@ -1167,6 +1169,206 @@ async fn from_elsewhere(
         return Some(served(file.body, &file.content_type, &format!("release.{}", file_ext(&other))));
     }
     None
+}
+
+// ---- client keys: other tools than the *arr (spec §5.11) ----------------------------------------
+
+/// The one failure a client gets for an unknown or disabled client, a wrong key and an indexer it may
+/// not use; failures count in the lockout like an instance key's.
+fn client_denied(st: &AppState, client_id: i64, ip: IpAddr) -> Box<Response> {
+    let user = format!("torznab-client:{client_id}");
+    let now = crate::now();
+    let locked = st.key_throttle.is_locked(&user, ip, now);
+    st.key_throttle.record_failure(&user, ip, now);
+    Box::new(if locked {
+        retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900)
+    } else {
+        denied()
+    })
+}
+
+/// The client and the indexer a request names, when the key is right and the client may use it.
+async fn client_authorize(
+    st: &AppState,
+    client_id: i64,
+    indexer_id: i64,
+    presented: Option<&str>,
+    ip: IpAddr,
+) -> Result<(crate::db::clients::ClientRow, IndexerRow), Box<Response>> {
+    let user = format!("torznab-client:{client_id}");
+    if st.key_throttle.is_locked(&user, ip, crate::now()) {
+        return Err(Box::new(retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900)));
+    }
+    let internal = || Box::new(xml_error(StatusCode::INTERNAL_SERVER_ERROR, 900, "Internal error"));
+    let client =
+        if client_id >= 1 { crate::db::clients::get(&st.db, client_id).await.map_err(|_| internal())? } else { None };
+    // A missing client is compared against a dummy, so the time does not tell which ids exist.
+    let plain = client.as_ref().and_then(|c| st.key.decrypt(&c.key_enc, &crate::db::clients::key_aad(c.id)).ok());
+    let dummy = [0u8; 64];
+    let exp: &[u8] = plain.as_ref().map_or(&dummy[..], |k| k.as_slice());
+    let same: bool = exp.ct_eq(presented.unwrap_or("").as_bytes()).into();
+    let Some(client) = client.filter(|c| same && plain.is_some() && c.enabled) else {
+        return Err(client_denied(st, client_id, ip));
+    };
+    if indexer_id < 1 || !client.may_use(indexer_id) {
+        return Err(client_denied(st, client_id, ip));
+    }
+    let ix = db::get(&st.db, indexer_id).await.map_err(|_| internal())?;
+    let Some(ix) = ix.filter(|i| i.enabled) else { return Err(client_denied(st, client_id, ip)) };
+    let _ = crate::db::clients::touch(&st.db, client.id, crate::now()).await;
+    Ok((client, ix))
+}
+
+/// The request-log row of a client's call (spec §5.11): its canonical request, never the key.
+fn client_row(ix: &IndexerRow, kind: &'static str, query: Option<String>, title: Option<String>) -> RequestAdd {
+    RequestAdd {
+        at: crate::now(),
+        instance_id: None,
+        indexer_id: ix.id,
+        kind,
+        source: "client",
+        query,
+        title,
+        origin: "miss",
+        error: None,
+        ms: 0,
+        releases: 0,
+        filtered: 0,
+        extras: 0,
+    }
+}
+
+async fn client_api(
+    State(st): State<AppState>,
+    Path((client_id, indexer_id)): Path<(i64, i64)>,
+    RawQuery(raw): RawQuery,
+    PeerIp(ip): PeerIp,
+    parts: axum::http::request::Parts,
+) -> Response {
+    let started = std::time::Instant::now();
+    let raw = raw.unwrap_or_default();
+    if raw.len() > MAX_QUERY {
+        return param_error(ParamError::Invalid);
+    }
+    let pairs: Vec<(String, String)> = url::form_urlencoded::parse(raw.as_bytes()).into_owned().collect();
+    let presented = pairs.iter().find(|(k, _)| k == "apikey").map(|(_, v)| v.as_str());
+    let (client, ix) = match client_authorize(&st, client_id, indexer_id, presented, ip).await {
+        Ok(p) => p,
+        Err(resp) => return *resp,
+    };
+    if let Err(wait) = st.indexers.client_allow(client.id, usize::try_from(client.requests_per_minute).unwrap_or(60)) {
+        return retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many requests", wait);
+    }
+    let mut query = match Query::parse(&pairs) {
+        Ok(q) => q,
+        Err(e) => return param_error(e),
+    };
+    let clear = crate::http::arrived_in_clear(&st, &parts.extensions);
+    let Some(origin) = origin(&st, &parts.headers, clear) else { return param_error(ParamError::Invalid) };
+    let torrent = ix.protocol == "torrent";
+    let allowed = client.allowed_categories();
+    let log = |kind: &'static str, canon: String, origin: &'static str, error: Option<&'static str>, n: usize| {
+        let mut r = client_row(&ix, kind, Some(canon), None);
+        r.origin = origin;
+        r.error = error;
+        r.ms = stats::millis(started.elapsed());
+        r.releases = i64::try_from(n).unwrap_or(i64::MAX);
+        st.indexers.log_client_request(r, client.id);
+    };
+    if query.mode == Mode::Caps {
+        let caps = indexer_caps(&st, &ix)
+            .await
+            .unwrap_or_else(|| combine::effective(fallback_caps(&ix, &allowed), ix.ignores_ids));
+        log("caps", query.canonical(), "hit", None, 0);
+        return reply(StatusCode::OK, xml::caps_xml(&caps, &allowed), &[]);
+    }
+    // Only what the client was given: a search outside its categories asks nothing.
+    if query.restrict_categories(&allowed).is_none() {
+        log(query.kind().as_str(), query.canonical(), "hit", None, 0);
+        return empty_page(torrent);
+    }
+    let canon = query.canonical();
+    let kind = query.kind().as_str();
+    match st.indexers.search(&ix, &query).await {
+        Ok((mut page, served)) => {
+            if torrent {
+                combine::enforce_seeders(&mut page, client.min_seeders);
+            }
+            let base =
+                format!("{origin}{}/torznab/client/{}/{}", st.cfg.base_path.trim_end_matches('/'), client.id, ix.id);
+            page.releases.retain_mut(|r| {
+                match st.indexers.mint_client_link(client.id, ix.id, &r.link, &r.title, attr(r, "magneturl")) {
+                    Some(token) => {
+                        r.link = format!("{base}/dl/{token}");
+                        true
+                    }
+                    None => false,
+                }
+            });
+            log(kind, canon, served.as_str(), None, page.releases.len());
+            reply(StatusCode::OK, xml::page_xml(&page, torrent, |r| r.link.clone()), &[x_cache(served)])
+        }
+        Err(e) => {
+            log(kind, canon, "error", Some(e.code()), 0);
+            unavailable(torrent)
+        }
+    }
+}
+
+async fn client_download(
+    State(st): State<AppState>,
+    Path((client_id, indexer_id, token)): Path<(i64, i64, String)>,
+    PeerIp(ip): PeerIp,
+) -> Response {
+    let user = format!("torznab-client:{client_id}");
+    let now = crate::now();
+    if st.key_throttle.is_locked(&user, ip, now) {
+        return retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many failed attempts", 900);
+    }
+    let gone = || xml_error(StatusCode::NOT_FOUND, 300, "No such item");
+    let started = std::time::Instant::now();
+    let link = match st.indexers.open_client_link(client_id, indexer_id, &token) {
+        Ok(l) => l,
+        Err(LinkRefused::Forged) => {
+            st.key_throttle.record_failure(&user, ip, now);
+            return gone();
+        }
+        Err(LinkRefused::Expired { .. }) => return gone(),
+    };
+    // The link is the credential, as for an *arr (§5.1); the client must still exist, be on, and may use the indexer.
+    let client =
+        crate::db::clients::get(&st.db, client_id).await.ok().flatten().filter(|c| c.enabled && c.may_use(indexer_id));
+    let ix = db::get(&st.db, indexer_id).await.ok().flatten().filter(|i| i.enabled);
+    let (Some(client), Some(ix)) = (client, ix) else { return gone() };
+    let log = |origin: &'static str, error: Option<&'static str>| {
+        let mut r = client_row(&ix, "grab", None, None);
+        r.title = link.title.clone();
+        r.origin = origin;
+        r.error = error;
+        r.ms = stats::millis(started.elapsed());
+        st.indexers.log_client_request(r, client.id);
+    };
+    // Past the file copy a retry is served from, a grab spends the client's day first, then the indexer's.
+    let key = file_key(ix.id, &link.url);
+    let copied = db::file_get(&st.db, &key, now).await.ok().flatten().is_some();
+    if !copied
+        && !crate::db::clients::take_grab(&st.db, client.id, db::day_of(now), client.grabs_per_day)
+            .await
+            .unwrap_or(false)
+    {
+        log("error", Some("grab_limit_reached"));
+        return gone();
+    }
+    match grab(&st, &ix, &link.url, link.magnet.as_deref()).await {
+        Ok(file) => {
+            log(file.origin, None);
+            served(file.body, &file.content_type, &format!("release.{}", file_ext(&ix)))
+        }
+        Err(code) => {
+            log("error", Some(code));
+            gone()
+        }
+    }
 }
 
 /// Whether `/dl` checks Usenet releases for completeness: the setting is on and a provider is

@@ -4,6 +4,7 @@ pub mod auth;
 pub mod backup;
 pub mod bazarr;
 pub mod cast;
+pub mod clients;
 pub mod delay;
 pub mod discover;
 pub mod dubs;

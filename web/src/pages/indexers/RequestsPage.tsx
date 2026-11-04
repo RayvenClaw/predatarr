@@ -44,6 +44,7 @@ const SOURCES = [
   { value: "arr", label: "Radarr and Sonarr" },
   { value: "prefetch", label: "predatarr's RSS prefetch" },
   { value: "manual", label: "Manual search" },
+  { value: "client", label: "Client keys" },
 ] as const;
 
 const KIND_LABEL: Record<string, string> = {
@@ -192,6 +193,8 @@ function RequestRow({ r }: { r: LoggedRequest }) {
             <Link to={`/instances/${r.instance_id}`}>{r.instance_name ?? "An instance"}</Link>
           ) : r.source === "manual" ? (
             "Manual search"
+          ) : r.source === "client" ? (
+            `Client ${r.client ?? "key"}`
           ) : (
             "RSS prefetch"
           )}{" "}
@@ -310,7 +313,7 @@ export function RequestsPage() {
       <PageHeader
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Request log"
-        description="Every request that reached an indexer through predatarr, from Radarr and Sonarr, the RSS prefetch and manual search, newest first: where the answer came from and how long it took. Open a request to see each release it brought and what predatarr did with it."
+        description="Every request that reached an indexer through predatarr, from Radarr and Sonarr, other tools with a client key, the RSS prefetch and manual search, newest first: where the answer came from and how long it took. Open a request to see each release it brought and what predatarr did with it."
       />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <SearchBox
