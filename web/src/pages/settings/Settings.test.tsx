@@ -264,6 +264,16 @@ describe("settings page", () => {
     expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: "backup" });
   });
 
+  it("links the API reference and the OpenAPI document from the API keys", async () => {
+    server();
+    renderApp("/settings/access");
+    const ref = await screen.findByRole("link", { name: "API reference" });
+    expect(ref.getAttribute("href")).toBe("api/v1/reference");
+    expect(screen.getByRole("link", { name: "OpenAPI document" }).getAttribute("href")).toBe(
+      "api/v1/openapi.json",
+    );
+  });
+
   it("creates an API key that expires and only reads", async () => {
     const api = server({
       "POST /api-keys": {
@@ -777,6 +787,7 @@ describe("settings page", () => {
     renderApp("/settings/system");
     const card = await screen.findByRole("region", { name: "Status" });
     expect(await within(card).findByText("1.2.3")).toBeTruthy();
+    expect(within(card).getByText("0123456789ab")).toBeTruthy();
     expect(within(card).getByText("1 day 2 h")).toBeTruthy();
     expect(within(card).getByText("3.0 MB")).toBeTruthy();
   });
@@ -1357,6 +1368,7 @@ describe("settings navigation", () => {
 
 const STATUS = {
   version: "1.2.3",
+  commit: "0123456789ab",
   uptime_seconds: 93_600,
   db_size_bytes: 3 * 1024 * 1024,
   schema_version: 91,

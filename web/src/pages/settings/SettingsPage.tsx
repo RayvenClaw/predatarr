@@ -586,6 +586,18 @@ function KeysCard({ kind }: { kind: KeyKind }) {
             {kind.plural}
           </h2>
           <p className={ui.hint}>{kind.cardHint}</p>
+          {kind.options && (
+            <p className={ui.hint}>
+              <a href="api/v1/reference" target="_blank" rel="noopener">
+                API reference
+              </a>{" "}
+              (every route, readable) and the{" "}
+              <a href="api/v1/openapi.json" target="_blank" rel="noopener">
+                OpenAPI document
+              </a>
+              .
+            </p>
+          )}
         </div>
         <Button onClick={() => setCreating(true)}>
           <span aria-hidden="true">+</span> {kind.createLabel}

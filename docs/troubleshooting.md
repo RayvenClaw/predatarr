@@ -49,5 +49,5 @@ for or streamed, and keys and passwords are removed. Read it before you share it
 
 ## Asking for help
 
-Include the version (Status), what you did, and the downloaded log. Report a security
-problem privately instead of opening a public issue.
+Include the version (Status), what you did, and the downloaded log. For a security problem, follow
+[SECURITY.md](../SECURITY.md) instead of opening a public issue.

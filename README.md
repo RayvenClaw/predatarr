@@ -4,10 +4,28 @@ Language-aware hunting for Radarr and Sonarr: finds movies and episodes that are
 the audio language, subtitle language or quality you want, and asks the *arr to search for a fix.
 See [docs/SPEC.md](docs/SPEC.md).
 
-Status: M2 (hunt) plus download-queue automation. predatarr syncs Radarr 5+ and Sonarr 4+, evaluates every movie and episode
-against your targets, explains each finding in the web GUI, and asks the *arr to search for fixes:
-capped (hourly/daily search units, a daily upgrade limit), biggest improvements first (on Sonarr, the remaining episodes of a mostly done series go first), crash-safe,
-and tracked from search to import.
+predatarr syncs Radarr 5+ and Sonarr 4+, evaluates every movie and episode against your targets,
+explains each finding in the web GUI, and asks the *arr to search for fixes: capped (hourly/daily search
+units, a daily upgrade limit), biggest improvements first (on Sonarr, the remaining episodes of a mostly
+done series go first), crash-safe, and tracked from search to import. Around that it has download-queue
+automation, discovery of upcoming titles, an indexer proxy with a cache, Usenet streaming, notifications
+and a status page that shows what is wrong. The feature list below is not complete; the web interface
+and [docs/SPEC.md](docs/SPEC.md) are.
+
+## Run it, and read the manual
+
+```sh
+docker build -t predatarr:local .
+docker compose -f compose.deploy.yaml up -d      # settings in .env, see the quickstart
+```
+
+The user documentation is in [docs/](docs/): [quickstart](docs/quickstart.md),
+[configuration](docs/configuration.md) (every environment variable), [upgrading and rolling
+back](docs/upgrading.md), [reverse proxy and forward auth](docs/reverse-proxy.md),
+[backups](docs/backups.md) and [troubleshooting](docs/troubleshooting.md). Contributing:
+[CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). What changed:
+[CHANGELOG.md](CHANGELOG.md).
+
 
 ## Upcoming anime, series and movies
 

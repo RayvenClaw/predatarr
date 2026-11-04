@@ -42,6 +42,8 @@ async fn every_non_public_route_answers_401_without_credentials() {
     let mut checked = 0;
     let extra = [
         ("get", "/api/v1/openapi.json"),
+        ("get", "/api/v1/reference"),
+        ("get", "/api/v1/reference.css"),
         ("get", "/api/v1/does-not-exist"),
         ("post", "/api/v2/anything"),
         ("put", "/api/v1/api-keys/1"),

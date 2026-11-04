@@ -69,6 +69,9 @@ New for this API:
 | `/streams/history` | The last 100 streams that ended (failed, stopped, idle, settings changed), same detail, newest first; in memory, so only since the last start. |
 | `/usenet/providers` | The Usenet provider settings (password and CA text never returned) and `/usenet/guide` the connection guide: the GUI's own read handlers. |
 | `/system/problems` | Everything wrong now in one list (paused instances, failing or disabled indexers, paused Usenet providers, low disk, a failed integrity check or snapshot), errors first; names are the ones the user gave. `/system/status` carries the jobs with last and next run, disk space and the integrity check (spec §7.13). |
+| `/users` | Who can sign in: username, last sign-in, two-factor on or off, open sessions. No hashes. |
+| `/logs/stored` | Warnings and errors kept in the database across restarts (default 14 days, at most 20 000), scrubbed when written. `level=error\|warn`, `q`, `before`, `limit`. |
+| `/logs/level` | The log filter in force, the one from `PREDATARR_LOG`, and whether it was changed at run time. |
 | `/usenet/runtime` | Live state of each provider's connection pool: connections in use, idle and allowed, the circuit breaker (closed, open with the time to retry, half-open), dials ok and failed, the last error (a failed dial or what broke a connection, e.g. `i/o error: ConnectionReset` or `server is busy or limiting connections (status 502)`), `throttled` ("try later" answers) with `dial_hold_retry_in_ms` while new connections wait, reuse, broken and cancelled returns; the fetcher's counters (cache hits, fetched, joined, missing, unavailable, retries, `waits` for reads that waited out a paused provider) and the article cache size. |
 
 `problems` are derived: a paused or never-synced instance, a failed last sync, hunt cycles

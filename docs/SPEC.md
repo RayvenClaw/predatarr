@@ -1,6 +1,6 @@
 # predatarr — specification
 
-Draft 0.1 · 2026-10-18 · status: proposed
+Status: implemented. What a section leaves open, it says.
 
 predatarr finds Radarr movies and Sonarr episodes whose file is missing or misses a
 **target**: audio language, subtitle language, quality. It triggers throttled searches in the

@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes are listed here, newest first. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions are the release tags
+(`vMAJOR.MINOR.PATCH`). What came before this file is in the commit history.
+
+## [Unreleased]
+
+### Added
+
+- A copy of the database before an upgrade changes its schema, and `predatarr restore`.
+- `GET /api/v1/ready`, a system status with background jobs, free disk space, a weekly database check
+  and one list of what is wrong (also on the Dashboard and in the AI API).
+- Downloadable logs, warnings kept across restarts and a log level that changes without a restart.
+- User management (Settings and `predatarr user list|rename|delete`), API key expiry and read-only
+  keys, and a device and address for each session.
+- A renewed TLS certificate is loaded without a restart; `predatarr rekey` and
+  `PREDATARR_SECRET_KEY_PREVIOUS` replace the secret key.
+- The release version and commit are built in and shown; the image is built for amd64 and arm64
+  with an SBOM and provenance; `compose.deploy.yaml` takes `PREDATARR_IMAGE`.
+- User documentation in [docs/](docs/).
+
+### Changed
+
+- `predatarr serve` refuses to start twice on one data directory.

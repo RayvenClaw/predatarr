@@ -32,6 +32,7 @@ pub mod positions;
 pub mod prowlarr;
 pub mod proxies;
 pub mod queue;
+pub mod reference;
 pub mod retention;
 pub mod search;
 pub mod stream;

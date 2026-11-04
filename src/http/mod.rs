@@ -510,6 +510,11 @@ pub fn openapi() -> OpenApiDoc {
 pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     let (public, protected, doc) = api_parts();
     let doc_json: Arc<str> = doc.to_json().expect("the OpenAPI document serializes").into();
+    // Built once: the document is fixed for the life of the process.
+    let reference_html: Arc<str> = serde_json::from_str::<serde_json::Value>(&doc_json)
+        .map(|v| routes::reference::render(&v))
+        .expect("the OpenAPI document is JSON")
+        .into();
 
     // Deny by default: everything not explicitly public sits behind `require_auth`,
     // including the catch-all, so unknown /api paths answer 401 rather than 404.
@@ -517,6 +522,14 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .route(
             "/api/v1/openapi.json",
             get(move || async move { ([(CONTENT_TYPE, "application/json")], doc_json.to_string()) }),
+        )
+        .route(
+            "/api/v1/reference",
+            get(move || async move { ([(CONTENT_TYPE, "text/html; charset=utf-8")], reference_html.to_string()) }),
+        )
+        .route(
+            "/api/v1/reference.css",
+            get(|| async { ([(CONTENT_TYPE, "text/css; charset=utf-8")], routes::reference::CSS) }),
         )
         .route("/api/{*rest}", any(|| async { ApiError::NOT_FOUND }))
         .layer(from_fn_with_state(state.clone(), auth::require_auth));
