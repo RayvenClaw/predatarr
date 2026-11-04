@@ -105,6 +105,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     missing_articles: 0,
     unavailable_articles: 0,
     gap_bytes: 0,
+    silent_audio_frames: 0,
     ...over,
   };
 }
@@ -649,6 +650,19 @@ describe("banners and live counters", () => {
     expect(
       await screen.findByText(/So far 3 articles were missing and 1 could not be fetched/),
     ).toBeTruthy();
+  });
+});
+
+describe("sound the server could not decode", () => {
+  it("says so once converted frames came out silent, and not before", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    setup((n) => info("ready", ready(n > 0 ? { silent_audio_frames: 12 } : {})));
+    await player();
+    expect(screen.queryByText(/cannot decode yet/)).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_100);
+    });
+    expect(await screen.findByText(/uses a coding this server cannot decode yet/)).toBeTruthy();
   });
 });
 

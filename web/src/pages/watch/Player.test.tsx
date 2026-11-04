@@ -116,6 +116,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     missing_articles: 0,
     unavailable_articles: 0,
     gap_bytes: 0,
+    silent_audio_frames: 0,
     ...over,
   };
 }

@@ -9923,6 +9923,13 @@ export interface components {
              */
             resume_key: string;
             segments: number;
+            /**
+             * Format: int64
+             * @description Frames of converted sound so far that are silence because the server lacks something to decode
+             *     them (DTS frames that need the ADPCM or high frequency VQ table, docs/specs/streaming.md §26.5).
+             *     Grows as segments are made; the player page says so. Frames lost to damage are not in it.
+             */
+            silent_audio_frames: number;
             subtitles: components["schemas"]["StreamSubtitle"][];
             /** Format: int64 */
             unavailable_articles: number;

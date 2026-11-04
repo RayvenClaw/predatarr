@@ -691,4 +691,33 @@ mod tests {
             }
         }
     }
+
+    const VP9_MKV: &[u8] = include_bytes!("../../tests/fixtures/vp9/vp9_opus.mkv");
+    const VP9_MP4: &[u8] = include_bytes!("../../tests/fixtures/vp9/vp9_opus.mp4");
+    const VORBIS_MKV: &[u8] = include_bytes!("../../tests/fixtures/vp9/h264_vorbis.mkv");
+
+    #[tokio::test]
+    async fn vp9_plays_from_matroska_and_mp4_with_a_codec_string_and_a_vpcc_box() {
+        for (name, bytes, want) in [("mkv", VP9_MKV, "vp09.00.11.08"), ("mp4", VP9_MP4, "vp09.00.")] {
+            let s = stream(bytes).await;
+            let codec = &s.video_entry().codec_string;
+            assert!(codec.starts_with(want), "{name}: {codec}");
+            assert!(codec.ends_with(".08"), "{name}: {codec}");
+            let init = s.init_segment(None).unwrap();
+            assert!(init.windows(4).any(|w| w == b"vp09") && init.windows(4).any(|w| w == b"vpcC"), "{name}");
+            assert_eq!(s.segment_count(), 2, "{name}");
+            let seg = s.segment(0, None).await.unwrap();
+            assert!(seg.windows(4).any(|w| w == b"moof") && seg.windows(4).any(|w| w == b"mdat"), "{name}");
+            assert!(s.audio().iter().any(|a| a.entry.codec_string == "opus"), "{name}: Opus passes through");
+        }
+    }
+
+    #[tokio::test]
+    async fn vorbis_sound_is_not_offered_because_no_browser_plays_it_in_fragmented_mp4() {
+        let s =
+            crate::remux::segmenter::Stream::open(std::sync::Arc::new(crate::vfs::read::MemFile(VORBIS_MKV.to_vec())))
+                .await
+                .unwrap();
+        assert!(s.audio().is_empty(), "Vorbis is left out, the film plays without it");
+    }
 }

@@ -49,6 +49,7 @@ fn at(b: &[u8], i: usize) -> Result<u8, CodecError> {
 pub fn video_entry(t: &Track) -> Result<Entry, CodecError> {
     let v = t.video.as_ref().ok_or_else(|| bad("video track without video settings"))?;
     let cp = &t.codec_private;
+    let mut config = cp.clone();
     let (fourcc, config_box, codec_string): (&[u8; 4], &[u8; 4], String) = match t.codec_id.as_str() {
         "V_MPEG4/ISO/AVC" => {
             if at(cp, 0)? != 1 || cp.len() < 7 {
@@ -67,6 +68,13 @@ pub fn video_entry(t: &Track) -> Result<Entry, CodecError> {
                 return Err(bad("av1C"));
             }
             (b"av01", b"av1C", av1_string(cp)?)
+        }
+        "V_VP9" => {
+            // Matroska keeps no configuration for VP9: the `vpcC` box is built from what the file says
+            // (docs/specs/streaming.md §40).
+            let (body, string) = vp9_config(v);
+            config = body;
+            (b"vp09", b"vpcC", string)
         }
         other => return Err(CodecError::Unsupported(other.to_owned())),
     };
@@ -89,13 +97,48 @@ pub fn video_entry(t: &Track) -> Result<Entry, CodecError> {
         o.extend_from_slice(&[0; 32]); // compressor name
         u16be(o, 0x0018);
         o.extend_from_slice(&(-1i16).to_be_bytes());
-        o.extend(simple_box(config_box, cp)?);
+        o.extend(simple_box(config_box, &config)?);
         if let Some(colr) = colr_box(&v.colour)? {
             o.extend(colr);
         }
         Ok(())
     })?;
     Ok(Entry { sample_entry: out, codec_string, timescale: VIDEO_TIMESCALE })
+}
+
+/// Largest picture (luma samples) each VP9 level allows, with the level number times ten.
+const VP9_LEVELS: [(u64, u8); 9] = [
+    (36_864, 10),
+    (73_728, 11),
+    (122_880, 20),
+    (245_760, 21),
+    (552_960, 30),
+    (983_040, 31),
+    (2_228_224, 40),
+    (8_912_896, 50),
+    (35_651_584, 60),
+];
+
+/// The `vpcC` box body and the `vp09.PP.LL.DD` string for a VP9 track the file gives no
+/// configuration for. Without reading the bitstream the profile is a guess: 8-bit 4:2:0 (profile 0),
+/// or 10-bit (profile 2) when the file says HDR (PQ or HLG transfer). The level is the smallest that
+/// holds the picture size.
+pub(crate) fn vp9_config(v: &super::mkv::VideoInfo) -> (Vec<u8>, String) {
+    let hdr = matches!(v.colour.transfer, Some(16 | 18));
+    let (profile, depth) = if hdr { (2u8, 10u8) } else { (0, 8) };
+    let pixels = u64::from(v.width).saturating_mul(u64::from(v.height));
+    let level = VP9_LEVELS.iter().find(|(max, _)| pixels <= *max).map_or(62, |(_, l)| *l);
+    let full = u8::from(v.colour.range == Some(2));
+    let (cp, tc, mc) = (v.colour.primaries.unwrap_or(2), v.colour.transfer.unwrap_or(2), v.colour.matrix.unwrap_or(2));
+    // version 1, flags 0; profile, level, depth/chroma (4:2:0 co-located)/range; colour; no init data
+    let body = vec![1, 0, 0, 0, profile, level, (depth << 4) | (1 << 1) | full, cp, tc, mc, 0, 0];
+    (body, format!("vp09.{profile:02}.{level:02}.{depth:02}"))
+}
+
+/// `vp09.PP.LL.DD` from a `vpcC` box body (a full box: four bytes of version and flags first).
+pub(crate) fn vp9_string(c: &[u8]) -> Result<String, CodecError> {
+    let (profile, level, packed) = (at(c, 4)?, at(c, 5)?, at(c, 6)?);
+    Ok(format!("vp09.{profile:02}.{level:02}.{:02}", packed >> 4))
 }
 
 /// `colr` (nclx) when the file states primaries, transfer and matrix.
@@ -438,7 +481,9 @@ fn ddts(h: &crate::codec::dts::Header) -> Result<Vec<u8>, CodecError> {
 pub fn is_supported(t: &Track) -> bool {
     t.unsupported.is_none()
         && match t.kind {
-            TrackKind::Video => matches!(t.codec_id.as_str(), "V_MPEG4/ISO/AVC" | "V_MPEGH/ISO/HEVC" | "V_AV1"),
+            TrackKind::Video => {
+                matches!(t.codec_id.as_str(), "V_MPEG4/ISO/AVC" | "V_MPEGH/ISO/HEVC" | "V_AV1" | "V_VP9")
+            }
             TrackKind::Audio => {
                 matches!(
                     t.codec_id.as_str(),
@@ -592,7 +637,7 @@ mod tests {
             zlib: false,
             unsupported: None,
         };
-        assert!(matches!(video_entry(&base("V_VP9", vec![], TrackKind::Video)), Err(CodecError::Unsupported(_))));
+        assert!(matches!(video_entry(&base("V_VP8", vec![], TrackKind::Video)), Err(CodecError::Unsupported(_))));
         assert!(matches!(
             audio_entry(&base("A_TRUEHD", vec![], TrackKind::Audio), None),
             Err(CodecError::Unsupported(_))

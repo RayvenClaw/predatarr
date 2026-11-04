@@ -28382,7 +28382,8 @@
           "audio",
           "missing_articles",
           "unavailable_articles",
-          "gap_bytes"
+          "gap_bytes",
+          "silent_audio_frames"
         ],
         "properties": {
           "audio": {
@@ -28444,6 +28445,12 @@
           },
           "segments": {
             "type": "integer",
+            "minimum": 0
+          },
+          "silent_audio_frames": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Frames of converted sound so far that are silence because the server lacks something to decode\nthem (DTS frames that need the ADPCM or high frequency VQ table, docs/specs/streaming.md §26.5).\nGrows as segments are made; the player page says so. Frames lost to damage are not in it.",
             "minimum": 0
           },
           "subtitles": {

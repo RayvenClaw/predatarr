@@ -18,4 +18,6 @@ ffmpeg -v error -y $V $TONE -map 0:v -map 1:a $H264 -af "$PAN" $DCA -shortest -f
 ffmpeg -v error -y -i h264_dts_tmp.mkv -c copy -strict unofficial h264_dts.mp4
 rm h264_dts_tmp.mkv
 ffmpeg -v error -y $V $TONE -map 0:v -map 1:a $H264 -af "$PAN" $DCA -shortest h264_dts.avi
+# Frames that use ADPCM, which the decoder cannot yet decode (docs/specs/streaming.md §26.5):
+ffmpeg -v error -y -i /f/mkv/av1_flac.mkv $TONE -map 0:v -map 1:a -c:v copy -af "$PAN" -strict -2 -c:a dca -dca_adpcm 1 -b:a 768k -shortest av1_dts_adpcm.mkv
 ls -l

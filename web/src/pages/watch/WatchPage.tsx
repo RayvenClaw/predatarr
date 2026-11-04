@@ -350,6 +350,12 @@ function Banners({ info, ready }: { info: StreamInfo; ready: Ready }) {
           {h.bitrate_mbps.toFixed(1)} MB/s; expect stalls.
         </p>
       )}
+      {live.silent_audio_frames > 0 && (
+        <p role="status" className={s.banner}>
+          Part of this sound uses a coding this server cannot decode yet, so some stretches are
+          silent. Another release of it may play fully.
+        </p>
+      )}
       {gaps > 0 && (
         <p role="status" className={s.banner}>
           So far {live.missing_articles} articles were missing and {live.unavailable_articles} could

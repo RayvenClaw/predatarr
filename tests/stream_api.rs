@@ -1249,6 +1249,31 @@ async fn any_file_of_a_release_can_be_downloaded_even_one_that_cannot_be_played(
 }
 
 #[tokio::test]
+async fn sound_the_server_cannot_decode_is_reported_as_silent_frames_while_the_rest_plays() {
+    // A DTS film whose frames use ADPCM, the one table the public standard omits.
+    const ADPCM: &[u8] = include_bytes!("fixtures/mkv/av1_dts_adpcm.mkv");
+    let r = rig_for([("Film.A.mkv", ADPCM), ("Film.B.mkv", FILM)]).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "ready", "{info}");
+    let audio = info["ready"]["audio"].as_array().unwrap();
+    let copy = audio.iter().position(|a| a["converted_from"].is_number()).expect("a converted copy");
+    assert_eq!(info["ready"]["silent_audio_frames"], 0, "nothing converted yet: {info}");
+
+    // Playing the copy makes the silent stretches known, and the video is not touched.
+    let base = format!("/api/v1/stream/{id}");
+    let seg = r.get(&format!("{base}/seg/0.m4s?audio={copy}")).await;
+    assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+    let after = r.get(&base).await;
+    let silent = after.body["ready"]["silent_audio_frames"].as_u64().unwrap();
+    assert!(silent > 0, "{}", after.raw);
+    // The count names nothing: the AI API's copy of the stream has none of the release either.
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let shown = ai(&r, made.body["key"].as_str().unwrap(), "/streams").await;
+    assert!(!shown.raw.contains("Film."), "{}", shown.raw);
+}
+
+#[tokio::test]
 async fn a_release_without_video_is_a_list_of_files_with_pictures_and_books_to_open() {
     let news = News::new();
     let lib = post_many(

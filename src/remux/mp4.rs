@@ -785,6 +785,13 @@ pub fn video_info(entry: &[u8], kind: [u8; 4]) -> Result<EntryInfo, Mp4Error> {
             }
             codec::av1_string(c)?
         }
+        b"vp09" => {
+            let c = need(kids, b"vpcC", "no vpcC")?;
+            if c.first() != Some(&1) || c.len() < 12 {
+                return Err(bad("vpcC"));
+            }
+            codec::vp9_string(c)?
+        }
         _ => return Err(Mp4Error::Unsupported("video codec")),
     };
     let colour = match child(kids, b"colr")? {

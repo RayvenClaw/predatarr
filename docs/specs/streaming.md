@@ -720,7 +720,7 @@ player. Order of work: MP4/MOV, MPEG-TS/M2TS, AVI/FLV, compressed RAR and 7z.
 
 | Source | Playable | Refused (reason shown) |
 |---|---|---|
-| Matroska/WebM | H.264, HEVC, AV1 + AAC, Opus, FLAC, MP3, AC-3, E-AC-3 | VP8/VP9 without usable config, MPEG-2, VC-1, MPEG-4 ASP (Xvid/DivX), DTS, TrueHD, PGS |
+| Matroska/WebM | H.264, HEVC, AV1, VP9 (§40) + AAC, Opus, FLAC, MP3, AC-3, E-AC-3 | VP8,  MPEG-2, VC-1, MPEG-4 ASP (Xvid/DivX), DTS, TrueHD, PGS |
 | MP4 / MOV / M4V | the same video codecs + AAC, MP3, Opus, FLAC, AC-3, E-AC-3 | the codecs above, QuickTime-only audio entries, fragmented files (first version) |
 
 The browser, not the server, decides what it can decode (the player's codec check stays); the server
@@ -1984,6 +1984,9 @@ As built: `src/remux/codec.rs` (`ddts`, `A_DTS` entries, `frame_samples`), `mp4.
 
 Verification:
 
+- The player page says when converted sound came out silent for lack of a decoder table: `StreamReady.silent_audio_frames`
+  (frames so far, from `Stream::conversion_stats()`; damage is not in it) turns on a banner under the player, and it
+  grows as segments are converted. `tests/fixtures/mkv/av1_dts_adpcm.mkv` (ffmpeg `-dca_adpcm 1`) proves it end to end.
 - `tests/fixtures/{mkv/av1_dts.mkv, mp4/h264_dts.mp4, ts/h264_dts.ts, avi/h264_dts.avi}` (ffmpeg's `dca`
   encoder, 5.1 at 768 kbit/s, a 440 Hz tone in all channels, recipe `tests/fixtures/dts/gen_containers.sh`):
   `dts_tracks_get_a_converted_copy_in_every_container` opens each, checks the original is listed as `dts*` and
@@ -2496,3 +2499,24 @@ Not read: the chapter segments of a `.xml` sidecar, DVD or Blu-ray chapter lists
 and a hand-built EBML with nested, hidden, disabled atoms and two editions), `remux::mp4` (the same fixture as `chpl`
 and as a chapter track, each alone), `stream::session` (chapters reach the ready info, none in the diagnostics), web (`chapters.test.ts`).
 Fixtures: `tests/fixtures/chapters/gen.sh`. Not run in a real browser: the strip's layout over the skin.
+
+## 40. VP9, Vorbis, ZIP and disc images
+
+- **VP9** plays from Matroska/WebM and MP4. It is copied, like AV1: the sample entry is `vp09` with a `vpcC`
+  box. MP4 files carry their own `vpcC`; the codec string `vp09.PP.LL.DD` is read from it. Matroska keeps no
+  configuration for VP9, so the box is built from what the track says: profile 0 and 8 bit, or profile 2 and
+  10 bit when the file marks the video as HDR (PQ or HLG transfer); the level is the smallest that holds the
+  picture size (`remux::codec::vp9_config`). This is a guess: the bitstream is not read, so a 10-bit film
+  that does not say HDR, or a profile 1 (4:4:4) film, gets a wrong string. The player's codec check and
+  hls.js use the string; the decoder uses the stream, so a wrong string at worst makes a browser refuse early.
+  Fixtures: `tests/fixtures/vp9/gen.sh`.
+- **Opus** was already passed through (Matroska `A_OPUS`, MP4 `Opus`).
+- **Vorbis** is not offered: no browser plays Vorbis inside fragmented MP4 or TS, and converting it needs a
+  Vorbis decoder (floor, residue and MDCT stages) that does not exist here. A film whose only sound is
+  Vorbis plays without sound; the audio menu does not list it.
+- **Video in a ZIP** release: not built. The ZIP reader (`vfs::zip`) opens stored and deflate entries for
+  EPUB, but a release's video path (`vfs::release`, packing kinds) has no ZIP packing; adding one means
+  a new `Packing`, seek-by-stored-entry and decompress-from-start for deflate, and encrypted ZIP refused
+  unless the typed-password flow (§18.5) covers it. Left open.
+- **Disc images** (ISO, BIN/CUE, VIDEO_TS, BDMV) are out of scope: they hold menus, several titles and
+  protected or navigation-dependent streams that a segment copier cannot play.
