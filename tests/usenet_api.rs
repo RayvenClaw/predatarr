@@ -336,3 +336,37 @@ async fn the_guide_computes_connections_and_streams() {
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
     }
 }
+
+#[tokio::test]
+async fn a_provider_quota_is_set_checked_audited_and_listed() {
+    let c = Ctx::new().await;
+    let id = c.create(provider("main")).await.body["id"].as_i64().unwrap();
+    let path = format!("{BASE}/{id}/quota");
+    let put = |body: Value| c.app.send(req(Method::PUT, &path).body(body.to_string()).cookie(&c.cookie));
+    let none = c.get(BASE).await;
+    assert_eq!((none.body[0]["quota_gb"].as_i64(), none.body[0]["quota_days"].as_i64()), (Some(0), Some(30)));
+    for bad in [
+        json!({ "gb": -1, "days": 30 }),
+        json!({ "gb": 1_000_001, "days": 30 }),
+        json!({ "gb": 5, "days": 0 }),
+        json!({ "gb": 5, "days": 367 }),
+    ] {
+        assert_eq!(put(bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    assert_eq!(put(json!({ "gb": 5, "days": 30, "x": 1 })).await.status, StatusCode::BAD_REQUEST);
+    let set = put(json!({ "gb": 500, "days": 7 })).await;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.raw);
+    assert_eq!((set.body["quota_gb"].as_i64(), set.body["quota_days"].as_i64()), (Some(500), Some(7)));
+    let missing = c
+        .app
+        .send(
+            req(Method::PUT, &format!("{BASE}/999/quota"))
+                .body(json!({ "gb": 1, "days": 1 }).to_string())
+                .cookie(&c.cookie),
+        )
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let anon = c.app.send(req(Method::PUT, &path).body(json!({ "gb": 1, "days": 1 }).to_string())).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    assert!(c.get("/api/v1/audit").await.raw.contains("usenet_provider_quota_set"));
+}

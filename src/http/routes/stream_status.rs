@@ -72,6 +72,23 @@ pub struct ProviderStatus {
     pub broken_returns: u64,
     /// When the last connection problem happened. Its text is in the log.
     pub last_error_at: Option<i64>,
+    /// Asked only when the primaries lack an article.
+    pub backup: bool,
+    /// The data quota and what is used of it; absent when none is set.
+    pub quota: Option<QuotaStatus>,
+}
+
+/// A provider's data quota (docs/specs/streaming.md §37).
+#[derive(Serialize, ToSchema)]
+pub struct QuotaStatus {
+    pub limit_bytes: u64,
+    pub used_bytes: u64,
+    /// Length of a period, seconds.
+    pub period_s: i64,
+    /// When the current period began, Unix seconds.
+    pub started: i64,
+    /// `open`, `near` (stops being a primary) or `spent` (not asked until the period ends).
+    pub standing: String,
 }
 
 impl From<&ProviderSnapshot> for ProviderStatus {
@@ -89,6 +106,14 @@ impl From<&ProviderSnapshot> for ProviderStatus {
             dials_failed: p.pool.dials_failed,
             broken_returns: p.pool.broken_returns,
             last_error_at: p.pool.last_error.as_ref().map(|e| e.at),
+            backup: p.backup,
+            quota: p.quota.as_ref().map(|q| QuotaStatus {
+                limit_bytes: q.limit_bytes,
+                used_bytes: q.used_bytes,
+                period_s: q.period_s,
+                started: q.started,
+                standing: q.standing.to_owned(),
+            }),
         }
     }
 }

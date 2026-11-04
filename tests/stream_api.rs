@@ -1736,3 +1736,65 @@ async fn a_closed_page_detaches_its_stream_which_the_owner_can_still_reach() {
     let gone = r.app.send(post("/api/v1/stream/nope/detach", json!({})).cookie(&r.cookie)).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn stream_limits_and_caps_are_settings_with_ranges_that_take_effect_at_once() {
+    let r = rig(true).await;
+    let settings = r.get("/api/v1/usenet/settings").await;
+    assert_eq!(
+        (
+            settings.body["stream_per_user"].as_i64(),
+            settings.body["stream_total"].as_i64(),
+            settings.body["stream_idle_s"].as_i64(),
+            settings.body["stream_detach_s"].as_i64(),
+            settings.body["download_limit_mbps"].as_i64(),
+            settings.body["serve_limit_mbps"].as_i64()
+        ),
+        (Some(1), Some(3), Some(120), Some(30), Some(0), Some(0)),
+        "what was compiled in before is the default"
+    );
+    let patch = |body: Value| r.app.send(patch("/api/v1/usenet/settings", body).cookie(&r.cookie));
+    for bad in [
+        json!({ "stream_per_user": 0 }),
+        json!({ "stream_per_user": 11 }),
+        json!({ "stream_total": 33 }),
+        json!({ "stream_idle_s": 29 }),
+        json!({ "stream_detach_s": 301 }),
+        json!({ "download_limit_mbps": -1 }),
+        json!({ "serve_limit_mbps": 100001 }),
+        json!({ "stream_per_user": 5 }), // more than the 3 in all
+    ] {
+        assert_eq!(patch(bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // Two streams for one user once the setting says so, and the AI API shows the limits in force.
+    let ok = patch(json!({ "stream_per_user": 2, "download_limit_mbps": 50, "serve_limit_mbps": 80 })).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+    assert_eq!(r.start(&r.tokens[0]).await.status, StatusCode::OK);
+    assert_eq!(r.start(&r.tokens[1]).await.status, StatusCode::OK, "the second is allowed now");
+    let made = r.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&r.cookie)).await;
+    let key = made.body["key"].as_str().unwrap().to_owned();
+    let live = ai(&r, &key, "/streams").await;
+    assert_eq!(
+        (
+            live.body["limits"]["per_user"].as_u64(),
+            live.body["limits"]["download_bytes_per_s"].as_u64(),
+            live.body["limits"]["serve_bytes_per_s"].as_u64()
+        ),
+        (Some(2), Some(6_250_000), Some(10_000_000)),
+        "{}",
+        live.raw
+    );
+    let after = r.get("/api/v1/usenet/settings").await;
+    assert_eq!(
+        (after.body["stream_per_user"].as_i64(), after.body["download_limit_mbps"].as_i64()),
+        (Some(2), Some(50))
+    );
+    // The server-wide limit refuses a third and names where to change it.
+    assert_eq!(patch(json!({ "stream_total": 2 })).await.status, StatusCode::OK);
+    let third = r
+        .app
+        .send(post("/api/v1/stream/nzb", json!({ "text": post_film(&r.news, "z-", "Z.mkv", FILM) })).cookie(&r.cookie))
+        .await;
+    assert_eq!(third.status, StatusCode::TOO_MANY_REQUESTS, "{}", third.raw);
+    assert!(third.raw.contains("Settings, Usenet") || third.code() == "stream_limit", "{}", third.raw);
+}

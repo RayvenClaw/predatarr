@@ -138,6 +138,8 @@ impl AppState {
         let dubs = crate::dub::Dubs::new(db.clone());
         let webhooks = crate::webhook::Webhooks::new(db.clone(), key.clone(), http.clone());
         let counts = Arc::new(counts::Counts::new(hunt.events.subscribe()));
+        let streams = crate::stream::hub::Hub::new(Default::default(), Default::default());
+        streams.set_store(db.clone());
         Self {
             db,
             cfg: Arc::new(cfg),
@@ -152,7 +154,7 @@ impl AppState {
             dubs,
             webhooks,
             images,
-            streams: crate::stream::hub::Hub::new(Default::default(), Default::default()),
+            streams,
             searches: search_store::SearchStore::new(),
             plain_conns: Arc::default(),
             throttle: Arc::default(),
@@ -339,6 +341,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::notify::test_channel))
         .routes(routes!(routes::usenet::list_providers, routes::usenet::create_provider))
         .routes(routes!(routes::usenet::update_provider, routes::usenet::delete_provider))
+        .routes(routes!(routes::usenet::set_quota))
         .routes(routes!(routes::usenet::test_provider))
         .routes(routes!(routes::usenet::guide))
         .routes(routes!(routes::stream_status::usenet_status))

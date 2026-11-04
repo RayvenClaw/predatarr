@@ -2334,3 +2334,54 @@ Built on the server's positions (§24); the table `stream_position` gains `durat
 - **AI API:** `/ai/nzb-library` gains `positions` with three counts (rows, watched, tied to an
   entry); keys and names stay out.
 - **Proof:** `db::positions` tests, `tests/positions_api.rs`, `Files.test.tsx`, `NzbLibrary.test.tsx`.
+
+## 36. Stream limits and bandwidth caps as settings
+
+The limits compiled into `Limits::default()` (one stream per user, three in all, two minutes idle) and
+the new reload grace (§29) are settings in Settings, Usenet, `PATCH /api/v1/usenet/settings`; the
+defaults are what ran before (1, 3, 120 s, 30 s), so nothing changes on an install until someone
+does. Ranges, checked on the server and the page: streams per user 1 to 10, in all 1 to 32 (a user
+may not have more than the total), idle 30 to 3600 s, grace 5 to 300 s, caps 0 to 100 000 Mbit/s
+(0 = off). They apply to the running registry at once (`Sessions::set_limits`); a running stream is
+never cut by a lower limit, only a new start is refused. Each change is audited. The refusal text no
+longer says "as it is set to": it names Settings, Usenet. `/ai/streams` shows the limits in force,
+caps in bytes per second.
+
+- **Download cap:** a token bucket (`usenet::throttle`, the generic cell rate form, one second of
+  burst) in the fetch path: after an article came down and its connection went back to the pool, the
+  fetcher waits for its encoded bytes before decoding. It covers everything that goes through the
+  fetcher (streams, library checks, the grab check). Off, it costs one atomic load per article. A
+  caller over the cap sleeps; no thread blocks, and no connection is held while it does.
+- **Sending cap:** the same bucket in front of what is sent to players: a segment waits until the cap
+  allows its bytes before the response starts (so the average holds, not each packet), and a
+  download takes its chunks through it. Playlists, subtitles and init segments are small and pass.
+  Over a cast link it applies too.
+- **Proof:** `usenet::throttle` tests (paused time), `usenet::fetch` cap test, `tests/stream_api.rs`
+  (`stream_limits_and_caps_are_settings…`), `UsenetCard.test.tsx`. Unverified: a real provider
+  under a cap, whether a low sending cap makes hls.js stall (the page then shows "Waiting for
+  Usenet…" for what is the cap).
+
+## 37. Two primary providers at once, and a data quota
+
+- **Spreading:** providers were asked strictly in order, so a second primary only served after a miss
+  or an outage. `Fetcher::plan` now orders each article's providers: primaries with room first, the
+  less busy first (in thousandths of their connections; equal ones take turns), then the backups,
+  then a primary near its quota. Misses and outages still fall through the whole list, so the
+  article is found wherever it is. Health checks (`stat`) use the same order. Without a policy (the
+  fetcher built by a test or by nothing that sets one) the order given is kept, as before. The
+  guide's sum over all primaries' connections is now true.
+- **Quota:** `PUT /api/v1/usenet/providers/{id}/quota {gb, days}` (0 to 1 000 000 GB, 1 to 366 days;
+  0 GB = none; audited). The fetcher counts the encoded bytes that came from the provider; at 90 %
+  of the quota the provider goes to the end of the list ("last resort"), at 100 % it is not asked
+  until the period ends, and when every provider is spent a read says "unavailable", not "missing".
+  A period starts at the first article after the quota is set and lasts `days`. The count survives
+  a restart: the hub writes it to `usenet_provider.quota_used_bytes` every minute and when the
+  registry is replaced (a rebuild carries it over in memory), and a changed limit is taken live
+  (turning a quota on or off rebuilds the registry, as any provider change does).
+- **Shown:** the Streams page's providers table has a "Data this period" column with the use and
+  "Last resort" / "Used up"; `/usenet/status` and `/ai/usenet/runtime` carry `backup` and `quota` per
+  provider; Settings, Usenet has a Quota button per provider.
+- **Default:** no quota, and spreading only differs from before for an install with two primaries.
+- **Proof:** `usenet::quota` and `usenet::fetch` tests, `tests/usenet_api.rs`, `UsenetCard.test.tsx`,
+  `Streams.test.tsx`. Unverified: a real block account, and that the provider's own byte count
+  matches the encoded bytes counted here (they should agree within headers).

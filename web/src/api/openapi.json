@@ -12047,6 +12047,65 @@
         }
       }
     },
+    "/api/v1/usenet/providers/{id}/quota": {
+      "put": {
+        "tags": [
+          "usenet"
+        ],
+        "summary": "Sets how much data the account allows per period (docs/specs/streaming.md §37). Near the cap the\nprovider stops being a primary; at it, it is not asked until the period ends.",
+        "operationId": "set_quota",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/usenet/providers/{id}/test": {
       "post": {
         "tags": [
@@ -23662,7 +23721,10 @@
           "enabled",
           "has_ca",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "quota_gb",
+          "quota_days",
+          "quota_used_bytes"
         ],
         "properties": {
           "created_at": {
@@ -23706,6 +23768,21 @@
             "type": "integer",
             "format": "int64",
             "description": "0 = primary, 1 = backup (only asked when the primaries lack an article)."
+          },
+          "quota_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Length of the quota's period in days."
+          },
+          "quota_gb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Gigabytes the account allows per period; 0 = no quota. Set with `PUT .../quota`."
+          },
+          "quota_used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes counted in the current period when last stored (the live count is in the status)."
           },
           "updated_at": {
             "type": "integer",
@@ -23800,9 +23877,14 @@
           "throttled",
           "dials_ok",
           "dials_failed",
-          "broken_returns"
+          "broken_returns",
+          "backup"
         ],
         "properties": {
+          "backup": {
+            "type": "boolean",
+            "description": "Asked only when the primaries lack an article."
+          },
           "breaker": {
             "type": "string",
             "description": "`closed` (working), `open` (not asked for now) or `half_open` (trying again)."
@@ -23853,6 +23935,17 @@
           },
           "name": {
             "type": "string"
+          },
+          "quota": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/QuotaStatus",
+                "description": "The data quota and what is used of it; absent when none is set."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "retry_in_ms": {
             "type": [
@@ -24309,6 +24402,64 @@
           "propose",
           "auto"
         ]
+      },
+      "QuotaIn": {
+        "type": "object",
+        "description": "A provider's data quota.",
+        "required": [
+          "gb",
+          "days"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Length of the period in days, 1 to 366."
+          },
+          "gb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Gigabytes per period, 0 to 1 000 000; 0 removes the quota."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QuotaStatus": {
+        "type": "object",
+        "description": "A provider's data quota (docs/specs/streaming.md §37).",
+        "required": [
+          "limit_bytes",
+          "used_bytes",
+          "period_s",
+          "started",
+          "standing"
+        ],
+        "properties": {
+          "limit_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "period_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Length of a period, seconds."
+          },
+          "standing": {
+            "type": "string",
+            "description": "`open`, `near` (stops being a primary) or `spent` (not asked until the period ends)."
+          },
+          "started": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the current period began, Unix seconds."
+          },
+          "used_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "RadarrDest": {
         "type": "object",
@@ -27745,7 +27896,13 @@
         "required": [
           "convert_video",
           "grab_check",
-          "cast_http"
+          "cast_http",
+          "stream_per_user",
+          "stream_total",
+          "stream_idle_s",
+          "stream_detach_s",
+          "download_limit_mbps",
+          "serve_limit_mbps"
         ],
         "properties": {
           "cast_http": {
@@ -27755,6 +27912,11 @@
           "convert_video": {
             "type": "boolean",
             "description": "Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about\none core per converted stream. Off: those files are refused by name."
+          },
+          "download_limit_mbps": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cap on what is downloaded from the Usenet providers, megabits per second; 0 = no cap."
           },
           "grab_check": {
             "type": "boolean",
@@ -27767,6 +27929,31 @@
             ],
             "format": "int64",
             "description": "The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has\nno proxy of its own; `null` = direct."
+          },
+          "serve_limit_mbps": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Cap on what is sent to players and downloads, megabits per second; 0 = no cap."
+          },
+          "stream_detach_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a stream lives after its page was closed or reloaded (5 to 300)."
+          },
+          "stream_idle_s": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds without a request after which a stream ends (30 to 3600)."
+          },
+          "stream_per_user": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Streams one user may run at once (1 to 10)."
+          },
+          "stream_total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Streams the server runs at once, all users together (1 to 32)."
           }
         }
       },
@@ -27785,6 +27972,13 @@
               "null"
             ]
           },
+          "download_limit_mbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
           "grab_check": {
             "type": [
               "boolean",
@@ -27798,6 +27992,41 @@
             ],
             "format": "int64",
             "description": "A proxy id sets it, `null` goes direct, absent keeps it."
+          },
+          "serve_limit_mbps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_detach_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_idle_s": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_per_user": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "stream_total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         },
         "additionalProperties": false

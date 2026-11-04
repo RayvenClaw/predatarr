@@ -7,7 +7,7 @@ use tokio_rustls::client::TlsStream;
 
 use super::client::{ClientError, Connection, Timeouts};
 use super::connect::{ConnectError, connect_via, tls_config};
-use super::fetch::{FetchConfig, Fetcher, ProviderSlot};
+use super::fetch::{FetchConfig, Fetcher, ProviderSlot, SlotPolicy};
 use super::pool::{Dialer, Pool, PoolConfig};
 use crate::proxy::{self, Endpoint};
 use crate::secrets::SecretString;
@@ -29,6 +29,8 @@ pub struct ProviderConfig {
     pub backup: bool,
     /// Every connection goes through this proxy (Settings → Proxies), or fails.
     pub proxy: Option<Arc<Endpoint>>,
+    /// A data quota per period (docs/specs/streaming.md §37).
+    pub quota: Option<super::quota::QuotaConfig>,
 }
 
 pub struct TlsDialer {
@@ -77,17 +79,26 @@ pub fn build_fetcher(
     let mut ordered: Vec<&ProviderConfig> = providers.iter().collect();
     ordered.sort_by_key(|p| p.backup); // primaries (false) first; the sort is stable
     let mut slots = Vec::new();
+    let mut policy = Vec::new();
     let mut errors = Vec::new();
     for p in ordered {
         match TlsDialer::new(p) {
-            Ok(d) => slots.push(ProviderSlot {
-                name: p.name.clone(),
-                pool: Pool::named(&p.name, d, PoolConfig::new(p.max_connections.clamp(1, 100))),
-            }),
+            Ok(d) => {
+                slots.push(ProviderSlot {
+                    name: p.name.clone(),
+                    pool: Pool::named(&p.name, d, PoolConfig::new(p.max_connections.clamp(1, 100))),
+                });
+                policy.push(SlotPolicy {
+                    backup: p.backup,
+                    quota: p.quota.map(|q| Arc::new(super::quota::Quota::new(q))),
+                });
+            }
             Err(e) => errors.push((p.name.clone(), e)),
         }
     }
-    (Fetcher::new(slots, cfg), errors)
+    let fetcher = Fetcher::new(slots, cfg);
+    fetcher.set_policy(policy);
+    (fetcher, errors)
 }
 
 #[cfg(test)]
@@ -148,6 +159,7 @@ mod tests {
             pipeline_depth: 2,
             backup,
             proxy: None,
+            quota: None,
         }
     }
 

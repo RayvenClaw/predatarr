@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use utoipa::ToSchema;
 
-use super::stream::{AudioQuery, not_ready, serve_media, session_of};
+use super::stream::{AudioQuery, not_ready, serve_media, served, session_of};
 use crate::http::auth::{PeerIp, Principal};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody, arrived_in_clear};
 use crate::secrets::is_lower_hex;
@@ -164,5 +164,5 @@ async fn serve(
         st.key_throttle.record_failure(THROTTLE, ip, now);
         return Err(ApiError::NOT_FOUND);
     };
-    Ok(cors(serve_media(&s, &headers, &file, &q).await?))
+    Ok(cors(served(&st, serve_media(&s, &headers, &file, &q).await?).await?))
 }

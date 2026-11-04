@@ -377,8 +377,92 @@ function TestResult({ out }: { out: TestOut }) {
   );
 }
 
+/** The data the account allows per period (spec streaming.md §37). */
+function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [gb, setGb] = useState(String(p.quota_gb));
+  const [days, setDays] = useState(String(p.quota_days));
+  const ok =
+    Number.isInteger(Number(gb)) &&
+    Number(gb) >= 0 &&
+    Number(gb) <= 1_000_000 &&
+    Number.isInteger(Number(days)) &&
+    Number(days) >= 1 &&
+    Number(days) <= 366;
+  const save = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.PUT("/api/v1/usenet/providers/{id}/quota", {
+          params: { path: { id: p.id } },
+          body: { gb: Number(gb), days: Number(days) },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: AUDIT });
+      void qc.invalidateQueries({ queryKey: USENET_PROVIDERS });
+      onClose();
+    },
+  });
+  return (
+    <Modal
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={`Data quota of “${p.name}”`}
+      description="For a block account that allows so much data per period. Near the cap the provider stops being a primary and is asked last; at the cap it is not asked until the period ends. 0 gigabytes: no quota."
+      busy={save.isPending}
+      footer={
+        <>
+          <Button disabled={save.isPending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            busy={save.isPending}
+            disabled={!ok}
+            onClick={() => save.mutate()}
+          >
+            Save quota
+          </Button>
+        </>
+      }
+    >
+      <Field label="Gigabytes per period">
+        {(f) => (
+          <input
+            {...f}
+            className={ui.input}
+            type="number"
+            min={0}
+            max={1_000_000}
+            value={gb}
+            onChange={(e) => setGb(e.target.value)}
+          />
+        )}
+      </Field>
+      <Field
+        label="Days in a period"
+        hint="The count starts at the first article after this is set."
+      >
+        {(f) => (
+          <input
+            {...f}
+            className={ui.input}
+            type="number"
+            min={1}
+            max={366}
+            value={days}
+            onChange={(e) => setDays(e.target.value)}
+          />
+        )}
+      </Field>
+      <ErrorText error={save.error} />
+    </Modal>
+  );
+}
+
 function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void }) {
   const qc = useQueryClient();
+  const [quota, setQuota] = useState(false);
   const test = useMutation({
     mutationFn: () =>
       unwrap(api.POST("/api/v1/usenet/providers/{id}/test", { params: { path: { id: p.id } } })),
@@ -412,6 +496,10 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void
           <Button size="sm" onClick={() => onEdit(p)}>
             Edit
           </Button>
+          <Button size="sm" onClick={() => setQuota(true)}>
+            Quota
+          </Button>
+          {quota && <QuotaDialog p={p} onClose={() => setQuota(false)} />}
           <Confirm
             trigger={
               <Button size="sm" variant="danger">
@@ -595,6 +683,128 @@ function ConvertSetting() {
     </div>
   );
 }
+/** The stream limits and bandwidth caps, with the ranges the server holds them to (spec streaming.md §36). */
+const LIMITS = [
+  {
+    key: "stream_per_user",
+    label: "Streams per user",
+    min: 1,
+    max: 10,
+    hint: "How many a person may run at once.",
+  },
+  {
+    key: "stream_total",
+    label: "Streams in all",
+    min: 1,
+    max: 32,
+    hint: "All people together. Each stream holds provider connections.",
+  },
+  {
+    key: "stream_idle_s",
+    label: "Seconds idle before a stream ends",
+    min: 30,
+    max: 3600,
+    hint: "A stream nobody asks about is stopped after this long.",
+  },
+  {
+    key: "stream_detach_s",
+    label: "Seconds a closed page keeps its stream",
+    min: 5,
+    max: 300,
+    hint: "A reload or a closed tab can come back to the stream within this time.",
+  },
+  {
+    key: "download_limit_mbps",
+    label: "Download cap, Mbit/s",
+    min: 0,
+    max: 100_000,
+    hint: "Limits what predatarr downloads from your providers for streams and checks. 0: no cap.",
+  },
+  {
+    key: "serve_limit_mbps",
+    label: "Sending cap, Mbit/s",
+    min: 0,
+    max: 100_000,
+    hint: "Limits what is sent to players and downloads. 0: no cap.",
+  },
+] as const;
+
+type LimitKey = (typeof LIMITS)[number]["key"];
+
+function LimitsSetting() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: STREAM_SETTINGS,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/usenet/settings", { signal })),
+  });
+  const [draft, setDraft] = useState<Partial<Record<LimitKey, string>>>({});
+  const save = useMutation({
+    mutationFn: (body: Partial<Record<LimitKey, number>>) =>
+      unwrap(api.PATCH("/api/v1/usenet/settings", { body })),
+    onSuccess: (data) => {
+      qc.setQueryData(STREAM_SETTINGS, data);
+      setDraft({});
+      void qc.invalidateQueries({ queryKey: AUDIT });
+    },
+  });
+  if (!q.data) return null;
+  const data = q.data;
+  const valueOf = (k: LimitKey) => draft[k] ?? String(data[k]);
+  const parsed = LIMITS.map((l) => {
+    const n = Number(valueOf(l.key));
+    return {
+      l,
+      n,
+      ok: valueOf(l.key).trim() !== "" && Number.isInteger(n) && n >= l.min && n <= l.max,
+    };
+  });
+  const changed = Object.keys(draft).length > 0;
+  const valid = parsed.every((p) => p.ok);
+  return (
+    <form
+      aria-label="Stream limits"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!changed || !valid || save.isPending) return;
+        save.mutate(
+          Object.fromEntries(
+            parsed.filter((p) => draft[p.l.key] !== undefined).map((p) => [p.l.key, p.n]),
+          ),
+        );
+      }}
+    >
+      <h3 className={ui.cardTitle}>Stream limits and caps</h3>
+      {parsed.map(({ l, ok }) => (
+        <Field
+          key={l.key}
+          label={l.label}
+          hint={l.hint}
+          error={ok ? undefined : `A whole number from ${l.min} to ${l.max}.`}
+        >
+          {(p) => (
+            <input
+              {...p}
+              className={ui.input}
+              type="number"
+              inputMode="numeric"
+              min={l.min}
+              max={l.max}
+              value={valueOf(l.key)}
+              onChange={(e) => setDraft({ ...draft, [l.key]: e.target.value })}
+            />
+          )}
+        </Field>
+      ))}
+      <div className={ui.actions}>
+        <Button type="submit" variant="primary" busy={save.isPending} disabled={!changed || !valid}>
+          Save limits
+        </Button>
+      </div>
+      <ErrorText error={save.error} />
+    </form>
+  );
+}
+
 /** Settings card: the Usenet servers predatarr streams from. */
 export function UsenetCard() {
   const [dialog, setDialog] = useState<{ editing: Provider | undefined } | null>(null);
@@ -661,6 +871,7 @@ export function UsenetCard() {
         </div>
       )}
       <ConvertSetting />
+      <LimitsSetting />
       <Guide />
       {dialog && (
         <ProviderModal

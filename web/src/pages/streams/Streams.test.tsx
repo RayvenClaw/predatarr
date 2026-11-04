@@ -2,6 +2,7 @@ import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
+import { formatBytes } from "../../lib/format";
 import { StreamsPage } from "./StreamsPage";
 
 const provider = (over = {}) => ({
@@ -17,6 +18,8 @@ const provider = (over = {}) => ({
   dials_failed: 1,
   broken_returns: 0,
   last_error_at: null,
+  backup: false,
+  quota: null,
   ...over,
 });
 
@@ -77,12 +80,28 @@ describe("streams page", () => {
         providers: [
           provider({ name: "main", hold_ms: 4_000 }),
           provider({ name: "fill", breaker: "open", retry_in_ms: 30_000 }),
-          provider({ name: "spare" }),
+          provider({
+            name: "spare",
+            quota: {
+              limit_bytes: 500_000_000_000,
+              used_bytes: 460_000_000_000,
+              period_s: 2_592_000,
+              started: 1,
+              standing: "near",
+            },
+          }),
         ],
       }),
     );
     renderPage(<StreamsPage />, { path: "/streams" });
     const card = await screen.findByRole("region", { name: "Usenet providers" });
+    expect(
+      within(card).getByText(
+        new RegExp(`${formatBytes(460_000_000_000)} of ${formatBytes(500_000_000_000)}`),
+      ),
+    ).toBeTruthy();
+    expect(within(card).getByText("Last resort")).toBeTruthy();
+    expect(within(card).getAllByText("No quota")).toHaveLength(2);
     expect(within(card).getByText(/Asked to try later, 4 s left/)).toBeTruthy();
     expect(within(card).getByText(/Not answering, next try in 30 s/)).toBeTruthy();
     expect(within(card).getByText("Working")).toBeTruthy();

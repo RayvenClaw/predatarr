@@ -38,7 +38,11 @@ struct Built {
 pub struct Hub {
     limits: Limits,
     fetch: FetchConfig,
+    /// The cap on what is served to players and downloads (docs/specs/streaming.md §36).
+    serve: crate::usenet::throttle::Throttle,
     built: Mutex<Option<Built>>,
+    /// Where the providers' counted bytes are kept (docs/specs/streaming.md §37).
+    store: std::sync::OnceLock<sqlx::SqlitePool>,
     /// Ended sessions; it outlives a rebuild of the registry.
     history: Arc<History>,
 }
@@ -61,7 +65,11 @@ pub struct LimitsDiag {
     pub per_user: usize,
     pub total: usize,
     pub idle_s: u64,
+    pub detach_grace_s: u64,
     pub segment_cache_bytes: usize,
+    /// Caps in bytes per second; 0 = none.
+    pub download_bytes_per_s: u64,
+    pub serve_bytes_per_s: u64,
 }
 
 /// A digest of everything about the providers that matters to a connection. The password is part
@@ -84,13 +92,31 @@ fn fingerprint(providers: &[ProviderConfig]) -> [u8; 32] {
         h.update(u64::try_from(p.max_connections).unwrap_or(0).to_be_bytes());
         h.update(u64::try_from(p.pipeline_depth).unwrap_or(0).to_be_bytes());
         h.update([u8::from(p.backup)]);
+        // Whether there is a quota, not its size: a changed size is taken live.
+        h.update([u8::from(p.quota.is_some())]);
     }
     h.finalize().into()
 }
 
+async fn write_usage(db: &sqlx::SqlitePool, usage: Vec<(String, u64, i64)>) {
+    for (name, used, started) in usage {
+        let used = i64::try_from(used).unwrap_or(i64::MAX);
+        if let Err(e) = crate::db::usenet::save_usage(db, &name, used, started).await {
+            tracing::warn!(error = %e, "a provider's data usage could not be stored");
+        }
+    }
+}
+
 impl Hub {
     pub fn new(limits: Limits, fetch: FetchConfig) -> Arc<Self> {
-        Arc::new(Hub { limits, fetch, built: Mutex::new(None), history: Arc::new(History::default()) })
+        Arc::new(Hub {
+            limits,
+            fetch,
+            serve: crate::usenet::throttle::Throttle::new(),
+            built: Mutex::new(None),
+            store: std::sync::OnceLock::new(),
+            history: Arc::new(History::default()),
+        })
     }
 
     /// The session registry for `providers`, built or rebuilt as needed.
@@ -104,12 +130,22 @@ impl Hub {
         if let Some(b) = built.as_ref()
             && b.fingerprint == print
         {
+            for p in providers {
+                if let Some(q) = p.quota {
+                    b.fetcher.reconfigure_quota(&p.name, q.limit_bytes, q.period_s);
+                }
+            }
             return Ok(Arc::clone(&b.sessions));
         }
+        let mut carried = Vec::new();
         if let Some(old) = built.take() {
             old.sessions.stop_all("settings_changed");
+            carried = old.fetcher.usage();
+            self.save_usage(&old.fetcher);
         }
         let (fetcher, errors) = build_fetcher(providers, self.fetch);
+        fetcher.restore_usage(&carried);
+        self.keep_usage(&fetcher);
         for (name, e) in &errors {
             tracing::warn!(provider = %name, error = %e, "usenet provider skipped");
         }
@@ -148,16 +184,55 @@ impl Hub {
         self.built.lock().await.as_ref().map(|b| b.sessions.fetch_snapshot().providers)
     }
 
+    /// Where the providers' counted bytes are stored. Once, at start.
+    pub fn set_store(&self, db: sqlx::SqlitePool) {
+        let _ = self.store.set(db);
+    }
+
+    /// Writes what the fetcher counted, without waiting for it.
+    fn save_usage(&self, fetcher: &Arc<Fetcher<TlsDialer>>) {
+        let Some(db) = self.store.get().cloned() else { return };
+        let usage = fetcher.usage();
+        tokio::spawn(async move { write_usage(&db, usage).await });
+    }
+
+    /// Stores the counts every minute for as long as the registry lives.
+    fn keep_usage(&self, fetcher: &Arc<Fetcher<TlsDialer>>) {
+        let Some(db) = self.store.get().cloned() else { return };
+        if fetcher.usage().is_empty() {
+            return;
+        }
+        let weak = Arc::downgrade(fetcher);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            tick.tick().await;
+            loop {
+                tick.tick().await;
+                let Some(fetcher) = weak.upgrade() else { return };
+                write_usage(&db, fetcher.usage()).await;
+            }
+        });
+    }
+
+    /// The cap on what is served to players and downloads.
+    pub fn serve(&self) -> &crate::usenet::throttle::Throttle {
+        &self.serve
+    }
+
     pub async fn diagnostics(&self) -> HubDiag {
-        let l = self.limits;
+        let built = self.built.lock().await;
+        let l = built.as_ref().map_or(self.limits, |b| b.sessions.limits());
         let limits = LimitsDiag {
             per_user: l.per_user,
             total: l.total,
             idle_s: l.idle.as_secs(),
+            detach_grace_s: l.detach_grace.as_secs(),
             segment_cache_bytes: l.segment_cache,
+            download_bytes_per_s: built.as_ref().map_or(0, |b| b.fetcher.throttle.rate()),
+            serve_bytes_per_s: self.serve.rate(),
         };
         let history_len = self.history.len();
-        match self.built.lock().await.as_ref() {
+        match built.as_ref() {
             Some(b) => HubDiag {
                 built: true,
                 built_at: Some(b.built_at),
@@ -219,6 +294,7 @@ mod tests {
             pipeline_depth: 2,
             backup: false,
             proxy: None,
+            quota: None,
         }
     }
 

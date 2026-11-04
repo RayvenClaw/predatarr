@@ -42,6 +42,12 @@ pub struct ProviderOut {
     pub has_ca: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Gigabytes the account allows per period; 0 = no quota. Set with `PUT .../quota`.
+    pub quota_gb: i64,
+    /// Length of the quota's period in days.
+    pub quota_days: i64,
+    /// Bytes counted in the current period when last stored (the live count is in the status).
+    pub quota_used_bytes: i64,
 }
 
 impl From<ProviderRow> for ProviderOut {
@@ -60,8 +66,51 @@ impl From<ProviderRow> for ProviderOut {
             has_ca: r.ca_pem.is_some(),
             created_at: r.created_at,
             updated_at: r.updated_at,
+            quota_gb: r.quota_gb,
+            quota_days: r.quota_days,
+            quota_used_bytes: r.quota_used_bytes,
         }
     }
+}
+
+/// A provider's data quota.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QuotaIn {
+    /// Gigabytes per period, 0 to 1 000 000; 0 removes the quota.
+    pub gb: i64,
+    /// Length of the period in days, 1 to 366.
+    pub days: i64,
+}
+
+/// Sets how much data the account allows per period (docs/specs/streaming.md §37). Near the cap the
+/// provider stops being a primary; at it, it is not asked until the period ends.
+#[utoipa::path(
+    put, path = "/api/v1/usenet/providers/{id}/quota", tag = "usenet", request_body = QuotaIn,
+    params(("id" = i64, Path)),
+    responses((status = 200, body = ProviderOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn set_quota(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<QuotaIn>,
+) -> Result<Json<ProviderOut>, ApiError> {
+    load(&st, id).await?;
+    if !(0..=1_000_000).contains(&req.gb) || !(1..=366).contains(&req.days) {
+        return Err(invalid("The quota or its period is outside its range."));
+    }
+    db::set_quota(&st.db, id, req.gb, req.days).await?;
+    audit(
+        &st.db,
+        crate::now(),
+        &principal.actor(),
+        "usenet_provider_quota_set",
+        Some(&id.to_string()),
+        json!({ "gb": req.gb, "days": req.days }),
+    )
+    .await?;
+    Ok(Json(load(&st, id).await?.into()))
 }
 
 fn default_port() -> i64 {
@@ -532,11 +581,29 @@ pub struct StreamSettings {
     /// The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
     /// no proxy of its own; `null` = direct.
     pub proxy_id: Option<i64>,
+    /// Streams one user may run at once (1 to 10).
+    pub stream_per_user: i64,
+    /// Streams the server runs at once, all users together (1 to 32).
+    pub stream_total: i64,
+    /// Seconds without a request after which a stream ends (30 to 3600).
+    pub stream_idle_s: i64,
+    /// Seconds a stream lives after its page was closed or reloaded (5 to 300).
+    pub stream_detach_s: i64,
+    /// Cap on what is downloaded from the Usenet providers, megabits per second; 0 = no cap.
+    pub download_limit_mbps: i64,
+    /// Cap on what is sent to players and downloads, megabits per second; 0 = no cap.
+    pub serve_limit_mbps: i64,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamSettingsPatch {
+    pub stream_per_user: Option<i64>,
+    pub stream_total: Option<i64>,
+    pub stream_idle_s: Option<i64>,
+    pub stream_detach_s: Option<i64>,
+    pub download_limit_mbps: Option<i64>,
+    pub serve_limit_mbps: Option<i64>,
     pub convert_video: Option<bool>,
     pub grab_check: Option<bool>,
     pub cast_http: Option<bool>,
@@ -547,7 +614,14 @@ pub struct StreamSettingsPatch {
 }
 
 async fn settings(st: &AppState) -> Result<StreamSettings, ApiError> {
+    let l = db::stream_limits(&st.db).await?;
     Ok(StreamSettings {
+        stream_per_user: l.per_user,
+        stream_total: l.total,
+        stream_idle_s: l.idle_s,
+        stream_detach_s: l.detach_s,
+        download_limit_mbps: l.download_mbps,
+        serve_limit_mbps: l.serve_mbps,
         convert_video: db::convert_video(&st.db).await?,
         cast_http: db::cast_http(&st.db).await?,
         grab_check: db::grab_check(&st.db).await?,
@@ -569,6 +643,49 @@ pub async fn patch_settings(
     principal: Principal,
     ApiJson(req): ApiJson<StreamSettingsPatch>,
 ) -> Result<Json<StreamSettings>, ApiError> {
+    let mut limits = db::stream_limits(&st.db).await?;
+    let before = limits;
+    for (new, field, lo, hi) in [
+        (req.stream_per_user, &mut limits.per_user, 1, 10),
+        (req.stream_total, &mut limits.total, 1, 32),
+        (req.stream_idle_s, &mut limits.idle_s, 30, 3600),
+        (req.stream_detach_s, &mut limits.detach_s, 5, 300),
+        (req.download_limit_mbps, &mut limits.download_mbps, 0, 100_000),
+        (req.serve_limit_mbps, &mut limits.serve_mbps, 0, 100_000),
+    ] {
+        if let Some(v) = new {
+            if !(lo..=hi).contains(&v) {
+                return Err(invalid("A stream limit or cap is outside its range."));
+            }
+            *field = v;
+        }
+    }
+    if limits.per_user > limits.total {
+        return Err(invalid("One user cannot have more streams than the server allows in all."));
+    }
+    if limits != before {
+        db::set_stream_limits(&st.db, &limits).await?;
+        if let Some(sessions) = st.streams.current().await {
+            super::stream::apply_limits(&st, &sessions).await?;
+        } else {
+            // No registry yet: the serving cap does not wait for one.
+            let bytes = u64::try_from(limits.serve_mbps).unwrap_or(0).saturating_mul(125_000);
+            st.streams.serve().set_rate(bytes);
+        }
+        audit(
+            &st.db,
+            crate::now(),
+            &principal.actor(),
+            "stream_settings_updated",
+            Some("stream_settings"),
+            json!({
+                "stream_per_user": limits.per_user, "stream_total": limits.total, "stream_idle_s": limits.idle_s,
+                "stream_detach_s": limits.detach_s, "download_limit_mbps": limits.download_mbps,
+                "serve_limit_mbps": limits.serve_mbps,
+            }),
+        )
+        .await?;
+    }
     if let Some(on) = req.convert_video {
         db::set_convert_video(&st.db, on).await?;
         audit(
@@ -636,6 +753,7 @@ pub(crate) async fn provider_configs(st: &AppState) -> Option<Vec<crate::usenet:
     for r in db::list(&st.db).await.ok()?.into_iter().filter(|r| r.enabled) {
         let plain = st.key.decrypt(&r.password_enc, &db::password_aad(r.id)).ok()?;
         let password = crate::secrets::SecretString::from(String::from_utf8(plain.to_vec()).ok()?);
+        let quota = r.quota_config();
         out.push(crate::usenet::dialer::ProviderConfig {
             name: r.name,
             host: r.host,
@@ -647,6 +765,7 @@ pub(crate) async fn provider_configs(st: &AppState) -> Option<Vec<crate::usenet:
             pipeline_depth: usize::try_from(r.pipeline_depth).unwrap_or(1),
             backup: r.priority != 0,
             proxy: proxy.clone(),
+            quota,
         });
     }
     (!out.is_empty()).then_some(out)

@@ -3573,6 +3573,26 @@ export interface paths {
         patch: operations["update_provider"];
         trace?: never;
     };
+    "/api/v1/usenet/providers/{id}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets how much data the account allows per period (docs/specs/streaming.md §37). Near the cap the
+         *     provider stops being a primary; at it, it is not asked until the period ends.
+         */
+        put: operations["set_quota"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/usenet/providers/{id}/test": {
         parameters: {
             query?: never;
@@ -8111,6 +8131,21 @@ export interface components {
              * @description 0 = primary, 1 = backup (only asked when the primaries lack an article).
              */
             priority: number;
+            /**
+             * Format: int64
+             * @description Length of the quota's period in days.
+             */
+            quota_days: number;
+            /**
+             * Format: int64
+             * @description Gigabytes the account allows per period; 0 = no quota. Set with `PUT .../quota`.
+             */
+            quota_gb: number;
+            /**
+             * Format: int64
+             * @description Bytes counted in the current period when last stored (the live count is in the status).
+             */
+            quota_used_bytes: number;
             /** Format: int64 */
             updated_at: number;
             username: string;
@@ -8135,6 +8170,8 @@ export interface components {
         };
         /** @description One provider's pool right now. */
         ProviderStatus: {
+            /** @description Asked only when the primaries lack an article. */
+            backup: boolean;
             /** @description `closed` (working), `open` (not asked for now) or `half_open` (trying again). */
             breaker: string;
             /** Format: int64 */
@@ -8157,6 +8194,7 @@ export interface components {
             last_error_at?: number | null;
             max_connections: number;
             name: string;
+            quota?: components["schemas"]["QuotaStatus"] | null;
             /**
              * Format: int64
              * @description While open: milliseconds until it is tried again.
@@ -8328,6 +8366,38 @@ export interface components {
          * @enum {string}
          */
         QueueMode: "off" | "propose" | "auto";
+        /** @description A provider's data quota. */
+        QuotaIn: {
+            /**
+             * Format: int64
+             * @description Length of the period in days, 1 to 366.
+             */
+            days: number;
+            /**
+             * Format: int64
+             * @description Gigabytes per period, 0 to 1 000 000; 0 removes the quota.
+             */
+            gb: number;
+        };
+        /** @description A provider's data quota (docs/specs/streaming.md §37). */
+        QuotaStatus: {
+            /** Format: int64 */
+            limit_bytes: number;
+            /**
+             * Format: int64
+             * @description Length of a period, seconds.
+             */
+            period_s: number;
+            /** @description `open`, `near` (stops being a primary) or `spent` (not asked until the period ends). */
+            standing: string;
+            /**
+             * Format: int64
+             * @description When the current period began, Unix seconds.
+             */
+            started: number;
+            /** Format: int64 */
+            used_bytes: number;
+        };
         RadarrDest: {
             /** Format: int64 */
             instance_id: number;
@@ -9683,6 +9753,11 @@ export interface components {
              */
             convert_video: boolean;
             /**
+             * Format: int64
+             * @description Cap on what is downloaded from the Usenet providers, megabits per second; 0 = no cap.
+             */
+            download_limit_mbps: number;
+            /**
              * @description Check a Usenet release's articles on these providers before Sonarr or Radarr get its NZB, and
              *     refuse a clearly incomplete one so they take the next release (indexer-proxy spec §5.8). Acts
              *     only while a provider is enabled.
@@ -9694,16 +9769,53 @@ export interface components {
              *     no proxy of its own; `null` = direct.
              */
             proxy_id?: number | null;
+            /**
+             * Format: int64
+             * @description Cap on what is sent to players and downloads, megabits per second; 0 = no cap.
+             */
+            serve_limit_mbps: number;
+            /**
+             * Format: int64
+             * @description Seconds a stream lives after its page was closed or reloaded (5 to 300).
+             */
+            stream_detach_s: number;
+            /**
+             * Format: int64
+             * @description Seconds without a request after which a stream ends (30 to 3600).
+             */
+            stream_idle_s: number;
+            /**
+             * Format: int64
+             * @description Streams one user may run at once (1 to 10).
+             */
+            stream_per_user: number;
+            /**
+             * Format: int64
+             * @description Streams the server runs at once, all users together (1 to 32).
+             */
+            stream_total: number;
         };
         StreamSettingsPatch: {
             cast_http?: boolean | null;
             convert_video?: boolean | null;
+            /** Format: int64 */
+            download_limit_mbps?: number | null;
             grab_check?: boolean | null;
             /**
              * Format: int64
              * @description A proxy id sets it, `null` goes direct, absent keeps it.
              */
             proxy_id?: number | null;
+            /** Format: int64 */
+            serve_limit_mbps?: number | null;
+            /** Format: int64 */
+            stream_detach_s?: number | null;
+            /** Format: int64 */
+            stream_idle_s?: number | null;
+            /** Format: int64 */
+            stream_per_user?: number | null;
+            /** Format: int64 */
+            stream_total?: number | null;
         };
         /** @description When a step began, in milliseconds since the stream was started. */
         StreamStep: {
@@ -19169,6 +19281,47 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_quota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuotaIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

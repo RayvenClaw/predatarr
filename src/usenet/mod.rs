@@ -19,4 +19,6 @@ pub mod nntp;
 pub mod nzb;
 pub mod pool;
 pub mod provider;
+pub mod quota;
+pub mod throttle;
 pub mod yenc;

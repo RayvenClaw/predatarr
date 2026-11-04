@@ -17,6 +17,24 @@ pub struct ProviderRow {
     pub ca_pem: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Gigabytes per period, 0 = no quota (docs/specs/streaming.md §37).
+    pub quota_gb: i64,
+    pub quota_days: i64,
+    pub quota_used_bytes: i64,
+    pub quota_started: i64,
+}
+
+impl ProviderRow {
+    /// The quota as the fetcher counts it, when one is set.
+    pub fn quota_config(&self) -> Option<crate::usenet::quota::QuotaConfig> {
+        let gb = u64::try_from(self.quota_gb).ok().filter(|g| *g > 0)?;
+        Some(crate::usenet::quota::QuotaConfig {
+            limit_bytes: gb.saturating_mul(1_000_000_000),
+            period_s: self.quota_days.saturating_mul(86_400),
+            used_bytes: u64::try_from(self.quota_used_bytes).unwrap_or(0),
+            started: self.quota_started,
+        })
+    }
 }
 
 /// The additional authenticated data of a provider's sealed password.
@@ -37,7 +55,7 @@ pub struct NewProvider<'a> {
     pub ca_pem: Option<&'a str>,
 }
 
-const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at";
+const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at, quota_gb, quota_days, quota_used_bytes, quota_started";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<ProviderRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM usenet_provider ORDER BY priority, name")))
@@ -174,6 +192,77 @@ pub async fn set_grab_check(db: &SqlitePool, on: bool) -> Result<(), sqlx::Error
 /// Whether any Usenet provider is enabled.
 pub async fn any_enabled(db: &SqlitePool) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM usenet_provider WHERE enabled = 1)").fetch_one(db).await
+}
+
+/// Sets a provider's quota: `gb` gigabytes per `days` days, 0 for none. A change starts the period over.
+pub async fn set_quota(db: &SqlitePool, id: i64, gb: i64, days: i64) -> Result<bool, sqlx::Error> {
+    Ok(sqlx::query("UPDATE usenet_provider SET quota_gb = ?, quota_days = ? WHERE id = ?")
+        .bind(gb)
+        .bind(days)
+        .bind(id)
+        .execute(db)
+        .await?
+        .rows_affected()
+        > 0)
+}
+
+/// Stores what the fetcher counted for the provider called `name`.
+pub async fn save_usage(db: &SqlitePool, name: &str, used: i64, started: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE usenet_provider SET quota_used_bytes = ?, quota_started = ? WHERE name = ?")
+        .bind(used)
+        .bind(started)
+        .bind(name)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The stream limits and bandwidth caps (docs/specs/streaming.md §36). The ranges are the table's checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
+pub struct StreamLimits {
+    pub per_user: i64,
+    pub total: i64,
+    pub idle_s: i64,
+    pub detach_s: i64,
+    /// Megabits per second; 0 = no cap.
+    pub download_mbps: i64,
+    pub serve_mbps: i64,
+}
+
+impl Default for StreamLimits {
+    fn default() -> Self {
+        StreamLimits { per_user: 1, total: 3, idle_s: 120, detach_s: 30, download_mbps: 0, serve_mbps: 0 }
+    }
+}
+
+pub async fn stream_limits(db: &SqlitePool) -> Result<StreamLimits, sqlx::Error> {
+    let found = sqlx::query_as(
+        "SELECT stream_per_user AS per_user, stream_total AS total, stream_idle_s AS idle_s, stream_detach_s AS detach_s,
+                download_limit_mbps AS download_mbps, serve_limit_mbps AS serve_mbps
+         FROM stream_settings WHERE id = 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(found.unwrap_or_default())
+}
+
+pub async fn set_stream_limits(db: &SqlitePool, l: &StreamLimits) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO stream_settings (id, stream_per_user, stream_total, stream_idle_s, stream_detach_s, download_limit_mbps, serve_limit_mbps)
+         VALUES (1, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET stream_per_user = excluded.stream_per_user, stream_total = excluded.stream_total,
+             stream_idle_s = excluded.stream_idle_s, stream_detach_s = excluded.stream_detach_s,
+             download_limit_mbps = excluded.download_limit_mbps, serve_limit_mbps = excluded.serve_limit_mbps",
+    )
+    .bind(l.per_user)
+    .bind(l.total)
+    .bind(l.idle_s)
+    .bind(l.detach_s)
+    .bind(l.download_mbps)
+    .bind(l.serve_mbps)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Whether a cast link also works over plain http (docs/specs/streaming.md §27).

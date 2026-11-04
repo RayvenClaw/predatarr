@@ -384,6 +384,14 @@ impl<D: Dialer> Pool<D> {
         None
     }
 
+    /// How busy the pool is, in thousandths of its connections (a closed breaker is not looked at:
+    /// the fetcher still asks, and a pause answers for itself).
+    pub fn load_permille(&self) -> usize {
+        let max = self.cfg.max_connections.max(1);
+        let in_use = max.saturating_sub(self.all.available_permits());
+        in_use.saturating_mul(1000).checked_div(max).unwrap_or(0)
+    }
+
     /// The pool's state and counters.
     pub fn snapshot(&self) -> PoolSnapshot {
         let now = Instant::now();

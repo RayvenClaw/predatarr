@@ -63,6 +63,16 @@ pub struct ProviderSnapshot {
     pub name: String,
     #[serde(flatten)]
     pub pool: PoolSnapshot,
+    /// Asked only when the primaries lack an article.
+    pub backup: bool,
+    /// The data quota and what is used of it, when one is set.
+    pub quota: Option<super::quota::QuotaSnapshot>,
+}
+
+/// What the fetcher knows of a provider besides its pool (docs/specs/streaming.md §37).
+pub struct SlotPolicy {
+    pub backup: bool,
+    pub quota: Option<Arc<super::quota::Quota>>,
 }
 
 /// The fetcher's state for the diagnostics endpoint.
@@ -141,6 +151,13 @@ pub struct Fetcher<D: Dialer> {
     next_generation: AtomicU64,
     cfg: FetchConfig,
     pub stats: FetchStats,
+    /// The cap on what is downloaded from the providers (docs/specs/streaming.md §36); off by default.
+    pub throttle: super::throttle::Throttle,
+    /// Per provider, in the order of `providers`: backup or primary, and its quota. Unset: every
+    /// provider is a primary asked in order, as before.
+    policy: std::sync::OnceLock<Vec<SlotPolicy>>,
+    /// Rotates which of two equally busy primaries goes first.
+    rotation: std::sync::atomic::AtomicUsize,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -181,7 +198,77 @@ impl<D: Dialer> Fetcher<D> {
             next_generation: AtomicU64::new(1),
             cfg,
             stats: FetchStats::default(),
+            throttle: super::throttle::Throttle::new(),
+            policy: std::sync::OnceLock::new(),
+            rotation: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// Tells the fetcher which providers are backups and what their quotas are. Once, at build.
+    pub fn set_policy(&self, policy: Vec<SlotPolicy>) {
+        let _ = self.policy.set(policy);
+    }
+
+    /// What each provider with a quota has counted: name, bytes, when its period began.
+    pub fn usage(&self) -> Vec<(String, u64, i64)> {
+        self.providers
+            .iter()
+            .zip(self.policy())
+            .filter_map(|(s, p)| p.quota.as_ref().map(|q| (s.name.clone(), q.usage())))
+            .map(|(name, (used, started))| (name, used, started))
+            .collect()
+    }
+
+    /// Takes counts from a registry that is being replaced, so a rebuild does not forget them.
+    pub fn restore_usage(&self, from: &[(String, u64, i64)]) {
+        for (slot, p) in self.providers.iter().zip(self.policy()) {
+            if let (Some(q), Some((_, used, started))) = (&p.quota, from.iter().find(|(n, _, _)| *n == slot.name)) {
+                q.restore(*used, *started);
+            }
+        }
+    }
+
+    /// Takes a changed limit or period for a provider that already has a quota.
+    pub fn reconfigure_quota(&self, name: &str, limit_bytes: u64, period_s: i64) {
+        for (slot, p) in self.providers.iter().zip(self.policy()) {
+            if slot.name == name
+                && let Some(q) = &p.quota
+            {
+                q.reconfigure(limit_bytes, period_s);
+            }
+        }
+    }
+
+    pub fn policy(&self) -> &[SlotPolicy] {
+        self.policy.get().map_or(&[], Vec::as_slice)
+    }
+
+    /// The order in which providers are asked for one article. Primaries that still have room come
+    /// first, the less busy first (equal ones take turns), then the backups. A primary near its quota
+    /// goes last, and one whose quota is spent is left out. Without a policy: the order given.
+    fn plan(&self) -> Vec<usize> {
+        let n = self.providers.len();
+        let policy = self.policy();
+        if policy.len() != n {
+            return (0..n).collect();
+        }
+        let now = crate::now();
+        let turn = self.rotation.fetch_add(1, Ordering::Relaxed).checked_rem(n).unwrap_or(0);
+        let (mut primaries, mut backups, mut last) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, (slot, p)) in self.providers.iter().zip(policy).enumerate() {
+            let standing = p.quota.as_ref().map_or(super::quota::Standing::Open, |q| q.standing(now));
+            match standing {
+                super::quota::Standing::Spent => {}
+                super::quota::Standing::Near => last.push(i),
+                super::quota::Standing::Open if p.backup => backups.push(i),
+                super::quota::Standing::Open => {
+                    let rotated = i.saturating_add(n).saturating_sub(turn).checked_rem(n).unwrap_or(0);
+                    primaries.push((slot.pool.load_permille(), rotated, i));
+                }
+            }
+        }
+        primaries.sort_unstable();
+        primaries.into_iter().map(|(_, _, i)| i).chain(backups).chain(last).collect()
     }
 
     /// The providers' pools and the fetcher's own counters.
@@ -191,7 +278,16 @@ impl<D: Dialer> Fetcher<D> {
             providers: self
                 .providers
                 .iter()
-                .map(|p| ProviderSnapshot { name: p.name.clone(), pool: p.pool.snapshot() })
+                .enumerate()
+                .map(|(i, p)| {
+                    let policy = self.policy().get(i);
+                    ProviderSnapshot {
+                        name: p.name.clone(),
+                        pool: p.pool.snapshot(),
+                        backup: policy.is_some_and(|x| x.backup),
+                        quota: policy.and_then(|x| x.quota.as_ref()).and_then(|q| q.snapshot(crate::now())),
+                    }
+                })
                 .collect(),
             cache_hits: n(&self.stats.cache_hits),
             fetched: n(&self.stats.fetched),
@@ -228,7 +324,12 @@ impl<D: Dialer> Fetcher<D> {
             return Ok(true);
         }
         let mut unavailable = false;
-        for slot in &self.providers {
+        let order = self.plan();
+        if order.is_empty() && !self.providers.is_empty() {
+            // Every provider's quota is spent: nobody could be asked, which is not "missing".
+            return Err(FetchError::Unavailable);
+        }
+        for slot in order.iter().filter_map(|i| self.providers.get(*i)) {
             let mut answered = false;
             // A health check does not wait for a paused provider: it samples, and says "unknown".
             let mut pace = Pace::new(Duration::ZERO);
@@ -330,8 +431,13 @@ impl<D: Dialer> Fetcher<D> {
 
     async fn fetch_uncached(&self, id: &str, prio: Priority) -> Result<Arc<Article>, FetchError> {
         let mut unavailable = false;
-        for slot in &self.providers {
-            match self.try_provider(slot, id, prio).await {
+        let order = self.plan();
+        if order.is_empty() && !self.providers.is_empty() {
+            return Err(FetchError::Unavailable);
+        }
+        for i in order {
+            let Some(slot) = self.providers.get(i) else { continue };
+            match self.try_provider(slot, i, id, prio).await {
                 Outcome::Got(a) => return Ok(a),
                 Outcome::NotThere => {}
                 Outcome::Down => unavailable = true,
@@ -340,7 +446,7 @@ impl<D: Dialer> Fetcher<D> {
         Err(if unavailable { FetchError::Unavailable } else { FetchError::Missing })
     }
 
-    async fn try_provider(&self, slot: &ProviderSlot<D>, id: &str, prio: Priority) -> Outcome {
+    async fn try_provider(&self, slot: &ProviderSlot<D>, index: usize, id: &str, prio: Priority) -> Outcome {
         let budget = if prio == Priority::Blocking { self.cfg.wait } else { Duration::ZERO };
         let mut pace = Pace::new(budget);
         loop {
@@ -372,6 +478,11 @@ impl<D: Dialer> Fetcher<D> {
             drop(lease);
             match answer {
                 Some(Ok(raw)) => {
+                    // The cap is on what came down the wire, so it counts the encoded article.
+                    self.throttle.take(raw.len()).await;
+                    if let Some(q) = self.policy().get(index).and_then(|p| p.quota.as_ref()) {
+                        q.add(raw.len(), crate::now());
+                    }
                     return match yenc::decode(&raw) {
                         Ok(part) => Outcome::Got(Arc::new(Article {
                             name: part.name,
@@ -532,6 +643,99 @@ mod tests {
         assert!(Arc::ptr_eq(&a, &b), "the second read is the cached value");
         assert_eq!(s.stats.bodies.load(Ordering::SeqCst), 1);
         assert_eq!(f.stats.cache_hits.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn a_bandwidth_cap_slows_what_comes_down_and_lifting_it_does_not() {
+        let ids = ["a@t", "b@t", "c@t", "d@t", "e@t"];
+        let s = server(&ids);
+        let f = Fetcher::new(vec![slot("p", &s, 2)], fast());
+        // About 10 kB of articles at 8 kB/s with a second of burst: the last ones wait.
+        f.throttle.set_rate(8000);
+        let start = std::time::Instant::now();
+        for id in ids {
+            f.article(id, Priority::Blocking).await.unwrap();
+        }
+        assert!(start.elapsed() >= Duration::from_millis(200), "{:?}", start.elapsed());
+        f.throttle.set_rate(0);
+        let again = server(&ids);
+        let g = Fetcher::new(vec![slot("p", &again, 2)], fast());
+        let start = std::time::Instant::now();
+        for id in ids {
+            g.article(id, Priority::Blocking).await.unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_millis(200), "no cap, no wait: {:?}", start.elapsed());
+    }
+
+    fn ids(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("m{i}@t")).collect()
+    }
+
+    fn open_policy(backup: bool) -> SlotPolicy {
+        SlotPolicy { backup, quota: None }
+    }
+
+    #[tokio::test]
+    async fn two_primaries_share_the_fetches_and_a_backup_waits_for_a_miss() {
+        let all = ids(24);
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let (a, b, backup) = (server(&refs), server(&refs), server(&refs));
+        let f = Fetcher::new(vec![slot("a", &a, 2), slot("b", &b, 2), slot("backup", &backup, 2)], fast());
+        f.set_policy(vec![open_policy(false), open_policy(false), open_policy(true)]);
+        for id in &all {
+            f.article(id, Priority::Blocking).await.unwrap();
+        }
+        let (na, nb) = (a.stats.bodies.load(Ordering::SeqCst), b.stats.bodies.load(Ordering::SeqCst));
+        assert_eq!(na + nb, 24);
+        assert!(na >= 6 && nb >= 6, "both primaries did their share: {na} and {nb}");
+        assert_eq!(backup.stats.bodies.load(Ordering::SeqCst), 0, "the backup was not asked");
+    }
+
+    #[tokio::test]
+    async fn without_a_policy_the_order_is_the_order_given() {
+        let all = ids(6);
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let (a, b) = (server(&refs), server(&refs));
+        let f = Fetcher::new(vec![slot("a", &a, 2), slot("b", &b, 2)], fast());
+        for id in &all {
+            f.article(id, Priority::Blocking).await.unwrap();
+        }
+        assert_eq!((a.stats.bodies.load(Ordering::SeqCst), b.stats.bodies.load(Ordering::SeqCst)), (6, 0));
+    }
+
+    #[tokio::test]
+    async fn a_provider_near_its_quota_is_last_and_a_spent_one_is_not_asked() {
+        use crate::usenet::quota::{Quota, QuotaConfig};
+        let all = ids(8);
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let (a, b) = (server(&refs), server(&refs));
+        let f = Fetcher::new(vec![slot("a", &a, 2), slot("b", &b, 2)], fast());
+        let now = crate::now();
+        let quota = |limit, used| {
+            Arc::new(Quota::new(QuotaConfig { limit_bytes: limit, period_s: 86_400, used_bytes: used, started: now }))
+        };
+        let near = quota(1000, 950);
+        f.set_policy(vec![
+            SlotPolicy { backup: false, quota: Some(Arc::clone(&near)) },
+            SlotPolicy { backup: false, quota: Some(quota(1_000_000, 0)) },
+        ]);
+        // b has a roomy quota; what it serves is counted.
+        let counted = &f.policy()[1];
+        for id in all.iter().take(2) {
+            f.article(id, Priority::Blocking).await.unwrap();
+        }
+        assert_eq!(a.stats.bodies.load(Ordering::SeqCst), 0, "near its quota, a is the last resort");
+        assert!(counted.quota.as_ref().is_some_and(|q| q.usage().0 > 0), "what came down was counted");
+        // Spent: b is no longer asked, a (near) still is, and when both are spent nobody is.
+        counted.quota.as_ref().unwrap().restore(1_000_000, now);
+        f.article(&all[2], Priority::Blocking).await.unwrap();
+        assert_eq!(b.stats.bodies.load(Ordering::SeqCst), 2);
+        assert_eq!(a.stats.bodies.load(Ordering::SeqCst), 1);
+        near.restore(1000, now);
+        assert_eq!(f.article(&all[3], Priority::Blocking).await.err(), Some(FetchError::Unavailable));
+        assert_eq!(f.stat(&all[3]).await, Err(FetchError::Unavailable), "a spent provider is not a missing article");
+        let shown = f.snapshot();
+        assert_eq!(shown.providers[0].quota.as_ref().map(|q| q.standing), Some("spent"));
     }
 
     #[tokio::test]

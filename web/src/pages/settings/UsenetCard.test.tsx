@@ -18,6 +18,9 @@ const MAIN = {
   has_ca: false,
   created_at: 1,
   updated_at: 1,
+  quota_gb: 0,
+  quota_days: 30,
+  quota_used_bytes: 0,
 };
 
 const BACKUP = {
@@ -69,7 +72,17 @@ const GUIDE = {
 /** A server with a provider list that creating, editing and deleting really change. */
 function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] = {}) {
   let rows = [...initial];
-  let settings = { convert_video: true, grab_check: true, cast_http: false };
+  let settings = {
+    convert_video: true,
+    grab_check: true,
+    cast_http: false,
+    stream_per_user: 1,
+    stream_total: 3,
+    stream_idle_s: 120,
+    stream_detach_s: 30,
+    download_limit_mbps: 0,
+    serve_limit_mbps: 0,
+  };
   return mockApi({
     "GET /usenet/settings": () => ({ status: 200, body: settings }),
     "PATCH /usenet/settings": (c: Call) => {
@@ -115,6 +128,49 @@ const sent = (api: ReturnType<typeof mockApi>, method: string, path: string) =>
   api.find(method, path).at(-1)?.body as Record<string, unknown> | undefined;
 
 describe("Usenet providers card", () => {
+  it("sets a provider's data quota", async () => {
+    const api = server([MAIN], {
+      "PUT /usenet/providers/{id}/quota": {
+        status: 200,
+        body: { ...MAIN, quota_gb: 500, quota_days: 7 },
+      },
+    });
+    renderPage(<UsenetCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Quota" }));
+    fireEvent.change(screen.getByLabelText("Gigabytes per period"), { target: { value: "500" } });
+    fireEvent.change(screen.getByLabelText("Days in a period"), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save quota" }));
+    await waitFor(() =>
+      expect(sent(api, "PUT", "/usenet/providers/1/quota")).toEqual({ gb: 500, days: 7 }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Quota" }));
+    fireEvent.change(screen.getByLabelText("Days in a period"), { target: { value: "400" } });
+    expect((screen.getByRole("button", { name: "Save quota" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+  });
+
+  it("changes stream limits and caps, checking each range before it asks", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const save = await screen.findByRole("button", { name: "Save limits" });
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    const total = screen.getByLabelText("Streams in all");
+    expect((total as HTMLInputElement).value).toBe("3");
+    fireEvent.change(total, { target: { value: "99" } });
+    expect(await screen.findByText("A whole number from 1 to 32.")).toBeTruthy();
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(total, { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Download cap, Mbit/s"), { target: { value: "40" } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(sent(api, "PATCH", "/usenet/settings")).toEqual({
+        stream_total: 5,
+        download_limit_mbps: 40,
+      }),
+    );
+  });
+
   it("switches the conversion of XviD and DivX video on and off", async () => {
     const api = server();
     renderPage(<UsenetCard />);
@@ -361,7 +417,18 @@ describe("Usenet providers card", () => {
       "GET /usenet/guide": { status: 200, body: GUIDE },
       "GET /usenet/settings": {
         status: 200,
-        body: { convert_video: true, grab_check: true, cast_http: false, proxy_id: null },
+        body: {
+          convert_video: true,
+          grab_check: true,
+          cast_http: false,
+          proxy_id: null,
+          stream_per_user: 1,
+          stream_total: 3,
+          stream_idle_s: 120,
+          stream_detach_s: 30,
+          download_limit_mbps: 0,
+          serve_limit_mbps: 0,
+        },
       },
       "POST /usenet/providers/{id}/test": {
         status: 200,

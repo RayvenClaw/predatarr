@@ -76,6 +76,7 @@ async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> 
             ApiError::INTERNAL
         })?;
         let password = SecretString::from(String::from_utf8(plain.to_vec()).map_err(|_| ApiError::INTERNAL)?);
+        let quota = r.quota_config();
         out.push(ProviderConfig {
             name: r.name,
             host: r.host,
@@ -87,6 +88,7 @@ async fn load_providers(st: &AppState) -> Result<Vec<ProviderConfig>, ApiError> 
             pipeline_depth: usize::try_from(r.pipeline_depth).unwrap_or(1),
             backup: r.priority != 0,
             proxy: proxy.clone(),
+            quota,
         });
     }
     Ok(out)
@@ -155,9 +157,33 @@ where
         HubError::NoProviders => ApiError::invalid("Set up a Usenet provider in the settings first."),
         HubError::Unusable => ApiError::invalid("None of the Usenet providers can be used. Check their settings."),
     })?;
-    // The setting is read per stream: changing it needs no restart.
+    // The settings are read per stream: changing them needs no restart.
     sessions.set_convert_video(crate::db::usenet::convert_video(&st.db).await?);
+    apply_limits(st, &sessions).await?;
     sessions.create(&p.actor(), indexer_id, key, nzb).map_err(limit_error)
+}
+
+/// Puts the saved stream limits and bandwidth caps into the registry and the serving cap.
+pub(super) async fn apply_limits(
+    st: &AppState,
+    sessions: &crate::stream::session::Sessions<crate::usenet::dialer::TlsDialer>,
+) -> Result<(), ApiError> {
+    use std::time::Duration;
+    let l = crate::db::usenet::stream_limits(&st.db).await?;
+    let secs = |v: i64| Duration::from_secs(u64::try_from(v).unwrap_or(0));
+    let now = sessions.limits();
+    sessions.set_limits(crate::stream::session::Limits {
+        per_user: usize::try_from(l.per_user).unwrap_or(1),
+        total: usize::try_from(l.total).unwrap_or(3),
+        idle: secs(l.idle_s),
+        detach_grace: secs(l.detach_s),
+        segment_cache: now.segment_cache,
+    });
+    // Megabits per second to bytes per second.
+    let bytes = |mbps: i64| u64::try_from(mbps).unwrap_or(0).saturating_mul(125_000);
+    sessions.set_download_limit(bytes(l.download_mbps));
+    st.streams.serve().set_rate(bytes(l.serve_mbps));
+    Ok(())
 }
 
 /// A stream that would go over a limit.
@@ -171,7 +197,7 @@ pub(super) fn limit_error(e: CreateError) -> ApiError {
         CreateError::TotalLimit => ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "stream_server_limit",
-            "The server is already streaming as many releases as it is set to.",
+            "The server is already streaming as many releases as its limit allows (Settings, Usenet).",
         ),
     }
 }
@@ -490,7 +516,19 @@ pub async fn media_segment(
     Query(q): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
     let s = session_of(&st, &p, &id).await?;
-    segment_response(&s, &headers, &file, &q).await
+    served(&st, segment_response(&s, &headers, &file, &q).await?).await
+}
+
+/// Holds a response back until the serving cap (Settings, Usenet) lets its bytes go: the debt is
+/// paid before the response starts, so the average rate holds. A no-op while no cap is set.
+pub(super) async fn served(st: &AppState, resp: Response) -> Result<Response, ApiError> {
+    use axum::body::HttpBody;
+    if st.streams.serve().rate() > 0
+        && let Some(len) = resp.body().size_hint().exact()
+    {
+        st.streams.serve().take(usize::try_from(len).unwrap_or(usize::MAX)).await;
+    }
+    Ok(resp)
 }
 
 async fn segment_response(s: &Session, headers: &HeaderMap, file: &str, q: &AudioQuery) -> Result<Response, ApiError> {
@@ -693,6 +731,8 @@ impl Sending {
             }
         }
         let want = usize::try_from(left.min(DOWNLOAD_CHUNK)).unwrap_or(0);
+        // The serving cap, before the next piece is read.
+        self.st.streams.serve().take(want).await;
         let mut buf = vec![0u8; want];
         let read = tokio::select! {
             r = self.file.read(self.next, &mut buf) => r,

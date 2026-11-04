@@ -1200,7 +1200,7 @@ pub enum SegmentError {
 pub struct Sessions<D: Dialer> {
     fetcher: Arc<Fetcher<D>>,
     convert_video: AtomicBool,
-    limits: Limits,
+    limits: std::sync::RwLock<Limits>,
     readahead: u32,
     map: Mutex<HashMap<String, Arc<Session>>>,
     history: Arc<History>,
@@ -1211,12 +1211,27 @@ impl<D: Dialer> Sessions<D> {
     pub fn new(fetcher: Arc<Fetcher<D>>, limits: Limits, readahead: u32, history: Arc<History>) -> Arc<Self> {
         Arc::new(Sessions {
             fetcher,
-            limits,
+            limits: std::sync::RwLock::new(limits),
             readahead,
             convert_video: AtomicBool::new(true),
             map: Mutex::new(HashMap::new()),
             history,
         })
+    }
+
+    /// The limits in force now.
+    pub fn limits(&self) -> Limits {
+        *self.limits.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Changes the limits for what starts and is reaped from now on; running streams are not cut.
+    pub fn set_limits(&self, limits: Limits) {
+        *self.limits.write().unwrap_or_else(std::sync::PoisonError::into_inner) = limits;
+    }
+
+    /// Caps what is downloaded from the providers, in bytes per second (0 = no cap).
+    pub fn set_download_limit(&self, bytes_per_second: u64) {
+        self.fetcher.throttle.set_rate(bytes_per_second);
     }
 
     /// Whether streams started from now on convert MPEG-4 part 2 video (docs/specs/streaming.md §17.4).
@@ -1287,10 +1302,10 @@ impl<D: Dialer> Sessions<D> {
         // finishes its downloads is the user's no longer, but it still loads the server.
         let live = |s: &&Arc<Session>| !s.is_failed();
         let kept = |s: &&Arc<Session>| !s.leaving.load(Ordering::Acquire);
-        if map.values().filter(live).filter(kept).filter(|s| s.owner == owner).count() >= self.limits.per_user {
+        if map.values().filter(live).filter(kept).filter(|s| s.owner == owner).count() >= self.limits().per_user {
             return Err(CreateError::UserLimit);
         }
-        if map.values().filter(live).count() >= self.limits.total {
+        if map.values().filter(live).count() >= self.limits().total {
             return Err(CreateError::TotalLimit);
         }
         let now = crate::now();
@@ -1302,7 +1317,7 @@ impl<D: Dialer> Sessions<D> {
             last_access: AtomicI64::new(now),
             detached_at: AtomicI64::new(0),
             phase: Mutex::new(Phase::FetchingNzb),
-            cache: ByteLru::new(self.limits.segment_cache),
+            cache: ByteLru::new(self.limits().segment_cache),
             building: Mutex::new(HashMap::new()),
             worker: Mutex::new(None),
             served: AtomicU64::new(0),
@@ -1413,8 +1428,8 @@ impl<D: Dialer> Sessions<D> {
     /// grace period.
     pub fn reap(&self) -> usize {
         let now = crate::now();
-        let idle = i64::try_from(self.limits.idle.as_secs()).unwrap_or(i64::MAX);
-        let grace = i64::try_from(self.limits.detach_grace.as_secs()).unwrap_or(i64::MAX);
+        let idle = i64::try_from(self.limits().idle.as_secs()).unwrap_or(i64::MAX);
+        let grace = i64::try_from(self.limits().detach_grace.as_secs()).unwrap_or(i64::MAX);
         let dead: Vec<Arc<Session>> = {
             let mut map = lock(&self.map);
             let ids: Vec<String> = map
@@ -1533,10 +1548,10 @@ impl<D: Dialer> Sessions<D> {
         let map = lock(&self.map);
         let live = |o: &&Arc<Session>| !o.is_failed() && o.id != s.id;
         let kept = |o: &&Arc<Session>| !o.leaving.load(Ordering::Acquire);
-        if map.values().filter(live).filter(kept).filter(|o| o.owner == s.owner).count() >= self.limits.per_user {
+        if map.values().filter(live).filter(kept).filter(|o| o.owner == s.owner).count() >= self.limits().per_user {
             return Err(CreateError::UserLimit);
         }
-        if map.values().filter(live).count() >= self.limits.total {
+        if map.values().filter(live).count() >= self.limits().total {
             return Err(CreateError::TotalLimit);
         }
         Ok(())

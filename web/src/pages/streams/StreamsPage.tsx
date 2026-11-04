@@ -111,6 +111,7 @@ function Providers({ status }: { status: Status }) {
                   <th scope="col" className={ui.num}>
                     Failed connections
                   </th>
+                  <th scope="col">Data this period</th>
                   <th scope="col">Last problem</th>
                 </tr>
               </thead>
@@ -126,6 +127,17 @@ function Providers({ status }: { status: Status }) {
                     </td>
                     <td className={ui.num}>{formatCount(p.throttled)}</td>
                     <td className={ui.num}>{formatCount(p.dials_failed)}</td>
+                    <td>
+                      {p.quota ? (
+                        <>
+                          {formatBytes(p.quota.used_bytes)} of {formatBytes(p.quota.limit_bytes)}{" "}
+                          {p.quota.standing === "near" && <Chip tone="warn">Last resort</Chip>}
+                          {p.quota.standing === "spent" && <Chip tone="warn">Used up</Chip>}
+                        </>
+                      ) : (
+                        "No quota"
+                      )}
+                    </td>
                     <td>
                       <RelTime at={p.last_error_at} empty="None" />
                     </td>
