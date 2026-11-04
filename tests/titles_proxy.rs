@@ -412,3 +412,163 @@ async fn counters_are_written_while_changes_keep_coming() {
     .await;
     assert!(written.is_ok(), "the counters were never flushed");
 }
+
+// ---- what the extra searches bring (language-titles spec §7.3) -----------------------------------
+
+async fn yield_rows(s: &Setup) -> Vec<serde_json::Value> {
+    s.app.state.titles.flush().await;
+    let r = s.app.send(get("/api/v1/titles/yield?days=30").cookie(&s.cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    r.body["rows"].as_array().unwrap().clone()
+}
+
+fn row<'a>(rows: &'a [serde_json::Value], source: &str) -> &'a serde_json::Value {
+    rows.iter().find(|r| r["source"] == source).unwrap_or_else(|| panic!("{source}: {rows:?}"))
+}
+
+async fn put_yield_settings(s: &Setup, body: serde_json::Value) -> Resp {
+    s.app
+        .send(req(axum::http::Method::PUT, "/api/v1/titles/yield/settings").body(body.to_string()).cookie(&s.cookie))
+        .await
+}
+
+#[tokio::test]
+async fn extra_searches_are_counted_by_the_source_of_their_title_down_to_the_grab() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(&s.upstream, "tmdbid", "238", &[item(&h, "g1", "The.Godfather.1972.1080p.BluRay.x264-GRP")]).await;
+    answer(&s.upstream, "q", "Der Pate", &[item(&h, "g2", "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP")]).await;
+    answer(&s.upstream, "q", "The Godfather", &[item(&h, "g1", "The.Godfather.1972.1080p.BluRay.x264-GRP")]).await;
+    Mock::given(method("GET"))
+        .and(path("/files/g2.torrent"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/x-bittorrent")
+                .set_body_bytes(b"d8:announce3:fooe".to_vec()),
+        )
+        .mount(&s.upstream)
+        .await;
+    enable(&s, TitleRewrite::On, &[godfather()]).await;
+
+    let r = s.api(GODFATHER_SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(!r.raw.contains("predatarr_via"), "the marker never leaves predatarr");
+    let rows = yield_rows(&s).await;
+    let imdb = row(&rows, "imdb");
+    assert_eq!(
+        (imdb["queries"].as_i64(), imdb["fresh"].as_i64(), imdb["sent"].as_i64(), imdb["grabs"].as_i64()),
+        (Some(1), Some(1), Some(1), Some(0)),
+        "the German release came only through the German title"
+    );
+    let library = row(&rows, "library");
+    assert_eq!(
+        (library["queries"].as_i64(), library["fresh"].as_i64(), library["grabs"].as_i64()),
+        (Some(1), Some(0), Some(0)),
+        "the *arr's own title found nothing the id search had not"
+    );
+    assert_eq!((imdb["instance"].as_str(), imdb["indexer"].as_str()), (Some("radarr"), Some("mock")), "{imdb}");
+
+    // The *arr grabs the German release: counted for the source, and once only.
+    let german = r.raw.split("<item>").find(|i| i.contains("German")).unwrap();
+    let link = german.split("<link>").nth(1).unwrap().split("</link>").next().unwrap();
+    let dl = link[link.find("/torznab/").unwrap()..].to_owned();
+    assert_eq!(s.app.send(get(&dl)).await.status, StatusCode::OK);
+    assert_eq!(s.app.send(get(&dl)).await.status, StatusCode::OK, "a retry from the file copy");
+    let rows = yield_rows(&s).await;
+    assert_eq!(row(&rows, "imdb")["grabs"], 1);
+    assert_eq!(row(&rows, "library")["grabs"], 0);
+}
+
+#[tokio::test]
+async fn a_source_can_be_switched_off_and_the_settings_are_checked() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(&s.upstream, "tmdbid", "238", &[item(&h, "g1", "The.Godfather.1972.1080p.BluRay.x264-GRP")]).await;
+    answer(&s.upstream, "q", "The Godfather", &[item(&h, "g1", "The.Godfather.1972.1080p.BluRay.x264-GRP")]).await;
+    enable(&s, TitleRewrite::On, &[godfather()]).await;
+
+    let on = put_yield_settings(
+        &s,
+        json!({ "trim": false, "min_queries": 300, "min_grabs": 1, "window_days": 30, "off_sources": ["imdb"] }),
+    )
+    .await;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.raw);
+    let r = s.api(GODFATHER_SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(text_searches(&s.upstream).await, vec!["The Godfather"], "the German title is not searched");
+
+    for bad in [
+        json!({ "trim": true, "min_queries": 5, "min_grabs": 1, "window_days": 30, "off_sources": [] }),
+        json!({ "trim": true, "min_queries": 300, "min_grabs": 0, "window_days": 30, "off_sources": [] }),
+        json!({ "trim": true, "min_queries": 300, "min_grabs": 1, "window_days": 400, "off_sources": [] }),
+        json!({ "trim": true, "min_queries": 300, "min_grabs": 1, "window_days": 30, "off_sources": ["tvdb"] }),
+        json!({ "trim": true }),
+    ] {
+        assert_eq!(put_yield_settings(&s, bad.clone()).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let anon = s.app.send(get("/api/v1/titles/yield")).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.app.send(get("/api/v1/titles/yield?days=0").cookie(&s.cookie)).await.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn trimming_stops_a_source_that_never_paid_off_on_a_link_and_only_that() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(&s.upstream, "tmdbid", "238", &[item(&h, "g1", "The.Godfather.1972.1080p.BluRay.x264-GRP")]).await;
+    answer(&s.upstream, "q", "Der Pate", &[item(&h, "g2", "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP")]).await;
+    answer(&s.upstream, "q", "The Godfather", &[item(&h, "g1", "The.Godfather.1972.1080p.BluRay.x264-GRP")]).await;
+    enable(&s, TitleRewrite::On, &[godfather()]).await;
+    let db = &s.app.state.db;
+    let today = predatarr::db::indexers::day_of(predatarr::now());
+    let numbers = |source: &str, day: i64, queries: i64, grabs: i64| {
+        let (instance, indexer, source) = (s.instance, s.indexer, source.to_owned());
+        async move {
+            sqlx::query(
+                "INSERT INTO title_yield (instance_id, indexer_id, source, day, queries, grabs) VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(instance)
+            .bind(indexer)
+            .bind(source)
+            .bind(day)
+            .bind(queries)
+            .bind(grabs)
+            .execute(db)
+            .await
+            .unwrap();
+        }
+    };
+    // imdb: 400 searches in the window, nothing grabbed. library: 400 searches, one grab.
+    numbers("imdb", today - 3, 400, 0).await;
+    numbers("library", today - 3, 400, 1).await;
+
+    // Off by default: nothing is stopped however the numbers look.
+    let r = s.api(GODFATHER_SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(text_searches(&s.upstream).await, vec!["Der Pate", "The Godfather"]);
+
+    let on = put_yield_settings(
+        &s,
+        json!({ "trim": true, "min_queries": 300, "min_grabs": 1, "window_days": 30, "off_sources": [] }),
+    )
+    .await;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.raw);
+    let rows = yield_rows(&s).await;
+    assert_eq!(
+        (row(&rows, "imdb")["stopped"].clone(), row(&rows, "library")["stopped"].clone()),
+        (json!(true), json!(false))
+    );
+    // A search that is not cached yet: the hunt purge makes it run again.
+    sqlx::query("DELETE FROM cache_entry").execute(db).await.unwrap();
+    s.app.state.indexers.invalidate_auth();
+    let before = text_searches(&s.upstream).await.len();
+    s.api(&format!("{GODFATHER_SEARCH}&year=1972")).await;
+    let after = text_searches(&s.upstream).await;
+    assert_eq!(after[before..], ["The Godfather"], "the German title is no longer searched on this link");
+
+    // Numbers outside the window do not count: the source is tried again.
+    sqlx::query("DELETE FROM title_yield").execute(db).await.unwrap();
+    numbers("imdb", today - 60, 400, 0).await;
+    s.app.state.titles.refresh_trim().await.unwrap();
+    assert!(!s.app.state.titles.skips(s.instance, s.indexer, "imdb"));
+}

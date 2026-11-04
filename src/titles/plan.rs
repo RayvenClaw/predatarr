@@ -24,9 +24,22 @@ fn takes_q(caps: Option<&Caps>, mode: Mode) -> bool {
     }
 }
 
+/// One extra search and where its title came from: `arr`, `imdb`, `wikidata`, `manual` (an alias
+/// of that source) or `library` (the *arr's own title of the item).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extra {
+    pub query: Query,
+    pub source: String,
+}
+
 /// The text queries for `item`, best first, at most `max_extra`. The search the *arr sent is not
 /// in the list; it always runs first and unchanged.
 pub fn extra_queries(item: &ItemData, base: &Query, caps: Option<&Caps>, max_extra: usize) -> Vec<Query> {
+    extra_plan(item, base, caps, max_extra).into_iter().map(|e| e.query).collect()
+}
+
+/// [`extra_queries`], each with the source of the title it searches for.
+pub fn extra_plan(item: &ItemData, base: &Query, caps: Option<&Caps>, max_extra: usize) -> Vec<Extra> {
     if max_extra == 0 || !matches!(base.mode, Mode::Movie | Mode::TvSearch | Mode::Search) {
         return Vec::new();
     }
@@ -43,28 +56,31 @@ pub fn extra_queries(item: &ItemData, base: &Query, caps: Option<&Caps>, max_ext
     };
     let g = clean(first);
     let two_spellings = normalize::has_two_spellings(&g);
-    let mut texts: Vec<String> = vec![g.clone()];
+    let source_of = |i: usize| item.search_sources.get(i).cloned().unwrap_or_else(|| "arr".to_owned());
+    let first_source = source_of(0);
+    let mut texts: Vec<(String, String)> = vec![(g.clone(), first_source.clone())];
     // The spelling a release most likely has comes right after the title itself.
-    texts.push(normalize::plain_cased(&if two_spellings { normalize::transliterate_cased(&g) } else { g.clone() }));
-    texts.push(clean(&item.expected));
+    let spelled = normalize::plain_cased(&if two_spellings { normalize::transliterate_cased(&g) } else { g.clone() });
+    texts.push((spelled, first_source.clone()));
+    texts.push((clean(&item.expected), "library".to_owned()));
     if two_spellings {
-        texts.push(normalize::plain_cased(&normalize::drop_dots_cased(&g)));
+        texts.push((normalize::plain_cased(&normalize::drop_dots_cased(&g)), first_source.clone()));
     }
-    for alt in item.search_titles.iter().skip(1).take(2) {
-        texts.push(clean(alt));
+    for (i, alt) in item.search_titles.iter().enumerate().skip(1).take(2) {
+        texts.push((clean(alt), source_of(i)));
     }
     // `Amélie` and `Amelie` are one title to [`normalize`], but two searches to an indexer.
     let mut seen: Vec<(String, bool)> = Vec::new();
     let mut out = Vec::new();
-    for t in texts {
+    for (t, source) in texts {
         let Some(n) = normalize::normalize(&t) else { continue };
         let key = (n, t.is_ascii());
         if t.is_empty() || seen.contains(&key) {
             continue;
         }
         seen.push(key);
-        if let Some(q) = text_query(base, mode, &t) {
-            out.push(q);
+        if let Some(query) = text_query(base, mode, &t) {
+            out.push(Extra { query, source });
         }
         if out.len() >= max_extra {
             break;

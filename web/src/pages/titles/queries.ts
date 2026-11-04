@@ -132,3 +132,25 @@ export const SKIP_REASON: Record<string, string> = {
   year_mismatch: "the year is not this title's year",
   year_missing: "the release lacks the year that tells this title from a namesake",
 };
+
+export type TitleYield = Schemas["TitleYield"];
+export type TitleYieldSettings = Schemas["TitleYieldSettings"];
+
+/** Where an extra search's title came from, as the yield table names it. */
+export const YIELD_SOURCE: Record<string, string> = {
+  library: "The *arr's own title",
+  arr: "The *arr's alternate titles",
+  imdb: "IMDb dataset",
+  wikidata: "Wikidata",
+  manual: "Your own aliases",
+};
+
+/** What the extra searches brought over the last days (language-titles spec §7.3). */
+export function useTitleYield(days: number) {
+  return useQuery({
+    queryKey: ["titles", "yield", days] as const,
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/titles/yield", { params: { query: { days } }, signal })),
+    placeholderData: keepPreviousData,
+  });
+}

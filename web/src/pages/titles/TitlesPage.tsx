@@ -45,6 +45,7 @@ import {
   type TitleStat,
 } from "./queries";
 import s from "./Titles.module.css";
+import { Yield } from "./Yield";
 
 function Sources() {
   const qc = useQueryClient();
@@ -561,6 +562,7 @@ export function TitlesPage() {
       <Tester />
       <Items />
       <Activity />
+      <Yield />
       <Report />
     </>
   );

@@ -103,7 +103,7 @@ snapshots kept), stats, history, outcomes, the backlog forecast, hunts, queue ac
 summary (queue-automation §10: what release names claimed against what the files were, the
 evidence for a future filter rule), discovery (settings, status, rules, candidates and their TVDB
 and TMDB suggestions, Sonarr and Radarr options), titles (with languages, sources,
-stats, renames), the audit log, API and AI key lists (names and last use only), sessions and
+stats, yield (what the extra searches of language titles brought), renames), the audit log, API and AI key lists (names and last use only), sessions and
 system status. Query parameters and response shapes are those of the regular endpoints
 (`/api/v1/ai/openapi.json`).
 

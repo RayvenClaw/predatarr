@@ -76,6 +76,8 @@ pub struct ItemData {
     /// Titles worth sending to an indexer as text, best first: not the expected title,
     /// not original-language titles, not blocked.
     pub search_titles: Vec<String>,
+    /// Where each of `search_titles` came from (`arr`, `imdb`, `wikidata`, `manual`), in the same order.
+    pub search_sources: Vec<String>,
     /// The title as the *arr has it, normalised.
     pub expected_norm: String,
 }
@@ -175,6 +177,7 @@ impl TitleIndex {
         let mut aliases: Vec<&AliasInput> = m.aliases.iter().filter(|a| !a.blocked).collect();
         aliases.sort_by_key(|a| (u8::from(a.source != "manual"), role_rank(&a.role), a.rank, source_rank(&a.source)));
         let mut search_titles: Vec<String> = Vec::new();
+        let mut search_sources: Vec<String> = Vec::new();
         let mut seen = vec![expected_norm.clone()];
         let keys = self.by_key.entry(m.instance_id).or_default();
         let mut put = |key: String, own: bool| {
@@ -209,6 +212,7 @@ impl TitleIndex {
                 seen.push(n);
                 if search_titles.len() < 8 {
                     search_titles.push(a.title.trim().to_owned());
+                    search_sources.push(a.source.clone());
                 }
             }
         }
@@ -224,6 +228,7 @@ impl TitleIndex {
             expected: m.title,
             year: m.year,
             search_titles,
+            search_sources,
             expected_norm,
         });
     }

@@ -505,7 +505,10 @@ impl Ctx<'_> {
         let extras = match (local, item) {
             (Some(inst), Some(i)) if inst.expand && link.titles_expand => {
                 let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
-                plan::extra_queries(titles.index.item(i), &query, caps.as_ref(), inst.max_extra)
+                let mut plan = plan::extra_plan(titles.index.item(i), &query, caps.as_ref(), inst.max_extra);
+                // Sources switched off, and ones that never paid off on this link (spec §7.3).
+                plan.retain(|e| !st.titles.skips(instance_id, ix.id, &e.source));
+                plan
             }
             // This link was told not to, so the search did not look everywhere the instance would.
             (Some(inst), Some(_)) if inst.expand => {
@@ -521,6 +524,7 @@ impl Ctx<'_> {
             logged(a, query, error)
         };
         st.indexers.note_feed(ix, &query);
+        let extra_sources: Vec<String> = extras.iter().map(|e| e.source.clone()).collect();
         let (mut page, origin, ran, base_len) = match st.indexers.search_with_extras(ix, &query, extras).await {
             Ok(p) => p,
             Err(e) => {
@@ -535,6 +539,19 @@ impl Ctx<'_> {
         }
         if origin == Origin::Stale {
             self.heard().partial = true;
+        }
+        // What the extra searches brought that the *arr's own did not, by the source of their title
+        // (spec §7.3): the searches run, the new releases, and below the ones sent on.
+        let mut yields: std::collections::BTreeMap<String, [i64; 3]> = std::collections::BTreeMap::new();
+        if ran > 0 {
+            for s in &extra_sources {
+                yields.entry(s.clone()).or_default()[0] += 1;
+            }
+        }
+        for r in &page.releases {
+            if let Some(via) = attr(r, xml::VIA) {
+                yields.entry(via.to_owned()).or_default()[1] += 1;
+            }
         }
         if local.is_some() {
             if ran > 0 {
@@ -599,9 +616,13 @@ impl Ctx<'_> {
                 size: Some(r.size),
                 infohash: attr(r, "infohash"),
                 original_title: attr(r, "predatarr_original_title"),
+                via: attr(r, xml::VIA),
             };
             match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title, attr(r, "magneturl"), same) {
                 Some(token) => {
+                    if let Some(via) = attr(r, xml::VIA) {
+                        yields.entry(via.to_owned()).or_default()[2] += 1;
+                    }
                     r.link = format!("{base}/dl/{token}");
                     true
                 }
@@ -613,6 +634,9 @@ impl Ctx<'_> {
                 }
             }
         });
+        for (source, [queries, fresh, sent]) in yields {
+            st.titles.note_yield(instance_id, ix.id, &source, queries, fresh, sent, 0);
+        }
         let leg = finish(&answered(Some(origin), page.releases.len(), filtered, ran), &query, None);
         Some(OneAnswer { page, origin: Some(origin), leg, releases })
     }
@@ -1018,6 +1042,12 @@ async fn download(
                 return gone();
             }
             log(file.origin, None);
+            // A grab of a release an extra title search brought (a retry from the file copy is no second one).
+            if file.origin == "miss"
+                && let Some(via) = &link.via
+            {
+                st.titles.note_yield(instance_id, ix.id, via, 0, 0, 0, 1);
+            }
             served(file.body, &file.content_type, &format!("release.{}", file_ext(&ix)))
         }
         Err(code) => {

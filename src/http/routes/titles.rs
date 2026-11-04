@@ -512,3 +512,159 @@ pub async fn title_renames(
             .collect(),
     ))
 }
+
+// ---- what the extra searches bring (language-titles spec §7.3) -----------------------------------
+
+#[derive(Deserialize, IntoParams)]
+pub struct YieldQuery {
+    pub instance_id: Option<i64>,
+    /// 1 – 90, default 30.
+    pub days: Option<i64>,
+}
+
+/// One link (instance and indexer) and the source of the title searched for.
+#[derive(Serialize, ToSchema)]
+pub struct TitleYieldRow {
+    pub instance_id: i64,
+    pub instance: String,
+    pub indexer_id: i64,
+    pub indexer: String,
+    /// `library` (the *arr's own title), `arr`, `imdb`, `wikidata` or `manual`.
+    pub source: String,
+    /// Extra searches run.
+    pub queries: i64,
+    /// Releases they brought that the *arr's own search did not.
+    pub fresh: i64,
+    /// Of those, sent on after the release filter.
+    pub sent: i64,
+    /// Of those, grabbed by the *arr.
+    pub grabs: i64,
+    /// Stopped now: its source is switched off, or trimming found it never paid off here.
+    pub stopped: bool,
+}
+
+/// The switches on the extra searches by what they bring.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TitleYieldSettings {
+    /// Stop the extra searches of a source on a link where it never paid off. Off by default.
+    pub trim: bool,
+    /// Extra searches a source on a link must have run before it can be stopped (20 – 100000).
+    pub min_queries: i64,
+    /// Releases grabbed below which it counts as never paying off (1 – 1000).
+    pub min_grabs: i64,
+    /// Days the numbers cover (7 – 90).
+    pub window_days: i64,
+    /// Sources whose extra searches never run: any of `library`, `arr`, `imdb`, `wikidata`, `manual`.
+    pub off_sources: Vec<String>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct TitleYield {
+    /// The days the rows cover.
+    pub days: i64,
+    pub settings: TitleYieldSettings,
+    pub rows: Vec<TitleYieldRow>,
+}
+
+fn yield_settings_out(s: db::YieldSettings) -> TitleYieldSettings {
+    TitleYieldSettings {
+        trim: s.trim,
+        min_queries: s.min_queries,
+        min_grabs: s.min_grabs,
+        window_days: s.window_days,
+        off_sources: s.off_sources,
+    }
+}
+
+/// What the extra searches of language titles brought, per link and title source.
+#[utoipa::path(
+    get, path = "/api/v1/titles/yield", tag = "titles", params(YieldQuery),
+    responses((status = 200, body = TitleYield), (status = 400, body = ErrorBody)),
+)]
+pub async fn title_yield(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<YieldQuery>,
+) -> Result<Json<TitleYield>, ApiError> {
+    let days = q.days.unwrap_or(30);
+    if !(1..=90).contains(&days) {
+        return Err(ApiError::invalid("The days must be 1 – 90."));
+    }
+    st.flush_titles_for_read().await;
+    let from = crate::db::indexers::day_of(crate::now()) - days + 1;
+    let rows = db::yield_rows(&st.db, from, q.instance_id).await?;
+    let instances: HashMap<i64, String> =
+        crate::db::library::list_instances(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect();
+    let indexers: HashMap<i64, String> =
+        crate::db::indexers::list(&st.db).await?.into_iter().map(|i| (i.id, i.name)).collect();
+    let (settings, trimmed) = st.titles.trimmed();
+    let stopped = |instance: i64, indexer: i64, source: &str| {
+        settings.off_sources.iter().any(|s| s == source)
+            || (settings.trim && trimmed.iter().any(|(i, x, s)| (*i, *x, s.as_str()) == (instance, indexer, source)))
+    };
+    Ok(Json(TitleYield {
+        days,
+        rows: rows
+            .into_iter()
+            .map(|r| TitleYieldRow {
+                instance: instances.get(&r.instance_id).cloned().unwrap_or_default(),
+                indexer: indexers.get(&r.indexer_id).cloned().unwrap_or_default(),
+                stopped: stopped(r.instance_id, r.indexer_id, &r.source),
+                instance_id: r.instance_id,
+                indexer_id: r.indexer_id,
+                source: r.source,
+                queries: r.queries,
+                fresh: r.fresh,
+                sent: r.sent,
+                grabs: r.grabs,
+            })
+            .collect(),
+        settings: yield_settings_out(settings),
+    }))
+}
+
+/// Change the switches on the extra searches.
+#[utoipa::path(
+    put, path = "/api/v1/titles/yield/settings", tag = "titles", request_body = TitleYieldSettings,
+    responses((status = 200, body = TitleYieldSettings), (status = 400, body = ErrorBody)),
+)]
+pub async fn put_title_yield_settings(
+    State(st): State<AppState>,
+    principal: Principal,
+    ApiJson(req): ApiJson<TitleYieldSettings>,
+) -> Result<Json<TitleYieldSettings>, ApiError> {
+    if !(20..=100_000).contains(&req.min_queries) || !(1..=1000).contains(&req.min_grabs) {
+        return Err(ApiError::invalid("Searches before stopping is 20 – 100000, releases grabbed 1 – 1000."));
+    }
+    if !(7..=90).contains(&req.window_days) {
+        return Err(ApiError::invalid("The window is 7 – 90 days."));
+    }
+    if req.off_sources.len() > db::YIELD_SOURCES.len()
+        || req.off_sources.iter().any(|s| !db::YIELD_SOURCES.contains(&s.as_str()))
+    {
+        return Err(ApiError::invalid("A source is library, arr, imdb, wikidata or manual."));
+    }
+    let mut off = req.off_sources.clone();
+    off.sort();
+    off.dedup();
+    let settings = db::YieldSettings {
+        trim: req.trim,
+        min_queries: req.min_queries,
+        min_grabs: req.min_grabs,
+        window_days: req.window_days,
+        off_sources: off,
+    };
+    db::set_yield_settings(&st.db, &settings).await?;
+    crate::db::auth::audit(
+        &st.db,
+        crate::now(),
+        &principal.actor(),
+        "title_yield_settings",
+        None,
+        json!({ "trim": settings.trim, "off_sources": settings.off_sources }),
+    )
+    .await?;
+    st.titles.refresh_trim().await?;
+    Ok(Json(yield_settings_out(settings)))
+}

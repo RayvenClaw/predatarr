@@ -85,11 +85,19 @@ const sources = (over = {}) => ({
   ...over,
 });
 
+const yieldBody = (over: Record<string, unknown> = {}) => ({
+  days: 30,
+  settings: { trim: false, min_queries: 300, min_grabs: 1, window_days: 30, off_sources: [] },
+  rows: [],
+  ...over,
+});
+
 const base = (extra: Parameters<typeof mockApi>[0] = {}) => ({
   "GET /instances": { status: 200, body: [on, off] },
   "GET /titles/sources": { status: 200, body: sources() },
   "GET /titles/renames": { status: 200, body: [] },
   "GET /titles/stats": { status: 200, body: [] },
+  "GET /titles/yield": { status: 200, body: yieldBody() },
   "GET /titles": {
     status: 200,
     body: {
@@ -141,6 +149,61 @@ describe("language titles page", () => {
     await waitFor(() =>
       expect(api.find("GET", "/titles/stats").at(-1)?.url.searchParams.get("days")).toBe("7"),
     );
+  });
+
+  it("shows what the extra searches brought and saves the switches", async () => {
+    const row = (source: string, over: Record<string, unknown> = {}) => ({
+      instance_id: 1,
+      instance: "Radarr",
+      indexer_id: 3,
+      indexer: "NZBs",
+      source,
+      queries: 400,
+      fresh: 12,
+      sent: 9,
+      grabs: 0,
+      stopped: false,
+      ...over,
+    });
+    const api = mockApi(
+      base({
+        "GET /titles/yield": {
+          status: 200,
+          body: yieldBody({ rows: [row("imdb", { stopped: true }), row("library", { grabs: 2 })] }),
+        },
+        "PUT /titles/yield/settings": (c) => ({ status: 200, body: c.body }),
+      }),
+    );
+    renderPage(<TitlesPage />);
+    const card = await screen.findByRole("region", { name: "What the extra searches bring" });
+    const imdb = await within(card).findByRole("row", { name: /IMDb dataset/ });
+    expect(within(imdb).getByText("Stopped")).toBeTruthy();
+    expect(within(imdb).getByText("400")).toBeTruthy();
+    const own = within(card).getByRole("row", { name: /own title/ });
+    expect(within(own).getByText("Running")).toBeTruthy();
+
+    fireEvent.click(within(card).getByRole("checkbox", { name: "Wikidata" }));
+    fireEvent.click(
+      within(card).getByRole("checkbox", { name: /Stop the searches of a title source/ }),
+    );
+    fireEvent.change(within(card).getByLabelText(/Searches before stopping/), {
+      target: { value: "10" },
+    });
+    expect(
+      (within(card).getByRole("button", { name: "Save switches" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    fireEvent.change(within(card).getByLabelText(/Searches before stopping/), {
+      target: { value: "500" },
+    });
+    fireEvent.click(within(card).getByRole("button", { name: "Save switches" }));
+    await waitFor(() => expect(api.find("PUT", "/titles/yield/settings")).toHaveLength(1));
+    expect(api.find("PUT", "/titles/yield/settings")[0]?.body).toEqual({
+      trim: true,
+      min_queries: 500,
+      min_grabs: 1,
+      window_days: 30,
+      off_sources: ["wikidata"],
+    });
   });
 
   it("says when a period holds no activity", async () => {

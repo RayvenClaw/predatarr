@@ -616,7 +616,7 @@ impl Indexers {
         self: &Arc<Self>,
         ix: &IndexerRow,
         query: &Query,
-        extras: Vec<Query>,
+        extras: Vec<crate::titles::plan::Extra>,
     ) -> Result<(Page, Origin, usize, usize), ProxyError> {
         if extras.is_empty() || query.offset > 0 || !self.has_room_for_extras(ix).await {
             let (page, origin) = self.search(ix, query).await?;
@@ -626,20 +626,21 @@ impl Indexers {
         let ran = extras.len();
         let (base, rest) = tokio::join!(
             self.search(ix, query),
-            futures_util::future::join_all(extras.iter().map(|q| self.search(ix, q)))
+            futures_util::future::join_all(extras.iter().map(|e| self.search(ix, &e.query)))
         );
         let (mut page, origin) = base?;
         let base_len = page.releases.len();
         let mut seen: std::collections::HashSet<String> = page.releases.iter().map(|r| r.guid.clone()).collect();
         let mut same: std::collections::HashSet<(String, u64)> =
             page.releases.iter().map(|r| (r.title.to_lowercase(), r.size)).collect();
-        for result in rest {
+        for (result, e) in rest.into_iter().zip(&extras) {
             let Ok((extra, _)) = result else { continue };
-            for r in extra.releases {
+            for mut r in extra.releases {
                 if page.releases.len() >= MAX_MERGED {
                     break;
                 }
                 if seen.insert(r.guid.clone()) && same.insert((r.title.to_lowercase(), r.size)) {
+                    r.attrs.push((xml::VIA.to_owned(), e.source.clone()));
                     page.releases.push(r);
                 }
             }
@@ -1376,6 +1377,7 @@ impl Indexers {
                 .filter(|h| h.len() <= 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
                 .map(str::to_ascii_lowercase),
             o: same.original_title.filter(|o| *o != title).map(|o| o.chars().take(LINK_TITLE_MAX).collect()),
+            v: same.via.filter(|v| v.len() <= 16 && v.bytes().all(|b| b.is_ascii_lowercase())).map(str::to_owned),
         })
         .ok()?;
         Some(hex::encode(self.key.encrypt(&payload, aad)))
@@ -1389,7 +1391,7 @@ impl Indexers {
         let plain = self.key.decrypt(&blob, aad).map_err(|_| LinkRefused::Forged)?;
         let p: LinkPayload = serde_json::from_slice(&plain).map_err(|_| LinkRefused::Forged)?;
         if p.e > crate::now() {
-            Ok(OpenLink { url: p.u, title: p.n, magnet: p.m, size: p.s, infohash: p.h, original_title: p.o })
+            Ok(OpenLink { url: p.u, title: p.n, magnet: p.m, size: p.s, infohash: p.h, original_title: p.o, via: p.v })
         } else {
             Err(LinkRefused::Expired { title: p.n })
         }
@@ -1406,6 +1408,8 @@ pub struct LinkSame<'a> {
     pub size: Option<u64>,
     pub infohash: Option<&'a str>,
     pub original_title: Option<&'a str>,
+    /// The title source of the extra search that brought the release, if one did (spec §7.3).
+    pub via: Option<&'a str>,
 }
 
 /// A rate limit an indexer reported in its answer's headers (spec §8.1).
@@ -1432,6 +1436,8 @@ pub struct OpenLink {
     pub infohash: Option<String>,
     /// The indexer's own title when the answer carried a renamed one.
     pub original_title: Option<String>,
+    /// The title source of the extra search that brought the release.
+    pub via: Option<String>,
 }
 
 /// Why a download link does not open.
@@ -1467,6 +1473,8 @@ struct LinkPayload {
     h: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     o: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    v: Option<String>,
 }
 
 /// The first byte of a cache body that [`Indexers::pack`] wrote. Bodies from before are the JSON

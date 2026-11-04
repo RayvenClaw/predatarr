@@ -277,6 +277,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/titles/languages", "", "Languages titles can be kept in."),
     ("/titles/sources", "", "Title sources and their state."),
     ("/titles/stats", "instance_id, days=1-365", "Release-title matching statistics."),
+    (
+        "/titles/yield",
+        "instance_id, days=1-90",
+        "What the extra searches of language titles brought, per link and title source: searches, new releases, sent, grabbed.",
+    ),
     ("/titles/renames", "instance_id", "Release renames the proxy did or would do."),
     ("/api-keys", "", "API keys (names and use only)."),
     ("/ai-keys", "", "AI keys (names and use only)."),
@@ -373,6 +378,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/titles/languages"), get(titles::title_languages))
         .route(&format!("{BASE}/titles/sources"), get(titles::title_sources))
         .route(&format!("{BASE}/titles/stats"), get(titles::title_stats))
+        .route(&format!("{BASE}/titles/yield"), get(titles::title_yield))
         .route(&format!("{BASE}/titles/renames"), get(titles::title_renames))
         .route(&format!("{BASE}/titles/{{id}}"), get(titles::get_title))
         .route(&format!("{BASE}/api-keys"), get(keys::list_api_keys))

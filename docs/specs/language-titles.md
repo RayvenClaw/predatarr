@@ -287,6 +287,40 @@ produced a rename and stops sending the others.
   remainder is dropped, which the spec then treats as a limitation to report.
 - Rename (§6.6) runs on the merged page, then link minting as today.
 
+### 7.3a What the extra searches bring **[built 2026-11-04]**
+
+An extra search costs the indexer a query, and they can be over half of all its queries, so
+predatarr measures whether they pay off. Each plan entry knows the **source of its title**: `library` (the *arr's
+own title of the item), or the source of the alias searched for (`arr` its alternate titles, `imdb`, `wikidata`,
+`manual`); the spelling variants of the best alias count for its source. A release that only an extra search
+brought (the *arr's own search and the entries before it did not return it, by the merge of §7.3) carries an
+internal marker with that source, which never leaves predatarr. Per instance, indexer (the link), source and UTC day
+(`title_yield`, migration `0083`) predatarr counts:
+
+| | |
+|---|---|
+| `queries` | extra searches run (not the ones a cache answered; a search that ran all its entries counts each) |
+| `fresh` | releases the extra searches brought that nothing earlier had |
+| `sent` | of those, still there after the other-title drop and the release filter, with a link |
+| `grabs` | of those, grabbed through `/dl` (the marker travels in the encrypted download link, 8 days; a retry served from the file copy does not count twice) |
+
+Counted in memory and written with the title counters (every 2 s), kept 120 days. `GET /api/v1/titles/yield?days=1–90`
+(also in the AI API) lists them by link and source, with each row's `stopped` state; the GUI shows the same on the
+Language titles page.
+
+**Switches.** `PUT /api/v1/titles/yield/settings` `{trim, min_queries, min_grabs, window_days, off_sources}`:
+
+- `off_sources` (default none): the extra searches of those sources never run, on any link. The per-link
+  `titles_expand` and the instance setting stay as they were.
+- `trim` (**off by default**; so nothing changes until chosen): a source is stopped on a link when, over the last
+  `window_days` (7–90, 30) days, at least `min_queries` (20–100 000, 300) extra searches ran and fewer than
+  `min_grabs` (1–1 000, 1) of their releases were grabbed. It is worked out every 5 minutes and when the settings
+  change. A stopped source stops running, so its numbers stop growing and age out of the window; it is tried
+  again then and stopped again only if it still never pays. The marker does not tell *which* extra search a
+  grab came from, only its source: two spellings of one title are one measurement.
+- Grabs happen days after the search (a delay profile holds a release up to 7 days), so a window shorter than
+  that undercounts.
+
 ### 7.4 Cache interplay
 
 Raw pages stay cached per indexer and normalised query exactly as in indexer-proxy §7. A repeated expanded search
@@ -307,6 +341,8 @@ changes invalidate it for free.
 | `POST /titles/refresh?source=imdb\|wikidata` | Start a pass now (rate limited to one running pass) |
 | `GET/PUT /instances/{id}/titles` | The settings of §4 |
 | `GET /titles/stats?days=` | `title_stat` per instance and indexer: expansions, extra queries, renames, would-renames, ambiguous |
+| `GET /titles/yield?instance_id=&days=1-90` | §7.3a: extra searches, new releases, sent and grabbed per link and title source |
+| `PUT /titles/yield/settings` | §7.3a: `trim`, `min_queries`, `min_grabs`, `window_days`, `off_sources` |
 
 Input rules as everywhere (SPEC §3): ids digits only, `release_title` ≤ 512 chars without control characters, alias
 rules of §5.5, list limits ≤ 200. OpenAPI types regenerate for the web client (`cargo run -q --example gen_types`; the drift test applies).

@@ -1,8 +1,8 @@
 //! The running title service: the swapped-in index, the per-instance switches, and the renaming
 //! and counting the proxy does with them (docs/specs/language-titles.md §6, §7).
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -74,7 +74,20 @@ struct LogRow {
 struct Pending {
     counts: HashMap<(i64, i64, i64), Counts>,
     log: Vec<LogRow>,
+    /// What the extra searches brought, by (instance, indexer, source, day) (spec §7.3).
+    yields: HashMap<(i64, i64, String, i64), db::YieldAdd>,
 }
+
+/// Which extra searches are stopped: the switches and the links where a source never paid off.
+#[derive(Default)]
+struct Trim {
+    settings: db::YieldSettings,
+    /// (instance, indexer) → sources trimmed there.
+    off: HashMap<(i64, i64), HashSet<String>>,
+}
+
+/// How often the trimmed links are worked out again.
+const TRIM_EVERY_SECS: i64 = 300;
 
 pub struct Titles {
     db: SqlitePool,
@@ -87,6 +100,8 @@ pub struct Titles {
     state: RwLock<Arc<State>>,
     pending: Mutex<Pending>,
     generation: AtomicU64,
+    trim: RwLock<Trim>,
+    trim_at: AtomicI64,
 }
 
 fn in_kind_range(kind: MediaKind, categories: &[u32]) -> bool {
@@ -121,6 +136,8 @@ impl Titles {
             state: RwLock::new(Arc::new(State::default())),
             pending: Mutex::default(),
             generation: AtomicU64::new(0),
+            trim: RwLock::new(Trim::default()),
+            trim_at: AtomicI64::new(0),
         })
     }
 
@@ -213,6 +230,72 @@ impl Titles {
     }
 
     /// An id search was expanded by `extra` text searches.
+    /// Count what extra searches brought on a link (spec §7.3): searches run, releases the *arr's
+    /// own search did not bring, those sent on, those grabbed; all of one title source.
+    #[allow(clippy::too_many_arguments)]
+    pub fn note_yield(
+        &self,
+        instance_id: i64,
+        indexer_id: i64,
+        source: &str,
+        queries: i64,
+        fresh: i64,
+        sent: i64,
+        grabs: i64,
+    ) {
+        if queries == 0 && fresh == 0 && sent == 0 && grabs == 0 {
+            return;
+        }
+        let day = crate::db::indexers::day_of(crate::now());
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if p.yields.len() >= 4096 && !p.yields.contains_key(&(instance_id, indexer_id, source.to_owned(), day)) {
+            return;
+        }
+        let e = p.yields.entry((instance_id, indexer_id, source.to_owned(), day)).or_default();
+        e.queries += queries;
+        e.fresh += fresh;
+        e.sent += sent;
+        e.grabs += grabs;
+    }
+
+    /// Whether the extra searches of `source` are stopped on this link: switched off for everyone, or (with
+    /// trimming on) they ran enough and never paid off over the window.
+    pub fn skips(&self, instance_id: i64, indexer_id: i64, source: &str) -> bool {
+        let t = self.trim.read().unwrap_or_else(|e| e.into_inner());
+        t.settings.off_sources.iter().any(|s| s == source)
+            || (t.settings.trim && t.off.get(&(instance_id, indexer_id)).is_some_and(|s| s.contains(source)))
+    }
+
+    /// The yield settings now in force and the links trimmed by them.
+    pub fn trimmed(&self) -> (db::YieldSettings, Vec<(i64, i64, String)>) {
+        let t = self.trim.read().unwrap_or_else(|e| e.into_inner());
+        let mut off: Vec<(i64, i64, String)> =
+            t.off.iter().flat_map(|((i, x), s)| s.iter().map(move |s| (*i, *x, s.clone()))).collect();
+        off.sort();
+        (t.settings.clone(), off)
+    }
+
+    /// Read the settings and work out which links to trim. Called every few minutes by [`Self::flush`]
+    /// and when the settings change. A trimmed source stops running, so its numbers stop growing and
+    /// age out of the window: it is tried again then, and trimmed again only if it still never pays.
+    pub async fn refresh_trim(&self) -> Result<(), sqlx::Error> {
+        let settings = db::yield_settings(&self.db).await?;
+        let today = crate::db::indexers::day_of(crate::now());
+        let mut off: HashMap<(i64, i64), HashSet<String>> = HashMap::new();
+        if settings.trim {
+            let from = today - settings.window_days + 1;
+            for (instance, indexer, source) in
+                db::yield_never_paid(&self.db, from, settings.min_queries, settings.min_grabs).await?
+            {
+                off.entry((instance, indexer)).or_default().insert(source);
+            }
+        }
+        db::yield_trim_old(&self.db, today - 120).await?;
+        *self.trim.write().unwrap_or_else(|e| e.into_inner()) = Trim { settings, off };
+        self.trim_at.store(crate::now(), Ordering::Relaxed);
+        Ok(())
+    }
+
     pub fn note_expansion(&self, instance_id: i64, indexer_id: i64, extra: usize) {
         self.counts(instance_id, indexer_id, |c| {
             c.expanded += 1;
@@ -299,14 +382,21 @@ impl Titles {
     /// took the write lock dozens of times every two seconds. What fails to be written is kept for
     /// the next flush.
     pub async fn flush(&self) {
-        let (counts, log) = {
+        if crate::now() - self.trim_at.load(Ordering::Relaxed) >= TRIM_EVERY_SECS
+            && let Err(e) = self.refresh_trim().await
+        {
+            tracing::debug!(error = %e, "working out the trimmed title searches failed");
+            // Not again for a while: the old answer stands.
+            self.trim_at.store(crate::now(), Ordering::Relaxed);
+        }
+        let (counts, log, yields) = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            (std::mem::take(&mut p.counts), std::mem::take(&mut p.log))
+            (std::mem::take(&mut p.counts), std::mem::take(&mut p.log), std::mem::take(&mut p.yields))
         };
-        if counts.is_empty() && log.is_empty() {
+        if counts.is_empty() && log.is_empty() && yields.is_empty() {
             return;
         }
-        if let Err(e) = self.write(&counts, &log).await {
+        if let Err(e) = self.write(&counts, &log, &yields).await {
             tracing::debug!(error = %e, "writing title counters failed");
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             for (k, c) in counts {
@@ -317,14 +407,27 @@ impl Titles {
                 e.would_rename += c.would_rename;
                 e.ambiguous += c.ambiguous;
             }
+            for (k, y) in yields {
+                let e = p.yields.entry(k).or_default();
+                e.queries += y.queries;
+                e.fresh += y.fresh;
+                e.sent += y.sent;
+                e.grabs += y.grabs;
+            }
             let room = LOG_PENDING_MAX.saturating_sub(p.log.len());
             let newer = std::mem::take(&mut p.log);
             p.log = log.into_iter().take(room).chain(newer).collect();
         }
     }
 
-    async fn write(&self, counts: &HashMap<(i64, i64, i64), Counts>, log: &[LogRow]) -> Result<(), sqlx::Error> {
+    async fn write(
+        &self,
+        counts: &HashMap<(i64, i64, i64), Counts>,
+        log: &[LogRow],
+        yields: &HashMap<(i64, i64, String, i64), db::YieldAdd>,
+    ) -> Result<(), sqlx::Error> {
         let mut tx = crate::db::begin_write(&self.db).await?;
+        db::yield_add_many(&mut tx, yields).await?;
         for (&(instance, indexer, day), c) in counts {
             sqlx::query(
                 "INSERT INTO title_stat (instance_id, indexer_id, day, expanded, extra_queries, renamed, would_rename, ambiguous)

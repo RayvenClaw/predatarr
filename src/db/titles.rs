@@ -1053,3 +1053,153 @@ pub async fn names_of(
     names.retain(|t| normalize::normalize(t).is_none_or(|n| !blocks.contains(&n)));
     Ok(names)
 }
+
+// ---- what the extra searches bring (language-titles spec §7.3) ----------------------------------
+
+/// The sources an extra search's title can come from.
+pub const YIELD_SOURCES: [&str; 5] = ["library", "arr", "imdb", "wikidata", "manual"];
+
+/// The switches on the extra searches by what they bring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YieldSettings {
+    /// Stop a source on a link where it never paid off.
+    pub trim: bool,
+    /// Extra searches a source on a link must have run before it can be stopped.
+    pub min_queries: i64,
+    /// Releases grabbed below which it counts as never paying off.
+    pub min_grabs: i64,
+    /// Days the numbers cover.
+    pub window_days: i64,
+    /// Sources whose extra searches never run.
+    pub off_sources: Vec<String>,
+}
+
+impl Default for YieldSettings {
+    fn default() -> Self {
+        YieldSettings { trim: false, min_queries: 300, min_grabs: 1, window_days: 30, off_sources: Vec::new() }
+    }
+}
+
+pub async fn yield_settings(db: &SqlitePool) -> Result<YieldSettings, sqlx::Error> {
+    let row: Option<(i64, i64, i64, i64, String)> = sqlx::query_as(
+        "SELECT trim, min_queries, min_grabs, window_days, off_sources FROM title_yield_settings WHERE id = 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map_or_else(YieldSettings::default, |(trim, min_queries, min_grabs, window_days, off)| YieldSettings {
+        trim: trim != 0,
+        min_queries,
+        min_grabs,
+        window_days,
+        off_sources: serde_json::from_str(&off).unwrap_or_default(),
+    }))
+}
+
+pub async fn set_yield_settings(db: &SqlitePool, s: &YieldSettings) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO title_yield_settings (id, trim, min_queries, min_grabs, window_days, off_sources)
+         VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET trim = excluded.trim, min_queries = excluded.min_queries,
+           min_grabs = excluded.min_grabs, window_days = excluded.window_days, off_sources = excluded.off_sources",
+    )
+    .bind(i64::from(s.trim))
+    .bind(s.min_queries)
+    .bind(s.min_grabs)
+    .bind(s.window_days)
+    .bind(serde_json::to_string(&s.off_sources).unwrap_or_else(|_| "[]".to_owned()))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// What to add to one `title_yield` row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct YieldAdd {
+    pub queries: i64,
+    pub fresh: i64,
+    pub sent: i64,
+    pub grabs: i64,
+}
+
+/// Add counted numbers to the rows of `(instance, indexer, source, day)`, in the caller's transaction.
+pub async fn yield_add_many(
+    tx: &mut SqliteConnection,
+    rows: &HashMap<(i64, i64, String, i64), YieldAdd>,
+) -> Result<(), sqlx::Error> {
+    for ((instance, indexer, source, day), a) in rows {
+        // An instance or indexer deleted meanwhile has no row to count for.
+        sqlx::query(
+            "INSERT INTO title_yield (instance_id, indexer_id, source, day, queries, fresh, sent, grabs)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+             WHERE EXISTS (SELECT 1 FROM instance WHERE id = ?1) AND EXISTS (SELECT 1 FROM indexer WHERE id = ?2)
+             ON CONFLICT (instance_id, indexer_id, source, day) DO UPDATE SET queries = queries + excluded.queries,
+               fresh = fresh + excluded.fresh, sent = sent + excluded.sent, grabs = grabs + excluded.grabs",
+        )
+        .bind(instance)
+        .bind(indexer)
+        .bind(source)
+        .bind(day)
+        .bind(a.queries)
+        .bind(a.fresh)
+        .bind(a.sent)
+        .bind(a.grabs)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct YieldRow {
+    pub instance_id: i64,
+    pub indexer_id: i64,
+    pub source: String,
+    pub queries: i64,
+    pub fresh: i64,
+    pub sent: i64,
+    pub grabs: i64,
+}
+
+/// Per link and source, the numbers since `from_day`. One range read of a table of a few rows per
+/// link, source and day.
+pub async fn yield_rows(
+    db: &SqlitePool,
+    from_day: i64,
+    instance_id: Option<i64>,
+) -> Result<Vec<YieldRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT instance_id, indexer_id, source, SUM(queries) AS queries, SUM(fresh) AS fresh, SUM(sent) AS sent,
+            SUM(grabs) AS grabs
+         FROM title_yield WHERE day >= ? AND (? IS NULL OR instance_id = ?)
+         GROUP BY instance_id, indexer_id, source ORDER BY instance_id, indexer_id, source",
+    )
+    .bind(from_day)
+    .bind(instance_id)
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The links and sources that ran at least `min_queries` extra searches since `from_day` and got
+/// fewer than `min_grabs` releases grabbed from them.
+pub async fn yield_never_paid(
+    db: &SqlitePool,
+    from_day: i64,
+    min_queries: i64,
+    min_grabs: i64,
+) -> Result<Vec<(i64, i64, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT instance_id, indexer_id, source FROM title_yield WHERE day >= ?
+         GROUP BY instance_id, indexer_id, source HAVING SUM(queries) >= ? AND SUM(grabs) < ?",
+    )
+    .bind(from_day)
+    .bind(min_queries)
+    .bind(min_grabs)
+    .fetch_all(db)
+    .await
+}
+
+/// Forget yield numbers older than `before_day`.
+pub async fn yield_trim_old(db: &SqlitePool, before_day: i64) -> Result<u64, sqlx::Error> {
+    Ok(sqlx::query("DELETE FROM title_yield WHERE day < ?").bind(before_day).execute(db).await?.rows_affected())
+}

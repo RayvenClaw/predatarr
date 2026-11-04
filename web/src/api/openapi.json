@@ -10661,6 +10661,101 @@
         }
       }
     },
+    "/api/v1/titles/yield": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "summary": "What the extra searches of language titles brought, per link and title source.",
+        "operationId": "title_yield",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "description": "1 – 90, default 30.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleYield"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/titles/yield/settings": {
+      "put": {
+        "tags": [
+          "titles"
+        ],
+        "summary": "Change the switches on the extra searches.",
+        "operationId": "put_title_yield_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TitleYieldSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleYieldSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/titles/{id}": {
       "get": {
         "tags": [
@@ -26626,6 +26721,130 @@
           "log",
           "on"
         ]
+      },
+      "TitleYield": {
+        "type": "object",
+        "required": [
+          "days",
+          "settings",
+          "rows"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The days the rows cover."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TitleYieldRow"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/TitleYieldSettings"
+          }
+        }
+      },
+      "TitleYieldRow": {
+        "type": "object",
+        "description": "One link (instance and indexer) and the source of the title searched for.",
+        "required": [
+          "instance_id",
+          "instance",
+          "indexer_id",
+          "indexer",
+          "source",
+          "queries",
+          "fresh",
+          "sent",
+          "grabs",
+          "stopped"
+        ],
+        "properties": {
+          "fresh": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases they brought that the *arr's own search did not."
+          },
+          "grabs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, grabbed by the *arr."
+          },
+          "indexer": {
+            "type": "string"
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "queries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Extra searches run."
+          },
+          "sent": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, sent on after the release filter."
+          },
+          "source": {
+            "type": "string",
+            "description": "`library` (the *arr's own title), `arr`, `imdb`, `wikidata` or `manual`."
+          },
+          "stopped": {
+            "type": "boolean",
+            "description": "Stopped now: its source is switched off, or trimming found it never paid off here."
+          }
+        }
+      },
+      "TitleYieldSettings": {
+        "type": "object",
+        "description": "The switches on the extra searches by what they bring.",
+        "required": [
+          "trim",
+          "min_queries",
+          "min_grabs",
+          "window_days",
+          "off_sources"
+        ],
+        "properties": {
+          "min_grabs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases grabbed below which it counts as never paying off (1 – 1000)."
+          },
+          "min_queries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Extra searches a source on a link must have run before it can be stopped (20 – 100000)."
+          },
+          "off_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Sources whose extra searches never run: any of `library`, `arr`, `imdb`, `wikidata`, `manual`."
+          },
+          "trim": {
+            "type": "boolean",
+            "description": "Stop the extra searches of a source on a link where it never paid off. Off by default."
+          },
+          "window_days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days the numbers cover (7 – 90)."
+          }
+        },
+        "additionalProperties": false
       },
       "Titles": {
         "type": "object",

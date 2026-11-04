@@ -3078,6 +3078,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/titles/yield": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the extra searches of language titles brought, per link and title source. */
+        get: operations["title_yield"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/titles/yield/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the switches on the extra searches. */
+        put: operations["put_title_yield_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/titles/{id}": {
         parameters: {
             query?: never;
@@ -9124,6 +9158,70 @@ export interface components {
          * @enum {string}
          */
         TitleRewrite: "off" | "log" | "on";
+        TitleYield: {
+            /**
+             * Format: int64
+             * @description The days the rows cover.
+             */
+            days: number;
+            rows: components["schemas"]["TitleYieldRow"][];
+            settings: components["schemas"]["TitleYieldSettings"];
+        };
+        /** @description One link (instance and indexer) and the source of the title searched for. */
+        TitleYieldRow: {
+            /**
+             * Format: int64
+             * @description Releases they brought that the *arr's own search did not.
+             */
+            fresh: number;
+            /**
+             * Format: int64
+             * @description Of those, grabbed by the *arr.
+             */
+            grabs: number;
+            indexer: string;
+            /** Format: int64 */
+            indexer_id: number;
+            instance: string;
+            /** Format: int64 */
+            instance_id: number;
+            /**
+             * Format: int64
+             * @description Extra searches run.
+             */
+            queries: number;
+            /**
+             * Format: int64
+             * @description Of those, sent on after the release filter.
+             */
+            sent: number;
+            /** @description `library` (the *arr's own title), `arr`, `imdb`, `wikidata` or `manual`. */
+            source: string;
+            /** @description Stopped now: its source is switched off, or trimming found it never paid off here. */
+            stopped: boolean;
+        };
+        /** @description The switches on the extra searches by what they bring. */
+        TitleYieldSettings: {
+            /**
+             * Format: int64
+             * @description Releases grabbed below which it counts as never paying off (1 – 1000).
+             */
+            min_grabs: number;
+            /**
+             * Format: int64
+             * @description Extra searches a source on a link must have run before it can be stopped (20 – 100000).
+             */
+            min_queries: number;
+            /** @description Sources whose extra searches never run: any of `library`, `arr`, `imdb`, `wikidata`, `manual`. */
+            off_sources: string[];
+            /** @description Stop the extra searches of a source on a link where it never paid off. Off by default. */
+            trim: boolean;
+            /**
+             * Format: int64
+             * @description Days the numbers cover (7 – 90).
+             */
+            window_days: number;
+        };
         Titles: {
             english?: string | null;
             native?: string | null;
@@ -17132,6 +17230,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatDay"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    title_yield: {
+        parameters: {
+            query?: {
+                instance_id?: number | null;
+                /** @description 1 – 90, default 30. */
+                days?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleYield"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_title_yield_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TitleYieldSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleYieldSettings"];
                 };
             };
             400: {

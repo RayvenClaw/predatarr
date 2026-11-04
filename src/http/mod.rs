@@ -399,6 +399,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::titles::title_sources))
         .routes(routes!(routes::titles::title_languages))
         .routes(routes!(routes::titles::title_stats))
+        .routes(routes!(routes::titles::title_yield))
+        .routes(routes!(routes::titles::put_title_yield_settings))
         .routes(routes!(routes::titles::title_renames))
         .routes(routes!(routes::titles::match_release))
         .routes(routes!(routes::titles::refresh_titles))
