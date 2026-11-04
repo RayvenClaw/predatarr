@@ -48,6 +48,7 @@ fn help_version_and_usage_errors() {
         "user add <NAME>",
         "user passwd <NAME>",
         "user reset-2fa <NAME>",
+        "restore <SNAPSHOT>",
         "gen-key",
         "gen-cert --out",
         "openapi",

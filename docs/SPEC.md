@@ -528,6 +528,27 @@ file) is rewritten once at start with `VACUUM INTO` beside it, which needs free 
 but no temporary files (the root filesystem is read-only); if that fails it is used as it is.
 `tests/db_storage.rs` checks both.
 
+**Snapshots around schema changes** (`src/db/snapshot.rs`). Before pending migrations run on an
+existing database, `db::open` writes a consistent copy with `VACUUM INTO` into
+`<data dir>/migration-snapshots/premigrate-<UTC stamp>-v<schema version>.db` (mode 0600; written
+under a hidden name, synced, renamed) and keeps the newest `PREDATARR_MIGRATION_SNAPSHOTS` (0–20,
+default 2) of them. It writes nothing for a new database or when no migration is pending, and
+`0` turns it off. A snapshot that cannot be written stops the start (a migration without a copy
+leaves nothing to go back to); the log line names the variable. The copy holds sessions and keys
+like the live file, so it stays in the data directory and is private to the user.
+
+`predatarr restore <snapshot>` puts a snapshot (or a stored backup of `<data dir>/backups`) back
+while predatarr is stopped. `serve` holds an advisory lock on `<data dir>/predatarr.lock` for its
+whole life (a second `serve` on the same directory is refused), and `restore` refuses when it
+cannot take it. It validates the file before touching anything: the SQLite header, `quick_check`,
+a migration history in which every version is known to this build with the same checksum, none
+failed, and none newer than this build (an older schema is fine and migrates at the next start,
+with its own snapshot). Then it copies the file next to the database, moves the live file to
+`predatarr.db.before-restore` (and a non-empty WAL to `predatarr.db.before-restore-wal`), drops
+`-wal`/`-shm` and renames the copy into place. An earlier `.before-restore` is never overwritten:
+the command refuses until it is moved. Restoring restores the data and the encryption key
+must stay the same.
+
 **Retention** (`retention_settings`, `GET, PUT /retention`, Settings → Data retention): how many
 days each kind of record is kept, or `null` for forever. A job deletes older records every 5 min
 and when the settings are saved. Defaults (what was fixed before): indexer request log 30 (1–365,
@@ -553,6 +574,7 @@ hunts, open actions and open outcomes are never deleted. Hourly statistics keep 
 | `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither; unset → a local CA and a server certificate are generated into `<data dir>/tls/` and reused (§8.3) |
 | `PREDATARR_TLS` / `PREDATARR_TLS_HOSTS` | `auto` / unset | `off` serves plain http (behind a TLS proxy); hosts: extra names (≤16) for the generated certificates |
 | `PREDATARR_EXTRA_CA_FILE` | unset | PEM bundle added to the trust store; verification never turns off |
+| `PREDATARR_MIGRATION_SNAPSHOTS` | `2` | 0–20 database copies kept from before a schema change (§7.3); `0` writes none |
 | `PREDATARR_LOG` / `PREDATARR_LOG_FORMAT` | `info` / `json` | comma-separated `level`, `target` or `target=level` (longest target wins; anything else logs at `info`) / `json`, `pretty` |
 
 ### 7.5 HTTP API (`/api/v1`, JSON)

@@ -29,6 +29,7 @@ pub mod probes;
 pub mod proxies;
 pub mod queue;
 pub mod series_ignore;
+pub mod snapshot;
 pub mod titles;
 pub mod usenet;
 pub mod waivers;
@@ -63,12 +64,30 @@ const OPTIMIZE_EVERY: Duration = Duration::from_secs(3600);
 /// How often [`start_maintenance`] gives free pages back ([`reclaim`]).
 const RECLAIM_EVERY: Duration = Duration::from_secs(600);
 
-/// Open (creating if needed) `<data_dir>/predatarr.db` and run migrations.
+/// Open (creating if needed) `<data_dir>/predatarr.db` and run migrations, keeping
+/// [`snapshot::DEFAULT_KEEP`] snapshots of the database from before a schema change.
 pub async fn open(data_dir: &Path) -> Result<SqlitePool, sqlx::Error> {
+    open_keeping(data_dir, snapshot::DEFAULT_KEEP).await
+}
+
+/// [`open`] keeping `keep` pre-migration snapshots (0 writes none).
+pub async fn open_keeping(data_dir: &Path, keep: u32) -> Result<SqlitePool, sqlx::Error> {
     if let Err(e) = keep_private(&data_dir.join(DB_FILE)) {
         tracing::warn!(error = %e, "the database file could not be made private to this user");
     }
     make_incremental(&data_dir.join(DB_FILE)).await;
+    // A copy from before the schema changes, so a bad upgrade can be rolled back. It fails closed:
+    // migrating without the copy would leave nothing to go back to.
+    match snapshot::before_migration(data_dir, keep).await {
+        Ok(Some((name, p))) => {
+            tracing::info!(snapshot = %name, from = p.from, to = p.to, pending = p.count, "wrote a snapshot before migrating")
+        }
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!(error = %e, "the snapshot before migrating failed; set PREDATARR_MIGRATION_SNAPSHOTS=0 to migrate without one");
+            return Err(sqlx::Error::Protocol("the snapshot before migrating failed".into()));
+        }
+    }
     let opts = SqliteConnectOptions::new()
         .filename(data_dir.join(DB_FILE))
         .create_if_missing(true)

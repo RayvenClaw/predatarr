@@ -1,4 +1,4 @@
-//! CLI: serve | healthcheck | user add|passwd|reset-2fa <name> | gen-key | gen-cert --out <dir> <host>... | openapi
+//! CLI: serve | healthcheck | user add|passwd|reset-2fa <name> | restore <snapshot> | gen-key | gen-cert --out <dir> <host>... | openapi
 #![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
@@ -37,6 +37,8 @@ Commands:
   user add <NAME>     Create a user. The password is read from stdin (no echo on a terminal).
   user passwd <NAME>  Set a user's password and revoke all their sessions.
   user reset-2fa <NAME>  Turn two-factor sign-in off for a user who lost their codes.
+  restore <SNAPSHOT>  Replace the database with a snapshot (a file from <data>/migration-snapshots or <data>/backups).
+                      Stop predatarr first; the replaced database stays as predatarr.db.before-restore.
   gen-key             Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY (or a file for PREDATARR_SECRET_KEY_FILE).
   gen-cert --out <DIR> <HOST>...
                       Write a self-signed cert.pem and key.pem (key mode 0600) for PREDATARR_TLS_CERT_FILE/_KEY_FILE.
@@ -51,6 +53,7 @@ Options:
 const USAGE: &str = "\
 Usage: predatarr serve | healthcheck | gen-key | openapi
        predatarr user add|passwd|reset-2fa <NAME>
+       predatarr restore <SNAPSHOT>
        predatarr gen-cert --out <DIR> <HOST>...
 Try `predatarr --help` for more information.";
 
@@ -64,6 +67,7 @@ enum Command {
     GenKey,
     GenCert { out: PathBuf, hosts: Vec<String> },
     Openapi,
+    Restore { snapshot: PathBuf },
 }
 
 #[derive(Debug, PartialEq)]
@@ -89,6 +93,13 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         Some("healthcheck") => Command::Healthcheck,
         Some("gen-key") => Command::GenKey,
         Some("openapi") => Command::Openapi,
+        Some("restore") => {
+            let snapshot = args
+                .next()
+                .filter(|a| !a.is_empty() && !a.as_bytes().starts_with(b"-"))
+                .ok_or("restore needs a <SNAPSHOT> file")?;
+            Command::Restore { snapshot: PathBuf::from(snapshot) }
+        }
         Some("user") => {
             let action = args.next().ok_or("`user` needs `add`, `passwd` or `reset-2fa`")?;
             let make: fn(String) -> UserCommand = match action.to_str() {
@@ -169,6 +180,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Healthcheck => healthcheck(),
+        Command::Restore { snapshot } => runtime().and_then(|rt| rt.block_on(restore(&snapshot))),
         Command::User(command) => runtime().and_then(|rt| rt.block_on(user_command(command))),
         Command::Serve => runtime().and_then(|rt| rt.block_on(serve())),
     };
@@ -265,7 +277,10 @@ async fn serve() -> Result<()> {
         SecretSource::File(path) => SecretKey::load(path).context("PREDATARR_SECRET_KEY_FILE")?,
         SecretSource::Inline(value) => SecretKey::from_hex(value.expose()).context("PREDATARR_SECRET_KEY")?,
     };
-    let pool = db::open(&cfg.data_dir).await.context("opening the database")?;
+    let lock = db::snapshot::DataLock::try_take(&cfg.data_dir)
+        .context("locking the data directory")?
+        .context("another predatarr is already using this data directory (PREDATARR_DATA_DIR)")?;
+    let pool = db::open_keeping(&cfg.data_dir, cfg.migration_snapshots).await.context("opening the database")?;
     bootstrap_admin(&cfg, &pool).await?;
 
     let extra_ca = match &cfg.extra_ca_file {
@@ -334,6 +349,7 @@ async fn serve() -> Result<()> {
     }
     tracing::info!("server stopped; writing out pending counters");
     last.finish().await;
+    drop(lock);
     Ok(())
 }
 
@@ -404,10 +420,26 @@ async fn create_user(pool: &sqlx::SqlitePool, name: &str, password: Zeroizing<St
     Ok(())
 }
 
+/// `predatarr restore <snapshot>`: nothing but files; the database is not opened for writing.
+async fn restore(snapshot: &Path) -> Result<()> {
+    let data_dir = config::data_dir_from_env()?;
+    let done = db::snapshot::restore(&data_dir, snapshot).await?;
+    eprintln!("Restored the snapshot (schema version {}, {} bytes).", done.version, done.bytes);
+    match done.kept {
+        Some(kept) => eprintln!("The replaced database is kept as {}.", kept.display()),
+        None => eprintln!("There was no database to replace."),
+    }
+    if done.version < db::snapshot::build_version() {
+        eprintln!("It is from an older schema; predatarr migrates it at the next start (and writes a snapshot first).");
+    }
+    Ok(())
+}
+
 async fn user_command(command: UserCommand) -> Result<()> {
     let data_dir = config::data_dir_from_env()?;
     config::check_data_dir(&data_dir)?;
-    let pool = db::open(&data_dir).await.context("opening the database")?;
+    let pool =
+        db::open_keeping(&data_dir, config::migration_snapshots_from_env()?).await.context("opening the database")?;
     match command {
         UserCommand::Add { name } => {
             users::validate_username(&name)?;

@@ -45,6 +45,8 @@ pub struct Config {
     pub log_format: LogFormat,
     /// Contact (an address or URL) put into the User-Agent of requests to Wikimedia, as its policy asks.
     pub contact: Option<String>,
+    /// Snapshots of the database kept from before a schema change (`PREDATARR_MIGRATION_SNAPSHOTS`, 0–20).
+    pub migration_snapshots: u32,
 }
 
 /// Plain http on the https port, for the indexer proxy only (docs/specs/indexer-proxy.md §9.4).
@@ -262,6 +264,7 @@ impl Config {
                 "must be at most 128 characters without parentheses or control characters",
             ));
         }
+        let migration_snapshots = parse_migration_snapshots(get("PREDATARR_MIGRATION_SNAPSHOTS").as_deref())?;
         let log_format = match get("PREDATARR_LOG_FORMAT").as_deref() {
             None | Some("json") => LogFormat::Json,
             Some("pretty") => LogFormat::Pretty,
@@ -285,6 +288,7 @@ impl Config {
             log_filter,
             log_format,
             contact,
+            migration_snapshots,
         })
     }
 
@@ -307,6 +311,22 @@ pub fn check_data_dir(dir: &std::path::Path) -> Result<(), ConfigError> {
     std::fs::write(&probe, b"")
         .and_then(|_| std::fs::remove_file(&probe))
         .map_err(|_| err("PREDATARR_DATA_DIR", "must be writable by the predatarr user"))
+}
+
+/// `PREDATARR_MIGRATION_SNAPSHOTS` alone, for CLI commands that open the database.
+pub fn migration_snapshots_from_env() -> Result<u32, ConfigError> {
+    parse_migration_snapshots(std::env::var("PREDATARR_MIGRATION_SNAPSHOTS").ok().filter(|v| !v.is_empty()).as_deref())
+}
+
+fn parse_migration_snapshots(v: Option<&str>) -> Result<u32, ConfigError> {
+    match v {
+        None => Ok(crate::db::snapshot::DEFAULT_KEEP),
+        Some(v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n <= crate::db::snapshot::MAX_KEEP)
+            .ok_or(err("PREDATARR_MIGRATION_SNAPSHOTS", "must be a number from 0 to 20")),
+    }
 }
 
 /// `PREDATARR_DATA_DIR` alone, for CLI commands that only touch the database.
@@ -445,6 +465,17 @@ mod tests {
         assert_eq!(c.base_path, "/");
         assert_eq!(c.admin_user, "admin");
         assert_eq!(c.log_format, LogFormat::Json);
+    }
+
+    #[test]
+    fn migration_snapshots_are_a_small_count() {
+        assert_eq!(parse(&[]).unwrap().migration_snapshots, 2);
+        assert_eq!(parse(&[("PREDATARR_MIGRATION_SNAPSHOTS", "0")]).unwrap().migration_snapshots, 0);
+        assert_eq!(parse(&[("PREDATARR_MIGRATION_SNAPSHOTS", "20")]).unwrap().migration_snapshots, 20);
+        for bad in ["21", "-1", "two", "1.5"] {
+            let e = parse(&[("PREDATARR_MIGRATION_SNAPSHOTS", bad)]).unwrap_err();
+            assert_eq!(e.var, "PREDATARR_MIGRATION_SNAPSHOTS", "{bad}");
+        }
     }
 
     #[test]
