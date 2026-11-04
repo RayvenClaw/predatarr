@@ -13,7 +13,7 @@ mod large_tables;
 mod qmf;
 mod tables;
 #[cfg(test)]
-mod testgen;
+pub(crate) mod testgen;
 #[cfg(test)]
 mod tests;
 
@@ -107,6 +107,26 @@ pub struct Header {
 }
 
 impl Header {
+    /// The targeted bit rate in bit/s (table 5-7); `None` for the open mode.
+    pub fn bit_rate(&self) -> Option<u32> {
+        const KBPS: [u32; 25] = [
+            32_000, 56_000, 64_000, 96_000, 112_000, 128_000, 192_000, 224_000, 256_000, 320_000, 384_000, 448_000,
+            512_000, 576_000, 640_000, 768_000, 960_000, 1_024_000, 1_152_000, 1_280_000, 1_344_000, 1_408_000,
+            1_411_200, 1_472_000, 1_536_000,
+        ];
+        KBPS.get(usize::from(self.rate)).copied()
+    }
+
+    /// Channels in the frame: the full ones and the LFE.
+    pub fn channels(&self) -> usize {
+        self.full_channels().saturating_add(usize::from(self.lfe()))
+    }
+
+    /// Whether there is an LFE channel.
+    pub fn lfe(&self) -> bool {
+        self.lff != 0
+    }
+
     /// Full channels of the arrangement (table 5-4).
     pub fn full_channels(&self) -> usize {
         [1, 2, 2, 2, 2, 3, 3, 4, 4, 5][usize::from(self.amode.min(9))]
@@ -152,6 +172,27 @@ fn form(b: &[u8]) -> Result<Form, DtsError> {
         [0x64, 0x58, 0x20, 0x25] => Err(DtsError::Unsupported("an extension substream without a core")),
         _ => Err(DtsError::NotAFrame),
     }
+}
+
+/// The sync word of an extension substream (DTS-HD), which follows the core in a stream's access unit.
+pub const EXTENSION_SYNC: [u8; 4] = [0x64, 0x58, 0x20, 0x25];
+
+/// The sync word of a core frame in the 16-bit big-endian form.
+pub const CORE_SYNC: [u8; 4] = [0x7F, 0xFE, 0x80, 0x01];
+
+/// The length in bytes of the extension substream that starts `b` (ETSI TS 102 114 §7.5.2: the frame size
+/// field of its header), if one does.
+pub fn extension_len(b: &[u8]) -> Option<usize> {
+    if b.get(..4)? != EXTENSION_SYNC {
+        return None;
+    }
+    let mut bits = Bits { data: b.get(4..12)?, pos: 0 };
+    bits.skip(8 + 2); // UserDefinedBits, nExtSSIndex
+    let wide = bits.flag().ok()?;
+    let (header_bits, size_bits) = if wide { (12, 20) } else { (8, 16) };
+    bits.skip(header_bits as usize);
+    let size = bits.get(size_bits).ok()? as usize + 1;
+    (size >= 16).then_some(size)
 }
 
 /// Reads the bit stream header of a 16-bit big-endian frame at the start of `b` (the little-endian form is

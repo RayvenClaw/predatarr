@@ -51,6 +51,8 @@ pub enum Codec {
     Aac,
     Ac3,
     Eac3,
+    /// DTS (and DTS-HD, whose core is played).
+    Dts,
     Mp3,
     /// A stream type predecessors of this module cannot copy into fMP4; the string names it.
     Unsupported(&'static str),
@@ -87,10 +89,11 @@ fn classify(stream_type: u8, descriptors: &[u8]) -> Codec {
         0x87 | 0x84 | 0xA1 => Codec::Eac3,
         0x01 | 0x02 | 0x10 => Codec::Unsupported("MPEG-1/2/4 video"),
         0xEA => Codec::Unsupported("VC-1"),
-        0x82 | 0x85 | 0x86 | 0xA2 => Codec::Unsupported("DTS"),
+        0x82 | 0x85 | 0x86 | 0xA2 => Codec::Dts,
         0x83 | 0x80 => Codec::Unsupported("TrueHD or LPCM"),
         0x06 if has(0x7A) => Codec::Eac3,
         0x06 if has(0x6A) => Codec::Ac3,
+        0x06 if has(0x7B) => Codec::Dts,
         0x06 => Codec::Unsupported("private data"),
         _ => Codec::Unsupported("unknown stream type"),
     }
@@ -219,6 +222,8 @@ pub fn read_tables(data: &[u8], layout: Layout) -> Option<Tables> {
                     Codec::Aac
                 } else if !es::ac3_frames(&p.payload).0.is_empty() {
                     Codec::Ac3
+                } else if !es::dts_units(&p.payload).0.is_empty() {
+                    Codec::Dts
                 } else if !es::mp3_frames(&p.payload).0.is_empty() {
                     Codec::Mp3
                 } else {
@@ -436,6 +441,7 @@ mod tests {
                     Codec::Aac => es::adts_frames(&p.payload),
                     Codec::Ac3 => es::ac3_frames(&p.payload),
                     Codec::Eac3 => es::eac3_units(&p.payload),
+                    Codec::Dts => es::dts_units(&p.payload),
                     Codec::Mp3 => {
                         let (f, m, _) = es::mp3_frames(&p.payload);
                         (f, m)
@@ -458,6 +464,38 @@ mod tests {
                 assert!(d.abs() <= 1, "{name} audio {i} pts off by {d}");
             }
         }
+    }
+
+    #[test]
+    fn dts_streams_are_found_and_cut_into_core_frames() {
+        let data = &include_bytes!("../../tests/fixtures/ts/h264_dts.ts")[..];
+        let layout = detect(data).unwrap();
+        let tables = read_tables(data, layout).unwrap();
+        let a = tables.streams.iter().find(|s| !s.is_video()).unwrap();
+        assert_eq!(a.codec, Codec::Dts);
+        let mut frames = 0usize;
+        for p in pes_units(data, layout, &[a.pid]) {
+            let (units, fmt) = es::dts_units(&p.payload);
+            assert!(
+                units
+                    .iter()
+                    .all(|u| u.samples == 512 && u.data.len() == 1024 && u.data.starts_with(&[0x7F, 0xFE, 0x80, 0x01]))
+            );
+            if let Some(f) = fmt {
+                assert_eq!((f.rate, f.channels), (48_000, 6));
+            }
+            frames += units.len();
+        }
+        assert!(frames > 500, "{frames} frames in six seconds");
+        // A DTS-HD access unit: the extension substream behind the core is left out, and nothing shifts.
+        let core = include_bytes!("../../tests/fixtures/dts/s51_48.dts");
+        let first = &core[..1884];
+        let mut unit = first.to_vec();
+        unit.extend_from_slice(&[0x64, 0x58, 0x20, 0x25, 0x12, 0x01, 0xE0, 0x03, 0xE0]); // 32 bytes in all
+        unit.resize(first.len() + 32, 0xAB);
+        unit.extend_from_slice(&core[..1884]);
+        let (units, _) = es::dts_units(&unit);
+        assert_eq!(units.iter().map(|u| u.data.len()).collect::<Vec<_>>(), [1884, 1884]);
     }
 
     #[test]
@@ -539,6 +577,7 @@ mod tests {
                     let _ = es::adts_frames(&p.payload);
                     let _ = es::ac3_frames(&p.payload);
                     let _ = es::eac3_units(&p.payload);
+                    let _ = es::dts_units(&p.payload);
                     let _ = es::mp3_frames(&p.payload);
                     for n in nals {
                         let _ = es::parse_avc_sps(n);

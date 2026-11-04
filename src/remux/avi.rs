@@ -127,7 +127,7 @@ impl AviTrack {
         let extra = f.get(18..end).unwrap_or_default();
         // WAVE_FORMAT_EXTENSIBLE: the real tag opens the sub-format GUID after 8 more bytes.
         if tag == 0xFFFE {
-            tag = u16le(extra, 8)?;
+            tag = u16le(extra, 6)?; // validBits(2), channelMask(4), then the GUID, whose first word is the tag
         }
         Some(AudioFormat {
             tag,

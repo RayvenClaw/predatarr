@@ -80,6 +80,9 @@ describe("videoFamily", () => {
     expect(audioName("mp4a.40.2")).toBe("AAC");
     expect(audioName("ac-3")).toBe("Dolby Digital (AC-3)");
     expect(audioName("ec-3")).toBe("Dolby Digital Plus (E-AC-3)");
+    expect(audioName("dtsc")).toBe("DTS");
+    expect(audioName("dtsh")).toBe("DTS");
+    expect(audioName("dtsl")).toBe("DTS-HD Master Audio");
     expect(audioName("opus")).toBe("Opus");
     expect(audioName("weird")).toBe("weird");
   });
@@ -273,6 +276,19 @@ describe("AC-3 converted on the server", () => {
       audio: null,
       missing: ["Dolby Digital Plus (E-AC-3)"],
     });
+  });
+
+  it("does the same for DTS, which no browser's Media Source accepts", async () => {
+    for (const codec of ["dtsc", "dtsh", "dtsl"]) {
+      const dts: Audio = { ...ac3, codec };
+      // The browser knows none of the DTS names; FLAC it plays.
+      const p = await checkPlayability(film([dts, aac, copy]), lacking("dts"));
+      expect(p).toMatchObject({ kind: "ok", audio: 2, fellBackFrom: null, missing: [] });
+      expect(p.kind === "ok" && p.tracks.map((t) => t.index)).toEqual([2, 1]);
+    }
+    const dts: Audio = { ...ac3, codec: "dtsc" };
+    const none = await checkPlayability(film([dts]), lacking("dts"));
+    expect(none).toMatchObject({ kind: "ok", audio: null, missing: ["DTS"] });
   });
 
   it("names a copy for what it is", () => {

@@ -761,6 +761,10 @@ pub fn audio_info(entry: &[u8], kind: [u8; 4]) -> Result<EntryInfo, Mp4Error> {
                     format!("mp4a.40.{}", codec::aac_object_type(&asc)?)
                 }
                 0x69 | 0x6B => format!("mp4a.{oti:02X}"),
+                // MPEG-4 Systems object types for DTS core, DTS-HD high resolution and master audio.
+                0xA9 => "dtsc".to_owned(),
+                0xAA => "dtsh".to_owned(),
+                0xAB => "dtsl".to_owned(),
                 _ => return Err(Mp4Error::Unsupported("audio codec in mp4a")),
             }
         }
@@ -772,6 +776,9 @@ pub fn audio_info(entry: &[u8], kind: [u8; 4]) -> Result<EntryInfo, Mp4Error> {
             need(kids, b"dec3", "no dec3")?;
             "ec-3".to_owned()
         }
+        // DTS (ETSI TS 102 114 Annex E). Muxers that skip `ddts` (ffmpeg's QuickTime writer) are read all the same:
+        // the frame length then comes from the sample durations.
+        b"dtsc" | b"dtsh" | b"dtsl" => String::from_utf8_lossy(&kind).into_owned(),
         b"Opus" => {
             need(kids, b"dOps", "no dOps")?;
             "opus".to_owned()
@@ -916,6 +923,36 @@ mod tests {
         let f = parsed(MP4_H264_END).await;
         let ac3 = &f.tracks[2];
         assert_eq!(audio_info(&ac3.entry, ac3.entry_kind).unwrap().codec_string, "ac-3");
+    }
+
+    #[tokio::test]
+    async fn dts_is_read_from_ffmpegs_esds_form_and_from_the_iso_form() {
+        // ffmpeg writes DTS as `mp4a` with an `esds` of object type 0xA9 (MPEG-4 Systems: DTS core).
+        let f = parsed(include_bytes!("../../tests/fixtures/mp4/h264_dts.mp4")).await;
+        let a = f.tracks.iter().find(|t| &t.handler == b"soun").unwrap();
+        assert_eq!(audio_info(&a.entry, a.entry_kind).unwrap().codec_string, "dtsc");
+        // Annex E: `dtsc`, `dtsh`, `dtsl` with a `ddts` box, which this crate's own writer makes.
+        let stream = include_bytes!("../../tests/fixtures/dts/s51_48.dts");
+        let track = crate::remux::mkv::Track {
+            number: 1,
+            uid: 0,
+            kind: crate::remux::mkv::TrackKind::Audio,
+            codec_id: "A_DTS".into(),
+            codec_private: Vec::new(),
+            language: "und".into(),
+            name: String::new(),
+            default: true,
+            forced: false,
+            default_duration_ns: None,
+            video: None,
+            audio: Some(crate::remux::mkv::AudioInfo { sample_rate: 48_000.0, channels: 6, bit_depth: None }),
+            header_strip: None,
+            zlib: false,
+            unsupported: None,
+        };
+        let e = codec::audio_entry(&track, Some(stream)).unwrap();
+        let info = audio_info(&e.sample_entry, *b"dtsc").unwrap();
+        assert_eq!((info.codec_string.as_str(), info.channels, info.sample_rate), ("dtsc", 6, 48_000));
     }
 
     #[tokio::test]

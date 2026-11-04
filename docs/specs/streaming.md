@@ -1818,7 +1818,7 @@ decodes the track and hands the browser FLAC. This section covers the decoder (`
 describing DTS tracks in the containers and the FLAC copy follow in a second step, with the §21
 mechanism unchanged.
 
-### 25.1 Decisions
+### 26.1 Decisions
 
 - **The core only.** ETSI TS 102 114's core (DTS Coherent Acoustics) is decoded; everything after
   it in a frame is skipped: XCh (6.1), X96, XXCH, and the extension substream that carries XLL (DTS-HD
@@ -1861,7 +1861,7 @@ mechanism unchanged.
   past the frame. After an error the decoder forgets its history (filter bank, LFE, prediction), so
   the next frame starts clean.
 
-### 25.2 Decoder
+### 26.2 Decoder
 
 `src/codec/dts`, from ETSI TS 102 114 V1.6.1 §5 and Annexes C and D: bit stream header, primary
 audio coding header (SEL, ADJ), subframes and subsubframes, side information (prediction modes and
@@ -1884,14 +1884,14 @@ C.3.7 by 64 and by 128.
 - **No unsafe code.** Indexing is on fixed arrays with validated or masked indices; the buffers live
   in the decoder; a frame allocates only its output.
 
-### 25.3 What a frame needs from the one before
+### 26.3 What a frame needs from the one before
 
 The filter bank keeps 512 samples of history, the LFE interpolation up to 7 decimated samples (448
 samples), and ADPCM prediction the last 4 subband samples of each subband when HFLAG says so. All of
 it fits in one frame of 512 or more samples, so a converted segment will start by decoding the last
 frame of the segment before and dropping its sound, exactly as §21.3 does for AC-3.
 
-### 25.4 Verification plan
+### 26.4 Verification plan
 
 - `tests/fixtures/dts`: streams from ffmpeg 8.1's experimental `dca` encoder (stereo and 5.1 with
   LFE, 44.1 and 48 kHz, a few bit rates) and ffmpeg's decode of each, compared within 2/32768.
@@ -1903,7 +1903,7 @@ frame of the segment before and dropping its sound, exactly as §21.3 does for A
 - `random_frames_never_panic`: damaged frames into the decoder.
 - Speed: decode time per frame of 5.1 at 48 kHz, in debug and release builds, against real time.
 
-### 25.5 Results and what is left silent (phase 1, the decoder)
+### 26.5 Results and what is left silent (phase 1, the decoder)
 
 Measured 2026-11-03 against ffmpeg 8.1.3:
 
@@ -1939,6 +1939,79 @@ Measured 2026-11-03 against ffmpeg 8.1.3:
 - Not verified: ADPCM and VQ (no tables), 32 and 16 kHz and the 22.05 and 24 kHz rates against a real
   stream (generated ones only), termination frames, CPF with real CRCs, the little-endian form against a real
   file (byte-swapped copies of ours), 6.1 and 7.1 channels (refused), a real DTS-HD MA or DVD stream.
+
+### 26.6 Playing it (phase 2: containers, conversion, browser)
+
+Decisions, in the order of the data:
+
+- **Containers describe DTS tracks** so that `Stream` lists them: Matroska `A_DTS` and `A_DTS/LOSSLESS`
+  (DTS-HD MA keeps its core in front of the extension in every block), MP4 `dtsc`, `dtsh`, `dtsl` and
+  ffmpeg's form (`mp4a` with an `esds` of object type 0xA9, 0xAA, 0xAB), MPEG-TS stream types 0x82, 0x85,
+  0x86, 0xA2 and private data with the DTS descriptor 0x7B, AVI format tag 0x2001. `dtse` (DTS Express, no
+  core) and FLV are left out. The codec string of the original is `dtsc`, `dtsh` or `dtsl`: no browser answers
+  yes to `audio/mp4; codecs="dtsc"` in Media Source, so the page (§12.2) always prefers the converted copy, and
+  names the original "DTS" in a message ("DTS-HD Master Audio" for `dtsl`).
+- **The sample entry** the stream builds for MKV, TS and AVI is a `dtsc`/`dtsl` entry with a `ddts` box
+  (Annex E.2.2.3) read from the first core frame: rate, bit rate, FrameDuration, LFE, CoreLayout,
+  CoreSize, ChannelLayout. The converter takes the frame length (512, 1024, 2048 or 4096) from that box;
+  for an MP4 that has none it takes the first sample's duration. The channel count of a DTS sample entry
+  is wrong in many files (ffmpeg's MP4 form says 1), so MP4 and AVI read channels and rate from the first
+  frame's header.
+- **Frames.** A container sample is a core frame, optionally followed by extension substreams (sync
+  0x64582025, length from its header, Annex 7.5.2); the converter decodes the core and lets the rest
+  lie. MPEG-TS access units are cut at the core sync words with the extension skipped by its length. AVI chunks
+  that cut frames are joined and cut again, believing a core header only when the next one follows it.
+- **FLAC lengths** 1024, 2048 and 4096 join 256 to 1536 in `flac.rs` (the header carries the length in
+  16 bits, and every length divides by 16 for the Rice partitions).
+- **The overlap.** A converted segment first decodes the frames of the segment before it. The filter bank
+  keeps 512 samples and the LFE interpolation up to 512, so one frame of 512 samples or more brings the
+  decoder to exactly the state it would be in; `dts_lead` asks for `ceil(512 / block) + 1` frames (2 for
+  the usual 512-sample frames, 3 for 256, 2 for 1024 to 4096). `a_dts_fragment_primed_with_the_frames_before_it_converts_like_the_whole_stream`
+  shows one frame of lead gives bytes identical to converting from the start, and none does not.
+  ADPCM history would add four subband samples, which the next frame's HFLAG resets or the first
+  lead frame supplies; it only matters once the tables exist.
+- **Silence is counted, by cause.** A frame that cannot be decoded plays as silence of its length, as for
+  AC-3. `audioconv::Stats` counts, per `Stream`, frames with sound, frames silent because the decoder lacks
+  ADPCM or VQ tables (`DtsError::NeedsTable`), and frames silent for any other reason (damage, another
+  length or rate than the track's). The first missing-table frame of a stream logs one line at info
+  level, without a name ("DTS sound uses a code book this decoder lacks ... play as silence"); `Stream::conversion_stats()`
+  returns the three numbers for tests and for a later diagnostics endpoint. Not added to the HTTP API.
+
+As built: `src/remux/codec.rs` (`ddts`, `A_DTS` entries, `frame_samples`), `mp4.rs`/`mp4stream.rs`,
+`ts.rs`/`tscodec.rs` (`dts_units`)/`tsstream.rs`, `avistream.rs`, `audioconv.rs` (`Source::Dts`,
+`Stats`, `dts_span`, `dts_lead`, a `Layout` that now carries planes by role for every codec),
+`segmenter.rs`, `web/src/pages/watch/codec.ts`.
+
+Verification:
+
+- `tests/fixtures/{mkv/av1_dts.mkv, mp4/h264_dts.mp4, ts/h264_dts.ts, avi/h264_dts.avi}` (ffmpeg's `dca`
+  encoder, 5.1 at 768 kbit/s, a 440 Hz tone in all channels, recipe `tests/fixtures/dts/gen_containers.sh`):
+  `dts_tracks_get_a_converted_copy_in_every_container` opens each, checks the original is listed as `dts*` and
+  the copy as `flac` with 6 channels at 48 kHz, that every segment is the same bytes forward and when seeking
+  backwards, that there are FLAC frames, no frame silent for a missing table and at most 2 for any other
+  reason (a frame cut by a segment's end in AVI or TS).
+- audioconv unit tests: the overlap above; missing-table frames (ADPCM and VQ) and a damaged one become
+  silence of the right length and are counted apart; extension substreams and chunks cut anywhere are
+  re-framed; the `ddts` read-back.
+- `codec.rs`, `mp4.rs`, `ts.rs` tests: the `ddts` box field by field, MP4 in both forms, TS access units
+  with an extension substream behind the core.
+- Web: `checkPlayability` picks the FLAC copy for `dtsc`, `dtsh` and `dtsl` and still names the missing
+  codec when FLAC fails too.
+- A real Chromium plays the DTS film (`docs/specs/streaming-probe/ac3.cjs`, `FILM=DTS`, 2026-11-04): the
+  440 Hz tone comes out of the decoder at 441 Hz (-41 dB), and again after a seek into the next segment
+  (441 Hz, -36 dB); one entry in the audio menu, no CSP violation, no console error.
+
+What stays silent and what is unverified, after phase 2:
+
+- Frames that need ADPCM or high frequency VQ (§26.5). The film plays with holes: a stream that uses
+  prediction in many subbands is mostly silent. The count is in `Stream::conversion_stats()` and the info
+  log line; the page does not say so yet.
+- A real DVD or Blu-ray DTS stream (none was available), DTS-HD MA/HRA streams (only the core path is
+  exercised, by hand-built access units), the little-endian and 14-bit sync forms in containers, an MP4
+  with `dtsc`/`ddts` made by another muxer than this crate's own writer, DTS in FLV (not possible), Firefox
+  and Safari playing the copy through a real sound device.
+- Speed of a long run: 5.1 at 48 kHz decodes about 7 times faster than real time on one core in a debug
+  build (§26.5); a segment of ten seconds costs the decoder under 1.5 s in debug, far less in release.
 
 ## 27. Another screen: cast, AirPlay, player apps
 

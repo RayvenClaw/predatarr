@@ -55,6 +55,13 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 # 3i. E-AC-3 sound (spec 28): the same probe with the Dolby Digital Plus film. Start the demo with
 #     `-e DEMO_EAC3=1` and run the browser step with `-e FILM=EAC3 ... node /e2e/ac3.cjs`. Restart the demo first.
 
+# 3j. DTS sound (spec 26): the same probe with the DTS film (5.1 DTS at 768 kbit/s in MKV, ffmpeg's dca encoder).
+#     Start the demo with `-e DEMO_DTS=1` and run the browser step with `-e FILM=DTS ... node /e2e/ac3.cjs`.
+#     2026-11-04, Chromium of the Playwright image: no `dtsc` in Media Source, the player asks for the
+#     converted track, the 440 Hz tone comes out at 441 Hz (-41 dB), and again after a seek into the next
+#     segment (441 Hz, -36 dB), one entry in the audio menu, no CSP violation, no console error. Restart the
+#     demo first.
+
 # 3h. The files of a release (spec 22): a shelf of a book, pictures and files nobody opens is listed, a
 #     picture opens and steps on, the book is read as text, and of two films the second is picked from the
 #     list. Same docker run as 3c with `node /e2e/files.cjs`. Restart the demo first.

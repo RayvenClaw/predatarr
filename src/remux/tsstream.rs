@@ -119,6 +119,7 @@ fn audio_frames(codec: Codec, data: &[u8]) -> Vec<es::Frame> {
         Codec::Aac => es::adts_frames(data).0,
         Codec::Ac3 => es::ac3_frames(data).0,
         Codec::Eac3 => es::eac3_units(data).0,
+        Codec::Dts => es::dts_units(data).0,
         Codec::Mp3 => es::mp3_frames(data).0,
         _ => Vec::new(),
     }
@@ -129,6 +130,7 @@ fn audio_format(codec: Codec, data: &[u8]) -> (Vec<es::Frame>, Option<es::AudioF
         Codec::Aac => es::adts_frames(data),
         Codec::Ac3 => es::ac3_frames(data),
         Codec::Eac3 => es::eac3_units(data),
+        Codec::Dts => es::dts_units(data),
         Codec::Mp3 => {
             let (f, m, layer) = es::mp3_frames(data);
             (f, if layer == Some(3) { m } else { None })
@@ -235,7 +237,9 @@ impl TsStream {
         let mut audio = Vec::new();
         let mut audio_streams = Vec::new();
         for s in tables.streams.iter().filter(|s| !s.is_video()) {
-            if audio.len() >= MAX_AUDIO || !matches!(s.codec, Codec::Aac | Codec::Ac3 | Codec::Eac3 | Codec::Mp3) {
+            if audio.len() >= MAX_AUDIO
+                || !matches!(s.codec, Codec::Aac | Codec::Ac3 | Codec::Eac3 | Codec::Dts | Codec::Mp3)
+            {
                 continue;
             }
             let mut bytes = Vec::new();
@@ -248,6 +252,7 @@ impl TsStream {
                 Codec::Aac => "A_AAC",
                 Codec::Ac3 => "A_AC3",
                 Codec::Eac3 => "A_EAC3",
+                Codec::Dts => "A_DTS",
                 _ => "A_MPEG/L3",
             };
             let lang = s.language.as_deref().unwrap_or("und");

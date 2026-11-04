@@ -286,11 +286,18 @@ fn audio_choice(
     let codec_id = match f.tag {
         0x55 => "A_MPEG/L3",
         0xFF => "A_AAC",
+        // DTS (core; DTS-HD extension bytes after it are ignored).
+        0x2001 => "A_DTS",
         0x2000 => {
             // E-AC-3 travels under the AC-3 tag: the bitstream id says which.
             if first_frame.and_then(|b| b.get(5)).is_some_and(|b| b >> 3 > 10) { "A_EAC3" } else { "A_AC3" }
         }
         _ => return None,
+    };
+    // The WAVEFORMATEX of a DTS track often lies about channels and rate; the frame header does not.
+    let (rate, channels) = match (codec_id, first_frame.and_then(|b| crate::codec::dts::parse_header(b).ok())) {
+        ("A_DTS", Some(h)) => (h.sample_rate, u32::try_from(h.channels()).ok()?),
+        _ => (f.rate, u32::from(f.channels)),
     };
     let track = Track {
         number: 0,
@@ -304,7 +311,7 @@ fn audio_choice(
         forced: false,
         default_duration_ns: None,
         video: None,
-        audio: Some(AudioInfo { sample_rate: f64::from(f.rate), channels: u32::from(f.channels), bit_depth: None }),
+        audio: Some(AudioInfo { sample_rate: f64::from(rate), channels, bit_depth: None }),
         header_strip: None,
         zlib: false,
         unsupported: None,

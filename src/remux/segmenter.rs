@@ -172,7 +172,10 @@ impl MkvStream {
             self.index.tracks.iter().filter(|t| t.kind == TrackKind::Audio && codec::is_supported(t)).collect();
         tracks.sort_by_key(|t| !t.default);
         for t in tracks {
-            let first = match (&first_cluster, matches!(t.codec_id.as_str(), "A_AC3" | "A_EAC3")) {
+            let first = match (
+                &first_cluster,
+                matches!(t.codec_id.as_str(), "A_AC3" | "A_EAC3" | "A_DTS" | "A_DTS/LOSSLESS"),
+            ) {
                 (Some(c), true) => parse_cluster(c, &[self.rule(t)])?.into_iter().next().map(|f| f.data),
                 _ => None,
             };
@@ -769,6 +772,8 @@ pub struct Stream {
     /// The last frames of recent segments, by source track and segment: sequential playing then
     /// reads no earlier segment again.
     tails: Mutex<VecDeque<Tail>>,
+    /// What the conversion of sound has made of its frames so far.
+    stats: Arc<audioconv::Stats>,
 }
 
 impl Stream {
@@ -781,7 +786,7 @@ impl Stream {
             audio.push(AudioChoice { track: choice.track.clone(), entry });
             converted.push(Some(Converted { source, target }));
         }
-        Stream { inner: Box::new(backend), audio, converted, tails: Mutex::new(VecDeque::new()) }
+        Stream { inner: Box::new(backend), audio, converted, tails: Mutex::new(VecDeque::new()), stats: Arc::default() }
     }
 
     /// Sniffs the first bytes and opens the backend for the format.
@@ -905,10 +910,16 @@ impl Stream {
         if let Some(at) = fragments.iter().position(|f| f.track_id == AUDIO_TRACK_ID) {
             let tail = self.tail_before(source, n).await;
             let fragment = fragments.swap_remove(at);
-            fragments.push(audioconv::convert(fragment, tail, target).await?);
+            fragments.push(audioconv::convert(fragment, tail, target, Arc::clone(&self.stats)).await?);
             fragments.sort_by_key(|f| f.track_id);
         }
         media_segment(n, &fragments)
+    }
+
+    /// How many frames of converted sound have been made, and how many of them are silence for a missing DTS table or
+    /// for any other reason (docs/specs/streaming.md §26).
+    pub fn conversion_stats(&self) -> (u64, u64, u64) {
+        self.stats.snapshot()
     }
 
     pub fn subtitle_tracks(&self) -> Vec<Track> {
@@ -1248,6 +1259,45 @@ mod tests {
                 assert!(seeking.segment(n, Some(last)).await.unwrap() == forward[n], "{name}: segment {n}");
             }
             assert!(forward.iter().any(|seg| seg.windows(2).any(|w| w == [0xFF, 0xF8])), "{name}: FLAC frames");
+        }
+    }
+
+    /// DTS gets its FLAC copy (docs/specs/streaming.md §26): MKV (`A_DTS`), MP4 (`mp4a` with object type 0xA9),
+    /// MPEG-TS (stream type 0x06 or 0x82) and AVI (tag 0x2001), the same bytes forward and seeking, one FLAC
+    /// frame of 512 samples for each core frame, none of them silent for a missing table or damage.
+    #[tokio::test]
+    async fn dts_tracks_get_a_converted_copy_in_every_container() {
+        const MKV: &[u8] = include_bytes!("../../tests/fixtures/mkv/av1_dts.mkv");
+        const MP4: &[u8] = include_bytes!("../../tests/fixtures/mp4/h264_dts.mp4");
+        const TS: &[u8] = include_bytes!("../../tests/fixtures/ts/h264_dts.ts");
+        const AVI: &[u8] = include_bytes!("../../tests/fixtures/avi/h264_dts.avi");
+        for (name, bytes) in [("mkv", MKV), ("mp4", MP4), ("ts", TS), ("avi", AVI)] {
+            let s = Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap();
+            let last = s.audio().len().checked_sub(1).unwrap_or_else(|| panic!("{name}: no audio track"));
+            let source = s.converted_from(last).unwrap_or_else(|| panic!("{name}: a converted track"));
+            assert!(s.audio()[source].entry.codec_string.starts_with("dts"), "{name}");
+            assert_eq!(s.audio()[last].entry.codec_string, "flac", "{name}");
+            assert_eq!(s.audio()[last].track.audio.as_ref().map(|a| (a.channels, a.sample_rate)), Some((6, 48_000.0)));
+            let init = s.init_segment(Some(last)).unwrap();
+            assert!(init.windows(4).any(|w| w == b"fLaC") && init.windows(4).any(|w| w == b"dfLa"), "{name}");
+
+            let count = s.segment_count();
+            let mut forward = Vec::new();
+            for n in 0..count {
+                forward.push(s.segment(n, Some(last)).await.unwrap());
+            }
+            let seeking = Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap();
+            for n in (0..count).rev() {
+                assert!(seeking.segment(n, Some(last)).await.unwrap() == forward[n], "{name}: segment {n}");
+            }
+            assert!(forward.iter().any(|seg| seg.windows(2).any(|w| w == [0xFF, 0xF8])), "{name}: FLAC frames");
+            let (sound, missing_table, other) = s.conversion_stats();
+            assert!(
+                sound > 150 && missing_table == 0,
+                "{name}: {sound} frames with sound, {missing_table} without a table"
+            );
+            // AVI chunks and TS packets can cut a frame at a segment's end: a few are lost, none is torn.
+            assert!(other <= 2, "{name}: {other} silent frames");
         }
     }
 

@@ -25,6 +25,7 @@ const H264: &[u8] = include_bytes!("../tests/fixtures/mkv/h264_aac_ac3_srt.mkv")
 const AV1_DUAL: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_two_audio_srt.mkv");
 const AV1_AC3: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_ac3.mkv");
 const AV1_EAC3: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_eac3.mkv");
+const AV1_DTS: &[u8] = include_bytes!("../tests/fixtures/mkv/av1_dts.mkv");
 const XVID: &[u8] = include_bytes!("../tests/fixtures/avi/xvid_mp3.avi");
 /// The first bytes of a PNG file: the browser is not asked to draw it, only the server to type it.
 const PICTURE: &[u8] = include_bytes!("../tests/fixtures/images/demo.png");
@@ -295,6 +296,7 @@ async fn main() {
     let xvid = post_film(&news, "xvid-", "Demo.Film.XviD.avi", XVID);
     let ac3 = post_film(&news, "ac3-", "Demo.Film.AV1.AC3.mkv", AV1_AC3);
     let eac3 = post_film(&news, "eac3-", "Demo.Film.AV1.EAC3.mkv", AV1_EAC3);
+    let dts = post_film(&news, "dts-", "Demo.Film.AV1.DTS.mkv", AV1_DTS);
     // A slow provider: every article takes this long.
     if let Some(ms) = std::env::var("DEMO_ARTICLE_MS").ok().and_then(|m| m.parse().ok()) {
         *news.body_delay.lock().unwrap() = std::time::Duration::from_millis(ms);
@@ -335,6 +337,10 @@ async fn main() {
     // probes count the releases, so the others leave it out.
     if std::env::var("DEMO_EAC3").is_ok() {
         releases.push(("Demo.Film.2020.1080p.WEB.AV1-EAC3", eac3));
+    }
+    // The DTS film likewise (DEMO_DTS, probe ac3.cjs with FILM=DTS).
+    if std::env::var("DEMO_DTS").is_ok() {
+        releases.push(("Demo.Film.2020.1080p.WEB.AV1-DTS", dts));
     }
     // A longer film from outside the repository (docs/specs/streaming-probe/subs_film.sh).
     if let Ok(path) = std::env::var("DEMO_FILM") {

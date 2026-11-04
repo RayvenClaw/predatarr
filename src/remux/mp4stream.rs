@@ -122,6 +122,28 @@ impl Mp4Stream {
                 channels: u32::from(info.channels),
                 bit_depth: None,
             });
+            let is_dts = info.codec_string.starts_with("dts");
+            // A DTS sample entry's channel count is often wrong (one, for ffmpeg's `esds` form): the frame header is not.
+            let mut head = [0u8; 16];
+            let at = t.samples.offset.first().copied().unwrap_or(0);
+            if is_dts
+                && let Ok(n) = src.read_at(at, &mut head).await
+                && let Ok(h) = crate::codec::dts::parse_header(head.get(..n).unwrap_or_default())
+            {
+                track.audio = Some(AudioInfo {
+                    sample_rate: f64::from(h.sample_rate),
+                    channels: u32::try_from(h.channels()).unwrap_or(2),
+                    bit_depth: None,
+                });
+            }
+            // The frame length of a codec whose frames the container does not announce: the first sample's
+            // duration (DTS, whose `ddts` box may be missing).
+            track.default_duration_ns = t.samples.dur.first().filter(|d| **d > 0 && is_dts).map(|d| {
+                u64::try_from(
+                    u128::from(*d).saturating_mul(1_000_000_000).checked_div(u128::from(t.timescale)).unwrap_or(0),
+                )
+                .unwrap_or(0)
+            });
             let entry =
                 Entry { sample_entry: t.entry.clone(), codec_string: info.codec_string, timescale: t.timescale };
             audio.push(AudioChoice { track, entry });

@@ -63,6 +63,8 @@ export function audioName(codec: string): string {
   if (c === "flac") return "FLAC";
   if (c === "ac-3") return "Dolby Digital (AC-3)";
   if (c === "ec-3") return "Dolby Digital Plus (E-AC-3)";
+  if (c === "dtsl") return "DTS-HD Master Audio";
+  if (c.startsWith("dts")) return "DTS";
   return codec;
 }
 

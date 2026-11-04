@@ -193,6 +193,12 @@ pub fn audio_entry(t: &Track, first_frame: Option<&[u8]>) -> Result<Entry, Codec
             dec3(first_frame.ok_or_else(|| bad("no frame to read the E-AC-3 header from"))?)?,
             "ec-3".to_owned(),
         ),
+        "A_DTS" | "A_DTS/LOSSLESS" => {
+            let first = first_frame.ok_or_else(|| bad("no frame to read the DTS header from"))?;
+            let lossless = t.codec_id == "A_DTS/LOSSLESS";
+            let h = crate::codec::dts::parse_header(first).map_err(|_| bad("DTS header"))?;
+            (if lossless { b"dtsl" } else { b"dtsc" }, ddts(&h)?, if lossless { "dtsl" } else { "dtsc" }.to_owned())
+        }
         other => return Err(CodecError::Unsupported(other.to_owned())),
     };
     Ok(Entry { sample_entry: audio_sample_entry(fourcc, channels, rate, &child)?, codec_string, timescale: rate })
@@ -390,13 +396,54 @@ fn dec3(frame: &[u8]) -> Result<Vec<u8>, CodecError> {
     Ok(simple_box(b"dec3", &body)?)
 }
 
+/// `ddts` (ETSI TS 102 114 Annex E.2.2.3) for a stream whose core frames look like `h`.
+fn ddts(h: &crate::codec::dts::Header) -> Result<Vec<u8>, CodecError> {
+    use crate::codec::dts::Speaker;
+    let layout = h.speakers().iter().fold(0u16, |m, s| {
+        m | match s {
+            Speaker::Mono | Speaker::Centre => 0x1,
+            Speaker::Left | Speaker::Right => 0x2,
+            Speaker::LeftSurround | Speaker::RightSurround => 0x4,
+            Speaker::Lfe => 0x8,
+            Speaker::Surround => 0x10,
+        }
+    });
+    let duration = match h.samples {
+        4096.. => 3u32,
+        2048.. => 2,
+        1024.. => 1,
+        _ => 0,
+    };
+    let bit_rate = h.bit_rate().unwrap_or(0);
+    let mut body = Vec::new();
+    body.extend_from_slice(&h.sample_rate.to_be_bytes());
+    body.extend_from_slice(&bit_rate.to_be_bytes()); // maxBitrate
+    body.extend_from_slice(&bit_rate.to_be_bytes()); // avgBitrate
+    body.push(16); // pcmSampleDepth
+    // FrameDuration(2) StreamConstruction(5) CoreLFEPresent(1) CoreLayout(6) CoreSize(14) StereoDownmix(1)
+    // RepresentationType(3) ChannelLayout(16) MultiAssetFlag(1) LBRDurationMod(1) ReservedBoxPresent(1) Reserved(5)
+    let core_layout = if matches!(h.amode, 1 | 3) { 31 } else { u32::from(h.amode) };
+    let word: u32 = (duration << 30)
+        | (1 << 25) // StreamConstruction 1: the core alone
+        | (u32::from(h.lfe()) << 24)
+        | (core_layout << 18)
+        | (u32::try_from(h.frame_bytes).unwrap_or(0).min(0x3FFF) << 4); // CoreSize; no downmix, representation 0
+    body.extend_from_slice(&word.to_be_bytes());
+    body.extend_from_slice(&layout.to_be_bytes());
+    body.push(0);
+    Ok(simple_box(b"ddts", &body)?)
+}
+
 /// Whether the track is one this module can describe.
 pub fn is_supported(t: &Track) -> bool {
     t.unsupported.is_none()
         && match t.kind {
             TrackKind::Video => matches!(t.codec_id.as_str(), "V_MPEG4/ISO/AVC" | "V_MPEGH/ISO/HEVC" | "V_AV1"),
             TrackKind::Audio => {
-                matches!(t.codec_id.as_str(), "A_AAC" | "A_MPEG/L3" | "A_OPUS" | "A_FLAC" | "A_AC3" | "A_EAC3")
+                matches!(
+                    t.codec_id.as_str(),
+                    "A_AAC" | "A_MPEG/L3" | "A_OPUS" | "A_FLAC" | "A_AC3" | "A_EAC3" | "A_DTS" | "A_DTS/LOSSLESS"
+                )
             }
             _ => false,
         }
@@ -620,6 +667,9 @@ pub fn frame_samples(t: &Track, frame: &[u8]) -> Option<u32> {
                 _ => 1536,
             })
         }
+        "A_DTS" | "A_DTS/LOSSLESS" => {
+            crate::codec::dts::parse_header(frame).ok().and_then(|h| u32::try_from(h.samples).ok())
+        }
         "A_OPUS" => opus_samples(frame),
         _ => None,
     }
@@ -671,6 +721,35 @@ mod frame_size_tests {
             zlib: false,
             unsupported: None,
         }
+    }
+
+    #[test]
+    fn a_dts_track_is_described_from_its_first_core_frame() {
+        let stream = include_bytes!("../../tests/fixtures/dts/s51_48.dts");
+        let mut t = track("A_DTS", &[]);
+        t.audio = Some(AudioInfo { sample_rate: 48_000.0, channels: 6, bit_depth: None });
+        let e = audio_entry(&t, Some(stream)).unwrap();
+        assert_eq!((e.codec_string.as_str(), e.timescale), ("dtsc", 48_000));
+        assert_eq!(&e.sample_entry[4..8], b"dtsc");
+        let ddts = e.sample_entry.windows(4).position(|w| w == b"ddts").unwrap();
+        let body = &e.sample_entry[ddts + 4..];
+        // 48 kHz, the 1411.2 kbit/s of the stream, 16 bits, then FrameDuration 0 (512), StreamConstruction 1,
+        // an LFE, layout 9 (3/2) and the core size (1884 bytes).
+        assert_eq!(u32::from_be_bytes(body[..4].try_into().unwrap()), 48_000);
+        assert_eq!(u32::from_be_bytes(body[4..8].try_into().unwrap()), 1_411_200);
+        assert_eq!(body[12], 16);
+        let word = u32::from_be_bytes(body[13..17].try_into().unwrap());
+        assert_eq!((word >> 30, (word >> 25) & 31, (word >> 24) & 1, (word >> 18) & 63), (0, 1, 1, 9));
+        assert_eq!((word >> 4) & 0x3FFF, 1884);
+        assert_eq!(u16::from_be_bytes(body[17..19].try_into().unwrap()), 0x1 | 0x4 | 0x2 | 0x8, "C, L R, Ls Rs, LFE");
+        assert_eq!(crate::remux::audioconv::ddts_samples(&e.sample_entry), Some(512));
+        let lossless = Track { codec_id: "A_DTS/LOSSLESS".into(), ..t.clone() };
+        assert_eq!(audio_entry(&lossless, Some(stream)).unwrap().codec_string, "dtsl");
+        assert!(audio_entry(&t, None).is_err(), "no frame, no header");
+        assert!(audio_entry(&t, Some(&stream[..8])).is_err());
+        assert!(is_supported(&t) && is_supported(&lossless));
+        assert_eq!(frame_samples(&t, stream), Some(512));
+        assert_eq!(frame_samples(&t, &[0; 20]), None);
     }
 
     #[test]

@@ -1,12 +1,14 @@
 // AC-3 sound in a browser without an AC-3 decoder (docs/specs/streaming.md §21): a real Chromium
 // plays an AV1 + 5.1 AC-3 film from the search page, the 440 Hz tone is measured after the decoder,
 // and it is still there after a seek. FILM=EAC3 plays the Dolby Digital Plus film instead (§34; start
-// the demo with DEMO_EAC3=1). Exit code 1 when a check fails.
+// the demo with DEMO_EAC3=1), FILM=DTS the DTS film (§26; DEMO_DTS=1). Exit code 1 when a check fails.
 const { chromium } = require("@playwright/test");
 const BASE = process.env.BASE || "http://127.0.0.1:18797";
 const EAC3 = process.env.FILM === "EAC3";
-const CODEC = EAC3 ? "ec-3" : "ac-3";
-const RELEASE = EAC3 ? "Demo.Film.2020.1080p.WEB.AV1-EAC3" : "Demo.Film.2020.1080p.WEB.AV1-AC3";
+const DTS = process.env.FILM === "DTS";
+const CODEC = DTS ? "dtsc" : EAC3 ? "ec-3" : "ac-3";
+const NAME = DTS ? "DTS" : EAC3 ? "EAC3" : "AC3";
+const RELEASE = "Demo.Film.2020.1080p.WEB.AV1-" + NAME;
 const fails = [];
 const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, extra === undefined ? "" : JSON.stringify(extra)); if (!ok) fails.push(what); };
 
@@ -50,7 +52,7 @@ const listen = () => { const a = window.__analyser; const b = new Float32Array(a
   const menu = await page.getByRole("menuitemradio").allInnerTexts().catch(() => []);
   check(menu.length <= 1 && menu.every((t) => /Converted on the server/.test(t)), "one entry for one sound", menu);
   await page.keyboard.press("Escape");
-  await page.screenshot({ path: "/shots/" + (EAC3 ? "eac3" : "ac3") + "-playing.png" });
+  await page.screenshot({ path: "/shots/" + NAME.toLowerCase() + "-playing.png" });
   await page.evaluate(() => { const e = document.querySelector("video"); e.currentTime = 4.2; return e.play(); });
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e.currentTime > 4.5 && !e.seeking; }, null, { timeout: 40000 });
   await page.waitForTimeout(500);

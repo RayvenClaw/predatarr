@@ -554,6 +554,40 @@ pub fn eac3_units(data: &[u8]) -> (Vec<Frame>, Option<AudioFormat>) {
     (units, format)
 }
 
+/// DTS access units: each core frame, with the extension substreams after it (DTS-HD) left out, since only
+/// the core is played (docs/specs/streaming.md §26). The format is the first core frame's.
+pub fn dts_units(data: &[u8]) -> (Vec<Frame>, Option<AudioFormat>) {
+    use crate::codec::dts::{CORE_SYNC, extension_len, parse_header};
+    let mut units = Vec::new();
+    let mut format = None;
+    let mut p = 0usize;
+    while let Some(rest) = data.get(p..) {
+        if rest.get(..4) != Some(&CORE_SYNC) {
+            p += 1;
+            continue;
+        }
+        let Ok(h) = parse_header(rest) else {
+            p += 1;
+            continue;
+        };
+        let Some(frame) = rest.get(..h.frame_bytes) else { break };
+        if format.is_none() {
+            let channels = h.channels();
+            format = Some(AudioFormat {
+                rate: h.sample_rate,
+                channels: u32::try_from(channels).unwrap_or(2),
+                config: Vec::new(),
+            });
+        }
+        units.push(Frame { data: frame.to_vec(), samples: u32::try_from(h.samples).unwrap_or(0) });
+        p += h.frame_bytes;
+        while let Some(n) = data.get(p..).and_then(extension_len) {
+            p += n;
+        }
+    }
+    (units, format)
+}
+
 const MP3_BITRATE_V1: [u32; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
 const MP3_BITRATE_V2: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 

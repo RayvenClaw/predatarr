@@ -6,9 +6,9 @@
 /// Samples per frame of AC-3: one syncframe.
 pub const BLOCK: usize = 1536;
 /// Frame lengths this encoder makes: an AC-3 syncframe, an MPEG audio frame of either kind (layer III:
-/// 1152 samples for MPEG-1, 576 for MPEG-2 and 2.5), and the 1, 2, 3 and 6 blocks of an E-AC-3 syncframe
-/// (256, 512, 768 and 1536).
-pub const BLOCKS: [usize; 6] = [256, 512, 576, 768, 1152, BLOCK];
+/// 1152 samples for MPEG-1, 576 for MPEG-2 and 2.5), the 1, 2, 3 and 6 blocks of an E-AC-3 syncframe
+/// (256, 512, 768 and 1536) and the 512 to 4096 samples of a DTS core frame.
+pub const BLOCKS: [usize; 9] = [256, 512, 576, 768, 1024, 1152, BLOCK, 2048, 4096];
 const BITS: u32 = 16;
 /// Partition orders tried; every length in [`BLOCKS`] divides by 16.
 const MAX_PARTITION_ORDER: u32 = 4;
