@@ -3,3 +3,6 @@
 # dbstat (/api/v1/ai/database) and JSON stay. tests/sqlite_build.rs holds this list to account.
 [env]
 LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_RTREE -USQLITE_SOUNDEX -USQLITE_ENABLE_LOAD_EXTENSION -DSQLITE_OMIT_LOAD_EXTENSION"
+# Test threads get 8 MiB instead of 2: the large async tests of the HTTP API (a whole streaming flow
+# in one test) keep their futures on the stack in a debug build, and one of them overflowed 2 MiB.
+RUST_MIN_STACK = "8388608"

@@ -19,6 +19,9 @@ web/coverage/
 docs/specs/indexer-proxy-probe/.probe-ca.pem
 .pnpm-store/
 
+core
+core.*
+
 # Local notes and assistant settings
 CLAUDE.md
 CLAUDE.local.md
