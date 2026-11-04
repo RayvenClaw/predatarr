@@ -226,6 +226,17 @@ pub async fn dispatch(
         }
     }
     if !present.is_empty() {
+        // Bazarr lacks none of the wanted subtitles. Where only unclear subtitle data stood
+        // between the item and its target, that settles it for the current file (SPEC §4.4).
+        let ids: Vec<i64> = present.iter().map(|i| i.id).collect();
+        let confirmed = crate::db::waivers::bazarr_confirms(&deps.db, &ids, now).await?;
+        if !confirmed.is_empty() {
+            tracing::info!(
+                instance = inst.id,
+                items = confirmed.len(),
+                "Bazarr confirmed subtitles the *arr data left unclear"
+            );
+        }
         let done: HashMap<i64, bool> = present.iter().map(|i| (i.id, true)).collect();
         conclude(deps, inst, settings, &present, &done, now).await?;
         let _ = events.send(Event::ItemsUpdated { instance_id: inst.id });

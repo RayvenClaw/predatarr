@@ -128,6 +128,8 @@ pub struct ItemRow {
     pub ignored_until: Option<i64>,
     pub ignore_reason: Option<String>,
     pub hunt_note: Option<String>,
+    /// Kinds a waiver took off the finding.
+    pub waived: i64,
     /// When the item was taken out of the hunt as an upgrade loop (read by `get` only).
     #[sqlx(default)]
     pub looped_at: Option<i64>,
@@ -155,7 +157,7 @@ const JOINS: &str = " CROSS JOIN instance n ON n.id = i.instance_id \
 
 const COLUMNS: &str = " AS status, COALESCE(f.kinds, 0) AS kinds, COALESCE(f.inferred, 0) AS inferred, f.blocked_reason, \
     f.warnings_json, f.target_id, f.evaluated_at, h.state AS hunt_state, h.attempts, h.last_searched_at, \
-    h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note";
+    h.cooldown_until, h.ignored_until, h.ignore_reason, h.note AS hunt_note, COALESCE(f.waived, 0) AS waived";
 
 fn push_from(qb: &mut QueryBuilder<Sqlite>) {
     qb.push(" FROM item i").push(JOINS).push(" WHERE 1 = 1");

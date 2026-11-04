@@ -4585,6 +4585,113 @@
         }
       }
     },
+    "/api/v1/instances/{id}/series/{series}/ignore": {
+      "put": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Ignore a whole series: its episodes now and the ones added later, until a date or for good.\nUndo with `DELETE`. An episode ignored on its own keeps that ignore while it lasts.",
+        "operationId": "put_series_ignore",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeriesIgnoreIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesIgnoreOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Undo a series' ignore.",
+        "operationId": "delete_series_ignore",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "series",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/sync": {
       "post": {
         "tags": [
@@ -5584,6 +5691,104 @@
             }
           },
           "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/waiver": {
+      "put": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set. Nothing\nwaived removes the waiver. The instance is evaluated again, as after a rule change.",
+        "operationId": "put_waiver",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaiverIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaiverState"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Remove an item's waiver: it is judged and hunted as any other again.",
+        "operationId": "delete_waiver",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
@@ -8392,6 +8597,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/series-ignores": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Every series ignored now, with when it ends.",
+        "operationId": "list_series_ignores",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SeriesIgnoreOut"
+                  }
                 }
               }
             }
@@ -18693,6 +18921,17 @@
             "$ref": "#/components/schemas/ReleaseCheckState",
             "description": "\"Is a fix out there?\": the last release check and whether one is running."
           },
+          "series_ignore": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SeriesIgnoreOut",
+                "description": "An episode's series is ignored, future episodes included (SPEC §4.5)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tags": {
             "type": "array",
             "items": {
@@ -18718,6 +18957,17 @@
               {
                 "$ref": "#/components/schemas/UpgradeLoop",
                 "description": "Imports of the hunt's grabs that did not fix the item, and whether they made an upgrade loop\nthe hunt now leaves alone. `None` while there are none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiver": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaiverOut",
+                "description": "What the hunt leaves alone for the item, if anything (SPEC §4.4)."
               },
               {
                 "type": "null"
@@ -18770,7 +19020,8 @@
           "monitored",
           "hunt_state",
           "attempts",
-          "has_poster"
+          "has_poster",
+          "waived"
         ],
         "properties": {
           "attempts": {
@@ -18893,6 +19144,13 @@
           },
           "title": {
             "type": "string"
+          },
+          "waived": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Kinds a waiver took off the finding (SPEC §4.4): `quality`, `audio`, `subtitle`."
           },
           "year": {
             "type": [
@@ -23940,6 +24198,82 @@
           "skip"
         ]
       },
+      "SeriesIgnoreIn": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 200 characters."
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds to ignore until; omit for \"forever\"."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SeriesIgnoreOut": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "series_arr_id",
+          "created_at",
+          "episodes"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "episodes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Episodes it covers now; later ones are added as the sync finds them."
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series_arr_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The Sonarr series id."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "until": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds the ignore ends; `null` for no end."
+          }
+        }
+      },
       "SeriesType": {
         "type": "string",
         "description": "What Sonarr calls a series' type; the target an episode gets may depend on it.",
@@ -26723,6 +27057,92 @@
           "streams_total": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "WaiverIn": {
+        "type": "object",
+        "properties": {
+          "accept_file": {
+            "type": "boolean",
+            "description": "Accept the current file as it is: it holds until the file changes."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Kinds the hunt leaves alone for good: `quality`, `audio`, `subtitle`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "At most 200 characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WaiverOut": {
+        "type": "object",
+        "required": [
+          "kinds",
+          "file_kinds",
+          "accepted_file",
+          "updated_at"
+        ],
+        "properties": {
+          "accepted_file": {
+            "type": "boolean",
+            "description": "The current file is accepted as it is."
+          },
+          "file_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Kinds waived while the current file stays; every kind when the file is accepted."
+          },
+          "file_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who waived for the file: `user`, or `bazarr` (it confirmed subtitles the *arr data left\nunclear)."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Kinds the hunt leaves alone for good: `quality`, `audio`, `subtitle`."
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "WaiverState": {
+        "type": "object",
+        "properties": {
+          "waiver": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaiverOut",
+                "description": "`null` when nothing is waived any more."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

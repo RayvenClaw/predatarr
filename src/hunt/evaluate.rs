@@ -6,6 +6,7 @@ use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::BoxError;
 use crate::db::library::{self as db, EvalRow, FindingRecord};
 use crate::db::outcomes::Cause;
+use crate::db::waivers;
 use crate::dub::{self, Knowledge, WHOLE_TITLE};
 use crate::lang::Lang;
 use crate::rules::{self, Facts, FileEvidence, Finding, Policy};
@@ -36,6 +37,8 @@ async fn run(deps: &Deps, instance_id: i64, scope: Option<&[i64]>, cause: Cause)
     let policy = Policy { monitored_only: settings.monitored_only, skip_unreleased: settings.skip_unreleased };
     let resolver = Resolver::load(&deps.db, instance_id).await?;
     let meta = Meta::from_cache(db::get_cache(&deps.db, instance_id).await?.as_ref());
+    // A file accepted as it was has changed since: it is judged as any other again.
+    waivers::clear_stale(&deps.db, instance_id).await?;
     let rows = match scope {
         None => db::eval_rows(&deps.db, instance_id).await?,
         Some(ids) => db::eval_rows_for(&deps.db, ids).await?,
@@ -117,10 +120,16 @@ pub fn compute(
         };
         let original = row.original_lang.as_deref().and_then(Lang::parse);
         let facts = Facts { monitored: row.monitored, available: row.available, original, file: file.as_ref() };
-        let (target_id, finding, target) = match resolver.resolve(&tags, SeriesType::of(row.series_type.as_deref())) {
+        let (target_id, mut finding, target) = match resolver.resolve(&tags, SeriesType::of(row.series_type.as_deref()))
+        {
             Resolved::Target(id, def) => (Some(id), rules::evaluate(Some(def), &facts, policy), Some(def)),
             Resolved::Excluded => (None, rules::evaluate(None, &facts, policy), None),
             Resolved::Unassigned => (None, Finding::excluded("no_target"), None),
+        };
+        // What a person waived for the item, or for its current file (SPEC §4.4).
+        let waived = match target {
+            Some(_) => rules::waive(&mut finding, waivers::in_force(row, file.as_ref())),
+            None => 0,
         };
         let (mut blocked, mut warnings) = match target {
             Some(t) => (
@@ -151,7 +160,8 @@ pub fn compute(
             blocked_reason: blocked,
             warnings_json: serde_json::to_string(&warnings).unwrap_or_else(|_| "[]".into()),
             media_info_missing: finding.status == rules::Status::Unknown && finding.trace.media_info_missing,
-            subs_unclear: finding.trace.subtitles_unclear,
+            subs_unclear: finding.trace.subtitles_unclear && finding.status != rules::Status::Ok,
+            waived,
         });
     }
     out
@@ -185,6 +195,9 @@ mod tests {
                 tags_json: "[]".into(),
                 series_type: None,
                 file_json: Some(file.clone()),
+                waiver_kinds: 0,
+                waiver_file_key: None,
+                waiver_file_kinds: 0,
             })
             .collect()
     }

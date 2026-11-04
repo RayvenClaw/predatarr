@@ -560,6 +560,87 @@ async fn an_original_language_set_here_wins_over_the_arr_and_survives_a_sync() {
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }
 
+/// SPEC §4.4: a waiver takes kinds off the finding for good, "accept this file" holds only while
+/// the file stays, and neither is an outcome the report counts as a fix.
+#[tokio::test]
+async fn a_waiver_takes_kinds_off_and_an_accepted_file_clears_when_it_changes() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    c.radarr(&server.uri(), target).await;
+    async fn item(c: &Ctx, q: &str) -> Value {
+        c.get(&format!("/api/v1/items?q={q}")).await.body["items"][0].clone()
+    }
+    let eng = item(&c, "Eng%20Only").await;
+    let eng_id = eng["id"].as_i64().unwrap();
+    assert_eq!((eng["status"].clone(), eng["kinds"].clone()), (json!("violation"), json!(["subtitle"])));
+    let path = format!("/api/v1/items/{eng_id}/waiver");
+
+    // Stop hunting subtitles: the finding is ok, shows what was waived, and the hunt skips it.
+    let put = c.send(Method::PUT, &path, json!({ "kinds": ["subtitle"], "note": "no subs exist" })).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    assert_eq!(put.body["waiver"]["kinds"], json!(["subtitle"]));
+    let eng = item(&c, "Eng%20Only").await;
+    assert_eq!((eng["status"].clone(), eng["waived"].clone()), (json!("ok"), json!(["subtitle"])));
+    let candidates = predatarr::db::hunts::candidates(&c.app.state.db, 1, predatarr::now()).await.unwrap();
+    assert!(candidates.iter().all(|x| x.item_id != eng_id), "a waived finding is not hunted");
+    let closed: Option<i64> = sqlx::query_scalar("SELECT fixed_by IS NOT NULL FROM item_outcome WHERE item_id = ?")
+        .bind(eng_id)
+        .fetch_optional(&c.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(closed, Some(0), "closed by a rule change, not credited as a fix");
+
+    // A file replaced by another one: the kind waiver stays.
+    sqlx::query("UPDATE item SET file_json = json_set(file_json, '$.file_id', 9001) WHERE id = ?")
+        .bind(eng_id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        c.send(Method::PUT, &format!("/api/v1/targets/{target}"), arr::spec_target()).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(item(&c, "Eng%20Only").await["status"], "ok");
+
+    // Accept the French file as it is (audio and the rest): ok until the file changes.
+    let fr = item(&c, "French%20Frozen").await;
+    let fr_id = fr["id"].as_i64().unwrap();
+    assert_eq!(fr["status"], "violation");
+    let fr_path = format!("/api/v1/items/{fr_id}/waiver");
+    let put = c.send(Method::PUT, &fr_path, json!({ "accept_file": true })).await;
+    assert_eq!((put.status, put.body["waiver"]["accepted_file"].clone()), (StatusCode::OK, json!(true)), "{}", put.raw);
+    assert_eq!(item(&c, "French%20Frozen").await["status"], "ok");
+    let detail = c.get(&format!("/api/v1/items/{fr_id}")).await.body;
+    assert_eq!(detail["waiver"]["file_source"], "user");
+    sqlx::query("UPDATE item SET file_json = json_set(file_json, '$.size', 4242) WHERE id = ?")
+        .bind(fr_id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(
+        c.send(Method::PUT, &format!("/api/v1/targets/{target}"), arr::spec_target()).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(item(&c, "French%20Frozen").await["status"], "violation", "a changed file is judged again");
+    assert!(c.get(&format!("/api/v1/items/{fr_id}")).await.body["waiver"].is_null(), "and the waiver is gone");
+
+    // Undo, validation and auth.
+    assert_eq!(c.send(Method::DELETE, &path, json!({})).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(item(&c, "Eng%20Only").await["status"], "violation");
+    assert_eq!(c.send(Method::DELETE, &path, json!({})).await.status, StatusCode::NOT_FOUND);
+    for body in
+        [json!({ "kinds": ["missing"] }), json!({ "kinds": ["x"] }), json!({ "note": "a\nb" }), json!({ "x": 1 })]
+    {
+        assert_eq!(c.send(Method::PUT, &path, body.clone()).await.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let nofile = item(&c, "Missing").await["id"].as_i64().unwrap();
+    let r = c.send(Method::PUT, &format!("/api/v1/items/{nofile}/waiver"), json!({ "accept_file": true })).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "no_file"));
+    let anon = c.app.send(req(Method::PUT, &path).body(json!({ "accept_file": true }).to_string())).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn only_settings_that_change_statuses_reevaluate() {
     let c = Ctx::new().await;
@@ -894,4 +975,135 @@ async fn assignments_by_series_type_are_stored_validated_and_read_back() {
         )
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+}
+
+/// Bazarr having the wanted subtitles settles an item that only unclear subtitle data kept
+/// unknown, for the current file (SPEC §4.4, docs/specs/bazarr.md §5).
+#[tokio::test]
+async fn bazarr_confirming_subtitles_settles_an_item_unclear_data_left_open() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let mut def = arr::spec_target();
+    def["accept"][1]["subtitles"]["source"] = json!("embedded");
+    let target = c.create_target(def.clone()).await;
+    c.radarr(&server.uri(), target).await;
+    sqlx::query(
+        "UPDATE item SET file_json = json_set(file_json, '$.embedded_subs', json('[{\"raw\":\"und\",\"lang\":null}]'))
+         WHERE title = 'Eng Only'",
+    )
+    .execute(&c.app.state.db)
+    .await
+    .unwrap();
+    def["undetermined_subtitles"] = json!("unknown");
+    assert_eq!(c.send(Method::PUT, &format!("/api/v1/targets/{target}"), def.clone()).await.status, StatusCode::OK);
+    let page = c.get("/api/v1/items?subs_unclear=true").await.body;
+    assert_eq!(page["items"][0]["status"], "unknown");
+    let id = page["items"][0]["id"].as_i64().unwrap();
+    // A clear violation is not touched: Bazarr's word only counts where the data was unclear.
+    let clear = c.get("/api/v1/items?q=French%20Frozen").await.body["items"][0]["id"].as_i64().unwrap();
+    let marked =
+        predatarr::db::waivers::bazarr_confirms(&c.app.state.db, &[id, clear], predatarr::now()).await.unwrap();
+    assert_eq!(marked, [id]);
+    assert_eq!(c.send(Method::PUT, &format!("/api/v1/targets/{target}"), def).await.status, StatusCode::OK);
+    assert_eq!(c.get(&format!("/api/v1/items/{id}")).await.body["item"]["status"], "ok");
+    assert_eq!(c.get(&format!("/api/v1/items/{id}")).await.body["waiver"]["file_source"], "bazarr");
+}
+
+/// SPEC §4.5: ignoring a series covers its episodes now and the ones a later sync adds, can end,
+/// and is undone as a whole without touching an episode's own ignore.
+#[tokio::test]
+async fn ignoring_a_series_covers_episodes_added_later_and_can_be_undone() {
+    use predatarr::db::library::{ItemRecord, upsert_items};
+    let c = Ctx::new().await;
+    // Stored directly: an instance made through the API starts a worker whose sync would delete
+    // the episodes this test adds by hand.
+    let id = arr::add_instance(&c.app.state, "sonarr", "http://127.0.0.1:9").await;
+    let db = &c.app.state.db;
+    let episode = |n: i64| ItemRecord {
+        kind: "episode",
+        arr_id: 500 + n,
+        series_arr_id: Some(77),
+        season: Some(1),
+        episode: Some(n),
+        title: "Ignored Show".into(),
+        sort_title: "ignored show".into(),
+        monitored: true,
+        available: true,
+        ..ItemRecord::default()
+    };
+    upsert_items(db, id, &[episode(1), episode(2)], predatarr::now()).await.unwrap();
+    async fn ep_id(c: &Ctx, inst: i64, n: i64) -> i64 {
+        sqlx::query_scalar("SELECT id FROM item WHERE instance_id = ? AND arr_id = ?")
+            .bind(inst)
+            .bind(500 + n)
+            .fetch_one(&c.app.state.db)
+            .await
+            .unwrap()
+    }
+    async fn ignored_until(c: &Ctx, item: i64) -> Option<i64> {
+        sqlx::query_scalar::<_, Option<i64>>("SELECT ignored_until FROM item_hunt WHERE item_id = ?")
+            .bind(item)
+            .fetch_optional(&c.app.state.db)
+            .await
+            .unwrap()
+            .flatten()
+    }
+    // Episode 2 is ignored on its own, for a week.
+    let own = predatarr::now() + 7 * 86_400;
+    predatarr::db::library::set_ignored(db, &[ep_id(&c, id, 2).await], Some(own), Some("mine")).await.unwrap();
+
+    let path = format!("/api/v1/instances/{id}/series/77/ignore");
+    let soon = predatarr::now() + 30 * 86_400;
+    let put = c.send(Method::PUT, &path, json!({ "until": soon, "reason": "not interested" })).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    assert_eq!((put.body["episodes"].clone(), put.body["until"].clone()), (json!(2), json!(soon)));
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 1).await).await, Some(soon));
+    assert_eq!(
+        ignored_until(&c, ep_id(&c, id, 2).await).await,
+        Some(own),
+        "an episode's own ignore stays while it lasts"
+    );
+
+    // A later sync adds episode 3: it is ignored with the series, and the detail says why.
+    upsert_items(db, id, &[episode(3)], predatarr::now()).await.unwrap();
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 3).await).await, Some(soon));
+    let detail = c.get(&format!("/api/v1/items/{}", ep_id(&c, id, 3).await)).await.body;
+    assert_eq!(detail["series_ignore"]["reason"], "not interested");
+    assert_eq!(detail["hunt"]["ignored_until"], soon);
+    let all = c.get("/api/v1/series-ignores").await.body;
+    assert_eq!((all[0]["title"].clone(), all[0]["episodes"].clone()), (json!("Ignored Show"), json!(3)));
+
+    // A person unignores episode 3 alone: a later sync leaves it unignored.
+    predatarr::db::library::set_ignored(db, &[ep_id(&c, id, 3).await], None, None).await.unwrap();
+    upsert_items(db, id, &[episode(3), episode(4)], predatarr::now()).await.unwrap();
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 3).await).await, None);
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 4).await).await, Some(soon));
+
+    // Undo: the series' ignore goes, the episode's own stays.
+    assert_eq!(c.send(Method::DELETE, &path, json!({})).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 1).await).await, None);
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 4).await).await, None);
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 2).await).await, Some(own));
+    assert_eq!(c.send(Method::DELETE, &path, json!({})).await.status, StatusCode::NOT_FOUND);
+    upsert_items(db, id, &[episode(5)], predatarr::now()).await.unwrap();
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 5).await).await, None, "nothing ignores new episodes any more");
+
+    // An ignore that ran out is forgotten by the next sync.
+    sqlx::query("INSERT INTO series_ignore (instance_id, series_arr_id, until, created_at) VALUES (?, 77, 5, 1)")
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+    upsert_items(db, id, &[episode(6)], predatarr::now()).await.unwrap();
+    assert!(c.get("/api/v1/series-ignores").await.body.as_array().unwrap().is_empty());
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 6).await).await, None);
+
+    // Validation, unknown series, auth.
+    for body in [json!({ "until": 5 }), json!({ "reason": "a\nb" }), json!({ "x": 1 })] {
+        assert_eq!(c.send(Method::PUT, &path, body.clone()).await.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let nope = c.send(Method::PUT, &format!("/api/v1/instances/{id}/series/9999/ignore"), json!({})).await;
+    assert_eq!(nope.status, StatusCode::NOT_FOUND);
+    let anon = c.app.send(req(Method::PUT, &path).body("{}".to_owned())).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }

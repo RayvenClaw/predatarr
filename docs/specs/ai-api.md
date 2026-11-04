@@ -96,7 +96,8 @@ The rest mirrors the GUI's read endpoints one to one: instances (with `preflight
 `formats`, `health`, `delay`, `extra-files`, `proxy-key`, `release-filter`), targets and
 `languages`, indexers (with `usage`, `stats` (both with the counters of the Usenet grab check,
 indexer-proxy §5.8), `answers`, `requests`, `cache`), items (with
-`facets`), the library (`/library`, its `facets` and one title with episodes and files,
+`facets`; an item shows `original_override` and `waiver`, SPEC §4.4; `?subs_unclear=true` lists
+the items unclear subtitle data decides), the library (`/library`, its `facets` and one title with episodes and files,
 library-browser spec), the database snapshot schedule (`/backup/schedule`: last run, size, error,
 snapshots kept), stats, history, outcomes, the backlog forecast, hunts, queue actions and entries, quality claims and their
 summary (queue-automation §10: what release names claimed against what the files were, the

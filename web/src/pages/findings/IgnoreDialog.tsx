@@ -7,6 +7,7 @@ import s from "./Findings.module.css";
 /** Ask for an optional reason and end date, then call `onConfirm`. */
 export function IgnoreDialog({
   count,
+  series,
   open,
   onOpenChange,
   onConfirm,
@@ -14,6 +15,8 @@ export function IgnoreDialog({
   error,
 }: {
   count: number;
+  /** Ignoring a whole series, future episodes included, instead of `count` items. */
+  series?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: (options: IgnoreOptions) => void;
@@ -42,8 +45,12 @@ export function IgnoreDialog({
     <Modal
       open={open}
       onOpenChange={onOpenChange}
-      title={`Ignore ${plural(count, "item")}`}
-      description="Ignored items stay visible under the Ignored status and are not hunted while ignored."
+      title={series ? "Ignore this series" : `Ignore ${plural(count, "item")}`}
+      description={
+        series
+          ? "Its episodes, and the ones added later, stay visible under the Ignored status and are not hunted while ignored."
+          : "Ignored items stay visible under the Ignored status and are not hunted while ignored."
+      }
       dirty={reason !== "" || !forever}
       busy={busy}
       footer={

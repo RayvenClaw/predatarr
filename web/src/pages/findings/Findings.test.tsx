@@ -416,6 +416,74 @@ describe("findings table actions", () => {
     });
   });
 
+  it("stops hunting a kind, or accepts the file, from the drawer", async () => {
+    const api = server({
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          ...DETAIL,
+          file: {
+            file_id: 5,
+            relative_path: "Movie 1 (2020)/Movie.1.mkv",
+            size: 1_073_741_824,
+            quality: { name: "Bluray-1080p", resolution: 1080, source: "bluray" },
+            cf_score: 0,
+            cutoff_not_met: false,
+            release_langs: [],
+            audio: [],
+            embedded_subs: [],
+            external_subs: [],
+          },
+          waiver: null,
+        },
+      },
+      "PUT /items/{id}/waiver": { status: 200, body: { waiver: null } },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    const save = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Save" });
+    expect(save.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByLabelText("Stop hunting subtitles"));
+    fireEvent.click(within(dialog).getByLabelText("Accept this file"));
+    fireEvent.click(save);
+    await waitFor(() => expect(api.find("PUT", "/items/1/waiver")).toHaveLength(1));
+    expect(api.find("PUT", "/items/1/waiver")[0]?.body).toEqual({
+      kinds: ["subtitle"],
+      accept_file: true,
+    });
+  });
+
+  it("ignores the whole series of an episode, future episodes included, and undoes it", async () => {
+    const ep = item(1, { media: "episode", series_arr_id: 9, season: 1, episode: 1 });
+    let ignored: unknown = null;
+    const api = server({
+      "GET /items/{id}": () => ({
+        status: 200,
+        body: { ...DETAIL, item: ep, series_ignore: ignored },
+      }),
+      "PUT /instances/{id}/series/{series}/ignore": () => {
+        ignored = {
+          instance_id: 1,
+          series_arr_id: 9,
+          until: null,
+          reason: null,
+          episodes: 3,
+          created_at: 1,
+        };
+        return { status: 200, body: ignored };
+      },
+      "DELETE /instances/{id}/series/{series}/ignore": () => ({ status: 204 }),
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: /Episode|Movie 1/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Ignore series…" }));
+    const ask = await screen.findByRole("dialog", { name: "Ignore this series" });
+    fireEvent.click(within(ask).getByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(api.find("PUT", "/instances/1/series/9/ignore")).toHaveLength(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Unignore series" }));
+    await waitFor(() => expect(api.find("DELETE", "/instances/1/series/9/ignore")).toHaveLength(1));
+  });
+
   it("says visibly what a bulk action did, skipped items included, and blocks a second one", async () => {
     server({ "POST /items/actions": { status: 200, body: { affected: 1 } } });
     renderFindings();

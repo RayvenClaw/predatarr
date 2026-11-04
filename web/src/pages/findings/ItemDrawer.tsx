@@ -38,6 +38,8 @@ import { OriginalLanguage } from "../../components/OriginalLanguage";
 import { HuntStateChip } from "../../components/HuntChips";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { ReleaseCheck } from "./ReleaseCheck";
+import { WaiverPanel } from "./WaiverPanel";
+import { SeriesIgnore } from "./SeriesIgnore";
 import s from "./Findings.module.css";
 
 type Tri = Schemas["Tri"];
@@ -393,6 +395,9 @@ function Body({ detail }: { detail: ItemDetail }) {
               </Button>
             )}
           </div>
+          {item.media === "episode" && item.series_arr_id != null && (
+            <SeriesIgnore item={item} detail={detail} />
+          )}
           <span className={ui.hint} role="status">
             {note}
           </span>
@@ -527,6 +532,10 @@ function Body({ detail }: { detail: ItemDetail }) {
           </Section>
         </>
       )}
+
+      <Section title="Leave it alone">
+        <WaiverPanel key={`${detail.item.id}-${detail.waiver?.updated_at ?? 0}`} detail={detail} />
+      </Section>
 
       <Section title="Hunt">
         <dl className={s.facts}>

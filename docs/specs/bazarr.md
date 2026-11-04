@@ -81,6 +81,10 @@ Runs in the instance worker, next to the *arr hunt. It sends nothing to the *arr
      allows them) → ask for exactly those subtitles.
    - **Present**: Bazarr lacks nothing but its profile keeps a wanted language → it has the file;
      only the *arr needs to look (step 5).
+     When the finding is `subs_unclear` (the *arr data could not show the subtitles, SPEC §4.2) this
+     also counts as Bazarr's word that they are there: the item gets a subtitle waiver for its
+     current file (source `bazarr`, SPEC §4.4) and turns ok, instead of waiting for the *arr to
+     see a file it never will.
    - **Profile mismatch**: the item's Bazarr profile has none of the wanted languages, or no
      profile → Bazarr will never fetch it. A failed attempt, note `bazarr_profile_mismatch`.
    - **Not in Bazarr**: unknown to Bazarr (not synced yet). A cooldown without a failed attempt,

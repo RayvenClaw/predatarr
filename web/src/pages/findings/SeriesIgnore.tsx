@@ -1,0 +1,80 @@
+/** Ignore the whole series of an episode, future episodes included, and undo it (SPEC §4.5). */
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { api, unwrap } from "../../api/client";
+import { keys, type ItemDetail } from "../../api/queries";
+import { Button, ErrorText, RelTime, ui } from "../../components/ui";
+import { IgnoreDialog } from "./IgnoreDialog";
+import type { IgnoreOptions } from "./actions";
+
+export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detail: ItemDetail }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const current = detail.series_ignore;
+  const path = { id: item.instance_id, series: item.series_arr_id ?? 0 };
+  const refresh = () => {
+    for (const key of [keys.items, keys.facets, keys.stats, ["item"], keys.instances])
+      void qc.invalidateQueries({ queryKey: key });
+  };
+  const ignore = useMutation({
+    mutationFn: (o: IgnoreOptions) =>
+      unwrap(
+        api.PUT("/api/v1/instances/{id}/series/{series}/ignore", {
+          params: { path },
+          body: { until: o.until, reason: o.reason },
+        }),
+      ),
+    onSuccess: () => {
+      setOpen(false);
+      refresh();
+    },
+  });
+  const undo = useMutation({
+    mutationFn: () =>
+      unwrap(api.DELETE("/api/v1/instances/{id}/series/{series}/ignore", { params: { path } })),
+    onSuccess: refresh,
+  });
+
+  return (
+    <div className={ui.actions}>
+      {current ? (
+        <>
+          <span className={ui.muted}>
+            Series ignored
+            {current.until ? (
+              <>
+                {" "}
+                until <RelTime at={current.until} upcoming />
+              </>
+            ) : (
+              ""
+            )}
+            {current.reason ? `: ${current.reason}` : ""}. Later episodes are ignored too.
+          </span>
+          <Button
+            size="sm"
+            busy={undo.isPending}
+            disabled={undo.isPending}
+            onClick={() => undo.mutate()}
+          >
+            Unignore series
+          </Button>
+        </>
+      ) : (
+        <Button size="sm" onClick={() => setOpen(true)}>
+          Ignore series…
+        </Button>
+      )}
+      <IgnoreDialog
+        count={1}
+        series
+        open={open}
+        onOpenChange={setOpen}
+        onConfirm={(o) => ignore.mutate(o)}
+        busy={ignore.isPending}
+        error={ignore.error}
+      />
+      <ErrorText error={undo.error} />
+    </div>
+  );
+}

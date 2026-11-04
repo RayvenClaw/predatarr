@@ -28,8 +28,10 @@ pub mod positions;
 pub mod probes;
 pub mod proxies;
 pub mod queue;
+pub mod series_ignore;
 pub mod titles;
 pub mod usenet;
+pub mod waivers;
 pub mod webhook;
 
 pub const DB_FILE: &str = "predatarr.db";

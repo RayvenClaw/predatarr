@@ -1380,6 +1380,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/series/{series}/ignore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Ignore a whole series: its episodes now and the ones added later, until a date or for good.
+         *     Undo with `DELETE`. An episode ignored on its own keeps that ignore while it lasts.
+         */
+        put: operations["put_series_ignore"];
+        post?: never;
+        /** Undo a series' ignore. */
+        delete: operations["delete_series_ignore"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/sync": {
         parameters: {
             query?: never;
@@ -1609,6 +1630,27 @@ export interface paths {
          */
         post: operations["release_check"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/items/{id}/waiver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set. Nothing
+         *     waived removes the waiver. The instance is evaluated again, as after a rule change.
+         */
+        put: operations["put_waiver"];
+        post?: never;
+        /** Remove an item's waiver: it is judged and hunted as any other again. */
+        delete: operations["delete_waiver"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2373,6 +2415,23 @@ export interface paths {
          *     is already finished is left as it is.
          */
         post: operations["search_stop"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/series-ignores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every series ignored now, with when it ends. */
+        get: operations["list_series_ignores"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6226,11 +6285,13 @@ export interface components {
             original_override?: string | null;
             /** @description "Is a fix out there?": the last release check and whether one is running. */
             release_check: components["schemas"]["ReleaseCheckState"];
+            series_ignore?: components["schemas"]["SeriesIgnoreOut"] | null;
             tags: string[];
             target?: components["schemas"]["TargetRef"] | null;
             /** @description The evaluation, recomputed now. */
             trace: components["schemas"]["Trace"];
             upgrade_loop?: components["schemas"]["UpgradeLoop"] | null;
+            waiver?: components["schemas"]["WaiverOut"] | null;
             warnings: string[];
         };
         ItemPage: {
@@ -6273,6 +6334,8 @@ export interface components {
             subs_embedded: string[];
             subs_external: string[];
             title: string;
+            /** @description Kinds a waiver took off the finding (SPEC §4.4): `quality`, `audio`, `subtitle`. */
+            waived: string[];
             /** Format: int64 */
             year?: number | null;
         };
@@ -8156,6 +8219,39 @@ export interface components {
         };
         /** @enum {string} */
         SequelMode: "library_only" | "filter" | "skip";
+        SeriesIgnoreIn: {
+            /** @description At most 200 characters. */
+            reason?: string | null;
+            /**
+             * Format: int64
+             * @description Unix seconds to ignore until; omit for "forever".
+             */
+            until?: number | null;
+        };
+        SeriesIgnoreOut: {
+            /** Format: int64 */
+            created_at: number;
+            /**
+             * Format: int64
+             * @description Episodes it covers now; later ones are added as the sync finds them.
+             */
+            episodes: number;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name?: string | null;
+            reason?: string | null;
+            /**
+             * Format: int64
+             * @description The Sonarr series id.
+             */
+            series_arr_id: number;
+            title?: string | null;
+            /**
+             * Format: int64
+             * @description Unix seconds the ignore ends; `null` for no end.
+             */
+            until?: number | null;
+        };
         /**
          * @description What Sonarr calls a series' type; the target an episode gets may depend on it.
          * @enum {string}
@@ -9176,6 +9272,33 @@ export interface components {
             running: components["schemas"]["StreamRow"][];
             streams_per_user: number;
             streams_total: number;
+        };
+        WaiverIn: {
+            /** @description Accept the current file as it is: it holds until the file changes. */
+            accept_file?: boolean;
+            /** @description Kinds the hunt leaves alone for good: `quality`, `audio`, `subtitle`. */
+            kinds?: string[];
+            /** @description At most 200 characters. */
+            note?: string | null;
+        };
+        WaiverOut: {
+            /** @description The current file is accepted as it is. */
+            accepted_file: boolean;
+            /** @description Kinds waived while the current file stays; every kind when the file is accepted. */
+            file_kinds: string[];
+            /**
+             * @description Who waived for the file: `user`, or `bazarr` (it confirmed subtitles the *arr data left
+             *     unclear).
+             */
+            file_source?: string | null;
+            /** @description Kinds the hunt leaves alone for good: `quality`, `audio`, `subtitle`. */
+            kinds: string[];
+            note?: string | null;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        WaiverState: {
+            waiver?: components["schemas"]["WaiverOut"] | null;
         };
         WebhookEntry: {
             /**
@@ -12697,6 +12820,76 @@ export interface operations {
             };
         };
     };
+    put_series_ignore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                series: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesIgnoreIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesIgnoreOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_series_ignore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                series: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     sync_instance: {
         parameters: {
             query?: never;
@@ -13285,6 +13478,82 @@ export interface operations {
                 };
             };
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_waiver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaiverIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaiverState"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_waiver: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15294,6 +15563,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_series_ignores: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesIgnoreOut"][];
                 };
             };
         };

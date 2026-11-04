@@ -160,6 +160,7 @@ export function item(id: number, over: Partial<ItemSummary> = {}): ItemSummary {
     hunt_state: "idle",
     attempts: 0,
     has_poster: false,
+    waived: [],
     ...over,
   };
 }

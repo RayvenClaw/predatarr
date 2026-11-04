@@ -152,6 +152,8 @@ pub struct ItemSummary {
     pub last_searched_at: Option<i64>,
     pub ignored_until: Option<i64>,
     pub has_poster: bool,
+    /// Kinds a waiver took off the finding (SPEC §4.4): `quality`, `audio`, `subtitle`.
+    pub waived: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -195,6 +197,7 @@ fn summary(row: &ItemRow, file: Option<&FileEvidence>) -> ItemSummary {
         last_searched_at: row.last_searched_at,
         ignored_until: row.ignored_until,
         has_poster: row.poster_path.is_some(),
+        waived: kinds::names(row.waived as u8).into_iter().map(str::to_owned).collect(),
     }
 }
 
@@ -342,6 +345,10 @@ pub struct ItemDetail {
     pub original_language: LanguageInfo,
     /// The original language set in predatarr for the movie or series, over what the *arr reports.
     pub original_override: Option<String>,
+    /// What the hunt leaves alone for the item, if anything (SPEC §4.4).
+    pub waiver: Option<super::overrides::WaiverOut>,
+    /// An episode's series is ignored, future episodes included (SPEC §4.5).
+    pub series_ignore: Option<super::overrides::SeriesIgnoreOut>,
     pub target: Option<TargetRef>,
     /// The evaluation, recomputed now.
     pub trace: Trace,
@@ -408,6 +415,13 @@ pub async fn get_item(
             raw: row.original_lang_raw.clone(),
         },
         original_override,
+        waiver: super::overrides::waiver_out(&st, row.id).await?,
+        series_ignore: match row.series_arr_id.filter(|_| row.kind == "episode") {
+            Some(series) => crate::db::series_ignore::get(&st.db, row.instance_id, series, crate::now())
+                .await?
+                .map(|s| super::overrides::SeriesIgnoreOut::of(s, Some(row.instance_name.clone()))),
+            None => None,
+        },
         target,
         trace,
         warnings,

@@ -229,6 +229,48 @@ and kept across every sync.
   `PUT /library/{id}/original-language`, body `{"language": "deu"}` or `{"language": null}`;
   any code §3.2 accepts. Audited; the instance is evaluated again. Item and library detail show
   it as `original_override` next to the *arr's value (also in the AI API).
+- **Waivers** (table `item_waiver`, migration 0080): what the hunt leaves alone for one item.
+  - *Kinds waived for good* (`quality`, `audio`, `subtitle`: "stop hunting subtitles, keep hunting
+    quality"). The evaluation takes them off the finding (`rules::waive`): a violation with nothing
+    left is ok, unless a check that was not waived could not tell (then unknown); an unknown item
+    that only unclear subtitle data kept open is ok when subtitles are waived. `missing` and
+    excluded findings are never waived.
+  - *Accept this file*: every kind waived for the current file, keyed by the *arr's file id and
+    size. When the file changes (a new import, a replaced file, a delete) the sync clears it
+    (`db::waivers::clear_stale`, before each evaluation) and the item is judged as any other.
+    Kinds waived for good survive a new file.
+  - Bazarr: when it lists none of the wanted subtitles as missing for an item whose finding only
+    unclear subtitle data decides (`subs_unclear`), the engine records a subtitle waiver for the
+    current file with source `bazarr`; the item turns ok, and a new file clears it.
+  - Because the waiver is applied inside the evaluation, the finding itself changes: the hunt
+    candidate query, the facets, counts, history and outcomes need no special case. A waiver that
+    turns a violation ok is a rule change to the outcome report, not a fix. `finding.waived` holds
+    the kinds taken off; items list them as `waived`. Ignore stays separate: it hides an item in any
+    status, a waiver changes what counts as a problem.
+  - `PUT /items/{id}/waiver` `{kinds, accept_file, note}` replaces the waiver (nothing waived
+    removes it; accepting a file needs one, else 409 `no_file`); `DELETE /items/{id}/waiver`
+    undoes it. Audited; the instance is evaluated again. `GET /items/{id}` shows `waiver` (also in
+    the AI API).
+
+### 4.5 Ignoring a whole series
+
+Ignore is per item (`item_hunt.ignored_until`, SPEC §5.4). A series can be ignored as a whole,
+future episodes included, with an optional end date and a reason (table `series_ignore`,
+migration 0081):
+
+- `PUT /instances/{id}/series/{series}/ignore` `{until?, reason?}` stores the ignore and gives
+  every episode of the series the same `ignored_until` and reason, flagged `series_ignored`. After
+  that every sync that adds or changes episodes gives the new ones the ignore too
+  (`db::series_ignore::apply`, one indexed lookup when no series is ignored). Everything that
+  reads an item's ignore (status `ignored`, candidates, rescans, forecast, the timer that wakes the
+  hunt when an ignore ends) therefore needs no second path.
+- An episode a person ignored on its own keeps its own end date and reason while it lasts; one a
+  person unignored on its own stays unignored through later syncs.
+- An ignore that ran out is forgotten at the next sync; the episodes' own `ignored_until` ends it
+  for them at the same moment.
+- `DELETE` on the same address undoes it: the episodes it ignored are hunted again; an ignore a
+  person placed on an episode stays. `GET /series-ignores` (also in the AI API) lists the ignores
+  in force; an episode's detail shows `series_ignore`. All audited.
 
 ## 5. Hunt engine
 

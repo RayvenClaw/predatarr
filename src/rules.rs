@@ -560,6 +560,44 @@ impl Finding {
     }
 }
 
+/// Every kind a waiver can take off: accepting the file waives them all.
+pub const WAIVABLE: u8 = kinds::QUALITY | kinds::AUDIO | kinds::SUBTITLE;
+
+/// Take the kinds `waived` off a finding (SPEC §4.4) and return those it took. A violation with
+/// nothing left is ok, unless a check it did not waive could not tell (it is unknown then). An
+/// unknown finding is ok when everything is waived (the file is accepted), or when unclear
+/// subtitle data alone decides it and subtitles are waived. Missing and excluded findings stay.
+pub fn waive(finding: &mut Finding, waived: u8) -> u8 {
+    let waived = waived & WAIVABLE;
+    if waived == 0 {
+        return 0;
+    }
+    match finding.status {
+        Status::Violation => {
+            let took = finding.kinds & waived;
+            finding.kinds &= !waived;
+            if finding.kinds == 0 {
+                let quality_unclear = finding.trace.quality.as_ref().is_some_and(|q| q.result == Tri::Unknown);
+                let languages_unclear = finding.trace.preferred.or(finding.trace.accept) == Some(Tri::Unknown);
+                let unclear = (quality_unclear && waived & kinds::QUALITY == 0)
+                    || (languages_unclear && waived & (kinds::AUDIO | kinds::SUBTITLE) == 0);
+                finding.status = if unclear && waived != WAIVABLE { Status::Unknown } else { Status::Ok };
+                finding.inferred = false;
+            }
+            took
+        }
+        Status::Unknown if waived == WAIVABLE => {
+            finding.status = Status::Ok;
+            WAIVABLE
+        }
+        Status::Unknown if finding.trace.subtitles_unclear && waived & kinds::SUBTITLE != 0 => {
+            finding.status = Status::Ok;
+            kinds::SUBTITLE
+        }
+        _ => 0,
+    }
+}
+
 /// What a subtitle language with unclear data counts as in one evaluation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unclear {
@@ -1092,6 +1130,48 @@ mod tests {
         assert!(serde_json::to_value(&t).unwrap().get("undetermined_subtitles").is_none());
         t.undetermined_subtitles = Some(UndeterminedSubtitles::Fail);
         assert_eq!(serde_json::to_value(&t).unwrap()["undetermined_subtitles"], "fail");
+    }
+
+    #[test]
+    fn waivers_take_kinds_off() {
+        let t = spec_target();
+        // Audio and quality: waiving subtitles changes nothing, waiving audio leaves quality.
+        let mut f = file("fre");
+        f.cutoff_not_met = true;
+        let mut r = eval(&t, Some(&f), "eng", true);
+        assert_eq!(waive(&mut r, kinds::SUBTITLE), 0);
+        assert_eq!(waive(&mut r, kinds::AUDIO), kinds::AUDIO);
+        assert_eq!(summary(&r), (Status::Violation, vec!["quality"], false));
+        assert_eq!(waive(&mut r, kinds::QUALITY), kinds::QUALITY);
+        assert_eq!(r.status, Status::Ok);
+        // A subtitle-only violation waived for subtitles is ok.
+        let mut r = eval(&t, Some(&file("eng")), "eng", true);
+        assert_eq!(waive(&mut r, kinds::SUBTITLE | kinds::MISSING), kinds::SUBTITLE);
+        assert_eq!(r.status, Status::Ok);
+        // Quality waived while the languages cannot be told: unknown, not ok.
+        let mut f = file("und");
+        f.cutoff_not_met = true;
+        let mut r = eval(&t, Some(&f), "eng", true);
+        assert_eq!(summary(&r), (Status::Violation, vec!["quality"], false));
+        waive(&mut r, kinds::QUALITY);
+        assert_eq!(r.status, Status::Unknown);
+        // Accepting the file waives everything, unknown included.
+        let mut r = eval(&t, Some(&file("und")), "eng", true);
+        assert_eq!(waive(&mut r, WAIVABLE), WAIVABLE);
+        assert_eq!(r.status, Status::Ok);
+        // Unknown only for unclear subtitle data: a subtitle waiver settles it.
+        let mut und = file("eng");
+        und.embedded_subs = Some(parse_track_list("und"));
+        let mut r = eval(&t, Some(&und), "eng", true);
+        assert_eq!(r.status, Status::Unknown);
+        assert!(r.trace.subtitles_unclear);
+        assert_eq!(waive(&mut r, kinds::AUDIO), 0);
+        assert_eq!(waive(&mut r, kinds::SUBTITLE), kinds::SUBTITLE);
+        assert_eq!(r.status, Status::Ok);
+        // Missing stays missing.
+        let mut r = eval(&t, None, "eng", true);
+        assert_eq!(waive(&mut r, WAIVABLE), 0);
+        assert_eq!(r.status, Status::Missing);
     }
 
     #[test]

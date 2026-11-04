@@ -496,6 +496,10 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         }
     }
     bulk.commit().await?;
+    // Episodes the sync added to an ignored series are ignored with it (SPEC §4.5).
+    if !items.is_empty() {
+        super::series_ignore::apply(db, instance_id, now).await?;
+    }
     Ok(changes)
 }
 
@@ -514,17 +518,25 @@ pub struct EvalRow {
     pub tags_json: String,
     pub series_type: Option<String>,
     pub file_json: Option<String>,
+    /// The item's waiver (`db::waivers`): kinds waived for good, and kinds waived while the file
+    /// with this key stays.
+    pub waiver_kinds: i64,
+    pub waiver_file_key: Option<String>,
+    pub waiver_file_kinds: i64,
 }
 
+/// The columns `EvalRow` reads, from `item i` and `item_waiver w`.
+const EVAL_COLUMNS: &str = "SELECT i.id, i.kind, i.arr_id, i.series_arr_id, i.season, i.monitored, i.available, \
+    i.quality_profile_id, i.original_lang, i.tags_json, i.series_type, i.file_json, \
+    COALESCE(w.kinds, 0) AS waiver_kinds, w.file_key AS waiver_file_key, \
+    COALESCE(w.file_kinds, 0) AS waiver_file_kinds \
+    FROM item i LEFT JOIN item_waiver w ON w.item_id = i.id";
+
 pub async fn eval_rows(db: &SqlitePool, instance_id: i64) -> Result<Vec<EvalRow>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT id, kind, arr_id, series_arr_id, season, monitored, available, quality_profile_id, original_lang,
-                tags_json, series_type, file_json
-         FROM item WHERE instance_id = ?",
-    )
-    .bind(instance_id)
-    .fetch_all(db)
-    .await
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{EVAL_COLUMNS} WHERE i.instance_id = ?")))
+        .bind(instance_id)
+        .fetch_all(db)
+        .await
 }
 
 /// Ids bound per statement when a lookup is by a list of ids.
@@ -534,11 +546,7 @@ const ID_CHUNK: usize = 500;
 pub async fn eval_rows_for(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<EvalRow>, sqlx::Error> {
     let mut out = Vec::with_capacity(item_ids.len());
     for chunk in item_ids.chunks(ID_CHUNK) {
-        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(
-            "SELECT id, kind, arr_id, series_arr_id, season, monitored, available, quality_profile_id,
-                    original_lang, tags_json, series_type, file_json
-             FROM item WHERE id IN (",
-        );
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("{EVAL_COLUMNS} WHERE i.id IN ("));
         let mut sep = q.separated(", ");
         for id in chunk {
             sep.push_bind(*id);
@@ -561,6 +569,8 @@ pub struct FindingRecord {
     pub media_info_missing: bool,
     /// Unclear subtitle data alone decides the status (`Trace::subtitles_unclear`).
     pub subs_unclear: bool,
+    /// The kinds a waiver took off (`rules::waive`).
+    pub waived: u8,
 }
 
 /// A finding as stored, to compare with a fresh evaluation.
@@ -575,6 +585,7 @@ struct StoredFinding {
     warnings_json: String,
     media_info_missing: bool,
     subs_unclear: bool,
+    waived: i64,
 }
 
 impl StoredFinding {
@@ -587,6 +598,7 @@ impl StoredFinding {
             && self.warnings_json == f.warnings_json
             && self.media_info_missing == f.media_info_missing
             && self.subs_unclear == f.subs_unclear
+            && self.waived == i64::from(f.waived)
     }
 }
 
@@ -626,7 +638,7 @@ async fn write_findings_in(
     cause: Cause,
 ) -> Result<(), sqlx::Error> {
     const COLS: &str = "SELECT f.item_id, f.target_id, f.status, f.kinds, f.inferred, f.blocked_reason, \
-                        f.warnings_json, f.media_info_missing, f.subs_unclear FROM finding f JOIN item i ON i.id = f.item_id";
+                        f.warnings_json, f.media_info_missing, f.subs_unclear, f.waived FROM finding f JOIN item i ON i.id = f.item_id";
     let stored: Vec<StoredFinding> = match scope {
         None => {
             sqlx::query_as(sqlx::AssertSqlSafe(format!("{COLS} WHERE i.instance_id = ?")))
@@ -656,12 +668,13 @@ async fn write_findings_in(
         }
         sqlx::query(
             "INSERT INTO finding (item_id, target_id, status, kinds, inferred, blocked_reason, warnings_json, evaluated_at,
-                                  media_info_missing, subs_unclear)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
+                                  media_info_missing, subs_unclear, waived)
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
              ON CONFLICT (item_id) DO UPDATE SET target_id = excluded.target_id, status = excluded.status,
                kinds = excluded.kinds, inferred = excluded.inferred, blocked_reason = excluded.blocked_reason,
                warnings_json = excluded.warnings_json, evaluated_at = excluded.evaluated_at,
-               media_info_missing = excluded.media_info_missing, subs_unclear = excluded.subs_unclear",
+               media_info_missing = excluded.media_info_missing, subs_unclear = excluded.subs_unclear,
+               waived = excluded.waived",
         )
         .bind(f.item_id)
         .bind(f.target_id)
@@ -673,6 +686,7 @@ async fn write_findings_in(
         .bind(now)
         .bind(f.media_info_missing)
         .bind(f.subs_unclear)
+        .bind(i64::from(f.waived))
         .bind(f.item_id)
         .execute(bulk.conn().await?)
         .await?;

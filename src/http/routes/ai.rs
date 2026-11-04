@@ -184,11 +184,16 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/retention", "", "How many days each kind of record (logs, statistics, history) is kept; null = forever."),
     (
         "/items",
-        "instance, status, kind, media, quality, audio_has, ..., limit, cursor (see /api/v1/openapi.json)",
+        "instance, status, kind, media, quality, audio_has, ..., subs_unclear, limit, cursor (see /api/v1/openapi.json)",
         "Library items with their findings.",
     ),
     ("/items/facets", "same filters as /items", "Counts per filter value."),
-    ("/items/{id}", "", "One item with files, findings and hunt history."),
+    (
+        "/items/{id}",
+        "",
+        "One item with files, findings and hunt history, what a person waived (`waiver`), its original language override and its series' ignore.",
+    ),
+    ("/series-ignores", "", "Series ignored as a whole, future episodes included, with when each ends."),
     (
         "/library",
         "instance, media=movie|series, q, monitored, status, genre, files=complete|missing|none, profile, sort, offset, limit=1-500",
@@ -342,6 +347,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/items"), get(items::list_items))
         .route(&format!("{BASE}/items/facets"), get(items::item_facets))
         .route(&format!("{BASE}/items/{{id}}"), get(items::get_item))
+        .route(&format!("{BASE}/series-ignores"), get(super::overrides::list_series_ignores))
         .route(&format!("{BASE}/stats"), get(items::stats))
         .route(&format!("{BASE}/stats/history"), get(history::history))
         .route(&format!("{BASE}/stats/outcomes"), get(outcomes::outcomes))
