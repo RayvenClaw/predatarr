@@ -46,13 +46,38 @@ export function HealthProblem({
   );
 }
 
-/** "Today: 12 of 100 searches · 3 downloads": what the indexer's daily limits have spent. */
+/** Where a limit's count is taken: the calendar day, the last 24 hours or the current hour. */
+const WINDOW: Record<string, string> = {
+  day: "today",
+  rolling: "in the last 24 hours",
+  hour: "this hour",
+};
+
+/**
+ * "Today: 12 of 100 searches · 3 downloads": what the indexer's limits have spent. With a rolling or
+ * hourly limit each count says over what window it is taken.
+ */
 export function usageText(
-  ix: Pick<Indexer, "queries_today" | "queries_per_day" | "grabs_today" | "grabs_per_day">,
+  ix: Pick<
+    Indexer,
+    | "queries_today"
+    | "queries_per_day"
+    | "queries_unit"
+    | "queries_used"
+    | "grabs_today"
+    | "grabs_per_day"
+    | "grabs_unit"
+    | "grabs_used"
+  >,
 ): string {
   const of = (limit: number | null | undefined) => (limit ? ` of ${formatCount(limit)}` : "");
+  const searches = ix.queries_unit === "day" ? ix.queries_today : ix.queries_used;
+  const downloads = ix.grabs_unit === "day" ? ix.grabs_today : ix.grabs_used;
+  if (ix.queries_unit === "day" && ix.grabs_unit === "day") {
+    return `Today: ${formatCount(searches)}${of(ix.queries_per_day)} searches · ${formatCount(downloads)}${of(ix.grabs_per_day)} downloads`;
+  }
   return (
-    `Today: ${formatCount(ix.queries_today)}${of(ix.queries_per_day)} searches · ` +
-    `${formatCount(ix.grabs_today)}${of(ix.grabs_per_day)} downloads`
+    `Searches ${WINDOW[ix.queries_unit] ?? "today"}: ${formatCount(searches)}${of(ix.queries_per_day)} · ` +
+    `downloads ${WINDOW[ix.grabs_unit] ?? "today"}: ${formatCount(downloads)}${of(ix.grabs_per_day)}`
   );
 }

@@ -109,6 +109,16 @@ fn get<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
+/// An attribute by name, ignoring letter case (`apiMax`, `apimax`).
+fn get_ci<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    attrs.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+}
+
+/// A limit an indexer reports: a whole number from 1 to 10 million; anything else is not believed.
+fn reported_limit(v: &str) -> Option<u32> {
+    v.trim().parse::<u32>().ok().filter(|n| (1..=10_000_000).contains(n))
+}
+
 fn clean(v: &str, max: usize) -> Option<String> {
     let v = v.trim();
     (!v.is_empty() && v.chars().count() <= max && !v.chars().any(char::is_control)).then(|| v.to_owned())
@@ -396,6 +406,12 @@ pub struct Mode {
 pub struct Caps {
     pub max: u32,
     pub default: u32,
+    /// API hits and release downloads per day the indexer says its account may make (the `apimax`
+    /// and `grabmax` attributes of `<limits>`, in any letter case), when it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_max: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grab_max: Option<u32>,
     pub modes: Vec<Mode>,
     pub categories: Vec<Category>,
 }
@@ -446,6 +462,8 @@ pub fn parse_caps(xml: &[u8]) -> Result<Caps, ParseError> {
                     "limits" => {
                         caps.max = get(&a, "max").and_then(|v| v.parse().ok()).unwrap_or(100).clamp(1, 1000);
                         caps.default = get(&a, "default").and_then(|v| v.parse().ok()).unwrap_or(100).clamp(1, 1000);
+                        caps.api_max = get_ci(&a, "apimax").and_then(reported_limit);
+                        caps.grab_max = get_ci(&a, "grabmax").and_then(reported_limit);
                     }
                     "searching" if is_start => in_searching = true,
                     "category" => {

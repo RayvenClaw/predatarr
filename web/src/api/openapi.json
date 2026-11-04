@@ -16865,6 +16865,12 @@
             "format": "int64",
             "description": "Release files per UTC day (1–1000000); omit for no limit."
           },
+          "grabs_unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ignores_ids": {
             "type": "boolean",
             "description": "The indexer ignores the ids it announces (its id searches bring other titles): leave the ids\nout and search it by the library item's title instead. Default `false`."
@@ -16910,6 +16916,13 @@
             "format": "int64",
             "description": "Upstream queries per UTC day (1–1000000); omit for no limit. Usenet indexers cap API hits."
           },
+          "queries_unit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the two limits count over: `day` (default: the UTC calendar day), `rolling` (the last 24\nhours) or `hour` (the current UTC hour). Omit to keep the stored choice."
+          },
           "rss_prefetch_minutes": {
             "type": [
               "integer",
@@ -16922,6 +16935,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Seconds to wait for the indexer, 5–25."
+          },
+          "use_reported_limits": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Let the limits the indexer reports itself (caps `apimax`/`grabmax`, rate-limit headers) apply\nwhen stricter. Omit to keep the stored choice (default off)."
           }
         },
         "additionalProperties": false
@@ -17020,6 +17040,12 @@
           "rss_feeds",
           "queries_today",
           "grabs_today",
+          "queries_unit",
+          "grabs_unit",
+          "queries_used",
+          "grabs_used",
+          "use_reported_limits",
+          "reported",
           "state",
           "failures",
           "links",
@@ -17095,6 +17121,13 @@
             "type": "integer",
             "format": "int64"
           },
+          "grabs_unit": {
+            "type": "string"
+          },
+          "grabs_used": {
+            "type": "integer",
+            "format": "int64"
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -17163,6 +17196,19 @@
             "format": "int64",
             "description": "Upstream queries and grabs spent today (UTC)."
           },
+          "queries_unit": {
+            "type": "string",
+            "description": "What `queries_per_day` and `grabs_per_day` count over: `day` (the UTC calendar day), `rolling` (the\nlast 24 hours) or `hour` (the current UTC hour)."
+          },
+          "queries_used": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Queries and grabs spent in the unit's window (the same as the `_today` figures for `day`)."
+          },
+          "reported": {
+            "$ref": "#/components/schemas/ReportedOut",
+            "description": "What the indexer says about its own limits, when it does."
+          },
           "rss_feeds": {
             "type": "integer",
             "format": "int64",
@@ -17187,6 +17233,10 @@
           "updated_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "use_reported_limits": {
+            "type": "boolean",
+            "description": "Let the limits the indexer reports itself apply when stricter."
           }
         }
       },
@@ -22481,6 +22531,60 @@
           },
           "renamed": {
             "type": "string"
+          }
+        }
+      },
+      "ReportedOut": {
+        "type": "object",
+        "description": "The limits an indexer reports itself (spec §8.1): per day in its caps, and the last rate-limit\nheaders of an answer.",
+        "properties": {
+          "api_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "API hits per day (caps `apimax`).",
+            "minimum": 0
+          },
+          "grab_max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Release downloads per day (caps `grabmax`).",
+            "minimum": 0
+          },
+          "rate_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When that answer came (Unix seconds)."
+          },
+          "rate_limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`X-RateLimit-Limit`, `-Remaining` of the last answer, and when the window resets (Unix seconds)."
+          },
+          "rate_remaining": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "rate_reset_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },

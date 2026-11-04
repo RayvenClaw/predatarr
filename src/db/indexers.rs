@@ -26,6 +26,12 @@ pub struct IndexerRow {
     pub last_ok_at: Option<i64>,
     pub queries_per_day: Option<i64>,
     pub grabs_per_day: Option<i64>,
+    /// What `queries_per_day` and `grabs_per_day` count over: `day`, `rolling` (24 hours) or `hour`
+    /// (spec §8.1).
+    pub queries_unit: String,
+    pub grabs_unit: String,
+    /// The limits the indexer reports itself apply when stricter than the ones set here.
+    pub use_reported_limits: bool,
     pub min_interval_ms: i64,
     pub max_concurrent: i64,
     /// The saved proxy (`proxy_server`) this indexer goes through.
@@ -44,6 +50,39 @@ pub struct IndexerRow {
     pub updated_at: i64,
 }
 
+impl IndexerRow {
+    /// The search limit to enforce and what it counts over (spec §8.1): the one set here, and with
+    /// `use_reported_limits` the daily figure the indexer reports in its caps (`apimax`) when that is
+    /// stricter or nothing is set. A reported figure is per day, so it only joins a per-day limit.
+    pub fn query_limit(&self) -> (Option<i64>, LimitUnit) {
+        self.limit_of(self.queries_per_day, &self.queries_unit, |c| c.api_max)
+    }
+
+    /// The download limit, as [`Self::query_limit`] (`grabmax`).
+    pub fn grab_limit(&self) -> (Option<i64>, LimitUnit) {
+        self.limit_of(self.grabs_per_day, &self.grabs_unit, |c| c.grab_max)
+    }
+
+    fn limit_of(
+        &self,
+        own: Option<i64>,
+        unit: &str,
+        reported: impl Fn(&crate::indexers::xml::Caps) -> Option<u32>,
+    ) -> (Option<i64>, LimitUnit) {
+        let unit = LimitUnit::parse(unit).unwrap_or_default();
+        if !self.use_reported_limits || unit != LimitUnit::Day {
+            return (own, unit);
+        }
+        let theirs = self
+            .caps_json
+            .as_deref()
+            .and_then(|j| serde_json::from_str::<crate::indexers::xml::Caps>(j).ok())
+            .and_then(|c| reported(&c))
+            .map(i64::from);
+        (own.into_iter().chain(theirs).min(), unit)
+    }
+}
+
 pub fn api_key_aad(indexer_id: i64) -> Vec<u8> {
     format!("indexer:{indexer_id}:api_key").into_bytes()
 }
@@ -58,7 +97,7 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, auth_retries, backoff_until, last_error, last_ok_at, queries_per_day,
-    grabs_per_day, min_interval_ms, max_concurrent, proxy_id,
+    grabs_per_day, queries_unit, grabs_unit, use_reported_limits, min_interval_ms, max_concurrent, proxy_id,
     (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
@@ -248,6 +287,27 @@ pub async fn record_failure(
     .bind(state)
     .bind(backoff_until)
     .bind(code)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Store what the limits count over and whether the reported limits apply; `None` keeps a choice.
+pub async fn set_limit_options(
+    db: &SqlitePool,
+    id: i64,
+    queries: Option<LimitUnit>,
+    grabs: Option<LimitUnit>,
+    use_reported: Option<bool>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE indexer SET queries_unit = COALESCE(?, queries_unit), grabs_unit = COALESCE(?, grabs_unit),
+           use_reported_limits = COALESCE(?, use_reported_limits) WHERE id = ?",
+    )
+    .bind(queries.map(LimitUnit::as_str))
+    .bind(grabs.map(LimitUnit::as_str))
+    .bind(use_reported)
     .bind(id)
     .execute(db)
     .await?;
@@ -957,6 +1017,127 @@ pub async fn take_query(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) 
     take(db, id, day, "queries", limit).await
 }
 
+/// What a limit counts over (spec §8.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LimitUnit {
+    /// The UTC calendar day: resets at midnight.
+    #[default]
+    Day,
+    /// The last 24 hours, counted in whole UTC hours (the 24 including the current one).
+    Rolling,
+    /// The current UTC hour.
+    Hour,
+}
+
+impl LimitUnit {
+    pub fn parse(s: &str) -> Option<LimitUnit> {
+        match s {
+            "day" => Some(LimitUnit::Day),
+            "rolling" => Some(LimitUnit::Rolling),
+            "hour" => Some(LimitUnit::Hour),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LimitUnit::Day => "day",
+            LimitUnit::Rolling => "rolling",
+            LimitUnit::Hour => "hour",
+        }
+    }
+
+    /// How many whole hours the window holds; `None` for the calendar day.
+    pub fn window_hours(self) -> Option<i64> {
+        match self {
+            LimitUnit::Day => None,
+            LimitUnit::Rolling => Some(24),
+            LimitUnit::Hour => Some(1),
+        }
+    }
+
+    /// Seconds until a limit of this unit has room again at the soonest: midnight for a day, the next
+    /// hour for the others (a rolling window frees its oldest hour then).
+    pub fn retry_secs(self, now: i64) -> u64 {
+        match self {
+            LimitUnit::Day => secs_to_midnight(now),
+            _ => u64::try_from(3_600 - now.rem_euclid(3_600)).unwrap_or(1),
+        }
+    }
+
+    /// A day's worth of this unit's limit, for forecasts that think in days.
+    pub fn per_day(self, limit: i64) -> i64 {
+        match self {
+            LimitUnit::Hour => limit.saturating_mul(24),
+            _ => limit,
+        }
+    }
+}
+
+/// Count one `column` (`queries` or `grabs`) against a limit of `unit`, unless it is spent. A calendar
+/// day is the day row of `indexer_usage` (one upsert); a rolling or hourly limit adds to the hour
+/// row of `indexer_take_hour` only while the sum of the window's rows (at most 24, a primary-key
+/// range) is below `limit`, in the one statement, so two calls cannot both take the last place; the
+/// day row is counted too, as the statistics read it. Without a limit only the day row counts.
+pub async fn take_in(
+    db: &SqlitePool,
+    id: i64,
+    now: i64,
+    column: &str,
+    limit: Option<i64>,
+    unit: LimitUnit,
+) -> Result<bool, sqlx::Error> {
+    let col = match column {
+        "queries" | "grabs" => column,
+        _ => return Ok(false),
+    };
+    let (Some(window), Some(limit)) = (unit.window_hours(), limit) else {
+        return take(db, id, day_of(now), col, limit).await;
+    };
+    let sum = format!(
+        "(SELECT COALESCE(SUM({col}), 0) FROM indexer_take_hour WHERE indexer_id = ?1 AND hour > ?2 - ?4 AND hour <= ?2)"
+    );
+    let r = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO indexer_take_hour (indexer_id, hour, {col}) SELECT ?1, ?2, 1 WHERE {sum} < ?3
+         ON CONFLICT (indexer_id, hour) DO UPDATE SET {col} = {col} + 1 WHERE {sum} < ?3"
+    )))
+    .bind(id)
+    .bind(hour_of(now))
+    .bind(limit)
+    .bind(window)
+    .execute(db)
+    .await?;
+    if r.rows_affected() == 0 {
+        return Ok(false);
+    }
+    take(db, id, day_of(now), col, None).await?;
+    Ok(true)
+}
+
+/// What a limit of `unit` has counted so far: the day row, or the window's hour rows.
+pub async fn used_in(db: &SqlitePool, id: i64, now: i64, column: &str, unit: LimitUnit) -> Result<i64, sqlx::Error> {
+    let col = match column {
+        "queries" | "grabs" => column,
+        _ => return Ok(0),
+    };
+    match unit.window_hours() {
+        None => {
+            let u = usage_day(db, id, day_of(now)).await?;
+            Ok(if col == "queries" { u.queries } else { u.grabs })
+        }
+        Some(window) => {
+            sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT COALESCE(SUM({col}), 0) FROM indexer_take_hour WHERE indexer_id = ? AND hour > ? AND hour <= ?"
+            )))
+            .bind(id)
+            .bind(hour_of(now) - window)
+            .bind(hour_of(now))
+            .fetch_one(db)
+            .await
+        }
+    }
+}
+
 /// Count one grab (a release file fetched from the indexer), unless the day's limit is spent.
 pub async fn take_grab(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) -> Result<bool, sqlx::Error> {
     take(db, id, day, "grabs", limit).await
@@ -1008,13 +1189,19 @@ pub async fn usage_day(db: &SqlitePool, id: i64, day: i64) -> Result<UsageRow, s
 /// learns this (the proxy answers it with empty pages), so the hunt must not search into it.
 pub async fn all_linked_unavailable(db: &SqlitePool, instance_id: i64, now: i64) -> Result<bool, sqlx::Error> {
     let (total, out): (i64, i64) = sqlx::query_as(
+        // What the limit counted: the day's row, or the window's hour rows (a primary-key range).
         "SELECT COUNT(*), COALESCE(SUM(CASE WHEN (i.queries_per_day IS NOT NULL
-                AND COALESCE(u.queries, 0) >= i.queries_per_day)
+                AND COALESCE(CASE i.queries_unit WHEN 'day' THEN u.queries ELSE
+                  (SELECT SUM(h.queries) FROM indexer_take_hour h WHERE h.indexer_id = i.id
+                     AND h.hour > ? - CASE i.queries_unit WHEN 'hour' THEN 1 ELSE 24 END AND h.hour <= ?) END, 0)
+                    >= i.queries_per_day)
                 OR COALESCE(i.backoff_until, 0) > ? THEN 1 ELSE 0 END), 0)
          FROM indexer_link l JOIN indexer i ON i.id = l.indexer_id
          LEFT JOIN indexer_usage u ON u.indexer_id = i.id AND u.day = ?
          WHERE l.instance_id = ? AND l.enabled = 1 AND i.enabled = 1",
     )
+    .bind(hour_of(now))
+    .bind(hour_of(now))
     .bind(now)
     .bind(day_of(now))
     .bind(instance_id)
@@ -1214,7 +1401,8 @@ pub async fn calls_trim(db: &SqlitePool, before_day: i64) -> Result<u64, sqlx::E
 pub async fn hourly_trim(db: &SqlitePool, before_hour: i64) -> Result<u64, sqlx::Error> {
     let calls = sqlx::query("DELETE FROM indexer_call_hour WHERE hour < ?").bind(before_hour).execute(db).await?;
     let usage = sqlx::query("DELETE FROM indexer_usage_hour WHERE hour < ?").bind(before_hour).execute(db).await?;
-    Ok(calls.rows_affected() + usage.rows_affected())
+    let take = sqlx::query("DELETE FROM indexer_take_hour WHERE hour < ?").bind(before_hour).execute(db).await?;
+    Ok(calls.rows_affected() + usage.rows_affected() + take.rows_affected())
 }
 
 // ---- answer statistics -----------------------------------------------------------------------

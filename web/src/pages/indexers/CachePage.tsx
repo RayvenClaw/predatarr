@@ -235,9 +235,9 @@ export function CachePage() {
                     <span className={ui.rowTitle}>{i.name}</span>
                     {i.queries_per_day ? (
                       <Progress
-                        value={i.queries_today}
+                        value={i.queries_unit === "day" ? i.queries_today : i.queries_used}
                         max={i.queries_per_day}
-                        label={`${i.name}: searches used today`}
+                        label={`${i.name}: searches used ${i.queries_unit === "day" ? "today" : i.queries_unit === "hour" ? "this hour" : "in the last 24 hours"}`}
                       />
                     ) : null}
                     <span>{usageText(i)}</span>

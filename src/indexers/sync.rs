@@ -620,6 +620,9 @@ mod tests {
             last_error: None,
             last_ok_at: None,
             queries_per_day: None,
+            queries_unit: "day".to_owned(),
+            grabs_unit: "day".to_owned(),
+            use_reported_limits: false,
             grabs_per_day: None,
             min_interval_ms: 0,
             max_concurrent: 2,
@@ -672,6 +675,8 @@ mod tests {
         let caps = Caps {
             max: 100,
             default: 100,
+            api_max: None,
+            grab_max: None,
             modes: vec![],
             categories: vec![
                 Category { id: 2000, name: "Movies".into(), subs: vec![Sub { id: 2040, name: "HD".into() }] },

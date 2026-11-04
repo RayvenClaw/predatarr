@@ -64,9 +64,34 @@ interface Draft {
   cacheAge: string;
   ignoresIds: boolean;
   proxy: number | null;
+  queriesUnit: LimitUnit;
+  grabsUnit: LimitUnit;
+  useReported: boolean;
   /** New indexers only: link it to every instance as it is saved. */
   linkAll: boolean;
 }
+
+type LimitUnit = "day" | "rolling" | "hour";
+
+/** What the indexer says about its own limits, for the hint of the checkbox that applies them. */
+function reportedHint(ix: Indexer | null): string {
+  const r = ix?.reported;
+  const found: string[] = [];
+  if (r?.api_max) found.push(`${formatCount(r.api_max)} searches per day`);
+  if (r?.grab_max) found.push(`${formatCount(r.grab_max)} downloads per day`);
+  if (r?.rate_limit != null) found.push(`${formatCount(r.rate_limit)} requests per window`);
+  const said = found.length ? `It reports: ${found.join(", ")}.` : "It has not reported any limit.";
+  return `${said} The daily figures apply when stricter than yours; an answer saying nothing is left holds it back until its window resets.`;
+}
+
+const asUnit = (u: string | undefined): LimitUnit => (u === "rolling" || u === "hour" ? u : "day");
+
+/** What a limit is counted over, as the label of its field. */
+const PER: Record<LimitUnit, string> = {
+  day: "per day",
+  rolling: "per 24 hours",
+  hour: "per hour",
+};
 
 function initial(ix: Indexer | null, pre?: Prefill): Draft {
   return {
@@ -83,6 +108,9 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     ignoresIds: ix?.ignores_ids ?? false,
     proxy: ix?.proxy_id ?? null,
     linkAll: false,
+    queriesUnit: asUnit(ix?.queries_unit),
+    grabsUnit: asUnit(ix?.grabs_unit),
+    useReported: ix?.use_reported_limits ?? false,
     key: "",
     http: ix?.allow_http ?? false,
     enabled: ix?.enabled ?? true,
@@ -200,6 +228,9 @@ export function IndexerForm({
     cache_max_age_minutes: cacheAge,
     ignores_ids: draft.ignoresIds,
     ...(indexer === null && draft.linkAll ? { link_all: true } : {}),
+    queries_unit: draft.queriesUnit,
+    grabs_unit: draft.grabsUnit,
+    use_reported_limits: draft.useReported,
     ...(queries !== null ? { queries_per_day: queries } : {}),
     ...(grabs !== null ? { grabs_per_day: grabs } : {}),
     ...proxyChange,
@@ -398,7 +429,7 @@ export function IndexerForm({
           </p>
           <div className={s.limits}>
             <Field
-              label="Searches per day"
+              label={`Searches ${PER[draft.queriesUnit]}`}
               hint="RSS polls count too. Empty: no limit."
               error={show(errors.queries)}
             >
@@ -412,7 +443,11 @@ export function IndexerForm({
                 />
               )}
             </Field>
-            <Field label="Downloads per day" hint="Empty: no limit." error={show(errors.grabs)}>
+            <Field
+              label={`Downloads ${PER[draft.grabsUnit]}`}
+              hint="Empty: no limit."
+              error={show(errors.grabs)}
+            >
               {(p) => (
                 <input
                   {...p}
@@ -421,6 +456,35 @@ export function IndexerForm({
                   value={draft.grabs}
                   onChange={(e) => set({ grabs: e.target.value })}
                 />
+              )}
+            </Field>
+            <Field
+              label="Search limit counts"
+              hint="A rolling window is the last 24 hours, counted by the hour."
+            >
+              {(p) => (
+                <Select
+                  {...p}
+                  value={draft.queriesUnit}
+                  onChange={(e) => set({ queriesUnit: e.target.value as LimitUnit })}
+                >
+                  <option value="day">Per calendar day (UTC)</option>
+                  <option value="rolling">Per rolling 24 hours</option>
+                  <option value="hour">Per hour</option>
+                </Select>
+              )}
+            </Field>
+            <Field label="Download limit counts">
+              {(p) => (
+                <Select
+                  {...p}
+                  value={draft.grabsUnit}
+                  onChange={(e) => set({ grabsUnit: e.target.value as LimitUnit })}
+                >
+                  <option value="day">Per calendar day (UTC)</option>
+                  <option value="rolling">Per rolling 24 hours</option>
+                  <option value="hour">Per hour</option>
+                </Select>
               )}
             </Field>
             <Field label="Minimum time between requests (ms)" error={show(errors.interval)}>
@@ -512,6 +576,12 @@ export function IndexerForm({
             onChange={(v) => set({ linkAll: v })}
           />
         )}
+        <Checkbox
+          label="Also keep to the limits the indexer reports"
+          hint={reportedHint(indexer)}
+          checked={draft.useReported}
+          onChange={(v) => set({ useReported: v })}
+        />
         <Checkbox
           label="Search by title, not by ids"
           hint="For an indexer that announces id search (TVDB, IMDb, …) but answers it with releases of other series or movies. predatarr leaves the ids out and searches it by the library title, with the season and episode."

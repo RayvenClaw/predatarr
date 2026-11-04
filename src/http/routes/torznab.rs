@@ -105,6 +105,8 @@ fn fallback_caps(ix: &IndexerRow, allowed: &[u32]) -> xml::Caps {
     xml::Caps {
         max: 100,
         default: 100,
+        api_max: None,
+        grab_max: None,
         modes: vec![mode("search", &["q"]), mode("tv-search", &["q", "season", "ep"]), mode("movie-search", &["q"])],
         categories: allowed
             .iter()
@@ -1197,7 +1199,8 @@ pub(crate) async fn grab(
     if let Ok(Some((content_type, body))) = db::file_get(&st.db, &file_key, now).await {
         return Ok(Grabbed { body, content_type, origin: "hit" });
     }
-    match db::take_grab(&st.db, ix.id, db::day_of(now), ix.grabs_per_day).await {
+    let (limit, unit) = ix.grab_limit();
+    match db::take_in(&st.db, ix.id, now, "grabs", limit, unit).await {
         Ok(true) => {}
         Ok(false) => {
             tracing::info!(indexer = ix.id, "the day's grab limit is spent; a release download was refused");

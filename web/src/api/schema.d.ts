@@ -5215,6 +5215,7 @@ export interface components {
              * @description Release files per UTC day (1–1000000); omit for no limit.
              */
             grabs_per_day?: number | null;
+            grabs_unit?: string | null;
             /**
              * @description The indexer ignores the ids it announces (its id searches bring other titles): leave the ids
              *     out and search it by the library item's title instead. Default `false`.
@@ -5250,6 +5251,11 @@ export interface components {
              */
             queries_per_day?: number | null;
             /**
+             * @description What the two limits count over: `day` (default: the UTC calendar day), `rolling` (the last 24
+             *     hours) or `hour` (the current UTC hour). Omit to keep the stored choice.
+             */
+            queries_unit?: string | null;
+            /**
              * Format: int64
              * @description Fetch the RSS feeds the *arr poll every this many minutes (5–120), so their polls are
              *     answered from the cache; omit or `null` for off.
@@ -5260,6 +5266,11 @@ export interface components {
              * @description Seconds to wait for the indexer, 5–25.
              */
             timeout_s?: number;
+            /**
+             * @description Let the limits the indexer reports itself (caps `apimax`/`grabmax`, rate-limit headers) apply
+             *     when stricter. Omit to keep the stored choice (default off).
+             */
+            use_reported_limits?: boolean | null;
         };
         /** @description One 24-hour limit, estimated from the times the indexer said it was reached (spec §8.3). */
         IndexerLimitOut: {
@@ -5329,6 +5340,9 @@ export interface components {
             grabs_per_day?: number | null;
             /** Format: int64 */
             grabs_today: number;
+            grabs_unit: string;
+            /** Format: int64 */
+            grabs_used: number;
             /** Format: int64 */
             id: number;
             /**
@@ -5370,6 +5384,18 @@ export interface components {
              */
             queries_today: number;
             /**
+             * @description What `queries_per_day` and `grabs_per_day` count over: `day` (the UTC calendar day), `rolling` (the
+             *     last 24 hours) or `hour` (the current UTC hour).
+             */
+            queries_unit: string;
+            /**
+             * Format: int64
+             * @description Queries and grabs spent in the unit's window (the same as the `_today` figures for `day`).
+             */
+            queries_used: number;
+            /** @description What the indexer says about its own limits, when it does. */
+            reported: components["schemas"]["ReportedOut"];
+            /**
              * Format: int64
              * @description RSS feeds an *arr polled in the last 3 hours: what the prefetch keeps fresh.
              */
@@ -5385,6 +5411,8 @@ export interface components {
             timeout_s: number;
             /** Format: int64 */
             updated_at: number;
+            /** @description Let the limits the indexer reports itself apply when stricter. */
+            use_reported_limits: boolean;
         };
         IndexerOutcome: {
             /** Format: int64 */
@@ -7570,6 +7598,36 @@ export interface components {
             media_id?: number | null;
             original: string;
             renamed: string;
+        };
+        /**
+         * @description The limits an indexer reports itself (spec §8.1): per day in its caps, and the last rate-limit
+         *     headers of an answer.
+         */
+        ReportedOut: {
+            /**
+             * Format: int32
+             * @description API hits per day (caps `apimax`).
+             */
+            api_max?: number | null;
+            /**
+             * Format: int32
+             * @description Release downloads per day (caps `grabmax`).
+             */
+            grab_max?: number | null;
+            /**
+             * Format: int64
+             * @description When that answer came (Unix seconds).
+             */
+            rate_at?: number | null;
+            /**
+             * Format: int64
+             * @description `X-RateLimit-Limit`, `-Remaining` of the last answer, and when the window resets (Unix seconds).
+             */
+            rate_limit?: number | null;
+            /** Format: int64 */
+            rate_remaining?: number | null;
+            /** Format: int64 */
+            rate_reset_at?: number | null;
         };
         /** @description One request predatarr answered on its Torznab endpoint, or one RSS prefetch it made. */
         RequestOut: {

@@ -193,6 +193,8 @@ pub struct Indexers {
     prefetch_tried: Mutex<HashMap<[u8; 32], i64>>,
     /// The cache's maximum age in seconds (`cache_settings`), 0 = none. The janitor reloads it.
     max_age: AtomicI64,
+    /// What each indexer's last answer said about its rate limit (headers), kept in memory.
+    rated: Mutex<HashMap<i64, Rated>>,
     /// Completeness verdicts of Usenet releases the *arr fetched (spec §5.8).
     pub verdicts: super::complete::Verdicts,
 }
@@ -358,6 +360,7 @@ impl Indexers {
             feed_noted: Mutex::new(HashMap::new()),
             prefetch_tried: Mutex::new(HashMap::new()),
             max_age: AtomicI64::new(0),
+            rated: Mutex::new(HashMap::new()),
             verdicts: Default::default(),
         })
     }
@@ -595,11 +598,12 @@ impl Indexers {
         if ix.state != "ok" || ix.backoff_until.is_some_and(|u| u > now) {
             return false;
         }
-        let Some(limit) = ix.queries_per_day.filter(|l| *l > 0) else {
+        let (limit, unit) = ix.query_limit();
+        let Some(limit) = limit.filter(|l| *l > 0) else {
             return true;
         };
-        match db::usage_day(&self.db, ix.id, db::day_of(now)).await {
-            Ok(u) => (limit - u.queries) * 5 >= limit,
+        match db::used_in(&self.db, ix.id, now, "queries", unit).await {
+            Ok(used) => (limit - used) * 5 >= limit,
             Err(_) => false,
         }
     }
@@ -790,8 +794,9 @@ impl Indexers {
         if let Some(e) = self.backing_off(ix.id, crate::now()) {
             return Err(e);
         }
-        if !db::take_query(&self.db, ix.id, db::day_of(now), ix.queries_per_day).await? {
-            return Err(ProxyError::Backoff { retry_after: db::secs_to_midnight(now), rate_limited: true });
+        let (limit, unit) = ix.query_limit();
+        if !db::take_in(&self.db, ix.id, now, "queries", limit, unit).await? {
+            return Err(ProxyError::Backoff { retry_after: unit.retry_secs(now), rate_limited: true });
         }
         let started = Instant::now();
         let fetched = self.fetch(&target, job).await;
@@ -1262,7 +1267,8 @@ impl Indexers {
         if job.kind == Kind::Caps {
             return self.probe_caps(target).await.map(Stored::Caps);
         }
-        let body = upstream::get_xml(target, &job.query.upstream_pairs(), PAGE_CAP).await?;
+        let (body, rate) = upstream::get_xml_rated(target, &job.query.upstream_pairs(), PAGE_CAP).await?;
+        self.note_rate(&job.ix, rate);
         let mut page = xml::parse_page(&body).map_err(map_parse)?;
         if job.ix.protocol != "torrent" {
             page.releases.retain(|r| !xml::is_magnet(&r.link));
@@ -1272,6 +1278,39 @@ impl Indexers {
             r.link = hex::encode(self.key.encrypt(r.link.as_bytes(), &aad));
         }
         Ok(Stored::Page(page))
+    }
+
+    /// Remember what an answer's headers said about the rate limit. With `use_reported_limits`, an
+    /// answer that says nothing is left (`remaining` 0) holds the indexer back until the window
+    /// resets (a minute to a day), as a refused call would, without making the call.
+    fn note_rate(&self, ix: &IndexerRow, rate: upstream::RateHeaders) {
+        if rate.is_empty() {
+            return;
+        }
+        let now = crate::now();
+        {
+            let mut map = self.rated.lock().unwrap_or_else(|e| e.into_inner());
+            if map.len() < 1024 || map.contains_key(&ix.id) {
+                map.insert(
+                    ix.id,
+                    Rated {
+                        limit: rate.limit,
+                        remaining: rate.remaining,
+                        reset_at: rate.reset_in(now).map(|s| now + s),
+                        at: now,
+                    },
+                );
+            }
+        }
+        if ix.use_reported_limits && rate.remaining == Some(0) {
+            let wait = rate.reset_in(now).unwrap_or(900).clamp(60, 86_400);
+            self.backoffs.lock().unwrap_or_else(|e| e.into_inner()).insert(ix.id, (now + wait, true));
+        }
+    }
+
+    /// What indexer `id`'s last answer reported about its rate limit, if it did.
+    pub fn rated(&self, id: i64) -> Option<Rated> {
+        self.rated.lock().unwrap_or_else(|e| e.into_inner()).get(&id).copied()
     }
 
     // ---- download links -----------------------------------------------------------------------------
@@ -1367,6 +1406,17 @@ pub struct LinkSame<'a> {
     pub size: Option<u64>,
     pub infohash: Option<&'a str>,
     pub original_title: Option<&'a str>,
+}
+
+/// A rate limit an indexer reported in its answer's headers (spec §8.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rated {
+    pub limit: Option<i64>,
+    pub remaining: Option<i64>,
+    /// Unix time the window resets, when the answer said.
+    pub reset_at: Option<i64>,
+    /// When the answer came.
+    pub at: i64,
 }
 
 /// What a genuine download link holds.
@@ -1586,6 +1636,9 @@ mod tests {
             last_error: None,
             last_ok_at: None,
             queries_per_day: None,
+            queries_unit: "day".to_owned(),
+            grabs_unit: "day".to_owned(),
+            use_reported_limits: false,
             grabs_per_day: None,
             min_interval_ms: 0,
             max_concurrent: 2,

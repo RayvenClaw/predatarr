@@ -144,6 +144,8 @@ pub fn unite(all: &[Option<Caps>]) -> Caps {
     Caps {
         max: LIMIT,
         default: LIMIT,
+        api_max: None,
+        grab_max: None,
         modes,
         categories: cats
             .into_iter()
@@ -213,6 +215,8 @@ mod tests {
         Caps {
             max: 100,
             default: 100,
+            api_max: None,
+            grab_max: None,
             modes: modes
                 .iter()
                 .map(|(n, p)| CapsMode { name: (*n).into(), params: p.iter().map(|s| (*s).into()).collect() })

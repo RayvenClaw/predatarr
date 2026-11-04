@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
 use reqwest::{StatusCode, Url};
 
 use crate::arr::HttpClient;
@@ -129,8 +129,59 @@ fn check_status(resp: &reqwest::Response) -> Result<(), FetchError> {
     }
 }
 
+/// The rate limit an answer's headers report (`X-RateLimit-*`, or the standard `RateLimit-*`).
+/// Numbers only, each believed when it is a whole number up to ten billion.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RateHeaders {
+    pub limit: Option<i64>,
+    pub remaining: Option<i64>,
+    /// As sent: seconds until the window resets, or a Unix time.
+    pub reset: Option<i64>,
+}
+
+impl RateHeaders {
+    pub fn is_empty(&self) -> bool {
+        *self == RateHeaders::default()
+    }
+
+    /// Seconds from `now` until the window resets: the header is a Unix time when it is above one
+    /// billion, else a number of seconds.
+    pub fn reset_in(&self, now: i64) -> Option<i64> {
+        self.reset.map(|r| if r > 1_000_000_000 { r - now } else { r }).filter(|s| *s >= 0)
+    }
+}
+
+fn header_number(h: &HeaderMap, names: &[&str]) -> Option<i64> {
+    names
+        .iter()
+        .find_map(|n| h.get(*n))
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            let first = v.split([',', ';']).next()?.trim();
+            first.parse::<i64>().ok()
+        })
+        .filter(|n| (0..=10_000_000_000).contains(n))
+}
+
+fn rate_headers(h: &HeaderMap) -> RateHeaders {
+    RateHeaders {
+        limit: header_number(h, &["x-ratelimit-limit", "ratelimit-limit"]),
+        remaining: header_number(h, &["x-ratelimit-remaining", "ratelimit-remaining"]),
+        reset: header_number(h, &["x-ratelimit-reset", "ratelimit-reset"]),
+    }
+}
+
 /// `GET <base><api_path>?<pairs>&apikey=…`, body capped.
 pub async fn get_xml(target: &Target, pairs: &[(&str, String)], cap: usize) -> Result<Vec<u8>, FetchError> {
+    get_xml_rated(target, pairs, cap).await.map(|(body, _)| body)
+}
+
+/// [`get_xml`], and the rate limit the answer's headers report.
+pub async fn get_xml_rated(
+    target: &Target,
+    pairs: &[(&str, String)],
+    cap: usize,
+) -> Result<(Vec<u8>, RateHeaders), FetchError> {
     let resp = target
         .client
         .reqwest()
@@ -141,7 +192,8 @@ pub async fn get_xml(target: &Target, pairs: &[(&str, String)], cap: usize) -> R
         .await
         .map_err(map_reqwest)?;
     check_status(&resp)?;
-    read_capped(resp, cap).await
+    let rate = rate_headers(resp.headers());
+    Ok((read_capped(resp, cap).await?, rate))
 }
 
 /// What a release file must look like, by the indexer's protocol. The content type only rules out

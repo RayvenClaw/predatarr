@@ -540,11 +540,34 @@ instances poll.
 
 ### 8.1 Budgets **[built]**
 
-Per indexer: `queries_per_day` (upstream calls, UTC day, default unlimited), `grabs_per_day`
-(default unlimited), `min_interval_ms` between upstream calls (default 0; 500+ recommended for
+Per indexer: `queries_per_day` (upstream calls, default unlimited), `grabs_per_day`
+(default unlimited), each counted over a **unit** (`queries_unit`, `grabs_unit`, migration `0079`): `day`
+(the UTC calendar day, resets at midnight: the default and what every indexer had before),
+`rolling` (the last 24 hours) or `hour` (the current UTC hour). The names keep "per day" for the
+default; an hourly limit is entered in the same field with the unit `hour`, `min_interval_ms` between upstream calls (default 0; 500+ recommended for
 indexers that ban bursts), `max_concurrent` (default 2). A token bucket per indexer enforces the
 interval; excess requests wait up to 5 s, then fail as `limited`. Counters live in
-`indexer_usage`, updated in the same transaction as the request log row.
+`indexer_usage` (per day), updated in the same transaction as the request log row.
+
+**Rolling and hourly units.** They count in `indexer_take_hour` (`indexer_id`, UTC hour, `queries`,
+`grabs`; primary key on the pair, kept with the other hourly tables): one conditional upsert adds a call
+to the current hour's row only while the sum of the window's rows (at most 24, a primary-key range read, no scan)
+is below the limit, in the same statement, so two calls cannot both take the last place. The window is whole UTC
+hours, so a rolling 24 hours is the current hour and the 23 before it and is exact to within the hour: a call
+stops counting when its hour leaves the window. A taken call also counts in the day's row, as the statistics read it.
+Only indexers with such a unit write the hour table, and its history starts when the unit is chosen (the
+first hours after a switch under-count). A refusal says to retry at the next full hour. The forecast reads an
+hourly limit as 24 times itself per day.
+
+**Limits the indexer reports.** Caps may carry `apimax` and `grabmax` on `<limits>` (any letter
+case; whole numbers 1 to 10 million, else ignored): API hits and release downloads per day. Answers
+may carry `X-RateLimit-Limit`, `-Remaining` and `-Reset` (or the standard `RateLimit-*`): the
+last ones are kept in memory per indexer. Both are shown (`reported` on the indexer) and
+never applied by themselves. With the indexer's setting `use_reported_limits` (off by default) the caps
+figure applies when it is stricter than the limit set here or none is set (only beside a per-day unit, since
+it is per day), and an answer with `remaining` 0 holds the indexer back until its `reset` (seconds, or a Unix time
+when above one billion; a minute to a day) without calling it. Which indexers report these limits is not checked
+against real ones.
 
 The existing hunt caps (SPEC §5.5) count *search units*. With the proxy they can also read
 `indexer_usage` and the breaker: a hunt that finds no linked indexer able to search (each out of

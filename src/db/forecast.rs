@@ -111,7 +111,8 @@ pub async fn opened_days(db: &SqlitePool, instance_id: i64, since: i64, mask: i6
 /// no indexer is linked (the *arr's own may be in use), or one of them has none.
 pub async fn indexer_query_limit(db: &SqlitePool, instance_id: i64) -> Result<Option<i64>, sqlx::Error> {
     let (links, limited, most): (i64, i64, Option<i64>) = sqlx::query_as(
-        "SELECT COUNT(*), COUNT(i.queries_per_day), MAX(i.queries_per_day)
+        "SELECT COUNT(*), COUNT(i.queries_per_day),
+                MAX(CASE i.queries_unit WHEN 'hour' THEN i.queries_per_day * 24 ELSE i.queries_per_day END)
          FROM indexer_link l JOIN indexer i ON i.id = l.indexer_id
          WHERE l.instance_id = ? AND l.enabled = 1 AND i.enabled = 1 AND i.state <> 'disabled'",
     )

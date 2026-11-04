@@ -63,6 +63,22 @@ pub struct CategoryOut {
     pub subs: Vec<SubCategoryOut>,
 }
 
+/// The limits an indexer reports itself (spec §8.1): per day in its caps, and the last rate-limit
+/// headers of an answer.
+#[derive(Serialize, ToSchema, Default)]
+pub struct ReportedOut {
+    /// API hits per day (caps `apimax`).
+    pub api_max: Option<u32>,
+    /// Release downloads per day (caps `grabmax`).
+    pub grab_max: Option<u32>,
+    /// `X-RateLimit-Limit`, `-Remaining` of the last answer, and when the window resets (Unix seconds).
+    pub rate_limit: Option<i64>,
+    pub rate_remaining: Option<i64>,
+    pub rate_reset_at: Option<i64>,
+    /// When that answer came (Unix seconds).
+    pub rate_at: Option<i64>,
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct CapsOut {
     /// `search`, `tv-search`, `movie-search`, ...
@@ -171,6 +187,17 @@ pub struct IndexerOut {
     /// Upstream queries and grabs spent today (UTC).
     pub queries_today: i64,
     pub grabs_today: i64,
+    /// What `queries_per_day` and `grabs_per_day` count over: `day` (the UTC calendar day), `rolling` (the
+    /// last 24 hours) or `hour` (the current UTC hour).
+    pub queries_unit: String,
+    pub grabs_unit: String,
+    /// Queries and grabs spent in the unit's window (the same as the `_today` figures for `day`).
+    pub queries_used: i64,
+    pub grabs_used: i64,
+    /// Let the limits the indexer reports itself apply when stricter.
+    pub use_reported_limits: bool,
+    /// What the indexer says about its own limits, when it does.
+    pub reported: ReportedOut,
     /// `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key).
     pub state: String,
     pub failures: i64,
@@ -186,9 +213,25 @@ pub struct IndexerOut {
 
 async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
     let links = db::links_for_indexer(&st.db, r.id).await?.into_iter().map(link_out).collect();
-    let caps = r.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()).map(|c| CapsOut::from(&c));
+    let caps_raw = r.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok());
+    let caps = caps_raw.as_ref().map(CapsOut::from);
     let now = crate::now();
     let today = db::usage_day(&st.db, r.id, db::day_of(now)).await?;
+    let (qu, gu) = (
+        db::LimitUnit::parse(&r.queries_unit).unwrap_or_default(),
+        db::LimitUnit::parse(&r.grabs_unit).unwrap_or_default(),
+    );
+    let queries_used = db::used_in(&st.db, r.id, now, "queries", qu).await?;
+    let grabs_used = db::used_in(&st.db, r.id, now, "grabs", gu).await?;
+    let rated = st.indexers.rated(r.id);
+    let reported = ReportedOut {
+        api_max: caps_raw.as_ref().and_then(|c| c.api_max),
+        grab_max: caps_raw.as_ref().and_then(|c| c.grab_max),
+        rate_limit: rated.and_then(|x| x.limit),
+        rate_remaining: rated.and_then(|x| x.remaining),
+        rate_reset_at: rated.and_then(|x| x.reset_at),
+        rate_at: rated.map(|x| x.at),
+    };
     let rss_feeds = db::feeds_count(&st.db, r.id, now - FEED_ACTIVE_SECS).await?;
     Ok(IndexerOut {
         id: r.id,
@@ -212,6 +255,12 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         rss_feeds,
         queries_today: today.queries,
         grabs_today: today.grabs,
+        queries_unit: r.queries_unit,
+        grabs_unit: r.grabs_unit,
+        queries_used,
+        grabs_used,
+        use_reported_limits: r.use_reported_limits,
+        reported,
         state: r.state,
         failures: r.failures,
         backoff_until: r.backoff_until,
@@ -268,6 +317,13 @@ pub struct IndexerIn {
     pub queries_per_day: Option<i64>,
     /// Release files per UTC day (1–1000000); omit for no limit.
     pub grabs_per_day: Option<i64>,
+    /// What the two limits count over: `day` (default: the UTC calendar day), `rolling` (the last 24
+    /// hours) or `hour` (the current UTC hour). Omit to keep the stored choice.
+    pub queries_unit: Option<String>,
+    pub grabs_unit: Option<String>,
+    /// Let the limits the indexer reports itself (caps `apimax`/`grabmax`, rate-limit headers) apply
+    /// when stricter. Omit to keep the stored choice (default off).
+    pub use_reported_limits: Option<bool>,
     /// Least milliseconds between two upstream calls (0–60000).
     #[serde(default)]
     pub min_interval_ms: i64,
@@ -321,6 +377,11 @@ fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
     for limit in [req.queries_per_day, req.grabs_per_day].into_iter().flatten() {
         if !(1..=1_000_000).contains(&limit) {
             return Err(ApiError::invalid("The daily limits are 1–1000000, or empty for no limit."));
+        }
+    }
+    for unit in [&req.queries_unit, &req.grabs_unit].into_iter().flatten() {
+        if db::LimitUnit::parse(unit).is_none() {
+            return Err(ApiError::invalid("A limit counts per day, rolling (24 hours) or hour."));
         }
     }
     if !(0..=60_000).contains(&req.min_interval_ms) {
@@ -431,6 +492,14 @@ pub async fn create_indexer(
     if let Some(Some(proxy)) = c.proxy {
         db::set_outbound_proxy(&st.db, id, Some(proxy)).await?;
     }
+    db::set_limit_options(
+        &st.db,
+        id,
+        req.queries_unit.as_deref().and_then(db::LimitUnit::parse),
+        req.grabs_unit.as_deref().and_then(db::LimitUnit::parse),
+        req.use_reported_limits,
+    )
+    .await?;
     if req.link_all {
         let instances = crate::db::library::list_instances(&st.db).await?;
         link_everywhere(&st, id, &instances, crate::now()).await?;
@@ -502,6 +571,14 @@ pub async fn update_indexer(
     if let Some(proxy) = c.proxy {
         db::set_outbound_proxy(&st.db, row.id, proxy).await?;
     }
+    db::set_limit_options(
+        &st.db,
+        row.id,
+        req.queries_unit.as_deref().and_then(db::LimitUnit::parse),
+        req.grabs_unit.as_deref().and_then(db::LimitUnit::parse),
+        req.use_reported_limits,
+    )
+    .await?;
     audit_ix(
         &st,
         &principal,

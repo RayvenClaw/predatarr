@@ -13,6 +13,7 @@ import { CachePage } from "./CachePage";
 import { ImportPage } from "./ImportPage";
 import { IndexerForm } from "./IndexerForm";
 import { IndexersPage } from "./IndexersPage";
+import { usageText } from "./Health";
 import {
   useCacheStats,
   useIndexers,
@@ -341,6 +342,9 @@ describe("indexers page", () => {
       rss_prefetch_minutes: null,
       cache_max_age_minutes: null,
       ignores_ids: false,
+      queries_unit: "day",
+      grabs_unit: "day",
+      use_reported_limits: false,
       api_key: KEY,
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -2548,6 +2552,77 @@ describe("indexer bulk actions", () => {
       ids: [1, 2, 3],
       action: "edit",
       edit: { priority: 5, grabs_per_day: null },
+    });
+  });
+});
+
+describe("limit units", () => {
+  it("words the usage by what each limit counts over", () => {
+    const base = {
+      queries_today: 12,
+      queries_per_day: 100,
+      queries_unit: "day",
+      queries_used: 12,
+      grabs_today: 3,
+      grabs_per_day: 5,
+      grabs_unit: "day",
+      grabs_used: 3,
+    };
+    expect(usageText(base)).toBe("Today: 12 of 100 searches · 3 of 5 downloads");
+    expect(
+      usageText({
+        ...base,
+        queries_unit: "hour",
+        queries_used: 7,
+        grabs_unit: "rolling",
+        grabs_used: 4,
+      }),
+    ).toBe("Searches this hour: 7 of 100 · downloads in the last 24 hours: 4 of 5");
+  });
+
+  it("sends the units and the choice to keep to the reported limits", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [] },
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    renderPage(
+      <IndexerForm
+        indexer={indexer({
+          queries_per_day: 60,
+          reported: {
+            api_max: 5000,
+            grab_max: 400,
+            rate_limit: null,
+            rate_remaining: null,
+            rate_reset_at: null,
+            rate_at: null,
+          },
+        })}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(await screen.findByLabelText("Searches per day")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Search limit counts"), { target: { value: "hour" } });
+    expect(screen.getByLabelText("Searches per hour")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Download limit counts"), {
+      target: { value: "rolling" },
+    });
+    expect(screen.getByLabelText("Downloads per 24 hours")).toBeTruthy();
+    expect(
+      screen.getByText(/It reports: 5,000 searches per day, 400 downloads per day\./),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Also keep to the limits the indexer reports" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({
+      queries_per_day: 60,
+      queries_unit: "hour",
+      grabs_unit: "rolling",
+      use_reported_limits: true,
     });
   });
 });
