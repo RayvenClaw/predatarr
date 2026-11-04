@@ -150,3 +150,28 @@ the comparison found, all fixed: the crate the tables came from had MPEG-2 band 
 MPEG-1's repeated (every 22.05, 24 and 16 kHz stream was noise), and short blocks at 8 kHz end
 their first Huffman region after 72 lines, not 36, and (from the intensity streams) the last
 band takes its predecessor's intensity position, not a fixed centre.
+
+## The DTS decoder against ffmpeg (spec 25)
+
+```sh
+# Streams from ffmpeg's dca encoder and ffmpeg's decode of each (tests/fixtures/dts/<name>.dts and .s16).
+docker run --rm --network none -u 0:0 -v $PWD/tests/fixtures/dts:/o:Z --entrypoint sh \
+  predatarr-e2e-media:local /o/gen.sh
+# Random valid core frames (gen<n>.dts); the 24 fixtures are streams 0 to 23 with DTS_FRAMES=3.
+docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/dts:/out:Z -w /src -v predatarr_cargo-home:/cargo \
+  -v predatarr_cargo-target:/target -e CARGO_TARGET_DIR=/target/dts -e DTS_OUT=/out -e DTS_COUNT=120 \
+  predatarr-dev:local cargo test --lib codec::dts::tests::write_generated_streams -- --ignored
+# ffmpeg's 32-bit float decode of each (the fixtures use -f s16le -c:a pcm_s16le instead), then compare.
+docker run --rm --network none -u 0:0 -v /tmp/dts:/g:Z --entrypoint sh predatarr-e2e-media:local \
+  -c 'for f in /g/*.dts; do ffmpeg -v error -y -f dts -i $f -f f32le -c:a pcm_f32le ${f%.dts}.f32; done'
+docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/dts:/out:Z -w /src -v predatarr_cargo-home:/cargo \
+  -v predatarr_cargo-target:/target -e CARGO_TARGET_DIR=/target/dts -e DTS_OUT=/out -e DTS_COUNT=120 \
+  predatarr-dev:local cargo test --lib codec::dts::tests::compare_generated_streams -- --ignored --nocapture
+# What a file of frames decodes to (DTS_FILE), e.g. an ffmpeg stream made with -dca_adpcm 1.
+docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/dts:/out:Z -w /src -v predatarr_cargo-home:/cargo \
+  -v predatarr_cargo-target:/target -e CARGO_TARGET_DIR=/target/dts -e DTS_FILE=/out/ad.dts \
+  predatarr-dev:local cargo test --lib codec::dts::tests::probe_file -- --ignored --nocapture
+```
+
+2026-11-03, ffmpeg 8.1.3: see spec 25.5 for the numbers and the three findings (synthesis scale, 128-fold LFE
+order, sum/difference after the filter bank).

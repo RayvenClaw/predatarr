@@ -1775,6 +1775,136 @@ stopped on the phone goes on from the same place on the TV.
 - **How often:** the browser's copy every 5 s as before; the server's every 30 s of playing and at
   once on pause.
 
+## 25. Converting DTS sound for the browser (written before the code)
+
+No browser decodes DTS, and DTS (often as the core of DTS-HD Master Audio) is the only track of many
+Blu-ray and some DVD releases, so those films play without sound. As §21 did for AC-3, the server
+decodes the track and hands the browser FLAC. This section covers the decoder (`src/codec/dts`);
+describing DTS tracks in the containers and the FLAC copy follow in a second step, with the §21
+mechanism unchanged.
+
+### 25.1 Decisions
+
+- **The core only.** ETSI TS 102 114's core (DTS Coherent Acoustics) is decoded; everything after
+  it in a frame is skipped: XCh (6.1), X96, XXCH, and the extension substream that carries XLL (DTS-HD
+  Master Audio), XBR (High Resolution) and LBR. A DTS-HD MA or HRA track therefore sounds as its core:
+  lossy, 5.1 at most, 48 kHz at most, which is what every DTS-HD stream carries for older players.
+  A stream without a core (DTS Express, a lone substream) is refused. Rejected: an XLL decoder (a
+  second, lossless codec of its own for a difference a browser's listener rarely hears).
+- **Channels as the stream has them**, up to five full channels plus LFE (AMODE 0 to 9). The planes
+  come in the stream's order with the LFE last, and the decoder names the speaker of each, as the AC-3
+  decoder does, so the converter maps them to FLAC's order (L R C LFE Ls Rs). AMODE 10 to 15 (six
+  to eight full channels, which the core cannot hold in its five primary channels) and the user
+  defined modes are refused. Sum/difference coding (SUMF, SUMS and AMODE 3) is undone, so the
+  output is left/right. No downmix: the browser does that when it has to.
+- **Level.** Planes at nominal 1.0 for a full-scale 24-bit core sample (2^23), like the other
+  decoders. Dynamic range coefficients (DYNF) and dialog normalisation are not applied, as ffmpeg
+  does by default, so the film is as loud as the same file played elsewhere (generated frames that
+  carry DYNF match ffmpeg, §25.5).
+- **Sync forms.** The 16-bit big-endian form (0x7FFE8001) is what Matroska, MP4 and MPEG-TS carry.
+  The 16-bit little-endian form (0xFE7F0180) is byte-swapped and decoded. The two 14-bit forms
+  (0x1FFFE800 and 0xFF1F00E8) come from DTS audio CDs and WAV files, which none of the containers
+  predatarr streams holds; they are refused rather than repacked.
+- **Frames.** Normal frames of 256 to 4096 samples per channel and termination frames whose
+  subframes add up to their NBLKS; a partial subsubframe (PSC not 0, only in the very last frame of a
+  stream) is refused. VERNUM above 7 is refused: the standard tells decoders to mute such streams.
+  Every core rate is decoded (48, 44.1, 32 kHz, their halves and quarters); which ones get a FLAC
+  copy is the converter's business.
+- **Two tables are missing from the standard.** D.10.1 (the 4096 ADPCM prediction coefficient
+  vectors) and D.10.2 (the 1024 high frequency VQ vectors) say "Due to its extensive size, this table
+  is not included here", in every version from 1.1.1 to 1.6.1, and etsi.org ships no attachment.
+  Without them a subband with ADPCM prediction (PMODE 1) or high frequency VQ (VQSUB below SUBS) cannot
+  be reconstructed. Until a source that may be used is found, such a frame is refused with its own
+  error and becomes silence; the libraries that hold the tables (libdca, dcadec, ffmpeg) are GPL or
+  LGPL, and recovering them from ffmpeg's decoder would be copying them.
+- **A damaged frame gives an error, never noise.** The core has no CRC a decoder may use (HCRC,
+  AHCRC, SICRC and OCRC are present only with CPF, and the standard says "the CRC value test shall
+  not be applied"). What it has, and what is checked: the 38-bit extended sync word, FSIZE (96 to
+  16384 bytes) and NBLKS ranges, the DSYNC word (0xFFFF) after every subframe or subsubframe, the
+  ranges of every index (scale factors, bit allocation, joint scales, LFE scale), a block code that
+  leaves no remainder, a joint intensity source that is a lower channel with more subbands, and no read
+  past the frame. After an error the decoder forgets its history (filter bank, LFE, prediction), so
+  the next frame starts clean.
+
+### 25.2 Decoder
+
+`src/codec/dts`, from ETSI TS 102 114 V1.6.1 §5 and Annexes C and D: bit stream header, primary
+audio coding header (SEL, ADJ), subframes and subsubframes, side information (prediction modes and
+their VQ indices, bit allocation through BHUFF, transient modes through THUFF, scale factors with the
+6-bit and 7-bit tables and their Huffman books, joint intensity scales, the range coefficient),
+the audio data (Huffman books A to G for 3 to 129 levels, block codes for 3 to 25 levels, plain
+codes up to 26 bits, both step size tables), joint intensity, sum/difference, the 32-band synthesis
+of C.3.6 with the perfect and non-perfect reconstruction filters, and the LFE interpolation of
+C.3.7 by 64 and by 128.
+
+- **Tables** are generated from the standard's text by `src/codec/dts/gen_tables.mjs`, run in a
+  throwaway container, and checked as they are made: every Huffman book is a complete prefix code
+  over exactly the levels its size promises, every FIR has its 512 coefficients and the symmetry of
+  the printed table, every row index runs without a gap. Block codes are decoded by division
+  (C.3.2), which makes their tables unnecessary.
+- **Filter bank.** The polyphase form of C.3.6: per 32 output samples, a 16 x 16 cosine stage twice
+  and 512 multiplications through the FIR, the cosine table computed once (`OnceLock`). Rejected: a
+  fast DCT (a few hundred multiplications saved per block, for code nobody could check against the
+  pseudo code).
+- **No unsafe code.** Indexing is on fixed arrays with validated or masked indices; the buffers live
+  in the decoder; a frame allocates only its output.
+
+### 25.3 What a frame needs from the one before
+
+The filter bank keeps 512 samples of history, the LFE interpolation up to 7 decimated samples (448
+samples), and ADPCM prediction the last 4 subband samples of each subband when HFLAG says so. All of
+it fits in one frame of 512 or more samples, so a converted segment will start by decoding the last
+frame of the segment before and dropping its sound, exactly as §21.3 does for AC-3.
+
+### 25.4 Verification plan
+
+- `tests/fixtures/dts`: streams from ffmpeg 8.1's experimental `dca` encoder (stereo and 5.1 with
+  LFE, 44.1 and 48 kHz, a few bit rates) and ffmpeg's decode of each, compared within 2/32768.
+- ffmpeg's encoder uses few of the core's tools, so `testgen.rs` writes random valid frames that use
+  the others: every Huffman and block code book, both scale factor tables and their Huffman books,
+  transients, joint intensity, sum/difference, ASPF, both filter banks, both LFE factors, DYNF,
+  termination frames, 44.1/48 kHz and their halves; ffmpeg decodes them too, within the same bound.
+  ADPCM and high frequency VQ cannot be compared while their tables are missing.
+- `random_frames_never_panic`: damaged frames into the decoder.
+- Speed: decode time per frame of 5.1 at 48 kHz, in debug and release builds, against real time.
+
+### 25.5 Results and what is left silent (phase 1, the decoder)
+
+Measured 2026-11-03 against ffmpeg 8.1.3:
+
+- 7 streams from ffmpeg's `dca` encoder (stereo and 5.0 and 5.1 with LFE, 44.1 and 48 kHz
+  kbit/s: 768 and 1411) and 24 generated streams (`tests/fixtures/dts`, recipe in the probe README) decode to within
+  2/32768 of ffmpeg's 16-bit output (`committed_streams_sound_like_ffmpeg`,
+  `generated_streams_sound_like_ffmpeg`). 120 generated streams compared as 32-bit floats: 118 within
+  1.4/32768, two at 2.1 and 2.5/32768 (both with the perfect reconstruction filter, whose 512 taps
+  add float rounding; no sample is off by more than that).
+- Three facts the comparison found, none printed in the standard:
+  1. The synthesis output scale (`rScale` of C.3.6) is open. The printed tables give 1/(128 sqrt 2) of the
+     level ffmpeg writes, on every channel, to four digits; `SYNTH_GAIN` restores it. The LFE, which has
+     no filter bank, needs no factor.
+  2. The 128-fold LFE column of D.8 is, in each block of 128 coefficients, read backwards within groups of
+     four in its upper half (found from a stream whose only LFE energy sits in one sample). With the
+     printed order the first 64 outputs of every 128 are right and the next 64 are 1 to 10 % off.
+  3. ffmpeg applies SUMF and SUMS after the filter bank, the standard before it (C.3.5), so the two differ
+     for the half second after a frame in which the flags change. Real streams do not change them; the
+     generated ones keep them constant. The decoder follows the standard.
+- Prediction and VQ. ffmpeg's encoder writes neither by default (`PMODE` 0 and `VQSUB` = `SUBS` in all
+  7 streams); with `-dca_adpcm 1` it writes ADPCM in 18 of 19 frames of a stereo test tone, and those
+  frames come out as `NeedsTable(Adpcm)`, that is silence. How much of a real film this leaves silent
+  cannot be said from here: DTS encoders for DVD and Blu-ray use ADPCM wherever it gains, VQ for the
+  highest bands at the lowest bit rates, so a film at 1509 kbit/s that never needs them may play
+  entirely while one at 754 kbit/s is likely to lose most frames. Frames are never half-decoded: the
+  whole frame is silence and the error is a distinct kind, so the converter can count them and the log can
+  say "DTS needs table D.10.1". What lifts it: the two tables from a source that may be used (a
+  clean-room transcription from the printed table in the published standard, which omits them, or a
+  licence), put into `src/codec/dts/large_tables.rs`; nothing else changes. Until then the
+  decoder ships without them.
+- Speed: a frame of 5.1 at 48 kHz (512 samples, 10.7 ms of sound) takes 1.5 ms in a debug build on one
+  core, 7 times faster than real time; release builds are faster still (not measured).
+- Not verified: ADPCM and VQ (no tables), 32 and 16 kHz and the 22.05 and 24 kHz rates against a real
+  stream (generated ones only), termination frames, CPF with real CRCs, the little-endian form against a real
+  file (byte-swapped copies of ours), 6.1 and 7.1 channels (refused), a real DTS-HD MA or DVD stream.
+
 ## 25. Converting E-AC-3 sound for the browser (written before the code)
 
 Dolby Digital Plus (E-AC-3) is the sound of nearly every streaming-service release (WEB-DL), and
