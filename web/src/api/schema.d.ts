@@ -1964,6 +1964,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/logs/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The log as a file: the same entries the Logs page shows (or the stored warnings), with
+         *     credentials replaced by `[redacted]` and the search matched against the scrubbed text.
+         */
+        get: operations["download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/logs/level": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_level"];
+        /**
+         * Change what is logged, now, until the next restart (then `PREDATARR_LOG` applies again: a debug
+         *     level left on by mistake does not outlive a restart). Audited.
+         */
+        put: operations["put_level"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/logs/stored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Warnings and errors kept across restarts, newest last. */
+        get: operations["stored"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -7289,6 +7346,14 @@ export interface components {
              */
             ts: number;
         };
+        LogLevel: {
+            /** @description Whether a filter set here is in force. */
+            changed: boolean;
+            /** @description `PREDATARR_LOG`: what predatarr returns to after a restart. */
+            default: string;
+            /** @description What is in force: the filter set here, else `default`. */
+            filter: string;
+        };
         LoginRequest: {
             password: string;
             username: string;
@@ -8616,6 +8681,12 @@ export interface components {
             indexer_stats_days: number | null;
             /**
              * Format: int64
+             * @description Warnings and errors kept across restarts (1–365 days; at most 20,000 entries).
+             * @default 14
+             */
+            log_days: number | null;
+            /**
+             * Format: int64
              * @description Closed outcomes and finished grabs (30–3650 days).
              * @default 730
              */
@@ -9005,6 +9076,13 @@ export interface components {
             /** Format: int64 */
             last_seen_at: number;
             username: string;
+        };
+        SetLogLevel: {
+            /**
+             * @description The same text as `PREDATARR_LOG`: `debug`, or `info,predatarr::usenet=debug`. At most 256
+             *     characters. `null` returns to the default.
+             */
+            filter?: string | null;
         };
         SetupChange: {
             /**
@@ -15103,6 +15181,135 @@ export interface operations {
                 /** @description Only entries with a larger `seq`. */
                 after?: number;
                 /** @description Only entries with a smaller `seq`: the newest of them, to read what led up to an entry. */
+                before?: number;
+                /** @description 1–1000, default 200. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogEntry"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    download: {
+        parameters: {
+            query?: {
+                /** @description Minimum level: error, warn, info (default), debug, trace. Stored logs hold warnings and errors only. */
+                level?: string;
+                /** @description Substring search, at most 200 characters. */
+                q?: string;
+                /** @description `ndjson` (default): one JSON object per line; or `text`. */
+                format?: string;
+                /** @description `memory` (default): the ring since the last start; or `stored`: warnings and errors kept in the database. */
+                source?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_level: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogLevel"];
+                };
+            };
+        };
+    };
+    put_level: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetLogLevel"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogLevel"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stored: {
+        parameters: {
+            query?: {
+                /** @description `error` or `warn` (default): the minimum level. */
+                level?: string;
+                q?: string;
+                /** @description Only rows with a smaller `seq`. */
                 before?: number;
                 /** @description 1–1000, default 200. */
                 limit?: number;

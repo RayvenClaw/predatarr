@@ -46,6 +46,8 @@ pub struct Retention {
     pub queue_action_days: Option<i64>,
     /// Audit log (30–3650 days).
     pub audit_days: Option<i64>,
+    /// Warnings and errors kept across restarts (1–365 days; at most 20,000 entries).
+    pub log_days: Option<i64>,
 }
 
 impl Default for Retention {
@@ -60,13 +62,14 @@ impl Default for Retention {
             hunt_days: None,
             queue_action_days: None,
             audit_days: None,
+            log_days: Some(14),
         }
     }
 }
 
 impl Retention {
     /// Each field with its allowed days and the message for a value outside them.
-    fn fields(&self) -> [(Option<i64>, RangeInclusive<i64>, &'static str); 9] {
+    fn fields(&self) -> [(Option<i64>, RangeInclusive<i64>, &'static str); 10] {
         [
             (self.request_log_days, 1..=365, "request_log_days must be 1 to 365 days, or null."),
             (self.arr_request_days, 1..=90, "arr_request_days must be 1 to 90 days, or null."),
@@ -77,6 +80,7 @@ impl Retention {
             (self.hunt_days, 30..=3650, "hunt_days must be 30 to 3650 days, or null."),
             (self.queue_action_days, 7..=3650, "queue_action_days must be 7 to 3650 days, or null."),
             (self.audit_days, 30..=3650, "audit_days must be 30 to 3650 days, or null."),
+            (self.log_days, 1..=365, "log_days must be 1 to 365 days, or null."),
         ]
     }
 
@@ -164,6 +168,7 @@ pub async fn apply(db: &SqlitePool, r: &Retention, now: i64) -> Result<u64, sqlx
         )
         .await?;
     }
+    n += crate::db::logs::trim(db, before(r.log_days).map_or(i64::MIN, |s| s.saturating_mul(1000))).await?;
     if let Some(at) = before(r.audit_days) {
         n += delete(db, "DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE at < ? LIMIT ?)", at).await?;
     }

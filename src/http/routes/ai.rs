@@ -332,6 +332,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/usenet/runtime"), get(super::ai_streams::usenet_runtime))
         .route(&format!("{BASE}/system/status"), get(system::status))
         .route(&format!("{BASE}/system/problems"), get(system::problems))
+        .route(&format!("{BASE}/logs/stored"), get(super::logs::stored))
+        .route(&format!("{BASE}/logs/level"), get(super::logs::get_level))
         .route(&format!("{BASE}/instances"), get(instances::list_instances))
         .route(&format!("{BASE}/instances/{{id}}"), get(instances::get_instance))
         .route(&format!("{BASE}/instances/{{id}}/preflight"), get(instances::instance_preflight))
@@ -532,6 +534,20 @@ pub(crate) fn scrub(s: &str) -> Cow<'_, str> {
     }
     out.push_str(&s[copied..]);
     Cow::Owned(out)
+}
+
+/// A log entry with credentials replaced, for the copies that leave memory (stored, downloaded).
+pub(crate) fn scrub_entry(e: &crate::logs::LogEntry) -> crate::logs::LogEntry {
+    let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
+    scrub_value(&mut v);
+    serde_json::from_value(v).unwrap_or_else(|_| crate::logs::LogEntry {
+        seq: e.seq,
+        ts: e.ts,
+        level: e.level.clone(),
+        target: e.target.clone(),
+        message: REDACTED.to_owned(),
+        fields: Default::default(),
+    })
 }
 
 fn scrub_value(v: &mut Value) {

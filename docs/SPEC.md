@@ -944,6 +944,26 @@ The History page shows it under the charts, and the AI API serves it at `/stats/
   the user gave it, a fixed detail code, and the GUI page. The Dashboard shows them in a "Needs
   attention" card when there are any; Settings → System shows jobs, disk and the check.
 
+### 7.14 Logs: download, stored warnings, level at run time
+
+- **Download.** `GET /logs/download?level=&q=&format=ndjson|text&source=memory|stored` returns
+  the ring (the entries the Logs page shows, up to 10 000) or the stored warnings as a file. Every
+  entry goes through the AI API's scrubber (predatarr and *arr keys, secret query parameters and
+  fields, bearer tokens, `user:pass@` in URLs), and `q` is matched against the scrubbed text, so a
+  guess at a secret finds nothing. `tests/logs_api.rs` checks it with a key, a password and a token
+  in message and fields.
+- **Stored log.** Warnings and errors (not `sqlx` lines, not this module's own) are also written to
+  `log_stored` (0095) by a background writer: a queue of 1 024 that drops, never blocks, batches
+  of up to 200 per second, scrubbed before the insert. They survive a restart; `GET /logs/stored`
+  and `GET /ai/logs/stored` read them (`seq` is the row id). Kept 14 days by default
+  (`retention_settings.log_days`, 1–365 or forever) and at most 20 000 rows.
+- **Level at run time.** `GET, PUT /logs/level`: `filter` takes the text of `PREDATARR_LOG`
+  (at most 256 characters); `null` returns to it. The logger's filter is swapped and the callsite
+  cache rebuilt (`logger::reload`), so no restart. The change is audited (`log_level_changed`)
+  and not persisted: a restart returns to `PREDATARR_LOG`, so a debug level left on by mistake
+  cannot outlive one. Every signed-in principal is an admin in v1 (§8.1). Settings → System has a
+  level select.
+
 ## 8. Security
 
 ### 8.1 Authentication and sessions

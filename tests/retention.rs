@@ -120,7 +120,7 @@ async fn the_defaults_keep_what_predatarr_kept_before() {
         json!({
             "request_log_days": 30, "arr_request_days": 7, "indexer_stats_days": 365,
             "filter_stats_days": 365, "history_days": 730, "outcome_days": 730,
-            "hunt_days": null, "queue_action_days": null, "audit_days": null,
+            "hunt_days": null, "queue_action_days": null, "audit_days": null, "log_days": 14,
         })
     );
 
@@ -147,7 +147,7 @@ async fn shorter_settings_delete_older_records_at_once_but_keep_open_ones() {
     let all_30 = json!({
         "request_log_days": 30, "arr_request_days": 7, "indexer_stats_days": 30,
         "filter_stats_days": 30, "history_days": 30, "outcome_days": 30,
-        "hunt_days": 30, "queue_action_days": 30, "audit_days": 30,
+        "hunt_days": 30, "queue_action_days": 30, "audit_days": 30, "log_days": 14,
     });
     let r = app.send(put(all_30.clone()).cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);

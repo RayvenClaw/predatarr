@@ -77,6 +77,13 @@ const FIELDS: { key: Key; label: string; hint: string; min: number; max: number 
     min: 30,
     max: 3650,
   },
+  {
+    key: "log_days",
+    label: "Stored warnings and errors",
+    hint: "Kept across restarts; at most 20,000 entries.",
+    min: 1,
+    max: 365,
+  },
 ];
 
 type Draft = Record<Key, string>;

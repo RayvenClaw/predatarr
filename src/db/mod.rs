@@ -21,6 +21,7 @@ pub mod hunts;
 pub mod indexers;
 pub mod items;
 pub mod library;
+pub mod logs;
 pub mod media;
 pub mod notify;
 pub mod nzb_library;

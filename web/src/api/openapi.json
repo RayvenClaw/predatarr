@@ -6807,6 +6807,206 @@
         }
       }
     },
+    "/api/v1/logs/download": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "The log as a file: the same entries the Logs page shows (or the stored warnings), with\ncredentials replaced by `[redacted]` and the search matched against the scrubbed text.",
+        "operationId": "download",
+        "parameters": [
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Minimum level: error, warn, info (default), debug, trace. Stored logs hold warnings and errors only.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Substring search, at most 200 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`ndjson` (default): one JSON object per line; or `text`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "`memory` (default): the ring since the last start; or `stored`: warnings and errors kept in the database.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {}
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/level": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "operationId": "get_level",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogLevel"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Change what is logged, now, until the next restart (then `PREDATARR_LOG` applies again: a debug\nlevel left on by mistake does not outlive a restart). Audited.",
+        "operationId": "put_level",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetLogLevel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogLevel"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/logs/stored": {
+      "get": {
+        "tags": [
+          "logs"
+        ],
+        "summary": "Warnings and errors kept across restarts, newest last.",
+        "operationId": "stored",
+        "parameters": [
+          {
+            "name": "level",
+            "in": "query",
+            "description": "`error` or `warn` (default): the minimum level.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only rows with a smaller `seq`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–1000, default 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LogEntry"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "tags": [
@@ -21607,6 +21807,28 @@
           }
         }
       },
+      "LogLevel": {
+        "type": "object",
+        "required": [
+          "filter",
+          "default",
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "Whether a filter set here is in force."
+          },
+          "default": {
+            "type": "string",
+            "description": "`PREDATARR_LOG`: what predatarr returns to after a restart."
+          },
+          "filter": {
+            "type": "string",
+            "description": "What is in force: the filter set here, else `default`."
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "required": [
@@ -25007,6 +25229,15 @@
             "description": "Daily indexer usage and call statistics (30–3650 days).",
             "default": 365
           },
+          "log_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Warnings and errors kept across restarts (1–365 days; at most 20,000 entries).",
+            "default": 14
+          },
           "outcome_days": {
             "type": [
               "integer",
@@ -26027,6 +26258,19 @@
             "type": "string"
           }
         }
+      },
+      "SetLogLevel": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same text as `PREDATARR_LOG`: `debug`, or `info,predatarr::usenet=debug`. At most 256\ncharacters. `null` returns to the default."
+          }
+        },
+        "additionalProperties": false
       },
       "SetupChange": {
         "type": "object",

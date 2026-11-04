@@ -16,6 +16,49 @@ use utoipa::ToSchema;
 use crate::logger::Span;
 
 pub const CAPACITY: usize = 10_000;
+/// Entries waiting to be written to the database.
+const STORE_QUEUE: usize = 1024;
+/// Rows per insert.
+const STORE_BATCH: usize = 200;
+static STORE: OnceLock<tokio::sync::mpsc::Sender<LogEntry>> = OnceLock::new();
+
+/// Which entries are kept across restarts: warnings and errors, not the database layer's own (a slow
+/// statement while writing a log row would log another one) nor this module's.
+fn persisted(level: &str, target: &str) -> bool {
+    matches!(level, "error" | "warn") && !target.starts_with("sqlx") && target != STORE_TARGET
+}
+
+/// The target of this module's own lines, which are never stored.
+const STORE_TARGET: &str = "predatarr::logs";
+
+/// Start keeping warnings and errors in the database (once per process). Text is scrubbed of
+/// credentials first, like the AI API's.
+pub fn start_store(db: sqlx::SqlitePool) {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<LogEntry>(STORE_QUEUE);
+    if STORE.set(tx).is_err() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut batch = Vec::with_capacity(STORE_BATCH);
+        while let Some(first) = rx.recv().await {
+            batch.push(first);
+            // Let a burst gather into one insert.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            while batch.len() < STORE_BATCH
+                && let Ok(next) = rx.try_recv()
+            {
+                batch.push(next);
+            }
+            for e in &mut batch {
+                *e = crate::http::routes::ai::scrub_entry(e);
+            }
+            if let Err(e) = crate::db::logs::insert_batch(&db, &batch).await {
+                tracing::warn!(target: STORE_TARGET, error = %e, "storing log entries failed");
+            }
+            batch.clear();
+        }
+    });
+}
 const MESSAGE_MAX: usize = 2000;
 const FIELDS_MAX: usize = 32;
 
@@ -24,7 +67,7 @@ const FIELDS_MAX: usize = 32;
 /// and the *arrs' polls would crowd out everything else.
 pub const ACCESS_TARGET: &str = "predatarr::access";
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize, ToSchema)]
 pub struct LogEntry {
     /// Increasing sequence number; pass as `after` to get newer entries.
     pub seq: u64,
@@ -65,6 +108,12 @@ impl LogBuffer {
             entries.pop_front();
         }
         entries.push_back(entry.clone());
+        if persisted(&entry.level, &entry.target)
+            && let Some(tx) = STORE.get()
+        {
+            // Never blocks; a burst past the queue is lost to the stored copy, not to the ring.
+            let _ = tx.try_send(entry.clone());
+        }
         let _ = self.tx.send(entry);
     }
 

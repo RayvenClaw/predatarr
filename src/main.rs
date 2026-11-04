@@ -314,6 +314,7 @@ async fn serve() -> Result<()> {
     predatarr::backup::start(state.db.clone(), state.cfg.data_dir.clone());
     predatarr::notify::start(predatarr::http::routes::notify::sender(&state));
     predatarr::db::start_maintenance(state.db.clone());
+    predatarr::logs::start_store(state.db.clone());
     state.titles.start();
     state.filter.start();
     state.dubs.start(state.hunt.clone());

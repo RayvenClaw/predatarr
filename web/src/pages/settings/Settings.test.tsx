@@ -82,6 +82,7 @@ const RETENTION = {
   hunt_days: null,
   queue_action_days: null,
   audit_days: null,
+  log_days: 14,
 };
 
 const SNAPSHOT = {
@@ -720,6 +721,33 @@ describe("settings page", () => {
     expect(await within(card).findByText("1.2.3")).toBeTruthy();
     expect(within(card).getByText("1 day 2 h")).toBeTruthy();
     expect(within(card).getByText("3.0 MB")).toBeTruthy();
+  });
+
+  it("shows the log level and changes it", async () => {
+    let filter = "info";
+    const api = server({
+      "GET /system/status": { status: 200, body: STATUS },
+      "GET /logs/level": () => ({
+        status: 200,
+        body: { filter, default: "info", changed: filter !== "info" },
+      }),
+      "PUT /logs/level": (c: Call) => {
+        filter = (c.body as { filter: string | null }).filter ?? "info";
+        return { status: 200, body: { filter, default: "info", changed: filter !== "info" } };
+      },
+    });
+    renderApp("/settings/system");
+    const card = await screen.findByRole("region", { name: "Status" });
+    const select = (await within(card).findByRole("combobox", {
+      name: "Log level",
+    })) as HTMLSelectElement;
+    expect(select.value).toBe("info");
+    fireEvent.change(select, { target: { value: "debug" } });
+    await waitFor(() => expect(api.find("PUT", "/logs/level")).toHaveLength(1));
+    expect(api.find("PUT", "/logs/level")[0]?.body).toEqual({ filter: "debug" });
+    fireEvent.click(await within(card).findByRole("button", { name: "Back to info" }));
+    await waitFor(() => expect(api.find("PUT", "/logs/level")).toHaveLength(2));
+    expect(api.find("PUT", "/logs/level")[1]?.body).toEqual({ filter: null });
   });
 
   it("lists the background jobs and the disk, and runs a job now", async () => {

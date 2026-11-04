@@ -788,3 +788,15 @@ describe("logs stylesheet", () => {
     expect(css).toMatch(/\.list:focus-visible \{[^}]*outline-offset: -2px;/);
   });
 });
+
+describe("log download", () => {
+  it("links to the file for what the page shows, and to the stored warnings", async () => {
+    mockApi({ "GET /logs": serve([line(1)]) });
+    renderLogs("/logs?level=warn&q=auth");
+    const all = await screen.findByRole("link", { name: "Download" });
+    expect(all.getAttribute("href")).toBe("api/v1/logs/download?level=warn&q=auth");
+    expect(all.hasAttribute("download")).toBe(true);
+    const stored = screen.getByRole("link", { name: "Download stored warnings" });
+    expect(stored.getAttribute("href")).toBe("api/v1/logs/download?source=stored&level=warn");
+  });
+});

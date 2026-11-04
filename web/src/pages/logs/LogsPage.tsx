@@ -15,6 +15,7 @@ import type { LogEntry } from "../../api/queries";
 import {
   Alert,
   Button,
+  buttonClass,
   Card,
   Chip,
   EmptyState,
@@ -474,6 +475,20 @@ export function LogsPage() {
           <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "clear" })}>
             Clear view
           </Button>
+          <a
+            className={buttonClass("ghost", "sm")}
+            download
+            href={`api/v1/logs/download?${new URLSearchParams({ level, ...(q ? { q } : {}) })}`}
+          >
+            Download
+          </a>
+          <a
+            className={buttonClass("ghost", "sm")}
+            download
+            href="api/v1/logs/download?source=stored&level=warn"
+          >
+            Download stored warnings
+          </a>
         </div>
       </div>
 

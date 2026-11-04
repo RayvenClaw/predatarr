@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::{self, Write as _};
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -196,12 +196,17 @@ fn current() -> Option<Arc<Span>> {
 }
 
 struct Inner {
-    filter: Filter,
+    /// Replaced at run time by [`set_filter`]; read once per callsite while interest is cached.
+    filter: RwLock<Filter>,
     output: Option<Output>,
     spans: [Mutex<HashMap<u64, Arc<Span>>>; SHARDS],
 }
 
 impl Inner {
+    fn filter(&self) -> std::sync::RwLockReadGuard<'_, Filter> {
+        self.filter.read().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn shard(&self, id: u64) -> MutexGuard<'_, HashMap<u64, Arc<Span>>> {
         self.spans[id as usize % SHARDS].lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -223,6 +228,48 @@ impl Inner {
     }
 }
 
+static HANDLE: OnceLock<Logger> = OnceLock::new();
+static ACTIVE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The filter text set at run time, if one was (the one from the environment otherwise).
+pub fn active_filter() -> Option<String> {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Why [`reload`] refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReloadError {
+    /// The text is not a filter.
+    Unreadable,
+    /// The process has no global logger (a test binary).
+    NoLogger,
+}
+
+/// Replace the filter of the process's logger, as `PREDATARR_LOG` would have set it, without a
+/// restart. Callsites cache whether they are enabled, so the cache is rebuilt, and the `log`
+/// crate's own maximum level follows.
+pub fn reload(text: &str) -> Result<(), ReloadError> {
+    let filter = Filter::parse(text).ok_or(ReloadError::Unreadable)?;
+    let logger = HANDLE.get().ok_or(ReloadError::NoLogger)?;
+    let max = filter.max;
+    *logger.0.filter.write().unwrap_or_else(|e| e.into_inner()) = filter;
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.to_owned());
+    log::set_max_level(log_level(max));
+    tracing_core::callsite::rebuild_interest_cache();
+    Ok(())
+}
+
+fn log_level(max: LevelFilter) -> log::LevelFilter {
+    match max {
+        LevelFilter::OFF => log::LevelFilter::Off,
+        LevelFilter::ERROR => log::LevelFilter::Error,
+        LevelFilter::WARN => log::LevelFilter::Warn,
+        LevelFilter::INFO => log::LevelFilter::Info,
+        LevelFilter::DEBUG => log::LevelFilter::Debug,
+        _ => log::LevelFilter::Trace,
+    }
+}
+
 /// A `tracing` subscriber. Clones share one state.
 #[derive(Clone)]
 pub struct Logger(Arc<Inner>);
@@ -230,7 +277,7 @@ pub struct Logger(Arc<Inner>);
 impl Logger {
     pub fn new(filter: Filter, output: Option<Output>) -> Self {
         let spans = std::array::from_fn(|_| Mutex::new(HashMap::new()));
-        Self(Arc::new(Inner { filter, output, spans }))
+        Self(Arc::new(Inner { filter: RwLock::new(filter), output, spans }))
     }
 
     /// Everything into the log ring and nowhere else.
@@ -240,18 +287,12 @@ impl Logger {
 
     /// Makes this the process's logger, for `log` records too. Fails when one is already set.
     pub fn init(self) -> Result<(), SetGlobalDefaultError> {
-        let max = self.0.filter.max;
+        let max = self.0.filter().max;
         tracing::subscriber::set_global_default(self.clone())?;
+        let _ = HANDLE.set(self.clone());
         // The `log` crate may have a logger already; a test binary can start with one.
         if log::set_logger(Box::leak(Box::new(self))).is_ok() {
-            log::set_max_level(match max {
-                LevelFilter::OFF => log::LevelFilter::Off,
-                LevelFilter::ERROR => log::LevelFilter::Error,
-                LevelFilter::WARN => log::LevelFilter::Warn,
-                LevelFilter::INFO => log::LevelFilter::Info,
-                LevelFilter::DEBUG => log::LevelFilter::Debug,
-                _ => log::LevelFilter::Trace,
-            });
+            log::set_max_level(log_level(max));
         }
         Ok(())
     }
@@ -263,11 +304,11 @@ impl Subscriber for Logger {
     }
 
     fn enabled(&self, meta: &Metadata<'_>) -> bool {
-        self.0.filter.allows(meta.target(), *meta.level())
+        self.0.filter().allows(meta.target(), *meta.level())
     }
 
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(self.0.filter.max)
+        Some(self.0.filter().max)
     }
 
     fn new_span(&self, attrs: &Attributes<'_>) -> Id {
@@ -346,7 +387,7 @@ impl Subscriber for Logger {
 
 impl log::Log for Logger {
     fn enabled(&self, meta: &log::Metadata<'_>) -> bool {
-        self.0.filter.allows(meta.target(), tracing_level(meta.level()))
+        self.0.filter().allows(meta.target(), tracing_level(meta.level()))
     }
 
     fn log(&self, record: &log::Record<'_>) {

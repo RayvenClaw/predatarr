@@ -1,6 +1,6 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
-import { Button, ErrorText, Table, ui } from "../../components/ui";
+import { Button, ErrorText, Select, Table, ui } from "../../components/ui";
 import { formatBytes, formatDateTime, formatRelative, plural } from "../../lib/format";
 import s from "./Settings.module.css";
 
@@ -72,6 +72,7 @@ export function SystemDetails({ status }: { status: Status }) {
                 .join(", ")}
         </dd>
       </dl>
+      <LogLevel />
       <h3 className={s.subTitle}>Background jobs</h3>
       {(run.isError || check.isError) && <ErrorText error={run.error ?? check.error} />}
       <div className={ui.tableWrap}>
@@ -119,5 +120,52 @@ export function SystemDetails({ status }: { status: Status }) {
         {plural(status.jobs.length, "job", "jobs")}. Hunt cycles run on their own schedule.
       </p>
     </>
+  );
+}
+
+const LEVELS = ["error", "warn", "info", "debug", "trace"];
+
+/** What is logged, changed now and until the next restart. */
+function LogLevel() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["logs", "level"],
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/logs/level", { signal })),
+  });
+  const set = useMutation({
+    mutationFn: (filter: string | null) =>
+      unwrap(api.PUT("/api/v1/logs/level", { body: { filter } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["logs", "level"] }),
+  });
+  const d = q.data;
+  if (!d) return null;
+  return (
+    <dl className={s.facts}>
+      <dt>Log level</dt>
+      <dd>
+        <label className={ui.inline}>
+          <span className="visually-hidden">Log level</span>
+          <Select
+            value={LEVELS.includes(d.filter) ? d.filter : "custom"}
+            disabled={set.isPending}
+            onChange={(e) => set.mutate(e.target.value)}
+          >
+            {!LEVELS.includes(d.filter) && <option value="custom">{d.filter}</option>}
+            {LEVELS.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </Select>
+        </label>{" "}
+        {d.changed && (
+          <Button onClick={() => set.mutate(null)} disabled={set.isPending}>
+            Back to {d.default}
+          </Button>
+        )}
+        <p className={ui.hint}>Changes now, and returns to {d.default} when predatarr restarts.</p>
+        <ErrorText error={set.error} />
+      </dd>
+    </dl>
   );
 }
