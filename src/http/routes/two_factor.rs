@@ -6,7 +6,7 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -91,16 +91,16 @@ pub struct RecoveryCodes {
     pub recovery_codes: Vec<String>,
 }
 
-fn aad(user_id: i64) -> String {
+pub(crate) fn totp_aad(user_id: i64) -> String {
     format!("user_totp:{user_id}")
 }
 
 fn seal(st: &AppState, user_id: i64, secret: &[u8]) -> Vec<u8> {
-    st.key.encrypt(secret, aad(user_id).as_bytes())
+    st.key.encrypt(secret, totp_aad(user_id).as_bytes())
 }
 
 fn open(st: &AppState, user_id: i64, row: &db::TotpRow) -> Result<Zeroizing<Vec<u8>>, ApiError> {
-    st.key.decrypt(&row.secret, aad(user_id).as_bytes()).map_err(|_| {
+    st.key.decrypt(&row.secret, totp_aad(user_id).as_bytes()).map_err(|_| {
         tracing::error!(user_id, "a TOTP secret cannot be decrypted with this secret key");
         ApiError::INTERNAL
     })
@@ -228,6 +228,7 @@ pub async fn begin_challenge(st: &AppState, user_id: i64, now: i64) -> Result<Op
 pub async fn login_code(
     State(st): State<AppState>,
     PeerIp(ip): PeerIp,
+    headers: HeaderMap,
     ApiJson(req): ApiJson<TwoFactorLogin>,
 ) -> Result<Response, ApiError> {
     let TwoFactorLogin { challenge, code } = req;
@@ -249,7 +250,7 @@ pub async fn login_code(
     if !db::take_challenge(&st.db, &token).await? {
         return Err(ApiError::TWO_FACTOR_EXPIRED);
     }
-    establish_session(&st, user.id, user.username, ip, Some(accepted.name()), now).await
+    establish_session(&st, user.id, user.username, ip, &headers, Some(accepted.name()), now).await
 }
 
 fn local_user(principal: &Principal) -> Result<(i64, &str, i64), ApiError> {

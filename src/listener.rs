@@ -200,7 +200,9 @@ impl AsyncWrite for Conn {
 
 #[derive(Clone)]
 pub struct SniffAcceptor {
-    tls: TlsAcceptor,
+    /// Swapped by [`TlsHandle::replace`] when the certificate files change; each new connection
+    /// takes the acceptor current at that moment.
+    tls: Arc<std::sync::RwLock<TlsAcceptor>>,
     handshake: Duration,
     /// `None`: plain http is not accepted at all.
     plain: Option<(Arc<Vec<IpNet>>, Arc<PlainConns>)>,
@@ -209,7 +211,23 @@ pub struct SniffAcceptor {
 impl SniffAcceptor {
     pub fn new(config: Arc<rustls::ServerConfig>, plain: Option<(Vec<IpNet>, Arc<PlainConns>)>) -> Self {
         let plain = plain.map(|(nets, conns)| (Arc::new(nets), conns));
-        Self { tls: TlsAcceptor::from(config), handshake: HANDSHAKE_TIMEOUT, plain }
+        Self { tls: Arc::new(std::sync::RwLock::new(TlsAcceptor::from(config))), handshake: HANDSHAKE_TIMEOUT, plain }
+    }
+
+    /// A handle to give a new certificate to this acceptor while it runs.
+    pub fn handle(&self) -> TlsHandle {
+        TlsHandle(self.tls.clone())
+    }
+}
+
+/// Replaces the certificate of a running [`SniffAcceptor`]: connections already open keep the old
+/// one, every new one gets this.
+#[derive(Clone)]
+pub struct TlsHandle(Arc<std::sync::RwLock<TlsAcceptor>>);
+
+impl TlsHandle {
+    pub fn replace(&self, config: Arc<rustls::ServerConfig>) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = TlsAcceptor::from(config);
     }
 }
 
@@ -237,7 +255,8 @@ impl SniffAcceptor {
             return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed before sending data"));
         }
         if looks_like_tls(first[0]) {
-            let tls = tokio::time::timeout(self.handshake, self.tls.accept(stream))
+            let acceptor = self.tls.read().unwrap_or_else(|e| e.into_inner()).clone();
+            let tls = tokio::time::timeout(self.handshake, acceptor.accept(stream))
                 .await
                 .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TLS handshake timed out"))??;
             return Ok(Conn::Tls(Box::new(tls)));

@@ -674,6 +674,7 @@ hunts, open actions and open outcomes are never deleted. Hourly statistics keep 
 | `PREDATARR_TLS_CERT_FILE` / `_KEY_FILE` | unset | both or neither; unset → a local CA and a server certificate are generated into `<data dir>/tls/` and reused (§8.3) |
 | `PREDATARR_TLS` / `PREDATARR_TLS_HOSTS` | `auto` / unset | `off` serves plain http (behind a TLS proxy); hosts: extra names (≤16) for the generated certificates |
 | `PREDATARR_EXTRA_CA_FILE` | unset | PEM bundle added to the trust store; verification never turns off |
+| `PREDATARR_SECRET_KEY_PREVIOUS` / `_FILE` | unset | the key the data is sealed under while a new `PREDATARR_SECRET_KEY` is introduced; `predatarr rekey` moves the data (§8.4) |
 | `PREDATARR_MIGRATION_SNAPSHOTS` | `2` | 0–20 database copies kept from before a schema change (§7.3); `0` writes none |
 | `PREDATARR_LOG` / `PREDATARR_LOG_FORMAT` | `info` / `json` | comma-separated `level`, `target` or `target=level` (longest target wins; anything else logs at `info`) / `json`, `pretty` |
 
@@ -1012,6 +1013,28 @@ The History page shows it under the charts, and the AI API serves it at `/stats/
 - **Authorization:** every authenticated principal is admin in v1. Roles come later, still behind
   the same layer.
 
+**Users, keys and sessions (account management).** Every signed-in principal is an admin in v1,
+so there are no roles to demote: the rules are that nobody deletes themselves and nobody deletes
+the last user.
+- `GET, POST /users`, `PATCH, DELETE /users/{id}`, `DELETE /users/{id}/two-factor` (Settings →
+  API access → Users, and `predatarr user list|add|passwd|rename|delete|reset-2fa`). A user is
+  listed with when they last signed in (`user.last_login_at`, 0099), two-factor on or off and
+  their open sessions; never a hash. Rename and password reset validate like `user add`; a reset
+  ends every session of that user except the caller's own. Deleting removes the user's sessions,
+  two-factor secret, recovery codes and pending challenges (`ON DELETE CASCADE`); API keys belong
+  to no user and stay. The last-user check and the delete are one statement, so two racing deletes
+  cannot empty the table. All of it is audited (`user_created`, `user_renamed`, `password_reset`,
+  `user_deleted`, `two_factor_reset`).
+- **API keys** take `expires_in_days` (1–3650) and `scope` (`full` or `read`) at creation
+  (`api_key.expires_at`, `api_key.scope`). An expired key is refused exactly like a wrong one (401)
+  and the list marks it `expired`; a `read` key is refused every method but GET and HEAD with
+  403 `read_only_key`. Scope is cheap here because one middleware sees every method; it does not
+  make `POST /search` (a read in spirit that spends indexer queries) available to a read key.
+  AI keys stay read-only and have no expiry.
+- **Sessions** carry the client address (as the trusted-proxy rules read it) and a device name such
+  as "Firefox on Linux" made from known words in the User-Agent; the raw header is never stored.
+  `POST /sessions/revoke-others` ends the caller's other sessions.
+
 ### 8.2 Checklist mapping (CONTRIBUTING.md, security checklist)
 
 | Rule | predatarr |
@@ -1042,6 +1065,37 @@ All four are reused across starts, so a browser keeps a warning it was told to s
 `GET /api/v1/system/certificate` gives the CA's SHA-256 fingerprint (also logged at every start, so it can be compared over a channel the download did not use) and `GET /api/v1/system/certificate/download` the DER file. Both need a signed-in user, like the rest of the API, though a certificate is public by nature.
 
 The PWA itself: `manifest.webmanifest` with relative URLs, so one build works under any base path; icons rendered from `favicon.svg` by `web/scripts/render-icons.mjs` and committed. `sw.js` answers page loads the server cannot reach with `offline.html` and does nothing else. It caches that one file: API answers are private to a session and must not outlive it, and hashed bundle files are already immutable in the HTTP cache. Static routes keep every other request from waking it. The CSP needs no change: `default-src 'self'` covers the worker and the manifest, and `offline.html` has no script or stylesheet. Settings shows the steps for the device: it reads a `SecurityError` from registering the worker as a certificate the device does not trust.
+
+### 8.4 Certificate reload and secret key rotation
+
+**Certificate reload.** `PREDATARR_TLS_CERT_FILE`/`_KEY_FILE` (and the generated pair in
+`<data dir>/tls/`) are watched (`tls::watch`): every minute the modification time and size of both
+files are compared with the last read, and on `SIGHUP` they are read regardless. When both load as a
+valid pair the listener's acceptor is swapped (`listener::TlsHandle`): new connections use the new
+certificate, open ones finish on the old. A pair that does not load (half written, a certificate for
+another key) is logged and the old one stays; the next change or `SIGHUP` tries again. No file
+watcher crate and no `unsafe`: polling and tokio's signal handling. `tests/tls_reload.rs` serves a
+certificate, replaces the files, sees the new one, then writes a mismatched pair and sees the old
+one stay.
+
+**Secret key rotation.** `PREDATARR_SECRET_KEY_PREVIOUS(_FILE)` gives `SecretKey` a second key it
+tries when the current one does not open a value; every new value is sealed under the current key.
+`predatarr rekey` (predatarr stopped: it takes `predatarr.lock`) writes a copy of the database into
+`migration-snapshots/` first, then, in one `BEGIN IMMEDIATE` transaction, opens every sealed value with
+the previous key and seals it under the new one with the same AAD (`src/rekey.rs`): `instance`,
+`indexer` (key and the legacy proxy), `proxy_key`, `bazarr`, `arr_webhook` (secret and pending),
+`usenet_provider`, `proxy_server` (URL or VPN secret), `notify_channel`, `client_key`, `user_totp`,
+and the saved NZBs (`body`, `password`, and the start recall, whose AAD names the NZB's digest). A
+value the new key already opens counts as moved (a rerun is harmless); one neither key opens aborts
+the transaction with the table and row, never the value. What cannot move is deleted and reported:
+the indexer answer and file cache (sealed under the old key; it refills), two-factor recovery codes
+(keyed digests of codes nobody can read back; the TOTP secret itself moves) and resume positions
+(keyed by a digest of the release name). Links handed to the *arr for downloads are sealed too and
+stop working once the previous key is removed.
+`tests/rekey.rs` seeds one real sealed value of every kind, and a schema test fails when a new BLOB
+or `*_enc`/`secret` column is neither moved, dropped nor listed as not sealed (`rekey::NOT_SEALED`),
+so the next sealed column cannot be forgotten. It also runs the command with the previous key
+missing, with the instance running, and for real.
 
 ## 9. Web GUI
 

@@ -1,0 +1,107 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { mockApi } from "../../test/mockApi";
+import { renderPage } from "../../test/render";
+import { UsersCard } from "./UsersCard";
+
+const USERS = [
+  {
+    id: 1,
+    username: "admin",
+    created_at: 1,
+    last_login_at: 1_700_000_000,
+    two_factor: true,
+    sessions: 2,
+    current: true,
+  },
+  {
+    id: 2,
+    username: "bob",
+    created_at: 1,
+    last_login_at: null,
+    two_factor: false,
+    sessions: 0,
+    current: false,
+  },
+];
+
+/** The table row at `i` (0 is the header). */
+function rowAt(table: HTMLElement, i: number): HTMLElement {
+  const row = within(table).getAllByRole("row")[i];
+  if (!row) throw new Error(`no row ${i}`);
+  return row;
+}
+
+describe("Users card", () => {
+  it("lists users, and offers no delete for yourself", async () => {
+    mockApi({ "GET /users": { status: 200, body: USERS } });
+    renderPage(<UsersCard />);
+    const table = await screen.findByRole("table", { name: "Users" });
+    const rows = [1, 2].map((i) => rowAt(table, i));
+    expect(within(rows[0] as HTMLElement).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(
+      within(rows[0] as HTMLElement).getByRole("button", { name: "Turn off two-factor" }),
+    ).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(
+      within(rows[1] as HTMLElement).queryByRole("button", { name: "Turn off two-factor" }),
+    ).toBeNull();
+  });
+
+  it("adds a user after checking the name and password", async () => {
+    const api = mockApi({
+      "GET /users": { status: 200, body: USERS },
+      "POST /users": { status: 201, body: USERS[1] },
+    });
+    renderPage(<UsersCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add user/ }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "bad name" } });
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "short" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/Use 1–64 characters/)).toBeTruthy();
+    expect(api.find("POST", "/users")).toHaveLength(0);
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "carol" } });
+    fireEvent.change(within(dialog).getByLabelText("Password"), {
+      target: { value: "a long enough password" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("POST", "/users")).toHaveLength(1));
+    expect(api.find("POST", "/users")[0]?.body).toEqual({
+      username: "carol",
+      password: "a long enough password",
+    });
+  });
+
+  it("renames, resets a password and deletes", async () => {
+    const api = mockApi({
+      "GET /users": { status: 200, body: USERS },
+      "PATCH /users/2": { status: 204 },
+      "DELETE /users/2": { status: 204 },
+    });
+    renderPage(<UsersCard />);
+    const table = await screen.findByRole("table", { name: "Users" });
+    const bob = rowAt(table, 2);
+    fireEvent.click(within(bob).getByRole("button", { name: "Rename" }));
+    let dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "robert" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PATCH", "/users/2")).toHaveLength(1));
+    expect(api.find("PATCH", "/users/2")[0]?.body).toEqual({ username: "robert" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(within(bob).getByRole("button", { name: "Reset password" }));
+    dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Password"), {
+      target: { value: "another long password" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PATCH", "/users/2")).toHaveLength(2));
+    expect(api.find("PATCH", "/users/2")[1]?.body).toEqual({ password: "another long password" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(within(bob).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete user" }));
+    await waitFor(() => expect(api.find("DELETE", "/users/2")).toHaveLength(1));
+  });
+});

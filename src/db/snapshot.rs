@@ -91,8 +91,10 @@ async fn applied(conn: &mut SqliteConnection) -> Result<Option<Vec<(i64, Vec<u8>
 pub async fn pending(path: &Path) -> Result<Option<Pending>, sqlx::Error> {
     if !path.exists() {
         return Ok(None);
+        // Not `immutable`: that ignores the write-ahead log, and a database a process left without
+        // checkpointing (the CLI exits that way) would look as if its newest migrations were missing.
     }
-    let mut conn = connect_existing(path, true).await?;
+    let mut conn = connect_existing(path, false).await?;
     let rows = applied(&mut conn).await;
     let _ = conn.close().await;
     let Some(rows) = rows? else { return Ok(None) };
@@ -159,19 +161,10 @@ pub fn prune(data_dir: &Path, keep: u32) -> std::io::Result<usize> {
     Ok(gone)
 }
 
-/// Write a consistent copy of the database before pending migrations change it, and prune old
-/// ones. `Ok(None)` when nothing is pending, the database is new, or `keep` is 0.
-pub async fn before_migration(data_dir: &Path, keep: u32) -> Result<Option<(String, Pending)>, Error> {
+/// Write a consistent copy of the live database into the snapshot directory, named for schema
+/// version `from`. Returns the file name.
+async fn write_copy(data_dir: &Path, from: i64) -> Result<String, Error> {
     let path = data_dir.join(DB_FILE);
-    let Some(pending) = pending(&path).await? else { return Ok(None) };
-    if keep == 0 {
-        tracing::warn!(
-            from = pending.from,
-            to = pending.to,
-            "applying migrations without a snapshot (PREDATARR_MIGRATION_SNAPSHOTS=0)"
-        );
-        return Ok(None);
-    }
     let dir = snapshot_dir(data_dir);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
     for entry in std::fs::read_dir(&dir)?.flatten() {
@@ -191,7 +184,7 @@ pub async fn before_migration(data_dir: &Path, keep: u32) -> Result<Option<(Stri
         copy?;
         File::open(&partial)?.sync_all()?;
         let name = (1..=99)
-            .map(|n| name_for(at, pending.from, n))
+            .map(|n| name_for(at, from, n))
             .find(|n| std::fs::symlink_metadata(dir.join(n)).is_err())
             .ok_or_else(|| Error::Refused("no free snapshot name".into()))?;
         std::fs::rename(&partial, dir.join(&name))?;
@@ -199,13 +192,33 @@ pub async fn before_migration(data_dir: &Path, keep: u32) -> Result<Option<(Stri
         Ok::<_, Error>(name)
     }
     .await;
-    let name = match written {
-        Ok(name) => name,
-        Err(e) => {
-            let _ = std::fs::remove_file(&partial);
-            return Err(e);
-        }
-    };
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
+}
+
+/// A copy of the database now, for something about to change it that migrations do not cover (a key
+/// rotation). Not pruned by this call. Returns its path.
+pub async fn copy_now(data_dir: &Path) -> Result<PathBuf, Error> {
+    let name = write_copy(data_dir, build_version()).await?;
+    Ok(snapshot_dir(data_dir).join(name))
+}
+
+/// Write a consistent copy of the database before pending migrations change it, and prune old
+/// ones. `Ok(None)` when nothing is pending, the database is new, or `keep` is 0.
+pub async fn before_migration(data_dir: &Path, keep: u32) -> Result<Option<(String, Pending)>, Error> {
+    let path = data_dir.join(DB_FILE);
+    let Some(pending) = pending(&path).await? else { return Ok(None) };
+    if keep == 0 {
+        tracing::warn!(
+            from = pending.from,
+            to = pending.to,
+            "applying migrations without a snapshot (PREDATARR_MIGRATION_SNAPSHOTS=0)"
+        );
+        return Ok(None);
+    }
+    let name = write_copy(data_dir, pending.from).await?;
     match prune(data_dir, keep) {
         Ok(0) => {}
         Ok(n) => tracing::info!(removed = n, "deleted old pre-migration snapshots"),

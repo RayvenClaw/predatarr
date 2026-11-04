@@ -9419,6 +9419,35 @@
         }
       }
     },
+    "/api/v1/sessions/revoke-others": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Sign the signed-in user out everywhere but here.",
+        "operationId": "revoke_other_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedSessions"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/sessions/{id}": {
       "delete": {
         "tags": [
@@ -12280,6 +12309,204 @@
         }
       }
     },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "list_users",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "operationId": "create_user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}": {
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Delete a user with their sessions and two-factor data. Not yourself, and never the last user.\nAPI keys belong to no user, so they stay.",
+        "operationId": "delete_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Rename a user, reset their password, or both.",
+        "operationId": "update_user",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/two-factor": {
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Turn off a user's two-factor sign-in (the way back for someone who lost their codes).",
+        "operationId": "reset_user_two_factor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/watch/progress": {
       "get": {
         "tags": [
@@ -12805,12 +13032,26 @@
         "required": [
           "id",
           "name",
-          "created_at"
+          "created_at",
+          "expired",
+          "scope"
         ],
         "properties": {
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "True once `expires_at` has passed: the key is refused."
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When it stops working; `null` for never."
           },
           "id": {
             "type": "integer",
@@ -12825,6 +13066,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "description": "`full` or `read`."
           }
         }
       },
@@ -15017,9 +15262,42 @@
           "name"
         ],
         "properties": {
+          "expires_in_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The key stops working after this many days (1–3650). Left out: it never expires. Not for AI keys.",
+            "minimum": 0
+          },
           "name": {
             "type": "string",
             "description": "1–64 characters, no control characters."
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`full` (default) or `read`: a `read` key is refused every method but GET and HEAD. Not for AI keys."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateUser": {
+        "type": "object",
+        "required": [
+          "username",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "12–256 characters."
+          },
+          "username": {
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -15030,11 +15308,19 @@
           "id",
           "name",
           "created_at",
+          "scope",
           "key"
         ],
         "properties": {
           "created_at": {
             "type": "integer",
+            "format": "int64"
+          },
+          "expires_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64"
           },
           "id": {
@@ -15046,6 +15332,9 @@
             "description": "Shown once. Only its hash is stored."
           },
           "name": {
+            "type": "string"
+          },
+          "scope": {
             "type": "string"
           }
         }
@@ -25690,6 +25979,19 @@
           }
         }
       },
+      "RevokedSessions": {
+        "type": "object",
+        "required": [
+          "revoked"
+        ],
+        "properties": {
+          "revoked": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "RowCheck": {
         "type": "object",
         "required": [
@@ -26646,6 +26948,13 @@
             "type": "boolean",
             "description": "True for the session making this request."
           },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A short device name such as \"Firefox on Linux\"; the User-Agent itself is not kept."
+          },
           "expires_at": {
             "type": "integer",
             "format": "int64"
@@ -26653,6 +26962,13 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client address the session was opened from, as the proxy rules trust it."
           },
           "last_seen_at": {
             "type": "integer",
@@ -29597,6 +29913,26 @@
           }
         }
       },
+      "UpdateUser": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new password (12–256 characters). Every session of the user ends, except the caller's own."
+          },
+          "username": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`)."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpgradeLoop": {
         "type": "object",
         "description": "An item's imports without a fix, and whether they took it out of the hunt.",
@@ -29817,6 +30153,50 @@
           "streams_total": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "UserInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "username",
+          "created_at",
+          "two_factor",
+          "sessions",
+          "current"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "The signed-in user making this request."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_login_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` for a user who has not signed in since this was recorded."
+          },
+          "sessions": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sessions open now."
+          },
+          "two_factor": {
+            "type": "boolean"
+          },
+          "username": {
+            "type": "string"
           }
         }
       },

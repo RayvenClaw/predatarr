@@ -29,6 +29,9 @@ pub struct Config {
     pub bind: SocketAddr,
     pub data_dir: PathBuf,
     pub secret_key: SecretSource,
+    /// The key that was in use before this one (`PREDATARR_SECRET_KEY_PREVIOUS(_FILE)`): values sealed
+    /// under it still open, and `predatarr rekey` moves them to the current key.
+    pub previous_secret_key: Option<SecretSource>,
     pub admin_user: String,
     pub admin_password: Option<SecretSource>,
     pub auth_mode: AuthMode,
@@ -168,6 +171,8 @@ impl Config {
             "or PREDATARR_SECRET_KEY_FILE is required; create a key with `predatarr gen-key`",
         ))?;
 
+        let previous_secret_key =
+            secret_source(&get, "PREDATARR_SECRET_KEY_PREVIOUS", "PREDATARR_SECRET_KEY_PREVIOUS_FILE", 64)?;
         let admin_user = get("PREDATARR_ADMIN_USER").unwrap_or_else(|| "admin".into());
         crate::users::validate_username(&admin_user)
             .map_err(|_| err("PREDATARR_ADMIN_USER", "must be 1–64 characters from [A-Za-z0-9._-]"))?;
@@ -275,6 +280,7 @@ impl Config {
             bind,
             data_dir,
             secret_key,
+            previous_secret_key,
             admin_user,
             admin_password,
             auth_mode,

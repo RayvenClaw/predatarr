@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
-use axum::http::header::SET_COOKIE;
+use axum::http::header::{SET_COOKIE, USER_AGENT};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -115,6 +115,7 @@ pub(super) async fn verify(password: String, hash: String) -> Result<bool, ApiEr
 pub async fn login(
     State(st): State<AppState>,
     PeerIp(ip): PeerIp,
+    headers: HeaderMap,
     ApiJson(req): ApiJson<LoginRequest>,
 ) -> Result<Response, ApiError> {
     let LoginRequest { username, password } = req;
@@ -155,7 +156,7 @@ pub async fn login(
     if let Some(challenge) = two_factor::begin_challenge(&st, user.id, now).await? {
         return Ok((StatusCode::ACCEPTED, Json(challenge)).into_response());
     }
-    establish_session(&st, user.id, user.username, ip, None, now).await
+    establish_session(&st, user.id, user.username, ip, &headers, None, now).await
 }
 
 /// Open a session for a user who passed every check, and audit how.
@@ -164,11 +165,23 @@ pub(super) async fn establish_session(
     user_id: i64,
     username: String,
     ip: std::net::IpAddr,
+    headers: &HeaderMap,
     second_factor: Option<&str>,
     now: i64,
 ) -> Result<Response, ApiError> {
     let token = Zeroizing::new(random_token());
-    db::insert_session(&st.db, &sha256(token.as_bytes()), user_id, now, now + SESSION_ABSOLUTE_SECS).await?;
+    let device = device_name(headers.get(USER_AGENT).and_then(|v| v.to_str().ok()));
+    db::insert_session(
+        &st.db,
+        &sha256(token.as_bytes()),
+        user_id,
+        now,
+        now + SESSION_ABSOLUTE_SECS,
+        Some(&ip.to_string()),
+        device.as_deref(),
+    )
+    .await?;
+    db::touch_login(&st.db, user_id, now).await?;
     let mut detail = json!({ "ip": ip.to_string() });
     if let Some(factor) = second_factor {
         detail["second_factor"] = json!(factor);
@@ -231,4 +244,94 @@ pub async fn change_password(
     db::audit(&st.db, now, &principal.actor(), "password_changed", None, json!({ "revoked_sessions": revoked }))
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A short device name for the session list, made only from words this function knows
+/// ("Firefox on Linux"), so nothing a client typed into its User-Agent is stored. `None` when the
+/// header is missing or names nothing known.
+pub(crate) fn device_name(user_agent: Option<&str>) -> Option<String> {
+    let ua = user_agent?;
+    // Only the start: a User-Agent is capped by the header limit anyway, and this is a lookup.
+    let ua = ua.get(..512).unwrap_or(ua);
+    let has = |needle: &str| ua.contains(needle);
+    // Order matters: Chrome's string holds "Safari", Edge's and Opera's hold "Chrome".
+    let browser = if has("Edg/") || has("EdgA/") || has("EdgiOS/") {
+        "Edge"
+    } else if has("OPR/") {
+        "Opera"
+    } else if has("Firefox/") || has("FxiOS/") {
+        "Firefox"
+    } else if has("Chrome/") || has("CriOS/") {
+        "Chrome"
+    } else if has("Safari/") {
+        "Safari"
+    } else if has("curl/") {
+        "curl"
+    } else {
+        ""
+    };
+    // iPhone's string holds "like Mac OS X", Android's holds "Linux".
+    let os = if has("Windows") {
+        "Windows"
+    } else if has("Android") {
+        "Android"
+    } else if has("iPhone") || has("iPad") {
+        "iOS"
+    } else if has("Macintosh") || has("Mac OS X") {
+        "macOS"
+    } else if has("CrOS") {
+        "ChromeOS"
+    } else if has("Linux") || has("X11") {
+        "Linux"
+    } else {
+        ""
+    };
+    match (browser, os) {
+        ("", "") => None,
+        (b, "") => Some(b.to_owned()),
+        ("", o) => Some(o.to_owned()),
+        (b, o) => Some(format!("{b} on {o}")),
+    }
+}
+
+/// Hash a new password on a blocking thread once an argon2 slot is free.
+pub(super) async fn argon2_hash(password: Zeroizing<String>) -> Result<String, ApiError> {
+    argon2(move || users::hash_password(&password)).await
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::device_name;
+
+    #[test]
+    fn a_device_name_comes_from_known_words_only() {
+        let cases = [
+            ("Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0", "Firefox on Linux"),
+            (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36 Edg/130.0",
+                "Edge on Windows",
+            ),
+            (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+                "Safari on macOS",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1",
+                "Safari on iOS",
+            ),
+            (
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36",
+                "Chrome on Android",
+            ),
+            ("curl/8.5.0", "curl"),
+        ];
+        for (ua, want) in cases {
+            assert_eq!(device_name(Some(ua)).as_deref(), Some(want), "{ua}");
+        }
+        assert_eq!(device_name(None), None);
+        assert_eq!(device_name(Some("totally-unknown <script>alert(1)</script>")), None);
+        // Whatever a client puts in its header, only the known words come back.
+        let name = device_name(Some("Firefox/1 Linux '); DROP TABLE session; --")).unwrap();
+        assert_eq!(name, "Firefox on Linux");
+    }
 }

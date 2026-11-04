@@ -45,6 +45,7 @@ pub mod torznab;
 pub mod transfer;
 pub mod two_factor;
 pub mod usenet;
+pub mod users;
 pub mod webhook;
 
 /// Path ids are positive SQLite rowids; anything else can't exist.

@@ -25,6 +25,7 @@ pub mod notify;
 pub mod panics;
 pub mod proxy;
 pub mod queue;
+pub mod rekey;
 pub mod remux;
 pub mod retention;
 pub mod rules;

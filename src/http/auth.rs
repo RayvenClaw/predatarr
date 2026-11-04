@@ -78,6 +78,8 @@ pub enum Principal {
     ApiKey {
         id: i64,
         name: String,
+        /// A `read` key: refused every method but GET and HEAD.
+        read_only: bool,
     },
     Proxy {
         username: String,
@@ -156,6 +158,11 @@ pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Ne
         return Err(ApiError::SETUP_REQUIRED);
     }
     let principal = authenticate(&st, req.headers(), peer_ip(req.extensions())).await?;
+    if matches!(principal, Principal::ApiKey { read_only: true, .. })
+        && !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD)
+    {
+        return Err(ApiError::READ_ONLY_KEY);
+    }
     req.extensions_mut().insert(principal);
     Ok(next.run(req).await)
 }
@@ -200,19 +207,23 @@ pub fn format_ai_key(id: i64, secret: &str) -> String {
     format!("{AI_KEY_PREFIX}{id}_{secret}")
 }
 
-/// The id and name of the API key in `value`, if it is well-formed and matches a stored one.
-async fn verify_api_key(st: &AppState, value: &HeaderValue) -> Result<Option<(i64, String)>, sqlx::Error> {
+/// The id, name and whether it is read-only, of the API key in `value`, if it is well-formed,
+/// matches a stored one and has not expired.
+async fn verify_api_key(st: &AppState, value: &HeaderValue) -> Result<Option<(i64, String, bool)>, sqlx::Error> {
     let Some((id, secret)) = value.to_str().ok().and_then(parse_api_key) else {
         return Ok(None);
     };
-    let Some((name, stored)) = db::api_key_hash(&st.db, id).await? else {
+    let Some((name, stored, expires_at, scope)) = db::api_key_hash(&st.db, id).await? else {
         return Ok(None);
     };
-    Ok(bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])).then_some((id, name)))
+    // Checked after the secret, so an expired key and a wrong one answer alike.
+    let live =
+        bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])) && expires_at.is_none_or(|at| at > crate::now());
+    Ok(live.then_some((id, name, scope == "read")))
 }
 
 async fn api_key_principal(st: &AppState, value: &HeaderValue) -> Result<Principal, ApiError> {
-    let Some((id, name)) = verify_api_key(st, value).await? else {
+    let Some((id, name, read_only)) = verify_api_key(st, value).await? else {
         return Err(ApiError::UNAUTHORIZED);
     };
     let now = crate::now();
@@ -223,7 +234,7 @@ async fn api_key_principal(st: &AppState, value: &HeaderValue) -> Result<Princip
     {
         tracing::warn!(error = %e, "recording API key use failed");
     }
-    Ok(Principal::ApiKey { id, name })
+    Ok(Principal::ApiKey { id, name, read_only })
 }
 
 /// Whether the credentials a long-lived response (the event stream) was opened with still hold:
@@ -239,7 +250,7 @@ pub(crate) async fn still_valid(st: &AppState, headers: &HeaderMap, principal: &
             None => false,
         },
         Principal::ApiKey { id, .. } => match headers.get(API_KEY_HEADER) {
-            Some(value) => verify_api_key(st, value).await?.is_some_and(|(key, _)| key == *id),
+            Some(value) => verify_api_key(st, value).await?.is_some_and(|(key, ..)| key == *id),
             None => false,
         },
         // The trusted proxy vouches for every request; there is nothing stored to re-check.

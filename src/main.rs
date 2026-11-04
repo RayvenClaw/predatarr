@@ -1,4 +1,4 @@
-//! CLI: serve | healthcheck | user add|passwd|reset-2fa <name> | restore <snapshot> | gen-key | gen-cert --out <dir> <host>... | openapi
+//! CLI: serve | healthcheck | user add|passwd|reset-2fa|delete|rename|list | restore <snapshot> | gen-key | gen-cert --out <dir> <host>... | openapi
 #![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
@@ -37,6 +37,11 @@ Commands:
   user add <NAME>     Create a user. The password is read from stdin (no echo on a terminal).
   user passwd <NAME>  Set a user's password and revoke all their sessions.
   user reset-2fa <NAME>  Turn two-factor sign-in off for a user who lost their codes.
+  user list         List users with their last sign-in and two-factor state.
+  user rename <NAME> <NEW-NAME>  Rename a user.
+  user delete <NAME>  Delete a user and their sessions (never the last one).
+  rekey               Move every sealed value from PREDATARR_SECRET_KEY_PREVIOUS(_FILE) to PREDATARR_SECRET_KEY(_FILE).
+                      Stop predatarr first; a copy of the database is written beside it before anything changes.
   restore <SNAPSHOT>  Replace the database with a snapshot (a file from <data>/migration-snapshots or <data>/backups).
                       Stop predatarr first; the replaced database stays as predatarr.db.before-restore.
   gen-key             Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY (or a file for PREDATARR_SECRET_KEY_FILE).
@@ -52,8 +57,10 @@ Options:
 ";
 const USAGE: &str = "\
 Usage: predatarr serve | healthcheck | gen-key | openapi
-       predatarr user add|passwd|reset-2fa <NAME>
+       predatarr user add|passwd|reset-2fa|delete <NAME>
+       predatarr user list | rename <NAME> <NEW-NAME>
        predatarr restore <SNAPSHOT>
+       predatarr rekey
        predatarr gen-cert --out <DIR> <HOST>...
 Try `predatarr --help` for more information.";
 
@@ -68,6 +75,7 @@ enum Command {
     GenCert { out: PathBuf, hosts: Vec<String> },
     Openapi,
     Restore { snapshot: PathBuf },
+    Rekey,
 }
 
 #[derive(Debug, PartialEq)]
@@ -75,6 +83,9 @@ enum UserCommand {
     Add { name: String },
     Passwd { name: String },
     ResetTwoFactor { name: String },
+    Delete { name: String },
+    Rename { name: String, new_name: String },
+    List,
 }
 
 /// Parse the arguments after the program name. `Err` is a usage error for stderr (exit 2).
@@ -93,6 +104,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         Some("healthcheck") => Command::Healthcheck,
         Some("gen-key") => Command::GenKey,
         Some("openapi") => Command::Openapi,
+        Some("rekey") => Command::Rekey,
         Some("restore") => {
             let snapshot = args
                 .next()
@@ -101,14 +113,25 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             Command::Restore { snapshot: PathBuf::from(snapshot) }
         }
         Some("user") => {
-            let action = args.next().ok_or("`user` needs `add`, `passwd` or `reset-2fa`")?;
-            let make: fn(String) -> UserCommand = match action.to_str() {
-                Some("add") => |name| UserCommand::Add { name },
-                Some("passwd") => |name| UserCommand::Passwd { name },
-                Some("reset-2fa") => |name| UserCommand::ResetTwoFactor { name },
+            let action =
+                args.next().ok_or("`user` needs `add`, `passwd`, `rename`, `delete`, `list` or `reset-2fa`")?;
+            Command::User(match action.to_str() {
+                Some("list") => UserCommand::List,
+                Some("rename") => {
+                    let name = positional(args.next(), "<NAME>")?;
+                    UserCommand::Rename { name, new_name: positional(args.next(), "<NEW-NAME>")? }
+                }
+                Some(verb @ ("add" | "passwd" | "reset-2fa" | "delete")) => {
+                    let name = positional(args.next(), "<NAME>")?;
+                    match verb {
+                        "add" => UserCommand::Add { name },
+                        "passwd" => UserCommand::Passwd { name },
+                        "delete" => UserCommand::Delete { name },
+                        _ => UserCommand::ResetTwoFactor { name },
+                    }
+                }
                 _ => return Err(format!("unrecognized user command {action:?}")),
-            };
-            Command::User(make(positional(args.next(), "<NAME>")?))
+            })
         }
         Some("gen-cert") => {
             let mut out = None;
@@ -180,6 +203,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Healthcheck => healthcheck(),
+        Command::Rekey => runtime().and_then(|rt| rt.block_on(rekey())),
         Command::Restore { snapshot } => runtime().and_then(|rt| rt.block_on(restore(&snapshot))),
         Command::User(command) => runtime().and_then(|rt| rt.block_on(user_command(command))),
         Command::Serve => runtime().and_then(|rt| rt.block_on(serve())),
@@ -273,9 +297,10 @@ async fn serve() -> Result<()> {
     init_tracing(&cfg);
     predatarr::panics::install();
     cfg.check_data_dir()?;
-    let key = match &cfg.secret_key {
-        SecretSource::File(path) => SecretKey::load(path).context("PREDATARR_SECRET_KEY_FILE")?,
-        SecretSource::Inline(value) => SecretKey::from_hex(value.expose()).context("PREDATARR_SECRET_KEY")?,
+    let key = load_key(&cfg.secret_key, "PREDATARR_SECRET_KEY")?;
+    let key = match &cfg.previous_secret_key {
+        Some(previous) => key.with_previous(load_key(previous, "PREDATARR_SECRET_KEY_PREVIOUS")?),
+        None => key,
     };
     let lock = db::snapshot::DataLock::try_take(&cfg.data_dir)
         .context("locking the data directory")?
@@ -345,6 +370,7 @@ async fn serve() -> Result<()> {
         let plain = plain.then_some((plain_nets, plain_conns));
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = true, plain_http = plain.is_some(), "listening");
         let acceptor = predatarr::listener::SniffAcceptor::new(config, plain);
+        predatarr::tls::watch(acceptor.handle(), cert, key, predatarr::tls::WATCH_EVERY);
         predatarr::listener::serve(listener, Some(acceptor), app, limits, stop).await;
     } else {
         tracing::info!(%bind, version = env!("CARGO_PKG_VERSION"), tls = false, "listening");
@@ -423,6 +449,45 @@ async fn create_user(pool: &sqlx::SqlitePool, name: &str, password: Zeroizing<St
     Ok(())
 }
 
+fn load_key(source: &SecretSource, var: &str) -> Result<SecretKey> {
+    match source {
+        SecretSource::File(path) => SecretKey::load(path).context(format!("{var}_FILE")),
+        SecretSource::Inline(value) => SecretKey::from_hex(value.expose()).context(var.to_owned()),
+    }
+}
+
+/// `predatarr rekey`: seal everything again under the new key, in one transaction.
+async fn rekey() -> Result<()> {
+    let cfg = Config::from_env()?;
+    cfg.check_data_dir()?;
+    let previous = cfg
+        .previous_secret_key
+        .as_ref()
+        .context("PREDATARR_SECRET_KEY_PREVIOUS (or _FILE) must hold the key the data is sealed under now")?;
+    let (old, new) =
+        (load_key(previous, "PREDATARR_SECRET_KEY_PREVIOUS")?, load_key(&cfg.secret_key, "PREDATARR_SECRET_KEY")?);
+    let _lock = db::snapshot::DataLock::try_take(&cfg.data_dir)
+        .context("locking the data directory")?
+        .context("predatarr is running on this data directory; stop it before rekeying")?;
+    let pool = db::open_keeping(&cfg.data_dir, cfg.migration_snapshots).await.context("opening the database")?;
+    // The copy holds every secret under the OLD key: delete it once the new key is verified.
+    let copy = db::snapshot::copy_now(&cfg.data_dir).await.context("writing the copy before rekeying")?;
+    eprintln!(
+        "Wrote {} before changing anything (it still holds the old key's secrets: delete it when you are done).",
+        copy.display()
+    );
+    let report = predatarr::rekey::rekey(&pool, &old, &new).await.context("rekeying")?;
+    db_auth::audit(&pool, predatarr::now(), "cli", "secret_key_rotated", None, json!({ "resealed": report.resealed }))
+        .await?;
+    eprintln!(
+        "Sealed {} value(s) under the new key ({} already were). Deleted {} cache row(s), {} recovery code(s) and {} watch position(s), which cannot move.",
+        report.resealed, report.already, report.cache_rows, report.recovery_codes, report.positions
+    );
+    eprintln!("Now remove PREDATARR_SECRET_KEY_PREVIOUS(_FILE) and start predatarr.");
+    pool.close().await;
+    Ok(())
+}
+
 /// `predatarr restore <snapshot>`: nothing but files; the database is not opened for writing.
 async fn restore(snapshot: &Path) -> Result<()> {
     let data_dir = config::data_dir_from_env()?;
@@ -467,6 +532,55 @@ async fn user_command(command: UserCommand) -> Result<()> {
             )
             .await?;
             eprintln!("Password changed for `{}`; {revoked} session(s) revoked.", user.username);
+        }
+        UserCommand::List => {
+            for u in db_auth::list_users(&pool).await? {
+                let last = u.last_login_at.and_then(predatarr::date::format_rfc3339).unwrap_or_else(|| "never".into());
+                println!(
+                    "{}\tlast sign-in {}\ttwo-factor {}\t{} session(s)",
+                    u.username,
+                    last,
+                    if u.two_factor { "on" } else { "off" },
+                    u.sessions
+                );
+            }
+        }
+        UserCommand::Rename { name, new_name } => {
+            users::validate_username(&new_name)?;
+            let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;
+            match db_auth::rename_user(&pool, user.id, &new_name).await? {
+                db_auth::Renamed::Done => {}
+                db_auth::Renamed::Taken => return Err(format!("user `{new_name}` already exists").into()),
+                db_auth::Renamed::Missing => return Err(format!("no user `{name}`").into()),
+            }
+            db_auth::audit(
+                &pool,
+                predatarr::now(),
+                "cli",
+                "user_renamed",
+                Some(&format!("user:{new_name}")),
+                json!({ "from": name }),
+            )
+            .await?;
+            eprintln!("Renamed `{name}` to `{new_name}`.");
+        }
+        UserCommand::Delete { name } => {
+            let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;
+            match db_auth::delete_user(&pool, user.id).await? {
+                db_auth::Deleted::Done => {}
+                db_auth::Deleted::Last => return Err("the last user cannot be deleted".into()),
+                db_auth::Deleted::Missing => return Err(format!("no user `{name}`").into()),
+            }
+            db_auth::audit(
+                &pool,
+                predatarr::now(),
+                "cli",
+                "user_deleted",
+                Some(&format!("user:{}", user.username)),
+                json!({}),
+            )
+            .await?;
+            eprintln!("Deleted `{}` and their sessions.", user.username);
         }
         UserCommand::ResetTwoFactor { name } => {
             let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;

@@ -332,6 +332,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/usenet/runtime"), get(super::ai_streams::usenet_runtime))
         .route(&format!("{BASE}/system/status"), get(system::status))
         .route(&format!("{BASE}/system/problems"), get(system::problems))
+        .route(&format!("{BASE}/users"), get(super::users::list_users))
         .route(&format!("{BASE}/logs/stored"), get(super::logs::stored))
         .route(&format!("{BASE}/logs/level"), get(super::logs::get_level))
         .route(&format!("{BASE}/instances"), get(instances::list_instances))

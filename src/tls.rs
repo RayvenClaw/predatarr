@@ -290,6 +290,61 @@ impl ServerCertVerifier for AcceptAny {
     }
 }
 
+/// How often [`watch`] looks at the certificate files.
+pub const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What changes when a certificate or key file is replaced: modification time and size of both.
+fn stamp(cert: &Path, key: &Path) -> [Option<(std::time::SystemTime, u64)>; 2] {
+    let one = |p: &Path| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    [one(cert), one(key)]
+}
+
+/// Serve a renewed certificate without a restart. Every `every`, and on SIGHUP, the certificate and
+/// key files are compared with how they were last read; when either changed, both are loaded and, if
+/// they make a valid pair, new connections use them. A pair that does not load (half-written, a
+/// certificate that does not match its key) is logged and the old certificate stays in use: the
+/// next change, or SIGHUP, tries again. Connections already open are not interrupted.
+pub fn watch(handle: crate::listener::TlsHandle, cert: PathBuf, key: PathBuf, every: std::time::Duration) {
+    tokio::spawn(async move {
+        let mut hangup = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                tracing::warn!(error = %e, "SIGHUP cannot be watched; the certificate is still checked on a timer");
+                None
+            }
+        };
+        let mut seen = stamp(&cert, &key);
+        let mut tick = tokio::time::interval(every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        tick.tick().await;
+        loop {
+            let signalled = tokio::select! {
+                _ = tick.tick() => false,
+                Some(()) = async {
+                    match hangup.as_mut() {
+                        Some(h) => h.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => true,
+            };
+            let now = stamp(&cert, &key);
+            if !signalled && now == seen {
+                continue;
+            }
+            seen = now;
+            match load(&cert, &key).await {
+                Ok(config) => {
+                    handle.replace(config);
+                    tracing::info!(signalled, "loaded a renewed TLS certificate");
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "the TLS certificate files cannot be loaded; keeping the one in use");
+                }
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

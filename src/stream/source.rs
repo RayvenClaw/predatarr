@@ -78,7 +78,7 @@ impl From<Nzb> for Fetched {
     }
 }
 
-fn aad(digest: &[u8], part: &str) -> Vec<u8> {
+pub fn aad(digest: &[u8], part: &str) -> Vec<u8> {
     format!("nzb_library:{}:{part}", crate::hex::encode(digest)).into_bytes()
 }
 

@@ -289,6 +289,10 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::keys::delete_ai_key))
         .routes(routes!(routes::keys::list_sessions))
         .routes(routes!(routes::keys::delete_session))
+        .routes(routes!(routes::keys::revoke_other_sessions))
+        .routes(routes!(routes::users::list_users, routes::users::create_user))
+        .routes(routes!(routes::users::update_user, routes::users::delete_user))
+        .routes(routes!(routes::users::reset_user_two_factor))
         .routes(routes!(routes::instances::list_instances, routes::instances::create_instance))
         .routes(routes!(
             routes::instances::get_instance,

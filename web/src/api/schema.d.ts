@@ -2724,6 +2724,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign the signed-in user out everywhere but here. */
+        post: operations["revoke_other_sessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{id}": {
         parameters: {
             query?: never;
@@ -3659,6 +3676,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_users"];
+        put?: never;
+        post: operations["create_user"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a user with their sessions and two-factor data. Not yourself, and never the last user.
+         *     API keys belong to no user, so they stay.
+         */
+        delete: operations["delete_user"];
+        options?: never;
+        head?: never;
+        /** Rename a user, reset their password, or both. */
+        patch: operations["update_user"];
+        trace?: never;
+    };
+    "/api/v1/users/{id}/two-factor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Turn off a user's two-factor sign-in (the way back for someone who lost their codes). */
+        delete: operations["reset_user_two_factor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/watch/progress": {
         parameters: {
             query?: never;
@@ -3857,11 +3928,20 @@ export interface components {
         ApiKeyInfo: {
             /** Format: int64 */
             created_at: number;
+            /** @description True once `expires_at` has passed: the key is refused. */
+            expired: boolean;
+            /**
+             * Format: int64
+             * @description When it stops working; `null` for never.
+             */
+            expires_at?: number | null;
             /** Format: int64 */
             id: number;
             /** Format: int64 */
             last_used_at?: number | null;
             name: string;
+            /** @description `full` or `read`. */
+            scope: string;
         };
         /** @enum {string} */
         ArrKind: "radarr" | "sonarr";
@@ -4562,17 +4642,32 @@ export interface components {
             key: string;
         };
         CreateApiKey: {
+            /**
+             * Format: int32
+             * @description The key stops working after this many days (1–3650). Left out: it never expires. Not for AI keys.
+             */
+            expires_in_days?: number | null;
             /** @description 1–64 characters, no control characters. */
             name: string;
+            /** @description `full` (default) or `read`: a `read` key is refused every method but GET and HEAD. Not for AI keys. */
+            scope?: string | null;
+        };
+        CreateUser: {
+            /** @description 12–256 characters. */
+            password: string;
+            username: string;
         };
         CreatedApiKey: {
             /** Format: int64 */
             created_at: number;
             /** Format: int64 */
+            expires_at?: number | null;
+            /** Format: int64 */
             id: number;
             /** @description Shown once. Only its hash is stored. */
             key: string;
             name: string;
+            scope: string;
         };
         DecideBody: {
             decision: components["schemas"]["EntryDecision"];
@@ -8904,6 +8999,10 @@ export interface components {
             removed: number;
             settings: components["schemas"]["Retention"];
         };
+        RevokedSessions: {
+            /** Format: int64 */
+            revoked: number;
+        };
         RowCheck: {
             /** Format: int64 */
             checked_at: number;
@@ -9261,10 +9360,14 @@ export interface components {
             created_at: number;
             /** @description True for the session making this request. */
             current: boolean;
+            /** @description A short device name such as "Firefox on Linux"; the User-Agent itself is not kept. */
+            device?: string | null;
             /** Format: int64 */
             expires_at: number;
             /** Format: int64 */
             id: number;
+            /** @description The client address the session was opened from, as the proxy rules trust it. */
+            ip?: string | null;
             /** Format: int64 */
             last_seen_at: number;
             username: string;
@@ -10366,6 +10469,12 @@ export interface components {
             count: number;
             implementation: string;
         };
+        UpdateUser: {
+            /** @description A new password (12–256 characters). Every session of the user ends, except the caller's own. */
+            password?: string | null;
+            /** @description A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`). */
+            username?: string | null;
+        };
         /** @description An item's imports without a fix, and whether they took it out of the hunt. */
         UpgradeLoop: {
             /** @description What to look at to end the loop, when the imports point at something. */
@@ -10463,6 +10572,26 @@ export interface components {
             running: components["schemas"]["StreamRow"][];
             streams_per_user: number;
             streams_total: number;
+        };
+        UserInfo: {
+            /** Format: int64 */
+            created_at: number;
+            /** @description The signed-in user making this request. */
+            current: boolean;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: int64
+             * @description `null` for a user who has not signed in since this was recorded.
+             */
+            last_login_at?: number | null;
+            /**
+             * Format: int64
+             * @description Sessions open now.
+             */
+            sessions: number;
+            two_factor: boolean;
+            username: string;
         };
         WaiverIn: {
             /** @description Accept the current file as it is: it holds until the file changes. */
@@ -17379,6 +17508,33 @@ export interface operations {
             };
         };
     };
+    revoke_other_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokedSessions"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     delete_session: {
         parameters: {
             query?: never;
@@ -19530,6 +19686,173 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsenetStatus"];
+                };
+            };
+        };
+    };
+    list_users: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserInfo"][];
+                };
+            };
+        };
+    };
+    create_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUser"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserInfo"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_user: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateUser"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reset_user_two_factor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

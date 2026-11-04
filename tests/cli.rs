@@ -48,6 +48,9 @@ fn help_version_and_usage_errors() {
         "user add <NAME>",
         "user passwd <NAME>",
         "user reset-2fa <NAME>",
+        "user list",
+        "user rename <NAME>",
+        "user delete <NAME>",
         "restore <SNAPSHOT>",
         "gen-key",
         "gen-cert --out",
@@ -336,4 +339,35 @@ fn serve_rejects_a_malformed_key_from_env_without_echoing_it() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("PREDATARR_SECRET_KEY") && stderr.contains("64 hex"), "{stderr}");
     assert!(!stderr.contains("hunter2"), "{stderr}");
+}
+
+#[tokio::test]
+async fn user_list_rename_and_delete() {
+    let data = tempdir().unwrap();
+    let env = [("PREDATARR_DATA_DIR", data.path())];
+    assert!(run(&["user", "add", "admin"], &env, "long enough password\n").status.success());
+    let bob = run(&["user", "add", "bob"], &env, "another long password\n");
+    assert!(bob.status.success(), "{}", String::from_utf8_lossy(&bob.stderr));
+
+    let list = run(&["user", "list"], &env, "");
+    assert!(list.status.success());
+    let out = String::from_utf8(list.stdout).unwrap();
+    assert!(out.contains("admin\tlast sign-in never\ttwo-factor off\t0 session(s)"), "{out}");
+    assert!(out.contains("bob\t"), "{out}");
+    assert!(!out.contains("argon2"), "no hashes: {out}");
+
+    let taken = run(&["user", "rename", "bob", "ADMIN"], &env, "");
+    assert!(!taken.status.success() && String::from_utf8_lossy(&taken.stderr).contains("already exists"));
+    assert!(run(&["user", "rename", "bob", "robert"], &env, "").status.success());
+    assert!(!run(&["user", "rename", "nobody", "x"], &env, "").status.success());
+    assert_eq!(usernames(data.path()).await, ["admin", "robert"]);
+
+    assert!(run(&["user", "delete", "robert"], &env, "").status.success());
+    let last = run(&["user", "delete", "admin"], &env, "");
+    assert!(!last.status.success() && String::from_utf8_lossy(&last.stderr).contains("last user"));
+    assert!(!run(&["user", "delete", "robert"], &env, "").status.success(), "already gone");
+    assert_eq!(usernames(data.path()).await, ["admin"]);
+    for args in [&["user", "rename", "a"][..], &["user", "delete"], &["user", "list", "x"]] {
+        assert_eq!(run(args, &env, "").status.code(), Some(2), "{args:?}");
+    }
 }

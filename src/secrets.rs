@@ -57,7 +57,7 @@ impl From<String> for SecretString {
 }
 
 /// The 32-byte key that encrypts *arr API keys at rest. Never printed.
-pub struct SecretKey(Secret<[u8; 32]>);
+pub struct SecretKey(Secret<[u8; 32]>, Option<Secret<[u8; 32]>>);
 
 impl fmt::Debug for SecretKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -78,8 +78,15 @@ pub enum KeyFileError {
 pub struct DecryptError;
 
 impl SecretKey {
+    /// Also open what the previous key sealed, while a new key is being introduced (SPEC §8.4).
+    /// New values are always sealed under this key; `predatarr rekey` moves the old ones over.
+    pub fn with_previous(mut self, previous: SecretKey) -> Self {
+        self.1 = Some(previous.0);
+        self
+    }
+
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
-        Self(Secret(Box::new(bytes)))
+        Self(Secret(Box::new(bytes)), None)
     }
 
     /// Load the key from `path`. Warns, but continues, if the file is world-readable.
@@ -123,7 +130,7 @@ impl SecretKey {
     pub fn encrypt(&self, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
         let nonce: [u8; NONCE_LEN] = random_bytes();
         let ciphertext = self
-            .cipher()
+            .cipher(&self.0)
             .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad })
             .expect("XChaCha20-Poly1305 encryption cannot fail for in-memory input");
         let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
@@ -138,12 +145,22 @@ impl SecretKey {
         }
         let (nonce, ciphertext) = blob.split_at(NONCE_LEN);
         let nonce: &XNonce = nonce.try_into().map_err(|_| DecryptError)?;
-        self.cipher().decrypt(nonce, Payload { msg: ciphertext, aad }).map(Zeroizing::new).map_err(|_| DecryptError)
+        let payload = Payload { msg: ciphertext, aad };
+        let opened = self.cipher(&self.0).decrypt(nonce, payload);
+        match (opened, &self.1) {
+            (Ok(plain), _) => Ok(Zeroizing::new(plain)),
+            (Err(_), Some(previous)) => self
+                .cipher(previous)
+                .decrypt(nonce, Payload { msg: ciphertext, aad })
+                .map(Zeroizing::new)
+                .map_err(|_| DecryptError),
+            (Err(_), None) => Err(DecryptError),
+        }
     }
 
     /// The cipher keyed by reference, so the key is not copied out of its zeroizing box.
-    fn cipher(&self) -> XChaCha20Poly1305 {
-        let key: &Key = self.0.expose_secret().as_slice().try_into().expect("a SecretKey holds 32 bytes");
+    fn cipher(&self, key: &Secret<[u8; 32]>) -> XChaCha20Poly1305 {
+        let key: &Key = key.expose_secret().as_slice().try_into().expect("a SecretKey holds 32 bytes");
         XChaCha20Poly1305::new(key)
     }
 }

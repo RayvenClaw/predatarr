@@ -241,3 +241,13 @@ async fn the_restore_command_runs_from_the_binary() {
     assert!(String::from_utf8_lossy(&busy.stderr).contains("is running"));
     drop(lock);
 }
+
+#[tokio::test]
+async fn a_database_still_open_elsewhere_is_read_with_its_write_ahead_log() {
+    // A process that has not closed its pool (or died) leaves the migrations in the WAL only.
+    let dir = tempdir().unwrap();
+    let pool = db::open(dir.path()).await.unwrap();
+    assert_eq!(snapshot::pending(&dir.path().join(db::DB_FILE)).await.unwrap(), None);
+    assert!(snapshot::before_migration(dir.path(), 2).await.unwrap().is_none());
+    drop(pool);
+}

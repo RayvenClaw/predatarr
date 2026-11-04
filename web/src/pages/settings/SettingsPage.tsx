@@ -17,6 +17,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Chip,
   Confirm,
   Dialog,
@@ -27,6 +28,7 @@ import {
   Loading,
   PageHeader,
   RelTime,
+  Select,
   ui,
   useDiscardQuestion,
   Table,
@@ -53,6 +55,8 @@ const ProxiesCard = lazy(() => loadConnections().then((m) => ({ default: m.Proxi
 const NotificationsCard = lazy(() =>
   loadConnections().then((m) => ({ default: m.NotificationsCard })),
 );
+
+const UsersCard = lazy(() => import("./UsersCard").then((m) => ({ default: m.UsersCard })));
 
 const PW_MIN = 12;
 const KEY_NAME_MAX = 64;
@@ -243,6 +247,7 @@ function SessionsCard() {
             <thead>
               <tr>
                 <th scope="col">User</th>
+                <th scope="col">Device</th>
                 <th scope="col">Signed in</th>
                 <th scope="col">Last seen</th>
                 <th scope="col">Expires</th>
@@ -261,6 +266,10 @@ function SessionsCard() {
                         This session
                       </Chip>
                     )}
+                  </td>
+                  <td>
+                    {x.device ?? NO_VALUE}
+                    {x.ip ? ` · ${x.ip}` : ""}
                   </td>
                   <td>{formatDateTime(x.created_at)}</td>
                   <td>
@@ -300,6 +309,9 @@ function SessionsCard() {
   );
 }
 
+/** What the dialog adds to a key's name. */
+type KeyOptions = { days: number | null; readOnly: boolean };
+
 /** What differs between the two kinds of key the page manages. */
 type KeyKind = {
   /** Singular, as in "Create an API key". */
@@ -310,7 +322,9 @@ type KeyKind = {
   cardHint: string;
   dialogHint: string;
   nameHint: string;
-  create: (name: string) => Promise<Schemas["CreatedApiKey"]>;
+  create: (name: string, o: KeyOptions) => Promise<Schemas["CreatedApiKey"]>;
+  /** Whether the dialog asks for an expiry and read-only access (API keys; AI keys always only read). */
+  options: boolean;
   list: (signal: AbortSignal) => Promise<Schemas["ApiKeyInfo"][]>;
   remove: (id: number) => Promise<Result<unknown>>;
   /** The button that opens the dialog (after a "+"), and the one that submits it. */
@@ -323,10 +337,21 @@ const API_KEYS: KeyKind = {
   noun: "API key",
   queryKey: ["api-keys"],
   plural: "API keys",
-  cardHint: "For scripts and integrations. Every key has full access.",
+  cardHint:
+    "For scripts and integrations. A key has full access unless it is read-only, and can expire.",
   dialogHint: "API keys let scripts call predatarr's API with the X-Api-Key header.",
   nameHint: "Where the key is used, e.g. “backup script”.",
-  create: (name) => unwrap(api.POST("/api/v1/api-keys", { body: { name } })),
+  options: true,
+  create: (name, o) =>
+    unwrap(
+      api.POST("/api/v1/api-keys", {
+        body: {
+          name,
+          ...(o.days ? { expires_in_days: o.days } : {}),
+          ...(o.readOnly ? { scope: "read" } : {}),
+        },
+      }),
+    ),
   list: (signal) => unwrap(api.GET("/api/v1/api-keys", { signal })),
   remove: (id) => api.DELETE("/api/v1/api-keys/{id}", { params: { path: { id } } }),
   createLabel: "Create API key",
@@ -343,6 +368,7 @@ const AI_KEYS: KeyKind = {
   dialogHint:
     "The agent calls GET /api/v1/ai with “Authorization: Bearer <key>”. The key reads everything the GUI shows, changes nothing, and opens no other endpoint.",
   nameHint: "Which agent uses it, e.g. “Claude Code”.",
+  options: false,
   create: (name) => unwrap(api.POST("/api/v1/ai-keys", { body: { name } })),
   list: (signal) => unwrap(api.GET("/api/v1/ai-keys", { signal })),
   remove: (id) => api.DELETE("/api/v1/ai-keys/{id}", { params: { path: { id } } }),
@@ -364,6 +390,8 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
   const [name, setName] = useState("");
   const [touched, setTouched] = useState(false);
   const [copied, setCopied] = useState("");
+  const [days, setDays] = useState("");
+  const [readOnly, setReadOnly] = useState(false);
   /** The key reached the clipboard, so closing the dialog no longer loses it. */
   const [saved, setSaved] = useState(false);
   const keyRef = useRef<HTMLInputElement>(null);
@@ -372,7 +400,7 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
     !trimmed || trimmed.length > KEY_NAME_MAX ? `Use 1–${KEY_NAME_MAX} characters.` : undefined;
 
   const create = useMutation({
-    mutationFn: () => kind.create(trimmed),
+    mutationFn: () => kind.create(trimmed, { days: days ? Number(days) : null, readOnly }),
     // The answer holds the key in plain text: the cache forgets it a second after the dialog
     // lets go. Not 0: TanStack re-checks a running mutation nobody watches every gcTime.
     gcTime: 1_000,
@@ -494,7 +522,26 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
               />
             )}
           </Field>
-          <ErrorText error={create.error} />
+          {kind.options && (
+            <>
+              <Field label="Expires">
+                {(p) => (
+                  <Select {...p} value={days} onChange={(e) => setDays(e.target.value)}>
+                    <option value="">Never</option>
+                    <option value="30">In 30 days</option>
+                    <option value="90">In 90 days</option>
+                    <option value="365">In a year</option>
+                  </Select>
+                )}
+              </Field>
+              <Checkbox
+                label="Read-only: the key can only read, never change anything"
+                checked={readOnly}
+                onChange={setReadOnly}
+              />
+            </>
+          )}
+          <ErrorText error={create.error} />)
         </form>
       )}
       <div className={ui.dialogFooter}>
@@ -562,6 +609,7 @@ function KeysCard({ kind }: { kind: KeyKind }) {
                 <th scope="col">Name</th>
                 <th scope="col">Created</th>
                 <th scope="col">Last used</th>
+                {kind.options && <th scope="col">Expires</th>}
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
                 </th>
@@ -570,11 +618,23 @@ function KeysCard({ kind }: { kind: KeyKind }) {
             <tbody>
               {keysQ.data.map((k) => (
                 <tr key={k.id}>
-                  <td>{k.name}</td>
+                  <td>
+                    {k.name}
+                    {k.scope === "read" && kind.options && " (read-only)"}
+                  </td>
                   <td>{formatDateTime(k.created_at)}</td>
                   <td>
                     <RelTime at={k.last_used_at} />
                   </td>
+                  {kind.options && (
+                    <td>
+                      {k.expires_at
+                        ? k.expired
+                          ? "Expired"
+                          : formatDateTime(k.expires_at)
+                        : "Never"}
+                    </td>
+                  )}
                   <td>
                     <Confirm
                       trigger={
@@ -736,6 +796,7 @@ const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
     { id: "notifications", title: "Notifications", render: () => <NotificationsCard /> },
   ],
   access: [
+    { id: "users", title: "Users", render: () => <UsersCard />, localOnly: true },
     { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
     { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
   ],

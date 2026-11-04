@@ -10,6 +10,8 @@ pub struct UserRow {
 
 pub struct SessionRow {
     pub id: i64,
+    pub ip: Option<String>,
+    pub device: Option<String>,
     pub user_id: i64,
     pub username: String,
     pub created_at: i64,
@@ -22,6 +24,8 @@ pub struct ApiKeyRow {
     pub name: String,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub scope: String,
 }
 
 pub async fn count_users(db: &SqlitePool) -> Result<i64, sqlx::Error> {
@@ -80,30 +84,34 @@ pub async fn insert_session(
     user_id: i64,
     now: i64,
     expires_at: i64,
+    ip: Option<&str>,
+    device: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
     let res = sqlx::query(
-        "INSERT INTO session (token_sha256, user_id, created_at, last_seen_at, expires_at)
-         VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO session (token_sha256, user_id, created_at, last_seen_at, expires_at, ip, device)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&token_sha256[..])
     .bind(user_id)
     .bind(now)
     .bind(now)
     .bind(expires_at)
+    .bind(ip)
+    .bind(device)
     .execute(db)
     .await?;
     Ok(res.last_insert_rowid())
 }
 
-type SessionTuple = (i64, i64, String, i64, i64, i64);
+type SessionTuple = (i64, i64, String, i64, i64, i64, Option<String>, Option<String>);
 
-fn session_row((id, user_id, username, created_at, last_seen_at, expires_at): SessionTuple) -> SessionRow {
-    SessionRow { id, user_id, username, created_at, last_seen_at, expires_at }
+fn session_row((id, user_id, username, created_at, last_seen_at, expires_at, ip, device): SessionTuple) -> SessionRow {
+    SessionRow { id, ip, device, user_id, username, created_at, last_seen_at, expires_at }
 }
 
 pub async fn find_session(db: &SqlitePool, token_sha256: &[u8; 32]) -> Result<Option<SessionRow>, sqlx::Error> {
     let row: Option<SessionTuple> = sqlx::query_as(
-        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at
+        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at, s.ip, s.device
            FROM session s JOIN "user" u ON u.id = s.user_id
            WHERE s.token_sha256 = ?"#,
     )
@@ -141,7 +149,7 @@ pub async fn touch_session(db: &SqlitePool, id: i64, now: i64) -> Result<(), sql
 
 pub async fn list_sessions(db: &SqlitePool) -> Result<Vec<SessionRow>, sqlx::Error> {
     let rows: Vec<SessionTuple> = sqlx::query_as(
-        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at
+        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at, s.ip, s.device
            FROM session s JOIN "user" u ON u.id = s.user_id
            ORDER BY s.last_seen_at DESC LIMIT 1000"#,
     )
@@ -175,19 +183,35 @@ pub async fn purge_sessions(db: &SqlitePool, now: i64, idle_secs: i64) -> Result
     Ok(res.rows_affected())
 }
 
-pub async fn insert_api_key(db: &SqlitePool, name: &str, key_sha256: &[u8; 32], now: i64) -> Result<i64, sqlx::Error> {
-    let res = sqlx::query("INSERT INTO api_key (name, key_sha256, created_at) VALUES (?, ?, ?)")
-        .bind(name)
-        .bind(&key_sha256[..])
-        .bind(now)
-        .execute(db)
-        .await?;
+pub async fn insert_api_key(
+    db: &SqlitePool,
+    name: &str,
+    key_sha256: &[u8; 32],
+    now: i64,
+    expires_at: Option<i64>,
+    scope: &str,
+) -> Result<i64, sqlx::Error> {
+    let res =
+        sqlx::query("INSERT INTO api_key (name, key_sha256, created_at, expires_at, scope) VALUES (?, ?, ?, ?, ?)")
+            .bind(name)
+            .bind(&key_sha256[..])
+            .bind(now)
+            .bind(expires_at)
+            .bind(scope)
+            .execute(db)
+            .await?;
     Ok(res.last_insert_rowid())
 }
 
-/// The stored secret hash and name for API key `id`.
-pub async fn api_key_hash(db: &SqlitePool, id: i64) -> Result<Option<(String, Vec<u8>)>, sqlx::Error> {
-    sqlx::query_as("SELECT name, key_sha256 FROM api_key WHERE id = ?").bind(id).fetch_optional(db).await
+/// The name, stored secret hash, expiry and scope of API key `id`.
+pub async fn api_key_hash(
+    db: &SqlitePool,
+    id: i64,
+) -> Result<Option<(String, Vec<u8>, Option<i64>, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT name, key_sha256, expires_at, scope FROM api_key WHERE id = ?")
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 pub async fn touch_api_key(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::Error> {
@@ -196,13 +220,22 @@ pub async fn touch_api_key(db: &SqlitePool, id: i64, now: i64) -> Result<(), sql
 }
 
 pub async fn list_api_keys(db: &SqlitePool) -> Result<Vec<ApiKeyRow>, sqlx::Error> {
-    let rows: Vec<(i64, String, i64, Option<i64>)> =
-        sqlx::query_as("SELECT id, name, created_at, last_used_at FROM api_key ORDER BY id LIMIT 1000")
-            .fetch_all(db)
-            .await?;
+    type Row = (i64, String, i64, Option<i64>, Option<i64>, String);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, name, created_at, last_used_at, expires_at, scope FROM api_key ORDER BY id LIMIT 1000",
+    )
+    .fetch_all(db)
+    .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, created_at, last_used_at)| ApiKeyRow { id, name, created_at, last_used_at })
+        .map(|(id, name, created_at, last_used_at, expires_at, scope)| ApiKeyRow {
+            id,
+            name,
+            created_at,
+            last_used_at,
+            expires_at,
+            scope,
+        })
         .collect())
 }
 
@@ -238,7 +271,14 @@ pub async fn list_ai_keys(db: &SqlitePool) -> Result<Vec<ApiKeyRow>, sqlx::Error
             .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, created_at, last_used_at)| ApiKeyRow { id, name, created_at, last_used_at })
+        .map(|(id, name, created_at, last_used_at)| ApiKeyRow {
+            id,
+            name,
+            created_at,
+            last_used_at,
+            expires_at: None,
+            scope: "read".to_owned(),
+        })
         .collect())
 }
 
@@ -483,4 +523,89 @@ pub async fn clear_totp_failures(db: &SqlitePool, user_id: i64) -> Result<(), sq
         .execute(db)
         .await?;
     Ok(())
+}
+
+// ---- user management -----------------------------------------------------------------------------
+
+/// A user as the management screen lists it.
+#[derive(Debug)]
+pub struct UserInfoRow {
+    pub id: i64,
+    pub username: String,
+    pub created_at: i64,
+    pub last_login_at: Option<i64>,
+    pub two_factor: bool,
+    pub sessions: i64,
+}
+
+pub async fn list_users(db: &SqlitePool) -> Result<Vec<UserInfoRow>, sqlx::Error> {
+    let rows: Vec<(i64, String, i64, Option<i64>, bool, i64)> = sqlx::query_as(
+        r#"SELECT u.id, u.username, u.created_at, u.last_login_at,
+                  EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled_at IS NOT NULL),
+                  (SELECT COUNT(*) FROM session s WHERE s.user_id = u.id)
+           FROM "user" u ORDER BY u.username COLLATE NOCASE LIMIT 1000"#,
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, username, created_at, last_login_at, two_factor, sessions)| UserInfoRow {
+            id,
+            username,
+            created_at,
+            last_login_at,
+            two_factor,
+            sessions,
+        })
+        .collect())
+}
+
+pub async fn touch_login(db: &SqlitePool, user_id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(r#"UPDATE "user" SET last_login_at = ? WHERE id = ?"#).bind(now).bind(user_id).execute(db).await?;
+    Ok(())
+}
+
+/// What renaming a user came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Renamed {
+    Done,
+    Missing,
+    /// Another user has that name (names compare without regard to case).
+    Taken,
+}
+
+pub async fn rename_user(db: &SqlitePool, id: i64, new_name: &str) -> Result<Renamed, sqlx::Error> {
+    match sqlx::query(r#"UPDATE "user" SET username = ? WHERE id = ?"#).bind(new_name).bind(id).execute(db).await {
+        Ok(r) if r.rows_affected() == 1 => Ok(Renamed::Done),
+        Ok(_) => Ok(Renamed::Missing),
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Ok(Renamed::Taken),
+        Err(e) => Err(e),
+    }
+}
+
+/// What deleting a user came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Deleted {
+    Done,
+    Missing,
+    /// The only user left: without one nobody could sign in.
+    Last,
+}
+
+/// Delete the user. Their sessions, two-factor secret, recovery codes and pending challenges go
+/// with them (`ON DELETE CASCADE`). The last-user check and the delete are one statement, so two
+/// deletes racing cannot both pass it.
+pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let exists: Option<i64> =
+        sqlx::query_scalar(r#"SELECT 1 FROM "user" WHERE id = ?"#).bind(id).fetch_optional(&mut *tx).await?;
+    if exists.is_none() {
+        return Ok(Deleted::Missing);
+    }
+    let res = sqlx::query(r#"DELETE FROM "user" WHERE id = ? AND (SELECT COUNT(*) FROM "user") > 1"#)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(if res.rows_affected() == 1 { Deleted::Done } else { Deleted::Last })
 }

@@ -264,6 +264,34 @@ describe("settings page", () => {
     expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: "backup" });
   });
 
+  it("creates an API key that expires and only reads", async () => {
+    const api = server({
+      "POST /api-keys": {
+        status: 201,
+        body: {
+          id: 4,
+          name: "ci",
+          created_at: 1,
+          expires_at: 2,
+          scope: "read",
+          key: "pdt_4_secret",
+        },
+      },
+    });
+    renderApp("/settings/access");
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "ci" } });
+    fireEvent.change(within(dialog).getByLabelText("Expires"), { target: { value: "90" } });
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Read-only/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
+    expect(await screen.findByDisplayValue("pdt_4_secret")).toBeTruthy();
+    expect(api.find("POST", "/api-keys")[0]?.body).toEqual({
+      name: "ci",
+      expires_in_days: 90,
+      scope: "read",
+    });
+  });
   it("asks before a jump to another page drops a key not copied yet", async () => {
     server({
       "GET /api-keys": { status: 200, body: [] },
@@ -289,7 +317,17 @@ describe("settings page", () => {
     const api = server({
       "GET /ai-keys": {
         status: 200,
-        body: [{ id: 5, name: "Claude Code", created_at: 1, last_used_at: null }],
+        body: [
+          {
+            id: 5,
+            name: "Claude Code",
+            created_at: 1,
+            last_used_at: null,
+            expires_at: null,
+            expired: false,
+            scope: "read",
+          },
+        ],
       },
       "POST /ai-keys": {
         status: 201,
@@ -316,7 +354,17 @@ describe("settings page", () => {
     const api = server({
       "GET /ai-keys": {
         status: 200,
-        body: [{ id: 5, name: "Claude Code", created_at: 1, last_used_at: null }],
+        body: [
+          {
+            id: 5,
+            name: "Claude Code",
+            created_at: 1,
+            last_used_at: null,
+            expires_at: null,
+            expired: false,
+            scope: "read",
+          },
+        ],
       },
       "DELETE /ai-keys/{id}": { status: 204 },
     });
@@ -502,7 +550,17 @@ describe("settings page", () => {
     const api = server({
       "GET /api-keys": {
         status: 200,
-        body: [{ id: 7, name: "old", created_at: 1, last_used_at: null }],
+        body: [
+          {
+            id: 7,
+            name: "old",
+            created_at: 1,
+            last_used_at: null,
+            expires_at: null,
+            expired: false,
+            scope: "full",
+          },
+        ],
       },
       "DELETE /sessions/{id}": { status: 404, body: apiError("not_found", "Not found.") },
       "DELETE /api-keys/{id}": { status: 404, body: apiError("not_found", "Not found.") },
@@ -753,7 +811,7 @@ describe("settings page", () => {
   it("lists the background jobs and the disk, and runs a job now", async () => {
     const api = server({
       "GET /system/status": { status: 200, body: STATUS },
-      "POST /system/jobs/retention/run": { status: 202, body: null },
+      "POST /system/jobs/retention/run": { status: 202 },
     });
     renderApp("/settings/system");
     const card = await screen.findByRole("region", { name: "Status" });

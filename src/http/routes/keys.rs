@@ -20,6 +20,10 @@ const NAME_MAX: usize = 64;
 pub struct CreateApiKey {
     /// 1–64 characters, no control characters.
     pub name: String,
+    /// The key stops working after this many days (1–3650). Left out: it never expires. Not for AI keys.
+    pub expires_in_days: Option<u32>,
+    /// `full` (default) or `read`: a `read` key is refused every method but GET and HEAD. Not for AI keys.
+    pub scope: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -28,6 +32,12 @@ pub struct ApiKeyInfo {
     pub name: String,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
+    /// When it stops working; `null` for never.
+    pub expires_at: Option<i64>,
+    /// True once `expires_at` has passed: the key is refused.
+    pub expired: bool,
+    /// `full` or `read`.
+    pub scope: String,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -35,6 +45,8 @@ pub struct CreatedApiKey {
     pub id: i64,
     pub name: String,
     pub created_at: i64,
+    pub expires_at: Option<i64>,
+    pub scope: String,
     /// Shown once. Only its hash is stored.
     pub key: String,
 }
@@ -43,6 +55,10 @@ pub struct CreatedApiKey {
 pub struct SessionInfo {
     pub id: i64,
     pub username: String,
+    /// The client address the session was opened from, as the proxy rules trust it.
+    pub ip: Option<String>,
+    /// A short device name such as "Firefox on Linux"; the User-Agent itself is not kept.
+    pub device: Option<String>,
     pub created_at: i64,
     pub last_seen_at: i64,
     pub expires_at: i64,
@@ -53,11 +69,7 @@ pub struct SessionInfo {
 #[utoipa::path(get, path = "/api/v1/api-keys", tag = "api-keys", responses((status = 200, body = [ApiKeyInfo])))]
 pub async fn list_api_keys(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<ApiKeyInfo>>, ApiError> {
     let keys = db::list_api_keys(&st.db).await?;
-    Ok(Json(
-        keys.into_iter()
-            .map(|k| ApiKeyInfo { id: k.id, name: k.name, created_at: k.created_at, last_used_at: k.last_used_at })
-            .collect(),
-    ))
+    Ok(Json(keys.into_iter().map(key_info).collect()))
 }
 
 #[utoipa::path(
@@ -74,19 +86,35 @@ pub async fn create_api_key(
     if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
         return Err(ApiError::invalid("Name must be 1–64 characters without control characters."));
     }
+    let scope = match req.scope.as_deref() {
+        None | Some("full") => "full",
+        Some("read") => "read",
+        Some(_) => return Err(ApiError::invalid("scope must be full or read.")),
+    };
+    if req.expires_in_days.is_some_and(|d| !(1..=3650).contains(&d)) {
+        return Err(ApiError::invalid("expires_in_days must be 1 to 3650."));
+    }
     let secret = random_token();
     let now = crate::now();
-    let id = db::insert_api_key(&st.db, name, &sha256(secret.as_bytes()), now).await?;
+    let expires_at = req.expires_in_days.map(|d| now + i64::from(d) * 86_400);
+    let id = db::insert_api_key(&st.db, name, &sha256(secret.as_bytes()), now, expires_at, scope).await?;
     db::audit(
         &st.db,
         now,
         &principal.actor(),
         "api_key_created",
         Some(&format!("api_key:{id}")),
-        json!({ "name": name }),
+        json!({ "name": name, "scope": scope, "expires_at": expires_at }),
     )
     .await?;
-    let created = CreatedApiKey { id, name: name.to_owned(), created_at: now, key: format_api_key(id, &secret) };
+    let created = CreatedApiKey {
+        id,
+        name: name.to_owned(),
+        created_at: now,
+        expires_at,
+        scope: scope.to_owned(),
+        key: format_api_key(id, &secret),
+    };
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -113,11 +141,7 @@ pub async fn delete_api_key(
 #[utoipa::path(get, path = "/api/v1/ai-keys", tag = "api-keys", responses((status = 200, body = [ApiKeyInfo])))]
 pub async fn list_ai_keys(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<ApiKeyInfo>>, ApiError> {
     let keys = db::list_ai_keys(&st.db).await?;
-    Ok(Json(
-        keys.into_iter()
-            .map(|k| ApiKeyInfo { id: k.id, name: k.name, created_at: k.created_at, last_used_at: k.last_used_at })
-            .collect(),
-    ))
+    Ok(Json(keys.into_iter().map(key_info).collect()))
 }
 
 #[utoipa::path(
@@ -130,6 +154,9 @@ pub async fn create_ai_key(
     principal: Principal,
     ApiJson(req): ApiJson<CreateApiKey>,
 ) -> Result<(StatusCode, Json<CreatedApiKey>), ApiError> {
+    if req.scope.is_some() || req.expires_in_days.is_some() {
+        return Err(ApiError::invalid("AI keys are always read-only and have no expiry."));
+    }
     let name = req.name.trim();
     if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
         return Err(ApiError::invalid("Name must be 1–64 characters without control characters."));
@@ -146,7 +173,14 @@ pub async fn create_ai_key(
         json!({ "name": name }),
     )
     .await?;
-    let created = CreatedApiKey { id, name: name.to_owned(), created_at: now, key: format_ai_key(id, &secret) };
+    let created = CreatedApiKey {
+        id,
+        name: name.to_owned(),
+        created_at: now,
+        expires_at: None,
+        scope: "read".to_owned(),
+        key: format_ai_key(id, &secret),
+    };
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -185,6 +219,8 @@ pub async fn list_sessions(
             .map(|s| SessionInfo {
                 id: s.id,
                 username: s.username,
+                ip: s.ip,
+                device: s.device,
                 created_at: s.created_at,
                 last_seen_at: s.last_seen_at,
                 expires_at: s.expires_at,
@@ -261,4 +297,39 @@ pub async fn list_audit(
             })
             .collect(),
     ))
+}
+
+fn key_info(k: db::ApiKeyRow) -> ApiKeyInfo {
+    ApiKeyInfo {
+        id: k.id,
+        name: k.name,
+        created_at: k.created_at,
+        last_used_at: k.last_used_at,
+        expired: k.expires_at.is_some_and(|at| at <= crate::now()),
+        expires_at: k.expires_at,
+        scope: k.scope,
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct RevokedSessions {
+    pub revoked: u64,
+}
+
+/// Sign the signed-in user out everywhere but here.
+#[utoipa::path(
+    post, path = "/api/v1/sessions/revoke-others", tag = "sessions",
+    responses((status = 200, body = RevokedSessions), (status = 409, body = ErrorBody)),
+)]
+pub async fn revoke_other_sessions(
+    State(st): State<AppState>,
+    principal: Principal,
+) -> Result<Json<RevokedSessions>, ApiError> {
+    let Principal::User { id, session_id, .. } = &principal else {
+        return Err(ApiError::NOT_LOCAL_USER);
+    };
+    let revoked = db::delete_user_sessions(&st.db, *id, Some(*session_id)).await?;
+    db::audit(&st.db, crate::now(), &principal.actor(), "sessions_revoked_others", None, json!({ "revoked": revoked }))
+        .await?;
+    Ok(Json(RevokedSessions { revoked }))
 }

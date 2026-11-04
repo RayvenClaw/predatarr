@@ -1,0 +1,250 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useState, type FormEvent } from "react";
+import { api, unwrap, type Schemas } from "../../api/client";
+import {
+  Button,
+  Card,
+  Chip,
+  Confirm,
+  Dialog,
+  EmptyState,
+  ErrorState,
+  ErrorText,
+  Field,
+  Loading,
+  RelTime,
+  Table,
+  ui,
+} from "../../components/ui";
+import s from "./Settings.module.css";
+
+type User = Schemas["UserInfo"];
+const USERS = ["users"];
+const PW_MIN = 12;
+const PW_MAX = 256;
+
+/** What the one dialog does: add a person, or change one. */
+type Mode = { kind: "add" } | { kind: "rename"; user: User } | { kind: "password"; user: User };
+
+function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
+  const qc = useQueryClient();
+  const id = useId();
+  const [name, setName] = useState(mode.kind === "rename" ? mode.user.username : "");
+  const [password, setPassword] = useState("");
+  const [touched, setTouched] = useState(false);
+  const wantsName = mode.kind !== "password";
+  const wantsPassword = mode.kind !== "rename";
+  const nameError =
+    wantsName && !/^[A-Za-z0-9._-]{1,64}$/.test(name)
+      ? "Use 1–64 characters: letters, digits, . _ -"
+      : undefined;
+  const length = [...password].length;
+  const passwordError =
+    wantsPassword && (length < PW_MIN || length > PW_MAX)
+      ? `Use ${PW_MIN}–${PW_MAX} characters.`
+      : undefined;
+  const save = useMutation({
+    mutationFn: () => {
+      if (mode.kind === "add")
+        return unwrap(api.POST("/api/v1/users", { body: { username: name, password } }));
+      const path = { params: { path: { id: mode.user.id } } };
+      return unwrap(
+        api.PATCH("/api/v1/users/{id}", {
+          ...path,
+          body: mode.kind === "rename" ? { username: name } : { password },
+        }),
+      );
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: USERS });
+      void qc.invalidateQueries({ queryKey: ["sessions"] });
+      void qc.invalidateQueries({ queryKey: ["audit"] });
+      onClose();
+    },
+  });
+  const title =
+    mode.kind === "add"
+      ? "Add a user"
+      : mode.kind === "rename"
+        ? `Rename ${mode.user.username}`
+        : `New password for ${mode.user.username}`;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setTouched(true);
+    if (!nameError && !passwordError) save.mutate();
+  };
+  return (
+    <Dialog onClose={onClose} className={ui.dialog} aria-labelledby={`${id}-title`}>
+      <div className={ui.dialogHeader}>
+        <h2 id={`${id}-title`}>{title}</h2>
+      </div>
+      <form id={`${id}-form`} className={s.form} noValidate onSubmit={submit}>
+        {wantsName && (
+          <Field label="Username" error={touched ? nameError : undefined}>
+            {(p) => (
+              <input
+                {...p}
+                data-autofocus
+                className={ui.input}
+                maxLength={64}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
+          </Field>
+        )}
+        {wantsPassword && (
+          <Field
+            label="Password"
+            hint={mode.kind === "password" ? "The user is signed out everywhere." : undefined}
+            error={touched ? passwordError : undefined}
+          >
+            {(p) => (
+              <input
+                {...p}
+                data-autofocus={!wantsName}
+                type="password"
+                autoComplete="new-password"
+                className={ui.input}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            )}
+          </Field>
+        )}
+        <ErrorText error={save.error} />
+      </form>
+      <div className={ui.dialogFooter}>
+        <Button disabled={save.isPending} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" form={`${id}-form`} variant="primary" busy={save.isPending}>
+          Save
+        </Button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Who can sign in: add, rename, reset a password, turn off two-factor, delete. */
+export function UsersCard() {
+  const qc = useQueryClient();
+  const [mode, setMode] = useState<Mode | null>(null);
+  const q = useQuery({
+    queryKey: USERS,
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/users", { signal })),
+  });
+  const done = async () => {
+    void qc.invalidateQueries({ queryKey: ["audit"] });
+    void qc.invalidateQueries({ queryKey: ["sessions"] });
+    await qc.invalidateQueries({ queryKey: USERS });
+  };
+  return (
+    <Card aria-labelledby="users-title">
+      <div className={ui.cardHeader}>
+        <div>
+          <h2 id="users-title" className={ui.cardTitle}>
+            Users
+          </h2>
+          <p className={ui.hint}>
+            Everyone here can change everything. You cannot delete yourself or the last user.
+          </p>
+        </div>
+        <Button onClick={() => setMode({ kind: "add" })}>
+          <span aria-hidden="true">+</span> Add user
+        </Button>
+      </div>
+      {q.isPending && <Loading />}
+      {q.isError && (
+        <ErrorState
+          title="Could not load the users"
+          stale={!!q.data}
+          error={q.error}
+          onRetry={() => void q.refetch()}
+        />
+      )}
+      {q.data?.length === 0 && <EmptyState title="No users" />}
+      {q.data && q.data.length > 0 && (
+        <div className={ui.tableWrap}>
+          <Table aria-label="Users">
+            <thead>
+              <tr>
+                <th scope="col">User</th>
+                <th scope="col">Last sign-in</th>
+                <th scope="col">Two-factor</th>
+                <th scope="col">Sessions</th>
+                <th scope="col">
+                  <span className="visually-hidden">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.data.map((u) => (
+                <tr key={u.id}>
+                  <td>
+                    {u.username}{" "}
+                    {u.current && (
+                      <Chip tone="info" icon="●">
+                        You
+                      </Chip>
+                    )}
+                  </td>
+                  <td>
+                    <RelTime at={u.last_login_at} />
+                  </td>
+                  <td>{u.two_factor ? "On" : "Off"}</td>
+                  <td>{u.sessions}</td>
+                  <td>
+                    <div className={s.actions}>
+                      <Button size="sm" onClick={() => setMode({ kind: "rename", user: u })}>
+                        Rename
+                      </Button>
+                      <Button size="sm" onClick={() => setMode({ kind: "password", user: u })}>
+                        Reset password
+                      </Button>
+                      {u.two_factor && (
+                        <Confirm
+                          trigger={<Button size="sm">Turn off two-factor</Button>}
+                          title={`Turn off two-factor for ${u.username}?`}
+                          description="Use this when they lost their codes. They can turn it on again."
+                          confirmLabel="Turn off"
+                          onConfirm={async () => {
+                            await unwrap(
+                              api.DELETE("/api/v1/users/{id}/two-factor", {
+                                params: { path: { id: u.id } },
+                              }),
+                            );
+                            await done();
+                          }}
+                        />
+                      )}
+                      {!u.current && (
+                        <Confirm
+                          trigger={
+                            <Button size="sm" variant="danger">
+                              Delete
+                            </Button>
+                          }
+                          title={`Delete ${u.username}?`}
+                          description="Their sessions end at once. This cannot be undone."
+                          confirmLabel="Delete user"
+                          onConfirm={async () => {
+                            await unwrap(
+                              api.DELETE("/api/v1/users/{id}", { params: { path: { id: u.id } } }),
+                            );
+                            await done();
+                          }}
+                        />
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
+      )}
+      {mode && <UserDialog mode={mode} onClose={() => setMode(null)} />}
+    </Card>
+  );
+}
