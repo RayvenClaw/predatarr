@@ -504,6 +504,7 @@ function Playable({
           onVideo={onVideo}
           onFrame={info.saveable || info.library_id != null ? onFrame : undefined}
           waitNote={waitNote(info)}
+          libraryId={info.library_id}
         />
       </Suspense>
       <NextUp info={info} video={video} />

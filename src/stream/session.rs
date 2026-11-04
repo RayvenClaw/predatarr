@@ -515,6 +515,12 @@ pub struct StreamEntry {
     /// `file`, `split`, `rar` or `7z`.
     pub packing: &'static str,
     pub encrypted: bool,
+    /// For a video: the key its position is saved under (`PUT /positions/{key}`); empty otherwise.
+    pub resume_key: String,
+    /// For a video: marked watched.
+    pub watched: bool,
+    /// For a video: seconds to resume from, 0 if none.
+    pub resume_seconds: i64,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -792,6 +798,9 @@ impl Session {
                     parts: e.parts,
                     packing: e.packed.packing.name(),
                     encrypted: e.packed.encrypted,
+                    resume_key: String::new(),
+                    watched: false,
+                    resume_seconds: 0,
                 })
                 .collect(),
             truncated: contents.truncated || contents.len() > crate::vfs::contents::MAX_LISTED,

@@ -22,6 +22,10 @@ pub struct Position {
     pub seconds: i64,
     /// When it was saved, Unix seconds; 0 if it never was.
     pub updated_at: i64,
+    /// The release's length in seconds as the player last reported it; 0 if unknown.
+    pub duration: i64,
+    /// Marked watched, by hand or by passing nine tenths of it.
+    pub watched: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -29,6 +33,12 @@ pub struct Position {
 pub struct PositionIn {
     /// Seconds into the release; 0 clears it on every device.
     pub seconds: i64,
+    /// The release's length in seconds. With it, passing nine tenths marks the release watched.
+    pub duration: Option<i64>,
+    /// Mark it watched or not by hand. Absent: leave the mark as it is.
+    pub watched: Option<bool>,
+    /// The library entry being watched, to show progress there. Ignored when there is no such entry.
+    pub library: Option<i64>,
 }
 
 fn key_of(key: &str) -> Result<&str, ApiError> {
@@ -47,8 +57,8 @@ pub async fn get_position(
     Path(key): Path<String>,
 ) -> Result<Json<Position>, ApiError> {
     let found = db::get(&st.db, &p.actor(), key_of(&key)?).await?;
-    let (seconds, updated_at) = found.unwrap_or((0, 0));
-    Ok(Json(Position { seconds, updated_at }))
+    let s = found.unwrap_or(db::Saved { seconds: 0, updated_at: 0, duration: 0, watched: false });
+    Ok(Json(Position { seconds: s.seconds, updated_at: s.updated_at, duration: s.duration, watched: s.watched }))
 }
 
 /// Saves where this principal is in a release.
@@ -67,6 +77,71 @@ pub async fn put_position(
     if !(0..=MAX_SECONDS).contains(&body.seconds) {
         return Err(ApiError::INVALID_REQUEST);
     }
-    db::put(&st.db, &p.actor(), key_of(&key)?, body.seconds, crate::now()).await?;
+    if body.duration.is_some_and(|d| !(0..=MAX_SECONDS).contains(&d)) || body.library.is_some_and(|l| l <= 0) {
+        return Err(ApiError::INVALID_REQUEST);
+    }
+    let extra = db::Extra { duration: body.duration, watched: body.watched, library: body.library };
+    db::put(&st.db, &p.actor(), key_of(&key)?, body.seconds, crate::now(), extra).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Where this principal is in a library entry.
+#[derive(Serialize, ToSchema)]
+pub struct EntryProgress {
+    pub library_id: i64,
+    pub seconds: i64,
+    pub duration: i64,
+    pub watched: bool,
+    /// When it was saved, Unix seconds.
+    pub updated_at: i64,
+}
+
+/// The latest position in each library entry this principal has watched, newest first: the data of
+/// the Continue watching row and the watched marks in the library. It names nothing.
+#[utoipa::path(
+    get, path = "/api/v1/watch/progress", tag = "streaming",
+    responses((status = 200, body = [EntryProgress])),
+)]
+pub async fn library_progress(State(st): State<AppState>, p: Principal) -> Result<Json<Vec<EntryProgress>>, ApiError> {
+    let rows = db::library_progress(&st.db, &p.actor()).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| EntryProgress {
+                library_id: r.library_id,
+                seconds: r.seconds,
+                duration: r.duration,
+                watched: r.watched,
+                updated_at: r.updated_at,
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WatchedIn {
+    pub watched: bool,
+}
+
+/// Marks a whole library entry watched or not.
+#[utoipa::path(
+    put, path = "/api/v1/nzb-library/{id}/watched", tag = "nzb-library",
+    params(("id" = i64, Path)),
+    request_body = WatchedIn,
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn set_entry_watched(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<i64>,
+    ApiJson(body): ApiJson<WatchedIn>,
+) -> Result<StatusCode, ApiError> {
+    let id = super::valid_id(id)?;
+    if crate::db::nzb_library::get(&st.db, id).await?.is_none() {
+        return Err(ApiError::NOT_FOUND);
+    }
+    // A key of its own for an entry nobody played: the table needs one, and it names nothing.
+    let key = st.key.tag("library-watched", id.to_string().as_bytes());
+    db::set_library_watched(&st.db, &p.actor(), id, &key, body.watched, crate::now()).await?;
     Ok(StatusCode::NO_CONTENT)
 }

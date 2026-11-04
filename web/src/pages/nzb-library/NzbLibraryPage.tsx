@@ -11,6 +11,7 @@ import {
   Button,
   buttonClass,
   Card,
+  Chip,
   Confirm,
   cx,
   EmptyState,
@@ -47,6 +48,8 @@ import {
 import s from "./NzbLibrary.module.css";
 import { OwnNzbButton } from "../watch/OwnNzb";
 import { posterUrl, PosterThumb } from "./Poster";
+import { ContinueWatching } from "./ContinueWatching";
+import { PROGRESS_KEY, useProgress, where, type EntryProgress } from "./progress";
 
 /** Rows shown at first and added by "Load more". */
 const ROWS = 200;
@@ -59,12 +62,15 @@ type Open =
 
 function Row({
   entry,
+  progress,
   path,
   onRename,
   onMove,
   onPoster,
 }: {
   entry: NzbEntry;
+  /** Where the viewer is in it, if they started. */
+  progress?: EntryProgress;
   /** Where it sits, when the list spans several folders. */
   path?: string;
   onRename: () => void;
@@ -74,6 +80,16 @@ function Row({
   const queryClient = useQueryClient();
   const { pathname, search } = useLocation();
   const params = { params: { path: { id: entry.id } } };
+  const mark = useMutation({
+    mutationFn: (watched: boolean) =>
+      unwrap(
+        api.PUT("/api/v1/nzb-library/{id}/watched", {
+          params: { path: { id: entry.id } },
+          body: { watched },
+        }),
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PROGRESS_KEY }),
+  });
   // The address starts the stream, so a reload or a bookmark works. The folder and the sort go
   // along, for the way back; the filter stays out of the address.
   const back = search ? `?back=${encodeURIComponent(`${pathname}${search}`)}` : "";
@@ -93,6 +109,10 @@ function Row({
       </td>
       <th scope="row" className={s.name}>
         {entry.name}
+        {progress?.watched && <Chip tone="ok">Watched</Chip>}
+        {progress && !progress.watched && progress.seconds > 0 && (
+          <span className={s.where}>{where(progress)}</span>
+        )}
         {path && <span className={s.where}>{path}</span>}
       </th>
       <td className={s.wide}>{entry.indexer ?? NO_VALUE}</td>
@@ -122,6 +142,13 @@ function Row({
           >
             Download
           </a>
+          <Button
+            size="sm"
+            onClick={() => mark.mutate(!progress?.watched)}
+            aria-label={`${progress?.watched ? "Mark unwatched" : "Mark watched"} ${entry.name}`}
+          >
+            {progress?.watched ? "Unwatched" : "Watched"}
+          </Button>
           <Button size="sm" onClick={onMove} aria-label={`Move ${entry.name}`}>
             Move
           </Button>
@@ -216,6 +243,8 @@ export function NzbLibraryPage() {
   );
 
   const entries = q.data ?? [];
+  const watching = useProgress();
+  const progressOf = new Map((watching.data ?? []).map((p) => [p.library_id, p]));
   const folders = useMemo(() => foldersQuery.data ?? [], [foldersQuery.data]);
   const unsorted = folders.find((f) => f.is_default);
   const asked = Number(params.get("folder"));
@@ -341,6 +370,7 @@ export function NzbLibraryPage() {
                     <Row
                       key={e.id}
                       entry={e}
+                      progress={progressOf.get(e.id)}
                       path={filtering ? pathName(e.folder_id) : undefined}
                       onRename={() => setOpen({ what: "rename-entry", entry: e })}
                       onMove={() => setOpen({ what: "move-entry", entry: e })}
@@ -432,6 +462,7 @@ export function NzbLibraryPage() {
             </div>
             {move.error && <ErrorText error={move.error} />}
             {!filtering && <FolderTiles folders={inside} counts={counts} go={go} />}
+            {!filtering && <ContinueWatching entries={entries} progress={watching.data ?? []} />}
             {list}
           </div>
         </div>

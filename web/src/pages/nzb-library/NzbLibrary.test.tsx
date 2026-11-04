@@ -584,3 +584,41 @@ describe("the way back from a stream", () => {
     );
   });
 });
+
+describe("what was watched", () => {
+  const progress = (over = {}) => ({
+    library_id: 1,
+    seconds: 2472,
+    duration: 7290,
+    watched: false,
+    updated_at: 1_800_000_100,
+    ...over,
+  });
+
+  it("shows a Continue watching row for an entry stopped part way, linking to its address", async () => {
+    page({
+      "GET /nzb-library": { status: 200, body: [entry(), entry({ id: 2, name: "Done.Film" })] },
+      "GET /watch/progress": {
+        status: 200,
+        body: [progress(), progress({ library_id: 2, watched: true })],
+      },
+    });
+    const row = await screen.findByRole("region", { name: "Continue watching" });
+    const link = within(row).getByRole("link");
+    expect(link.getAttribute("href")).toBe("/watch/library/1");
+    expect(within(row).getByText("41:12 of 2:01:30")).toBeTruthy();
+    expect(within(row).queryByText("Done.Film")).toBeNull();
+    expect((await screen.findAllByText("Watched", { selector: "span" })).length).toBeGreaterThan(0);
+  });
+
+  it("marks an entry watched by hand", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry()] },
+      "PUT /nzb-library/{id}/watched": { status: 204 },
+    });
+    await user.click(await screen.findByRole("button", { name: `Mark watched ${entry().name}` }));
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/1/watched")).toHaveLength(1));
+    expect(api.find("PUT", "/nzb-library/1/watched")[0]?.body).toEqual({ watched: true });
+  });
+});

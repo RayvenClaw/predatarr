@@ -2264,6 +2264,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nzb-library/{id}/watched": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Marks a whole library entry watched or not. */
+        put: operations["set_entry_watched"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/positions/{key}": {
         parameters: {
             query?: never;
@@ -3605,6 +3622,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/watch/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The latest position in each library entry this principal has watched, newest first: the data of
+         *     the Continue watching row and the watched marks in the library. It names nothing.
+         */
+        get: operations["library_progress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4813,6 +4850,21 @@ export interface components {
             /** @description The *arr's status: downloading, completed, failed… */
             status: string;
             title: string;
+        };
+        /** @description Where this principal is in a library entry. */
+        EntryProgress: {
+            /** Format: int64 */
+            duration: number;
+            /** Format: int64 */
+            library_id: number;
+            /** Format: int64 */
+            seconds: number;
+            /**
+             * Format: int64
+             * @description When it was saved, Unix seconds.
+             */
+            updated_at: number;
+            watched: boolean;
         };
         /** @description One block of a chapter. */
         EpubBlock: {
@@ -7833,6 +7885,11 @@ export interface components {
         Position: {
             /**
              * Format: int64
+             * @description The release's length in seconds as the player last reported it; 0 if unknown.
+             */
+            duration: number;
+            /**
+             * Format: int64
              * @description Seconds into the release. 0: nothing to resume, it was finished or started over.
              */
             seconds: number;
@@ -7841,13 +7898,27 @@ export interface components {
              * @description When it was saved, Unix seconds; 0 if it never was.
              */
             updated_at: number;
+            /** @description Marked watched, by hand or by passing nine tenths of it. */
+            watched: boolean;
         };
         PositionIn: {
+            /**
+             * Format: int64
+             * @description The release's length in seconds. With it, passing nine tenths marks the release watched.
+             */
+            duration?: number | null;
+            /**
+             * Format: int64
+             * @description The library entry being watched, to show progress there. Ignored when there is no such entry.
+             */
+            library?: number | null;
             /**
              * Format: int64
              * @description Seconds into the release; 0 clears it on every device.
              */
             seconds: number;
+            /** @description Mark it watched or not by hand. Absent: leave the mark as it is. */
+            watched?: boolean | null;
         };
         PreflightReport: {
             /** @description False until the first successful sync. */
@@ -9384,10 +9455,19 @@ export interface components {
             packing: string;
             /** @description Posted files it is made of (volumes of an archive, pieces of a split file). */
             parts: number;
+            /** @description For a video: the key its position is saved under (`PUT /positions/{key}`); empty otherwise. */
+            resume_key: string;
+            /**
+             * Format: int64
+             * @description For a video: seconds to resume from, 0 if none.
+             */
+            resume_seconds: number;
             /** Format: int64 */
             size: number;
             /** @description `false` when the size is the encoded size of the file's articles, not the file's own. */
             size_exact: boolean;
+            /** @description For a video: marked watched. */
+            watched: boolean;
         };
         /** @description Why a session failed: a fixed code for programs and a text for people. */
         StreamFailure: {
@@ -10240,6 +10320,9 @@ export interface components {
         };
         WaiverState: {
             waiver?: components["schemas"]["WaiverOut"] | null;
+        };
+        WatchedIn: {
+            watched: boolean;
         };
         WebhookEntry: {
             /**
@@ -16147,6 +16230,37 @@ export interface operations {
             };
         };
     };
+    set_entry_watched: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchedIn"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_position: {
         parameters: {
             query?: never;
@@ -19158,6 +19272,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsenetStatus"];
+                };
+            };
+        };
+    };
+    library_progress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryProgress"][];
                 };
             };
         };

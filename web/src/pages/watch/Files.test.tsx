@@ -13,6 +13,9 @@ const entry = (id: number, name: string, kind: string, over: Partial<Entry> = {}
   name,
   size: 2_000_000,
   size_exact: true,
+  resume_key: "",
+  watched: false,
+  resume_seconds: 0,
   kind,
   parts: 1,
   packing: "file",
@@ -88,6 +91,7 @@ function setup(over: Partial<StreamInfo> = {}, files: Entry[] = FILES) {
   const api = mockApi({
     "GET /stream/{id}/files": { status: 200, body: { entries: files, truncated: false } },
     "POST /stream/{id}/files/{n}/play": () => ({ status: 200, body: info({ phase: "checking" }) }),
+    "PUT /positions/{key}": { status: 204 },
     "GET /stream/{id}/files/{n}/epub": { status: 200, body: BOOK },
     "GET /stream/{id}/files/{n}/epub/chapters/{c}": (_, p) => ({
       status: 200,
@@ -226,5 +230,26 @@ describe("a book", () => {
     expect(await screen.findByText("Could not open this book")).toBeTruthy();
     expect(screen.getByText(/damaged or built in a way/)).toBeTruthy();
     vi.restoreAllMocks();
+  });
+});
+
+describe("watched marks", () => {
+  it("shows a mark on a watched video and flips it, keeping the resume point", async () => {
+    const user = userEvent.setup();
+    const film = entry(4, "Film.mkv", "video", {
+      resume_key: "k".repeat(64),
+      watched: true,
+      resume_seconds: 90,
+    });
+    const api = setup({}, [film, entry(5, "Other.mkv", "video", { resume_key: "j".repeat(64) })]);
+    await screen.findByText("Files in this release");
+    expect(screen.getByText("Watched", { selector: "span" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Mark unwatched Film.mkv" }));
+    await waitFor(() => expect(api.find("PUT", `/positions/${"k".repeat(64)}`)).toHaveLength(1));
+    expect(api.find("PUT", `/positions/${"k".repeat(64)}`)[0]?.body).toEqual({
+      seconds: 90,
+      watched: false,
+    });
+    await screen.findByRole("button", { name: "Mark watched Film.mkv" });
   });
 });

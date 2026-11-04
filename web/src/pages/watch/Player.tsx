@@ -26,8 +26,10 @@ export function Player({
   onVideo,
   onFrame,
   waitNote,
+  libraryId,
 }: {
   id: string;
+  libraryId?: number | null;
   ready: Ready;
   initialAudio: number | null;
   startAt: number;
@@ -89,6 +91,7 @@ export function Player({
             onCanPlay={onCanPlay}
             onFrame={onFrame}
             waitNote={waitNote}
+            libraryId={libraryId}
           />
         </VideoSkin>
       </VideoPlayer>

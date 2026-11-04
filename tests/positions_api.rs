@@ -61,3 +61,49 @@ async fn bad_input_and_no_login_are_refused() {
     assert_eq!(app.send(put_seconds(&key, 5)).await.status, StatusCode::UNAUTHORIZED);
     assert_eq!(app.send(get(&format!("/api/v1/positions/{key}"))).await.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn watched_marks_come_by_progress_or_by_hand_and_the_library_shows_them() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    sqlx::query(
+        "INSERT INTO nzb_library (id, name, digest, files, posted_bytes, nzb_bytes, created_at, body_enc)
+         VALUES (7, 'x', zeroblob(32), 1, 1, 1, 1, zeroblob(1))",
+    )
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let key = "d".repeat(64);
+    let put = |body: serde_json::Value| {
+        app.send(req(Method::PUT, &format!("/api/v1/positions/{key}")).body(body.to_string()).cookie(&cookie))
+    };
+    assert_eq!(put(json!({ "seconds": 400, "duration": 1000, "library": 7 })).await.status, StatusCode::NO_CONTENT);
+    let read = app.send(get(&format!("/api/v1/positions/{key}")).cookie(&cookie)).await;
+    assert_eq!((read.body["watched"].as_bool(), read.body["duration"].as_i64()), (Some(false), Some(1000)));
+    let shelf = app.send(get("/api/v1/watch/progress").cookie(&cookie)).await;
+    assert_eq!((shelf.body[0]["library_id"].as_i64(), shelf.body[0]["seconds"].as_i64()), (Some(7), Some(400)));
+
+    put(json!({ "seconds": 950, "duration": 1000 })).await;
+    let read = app.send(get(&format!("/api/v1/positions/{key}")).cookie(&cookie)).await;
+    assert_eq!(read.body["watched"], true, "nine tenths");
+    put(json!({ "seconds": 950, "watched": false })).await;
+    let read = app.send(get(&format!("/api/v1/positions/{key}")).cookie(&cookie)).await;
+    assert_eq!(read.body["watched"], false, "by hand");
+
+    // A whole entry by hand, also one nobody played; a missing entry is 404; bad input is refused.
+    let mark = |id: i64, on: bool| {
+        app.send(
+            req(Method::PUT, &format!("/api/v1/nzb-library/{id}/watched"))
+                .body(json!({ "watched": on }).to_string())
+                .cookie(&cookie),
+        )
+    };
+    assert_eq!(mark(7, true).await.status, StatusCode::NO_CONTENT);
+    let shelf = app.send(get("/api/v1/watch/progress").cookie(&cookie)).await;
+    assert_eq!(shelf.body[0]["watched"], true);
+    assert_eq!(mark(99, true).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(put(json!({ "seconds": 1, "duration": -1 })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(put(json!({ "seconds": 1, "library": 0 })).await.status, StatusCode::BAD_REQUEST);
+    let anon = app.send(get("/api/v1/watch/progress")).await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+}

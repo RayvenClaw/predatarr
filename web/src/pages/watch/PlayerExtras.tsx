@@ -17,7 +17,7 @@ import { audioLabel, type Ready } from "./codec";
 import { CastMenu } from "./Cast";
 import { Pictures } from "./Pictures";
 import { chooseSubtitle, lang2, loadPrefs, rememberSubtitle, savePrefs } from "./langPrefs";
-import { savePosition, sharePosition } from "./resume";
+import { savePosition, sharePosition, WATCHED_AT } from "./resume";
 import s from "./Watch.module.css";
 
 const SAVE_EVERY = 5;
@@ -151,9 +151,12 @@ export function PlayerExtras({
   onCanPlay,
   onFrame,
   waitNote,
+  libraryId,
 }: {
   /** The stream, for its image subtitles. */
   id: string;
+  /** The library entry being watched, so the library can show where it stands. */
+  libraryId?: number | null;
   ready: Ready;
   audio: number | null;
   onSwitchAudio: (audio: number, resume: Resume) => void;
@@ -203,8 +206,12 @@ export function PlayerExtras({
     const kept = savePosition(ready.resume_key, at, duration, now);
     if (!paused && now - shared.current < SHARE_EVERY_MS) return;
     shared.current = now;
-    sharePosition(ready.resume_key, kept);
-  }, [at, paused, duration, ready.resume_key]);
+    sharePosition(ready.resume_key, kept, {
+      ...(duration > 0 ? { duration: Math.round(duration) } : {}),
+      ...(duration > 0 && at >= duration * WATCHED_AT ? { watched: true } : {}),
+      ...(libraryId != null ? { library: libraryId } : {}),
+    });
+  }, [at, paused, duration, ready.resume_key, libraryId]);
 
   // The lock screen and the media notification show the release name.
   useEffect(() => {

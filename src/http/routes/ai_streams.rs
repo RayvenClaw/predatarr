@@ -42,7 +42,10 @@ pub async fn nzb_library(State(st): State<AppState>) -> Result<Json<Value>, ApiE
         .iter()
         .map(|f| json!({ "id": f.id, "parent_id": f.parent_id, "icon": f.icon.is_some(), "image": f.image_version.is_some() }))
         .collect();
-    Ok(Json(json!({ "count": entries.len(), "entries": entries, "folders": folders })))
+    // Watch progress, as counts: rows saved, rows marked watched, rows tied to a library entry.
+    let (rows, watched, tied) = crate::db::positions::counts(&st.db).await?;
+    let positions = json!({ "rows": rows, "watched": watched, "in_library": tied });
+    Ok(Json(json!({ "count": entries.len(), "entries": entries, "folders": folders, "positions": positions })))
 }
 
 /// Every running session, newest first, and the registry they run in.

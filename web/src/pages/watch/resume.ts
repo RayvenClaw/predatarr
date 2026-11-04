@@ -59,11 +59,18 @@ export async function fetchShared(key: string): Promise<SharedPosition | null> {
 }
 
 /** Tells the server; a failure only means the other devices stay a little behind. */
-export function sharePosition(key: string, seconds: number) {
+export function sharePosition(
+  key: string,
+  seconds: number,
+  extra: { duration?: number; watched?: boolean; library?: number } = {},
+) {
   void api
-    .PUT("/api/v1/positions/{key}", { params: { path: { key } }, body: { seconds } })
+    .PUT("/api/v1/positions/{key}", { params: { path: { key } }, body: { seconds, ...extra } })
     .catch(() => {});
 }
+
+/** A release counts as watched from here on (spec streaming.md §35). */
+export const WATCHED_AT = 0.9;
 
 /**
  * Remembers `seconds` of `duration`; clears the entry near the start or the end. Returns what was

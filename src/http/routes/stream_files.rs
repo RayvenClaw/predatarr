@@ -69,7 +69,23 @@ pub async fn list_files(
     p: Principal,
     Path(id): Path<String>,
 ) -> Result<Json<StreamFiles>, ApiError> {
-    Ok(Json(session_of(&st, &p, &id).await?.files().ok_or_else(not_ready)?))
+    let mut files = session_of(&st, &p, &id).await?.files().ok_or_else(not_ready)?;
+    // Each video's own position and mark, from one query. The key is a keyed digest of the file's
+    // name (the same the player saves under), so nothing named is stored or sent anywhere else.
+    for e in files.entries.iter_mut().filter(|e| e.kind == "video") {
+        e.resume_key = st.key.tag("stream-resume", e.name.as_bytes());
+    }
+    let keys: Vec<String> =
+        files.entries.iter().filter(|e| !e.resume_key.is_empty()).map(|e| e.resume_key.clone()).collect();
+    let marks: std::collections::HashMap<_, _> =
+        crate::db::positions::marks(&st.db, &p.actor(), &keys).await?.into_iter().collect();
+    for e in files.entries.iter_mut() {
+        if let Some(m) = marks.get(&e.resume_key) {
+            e.watched = m.watched;
+            e.resume_seconds = m.seconds;
+        }
+    }
+    Ok(Json(files))
 }
 
 /// Starts playing a video of the list.

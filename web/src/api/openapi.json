@@ -8069,6 +8069,48 @@
         }
       }
     },
+    "/api/v1/nzb-library/{id}/watched": {
+      "put": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Marks a whole library entry watched or not.",
+        "operationId": "set_entry_watched",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchedIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/positions/{key}": {
       "get": {
         "tags": [
@@ -12118,6 +12160,29 @@
           }
         }
       }
+    },
+    "/api/v1/watch/progress": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The latest position in each library entry this principal has watched, newest first: the data of\nthe Continue watching row and the watched marks in the library. It names nothing.",
+        "operationId": "library_progress",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntryProgress"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15631,6 +15696,39 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "EntryProgress": {
+        "type": "object",
+        "description": "Where this principal is in a library entry.",
+        "required": [
+          "library_id",
+          "seconds",
+          "duration",
+          "watched",
+          "updated_at"
+        ],
+        "properties": {
+          "duration": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was saved, Unix seconds."
+          },
+          "watched": {
+            "type": "boolean"
           }
         }
       },
@@ -23013,9 +23111,16 @@
         "type": "object",
         "required": [
           "seconds",
-          "updated_at"
+          "updated_at",
+          "duration",
+          "watched"
         ],
         "properties": {
+          "duration": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The release's length in seconds as the player last reported it; 0 if unknown."
+          },
           "seconds": {
             "type": "integer",
             "format": "int64",
@@ -23025,6 +23130,10 @@
             "type": "integer",
             "format": "int64",
             "description": "When it was saved, Unix seconds; 0 if it never was."
+          },
+          "watched": {
+            "type": "boolean",
+            "description": "Marked watched, by hand or by passing nine tenths of it."
           }
         }
       },
@@ -23034,10 +23143,33 @@
           "seconds"
         ],
         "properties": {
+          "duration": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The release's length in seconds. With it, passing nine tenths marks the release watched."
+          },
+          "library": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The library entry being watched, to show progress there. Ignored when there is no such entry."
+          },
           "seconds": {
             "type": "integer",
             "format": "int64",
             "description": "Seconds into the release; 0 clears it on every device."
+          },
+          "watched": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Mark it watched or not by hand. Absent: leave the mark as it is."
           }
         },
         "additionalProperties": false
@@ -26966,7 +27098,10 @@
           "kind",
           "parts",
           "packing",
-          "encrypted"
+          "encrypted",
+          "resume_key",
+          "watched",
+          "resume_seconds"
         ],
         "properties": {
           "encrypted": {
@@ -26993,6 +27128,15 @@
             "description": "Posted files it is made of (volumes of an archive, pieces of a split file).",
             "minimum": 0
           },
+          "resume_key": {
+            "type": "string",
+            "description": "For a video: the key its position is saved under (`PUT /positions/{key}`); empty otherwise."
+          },
+          "resume_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "For a video: seconds to resume from, 0 if none."
+          },
           "size": {
             "type": "integer",
             "format": "int64",
@@ -27001,6 +27145,10 @@
           "size_exact": {
             "type": "boolean",
             "description": "`false` when the size is the encoded size of the file's articles, not the file's own."
+          },
+          "watched": {
+            "type": "boolean",
+            "description": "For a video: marked watched."
           }
         }
       },
@@ -29394,6 +29542,18 @@
             ]
           }
         }
+      },
+      "WatchedIn": {
+        "type": "object",
+        "required": [
+          "watched"
+        ],
+        "properties": {
+          "watched": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "WebhookEntry": {
         "type": "object",

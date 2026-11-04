@@ -51,11 +51,13 @@ function Row({
   entry,
   busy,
   onOpen,
+  onMark,
 }: {
   stream: string;
   entry: Entry;
   busy: boolean;
   onOpen: (e: Entry) => void;
+  onMark: (e: Entry, watched: boolean) => void;
 }) {
   const kind = kindOf(entry);
   const Icon = ICONS[kind];
@@ -66,6 +68,7 @@ function Row({
       <Icon size={16} aria-hidden="true" />
       <span className={s.name}>
         {label}
+        {entry.watched && <Chip tone="ok">Watched</Chip>}
         {note && (
           <span className={s.note}>
             {entry.encrypted && <Lock size={11} aria-hidden="true" />} {note}
@@ -73,6 +76,15 @@ function Row({
         )}
       </span>
       <span className={s.size}>{sizeText(entry)}</span>
+      {kind === "video" && entry.resume_key && (
+        <Button
+          size="sm"
+          aria-label={`${entry.watched ? "Mark unwatched" : "Mark watched"} ${label}`}
+          onClick={() => onMark(entry, !entry.watched)}
+        >
+          {entry.watched ? "Unwatched" : "Watched"}
+        </Button>
+      )}
       <a
         className={buttonClass("secondary", "sm")}
         href={fileUrl(stream, entry.id, "download")}
@@ -104,12 +116,14 @@ function Level({
   open,
   playing,
   onOpen,
+  onMark,
 }: {
   stream: string;
   folder: Folder;
   open: boolean;
   playing: number | null;
   onOpen: (e: Entry) => void;
+  onMark: (e: Entry, watched: boolean) => void;
 }) {
   return (
     <ul>
@@ -121,12 +135,26 @@ function Level({
               {f.name}
               <Chip tone="outline">{f.count}</Chip>
             </summary>
-            <Level stream={stream} folder={f} open={open} playing={playing} onOpen={onOpen} />
+            <Level
+              stream={stream}
+              folder={f}
+              open={open}
+              playing={playing}
+              onOpen={onOpen}
+              onMark={onMark}
+            />
           </details>
         </li>
       ))}
       {folder.files.map((e) => (
-        <Row key={e.id} stream={stream} entry={e} busy={playing === e.id} onOpen={onOpen} />
+        <Row
+          key={e.id}
+          stream={stream}
+          entry={e}
+          busy={playing === e.id}
+          onOpen={onOpen}
+          onMark={onMark}
+        />
       ))}
     </ul>
   );
@@ -149,6 +177,26 @@ export function FileBrowser({ info }: { info: StreamInfo }) {
         api.POST("/api/v1/stream/{id}/files/{n}/play", { params: { path: { id: info.id, n } } }),
       ),
     onSuccess: (next) => queryClient.setQueryData<StreamInfo>(streamKey(info.id), next),
+  });
+
+  // The mark goes to the server and into the list at once; the position stays as it is.
+  const mark = useMutation({
+    mutationFn: ({ e, watched }: { e: Entry; watched: boolean }) =>
+      unwrap(
+        api.PUT("/api/v1/positions/{key}", {
+          params: { path: { key: e.resume_key } },
+          body: { seconds: e.resume_seconds, watched },
+        }),
+      ),
+    onSuccess: (_, { e, watched }) =>
+      queryClient.setQueryData<typeof files.data>(
+        filesKey(info.id),
+        (old) =>
+          old && {
+            ...old,
+            entries: old.entries.map((x) => (x.id === e.id ? { ...x, watched } : x)),
+          },
+      ),
   });
 
   if (files.error && !files.data) {
@@ -200,12 +248,14 @@ export function FileBrowser({ info }: { info: StreamInfo }) {
                 open={entries.length <= OPEN_BELOW}
                 playing={play.isPending ? (play.variables ?? null) : null}
                 onOpen={open}
+                onMark={(e, watched) => mark.mutate({ e, watched })}
               />
             </div>
           </div>
         )}
         {truncated && <p className={s.hint}>The release holds more files than are listed here.</p>}
         {play.error && <ErrorText error={play.error} />}
+        {mark.error && <ErrorText error={mark.error} />}
       </Card>
       {picture !== null && (
         <Picture

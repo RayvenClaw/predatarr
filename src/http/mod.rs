@@ -355,6 +355,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::stream::subtitles))
         .routes(routes!(routes::stream::image_subtitles))
         .routes(routes!(routes::positions::get_position, routes::positions::put_position))
+        .routes(routes!(routes::positions::library_progress))
+        .routes(routes!(routes::positions::set_entry_watched))
         .routes(routes!(routes::stream::download_video))
         .routes(routes!(routes::stream::unlock_stream))
         .routes(routes!(routes::stream_files::list_files))

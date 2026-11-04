@@ -2309,3 +2309,28 @@ a real file), E-AC-3 at fewer than six blocks in a real container, the frames re
 file that sets `snroffststr` 1 or 2 or switches SPX or coupling on after block 0 (silence in this
 decoder), Firefox playing the converted track through a real sound device, Edge and Safari choosing
 the real track.
+
+## 35. Watched marks and Continue watching
+
+Built on the server's positions (§24); the table `stream_position` gains `duration`, `watched` and
+`library_id` (migration 0094). Still no name anywhere: the key is the keyed digest of the file's name.
+
+- **Mark:** `PUT /positions/{key}` takes `duration`, `watched` and `library` besides `seconds`.
+  Past nine tenths of a known `duration` the release counts as watched on its own (the player also
+  sends `watched: true` once it is there, since a position near the end is stored as 0). `watched:
+  false` by hand clears it; a save that says nothing leaves the mark as it is, so watching the
+  first minute again does not unmark a film. `GET` answers both.
+- **Library link:** `library` ties a position to a saved NZB (ignored when no such entry exists; the
+  row goes with the entry). `GET /api/v1/watch/progress` answers, per entry the principal has
+  watched, the latest position (`seconds`, `duration`, `watched`, `updated_at`), newest first. For an
+  entry holding several films (a season pack), the entry shows its latest file's state.
+  `PUT /nzb-library/{id}/watched` marks a whole entry by hand (every position of it, or a row of its
+  own for an entry nobody played).
+- **Files:** `GET /stream/{id}/files` gives each video its `resume_key`, `watched` and
+  `resume_seconds`, from one query; the list shows a *Watched* chip and a toggle.
+- **Library page:** a *Watched* chip or "41:12 of 2:01:30" on each row, a toggle, and a Continue
+  watching row (eight entries at most, not watched, with a position) above the list, linking to
+  `/watch/library/<id>` (§29). The Dashboard has no such row yet.
+- **AI API:** `/ai/nzb-library` gains `positions` with three counts (rows, watched, tied to an
+  entry); keys and names stay out.
+- **Proof:** `db::positions` tests, `tests/positions_api.rs`, `Files.test.tsx`, `NzbLibrary.test.tsx`.
