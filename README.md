@@ -415,15 +415,21 @@ In the GUI, **Settings → Backup** has all of it:
   *Apply this backup* then applies exactly the previewed file, after a confirmation, and lists what
   changed. Targets are created or, under the same name, replaced; instances and indexers already set
   up here, matched by name, get their saved settings. Nothing is deleted, and no URL, API key,
-  password or session changes. Instances and indexers missing here are listed as left out: add
-  them with their API key, then restore again.
+  password or session changes. The file also holds the Usenet providers (not their passwords),
+  notification channels (not their addresses), data retention, the snapshot schedule and the stream
+  settings. To **rebuild a fresh install**, the preview asks for the API key of each instance and
+  indexer, and the password of each Usenet provider, that the file has and this predatarr lacks:
+  fill in the ones you want created (empty skips), and the restore creates them with their saved
+  settings in one step. The keys are sent once, with that request, and are stored encrypted like
+  any other; they are never in the file. A notification channel is never recreated (its address is
+  a secret): add it in Settings → Connections. See `docs/specs/config-transfer.md`.
 
 For scripted backups, the same API endpoints (session cookie or `X-Api-Key`):
 
 | Endpoint | What it gives you |
 |---|---|
 | `GET /api/v1/backup/config` | JSON with targets, per-instance settings and tag assignments, discovery settings and rules. No API keys, password hashes or sessions, so it is safe to keep in git. |
-| `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file. Targets are matched by name; instances by name and kind, and only their settings and assignments change (never the URL or API key). Instances missing here are reported in `instances_skipped`: add them with their API key, then restore again. Discovery rules are exported for reference but not restored. The file may be up to 4 MiB (every other request body is limited to 64 KiB). |
+| `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file. Targets are matched by name; instances by name and kind, and only their settings and assignments change (never the URL or API key). Instances missing here are reported in `instances_skipped`; with `secrets` (`instance_keys`, `indexer_keys`, `usenet_passwords`, each by name) in the request they are created instead, and the dry run lists what lacks one in `secrets_needed`. Discovery rules are exported for reference but not restored. The file may be up to 4 MiB (every other request body is limited to 64 KiB). |
 | `GET /api/v1/backup/database` | A consistent SQLite snapshot (`VACUUM INTO`), minus sessions, predatarr API keys and the indexer cache. The *arr API keys inside stay encrypted under the secret key file, so back that file up separately and keep the two apart. |
 | `GET, PUT /api/v1/backup/schedule` | The snapshot schedule (`enabled`, `cron`, `utc_offset`, `keep_count`, `keep_days`), the next and last run, and the stored snapshots. |
 | `POST /api/v1/backup/snapshots` | Writes a stored snapshot now, in the background (202; 409 `snapshot_running` while one is written). |
@@ -465,6 +471,22 @@ docker compose exec predatarr /predatarr user reset-2fa admin
 
 API keys keep working with two-factor sign-in on. With `PREDATARR_AUTH_MODE=proxy`, second factors belong to
 your proxy.
+
+## Notifications
+
+**Settings → Connections → Notifications** sends word of what needs a look to [ntfy](https://ntfy.sh), a
+webhook or email: items that used every search attempt, queue automation's proposals, a Usenet provider that
+was paused (or is back), a failed scheduled snapshot, a locked sign-in or two-factor, and new discovery
+titles waiting for approval. Each channel picks its own events; none is on by default. A minute of the same
+news becomes one message with a count, and the same news comes at most every ten minutes.
+
+A message holds fixed text, counts and the instance's own name, never a release, title, provider, user or
+address, because it leaves the host. A channel's address, topic, token, password and recipients are stored
+encrypted and never shown again. It is https only unless you allow plain http for a server on your own network;
+email is TLS or STARTTLS (never plain text) with the certificate checked. A channel can go through a saved
+proxy or VPN, and if that proxy is down nothing is sent. A webhook with a secret is signed
+(`X-Predatarr-Signature: sha256=` and the HMAC-SHA256 of the timestamp, a dot and the body). *Test* sends a
+message at once. See `docs/specs/notifications.md`.
 
 ## Proxies
 

@@ -400,7 +400,12 @@ pub async fn master_playlist(
     Path(id): Path<String>,
     Query(q): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
-    let text = session_of(&st, &p, &id).await?.master_playlist(audio_of(&q)?).ok_or_else(not_ready)?;
+    let s = session_of(&st, &p, &id).await?;
+    master_response(&s, &q)
+}
+
+fn master_response(s: &Session, q: &AudioQuery) -> Result<Response, ApiError> {
+    let text = s.master_playlist(audio_of(q)?).ok_or_else(not_ready)?;
     Ok(media(text, PLAYLIST, "no-store"))
 }
 
@@ -416,7 +421,12 @@ pub async fn media_playlist(
     Path(id): Path<String>,
     Query(q): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
-    let text = session_of(&st, &p, &id).await?.media_playlist(audio_of(&q)?).ok_or_else(not_ready)?;
+    let s = session_of(&st, &p, &id).await?;
+    index_response(&s, &q)
+}
+
+fn index_response(s: &Session, q: &AudioQuery) -> Result<Response, ApiError> {
+    let text = s.media_playlist(audio_of(q)?).ok_or_else(not_ready)?;
     Ok(media(text, PLAYLIST, "no-store"))
 }
 
@@ -434,7 +444,11 @@ pub async fn init_segment(
     Query(q): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
     let s = session_of(&st, &p, &id).await?;
-    let bytes = s.init_segment(audio_of(&q)?).ok_or_else(not_ready)?.map_err(|e| {
+    init_response(&s, &headers, &q)
+}
+
+fn init_response(s: &Session, headers: &HeaderMap, q: &AudioQuery) -> Result<Response, ApiError> {
+    let bytes = s.init_segment(audio_of(q)?).ok_or_else(not_ready)?.map_err(|e| {
         tracing::warn!(session = %s.id, error = %e, "init segment failed");
         if matches!(e, crate::remux::segmenter::StreamError::NoSuchAudio(_)) {
             ApiError::NOT_FOUND
@@ -442,7 +456,7 @@ pub async fn init_segment(
             build_failed()
         }
     })?;
-    Ok(ranged(&headers, bytes.into(), "video/mp4", "private, max-age=3600"))
+    Ok(ranged(headers, bytes.into(), "video/mp4", "private, max-age=3600"))
 }
 
 /// A media segment, built when asked for. `file` is `<n>.m4s`.
@@ -458,15 +472,19 @@ pub async fn media_segment(
     Path((id, file)): Path<(String, String)>,
     Query(q): Query<AudioQuery>,
 ) -> Result<Response, ApiError> {
-    let n: usize = file.strip_suffix(".m4s").and_then(|n| n.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
     let s = session_of(&st, &p, &id).await?;
-    let built = s.segment(n, audio_of(&q)?).await.ok_or_else(not_ready)?;
+    segment_response(&s, &headers, &file, &q).await
+}
+
+async fn segment_response(s: &Session, headers: &HeaderMap, file: &str, q: &AudioQuery) -> Result<Response, ApiError> {
+    let n: usize = file.strip_suffix(".m4s").and_then(|n| n.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
+    let built = s.segment(n, audio_of(q)?).await.ok_or_else(not_ready)?;
     let bytes = built.map_err(|e| match e {
         SegmentError::Missing => ApiError::NOT_FOUND,
         SegmentError::Failed => build_failed(),
     })?;
     // Shared with the session's cache: a segment is a few MB, a high-bitrate one up to 384 MiB.
-    Ok(ranged(&headers, Bytes::from_owner(Segment(bytes)), "video/mp4", "private, max-age=3600"))
+    Ok(ranged(headers, Bytes::from_owner(Segment(bytes)), "video/mp4", "private, max-age=3600"))
 }
 
 /// A subtitle track: `<k>.m3u8` (its playlist) or `<k>-<n>.vtt` (the WebVTT document of segment `n`).
@@ -482,6 +500,10 @@ pub async fn subtitles(
     Path((id, file)): Path<(String, String)>,
 ) -> Result<Response, ApiError> {
     let s = session_of(&st, &p, &id).await?;
+    subtitle_file(&s, &headers, &file).await
+}
+
+async fn subtitle_file(s: &Session, headers: &HeaderMap, file: &str) -> Result<Response, ApiError> {
     if let Some(k) = file.strip_suffix(".m3u8").and_then(|k| k.parse::<usize>().ok()) {
         let text = s.subtitle_playlist(k).ok_or(ApiError::NOT_FOUND)?;
         return Ok(media(text, PLAYLIST, "no-store"));
@@ -489,7 +511,26 @@ pub async fn subtitles(
     let (k, n) = file.strip_suffix(".vtt").and_then(|f| f.split_once('-')).ok_or(ApiError::NOT_FOUND)?;
     let (k, n): (usize, usize) = k.parse().ok().zip(n.parse().ok()).ok_or(ApiError::NOT_FOUND)?;
     let doc = s.subtitle_segment(k, n).await.ok_or(ApiError::NOT_FOUND)?;
-    Ok(subtitle_response(&headers, doc))
+    Ok(subtitle_response(headers, doc))
+}
+
+/// What the stream's own media routes answer for `file` (`master.m3u8`, `index.m3u8`, `init.mp4`,
+/// `seg/<n>.m4s`, `subs/…`), for a caller that proved itself some other way than a session
+/// (the cast link, docs/specs/streaming.md §27).
+pub(super) async fn serve_media(
+    s: &Session,
+    headers: &HeaderMap,
+    file: &str,
+    q: &AudioQuery,
+) -> Result<Response, ApiError> {
+    match file {
+        "master.m3u8" => master_response(s, q),
+        "index.m3u8" => index_response(s, q),
+        "init.mp4" => init_response(s, headers, q),
+        f if f.starts_with("seg/") => segment_response(s, headers, &f["seg/".len()..], q).await,
+        f if f.starts_with("subs/") => subtitle_file(s, headers, &f["subs/".len()..]).await,
+        _ => Err(ApiError::NOT_FOUND),
+    }
 }
 
 /// One picture of an image subtitle, placed on a frame of the cue's size.

@@ -544,7 +544,7 @@ function ConvertSetting() {
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/usenet/settings", { signal })),
   });
   const save = useMutation({
-    mutationFn: (body: { convert_video?: boolean; grab_check?: boolean }) =>
+    mutationFn: (body: { convert_video?: boolean; grab_check?: boolean; cast_http?: boolean }) =>
       unwrap(api.PATCH("/api/v1/usenet/settings", { body })),
     onSuccess: (data) => {
       qc.setQueryData(STREAM_SETTINGS, data);
@@ -577,6 +577,14 @@ function ConvertSetting() {
         checked={q.data.grab_check}
         onChange={(v) => {
           if (!save.isPending) save.mutate({ grab_check: v });
+        }}
+      />
+      <Checkbox
+        label="Allow casting over plain http"
+        hint="A Chromecast or Apple TV cannot trust predatarr's own certificate, so its cast link would be refused. With this on, the link also works over http: the film then crosses your network unencrypted, and only the link's own address answers in clear. Leave it off behind a reverse proxy with a public certificate."
+        checked={q.data.cast_http}
+        onChange={(v) => {
+          if (!save.isPending) save.mutate({ cast_http: v });
         }}
       />
       {/* It saves at once; this says it did (there is no Save button to watch). */}

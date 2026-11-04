@@ -176,6 +176,21 @@ pub async fn any_enabled(db: &SqlitePool) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM usenet_provider WHERE enabled = 1)").fetch_one(db).await
 }
 
+/// Whether a cast link also works over plain http (docs/specs/streaming.md §27).
+pub async fn cast_http(db: &SqlitePool) -> Result<bool, sqlx::Error> {
+    let v: Option<i64> =
+        sqlx::query_scalar("SELECT cast_http FROM stream_settings WHERE id = 1").fetch_optional(db).await?;
+    Ok(v.is_some_and(|v| v != 0))
+}
+
+pub async fn set_cast_http(db: &SqlitePool, on: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO stream_settings (id, cast_http) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET cast_http = excluded.cast_http")
+        .bind(i64::from(on))
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

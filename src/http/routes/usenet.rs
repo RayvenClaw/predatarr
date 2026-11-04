@@ -526,6 +526,9 @@ pub struct StreamSettings {
     /// refuse a clearly incomplete one so they take the next release (indexer-proxy spec §5.8). Acts
     /// only while a provider is enabled.
     pub grab_check: bool,
+    /// A cast link also works over plain http: for a TV on the local network that cannot trust
+    /// predatarr's own certificate. The film then crosses the network unencrypted.
+    pub cast_http: bool,
     /// The saved proxy every Usenet connection takes, and a stream's NZB fetch when its indexer has
     /// no proxy of its own; `null` = direct.
     pub proxy_id: Option<i64>,
@@ -536,6 +539,7 @@ pub struct StreamSettings {
 pub struct StreamSettingsPatch {
     pub convert_video: Option<bool>,
     pub grab_check: Option<bool>,
+    pub cast_http: Option<bool>,
     /// A proxy id sets it, `null` goes direct, absent keeps it.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<i64>)]
@@ -545,6 +549,7 @@ pub struct StreamSettingsPatch {
 async fn settings(st: &AppState) -> Result<StreamSettings, ApiError> {
     Ok(StreamSettings {
         convert_video: db::convert_video(&st.db).await?,
+        cast_http: db::cast_http(&st.db).await?,
         grab_check: db::grab_check(&st.db).await?,
         proxy_id: proxies::usenet_proxy(&st.db).await?.map(|p| p.id),
     })
@@ -585,6 +590,18 @@ pub async fn patch_settings(
             "stream_settings_updated",
             Some("stream_settings"),
             json!({ "grab_check": on }),
+        )
+        .await?;
+    }
+    if let Some(on) = req.cast_http {
+        db::set_cast_http(&st.db, on).await?;
+        audit(
+            &st.db,
+            crate::now(),
+            &principal.actor(),
+            "stream_settings_updated",
+            Some("stream_settings"),
+            json!({ "cast_http": on }),
         )
         .await?;
     }

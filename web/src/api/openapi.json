@@ -9066,6 +9066,64 @@
         }
       }
     },
+    "/api/v1/stream/{id}/cast": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "A link for another device to play this stream.",
+        "operationId": "create_cast",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CastIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CastLink"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/download": {
       "get": {
         "tags": [
@@ -12899,6 +12957,44 @@
               "type": "string"
             },
             "description": "`search`, `tv-search`, `movie-search`, ..."
+          }
+        }
+      },
+      "CastIn": {
+        "type": "object",
+        "properties": {
+          "audio": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The audio track to cast, as in `master.m3u8?audio=`; absent = video only.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "CastLink": {
+        "type": "object",
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "properties": {
+          "expires_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "http_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The same over plain http, when Settings allow casting in the clear: what a TV on the local\nnetwork can use when the certificate is predatarr's own."
+          },
+          "url": {
+            "type": "string",
+            "description": "The master playlist over https, on the address this page was opened at (or\n`PREDATARR_PUBLIC_ORIGIN`). A TV accepts it only if it trusts the certificate."
           }
         }
       },
@@ -25757,9 +25853,14 @@
         "description": "How streaming behaves (docs/specs/streaming.md §17.4).",
         "required": [
           "convert_video",
-          "grab_check"
+          "grab_check",
+          "cast_http"
         ],
         "properties": {
+          "cast_http": {
+            "type": "boolean",
+            "description": "A cast link also works over plain http: for a TV on the local network that cannot trust\npredatarr's own certificate. The film then crosses the network unencrypted."
+          },
           "convert_video": {
             "type": "boolean",
             "description": "Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about\none core per converted stream. Off: those files are refused by name."
@@ -25781,6 +25882,12 @@
       "StreamSettingsPatch": {
         "type": "object",
         "properties": {
+          "cast_http": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "convert_video": {
             "type": [
               "boolean",

@@ -1522,3 +1522,122 @@ async fn picture_subtitles_are_listed_and_served_as_placed_pngs() {
     assert_eq!(r.get("/api/v1/stream/nope/pictures/0?at=0").await.status, StatusCode::NOT_FOUND);
     assert_eq!(r.app.send(get(&format!("{base}/pictures/0?at=0"))).await.status, StatusCode::UNAUTHORIZED);
 }
+
+/// docs/specs/streaming.md §27: a link made for one stream lets a TV or a player app, which has no
+/// session cookie, fetch the HLS; it dies with the stream, expires, and is throttled when guessed.
+#[tokio::test]
+async fn a_cast_link_plays_one_stream_without_a_session() {
+    let r = rig(true).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+
+    let cast = |body: Value| r.app.send(post(&format!("/api/v1/stream/{id}/cast"), body).cookie(&r.cookie));
+    let link = cast(json!({ "audio": 0 })).await;
+    assert_eq!(link.status, StatusCode::OK, "{}", link.raw);
+    let url = link.body["url"].as_str().unwrap().to_owned();
+    assert!(url.starts_with("https://predatarr.test/cast/") && url.ends_with("/master.m3u8?audio=0"), "{url}");
+    assert!(link.body["http_url"].is_null(), "plain http is off by default");
+    let expires = link.body["expires_at"].as_i64().unwrap();
+    assert!((expires - predatarr::now() - 12 * 3600).abs() < 60);
+    let path = url.strip_prefix("https://predatarr.test").unwrap().to_owned();
+    let dir = path.rsplit_once('/').unwrap().0.to_owned();
+    assert!(!link.raw.contains(&r.cookie) && !path.contains("Some.Movie"), "the link names no release");
+
+    // No cookie, no key: the link is the credential.
+    let anon = |p: &str| r.app.send(get(p));
+    let master = anon(&path).await;
+    assert_eq!(master.status, StatusCode::OK, "{}", master.raw);
+    assert_eq!(master.headers["content-type"], "application/vnd.apple.mpegurl");
+    assert_eq!(master.headers["access-control-allow-origin"], "*", "a TV's player reads it cross-origin");
+    assert!(master.raw.contains("index.m3u8?audio=0") && master.raw.contains("subs/0.m3u8"), "{}", master.raw);
+    // The playlists use relative addresses, so everything stays under the link.
+    assert!(!master.raw.contains("/api/v1/"), "{}", master.raw);
+    let index = anon(&format!("{dir}/index.m3u8?audio=0")).await;
+    assert!(index.raw.contains("init.mp4?audio=0") && index.raw.contains("seg/1.m4s?audio=0"), "{}", index.raw);
+    let init = anon(&format!("{dir}/init.mp4?audio=0")).await;
+    assert_eq!(&init.bytes[4..8], b"ftyp");
+    let seg = anon(&format!("{dir}/seg/1.m4s?audio=0")).await;
+    assert_eq!((seg.status, &seg.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+    let ranged = r.app.send(get(&format!("{dir}/seg/1.m4s?audio=0")).header("range", "bytes=0-7")).await;
+    assert_eq!(ranged.status, StatusCode::PARTIAL_CONTENT);
+    assert!(anon(&format!("{dir}/subs/0-0.vtt")).await.raw.contains("Hello <i>world</i>"));
+    let pre = r.app.send(req(Method::OPTIONS, &path).without("content-type")).await;
+    assert_eq!(
+        (pre.status, pre.headers["access-control-allow-headers"].to_str().unwrap()),
+        (StatusCode::NO_CONTENT, "Range")
+    );
+
+    // It opens the media routes and nothing else.
+    for bad in [format!("{dir}/download"), format!("{dir}/../../api/v1/stream/{id}"), format!("{dir}/pictures/0?at=0")]
+    {
+        assert_eq!(anon(&bad).await.status, StatusCode::NOT_FOUND, "{bad}");
+    }
+    assert_eq!(anon(&format!("/api/v1/stream/{id}/master.m3u8")).await.status, StatusCode::UNAUTHORIZED);
+
+    // Not this stream's, not this expiry, not a link at all.
+    let parts: Vec<&str> = path.trim_start_matches("/cast/").splitn(4, '/').collect();
+    let (sid, exp, tag) = (parts[0], parts[1], parts[2]);
+    let forged = [
+        format!("/cast/{sid}/{}/{tag}/master.m3u8", expires + 1),
+        format!(
+            "/cast/{sid}/{exp}/{}/master.m3u8",
+            tag.replace(&tag[..1], if tag.starts_with('0') { "1" } else { "0" })
+        ),
+        format!("/cast/otherstream/{exp}/{tag}/master.m3u8"),
+        format!("/cast/{sid}/{}/{tag}/master.m3u8", predatarr::now() - 5),
+        format!("/cast/{sid}/{exp}/short/master.m3u8"),
+    ];
+    // Each from its own address: five wrong links from one would lock it out (below).
+    for (i, p) in forged.iter().enumerate() {
+        let status = r.app.send(get(p).peer(&format!("10.8.8.{i}:4000"))).await.status;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{p}");
+    }
+    // A client that keeps guessing is shut out, with the right link too.
+    for _ in 0..8 {
+        r.app.send(get(&forged[0]).peer("10.9.9.9:4000")).await;
+    }
+    assert_eq!(r.app.send(get(&path).peer("10.9.9.9:4000")).await.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(anon(&path).await.status, StatusCode::OK, "another address is not affected");
+
+    // Only the stream's owner can make a link, and it dies with the stream.
+    assert_eq!(
+        r.app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({}))).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(cast(json!({ "audio": 999 })).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(cast(json!({ "volume": 3 })).await.status, StatusCode::BAD_REQUEST);
+    let gone = r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id}")).cookie(&r.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    assert_eq!(anon(&path).await.status, StatusCode::NOT_FOUND, "the link died with the stream");
+}
+
+#[tokio::test]
+async fn plain_http_casting_is_off_until_the_setting_allows_it() {
+    let r = rig(true).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    let link = || r.app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({})).cookie(&r.cookie));
+    let path = link().await.body["url"].as_str().unwrap().strip_prefix("https://predatarr.test").unwrap().to_owned();
+
+    // A request that arrived in clear.
+    let clear = "10.1.1.1:5000";
+    r.app.state.plain_conns.insert_for_test(clear.parse().unwrap());
+    assert_eq!(r.app.send(get(&path).peer(clear)).await.status, StatusCode::NOT_FOUND, "off by default");
+    // Nothing else is served in clear, whatever the setting.
+    let patched = r.app.send(patch("/api/v1/usenet/settings", json!({ "cast_http": true })).cookie(&r.cookie)).await;
+    assert_eq!(patched.body["cast_http"], true, "{}", patched.raw);
+    assert_ne!(r.app.send(get(&format!("/api/v1/stream/{id}/master.m3u8")).peer(clear)).await.status, StatusCode::OK);
+    let allowed = r.app.send(get(&path).peer(clear)).await;
+    assert_eq!(allowed.status, StatusCode::OK, "{}", allowed.raw);
+
+    let both = link().await;
+    let http = both.body["http_url"].as_str().unwrap();
+    assert!(
+        http.starts_with("http://predatarr.test/cast/") && both.body["url"].as_str().unwrap().starts_with("https://")
+    );
+    let audit = r.get("/api/v1/audit").await;
+    assert!(audit.raw.contains("stream_settings_updated"), "{}", audit.raw);
+    let off = r.app.send(patch("/api/v1/usenet/settings", json!({ "cast_http": false })).cookie(&r.cookie)).await;
+    assert_eq!(off.body["cast_http"], false);
+    assert_eq!(r.app.send(get(&path).peer(clear)).await.status, StatusCode::NOT_FOUND);
+}

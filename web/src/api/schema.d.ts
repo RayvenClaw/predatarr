@@ -2586,6 +2586,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/{id}/cast": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A link for another device to play this stream. */
+        post: operations["create_cast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/{id}/download": {
         parameters: {
             query?: never;
@@ -3796,6 +3813,24 @@ export interface components {
             categories: components["schemas"]["CategoryOut"][];
             /** @description `search`, `tv-search`, `movie-search`, ... */
             modes: string[];
+        };
+        CastIn: {
+            /** @description The audio track to cast, as in `master.m3u8?audio=`; absent = video only. */
+            audio?: number | null;
+        };
+        CastLink: {
+            /** Format: int64 */
+            expires_at: number;
+            /**
+             * @description The same over plain http, when Settings allow casting in the clear: what a TV on the local
+             *     network can use when the certificate is predatarr's own.
+             */
+            http_url?: string | null;
+            /**
+             * @description The master playlist over https, on the address this page was opened at (or
+             *     `PREDATARR_PUBLIC_ORIGIN`). A TV accepts it only if it trusts the certificate.
+             */
+            url: string;
         };
         /**
          * @description What a candidate or rule is about. Each has its own sources and its own vocabulary.
@@ -8821,6 +8856,11 @@ export interface components {
         /** @description How streaming behaves (docs/specs/streaming.md §17.4). */
         StreamSettings: {
             /**
+             * @description A cast link also works over plain http: for a TV on the local network that cannot trust
+             *     predatarr's own certificate. The film then crosses the network unencrypted.
+             */
+            cast_http: boolean;
+            /**
              * @description Play XviD/DivX (MPEG-4 part 2) video by converting it to H.264 on the server. It uses CPU: about
              *     one core per converted stream. Off: those files are refused by name.
              */
@@ -8839,6 +8879,7 @@ export interface components {
             proxy_id?: number | null;
         };
         StreamSettingsPatch: {
+            cast_http?: boolean | null;
             convert_video?: boolean | null;
             grab_check?: boolean | null;
             /**
@@ -16062,6 +16103,47 @@ export interface operations {
             };
             /** @description The user has another stream running */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_cast: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CastIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CastLink"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

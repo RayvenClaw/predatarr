@@ -141,7 +141,9 @@ impl PlainConns {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    #[cfg(test)]
+    /// Marks `peer` as a plain-http connection, for tests of what arrives in clear. It can only
+    /// narrow what that peer may reach.
+    #[doc(hidden)]
     pub fn insert_for_test(&self, peer: SocketAddr) {
         self.lock().insert(peer);
     }

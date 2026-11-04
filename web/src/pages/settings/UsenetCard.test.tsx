@@ -69,7 +69,7 @@ const GUIDE = {
 /** A server with a provider list that creating, editing and deleting really change. */
 function server(initial = [MAIN, BACKUP], extra: Parameters<typeof mockApi>[0] = {}) {
   let rows = [...initial];
-  let settings = { convert_video: true, grab_check: true };
+  let settings = { convert_video: true, grab_check: true, cast_http: false };
   return mockApi({
     "GET /usenet/settings": () => ({ status: 200, body: settings }),
     "PATCH /usenet/settings": (c: Call) => {
@@ -138,6 +138,16 @@ describe("Usenet providers card", () => {
     fireEvent.click(box);
     await waitFor(() => expect((box as HTMLInputElement).checked).toBe(false));
     expect(sent(api, "PATCH", "/usenet/settings")).toEqual({ grab_check: false });
+  });
+
+  it("switches casting over plain http, which is off until chosen", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const box = await screen.findByRole("checkbox", { name: /Allow casting over plain http/ });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(box);
+    await waitFor(() => expect((box as HTMLInputElement).checked).toBe(true));
+    expect(sent(api, "PATCH", "/usenet/settings")).toEqual({ cast_http: true });
   });
 
   it("sends one conversion change at a time and says it saves", async () => {
@@ -351,7 +361,7 @@ describe("Usenet providers card", () => {
       "GET /usenet/guide": { status: 200, body: GUIDE },
       "GET /usenet/settings": {
         status: 200,
-        body: { convert_video: true, grab_check: true, proxy_id: null },
+        body: { convert_video: true, grab_check: true, cast_http: false, proxy_id: null },
       },
       "POST /usenet/providers/{id}/test": {
         status: 200,

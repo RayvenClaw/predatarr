@@ -297,3 +297,20 @@
   position: absolute;
   image-rendering: auto;
 }
+
+/* The element the TV is given: never shown, and it loads nothing until a TV asks. */
+.caster {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.menuNote {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  max-width: 18rem;
+  color: rgb(255 255 255 / 0.8);
+  font-size: var(--fs-sm);
+}

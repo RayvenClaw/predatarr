@@ -1330,6 +1330,11 @@ impl<D: Dialer> Sessions<D> {
     }
 
     /// The session `id`, if it belongs to `owner`.
+    /// Who owns session `id`; for a cast link, which names no user.
+    pub fn owner_of(&self, id: &str) -> Option<String> {
+        lock(&self.map).get(id).map(|s| s.owner.clone())
+    }
+
     pub fn get(&self, id: &str, owner: &str) -> Option<Arc<Session>> {
         let s = lock(&self.map).get(id).filter(|s| s.owner == owner).cloned()?;
         s.resume();

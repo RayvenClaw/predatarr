@@ -1810,7 +1810,7 @@ and wrong often enough to show nonsense.
 - **Unverified:** a real Blu-ray rip's PGS (palette updates, several objects, cropping) and a real
   DVD's VobSub; the pictures' look in a browser (the overlay is tested for its placement only).
 
-## 25. Converting DTS sound for the browser (written before the code)
+## 26. Converting DTS sound for the browser (written before the code)
 
 No browser decodes DTS, and DTS (often as the core of DTS-HD Master Audio) is the only track of many
 Blu-ray and some DVD releases, so those films play without sound. As §21 did for AC-3, the server
@@ -1835,7 +1835,7 @@ mechanism unchanged.
 - **Level.** Planes at nominal 1.0 for a full-scale 24-bit core sample (2^23), like the other
   decoders. Dynamic range coefficients (DYNF) and dialog normalisation are not applied, as ffmpeg
   does by default, so the film is as loud as the same file played elsewhere (generated frames that
-  carry DYNF match ffmpeg, §25.5).
+  carry DYNF match ffmpeg, §26.5).
 - **Sync forms.** The 16-bit big-endian form (0x7FFE8001) is what Matroska, MP4 and MPEG-TS carry.
   The 16-bit little-endian form (0xFE7F0180) is byte-swapped and decoded. The two 14-bit forms
   (0x1FFFE800 and 0xFF1F00E8) come from DTS audio CDs and WAV files, which none of the containers
@@ -1940,14 +1940,48 @@ Measured 2026-11-03 against ffmpeg 8.1.3:
   stream (generated ones only), termination frames, CPF with real CRCs, the little-endian form against a real
   file (byte-swapped copies of ours), 6.1 and 7.1 channels (refused), a real DTS-HD MA or DVD stream.
 
-## 25. Converting E-AC-3 sound for the browser (written before the code)
+## 27. Another screen: cast, AirPlay, player apps
+
+The player's own element plays from a MediaSource (hls.js), which has no URL a TV could fetch, and a
+TV has no session cookie. So the page asks for a link that carries its own credential, and hands it
+on.
+
+- **Link:** `POST /api/v1/stream/{id}/cast` (`{audio}`) answers `url` (https, on the address the
+  page was opened at or `PREDATARR_PUBLIC_ORIGIN`), `http_url` (only when Settings allow casting over
+  http) and `expires_at`. The path is `/cast/<stream>/<expiry>/<tag>/master.m3u8`, the tag a keyed
+  digest of stream, owner and expiry: twelve hours at most, dead as soon as the stream ends, checked in
+  constant time, failures throttled per address. It serves the stream's playlists, init and media
+  segments and subtitles, read-only, with `Access-Control-Allow-Origin: *` (no cookie is ever sent),
+  and its requests keep the stream alive like the page's. The access log keeps only `/cast/…`, and
+  the link names no release. It opens the media routes (playlists, init, segments, subtitles) and
+  nothing else: not the download, not the pictures (§25), not the stream's state. Five wrong links
+  from one address lock it out for 15 minutes (the same throttle as a wrong download token).
+- **Plain http:** a Chromecast or Apple TV cannot be taught predatarr's own CA, so with its own
+  certificate a TV refuses the https link. *Allow casting over http* (Settings, off by default) lets
+  the `/cast` paths, and nothing else, answer on the shared port's plain http. The film then crosses
+  the local network unencrypted, which is the trade the switch names; behind a reverse proxy with a
+  public certificate, leave it off.
+- **Page:** a "Cast" menu. *Send to a TV* gives the link to a second, hidden video element and opens
+  the browser's picker: the Remote Playback API (Chrome on Android and desktop: Chromecast, Android
+  TV) or Safari's AirPlay picker. The TV starts at the page's time and the page pauses. *Open in a
+  player app* (Android) is an intent link: VLC and others play it, and can cast it themselves. *Copy
+  link* works for any player.
+- **Proof:** `tests/stream_api.rs` plays a stream through its link with no cookie (playlists stay
+  under the link, a range request, subtitles, CORS and the preflight), rejects a tampered expiry or
+  tag, another stream's name and an expired link, locks out a guessing address, ends the link with the
+  stream, and keeps plain http shut until Settings allow it and then opens only the link.
+- **Unverified:** every real device (no Chromecast, Android TV, Apple TV, Android phone or iPhone
+  was at hand); whether a given TV takes FLAC from §21 or HEVC; AirPlay of a link (rather than
+  mirroring) from Safari.
+
+## 28. Converting E-AC-3 sound for the browser (written before the code)
 
 Dolby Digital Plus (E-AC-3) is the sound of nearly every streaming-service release (WEB-DL), and
 Chrome and Firefox cannot decode it: those films played without sound ("No sound: this browser
 cannot decode Dolby Digital Plus (E-AC-3)"). The server now decodes such a track and hands the
 browser FLAC, the way §21 does for AC-3. Edge and Safari keep the real thing.
 
-### 25.1 Decisions
+### 28.1 Decisions
 
 - **The §21 mechanism, unchanged.** An `ec-3` track gets one extra FLAC track after the backend's,
   `converted_from` naming it; the page asks the browser about both forms (§12.2) and plays the one it
@@ -1971,7 +2005,7 @@ browser FLAC, the way §21 does for AC-3. Edge and Safari keep the real thing.
   and mixing with another programme, neither of which happens here).
 - **No setting**: a segment costs milliseconds of one core (measured below).
 
-### 25.2 Decoder
+### 28.2 Decoder
 
 `src/codec/eac3`, written from ATSC A/52:2012 Annex E, the AC-3 parts shared with `src/codec/ac3`
 (bit reader, exponents, parametric bit allocation, grouped mantissas, coupling, rematrixing,
@@ -2013,13 +2047,13 @@ Safety as in §21.2: no unsafe code, fixed arrays, every index from the stream v
 is read or masked by its width, no allocation per block beyond what AC-3 does, and
 `random_frames_never_panic` drives it with damaged frames past the CRC check.
 
-### 25.3 Overlap across segments
+### 28.3 Overlap across segments
 
 As §21.3: the last half block of the frame before overlaps into the first block, so a converted
 segment first decodes the last syncframe of the segment before (from the kept tail, or read once
 after a seek). A segment converts to the same bytes whichever way the viewer got there.
 
-### 25.4 Verification plan
+### 28.4 Verification plan
 
 - **ffmpeg's encoder** (8.1, in a throwaway container): stereo and 5.1 at three bit rates and at 32,
   44.1 and 48 kHz, with ffmpeg's decoded PCM, committed under `tests/fixtures/eac3`; the test

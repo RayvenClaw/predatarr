@@ -12,8 +12,9 @@ import {
   selectTime,
   usePlayer,
 } from "@videojs/react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { audioLabel, type Ready } from "./codec";
+import { CastMenu } from "./Cast";
 import { Pictures } from "./Pictures";
 import { savePosition, sharePosition } from "./resume";
 import s from "./Watch.module.css";
@@ -169,6 +170,17 @@ export function PlayerExtras({
   const source = usePlayer(selectSource);
   const [menuOpen, setMenuOpen] = useState(false);
   const [picturesOpen, setPicturesOpen] = useState(false);
+  const [castOpen, setCastOpen] = useState(false);
+  // The film went to a TV: this player stops, so that the two do not play at once. A ref keeps the
+  // callback the same, as the cast menu listens to the TV for as long as it lives.
+  const pauseRef = useRef<(() => void) | undefined>(undefined);
+  const pause = playback?.pause;
+  useEffect(() => {
+    pauseRef.current = pause;
+  }, [pause]);
+  const onRemote = useCallback((remote: boolean) => {
+    if (remote) pauseRef.current?.();
+  }, []);
   // The image subtitle track shown; the file's default one to start with.
   const [picture, setPicture] = useState<number>(
     () => ready.image_subtitles.find((t) => t.default || t.forced)?.index ?? OFF,
@@ -205,9 +217,9 @@ export function PlayerExtras({
   // Keep the controls up while the audio menu is open.
   const lock = controls?.requestControlsLock;
   useEffect(() => {
-    if (!(menuOpen || picturesOpen) || !lock) return;
+    if (!(menuOpen || picturesOpen || castOpen) || !lock) return;
     return lock();
-  }, [menuOpen, picturesOpen, lock]);
+  }, [menuOpen, picturesOpen, castOpen, lock]);
 
   // After an audio switch: the speed and the caption track come back with the new source.
   const canPlay = source?.canPlay ?? false;
@@ -242,7 +254,7 @@ export function PlayerExtras({
 
   // Only worth showing when there is something to choose. It stays mounted and fades with the
   // skin's controls, so a touch that wakes the controls can reach it.
-  const visible = controls?.controlsVisible === true || menuOpen || picturesOpen;
+  const visible = controls?.controlsVisible === true || menuOpen || picturesOpen || castOpen;
   const pictureItems: Item[] = [
     { index: OFF, label: "Off" },
     ...ready.image_subtitles.map((t) => ({
@@ -261,6 +273,14 @@ export function PlayerExtras({
         />
       )}
       <div className={s.menus}>
+        <CastMenu
+          id={id}
+          audio={audio}
+          at={at}
+          visible={visible}
+          onRemote={onRemote}
+          onOpenChange={setCastOpen}
+        />
         {ready.image_subtitles.length > 0 && (
           <TrackMenu
             label="Picture subtitles"

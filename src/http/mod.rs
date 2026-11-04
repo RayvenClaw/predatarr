@@ -332,6 +332,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::usenet::guide))
         .routes(routes!(routes::stream_status::usenet_status))
         .routes(routes!(routes::usenet::get_settings, routes::usenet::patch_settings))
+        .routes(routes!(routes::cast::create_cast))
         .routes(routes!(routes::stream::start_stream))
         .routes(routes!(routes::stream::get_stream, routes::stream::stop_stream))
         .routes(routes!(routes::stream::master_playlist))
@@ -495,6 +496,8 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     // `/torznab` has its own credentials (a proxy key or a download token), never a session.
     let mut app = public
         .merge(routes::torznab::router())
+        // `/cast` has its own credential too (a link made for one stream, docs/specs/streaming.md §27).
+        .merge(routes::cast::router())
         // `/hooks` has its own credentials too (the instance's hook secret).
         .merge(routes::hooks::router())
         // `/api/v1/ai` has its own credentials too (an AI key), read-only.
@@ -584,11 +587,14 @@ async fn plain_guard(State(st): State<AppState>, req: Request, next: Next) -> Re
         let path = req.uri().path();
         let proxy = path.strip_prefix(base).is_some_and(|p| p.starts_with("/torznab/")) && !path.contains("..");
         let health = path.strip_prefix(base) == Some("/api/v1/health");
+        // A TV or a player app that cannot trust our certificate: the cast link, if Settings allow
+        // it. The handler checks that setting and the link; nothing else is served in clear.
+        let cast = path.strip_prefix(base).is_some_and(|p| p.starts_with("/cast/")) && !path.contains("..");
         let safe = matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
         // The *arr's webhook calls, like its indexer calls, come in clear (arr-webhook.md §4).
         let hook = *req.method() == axum::http::Method::POST
             && path.strip_prefix(base).is_some_and(routes::hooks::is_hook_path);
-        if !(hook || (safe && (proxy || health))) {
+        if !(hook || (safe && (proxy || health || cast))) {
             // A TLS-terminating proxy forwarding in clear would send the browser's https request
             // straight back here: a redirect loop. The error names the setting that fixes it. A
             // proxy that adds none of the usual headers (nginx's plain `proxy_pass`) still gives
@@ -804,6 +810,10 @@ async fn request_context(mut req: Request, next: Next) -> Response {
 /// are cut after the part before the token.
 fn loggable_path(path: &str) -> std::borrow::Cow<'_, str> {
     const MANUAL: &str = "/api/v1/search/download/";
+    // A cast link is its own credential: only the fixed start of its path is logged.
+    if let Some(i) = path.find("/cast/") {
+        return format!("{}…", &path[..i + "/cast/".len()]).into();
+    }
     let proxy = path.find("/torznab/").and_then(|i| path[i..].find("/dl/").map(|j| i + j + 4));
     let manual = || path.find(MANUAL).map(|i| i + MANUAL.len());
     match proxy.or_else(manual) {
@@ -892,6 +902,8 @@ mod tests {
         assert_eq!(loggable_path("/torznab/1/2/dl/secret"), "/torznab/1/2/dl/…");
         assert_eq!(loggable_path("/pdr/api/v1/search/download/7/secret"), "/pdr/api/v1/search/download/…");
         assert_eq!(loggable_path("/api/v1/search"), "/api/v1/search");
+        assert_eq!(loggable_path("/cast/s1/1793000000/abcd/seg/3.m4s"), "/cast/…");
+        assert_eq!(loggable_path("/pdr/cast/s1/1/ab/master.m3u8"), "/pdr/cast/…");
     }
 
     #[test]

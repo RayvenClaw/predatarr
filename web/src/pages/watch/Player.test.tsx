@@ -1,10 +1,20 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ready } from "./codec";
 import { Player } from "./Player";
 import { waitFor } from "@testing-library/react";
 import { sameCaption } from "./PlayerExtras";
+
+/** The cast menu asks the server for its link, so the player needs a query client around it. */
+const render = (ui: ReactElement) =>
+  rtlRender(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+    ),
+  });
 
 /**
  * Video.js is replaced by a store the tests drive and by an engine element that records what it

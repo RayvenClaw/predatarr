@@ -3,6 +3,7 @@ pub mod ai_streams;
 pub mod auth;
 pub mod backup;
 pub mod bazarr;
+pub mod cast;
 pub mod delay;
 pub mod discover;
 pub mod dubs;

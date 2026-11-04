@@ -1214,7 +1214,7 @@ describe("settings navigation", () => {
       "GET /proxies": { status: 200, body: [] },
       "GET /usenet/settings": {
         status: 200,
-        body: { convert_video: false, grab_check: true, proxy_id: null },
+        body: { convert_video: false, grab_check: true, cast_http: false, proxy_id: null },
       },
       "GET /usenet/providers": { status: 200, body: [] },
     });
