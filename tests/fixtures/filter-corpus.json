@@ -86774,6 +86774,2581 @@
     "edition": "",
     "formats": [
      5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [480p]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [480p].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [540p]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [540p].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [576p]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [576p].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [720p]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [720p].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     17,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 18,
+     "modifier": "none",
+     "name": "WEBDL-2160p",
+     "resolution": 2160,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [2160p]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [2160p].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [v2][1080p]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [v2][1080p].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [1080p][HEVC]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [1080p][HEVC].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     20,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [1080p][x264]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [1080p][x264].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [1080p][Multiple Subtitle][ABCD1234]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [1080p][Multiple Subtitle][ABCD1234].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [1080p HEVC x265 10bit AAC]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [1080p HEVC x265 10bit AAC].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [1920x1080]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [1920x1080].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05",
+    "title": "[Grp] Dune Part Two (2024) - 05.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 (1080p)",
+    "title": "[Grp] Dune Part Two (2024) - 05 (1080p).MKV",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "1080p",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A Movie (2024) - 05 [1080p]",
+    "title": "Dune Part Two (2024) - 05 [1080p].mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.480p",
+    "title": "Dune.Part.Two.2024.480p.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.576p",
+    "title": "Dune.Part.Two.2024.576p.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     17,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 18,
+     "modifier": "none",
+     "name": "WEBDL-2160p",
+     "resolution": 2160,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.2160p",
+    "title": "Dune.Part.Two.2024.2160p.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.x265",
+    "title": "Dune.Part.Two.2024.1080p.x265.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.H264",
+    "title": "Dune.Part.Two.2024.1080p.H264.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     16,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.HEVC",
+    "title": "Dune.Part.Two.2024.HEVC.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     16,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.x265",
+    "title": "Dune.Part.Two.2024.x265.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.AAC",
+    "title": "Dune.Part.Two.2024.AAC.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.German.1080p",
+    "title": "Dune.Part.Two.2024.German.1080p.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.mkv-GRP",
+    "title": "Dune.Part.Two.2024.1080p.mkv-GRP.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     20,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.x264-GRP",
+    "title": "Dune.Part.Two.2024.1080p.x264-GRP.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.WS.PDTV.XviD-GRP",
+    "title": "Dune.Part.Two.2024.WS.PDTV.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.HR.WS.PDTV.XviD-GRP",
+    "title": "Dune.Part.Two.2024.HR.WS.PDTV.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.HR.PDTV.x264-GRP",
+    "title": "Dune.Part.Two.2024.HR.PDTV.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.PDTV.x264-GRP",
+    "title": "Dune.Part.Two.2024.PDTV.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.PDTV-GRP",
+    "title": "Dune.Part.Two.2024.PDTV-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.720p.PDTV.x264-GRP",
+    "title": "Dune.Part.Two.2024.720p.PDTV.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     20,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.PDTV.x264-GRP",
+    "title": "Dune.Part.Two.2024.1080p.PDTV.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.576p.PDTV.x264-GRP",
+    "title": "Dune.Part.Two.2024.576p.PDTV.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.PDTV.HEVC-GRP",
+    "title": "Dune.Part.Two.2024.PDTV.HEVC-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.GERMAN.WS.PDTV.XviD-GRP",
+    "title": "Dune.Part.Two.2024.GERMAN.WS.PDTV.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2009.09.18.WS.PDTV.XviD-GRP",
+    "title": "Dune.Part.Two.2024.2009.09.18.WS.PDTV.XviD-GRP",
+    "year": 2009
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DSR.XviD-GRP",
+    "title": "Dune.Part.Two.2024.DSR.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.WS.DSR.XviD-GRP",
+    "title": "Dune.Part.Two.2024.WS.DSR.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.720p.DSR.x264-GRP",
+    "title": "Dune.Part.Two.2024.720p.DSR.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DSRip.XviD-GRP",
+    "title": "Dune.Part.Two.2024.DSRip.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.TVRip.XviD-GRP",
+    "title": "Dune.Part.Two.2024.TVRip.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.720p.TVRip.x264-GRP",
+    "title": "Dune.Part.Two.2024.720p.TVRip.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.SDTV.XviD-GRP",
+    "title": "Dune.Part.Two.2024.SDTV.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.PDTV.WEB-DL-GRP",
+    "title": "Dune.Part.Two.2024.PDTV.WEB-DL-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.PDTV.HDTV.x264-GRP",
+    "title": "Dune.Part.Two.2024.PDTV.HDTV.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVDRiP.XviD-GRP",
+    "title": "Dune.Part.Two.2024.DVDRiP.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVD-Rip.XviD-GRP",
+    "title": "Dune.Part.Two.2024.DVD-Rip.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVD.Rip.XviD-GRP",
+    "title": "Dune.Part.Two.2024.DVD.Rip.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     20,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.DVDRip.x264-GRP",
+    "title": "Dune.Part.Two.2024.1080p.DVDRip.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.480p.DVDRip.x264-GRP",
+    "title": "Dune.Part.Two.2024.480p.DVDRip.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.576p.DVDRip.x264-GRP",
+    "title": "Dune.Part.Two.2024.576p.DVDRip.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVDRip.x264.AC3-GRP",
+    "title": "Dune.Part.Two.2024.DVDRip.x264.AC3-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.GERMAN.DVDRip.XviD-GRP",
+    "title": "Dune.Part.Two.2024.GERMAN.DVDRip.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.PAL.DVDRip.XviD-GRP",
+    "title": "Dune.Part.Two.2024.PAL.DVDRip.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVDRip",
+    "title": "Dune.Part.Two.2024.DVDRip.mkv",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.WS.DVDRip.XviD-GRP",
+    "title": "Dune.Part.Two.2024.WS.DVDRip.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVDRip.HEVC-GRP",
+    "title": "Dune.Part.Two.2024.DVDRip.HEVC-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVD.XviD-GRP",
+    "title": "Dune.Part.Two.2024.DVD.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVD.720p.x264-GRP",
+    "title": "Dune.Part.Two.2024.DVD.720p.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVDRip.WEB-DL-GRP",
+    "title": "Dune.Part.Two.2024.DVDRip.WEB-DL-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.BluRay.DVDRip.x264-GRP",
+    "title": "Dune.Part.Two.2024.BluRay.DVDRip.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.HDTV.DVDRip.x264-GRP",
+    "title": "Dune.Part.Two.2024.HDTV.DVDRip.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     1,
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVDRip.REMUX-GRP",
+    "title": "Dune.Part.Two.2024.DVDRip.REMUX-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     1,
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVD.REMUX-GRP",
+    "title": "Dune.Part.Two.2024.DVD.REMUX-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     6,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.DVDRip.Proper.XviD-GRP",
+    "title": "Dune.Part.Two.2024.DVDRip.Proper.XviD-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 [DVDRip 480p]",
+    "title": "[Grp] Dune Part Two (2024) - 05 [DVDRip 480p]",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie (2024) - 05 (DVD 480p) [ABCD1234]",
+    "title": "[Grp] Dune Part Two (2024) - 05 (DVD 480p) [ABCD1234]",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.iNTERNAL.DVDRip.x264-GRP",
+    "title": "Dune.Part.Two.2024.iNTERNAL.DVDRip.x264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
      21,
      26,
      27,
@@ -117007,6 +119582,2918 @@
     "score": 0,
     "simple": "A.Movie.1981.720pWEB-DL.x264-GRP",
     "title": "Das.Boot.1981.720pWEB-DL.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [480p]",
+    "title": "[Grp] Das Boot 1981 - 05 [480p].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [540p]",
+    "title": "[Grp] Das Boot 1981 - 05 [540p].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [576p]",
+    "title": "[Grp] Das Boot 1981 - 05 [576p].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [720p]",
+    "title": "[Grp] Das Boot 1981 - 05 [720p].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     17,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 18,
+     "modifier": "none",
+     "name": "WEBDL-2160p",
+     "resolution": 2160,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [2160p]",
+    "title": "[Grp] Das Boot 1981 - 05 [2160p].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [v2][1080p]",
+    "title": "[Grp] Das Boot 1981 - 05 [v2][1080p].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [1080p][HEVC]",
+    "title": "[Grp] Das Boot 1981 - 05 [1080p][HEVC].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     20,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [1080p][x264]",
+    "title": "[Grp] Das Boot 1981 - 05 [1080p][x264].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [1080p][Multiple Subtitle][ABCD1234]",
+    "title": "[Grp] Das Boot 1981 - 05 [1080p][Multiple Subtitle][ABCD1234].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [1080p HEVC x265 10bit AAC]",
+    "title": "[Grp] Das Boot 1981 - 05 [1080p HEVC x265 10bit AAC].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [1920x1080]",
+    "title": "[Grp] Das Boot 1981 - 05 [1920x1080].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05",
+    "title": "[Grp] Das Boot 1981 - 05.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 (1080p)",
+    "title": "[Grp] Das Boot 1981 - 05 (1080p).MKV",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "1080p",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A Movie 1981 - 05 [1080p]",
+    "title": "Das Boot 1981 - 05 [1080p].mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.480p",
+    "title": "Das.Boot.1981.480p.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.576p",
+    "title": "Das.Boot.1981.576p.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     17,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 18,
+     "modifier": "none",
+     "name": "WEBDL-2160p",
+     "resolution": 2160,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.2160p",
+    "title": "Das.Boot.1981.2160p.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.x265",
+    "title": "Das.Boot.1981.1080p.x265.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.H264",
+    "title": "Das.Boot.1981.1080p.H264.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     16,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.HEVC",
+    "title": "Das.Boot.1981.HEVC.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     16,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.x265",
+    "title": "Das.Boot.1981.x265.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 5,
+     "modifier": "none",
+     "name": "WEBDL-720p",
+     "resolution": 720,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.AAC",
+    "title": "Das.Boot.1981.AAC.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.German.1080p",
+    "title": "Das.Boot.1981.German.1080p.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.mkv-GRP",
+    "title": "Das.Boot.1981.1080p.mkv-GRP.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     20,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.x264-GRP",
+    "title": "Das.Boot.1981.1080p.x264-GRP.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.WS.PDTV.XviD-GRP",
+    "title": "Das.Boot.1981.WS.PDTV.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.HR.WS.PDTV.XviD-GRP",
+    "title": "Das.Boot.1981.HR.WS.PDTV.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.HR.PDTV.x264-GRP",
+    "title": "Das.Boot.1981.HR.PDTV.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.PDTV.x264-GRP",
+    "title": "Das.Boot.1981.PDTV.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.PDTV-GRP",
+    "title": "Das.Boot.1981.PDTV-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.720p.PDTV.x264-GRP",
+    "title": "Das.Boot.1981.720p.PDTV.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     20,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.PDTV.x264-GRP",
+    "title": "Das.Boot.1981.1080p.PDTV.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.576p.PDTV.x264-GRP",
+    "title": "Das.Boot.1981.576p.PDTV.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.PDTV.HEVC-GRP",
+    "title": "Das.Boot.1981.PDTV.HEVC-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.GERMAN.WS.PDTV.XviD-GRP",
+    "title": "Das.Boot.1981.GERMAN.WS.PDTV.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2009.09.18.WS.PDTV.XviD-GRP",
+    "title": "Das.Boot.1981.2009.09.18.WS.PDTV.XviD-GRP",
+    "year": 2009
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DSR.XviD-GRP",
+    "title": "Das.Boot.1981.DSR.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.WS.DSR.XviD-GRP",
+    "title": "Das.Boot.1981.WS.DSR.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.720p.DSR.x264-GRP",
+    "title": "Das.Boot.1981.720p.DSR.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DSRip.XviD-GRP",
+    "title": "Das.Boot.1981.DSRip.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.TVRip.XviD-GRP",
+    "title": "Das.Boot.1981.TVRip.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     16,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "modifier": "none",
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.720p.TVRip.x264-GRP",
+    "title": "Das.Boot.1981.720p.TVRip.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.SDTV.XviD-GRP",
+    "title": "Das.Boot.1981.SDTV.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     21,
+     26,
+     27,
+     31,
+     32,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.PDTV.WEB-DL-GRP",
+    "title": "Das.Boot.1981.PDTV.WEB-DL-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "modifier": "none",
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.PDTV.HDTV.x264-GRP",
+    "title": "Das.Boot.1981.PDTV.HDTV.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVDRiP.XviD-GRP",
+    "title": "Das.Boot.1981.DVDRiP.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVD-Rip.XviD-GRP",
+    "title": "Das.Boot.1981.DVD-Rip.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVD.Rip.XviD-GRP",
+    "title": "Das.Boot.1981.DVD.Rip.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     20,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.DVDRip.x264-GRP",
+    "title": "Das.Boot.1981.1080p.DVDRip.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.480p.DVDRip.x264-GRP",
+    "title": "Das.Boot.1981.480p.DVDRip.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.576p.DVDRip.x264-GRP",
+    "title": "Das.Boot.1981.576p.DVDRip.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVDRip.x264.AC3-GRP",
+    "title": "Das.Boot.1981.DVDRip.x264.AC3-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.GERMAN.DVDRip.XviD-GRP",
+    "title": "Das.Boot.1981.GERMAN.DVDRip.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.PAL.DVDRip.XviD-GRP",
+    "title": "Das.Boot.1981.PAL.DVDRip.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVDRip",
+    "title": "Das.Boot.1981.DVDRip.mkv",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.WS.DVDRip.XviD-GRP",
+    "title": "Das.Boot.1981.WS.DVDRip.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVDRip.HEVC-GRP",
+    "title": "Das.Boot.1981.DVDRip.HEVC-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVD.XviD-GRP",
+    "title": "Das.Boot.1981.DVD.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVD.720p.x264-GRP",
+    "title": "Das.Boot.1981.DVD.720p.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     18,
+     21,
+     26,
+     27,
+     31,
+     32,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "modifier": "none",
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVDRip.WEB-DL-GRP",
+    "title": "Das.Boot.1981.DVDRip.WEB-DL-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.BluRay.DVDRip.x264-GRP",
+    "title": "Das.Boot.1981.BluRay.DVDRip.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.HDTV.DVDRip.x264-GRP",
+    "title": "Das.Boot.1981.HDTV.DVDRip.x264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     1,
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVDRip.REMUX-GRP",
+    "title": "Das.Boot.1981.DVDRip.REMUX-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     1,
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVD.REMUX-GRP",
+    "title": "Das.Boot.1981.DVD.REMUX-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     6,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.DVDRip.Proper.XviD-GRP",
+    "title": "Das.Boot.1981.DVDRip.Proper.XviD-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 [DVDRip 480p]",
+    "title": "[Grp] Das Boot 1981 - 05 [DVDRip 480p]",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Grp",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Grp] A Movie 1981 - 05 (DVD 480p) [ABCD1234]",
+    "title": "[Grp] Das Boot 1981 - 05 (DVD 480p) [ABCD1234]",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "modifier": "none",
+     "name": "DVD",
+     "resolution": 0,
+     "source": "dvd"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.iNTERNAL.DVDRip.x264-GRP",
+    "title": "Das.Boot.1981.iNTERNAL.DVDRip.x264-GRP",
     "year": 1981
    }
   ],
@@ -204998,6 +210485,2417 @@
      29,
      43
     ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [480p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [540p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [576p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [720p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 16,
+     "name": "HDTV-2160p",
+     "resolution": 2160,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [2160p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [v2][1080p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [1080p][HEVC].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [1080p][x264].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [1080p][Multiple Subtitle][ABCD1234].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [1080p HEVC x265 10bit AAC].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [1920x1080].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 (1080p).MKV",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "1080p",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren - 05 [1080p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.480p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.576p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 16,
+     "name": "HDTV-2160p",
+     "resolution": 2160,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.2160p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.x265.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.H264.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.HEVC.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.x265.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.AAC.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.German.1080p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.mkv-GRP.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.x264-GRP.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.HR.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.HR.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.PDTV-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.720p.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.576p.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.PDTV.HEVC-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.GERMAN.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     42
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "unknown",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.2009.09.18.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DSR.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.WS.DSR.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.720p.DSR.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DSRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.TVRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.720p.TVRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.SDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.PDTV.WEB-DL-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.PDTV.HDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVDRiP.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVD-Rip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVD.Rip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.480p.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.576p.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVDRip.x264.AC3-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.GERMAN.DVDRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.PAL.DVDRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVDRip.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.WS.DVDRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVDRip.HEVC-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVD.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVD.720p.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVDRip.WEB-DL-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.BluRay.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.HDTV.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     1,
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVDRip.REMUX-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     1,
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVD.REMUX-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.DVDRip.Proper.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 [DVDRip 480p]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Frieren - 05 (DVD 480p) [ABCD1234]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.iNTERNAL.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
     "group": "ACX",
     "languages": [
      "Unknown"
@@ -229848,6 +237746,2417 @@
     "score": 0,
     "simple": null,
     "title": "Glass.Moth.S01E05.720pWEB-DL.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [480p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [540p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [576p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [720p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 16,
+     "name": "HDTV-2160p",
+     "resolution": 2160,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [2160p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [v2][1080p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [1080p][HEVC].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [1080p][x264].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [1080p][Multiple Subtitle][ABCD1234].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [1080p HEVC x265 10bit AAC].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [1920x1080].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 (1080p).MKV",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "1080p",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass Moth - 05 [1080p].mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.480p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.576p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 16,
+     "name": "HDTV-2160p",
+     "resolution": 2160,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.2160p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.x265.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.H264.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.HEVC.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.x265.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.AAC.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.German.1080p.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.mkv-GRP.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.x264-GRP.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.HR.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.HR.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.PDTV-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.720p.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.576p.PDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.PDTV.HEVC-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.GERMAN.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     42
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "unknown",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.2009.09.18.WS.PDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DSR.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.WS.DSR.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.720p.DSR.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DSRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.TVRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     16,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 4,
+     "name": "HDTV-720p",
+     "resolution": 720,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.720p.TVRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.SDTV.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.PDTV.WEB-DL-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 1,
+     "name": "SDTV",
+     "resolution": 480,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.PDTV.HDTV.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVDRiP.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVD-Rip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVD.Rip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     20,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.480p.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.576p.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVDRip.x264.AC3-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.GERMAN.DVDRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.PAL.DVDRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVDRip.mkv",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.WS.DVDRip.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVDRip.HEVC-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVD.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVD.720p.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 8,
+     "name": "WEBDL-480p",
+     "resolution": 480,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVDRip.WEB-DL-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.BluRay.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.HDTV.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     1,
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVDRip.REMUX-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     1,
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVD.REMUX-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.DVDRip.Proper.XviD-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 [DVDRip 480p]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Grp",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Grp] Glass Moth - 05 (DVD 480p) [ABCD1234]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 2,
+     "name": "DVD",
+     "resolution": 480,
+     "source": "dvd"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.iNTERNAL.DVDRip.x264-GRP",
     "year": null
    }
   ],

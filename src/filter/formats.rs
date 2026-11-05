@@ -559,7 +559,7 @@ mod tests {
             cf(
                 1,
                 serde_json::json!([
-                    spec("ReleaseTitleSpecification", "DVDRip".into(), false, false),
+                    spec("ReleaseTitleSpecification", "DVD9".into(), false, false),
                     spec("SourceSpecification", 7.into(), false, false)
                 ]),
             ),
@@ -580,7 +580,7 @@ mod tests {
             cf(4, serde_json::json!([spec("LanguageSpecification", 4.into(), false, false)])),
         ];
         let f = Formats::build(ArrKind::Sonarr, &formats);
-        let title = "Show.S01E01.DVDRip.XviD";
+        let title = "Show.S01E01.DVD9.XviD";
         let parsed = quality::parse(title, ArrKind::Sonarr);
         let facts = Facts { languages_unknown: Some(crate::filter::language::Unsure::NoItem), ..Facts::default() };
         let r = Release { title, size: 0, parsed: &parsed, facts: &facts };
@@ -593,7 +593,7 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                (1, vec![d("SourceSpecification ''", "quality_unknown:marker:dvdrip")]),
+                (1, vec![d("SourceSpecification ''", "quality_unknown:marker:dvd9")]),
                 (3, vec![d("ReleaseGroupSpecification ''", "no_group"), d("FutureSpecification ''", "not_supported")]),
                 (4, vec![d("LanguageSpecification ''", "languages:no_item")]),
             ]
@@ -670,7 +670,7 @@ mod tests {
             cf(6, serde_json::json!([spec("ReleaseGroupSpecification", "^GRP$".into(), false, false)])),
         ];
         // no resolution: quality unknown
-        let got = eval(ArrKind::Sonarr, &formats, "Show.S01E01.DVDRip.x264-", 0);
+        let got = eval(ArrKind::Sonarr, &formats, "Show.S01E01.DVD9.x264-", 0);
         assert_eq!(got, vec![Tri::Unknown, Tri::Unknown, Tri::Pass, Tri::Unknown, Tri::Unknown, Tri::Unknown]);
         let f = Formats::build(ArrKind::Sonarr, &formats);
         assert_eq!(f.broken, vec!["cf3", "cf4", "cf5"]);

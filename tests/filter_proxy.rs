@@ -595,7 +595,7 @@ async fn the_page_walk_stops_after_a_few_pages_or_when_nothing_new_comes() {
 async fn diagnostics_say_why_releases_stayed_unsure() {
     let s = setup().await;
     mount_mixed(&s).await;
-    let dvd = "The.Godfather.1972.DVDRip.XviD";
+    let dvd = "The.Godfather.1972.DVD9.XviD";
     answer(&s.upstream, &[("q", "Godfather")], &[rel(&s.upstream.uri(), "t1", dvd)]).await;
     enable(&s, FilterMode::Log, true).await;
     let r = s.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&s.cookie)).await;
@@ -606,7 +606,7 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
     assert_eq!(ai("").await.status, StatusCode::NOT_FOUND, "nothing judged yet");
 
     // The movie search: the source-less 1080p is no quality the profile lists, so neither R1 nor
-    // the upgrade rule can decide. A text search: the DVDRip parses as nothing and has no group
+    // the upgrade rule can decide. A text search: the DVD9 parses as nothing and has no group
     // for the LQ format.
     s.api(SEARCH).await;
     let r = s.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&q=Godfather").await;
@@ -627,7 +627,7 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
         assert_eq!(count("routes", route), Some(1), "{route}: {b}");
     }
     assert_eq!(b["only"], json!([]), "each kept release has two doubts");
-    assert_eq!(b["quality_unparsed"], json!([{ "key": "marker:dvdrip", "count": 1 }]));
+    assert_eq!(b["quality_unparsed"], json!([{ "key": "marker:dvd9", "count": 1 }]));
     assert_eq!(b["quality_not_listed"], json!([{ "key": "HDTV-1080p", "count": 1 }]));
     assert_eq!(b["upgrade"], json!([{ "key": "upgrade_release_quality", "count": 1 }]));
     assert_eq!(
@@ -638,11 +638,11 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
     assert_eq!(b["profiles"], json!([{ "id": 1, "name": "HD-1080p", "unsure": 2 }]));
     // Examples: only the keys asked for, with the profile's answer in full.
     let keys: Vec<&str> = b["sample_keys"].as_array().unwrap().iter().filter_map(|k| k["key"].as_str()).collect();
-    assert!(keys.contains(&"format:1") && keys.contains(&"quality:marker:dvdrip"), "{keys:?}");
+    assert!(keys.contains(&"format:1") && keys.contains(&"quality:marker:dvd9"), "{keys:?}");
     assert_eq!(b["samples"].as_object().unwrap().keys().collect::<Vec<_>>(), ["format:1"]);
     let ex = &b["samples"]["format:1"][0];
     assert_eq!((ex["title"].as_str(), ex["scope"].as_str()), (Some(dvd), Some("text_search")));
-    assert_eq!(ex["quality_unparsed"], "marker:dvdrip");
+    assert_eq!(ex["quality_unparsed"], "marker:dvd9");
     assert_eq!(ex["profiles"][0]["doubts"], json!(["quality_unparsed", "score"]));
     assert_eq!(ex["profiles"][0]["formats"][0]["unknown"], json!(["ReleaseGroupSpecification '': no_group"]));
     let recent: Vec<&str> = b["recent"].as_array().unwrap().iter().filter_map(|r| r["title"].as_str()).collect();

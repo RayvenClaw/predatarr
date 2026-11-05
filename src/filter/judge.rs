@@ -365,7 +365,7 @@ mod tests {
         };
         let doubt = |quality, score, upgrade| Err(Doubt { quality, score, upgrade });
         // unknown quality; the group format (score -100) is unknown without a group
-        assert_eq!(answer(None, "Movie.2020.DVDRip"), doubt(Some(QualityDoubt::Unparsed), true, None));
+        assert_eq!(answer(None, "Movie.2020.DVD9"), doubt(Some(QualityDoubt::Unparsed), true, None));
         assert_eq!(answer(None, "Movie.2020.2160p.WEB-DL.x265-GRP"), doubt(Some(QualityDoubt::NotListed), false, None));
         assert_eq!(answer(None, "Movie.2020.1080p.BluRay.x264-GRP"), doubt(None, false, None));
         let low = file("Bluray-1080p", 0, true);

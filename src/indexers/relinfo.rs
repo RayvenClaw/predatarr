@@ -1624,6 +1624,7 @@ mod tests {
                 Source::WebRip => "webrip",
                 Source::Bluray => "bluray",
                 Source::Remux => "remux",
+                Source::Dvd => "dvd",
             };
             if let Some(s) = mine.source.as_deref() {
                 assert_eq!(s, theirs, "{}", e.t);

@@ -16,12 +16,13 @@ pub enum Source {
     WebRip,
     Bluray,
     Remux,
+    Dvd,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Quality {
     pub source: Source,
-    /// Vertical resolution; 0 for CAM and TELESYNC, as in the *arr.
+    /// Vertical resolution; 0 for CAM and TELESYNC, and for DVD in Radarr (Sonarr: 480), as in the *arr.
     pub resolution: u32,
 }
 
@@ -32,6 +33,7 @@ impl Quality {
         match (self.source, self.resolution, kind) {
             (Cam, _, _) => "CAM",
             (Telesync, _, _) => "TELESYNC",
+            (Dvd, _, _) => "DVD",
             (Remux, 1080, ArrKind::Radarr) => "Remux-1080p",
             (Remux, _, ArrKind::Radarr) => "Remux-2160p",
             (Remux, 1080, ArrKind::Sonarr) => "Bluray-1080p Remux",
@@ -63,6 +65,7 @@ impl Quality {
         match (self.source, kind) {
             (Cam, _) => 1,
             (Telesync, _) => 2,
+            (Dvd, _) => 5,
             (Hdtv, ArrKind::Radarr) => 6,
             (WebDl, ArrKind::Radarr) => 7,
             (WebRip, ArrKind::Radarr) => 8,
@@ -177,8 +180,6 @@ const UNSURE: &[&str] = &[
     "3d",
     "sbs",
     "hsbs",
-    "dvd",
-    "dvdrip",
     "dvdr",
     "dvd9",
     "dvd5",
@@ -195,10 +196,7 @@ const UNSURE: &[&str] = &[
     "hdtc",
     "hdrip",
     "hc",
-    "pdtv",
-    "sdtv",
-    "dsr",
-    "tvrip",
+    "dsrip",
     "hddvd",
     "tsrip",
     "hdtsrip",
@@ -220,6 +218,9 @@ const UNSURE_PAIRS: &[(&str, &str, &str)] = &[
     ("raw", "hd", "raw-hd"),
     ("mpeg", "2", "mpeg-2"),
     ("hd", "dvd", "hd-dvd"),
+    ("dvd", "r", "dvd-r"),
+    ("dvd", "9", "dvd-9"),
+    ("dvd", "5", "dvd-5"),
     ("hd", "ts", "hd-ts"),
     ("hd", "cam", "hd-cam"),
 ];
@@ -401,6 +402,8 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
     };
     // How a Blu-ray is named: `BluRay` or `BD`, or `BDRip`/`BRRip`. They differ without a resolution.
     let (mut disc, mut rip) = (false, false);
+    // An SD TV marker (`PDTV`, `DSR`, `SDTV`, `TVRip`) rather than `HDTV`.
+    let mut tv = false;
     for (i, x) in t.iter().enumerate() {
         match x.text.as_str() {
             "remux" => add(Source::Remux),
@@ -436,6 +439,14 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
             "webhd" | "amazonhd" | "amazonsd" | "ituneshd" | "netflixhd" => add(Source::WebDl),
             "webrip" => add(Source::WebRip),
             "hdtv" | "hdtvrip" => add(Source::Hdtv),
+            // The *arr's SD TV markers: SDTV, or HDTV at 720p and 1080p.
+            "pdtv" | "dsr" | "sdtv" | "tvrip" => {
+                add(Source::Hdtv);
+                tv = true;
+            }
+            // Radarr reads `DVD-Rip` as Unknown, Sonarr as DVD.
+            "dvd" if kind == ArrKind::Radarr && at(i + 1) == Some("rip") => return Err(Unparsed::Marker("dvd-rip")),
+            "dvd" | "dvdrip" => add(Source::Dvd),
             "cam" | "hdcam" | "camrip" => add(Source::Cam),
             // `TS` needs a separator behind it in the *arr: a trailing `.ts` or `TS]` is no telesync.
             "ts" if matches!(x.after, '.' | ' ' | '-') => add(Source::Telesync),
@@ -478,18 +489,33 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
     }
     // The last word, not counting what a poster adds behind the group (`-xpost`).
     let ends_in_mkv = t.iter().rev().find(|x| !NOT_GROUPS.contains(&x.text.as_str())).is_some_and(|x| x.text == "mkv");
+    // A title that ends in `.mkv` with nothing behind it: the *arr reads the file extension.
+    let extension_mkv = t.last().is_some_and(|x| x.text == "mkv" && x.before == '.' && x.after == '\0');
     if sources.is_empty() {
         // No source marker: the *arr falls back to the resolution alone (`1080p.x264` and
         // `[Group] Show - 12 (1080p)` are HDTV-1080p, `480p` SDTV), in Radarr and Sonarr alike.
-        // Radarr reads a trailing `.mkv` as WEB-DL there, Sonarr as HDTV.
-        if ends_in_mkv {
-            return Err(Unparsed::Marker("mkv"));
-        }
         let r = match &resolutions[..] {
             [r] => Some(*r),
             [] => None,
             _ => return Err(Unparsed::ManyResolutions),
         };
+        // Behind a `.mkv` extension Radarr reads WEB-DL, Sonarr HDTV, both 720p without a
+        // resolution (`[Group] Show - 05 [1080p].mkv`: Radarr WEBDL-1080p, Sonarr HDTV-1080p).
+        if extension_mkv {
+            let source = if kind == ArrKind::Radarr { Source::WebDl } else { Source::Hdtv };
+            return match r {
+                None if has("x264") && !has("h264") => Ok(Quality { source: Source::Hdtv, resolution: 480 }),
+                None if has("x264") => Err(Unparsed::Marker("mkv")),
+                None => Ok(Quality { source, resolution: 720 }),
+                Some(480 | 540 | 576) => Ok(Quality { source, resolution: 480 }),
+                Some(r @ (720 | 1080 | 2160)) => Ok(Quality { source, resolution: r }),
+                Some(r) => Err(Unparsed::NotPaired(source, Some(r))),
+            };
+        }
+        // Not probed: a `.mkv` with something behind it (`.mkv-xpost`).
+        if ends_in_mkv {
+            return Err(Unparsed::Marker("mkv"));
+        }
         // `x264` alone is SDTV in both (an `h264` beside it makes the whole title unknown).
         return match r {
             None if has("x264") && !has("h264") => Ok(Quality { source: Source::Hdtv, resolution: 480 }),
@@ -516,7 +542,14 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
     let disk_codec = (has("avc") || has("vc1") || pair("vc", "1")) && !encoded_h264;
     // The class the *arr files an odd height under: 540p and 576p are 480p without a Blu-ray.
     let sd = |r: Option<u32>| matches!(r, None | Some(480 | 540 | 576));
+    // `HR.WS.PDTV` is HDTV-720p in Sonarr, `HR.PDTV` SDTV: not followed here.
+    if tv && has("hr") {
+        return Err(Unparsed::Marker("hr"));
+    }
     let shown = match source {
+        // DVD at any resolution (`720p.DVDRip`, `DVD 576p`); Radarr's DVD has none.
+        Source::Dvd if has("uhd") => None,
+        Source::Dvd => Some(if kind == ArrKind::Radarr { 0 } else { 480 }),
         Source::Cam | Source::Telesync if kind == ArrKind::Radarr && resolution.is_none() => Some(0),
         Source::Cam | Source::Telesync => return Err(Unparsed::CamOrTelesync),
         Source::Remux => resolution.filter(|r| matches!(r, 1080 | 2160)),
@@ -539,6 +572,8 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
         Source::WebDl | Source::WebRip if sd(resolution) => Some(480),
         Source::WebDl | Source::WebRip => resolution.filter(|r| matches!(r, 720 | 1080 | 2160)),
         Source::Hdtv if sd(resolution) => Some(480),
+        // An SD TV marker is HDTV at 720p and 1080p only (not probed at 2160p).
+        Source::Hdtv if tv => resolution.filter(|r| matches!(r, 720 | 1080)),
         Source::Hdtv => resolution.filter(|r| matches!(r, 720 | 1080 | 2160)),
     };
     let Some(resolution) = shown else { return Err(Unparsed::NotPaired(source, resolution)) };
@@ -763,7 +798,7 @@ mod tests {
             "Movie.2020.1080p.BluRay.WEB-DL.x264-GRP", // two sources
             "Movie.2020.720p.1080p.BluRay.x264-GRP",   // two resolutions
             "Movie.2020.R5.LiNE.XviD-GRP",
-            "Movie.2020.DVDRip.XviD-GRP",
+            "Movie.2020.DVD9.XviD-GRP",
             "Movie.2020.1080p.HDCAM.x264-GRP",
             "Movie_2020_1080p_BluRay_x264-GRP",
             "Movie.2020.4K.x265-GRP", // no source, no plain resolution
@@ -774,7 +809,7 @@ mod tests {
             "Movie.2020.BDRip.576p.x264-GRP",   // Sonarr 480p, Radarr 576p
             "Movie.2020.2160p.BluRay.HEVC-GRP", // Radarr BR-DISK, Sonarr Blu-ray
             "Movie.2020.1080p.BluRay.AVC-GRP",
-            "Movie.2020.1080p.mkv", // Radarr WEB-DL, Sonarr HDTV
+            "Movie.2020.1080p.mkv-xpost", // not probed behind the extension
             "Show.S01E01.720x480.H264.TS].ts",
             "Show - 03 1080p BD",                   // Sonarr's `BD(?!$)`
             "Show.S01E01.1080p.BD.WEB-DL.x264-GRP", // BD beside WEB-DL
@@ -794,7 +829,7 @@ mod tests {
         let why = |t: &str, k| parse(t, k).unparsed.map(|u| u.to_string());
         for (title, kind, reason) in [
             ("Movie.2020.720p.WEB-Rip.x264-GRP", R, "marker:web-rip"),
-            ("Movie.2020.DVDRip.XviD-GRP", R, "marker:dvdrip"),
+            ("Movie.2020.DVD9.XviD-GRP", R, "marker:dvd9"),
             ("Movie.2020.R5.LiNE.XviD-GRP", R, "regional"),
             ("Movie.2020.WEB-GRP", R, "bare_web"),
             ("Movie.2020.4K.x265-GRP", R, "lone_4k"),
@@ -807,13 +842,63 @@ mod tests {
             ("Movie.2020.1080p.BluRay.AVC-GRP", R, "bluray_disk_codec"),
             ("Movie.2020.2160p.BluRay.HEVC-GRP", R, "bluray_disk_codec"),
             ("Movie.2020.BDRip.576p.x264-GRP", R, "not_paired:Bluray:576p"),
-            ("Movie.2020.1080p.mkv", R, "marker:mkv"),
+            ("Movie.2020.1080p.mkv-xpost", R, "marker:mkv"),
             ("Movie.2020.GMA.TS].x264-GRP", R, "marker:ts"),
         ] {
             assert_eq!(parse(title, kind).quality, None, "{title}");
             assert_eq!(why(title, kind).as_deref(), Some(reason), "{title}");
         }
         assert_eq!(why("Movie.2020.1080p.BluRay.x264-GRP", R), None);
+    }
+
+    #[test]
+    fn sd_tv_dvd_and_mkv_read_as_the_arr_does() {
+        use ArrKind::{Radarr as R, Sonarr as S};
+        // Real Radarr 6.4 and Sonarr 4.0 (corpus, probe round 5).
+        for kind in [R, S] {
+            let q = |t: &str| parse(t, kind).quality.map(|q| (q.name(kind), q.resolution));
+            let dvd = Some(("DVD", if kind == R { 0 } else { 480 }));
+            for t in ["Show.S01E05.WS.PDTV.XviD-GRP", "Show.S01E05.DSR.XviD-GRP", "Show.S01E05.TVRip.XviD-GRP"] {
+                assert_eq!(q(t), Some(("SDTV", 480)), "{t}");
+            }
+            assert_eq!(q("Show.S01E05.SDTV.x264-GRP"), Some(("SDTV", 480)));
+            assert_eq!(q("Show.S01E05.576p.PDTV.x264-GRP"), Some(("SDTV", 480)));
+            assert_eq!(q("Show.S01E05.PDTV.HDTV.x264-GRP"), Some(("SDTV", 480)));
+            assert_eq!(q("Show.S01E05.720p.PDTV.x264-GRP"), Some(("HDTV-720p", 720)));
+            assert_eq!(q("Show.S01E05.1080p.SDTV-GRP"), Some(("HDTV-1080p", 1080)));
+            assert_eq!(q("Movie.2020.DVDRip.XviD-GRP"), dvd);
+            assert_eq!(q("Movie.2020.720p.DVDRip.x264-GRP"), dvd);
+            assert_eq!(q("Show.S01E05.DVD-Rip.XviD-GRP"), if kind == S { dvd } else { None }); // Radarr Unknown
+            assert_eq!(q("[Grp] Show - 05 (DVD 480p) [ABCD1234]"), dvd);
+            assert_eq!(q("Movie.2020.x264.mkv"), Some(("SDTV", 480)));
+            // Still unknown: what the two read differently, or what was not probed.
+            for t in [
+                "Show.S01E05.HR.WS.PDTV.XviD-GRP", // Sonarr HDTV-720p
+                "Show.S01E05.2160p.PDTV.x264-GRP",
+                "Show.S01E05.DSRip.XviD-GRP",    // Sonarr Unknown
+                "Show.S01E05.PDTV.WEB-DL-GRP",   // Sonarr WEB-DL
+                "Show.S01E05.DVDRip.WEB-DL-GRP", // Sonarr WEB-DL
+                "Show.S01E05.BluRay.DVDRip-GRP", // Sonarr DVD
+                "Movie.2020.PAL.DVD-R-GRP",      // Radarr DVD-R
+                "Movie.2020.UHD.DVDRip-GRP",
+                "Movie.2020.1080p.mkv-xpost",
+                "Movie.2020.x264.h264.mkv",
+            ] {
+                assert_eq!(q(t), None, "{t}");
+            }
+        }
+        // Behind a `.mkv` extension and no source: Radarr WEB-DL, Sonarr HDTV, 720p by default.
+        for (t, radarr, sonarr) in [
+            ("[Grp] Show - 05 [1080p].mkv", "WEBDL-1080p", "HDTV-1080p"),
+            ("[Grp] Show - 05 [540p].mkv", "WEBDL-480p", "SDTV"),
+            ("[Grp] Show - 05 [2160p].mkv", "WEBDL-2160p", "HDTV-2160p"),
+            ("[Grp] Show - 05 (1080p).MKV", "WEBDL-1080p", "HDTV-1080p"),
+            ("[Grp] Show - 05.mkv", "WEBDL-720p", "HDTV-720p"),
+            ("Movie.2020.xvid.mkv", "WEBDL-720p", "HDTV-720p"),
+        ] {
+            assert_eq!(parse(t, R).quality.map(|q| q.name(R)), Some(radarr), "{t}");
+            assert_eq!(parse(t, S).quality.map(|q| q.name(S)), Some(sonarr), "{t}");
+        }
     }
 
     #[test]

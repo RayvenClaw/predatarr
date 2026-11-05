@@ -173,6 +173,7 @@ fn quality_label(title: &str) -> Option<String> {
         WebRip => "WEBRip",
         Bluray => "BluRay",
         Remux => "Remux",
+        Dvd => "DVD",
     };
     Some(if q.resolution == 0 { src.to_owned() } else { format!("{}p {src}", q.resolution) })
 }
