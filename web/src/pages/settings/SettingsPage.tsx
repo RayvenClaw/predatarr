@@ -33,7 +33,7 @@ import {
   useDiscardQuestion,
   Table,
 } from "../../components/ui";
-import { formatDateTime, NO_VALUE } from "../../lib/format";
+import { formatDateTime, NO_VALUE, plural } from "../../lib/format";
 import { useDirtyGuard } from "../../lib/hooks";
 
 import { Link, Navigate, useLocation, useParams } from "react-router";
@@ -200,6 +200,10 @@ function SessionsCard() {
     (a, b) => Number(b.current) - Number(a.current) || b.last_seen_at - a.last_seen_at,
   );
   const others = rows.filter((x) => !x.current);
+  // Only a signed-in user has a session here; usernames are unique.
+  const me = rows.find((x) => x.current);
+  const mine = me ? others.filter((x) => x.username === me.username) : [];
+  const [signedOutNote, setSignedOutNote] = useState("");
   // Also after a failure: the list must not keep sessions revoked before it.
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: AUDIT });
@@ -208,8 +212,19 @@ function SessionsCard() {
   const revokeSession = (id: number) =>
     revoke(api.DELETE("/api/v1/sessions/{id}", { params: { path: { id } } }));
   const revokeOthers = async () => {
+    setSignedOutNote("");
     try {
       for (const x of others) await revokeSession(x.id);
+    } finally {
+      await refresh();
+    }
+  };
+  // One request for your own: atomic, and one audit record.
+  const revokeMine = async () => {
+    setSignedOutNote("");
+    try {
+      const { revoked } = await unwrap(api.POST("/api/v1/sessions/revoke-others"));
+      setSignedOutNote(`Signed out ${plural(revoked, "session")}.`);
     } finally {
       await refresh();
     }
@@ -225,16 +240,30 @@ function SessionsCard() {
             Browsers signed in to predatarr. Revoke any you do not recognise.
           </p>
         </div>
-        {others.length > 0 && (
-          <Confirm
-            trigger={<Button variant="danger">Revoke all others ({others.length})</Button>}
-            title={`Revoke ${others.length} other ${others.length === 1 ? "session" : "sessions"}?`}
-            description="Every browser except this one is signed out at once. API keys are not affected."
-            confirmLabel="Revoke all others"
-            onConfirm={revokeOthers}
-          />
-        )}
+        <div className={s.actions}>
+          {mine.length > 0 && (
+            <Confirm
+              trigger={<Button variant="danger">Sign out my other sessions ({mine.length})</Button>}
+              title={`Sign out your ${plural(mine.length, "other session")}?`}
+              description="Every other browser signed in as you is signed out at once. API keys are not affected."
+              confirmLabel="Sign out my other sessions"
+              onConfirm={revokeMine}
+            />
+          )}
+          {others.length > mine.length && (
+            <Confirm
+              trigger={<Button variant="danger">Sign out everyone else ({others.length})</Button>}
+              title={`Sign out ${plural(others.length, "other session")}, of every user?`}
+              description="Every browser except this one is signed out at once, other users' too. API keys are not affected."
+              confirmLabel="Sign out everyone else"
+              onConfirm={revokeOthers}
+            />
+          )}
+        </div>
       </div>
+      <p className={ui.hint} role="status">
+        {signedOutNote}
+      </p>
       {sessions.isPending && <Loading />}
       {sessions.isError && (
         <ErrorState

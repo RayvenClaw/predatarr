@@ -377,22 +377,24 @@ function TestResult({ out }: { out: TestOut }) {
   );
 }
 
+/** Why `v` is not a whole number from `lo` to `hi`; an empty field is not 0. */
+function wholeError(v: string, lo: number, hi: number): string | undefined {
+  const n = Number(v);
+  return v.trim() !== "" && Number.isInteger(n) && n >= lo && n <= hi
+    ? undefined
+    : `A whole number from ${lo} to ${hi}.`;
+}
+
 /** The data the account allows per period (spec streaming.md §37). */
 function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
   const qc = useQueryClient();
   const [gb, setGb] = useState(String(p.quota_gb));
   const [days, setDays] = useState(String(p.quota_days));
   const [keep, setKeep] = useState(String(p.retention_days));
-  const ok =
-    Number.isInteger(Number(keep)) &&
-    Number(keep) >= 0 &&
-    Number(keep) <= 20_000 &&
-    Number.isInteger(Number(gb)) &&
-    Number(gb) >= 0 &&
-    Number(gb) <= 1_000_000 &&
-    Number.isInteger(Number(days)) &&
-    Number(days) >= 1 &&
-    Number(days) <= 366;
+  const gbError = wholeError(gb, 0, 1_000_000);
+  const daysError = wholeError(days, 1, 366);
+  const keepError = wholeError(keep, 0, 20_000);
+  const ok = !gbError && !daysError && !keepError;
   const save = useMutation({
     mutationFn: () =>
       unwrap(
@@ -430,7 +432,7 @@ function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
         </>
       }
     >
-      <Field label="Gigabytes per period">
+      <Field label="Gigabytes per period" error={gbError}>
         {(f) => (
           <input
             {...f}
@@ -446,6 +448,7 @@ function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
       <Field
         label="Days in a period"
         hint="The count starts at the first article after this is set."
+        error={daysError}
       >
         {(f) => (
           <input
@@ -462,6 +465,7 @@ function QuotaDialog({ p, onClose }: { p: Provider; onClose: () => void }) {
       <Field
         label="Days of posts the provider keeps"
         hint="Optional, 0 if you do not know. The NZB library marks a saved NZB older than this as probably gone."
+        error={keepError}
       >
         {(f) => (
           <input
@@ -779,14 +783,16 @@ function LimitsSetting() {
   const valueOf = (k: LimitKey) => draft[k] ?? String(data[k]);
   const parsed = LIMITS.map((l) => {
     const n = Number(valueOf(l.key));
-    return {
-      l,
-      n,
-      ok: valueOf(l.key).trim() !== "" && Number.isInteger(n) && n >= l.min && n <= l.max,
-    };
+    const error = wholeError(valueOf(l.key), l.min, l.max);
+    return { l, n, error };
   });
+  // The server holds one person to at most the streams of everyone together.
+  const perUser = parsed.find((p) => p.l.key === "stream_per_user");
+  const total = parsed.find((p) => p.l.key === "stream_total");
+  if (perUser && total && !perUser.error && !total.error && perUser.n > total.n)
+    perUser.error = "Cannot be more than the streams in all.";
   const changed = Object.keys(draft).length > 0;
-  const valid = parsed.every((p) => p.ok);
+  const valid = parsed.every((p) => !p.error);
   return (
     <form
       aria-label="Stream limits"
@@ -801,13 +807,8 @@ function LimitsSetting() {
       }}
     >
       <h3 className={ui.cardTitle}>Stream limits and caps</h3>
-      {parsed.map(({ l, ok }) => (
-        <Field
-          key={l.key}
-          label={l.label}
-          hint={l.hint}
-          error={ok ? undefined : `A whole number from ${l.min} to ${l.max}.`}
-        >
+      {parsed.map(({ l, error }) => (
+        <Field key={l.key} label={l.label} hint={l.hint} error={error}>
           {(p) => (
             <input
               {...p}

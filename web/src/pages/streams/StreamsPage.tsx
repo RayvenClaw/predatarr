@@ -40,6 +40,8 @@ const ENDED_BY: Record<string, string> = {
   idle: "Left idle",
   settings_changed: "Provider settings changed",
   retried: "Started again",
+  left: "Page closed",
+  replaced: "Page closed, another stream started",
 };
 
 const HEALTH: Record<string, { label: string; tone: Tone }> = {
@@ -53,6 +55,7 @@ const PACKING: Record<string, string> = {
   split: "Split file",
   rar: "RAR",
   "7z": "7z",
+  zip: "ZIP",
 };
 
 function ProviderState({ p }: { p: Provider }) {
@@ -106,10 +109,23 @@ function Providers({ status }: { status: Status }) {
                     In use
                   </th>
                   <th scope="col" className={ui.num}>
+                    Idle
+                  </th>
+                  <th scope="col" className={ui.num}>
                     Asked to try later
                   </th>
                   <th scope="col" className={ui.num}>
-                    Failed connections
+                    Connections opened
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Failed to open
+                  </th>
+                  <th
+                    scope="col"
+                    className={ui.num}
+                    title="Connections that broke while a read used them, and were closed."
+                  >
+                    Broke in use
                   </th>
                   <th scope="col">Data this period</th>
                   <th scope="col">Last problem</th>
@@ -118,15 +134,25 @@ function Providers({ status }: { status: Status }) {
               <tbody>
                 {status.providers.map((p) => (
                   <tr key={p.name}>
-                    <td>{p.name}</td>
+                    <td>
+                      {p.name}{" "}
+                      {p.backup && (
+                        <Chip tone="info" title="Asked only when the others lack an article.">
+                          Backup
+                        </Chip>
+                      )}
+                    </td>
                     <td>
                       <ProviderState p={p} />
                     </td>
                     <td className={ui.num}>
                       {p.in_use} of {p.max_connections}
                     </td>
+                    <td className={ui.num}>{formatCount(p.idle)}</td>
                     <td className={ui.num}>{formatCount(p.throttled)}</td>
+                    <td className={ui.num}>{formatCount(p.dials_ok)}</td>
                     <td className={ui.num}>{formatCount(p.dials_failed)}</td>
+                    <td className={ui.num}>{formatCount(p.broken_returns)}</td>
                     <td>
                       {p.quota ? (
                         <>

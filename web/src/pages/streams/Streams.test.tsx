@@ -106,6 +106,20 @@ describe("streams page", () => {
     expect(within(card).getByText(/Not answering, next try in 30 s/)).toBeTruthy();
     expect(within(card).getByText("Working")).toBeTruthy();
     expect(within(card).getAllByText("3 of 20")).toHaveLength(3);
+    const table = within(card).getByRole("table", { name: "Provider connections" });
+    const head = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    const cells = within(within(table).getAllByRole("row")[1] as HTMLElement)
+      .getAllByRole("cell")
+      .map((c) => c.textContent);
+    const at = (name: string) => cells[head.indexOf(name)];
+    expect([
+      at("Idle"),
+      at("Connections opened"),
+      at("Failed to open"),
+      at("Broke in use"),
+    ]).toEqual(["2", "9", "1", "0"]);
     const tiles = within(card).getByRole("list", {
       name: "Articles since the connections were made",
     });
@@ -146,6 +160,27 @@ describe("streams page", () => {
     expect(within(card).getByText("Usenet is not answering right now.")).toBeTruthy();
     expect(within(card).getByText("Stopped")).toBeTruthy();
     expect(within(card).getByText("something_new")).toBeTruthy();
+  });
+
+  it("names every way a stream ends and is packed, and marks backup providers", async () => {
+    answer(
+      status({
+        providers: [provider({ name: "main" }), provider({ name: "spare", backup: true })],
+        ended: [
+          stream({ id: "a", ended_at: 3, ended_by: "left", packing: "zip" }),
+          stream({ id: "b", ended_at: 2, ended_by: "replaced" }),
+        ],
+      }),
+    );
+    renderPage(<StreamsPage />, { path: "/streams" });
+    const ended = await screen.findByRole("region", { name: "Ended streams" });
+    expect(within(ended).getByText("Page closed")).toBeTruthy();
+    expect(within(ended).getByText("Page closed, another stream started")).toBeTruthy();
+    expect(within(ended).getByText("ZIP")).toBeTruthy();
+    const providers = screen.getByRole("region", { name: "Usenet providers" });
+    const rows = within(providers).getAllByRole("row");
+    expect(within(rows[1] as HTMLElement).queryByText("Backup")).toBeNull();
+    expect(within(rows[2] as HTMLElement).getByText("Backup")).toBeTruthy();
   });
 
   it("says so when nothing ran, and shows a failure to load", async () => {

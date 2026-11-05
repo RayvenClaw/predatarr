@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
+import { ME_KEY } from "../../app/auth";
 import {
   Button,
   Card,
@@ -59,6 +60,9 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
       void qc.invalidateQueries({ queryKey: USERS });
       void qc.invalidateQueries({ queryKey: ["sessions"] });
       void qc.invalidateQueries({ queryKey: ["audit"] });
+      // Your own new name is what the password form and the header use.
+      if (mode.kind === "rename" && mode.user.current)
+        void qc.invalidateQueries({ queryKey: ME_KEY });
       onClose();
     },
   });
@@ -214,6 +218,7 @@ export function UsersCard() {
                                 params: { path: { id: u.id } },
                               }),
                             );
+                            if (u.current) void qc.invalidateQueries({ queryKey: ["two-factor"] });
                             await done();
                           }}
                         />

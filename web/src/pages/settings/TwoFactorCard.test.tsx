@@ -5,6 +5,7 @@ import { answerDiscard } from "../../test/discard";
 import { apiError, mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { TwoFactorCard } from "./TwoFactorCard";
+import { UsersCard } from "./UsersCard";
 
 const OFF = { enabled: false, enabled_at: null, recovery_codes_left: 0 };
 const ON = { enabled: true, enabled_at: 1_700_000_000, recovery_codes_left: 10 };
@@ -25,7 +26,12 @@ describe("Two-factor sign-in card", () => {
         return { status: 200, body: { recovery_codes: CODES } };
       },
     });
-    renderPage(<TwoFactorCard />);
+    renderPage(
+      <>
+        <TwoFactorCard />
+        <UsersCard />
+      </>,
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
 
     type("Password", "correct horse battery");
@@ -47,6 +53,8 @@ describe("Two-factor sign-in card", () => {
     fireEvent.click(screen.getByRole("button", { name: "I saved them" }));
     await waitFor(() => expect(screen.queryByRole("list", { name: "Recovery codes" })).toBeNull());
     expect(await screen.findByText(/10 recovery codes left/)).toBeTruthy();
+    // The Users table's Two-factor column follows.
+    await waitFor(() => expect(api.find("GET", "/users")).toHaveLength(2));
   });
 
   it("says a wrong code and lets the user try again", async () => {

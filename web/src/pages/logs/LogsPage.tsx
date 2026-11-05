@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { Segmented } from "../../components/RangePicker";
 import { SearchBox } from "../../components/SearchBox";
 import {
   memo,
@@ -9,17 +10,17 @@ import {
   useState,
   type UIEvent,
 } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
-import type { LogEntry } from "../../api/queries";
+import { loadMore, type LogEntry } from "../../api/queries";
 import {
   Alert,
   Button,
-  buttonClass,
   Card,
   Chip,
   EmptyState,
   ErrorState,
+  ErrorText,
   Loading,
   PageHeader,
   Select,
@@ -27,6 +28,7 @@ import {
   type Tone,
 } from "../../components/ui";
 import { useClock } from "../../lib/clock";
+import { fetchFile, notTheFile, saveFile } from "../../lib/download";
 import { onLiveLog, useLiveStatus } from "../../lib/events";
 import { formatCount, levelAtLeast, LOG_LEVELS, NO_VALUE, plural } from "../../lib/format";
 import s from "./Logs.module.css";
@@ -263,14 +265,12 @@ function parseLevel(v: string | null): Level {
   return LOG_LEVELS.find((l) => l === v) ?? "info";
 }
 
-export function LogsPage() {
-  const [params, setParams] = useSearchParams();
-  const level = parseLevel(params.get("level"));
-  const q = (params.get("q") ?? "").slice(0, 200);
-  const live = useLiveStatus();
-  const [t, dispatch] = useReducer(tail, EMPTY_TAIL);
-  const listRef = useRef<HTMLDivElement>(null);
+/** Rows one page of the kept lines asks for. */
+const STORED_PAGE = 200;
 
+/** The level, search and source the URL holds, and a setter that drops a default. */
+function useLogParams() {
+  const [params, setParams] = useSearchParams();
   const setParam = (k: string, v: string, def: string) =>
     setParams(
       (p) => {
@@ -281,6 +281,184 @@ export function LogsPage() {
       },
       { replace: k === "q" },
     );
+  return {
+    params,
+    level: parseLevel(params.get("level")),
+    q: (params.get("q") ?? "").slice(0, 200),
+    stored: params.get("source") === "stored",
+    setParam,
+  };
+}
+
+function storedSearch(params: URLSearchParams): string {
+  const next = new URLSearchParams(params);
+  next.set("source", "stored");
+  return next.toString();
+}
+
+/** The database keeps warnings and errors only. */
+const storedLevel = (level: Level) => (level === "error" ? "error" : "warn");
+
+const SOURCES = [
+  { value: "live", label: "Live" },
+  { value: "stored", label: "Kept across restarts" },
+] as const;
+
+function SourceSwitch({ stored, onChange }: { stored: boolean; onChange: (v: string) => void }) {
+  return (
+    <Segmented
+      label="Lines"
+      options={SOURCES}
+      value={stored ? "stored" : "live"}
+      onChange={onChange}
+    />
+  );
+}
+
+/** A log file is fetched before it is saved, so an error (an expired session) shows here. */
+function Downloads({ level, q, stored }: { level: Level; q: string; stored: boolean }) {
+  const search: Record<string, string> = q ? { q } : {};
+  const download = useMutation({
+    mutationFn: async (source: "memory" | "stored") => {
+      const params = new URLSearchParams(
+        source === "stored"
+          ? { source, level: storedLevel(level), ...search }
+          : { level, ...search },
+      );
+      const file = await fetchFile(`api/v1/logs/download?${params}`);
+      if (!/^(application\/x-ndjson|text\/plain)/.test(file.type)) throw notTheFile("a log file");
+      saveFile(file.blob, file.name ?? "predatarr-logs.ndjson");
+    },
+  });
+  const button = (source: "memory" | "stored", label: string) => (
+    <Button
+      size="sm"
+      variant="ghost"
+      busy={download.isPending && download.variables === source}
+      disabled={download.isPending}
+      onClick={() => download.mutate(source)}
+    >
+      {label}
+    </Button>
+  );
+  return (
+    <>
+      {stored ? button("stored", "Download") : button("memory", "Download")}
+      {!stored && button("stored", "Download stored warnings")}
+      <ErrorText error={download.error} />
+    </>
+  );
+}
+
+export function LogsPage() {
+  const { stored } = useLogParams();
+  return stored ? <StoredLogs /> : <LiveLogs />;
+}
+
+/** The warnings and errors the database keeps across restarts, newest last, older on request. */
+function StoredLogs() {
+  const { level, q, setParam } = useLogParams();
+  const min = storedLevel(level);
+  const listRef = useRef<HTMLDivElement>(null);
+  const list = useInfiniteQuery({
+    queryKey: ["logs", "stored", min, q],
+    queryFn: ({ pageParam, signal }) =>
+      unwrap(
+        api.GET("/api/v1/logs/stored", {
+          params: {
+            query: {
+              level: min,
+              limit: STORED_PAGE,
+              ...(q ? { q } : {}),
+              ...(pageParam ? { before: pageParam } : {}),
+            },
+          },
+          signal,
+        }),
+      ),
+    initialPageParam: 0,
+    // Each page is oldest first: the next one ends before its first line.
+    getNextPageParam: (last) => (last.length === STORED_PAGE ? last[0]?.seq : undefined),
+  });
+  const pages = list.data?.pages ?? [];
+  const lines = [...pages].reverse().flat();
+  // The newest lines are what one comes for: start at the bottom, as the live view does.
+  const first = pages.length === 1;
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (first && el) el.scrollTop = el.scrollHeight;
+  }, [first, list.data]);
+  const today = new Date(useClock()).toDateString();
+  return (
+    <div className={s.page}>
+      <PageHeader
+        title="Logs"
+        description={`${plural(lines.length, "line")} · warnings and errors kept across restarts`}
+      />
+      <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+        <SourceSwitch stored onChange={(v) => setParam("source", v, "live")} />
+        <SearchBox
+          id="log-search"
+          label="Search logs"
+          placeholder="Search messages, targets and fields…"
+          value={q}
+          onChange={(v) => setParam("q", v.trim(), "")}
+        />
+        <label className={ui.inline}>
+          <span>Level</span>
+          <Select value={min} onChange={(e) => setParam("level", e.target.value, "info")}>
+            <option value="error">Errors</option>
+            <option value="warn">Warnings and up</option>
+          </Select>
+        </label>
+        <div className={ui.toolbarEnd}>
+          <Downloads level={level} q={q} stored />
+        </div>
+      </div>
+      <Card className={s.card}>
+        {list.isPending && <Loading label="Loading logs…" />}
+        {list.isError && !list.isFetchNextPageError && (
+          <ErrorState stale={!!list.data} error={list.error} onRetry={() => void list.refetch()} />
+        )}
+        {list.data && lines.length === 0 && (
+          <EmptyState title="No log lines">
+            {q ? "Nothing matches this search." : "No warning or error is kept."}
+          </EmptyState>
+        )}
+        {lines.length > 0 && (
+          <div
+            ref={listRef}
+            className={s.list}
+            role="log"
+            aria-label="Log lines"
+            aria-live="off"
+            tabIndex={0}
+          >
+            {list.hasNextPage && (
+              <div className={ui.loadMore}>
+                <Button busy={list.isFetchingNextPage} onClick={() => void loadMore(list)}>
+                  Load older lines
+                </Button>
+              </div>
+            )}
+            {list.isFetchNextPageError && <ErrorText error={list.error} />}
+            <ol className={s.lines}>
+              {lines.map((e) => (
+                <LogLine key={e.seq} e={e} today={today} />
+              ))}
+            </ol>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function LiveLogs() {
+  const { params, level, q, setParam } = useLogParams();
+  const live = useLiveStatus();
+  const [t, dispatch] = useReducer(tail, EMPTY_TAIL);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const initial = useQuery({
     queryKey: ["logs", level, q],
@@ -448,6 +626,7 @@ export function LogsPage() {
       />
 
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
+        <SourceSwitch stored={false} onChange={(v) => setParam("source", v, "live")} />
         <SearchBox
           id="log-search"
           label="Search logs"
@@ -475,20 +654,7 @@ export function LogsPage() {
           <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "clear" })}>
             Clear view
           </Button>
-          <a
-            className={buttonClass("ghost", "sm")}
-            download
-            href={`api/v1/logs/download?${new URLSearchParams({ level, ...(q ? { q } : {}) })}`}
-          >
-            Download
-          </a>
-          <a
-            className={buttonClass("ghost", "sm")}
-            download
-            href="api/v1/logs/download?source=stored&level=warn"
-          >
-            Download stored warnings
-          </a>
+          <Downloads level={level} q={q} stored={false} />
         </div>
       </div>
 
@@ -502,9 +668,15 @@ export function LogsPage() {
       <div role="status" className={t.gap ? undefined : "visually-hidden"}>
         {t.gap && (
           <Alert>
-            {t.gap === "restarted"
-              ? "The server restarted. Its lines from before the restart are gone, so they are no longer shown."
-              : "More lines came at once than one refresh fetches; some before the newest are missing here."}
+            {t.gap === "restarted" ? (
+              <>
+                The server restarted. Its lines from before the restart are gone, so they are no
+                longer shown. Its warnings and errors are{" "}
+                <Link to={{ search: `?${storedSearch(params)}` }}>kept across restarts</Link>.
+              </>
+            ) : (
+              "More lines came at once than one refresh fetches; some before the newest are missing here."
+            )}
           </Alert>
         )}
       </div>

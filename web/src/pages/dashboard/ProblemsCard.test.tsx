@@ -1,6 +1,6 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { mockApi } from "../../test/mockApi";
+import { apiError, mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
 import { ProblemsCard } from "./ProblemsCard";
 
@@ -41,5 +41,62 @@ describe("Problems card", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(api.find("GET", "/system/problems")).toHaveLength(1);
     expect(container.textContent).toBe("");
+  });
+
+  it("says how bad each one is and why, in words", async () => {
+    mockApi({
+      "GET /system/problems": {
+        status: 200,
+        body: [
+          {
+            severity: "error",
+            kind: "instance_paused",
+            subject: "Radarr",
+            detail: "auth_failed",
+            page: "/instances",
+          },
+          {
+            severity: "warning",
+            kind: "backup_failed",
+            subject: null,
+            detail: "disk_full",
+            page: "/settings/data",
+          },
+          {
+            severity: "warning",
+            kind: "indexer_failing",
+            subject: "Geek",
+            detail: "indexer_rate_limited",
+            page: "/indexers",
+          },
+          {
+            severity: "warning",
+            kind: "instance_sync_failed",
+            subject: "Sonarr",
+            detail: "something_new",
+            page: "/instances",
+          },
+        ],
+      },
+    });
+    renderPage(<ProblemsCard />);
+    const items = await screen.findAllByRole("listitem");
+    expect(within(items[0] as HTMLElement).getByText("Error")).toBeTruthy();
+    expect(
+      within(items[0] as HTMLElement).getByText("The instance rejected the API key."),
+    ).toBeTruthy();
+    expect(within(items[1] as HTMLElement).getByText("Warning")).toBeTruthy();
+    expect(within(items[1] as HTMLElement).getByText("The disk is full.")).toBeTruthy();
+    expect(
+      within(items[2] as HTMLElement).getByText("The indexer says its request limit is reached."),
+    ).toBeTruthy();
+    expect(within(items[3] as HTMLElement).getByText("something_new")).toBeTruthy();
+  });
+
+  it("says so when it cannot check, instead of vanishing", async () => {
+    mockApi({ "GET /system/problems": { status: 500, body: apiError("internal") } });
+    renderPage(<ProblemsCard />);
+    expect(await screen.findByText("Could not check for problems")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
   });
 });

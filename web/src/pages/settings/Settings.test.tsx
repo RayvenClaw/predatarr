@@ -508,7 +508,7 @@ describe("settings page", () => {
     expect(timers.mock.calls.filter(([, ms]) => ms < 1_000).length).toBeLessThan(3);
   });
 
-  it("revokes every other session after a confirmation, keeping this one", async () => {
+  it("signs everyone else out after a confirmation, keeping this one", async () => {
     const api = server({
       "GET /sessions": {
         status: 200,
@@ -531,7 +531,7 @@ describe("settings page", () => {
           },
           {
             id: 3,
-            username: "admin",
+            username: "bob",
             created_at: 1,
             last_seen_at: 5,
             expires_at: 3,
@@ -546,9 +546,11 @@ describe("settings page", () => {
     const table = (await screen.findByText("This session")).closest("table") as HTMLElement;
     // This browser first.
     expect(within(table).getAllByRole("row")[1]?.textContent).toContain("This session");
-    fireEvent.click(screen.getByRole("button", { name: "Revoke all others (2)" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "Revoke 2 other sessions?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke all others" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out everyone else (2)" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Sign out 2 other sessions, of every user?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign out everyone else" }));
     // A session that is already gone (404) does not stop the rest.
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.find("DELETE", "/sessions/2")).toHaveLength(1);
@@ -599,6 +601,31 @@ describe("settings page", () => {
     expect(api.find("GET", "/api-keys").length).toBeGreaterThan(keyLoads);
   });
 
+  it("signs out your own other sessions in one request and says how many", async () => {
+    const mine = (id: number, current = false) => ({
+      id,
+      username: "admin",
+      created_at: 1,
+      last_seen_at: id,
+      expires_at: 3,
+      current,
+    });
+    const api = server({
+      "GET /sessions": { status: 200, body: [mine(1, true), mine(2), mine(3)] },
+      "POST /sessions/revoke-others": { status: 200, body: { revoked: 2 } },
+    });
+    renderApp("/settings");
+    await screen.findByText("This session");
+    // With only your own sessions there, the action for everyone would do the same.
+    expect(screen.queryByRole("button", { name: /Sign out everyone else/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out my other sessions (2)" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign out my other sessions" }));
+    expect(await screen.findByText("Signed out 2 sessions.")).toBeTruthy();
+    expect(api.find("POST", "/sessions/revoke-others")).toHaveLength(1);
+    expect(api.find("DELETE", "/sessions/2")).toHaveLength(0);
+  });
+
   it("reloads the sessions when revoking all others fails part-way", async () => {
     const other = (id: number, last_seen_at: number) => ({
       id,
@@ -611,7 +638,12 @@ describe("settings page", () => {
     const api = server({
       "GET /sessions": {
         status: 200,
-        body: [{ ...other(1, 2), current: true }, other(2, 9), other(3, 8), other(4, 7)],
+        body: [
+          { ...other(1, 2), current: true },
+          other(2, 9),
+          { ...other(3, 8), username: "bob" },
+          other(4, 7),
+        ],
       },
       "DELETE /sessions/{id}": (_c: Call, p: Record<string, string>) =>
         p.id === "3"
@@ -621,9 +653,9 @@ describe("settings page", () => {
     renderApp("/settings");
     await screen.findByText("This session");
     const loads = api.find("GET", "/retention").length;
-    fireEvent.click(screen.getByRole("button", { name: "Revoke all others (3)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out everyone else (3)" }));
     const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke all others" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign out everyone else" }));
     expect(await within(dialog).findByText("Request ID: req-9")).toBeTruthy();
     // Session 2 is gone on the server, so the list must not keep showing it.
     expect(api.find("DELETE", "/sessions/2")).toHaveLength(1);
@@ -811,9 +843,13 @@ describe("settings page", () => {
       name: "Log level",
     })) as HTMLSelectElement;
     expect(select.value).toBe("info");
+    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(0));
+    const audits = api.find("GET", "/audit").length;
     fireEvent.change(select, { target: { value: "debug" } });
     await waitFor(() => expect(api.find("PUT", "/logs/level")).toHaveLength(1));
     expect(api.find("PUT", "/logs/level")[0]?.body).toEqual({ filter: "debug" });
+    // The change is audited: the audit log below shows it.
+    await waitFor(() => expect(api.find("GET", "/audit").length).toBeGreaterThan(audits));
     fireEvent.click(await within(card).findByRole("button", { name: "Back to info" }));
     await waitFor(() => expect(api.find("PUT", "/logs/level")).toHaveLength(2));
     expect(api.find("PUT", "/logs/level")[1]?.body).toEqual({ filter: null });
@@ -830,6 +866,9 @@ describe("settings page", () => {
     expect(within(card).getByText(/40.0 GB of 100.0 GB/)).toBeTruthy();
     expect(within(card).getByText("Failed (failed)")).toBeTruthy();
     expect(within(card).getByText("No damage found", { exact: false })).toBeTruthy();
+    const jobs = within(card).getByRole("table", { name: "Background jobs" });
+    for (const th of within(jobs).getAllByRole("columnheader"))
+      expect(th.getAttribute("scope")).toBe("col");
     // A job that cannot be started by hand has no button.
     expect(within(card).queryByRole("button", { name: /Hunt cycle/ })).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Run Retention now" }));

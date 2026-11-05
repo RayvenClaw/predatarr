@@ -353,6 +353,8 @@ export function TwoFactorCard() {
     void qc.invalidateQueries({ queryKey: STATUS });
     void qc.invalidateQueries({ queryKey: ["sessions"] });
     void qc.invalidateQueries({ queryKey: AUDIT });
+    // The Users table says who has it on.
+    void qc.invalidateQueries({ queryKey: ["users"] });
   };
 
   return (

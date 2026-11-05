@@ -476,6 +476,8 @@ describe("logs page", () => {
     expect(await screen.findByText("line 3")).toBeTruthy();
     expect(screen.queryByText("line 110")).toBeNull();
     expect(notice?.textContent).toContain("The server restarted.");
+    const kept = screen.getByRole("link", { name: "kept across restarts" });
+    expect(kept.getAttribute("href")).toBe("/logs?source=stored");
 
     act(() => MockEventSource.latest().emit("log", line(4, { ts: now + 4 })));
     expect(await screen.findByText("line 4")).toBeTruthy();
@@ -789,14 +791,148 @@ describe("logs stylesheet", () => {
   });
 });
 
+/** The files the page saves, and every download it asked the server for. */
+function captureDownloads(reply: (url: URL) => Response) {
+  const asked: URL[] = [];
+  const answer = globalThis.fetch;
+  vi.stubGlobal("fetch", (r: Request) => {
+    const url = new URL(r.url);
+    if (!url.pathname.endsWith("/api/v1/logs/download")) return answer(r);
+    asked.push(url);
+    return Promise.resolve(reply(url));
+  });
+  const blobs = new Map<string, Blob>();
+  const create = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => {
+    const url = `blob:test/${blobs.size + 1}`;
+    blobs.set(url, b as Blob);
+    return url;
+  });
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const saved: { name: string; blob: Blob | undefined }[] = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    saved.push({ name: this.download, blob: blobs.get(this.getAttribute("href") ?? "") });
+  });
+  onTestFinished(() => {
+    create.mockRestore();
+    revoke.mockRestore();
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  });
+  return { asked, saved };
+}
+
+const logFile = () =>
+  new Response('{"msg":"x"}\n', {
+    status: 200,
+    headers: {
+      "Content-Type": "application/x-ndjson",
+      "Content-Disposition": 'attachment; filename="predatarr-logs-20261105T010203.ndjson"',
+    },
+  });
+
 describe("log download", () => {
-  it("links to the file for what the page shows, and to the stored warnings", async () => {
+  it("saves the file for what the page shows, and the stored warnings", async () => {
     mockApi({ "GET /logs": serve([line(1)]) });
+    const { asked, saved } = captureDownloads(logFile);
     renderLogs("/logs?level=warn&q=auth");
-    const all = await screen.findByRole("link", { name: "Download" });
-    expect(all.getAttribute("href")).toBe("api/v1/logs/download?level=warn&q=auth");
-    expect(all.hasAttribute("download")).toBe(true);
-    const stored = screen.getByRole("link", { name: "Download stored warnings" });
-    expect(stored.getAttribute("href")).toBe("api/v1/logs/download?source=stored&level=warn");
+    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(asked[0]?.search).toBe("?level=warn&q=auth");
+    expect(saved[0]?.name).toBe("predatarr-logs-20261105T010203.ndjson");
+    expect(await saved[0]?.blob?.text()).toBe('{"msg":"x"}\n');
+    fireEvent.click(screen.getByRole("button", { name: "Download stored warnings" }));
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(asked[1]?.search).toBe("?source=stored&level=warn&q=auth");
+  });
+
+  it("downloads the stored errors alone under the Errors level", async () => {
+    mockApi({ "GET /logs": serve([line(1)]) });
+    const { asked, saved } = captureDownloads(logFile);
+    renderLogs("/logs?level=error");
+    fireEvent.click(await screen.findByRole("button", { name: "Download stored warnings" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(asked[0]?.search).toBe("?source=stored&level=error");
+  });
+
+  it("offers one download in the stored view: the lines it shows", async () => {
+    mockApi({ "GET /logs/stored": { status: 200, body: [line(1)] } });
+    const { asked, saved } = captureDownloads(logFile);
+    renderLogs("/logs?source=stored&q=auth");
+    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(asked[0]?.search).toBe("?source=stored&level=warn&q=auth");
+    expect(screen.queryByRole("button", { name: "Download stored warnings" })).toBeNull();
+  });
+
+  it("shows why instead of saving an error answer or a sign-in page", async () => {
+    mockApi({ "GET /logs": serve([line(1)]) });
+    const { saved } = captureDownloads((url) =>
+      url.searchParams.get("source") === "stored"
+        ? new Response("<html>Sign in</html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          })
+        : new Response(
+            JSON.stringify({
+              error: { code: "unauthorized", message: "Sign in again.", request_id: "r-1" },
+            }),
+            { status: 401, headers: { "Content-Type": "application/json" } },
+          ),
+    );
+    renderLogs("/logs?level=warn");
+    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    expect(await screen.findByText("Sign in again.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Download stored warnings" }));
+    expect(await screen.findByText(/The answer was not a log file/)).toBeTruthy();
+    expect(saved).toHaveLength(0);
+  });
+});
+
+describe("kept log lines", () => {
+  /** GET /logs/stored over rows 1..total, newest last, as the server pages them. */
+  const kept = (total: number) => (c: Call) => {
+    const before = Number(c.url.searchParams.get("before") ?? total + 1);
+    const limit = Number(c.url.searchParams.get("limit") ?? 200);
+    const ids = Array.from({ length: total }, (_, i) => i + 1).filter((id) => id < before);
+    return {
+      status: 200,
+      body: ids.slice(-limit).map((id) => line(id, { level: "warn", message: `kept ${id}` })),
+    };
+  };
+
+  it("switches to the lines kept across restarts and pages back with before=", async () => {
+    const api = mockApi({ "GET /logs": serve([line(1)]), "GET /logs/stored": kept(250) });
+    renderLogs("/logs?q=auth");
+    await screen.findByText("line 1");
+    fireEvent.click(screen.getByRole("button", { name: "Kept across restarts" }));
+    expect(await screen.findByText("kept 250")).toBeTruthy();
+    expect(currentLocation()).toBe("/logs?q=auth&source=stored");
+    const [first] = api.find("GET", "/logs/stored");
+    expect(first?.url.searchParams.get("level")).toBe("warn");
+    expect(first?.url.searchParams.get("q")).toBe("auth");
+    expect(first?.url.searchParams.get("before")).toBeNull();
+    expect(screen.queryByText("kept 50")).toBeNull();
+    // The live view's controls do not apply here.
+    expect(screen.queryByRole("button", { name: "Pause auto-scroll" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load older lines" }));
+    expect(await screen.findByText("kept 50")).toBeTruthy();
+    expect(api.find("GET", "/logs/stored")[1]?.url.searchParams.get("before")).toBe("51");
+    const items = screen.getByRole("log", { name: "Log lines" }).querySelectorAll("li");
+    expect(items).toHaveLength(250);
+    expect(items[0]?.textContent).toContain("kept 1");
+    expect(screen.queryByRole("button", { name: "Load older lines" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Live" }));
+    expect(await screen.findByText("line 1")).toBeTruthy();
+  });
+
+  it("asks for errors alone and says when nothing is kept", async () => {
+    const api = mockApi({ "GET /logs/stored": { status: 200, body: [] } });
+    renderLogs("/logs?source=stored&level=error");
+    expect(await screen.findByText("No warning or error is kept.")).toBeTruthy();
+    expect(api.find("GET", "/logs/stored")[0]?.url.searchParams.get("level")).toBe("error");
   });
 });

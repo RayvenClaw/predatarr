@@ -16,6 +16,7 @@ const ACTION: Record<string, string> = {
   two_factor_change_failed: "Wrong password for a two-factor change",
   recovery_codes_replaced: "Recovery codes replaced",
   recovery_code_used: "Recovery code used",
+  sessions_revoked_others: "Own other sessions signed out",
 };
 
 const TARGET: Record<string, string> = {

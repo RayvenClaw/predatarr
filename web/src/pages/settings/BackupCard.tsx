@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
-import { api, ApiError, baseUrl, unwrap, type Schemas } from "../../api/client";
+import { api, unwrap, type Schemas } from "../../api/client";
 import {
   Alert,
   Button,
@@ -12,6 +12,7 @@ import {
   Field,
   ui,
 } from "../../components/ui";
+import { fetchFile, notTheFile, saveFile } from "../../lib/download";
 import { formatBytes, formatCount } from "../../lib/format";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
@@ -27,9 +28,6 @@ const RESTORE_MAX = formatBytes(RESTORE_MAX_BYTES);
 
 /** Every SQLite database file starts with these bytes. */
 const SQLITE_MAGIC = "SQLite format 3\0";
-
-/** How long a download's object URL outlives its click: some browsers read it only afterwards. */
-const REVOKE_AFTER_MS = 30_000;
 
 /** What a predatarr configuration export says it is. The server checks everything else. */
 function isConfigBackup(v: unknown): v is Config {
@@ -60,22 +58,8 @@ async function isBackup(what: Backup, blob: Blob): Promise<boolean> {
  * sign-in page, say) is refused rather than saved as one.
  */
 async function fetchBackup(what: Backup): Promise<Blob> {
-  const blob = await unwrap(
-    (async () => {
-      const response = await globalThis.fetch(
-        new Request(`${baseUrl()}/api/v1/backup/${what}`, { credentials: "same-origin" }),
-      );
-      if (response.ok) return { data: await response.blob(), response };
-      return { error: (await response.json().catch(() => undefined)) as unknown, response };
-    })(),
-  );
-  if (!(await isBackup(what, blob))) {
-    throw new ApiError(
-      502,
-      "not_a_backup",
-      "The answer was not a predatarr backup. If a reverse proxy signs you in, reload the page and retry.",
-    );
-  }
+  const { blob } = await fetchFile(`api/v1/backup/${what}`);
+  if (!(await isBackup(what, blob))) throw notTheFile("a predatarr backup");
   return blob;
 }
 
@@ -84,19 +68,6 @@ function today() {
   const d = new Date();
   const two = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-}
-
-/** Hand `blob` to the browser's downloads as `name`, through a short-lived object URL. */
-function saveFile(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.hidden = true;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
 }
 
 /** A picked restore file, or why it is not one. Read only once its size is known to be sane. */

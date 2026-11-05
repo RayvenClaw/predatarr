@@ -2,7 +2,14 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
+import { useMe } from "../../app/auth";
+import { TwoFactorCard } from "./TwoFactorCard";
 import { UsersCard } from "./UsersCard";
+
+function MeName() {
+  const me = useMe();
+  return <p>Signed in as {me.data?.name ?? "nobody"}</p>;
+}
 
 const USERS = [
   {
@@ -103,5 +110,44 @@ describe("Users card", () => {
     fireEvent.click(within(bob).getByRole("button", { name: "Delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete user" }));
     await waitFor(() => expect(api.find("DELETE", "/users/2")).toHaveLength(1));
+  });
+
+  it("refreshes who you are and your two-factor card after changing your own row", async () => {
+    let name = "admin";
+    const api = mockApi({
+      "GET /users": () => ({ status: 200, body: [{ ...USERS[0], username: name }, USERS[1]] }),
+      "GET /auth/me": () => ({ status: 200, body: { kind: "user", name } }),
+      "GET /auth/2fa": {
+        status: 200,
+        body: { enabled: true, enabled_at: 1, recovery_codes_left: 9 },
+      },
+      "PATCH /users/1": () => {
+        name = "root";
+        return { status: 204 };
+      },
+      "DELETE /users/1/two-factor": { status: 204 },
+    });
+    renderPage(
+      <>
+        <MeName />
+        <UsersCard />
+        <TwoFactorCard />
+      </>,
+    );
+    expect(await screen.findByText("Signed in as admin")).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Users" });
+    fireEvent.click(within(rowAt(table, 1)).getByRole("button", { name: "Rename" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "root" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Signed in as root")).toBeTruthy();
+
+    await waitFor(() => expect(api.find("GET", "/auth/2fa")).toHaveLength(1));
+    fireEvent.click(within(rowAt(table, 1)).getByRole("button", { name: "Turn off two-factor" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Turn off" }),
+    );
+    await waitFor(() => expect(api.find("DELETE", "/users/1/two-factor")).toHaveLength(1));
+    await waitFor(() => expect(api.find("GET", "/auth/2fa")).toHaveLength(2));
   });
 });

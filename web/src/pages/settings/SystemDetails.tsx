@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { Button, ErrorText, Select, Table, ui } from "../../components/ui";
 import { formatBytes, formatDateTime, formatRelative, plural } from "../../lib/format";
+import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
 
 type Status = Schemas["SystemStatus"];
@@ -79,11 +80,11 @@ export function SystemDetails({ status }: { status: Status }) {
         <Table aria-label="Background jobs">
           <thead>
             <tr>
-              <th>Job</th>
-              <th>Last run</th>
-              <th>Result</th>
-              <th>Next run</th>
-              <th>
+              <th scope="col">Job</th>
+              <th scope="col">Last run</th>
+              <th scope="col">Result</th>
+              <th scope="col">Next run</th>
+              <th scope="col">
                 <span className="visually-hidden">Run now</span>
               </th>
             </tr>
@@ -135,7 +136,10 @@ function LogLevel() {
   const set = useMutation({
     mutationFn: (filter: string | null) =>
       unwrap(api.PUT("/api/v1/logs/level", { body: { filter } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["logs", "level"] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["logs", "level"] });
+      void qc.invalidateQueries({ queryKey: AUDIT });
+    },
   });
   const d = q.data;
   if (!d) return null;

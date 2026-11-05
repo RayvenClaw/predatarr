@@ -177,6 +177,43 @@ describe("Usenet providers card", () => {
     );
   });
 
+  it("takes a cleared quota field as missing, not as 0, and says which field", async () => {
+    const api = server([MAIN], { "PUT /usenet/providers/{id}/quota": { status: 200, body: MAIN } });
+    renderPage(<UsenetCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Quota" }));
+    fireEvent.change(screen.getByLabelText("Gigabytes per period"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Days of posts the provider keeps"), {
+      target: { value: "" },
+    });
+    expect(screen.getByText("A whole number from 0 to 1000000.")).toBeTruthy();
+    expect(screen.getByText("A whole number from 0 to 20000.")).toBeTruthy();
+    const save = screen.getByRole("button", { name: "Save quota" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(api.find("PUT", "/usenet/providers/1/quota")).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("Days in a period"), { target: { value: "0" } });
+    expect(screen.getByText("A whole number from 1 to 366.")).toBeTruthy();
+  });
+
+  it("refuses more streams per user than in all before it asks", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const save = await screen.findByRole("button", { name: "Save limits" });
+    fireEvent.change(screen.getByLabelText("Streams per user"), { target: { value: "5" } });
+    expect(await screen.findByText(/more than the streams in all/)).toBeTruthy();
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(save);
+    expect(api.find("PATCH", "/usenet/settings")).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText("Streams in all"), { target: { value: "5" } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(sent(api, "PATCH", "/usenet/settings")).toEqual({
+        stream_per_user: 5,
+        stream_total: 5,
+      }),
+    );
+  });
+
   it("switches the conversion of XviD and DivX video on and off", async () => {
     const api = server();
     renderPage(<UsenetCard />);
