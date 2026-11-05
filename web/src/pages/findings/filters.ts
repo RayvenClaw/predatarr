@@ -4,13 +4,14 @@
  */
 import { HUNT_STATES, KINDS, STATUSES } from "../../lib/format";
 
-export const SORTS = ["title", "-title", "added", "-added"] as const;
+export const SORTS = ["title", "-title", "added", "-added", "last_searched"] as const;
 export type Sort = (typeof SORTS)[number];
 export const SORT_LABEL: Record<Sort, string> = {
   title: "Title A–Z",
   "-title": "Title Z–A",
   added: "Oldest added",
   "-added": "Recently added",
+  last_searched: "Recently searched",
 };
 
 export const LANG_FILTERS = ["audio_has", "audio_lacks", "sub_has", "sub_lacks"] as const;
@@ -27,6 +28,11 @@ export interface Filters {
   kind: string[];
   hunt_state: string[];
   instance: number | null;
+  /** A Sonarr series id; only with `instance`, as the server takes it. */
+  series: number | null;
+  target: number | null;
+  /** A file's quality as the *arr names it (`/items/qualities`). */
+  quality: string | null;
   blocked: boolean | null;
   media: "movie" | "episode" | null;
   audio_has: string | null;
@@ -45,6 +51,9 @@ export const EMPTY_FILTERS: Filters = {
   kind: [],
   hunt_state: [],
   instance: null,
+  series: null,
+  target: null,
+  quality: null,
   blocked: null,
   media: null,
   audio_has: null,
@@ -63,6 +72,9 @@ const KEYS = [
   "kind",
   "hunt_state",
   "instance",
+  "series",
+  "target",
+  "quality",
   "blocked",
   "media",
   ...LANG_FILTERS,
@@ -73,6 +85,14 @@ const KEYS = [
 ] as const;
 
 const Q_MAX = 200;
+/** The server's limit for `quality`, in bytes. */
+const QUALITY_MAX = 64;
+
+/** A quality name from the URL as the server takes it, or null. */
+function quality(raw: string | null): string | null {
+  const v = raw?.trim() ?? "";
+  return v && !/\p{Cc}/u.test(v) && new TextEncoder().encode(v).length <= QUALITY_MAX ? v : null;
+}
 
 function list(raw: string | null, allowed: readonly string[]): string[] {
   if (!raw) return [];
@@ -87,8 +107,14 @@ function list(raw: string | null, allowed: readonly string[]): string[] {
 
 const LANG_RE = /^(\$original|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$/;
 
+/** A positive id from the URL, or null. */
+function id(raw: string | null): number | null {
+  const n = Number(raw);
+  return raw !== null && Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 export function parseFilters(sp: URLSearchParams): Filters {
-  const instance = Number(sp.get("instance"));
+  const instance = id(sp.get("instance"));
   const blocked = sp.get("blocked");
   const media = sp.get("media");
   const sort = sp.get("sort");
@@ -100,7 +126,10 @@ export function parseFilters(sp: URLSearchParams): Filters {
     status: list(sp.get("status"), STATUSES),
     kind: list(sp.get("kind"), KINDS),
     hunt_state: list(sp.get("hunt_state"), HUNT_STATES),
-    instance: Number.isSafeInteger(instance) && instance > 0 ? instance : null,
+    instance,
+    series: instance === null ? null : id(sp.get("series")),
+    target: id(sp.get("target")),
+    quality: quality(sp.get("quality")),
     blocked: blocked === "true" ? true : blocked === "false" ? false : null,
     media: media === "movie" || media === "episode" ? media : null,
     audio_has: lang("audio_has"),
@@ -122,6 +151,9 @@ export function writeFilters(f: Filters, base = new URLSearchParams()): URLSearc
   if (f.kind.length) sp.set("kind", f.kind.join(","));
   if (f.hunt_state.length) sp.set("hunt_state", f.hunt_state.join(","));
   if (f.instance !== null) sp.set("instance", String(f.instance));
+  if (f.instance !== null && f.series !== null) sp.set("series", String(f.series));
+  if (f.target !== null) sp.set("target", String(f.target));
+  if (f.quality !== null) sp.set("quality", f.quality);
   if (f.blocked !== null) sp.set("blocked", String(f.blocked));
   if (f.media) sp.set("media", f.media);
   for (const k of LANG_FILTERS) {
@@ -140,6 +172,9 @@ export interface ItemQuery {
   kind?: string;
   hunt_state?: string;
   instance?: number;
+  series?: number;
+  target?: number;
+  quality?: string;
   blocked?: boolean;
   media?: string;
   audio_has?: string;
@@ -158,6 +193,9 @@ export function toQuery(f: Filters): ItemQuery {
   if (f.kind.length) q.kind = f.kind.join(",");
   if (f.hunt_state.length) q.hunt_state = f.hunt_state.join(",");
   if (f.instance !== null) q.instance = f.instance;
+  if (f.instance !== null && f.series !== null) q.series = f.series;
+  if (f.target !== null) q.target = f.target;
+  if (f.quality !== null) q.quality = f.quality;
   if (f.blocked !== null) q.blocked = f.blocked;
   if (f.media) q.media = f.media;
   for (const k of LANG_FILTERS) {
@@ -181,6 +219,9 @@ export function activeFilterCount(f: Filters): number {
     f.kind.length +
     f.hunt_state.length +
     (f.instance !== null ? 1 : 0) +
+    (f.instance !== null && f.series !== null ? 1 : 0) +
+    (f.target !== null ? 1 : 0) +
+    (f.quality !== null ? 1 : 0) +
     (f.blocked !== null ? 1 : 0) +
     (f.media ? 1 : 0) +
     LANG_FILTERS.filter((k) => f[k]).length +

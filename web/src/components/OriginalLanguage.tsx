@@ -59,7 +59,16 @@ export function OriginalLanguage({
             Set here: {languageName(langs.data, override)}, for {scope}.
           </span>
         )}
-        <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            // Start from what is set now: a choice left by Cancel, or set before a change made
+            // elsewhere, would be stale.
+            setPick(override ?? "");
+            setEditing(true);
+          }}
+        >
           {override ? "Change" : "Correct it"}
         </Button>
         {override && (

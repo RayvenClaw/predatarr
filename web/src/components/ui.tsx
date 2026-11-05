@@ -95,14 +95,17 @@ export function Chip({
   icon,
   children,
   title,
+  wrap = false,
 }: {
   tone?: Tone;
   icon?: string;
   children: ReactNode;
   title?: string;
+  /** A sentence, not a word or two: it may wrap inside its container instead of overflowing. */
+  wrap?: boolean;
 }) {
   return (
-    <span className={cx(s.chip, s[`tone-${tone}`])} title={title}>
+    <span className={cx(s.chip, s[`tone-${tone}`], wrap && s.chipWrap)} title={title}>
       {icon && (
         <span className={s.chipIcon} aria-hidden="true">
           {icon}

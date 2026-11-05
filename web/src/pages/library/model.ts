@@ -43,6 +43,8 @@ export interface Filters {
   q: string;
   media: "" | "movie" | "series";
   instance: number | null;
+  /** A quality profile id of `instance`; dropped without one. */
+  profile: number | null;
   files: "" | "complete" | "missing" | "none";
   status: string;
   genre: string;
@@ -55,10 +57,13 @@ const pick = <T extends string>(v: string | null, allowed: readonly T[], fallbac
 
 export function readFilters(p: URLSearchParams): Filters {
   const instance = Number(p.get("instance"));
+  const profile = Number(p.get("profile"));
+  const inst = Number.isSafeInteger(instance) && instance > 0 ? instance : null;
   return {
     q: (p.get("q") ?? "").slice(0, 200),
     media: pick(p.get("media"), ["", "movie", "series"] as const, ""),
-    instance: Number.isSafeInteger(instance) && instance > 0 ? instance : null,
+    instance: inst,
+    profile: inst && Number.isSafeInteger(profile) && profile > 0 ? profile : null,
     files: pick(p.get("files"), ["", "complete", "missing", "none"] as const, ""),
     status: pick(p.get("status"), ["", ...Object.keys(STATUS_LABEL)], ""),
     genre: (p.get("genre") ?? "").slice(0, 64),
@@ -77,6 +82,7 @@ export function apiQuery(f: Filters) {
     q: f.q || undefined,
     media: f.media || undefined,
     instance: f.instance ?? undefined,
+    profile: f.profile ?? undefined,
     files: f.files || undefined,
     status: f.status || undefined,
     genre: f.genre || undefined,
@@ -86,7 +92,7 @@ export function apiQuery(f: Filters) {
 }
 
 export const anyFilter = (f: Filters) =>
-  !!(f.q || f.media || f.instance || f.files || f.status || f.genre || f.monitored);
+  !!(f.q || f.media || f.instance || f.profile || f.files || f.status || f.genre || f.monitored);
 
 /** Relative to <base href>; the version makes the browser keep the image until it changes. */
 export function imageUrl(id: number, cover: string, version: string | undefined) {

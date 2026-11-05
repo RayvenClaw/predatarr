@@ -40,11 +40,14 @@ export function StatusChips({
   kinds,
   blocked,
   inferred,
+  waived,
 }: {
   status: string;
   kinds: string[];
   blocked?: string | null;
   inferred?: boolean;
+  /** Kinds a waiver took off the finding. */
+  waived?: string[];
 }) {
   return (
     <>
@@ -53,6 +56,15 @@ export function StatusChips({
       {blocked && (
         <Chip tone="warn" icon="⛔" title={label(BLOCKED_LABEL, blocked)}>
           Blocked
+        </Chip>
+      )}
+      {waived && waived.length > 0 && (
+        <Chip
+          tone="outline"
+          icon="⊘"
+          title={`Waived: ${waived.map((k) => label(KIND_LABEL, k)).join(", ")}`}
+        >
+          Waived
         </Chip>
       )}
       {inferred && (

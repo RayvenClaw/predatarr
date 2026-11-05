@@ -2,7 +2,14 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { keys, languageName, useInstances, useLanguages } from "../../api/queries";
+import {
+  keys,
+  languageName,
+  useInstances,
+  useItemQualities,
+  useLanguages,
+  useTargets,
+} from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
 import { Menu, MenuItem } from "../../components/Menu";
 import {
@@ -117,7 +124,11 @@ function MoreFilters({
 }) {
   const [open, setOpen] = useState(false);
   const languages = useLanguages();
+  const targets = useTargets();
+  const qualities = useItemQualities(filters.instance, open);
   const n =
+    (filters.target !== null ? 1 : 0) +
+    (filters.quality !== null ? 1 : 0) +
     (filters.media ? 1 : 0) +
     (filters.blocked !== null ? 1 : 0) +
     LANG_FILTERS.filter((k) => filters[k]).length;
@@ -135,6 +146,54 @@ function MoreFilters({
         footer={<Button onClick={() => setOpen(false)}>Done</Button>}
       >
         <div className={s.moreGrid}>
+          <Field label="Target">
+            {(p) => (
+              <Select
+                {...p}
+                value={filters.target === null ? "" : String(filters.target)}
+                onChange={(e) =>
+                  onChange({
+                    ...filters,
+                    target: e.target.value === "" ? null : Number(e.target.value),
+                  })
+                }
+              >
+                <option value="">Any target</option>
+                {/* A target from the URL that is not listed (yet) stays selectable. */}
+                {filters.target !== null && !targets.data?.some((t) => t.id === filters.target) && (
+                  <option value={filters.target}>Target #{filters.target}</option>
+                )}
+                {targets.data?.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Quality" hint="Of the file the item has now.">
+            {(p) => (
+              <Select
+                {...p}
+                value={filters.quality ?? ""}
+                onChange={(e) =>
+                  onChange({ ...filters, quality: e.target.value === "" ? null : e.target.value })
+                }
+              >
+                <option value="">Any quality</option>
+                {/* A quality from the URL that no file has (now) stays selectable. */}
+                {filters.quality !== null &&
+                  !qualities.data?.some((q) => q.name === filters.quality) && (
+                    <option value={filters.quality}>{filters.quality}</option>
+                  )}
+                {qualities.data?.map((q) => (
+                  <option key={q.name} value={q.name}>
+                    {q.name} ({formatCount(q.items)})
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
           <Field label="Media type">
             {(p) => (
               <Select
@@ -192,6 +251,7 @@ function MoreFilters({
 function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Filters) => void }) {
   const instances = useInstances();
   const languages = useLanguages();
+  const targets = useTargets();
   const chips: { key: string; text: string; clear: Filters }[] = [];
   for (const st of filters.status)
     chips.push({
@@ -215,7 +275,26 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
     chips.push({
       key: "instance",
       text: `Instance: ${instances.data?.find((i) => i.id === filters.instance)?.name ?? `#${filters.instance}`}`,
-      clear: { ...filters, instance: null },
+      // The series filter needs its instance.
+      clear: { ...filters, instance: null, series: null },
+    });
+  if (filters.instance !== null && filters.series !== null)
+    chips.push({
+      key: "series",
+      text: "One series",
+      clear: { ...filters, series: null },
+    });
+  if (filters.target !== null)
+    chips.push({
+      key: "target",
+      text: `Target: ${targets.data?.find((t) => t.id === filters.target)?.name ?? `#${filters.target}`}`,
+      clear: { ...filters, target: null },
+    });
+  if (filters.quality !== null)
+    chips.push({
+      key: "quality",
+      text: `Quality: ${filters.quality}`,
+      clear: { ...filters, quality: null },
     });
   if (filters.blocked !== null)
     chips.push({
@@ -786,7 +865,7 @@ export function FindingsPage() {
         <InstanceMenu
           value={filters.instance}
           counts={facets.data?.instance}
-          onChange={(instance) => update({ ...filters, instance })}
+          onChange={(instance) => update({ ...filters, instance, series: null })}
         />
         <MoreFilters
           filters={filters}

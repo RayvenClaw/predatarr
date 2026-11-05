@@ -34,6 +34,8 @@ export const keys = {
   facets: ["facets"] as const,
   item: (id: number) => ["item", id] as const,
   hunts: ["hunts"] as const,
+  seriesIgnores: ["series-ignores"] as const,
+  groupBlocks: (instanceId: number) => ["group-blocks", instanceId] as const,
   queue: ["queue"] as const,
   logs: ["logs"] as const,
   history: ["history"] as const,
@@ -72,6 +74,22 @@ export function useTargets() {
   return useQuery({
     queryKey: keys.targets,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/targets", { signal })),
+  });
+}
+
+/** The quality names of the items' files, most common first; asked only while `enabled`. */
+export function useItemQualities(instance: number | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["item-qualities", instance],
+    queryFn: ({ signal }) =>
+      unwrap(
+        api.GET("/api/v1/items/qualities", {
+          params: { query: instance === null ? {} : { instance } },
+          signal,
+        }),
+      ),
+    enabled,
+    staleTime: 60_000,
   });
 }
 

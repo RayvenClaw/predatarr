@@ -98,6 +98,43 @@ describe("library grid", () => {
     await waitFor(() => expect(currentLocation()).toBe("/library"));
   });
 
+  it("filters by quality profile once an instance is chosen", async () => {
+    const api = mockApi({
+      "GET /library": { status: 200, body: { items: [entry()], total: 1, offset: 0 } },
+      "GET /library/facets": {
+        status: 200,
+        body: {
+          ...FACETS,
+          profiles: [
+            { instance_id: 1, id: 4, name: "HD-1080p", count: 1 },
+            { instance_id: 2, id: 6, name: "Any", count: 1 },
+          ],
+        },
+      },
+    });
+    renderGrid();
+    await screen.findByRole("link", { name: /Arrival/ });
+    expect(screen.queryByRole("combobox", { name: "Quality profile" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Instance" }), {
+      target: { value: "1" },
+    });
+    const select = await screen.findByRole("combobox", { name: "Quality profile" });
+    // Only the chosen instance's profiles.
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Any quality profile", "HD-1080p (1)"]);
+    fireEvent.change(select, { target: { value: "4" } });
+    await waitFor(() => expect(currentLocation()).toBe("/library?instance=1&profile=4"));
+    await waitFor(() => expect(api.calls.at(-1)?.url.searchParams.get("profile")).toBe("4"));
+    // Another instance drops the profile, which belongs to the first.
+    fireEvent.change(screen.getByRole("combobox", { name: "Instance" }), {
+      target: { value: "2" },
+    });
+    await waitFor(() => expect(currentLocation()).toBe("/library?instance=2"));
+  });
+
   it("marks a filter as active, but not the default sort", async () => {
     mockApi({
       "GET /library": { status: 200, body: { items: [SHOW], total: 1, offset: 0 } },

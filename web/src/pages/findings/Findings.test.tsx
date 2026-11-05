@@ -453,6 +453,53 @@ describe("findings table actions", () => {
     });
   });
 
+  it("keeps the waiver's note and says before saving that Bazarr's confirmation goes", async () => {
+    const api = server({
+      "GET /items/{id}": {
+        status: 200,
+        body: {
+          ...DETAIL,
+          file: {
+            file_id: 5,
+            relative_path: "Movie 1 (2020)/Movie.1.mkv",
+            size: 1_073_741_824,
+            quality: { name: "Bluray-1080p", resolution: 1080, source: "bluray" },
+            cf_score: 0,
+            cutoff_not_met: false,
+            release_langs: [],
+            audio: [],
+            embedded_subs: [],
+            external_subs: [],
+          },
+          waiver: {
+            kinds: ["audio"],
+            file_kinds: ["subtitle"],
+            accepted_file: false,
+            file_source: "bazarr",
+            note: "Dub is fine",
+            updated_at: 1,
+          },
+        },
+      },
+      "PUT /items/{id}/waiver": { status: 200, body: { waiver: null } },
+    });
+    renderFindings("/findings?item=1");
+    const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+    expect(within(dialog).getByText(/Bazarr has the wanted subtitles/)).toBeTruthy();
+    const note = within(dialog).getByLabelText<HTMLInputElement>("Note (optional)");
+    expect(note.value).toBe("Dub is fine");
+    expect(within(dialog).queryByText(/Saving replaces Bazarr/)).toBeNull();
+    fireEvent.click(within(dialog).getByLabelText("Stop hunting quality"));
+    expect(within(dialog).getByText(/Saving replaces Bazarr/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/items/1/waiver")).toHaveLength(1));
+    expect(api.find("PUT", "/items/1/waiver")[0]?.body).toEqual({
+      kinds: ["audio", "quality"],
+      accept_file: false,
+      note: "Dub is fine",
+    });
+  });
+
   it("ignores the whole series of an episode, future episodes included, and undoes it", async () => {
     const ep = item(1, { media: "episode", series_arr_id: 9, season: 1, episode: 1 });
     let ignored: unknown = null;
@@ -478,8 +525,15 @@ describe("findings table actions", () => {
     const dialog = await screen.findByRole("dialog", { name: /Episode|Movie 1/ });
     fireEvent.click(within(dialog).getByRole("button", { name: "Ignore series…" }));
     const ask = await screen.findByRole("dialog", { name: "Ignore this series" });
+    // A pasted tab or line break would be refused by the server; it becomes a space.
+    fireEvent.change(within(ask).getByLabelText("Reason (optional)"), {
+      target: { value: "Wrong\tseries " },
+    });
     fireEvent.click(within(ask).getByRole("button", { name: "Ignore" }));
     await waitFor(() => expect(api.find("PUT", "/instances/1/series/9/ignore")).toHaveLength(1));
+    expect(api.find("PUT", "/instances/1/series/9/ignore")[0]?.body).toEqual({
+      reason: "Wrong series",
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Unignore series" }));
     await waitFor(() => expect(api.find("DELETE", "/instances/1/series/9/ignore")).toHaveLength(1));
   });
@@ -1732,6 +1786,7 @@ describe("hunting a whole season or series", () => {
     expect(api.find("POST", "/items/group-hunt").map((c) => c.body)).toEqual([
       { instance_id: 1, series_arr_id: 1, season: 1, dry_run: true },
     ]);
+    const facets = api.find("GET", "/items/facets").length;
     fireEvent.click(within(dialog).getByRole("button", { name: "Hunt" }));
     await waitFor(() => expect(api.find("POST", "/items/group-hunt")).toHaveLength(2));
     expect(api.find("POST", "/items/group-hunt")[1]?.body).toEqual({
@@ -1740,6 +1795,8 @@ describe("hunting a whole season or series", () => {
       season: 1,
       dry_run: false,
     });
+    // The counts refresh as after any other item action.
+    await waitFor(() => expect(api.find("GET", "/items/facets").length).toBeGreaterThan(facets));
   });
 
   it("offers the whole series on the series row without a season", async () => {
@@ -1812,5 +1869,96 @@ describe("findings quick views", () => {
         .getByRole("button", { name: /Can't tell/ })
         .getAttribute("aria-pressed"),
     ).toBe("true");
+  });
+});
+
+describe("target, series and last-searched views", () => {
+  const last = (api: ReturnType<typeof server>) =>
+    api.find("GET", "/items").at(-1)?.url.searchParams;
+
+  it("filters by a target from the URL, names it, and sorts by last search", async () => {
+    const api = server({
+      "GET /targets": {
+        status: 200,
+        body: [{ id: 4, name: "German household", definition: {}, updated_at: 1, used_by: [] }],
+      },
+    });
+    renderFindings("/findings?target=4");
+    await grid();
+    expect(last(api)?.get("target")).toBe("4");
+    expect(api.find("GET", "/items/facets").at(-1)?.url.searchParams.get("target")).toBe("4");
+    expect(await screen.findByText("Target: German household")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "last_searched" } });
+    await waitFor(() => expect(last(api)?.get("sort")).toBe("last_searched"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove filter Target: German household" }));
+    await waitFor(() => expect(last(api)?.has("target")).toBe(false));
+  });
+
+  it("filters by a quality the files have, from More filters", async () => {
+    const api = server({
+      "GET /items/qualities": {
+        status: 200,
+        body: [
+          { name: "WEBDL-1080p", items: 12 },
+          { name: "Bluray-2160p", items: 3 },
+        ],
+      },
+    });
+    renderFindings("/findings?instance=1");
+    await grid();
+    expect(api.find("GET", "/items/qualities")).toHaveLength(0); // asked only once the dialog opens
+    fireEvent.click(screen.getByRole("button", { name: "More filters" }));
+    const dialog = await screen.findByRole("dialog", { name: "More filters" });
+    const select = within(dialog).getByLabelText<HTMLSelectElement>("Quality");
+    await within(dialog).findByRole("option", { name: "Bluray-2160p (3)" });
+    expect(api.find("GET", "/items/qualities")[0]?.url.searchParams.get("instance")).toBe("1");
+    fireEvent.change(select, { target: { value: "Bluray-2160p" } });
+    await waitFor(() => expect(last(api)?.get("quality")).toBe("Bluray-2160p"));
+    expect(api.find("GET", "/items/facets").at(-1)?.url.searchParams.get("quality")).toBe(
+      "Bluray-2160p",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Remove filter Quality: Bluray-2160p" }),
+    );
+    // The unfiltered list is cached from the start, so the address tells, not a new request.
+    await waitFor(() => expect(currentLocation()).toBe("/findings?instance=1"));
+  });
+
+  it("keeps a quality from the URL selectable when no file has it now", async () => {
+    server({ "GET /items/qualities": { status: 200, body: [] } });
+    renderFindings("/findings?quality=SDTV");
+    await grid();
+    expect(await screen.findByText("Quality: SDTV")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "More filters, 1 active" }));
+    const dialog = await screen.findByRole("dialog", { name: "More filters" });
+    expect(within(dialog).getByLabelText<HTMLSelectElement>("Quality").value).toBe("SDTV");
+  });
+
+  it("marks waived items on their rows", async () => {
+    server({
+      "GET /items": {
+        status: 200,
+        body: { items: [item(1, { waived: ["audio"] }), item(2)], next_cursor: null },
+      },
+    });
+    renderFindings();
+    await grid();
+    expect(within(rowFor("Movie 1 (2020)")).getByText("Waived")).toBeTruthy();
+    expect(within(rowFor("Movie 2 (2020)")).queryByText("Waived")).toBeNull();
+  });
+
+  it("opens all episodes of an episode's series from the drawer", async () => {
+    const ep = item(1, { media: "episode", series_arr_id: 9, season: 1, episode: 1 });
+    const api = server({
+      "GET /items/{id}": { status: 200, body: { ...DETAIL, item: ep, series_ignore: null } },
+    });
+    renderFindings("/findings?status=violation&item=1");
+    const dialog = await screen.findByRole("dialog", { name: /Episode|Movie 1/ });
+    fireEvent.click(within(dialog).getByRole("link", { name: "All episodes of this series" }));
+    await waitFor(() => expect(last(api)?.get("series")).toBe("9"));
+    expect(last(api)?.get("instance")).toBe("1");
+    expect(last(api)?.has("status")).toBe(false);
+    expect(screen.getByText("One series")).toBeTruthy();
   });
 });

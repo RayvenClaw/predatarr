@@ -119,7 +119,8 @@ export function TargetsPage() {
                     {notes.length > 0 && <span>{notes.join(" · ")}</span>}
                     {t.used_by.length > 0 ? (
                       <span>
-                        Used by <UsedBy ids={t.used_by} />
+                        Used by <UsedBy ids={t.used_by} /> ·{" "}
+                        <Link to={`/findings?target=${t.id}`}>Show its findings</Link>
                       </span>
                     ) : (
                       <Chip tone="outline">Unused</Chip>

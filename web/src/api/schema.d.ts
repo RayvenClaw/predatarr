@@ -1739,6 +1739,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/qualities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The quality names of the items' files, most common first, for the `quality` filter. */
+        get: operations["item_qualities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/release-checks": {
         parameters: {
             query?: never;
@@ -8903,6 +8920,12 @@ export interface components {
             /** Format: int64 */
             removed: number;
         };
+        QualityCount: {
+            /** Format: int64 */
+            items: number;
+            /** @description As the *arr names it; what `quality` on `/items` matches. */
+            name: string;
+        };
         QualityInfo: {
             name: string;
             /**
@@ -15695,6 +15718,36 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    item_qualities: {
+        parameters: {
+            query?: {
+                /** @description Only this instance's items. */
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityCount"][];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

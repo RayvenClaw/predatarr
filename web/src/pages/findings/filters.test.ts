@@ -6,6 +6,9 @@ const FULL: Filters = {
   kind: ["audio", "subtitle"],
   hunt_state: ["cooldown", "exhausted"],
   instance: 3,
+  series: 12,
+  target: 4,
+  quality: "WEBDL-1080p",
   blocked: true,
   media: "episode",
   audio_has: "eng",
@@ -13,7 +16,7 @@ const FULL: Filters = {
   sub_has: "jpn",
   sub_lacks: "fra",
   q: "star trek",
-  sort: "-added",
+  sort: "last_searched",
   group: true,
   subs_unclear: true,
 };
@@ -44,6 +47,22 @@ describe("findings URL filter state", () => {
     expect(f).toEqual({ ...EMPTY_FILTERS, status: ["violation", "ok"] });
   });
 
+  it("keeps a series only with its instance, as the server needs both", () => {
+    const f = parseFilters(new URLSearchParams("series=12&target=0"));
+    expect(f).toEqual(EMPTY_FILTERS);
+    expect(toQuery({ ...EMPTY_FILTERS, series: 12 })).toEqual({});
+    expect(writeFilters({ ...EMPTY_FILTERS, series: 12 }).toString()).toBe("");
+  });
+
+  it("keeps a quality name only as the server takes it", () => {
+    const q = (raw: string) => parseFilters(new URLSearchParams({ quality: raw })).quality;
+    expect(q(" Bluray-2160p ")).toBe("Bluray-2160p");
+    expect(q("")).toBeNull();
+    expect(q("a\tb")).toBeNull();
+    expect(q("é".repeat(32))).toBe("é".repeat(32));
+    expect(q("é".repeat(33))).toBeNull(); // 66 bytes: over the server's 64
+  });
+
   it("normalizes list order so equal filters share one URL", () => {
     const a = parseFilters(new URLSearchParams("status=ok,violation"));
     expect(writeFilters(a).toString()).toBe("status=violation%2Cok");
@@ -55,6 +74,9 @@ describe("findings URL filter state", () => {
       kind: "audio,subtitle",
       hunt_state: "cooldown,exhausted",
       instance: 3,
+      series: 12,
+      target: 4,
+      quality: "WEBDL-1080p",
       blocked: true,
       media: "episode",
       audio_has: "eng",
@@ -62,7 +84,7 @@ describe("findings URL filter state", () => {
       sub_has: "jpn",
       sub_lacks: "fra",
       q: "star trek",
-      sort: "-added",
+      sort: "last_searched",
       subs_unclear: true,
     });
     expect(toQuery(EMPTY_FILTERS)).toEqual({});

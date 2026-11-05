@@ -177,8 +177,8 @@ export function UpcomingPage() {
   // From the URL, so only a format the filter offers reaches the API.
   const format = FORMATS.find((f) => f === params.get("format")) ?? "";
   // The URL holds the search as typed (SearchBox follows it back and forward); the API gets it
-  // trimmed.
-  const q = (params.get("q") ?? "").slice(0, Q_MAX);
+  // trimmed. Control characters are dropped, as on Titles: the server refuses them.
+  const q = (params.get("q") ?? "").replace(/\p{Cc}/gu, "").slice(0, Q_MAX);
   // The current season and every one the window can reach, whatever the setting is now: shows
   // found under a larger setting stay listed.
   // Read the clock once, on mount (a lazy initializer keeps render pure).

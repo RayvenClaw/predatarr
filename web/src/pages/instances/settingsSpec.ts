@@ -17,6 +17,8 @@ export type Spec = (
       hint: string;
       min: number;
       max: number;
+      /** 0 is allowed besides min – max (it turns the setting off). */
+      allowZero?: boolean;
     }
   | {
       key: SettingKey;
@@ -728,7 +730,8 @@ export const SETTING_GROUPS: {
         kind: "duration",
         label: "Warn when a download makes no progress for",
         hint: "0 (no warning) or 1 hour – 30 days. Only a warning on Downloads, the navigation and the overview; nothing is removed.",
-        min: 0,
+        min: HOUR,
+        allowZero: true,
         max: 30 * DAY,
       },
       {
@@ -1011,10 +1014,11 @@ export function rangeError(spec: Spec, value: unknown): string | null {
   if (spec.kind === "offset")
     return value >= -720 && value <= 840 ? null : "Use UTC−12:00 to UTC+14:00.";
   if (spec.kind !== "float" && !Number.isInteger(value)) return "Enter a whole number.";
-  if (value < spec.min || value > spec.max) {
+  const zeroOk = spec.kind === "duration" && spec.allowZero === true;
+  if ((value < spec.min || value > spec.max) && !(zeroOk && value === 0)) {
     const show = (v: number) =>
       spec.kind === "duration" ? (v === 0 ? "0" : formatDuration(v)) : v.toLocaleString();
-    return `Use ${show(spec.min)} – ${show(spec.max)}.`;
+    return `Use ${zeroOk ? "0 or " : ""}${show(spec.min)} – ${show(spec.max)}.`;
   }
   return null;
 }

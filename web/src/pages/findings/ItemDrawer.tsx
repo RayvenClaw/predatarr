@@ -7,6 +7,7 @@ import { StatusChips } from "../../components/StatusChips";
 import {
   Alert,
   Button,
+  buttonClass,
   Chip,
   cx,
   Dialog,
@@ -40,6 +41,7 @@ import { IgnoreDialog } from "./IgnoreDialog";
 import { ReleaseCheck } from "./ReleaseCheck";
 import { WaiverPanel } from "./WaiverPanel";
 import { SeriesIgnore } from "./SeriesIgnore";
+import { EMPTY_FILTERS, writeFilters } from "./filters";
 import s from "./Findings.module.css";
 
 type Tri = Schemas["Tri"];
@@ -113,7 +115,10 @@ function BlockedGroup({ block, itemId }: { block: Schemas["BlockedGroup"]; itemI
   const lift = useMutation({
     mutationFn: () =>
       unwrap(api.DELETE("/api/v1/group-blocks/{id}", { params: { path: { id: block.id } } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: keys.item(itemId) }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: keys.item(itemId) });
+      void qc.invalidateQueries({ queryKey: ["group-blocks"] });
+    },
   });
   return (
     <li>
@@ -341,6 +346,7 @@ function Body({ detail }: { detail: ItemDetail }) {
               kinds={item.kinds}
               blocked={item.blocked_reason}
               inferred={item.inferred}
+              waived={item.waived}
             />
           </span>
           <p>
@@ -425,7 +431,21 @@ function Body({ detail }: { detail: ItemDetail }) {
             )}
           </div>
           {item.media === "episode" && item.series_arr_id != null && (
-            <SeriesIgnore item={item} detail={detail} />
+            <>
+              <SeriesIgnore item={item} detail={detail} />
+              <div className={ui.actions}>
+                <Link
+                  className={buttonClass("secondary", "sm")}
+                  to={`/findings?${writeFilters({
+                    ...EMPTY_FILTERS,
+                    instance: item.instance_id,
+                    series: item.series_arr_id,
+                  }).toString()}`}
+                >
+                  All episodes of this series
+                </Link>
+              </div>
+            </>
           )}
           <span className={ui.hint} role="status">
             {note}

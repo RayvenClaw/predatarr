@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap } from "../../api/client";
-import { keys } from "../../api/queries";
 import { Button, Confirm } from "../../components/ui";
 import { plural } from "../../lib/format";
+import { refreshItemViews } from "./actions";
 
 /**
  * Hunt a whole season, or every season, of a series with season searches. The list only holds the
@@ -62,8 +62,7 @@ export function GroupHuntButton({
       confirmVariant="primary"
       onConfirm={async () => {
         await unwrap(api.POST("/api/v1/items/group-hunt", { body: body(false) }));
-        void qc.invalidateQueries({ queryKey: keys.items });
-        void qc.invalidateQueries({ queryKey: keys.stats });
+        refreshItemViews(qc);
       }}
     />
   );

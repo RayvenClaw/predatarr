@@ -250,7 +250,7 @@ function BazarrForm({
 function Status({ bazarr }: { bazarr: Bazarr }) {
   if (bazarr.last_error) {
     return (
-      <Chip tone="danger" icon="✕">
+      <Chip tone="danger" icon="✕" wrap>
         {BAZARR_ERROR[bazarr.last_error] ?? `Last request failed (${bazarr.last_error}).`}
       </Chip>
     );

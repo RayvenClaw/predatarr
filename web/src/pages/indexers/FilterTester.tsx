@@ -25,6 +25,12 @@ const GIB = 1024 ** 3;
 /** The API's limit on a title, in bytes. */
 const TITLE_MAX = 512;
 const QUERY_MAX = 2048;
+/** The server counts UTF-8 bytes, not the UTF-16 units `maxLength` counts. */
+const bytesOf = (text: string) => new TextEncoder().encode(text).length;
+const tooLong = (text: string, max: number) =>
+  bytesOf(text) > max
+    ? `At most ${formatCount(max)} bytes; this has ${formatCount(bytesOf(text))}.`
+    : undefined;
 
 const PLACEMENT: Record<ProfileAnswer["quality"], string> = {
   allowed: "Allowed",
@@ -152,7 +158,10 @@ export function FilterTester({ id, recording }: { id: number; recording: boolean
   const [indexer, setIndexer] = useState("");
   const [query, setQuery] = useState("");
   const bytes = Math.round(Number(size) * GIB);
-  const sizeBad = size.trim() !== "" && !(Number.isFinite(bytes) && bytes >= 0);
+  // A safe integer, or the number would leave the URL as 1e+30, which no u64 reads.
+  const sizeBad = size.trim() !== "" && !(Number.isSafeInteger(bytes) && bytes >= 0);
+  const titleError = tooLong(title.trim(), TITLE_MAX);
+  const queryError = tooLong(query.trim(), QUERY_MAX);
   const check = useMutation({
     mutationFn: () =>
       unwrap(
@@ -176,10 +185,10 @@ export function FilterTester({ id, recording }: { id: number; recording: boolean
         className={s.stack}
         onSubmit={(e) => {
           e.preventDefault();
-          if (title.trim() && !sizeBad) check.mutate();
+          if (title.trim() && !sizeBad && !titleError && !queryError) check.mutate();
         }}
       >
-        <Field label="Release name">
+        <Field label="Release name" error={titleError}>
           {(p) => (
             <input
               {...p}
@@ -219,6 +228,7 @@ export function FilterTester({ id, recording }: { id: number; recording: boolean
         <Field
           label="Search"
           hint="Optional: the query as the request log shows it, like t=tvsearch&tvdbid=1&season=1&ep=2. Empty judges it as an RSS release."
+          error={queryError}
         >
           {(p) => (
             <input

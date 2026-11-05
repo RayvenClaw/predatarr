@@ -21,6 +21,7 @@ const routes = [
   "/downloads",
   "/downloads/claims",
   "/logs",
+  "/logs?source=stored",
   "/streams",
   "/upcoming",
   "/discovery",

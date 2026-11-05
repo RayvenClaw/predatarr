@@ -287,6 +287,34 @@ async fn findings_browsing_end_to_end() {
         assert_eq!((seen.len(), uniq.len()), (13, 13), "{sort}: {seen:?}");
     }
 
+    // Quality names for the quality filter: each one finds as many items as it says.
+    let names = c.get(&format!("/api/v1/items/qualities?instance={id}")).await;
+    assert_eq!(names.status, StatusCode::OK, "{}", names.raw);
+    let names = names.body.as_array().unwrap().clone();
+    assert!(!names.is_empty());
+    let counts: Vec<i64> = names.iter().map(|n| n["items"].as_i64().unwrap()).collect();
+    assert!(counts.windows(2).all(|w| w[0] >= w[1]), "most common first: {names:?}");
+    for n in &names {
+        let q = url::form_urlencoded::byte_serialize(n["name"].as_str().unwrap().as_bytes()).collect::<String>();
+        assert_eq!(c.get(&format!("/api/v1/items/facets?quality={q}")).await.body["total"], n["items"], "{n}");
+    }
+    assert_eq!(c.get("/api/v1/items/qualities").await.body.as_array().map(Vec::len), Some(names.len()));
+    assert_eq!(c.get(&format!("/api/v1/items/qualities?instance={}", id + 99)).await.body, json!([]));
+    for bad in ["instance=0", "instance=x", "bogus=1"] {
+        let r = c.get(&format!("/api/v1/items/qualities?{bad}")).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    // `quality` takes at most 64 bytes, so a name of 40 characters but 80 bytes is never offered.
+    let long = "ü".repeat(40);
+    sqlx::query("UPDATE item SET quality_name = ? WHERE id = (SELECT MIN(id) FROM item WHERE instance_id = ?)")
+        .bind(&long)
+        .bind(id)
+        .execute(&c.app.state.db)
+        .await
+        .unwrap();
+    let offered = c.get(&format!("/api/v1/items/qualities?instance={id}")).await.body;
+    assert!(offered.as_array().unwrap().iter().all(|n| n["name"] != json!(long)), "{offered}");
+
     // Facets.
     let f = c.get("/api/v1/items/facets").await.body;
     assert_eq!(f["total"], 13);

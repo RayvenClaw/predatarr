@@ -344,7 +344,7 @@ function SettingControl({
   const isSwitch = SETTING_SECTIONS.some((sec) => sec.switch?.key === spec.key);
   const hint =
     spec.kind === "duration" && typeof value === "number" && Number.isFinite(value)
-      ? `${spec.hint} · now ${spec.min === 0 && value === 0 ? "never" : formatDuration(value)}`
+      ? `${spec.hint} · now ${(spec.min === 0 || spec.allowZero) && value === 0 ? "never" : formatDuration(value)}`
       : spec.hint;
   return (
     <Field label={spec.label} hint={hint} error={error}>

@@ -5,7 +5,7 @@ import { api, unwrap } from "../../api/client";
 import { keys, type ItemDetail } from "../../api/queries";
 import { Button, ErrorText, RelTime, ui } from "../../components/ui";
 import { IgnoreDialog } from "./IgnoreDialog";
-import type { IgnoreOptions } from "./actions";
+import { oneLine, refreshItemViews, type IgnoreOptions } from "./actions";
 
 export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detail: ItemDetail }) {
   const qc = useQueryClient();
@@ -13,15 +13,16 @@ export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detai
   const current = detail.series_ignore;
   const path = { id: item.instance_id, series: item.series_arr_id ?? 0 };
   const refresh = () => {
-    for (const key of [keys.items, keys.facets, keys.stats, ["item"], keys.instances])
-      void qc.invalidateQueries({ queryKey: key });
+    refreshItemViews(qc);
+    void qc.invalidateQueries({ queryKey: keys.seriesIgnores });
   };
   const ignore = useMutation({
     mutationFn: (o: IgnoreOptions) =>
       unwrap(
         api.PUT("/api/v1/instances/{id}/series/{series}/ignore", {
           params: { path },
-          body: { until: o.until, reason: o.reason },
+          // One line, as the server takes it (and as the bulk ignore sends it).
+          body: { until: o.until, reason: oneLine(o.reason ?? "") || undefined },
         }),
       ),
     onSuccess: () => {

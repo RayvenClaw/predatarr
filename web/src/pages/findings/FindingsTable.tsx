@@ -256,6 +256,7 @@ const COLUMNS: { id: string; header: string; cell?: (item: ItemSummary) => React
           kinds={item.kinds}
           blocked={item.blocked_reason}
           inferred={item.inferred}
+          waived={item.waived}
         />
       </span>
     ),
@@ -360,6 +361,7 @@ const ItemCells = memo(function ItemCells({
           kinds={item.kinds}
           blocked={item.blocked_reason}
           inferred={item.inferred}
+          waived={item.waived}
         />
       </span>
       <dl className={s.cardFacts}>

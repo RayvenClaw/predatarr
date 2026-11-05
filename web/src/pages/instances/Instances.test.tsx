@@ -3,6 +3,7 @@ import { answerDiscard } from "../../test/discard";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { keys } from "../../api/queries";
+import { ui } from "../../components/ui";
 import { makeQueryClient } from "../../app/App";
 import { apiError, mockApi, type Reply } from "../../test/mockApi";
 import { instance } from "../../test/fixtures";
@@ -569,6 +570,81 @@ describe("instances pages", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("lists the blocked release groups and lets one through again", async () => {
+    let blocks = [
+      {
+        id: 5,
+        kind: "movie",
+        arr_id: 3,
+        title: "Movie 3",
+        release_group: "LOOPS",
+        imports: 3,
+        created_at: 1,
+        expires_at: 4_000_000_000,
+      },
+    ];
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /hunts": { status: 200, body: [] },
+      "GET /instances/{id}/group-blocks": () => ({ status: 200, body: blocks }),
+      "DELETE /group-blocks/{id}": () => {
+        blocks = [];
+        return { status: 204 };
+      },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = await screen.findByRole("region", { name: "Blocked groups" });
+    expect(await within(card).findByText("LOOPS")).toBeTruthy();
+    expect(api.find("GET", "/instances/7/group-blocks")).toHaveLength(1);
+    fireEvent.click(within(card).getByRole("button", { name: "Allow LOOPS again for Movie 3" }));
+    await waitFor(() => expect(api.find("DELETE", "/group-blocks/5")).toHaveLength(1));
+    expect(await within(card).findByText(/No release group is left out/)).toBeTruthy();
+  });
+
+  it("lists the series ignored on a Sonarr instance, empty ones too, and unignores one", async () => {
+    const sonarr = instance({ id: 7, name: "Shows", kind: "sonarr" });
+    let ignores = [
+      {
+        instance_id: 7,
+        instance_name: "Shows",
+        series_arr_id: 9,
+        title: "Empty Show",
+        until: null,
+        reason: "Not wanted",
+        created_at: 1,
+        episodes: 0,
+      },
+      {
+        instance_id: 8,
+        instance_name: "Other",
+        series_arr_id: 4,
+        title: "Elsewhere",
+        until: null,
+        reason: null,
+        created_at: 1,
+        episodes: 2,
+      },
+    ];
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [sonarr] },
+      "GET /hunts": { status: 200, body: [] },
+      "GET /series-ignores": () => ({ status: 200, body: ignores }),
+      "DELETE /instances/{id}/series/{series}/ignore": () => {
+        ignores = ignores.filter((i) => i.series_arr_id !== 9);
+        return { status: 204 };
+      },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = await screen.findByRole("region", { name: "Ignored series" });
+    expect(await within(card).findByText("Empty Show")).toBeTruthy();
+    expect(within(card).getByText(/0 episodes now.*for good · Not wanted/)).toBeTruthy();
+    // Another instance's series stays off this page.
+    expect(within(card).queryByText("Elsewhere")).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: "Unignore Empty Show" }));
+    await waitFor(() => expect(api.find("DELETE", "/instances/7/series/9/ignore")).toHaveLength(1));
+    expect(await within(card).findByText(/No series is ignored/)).toBeTruthy();
+  });
+
   it("offers to re-arm the given-up items after the *arr's setup changed, with their count", async () => {
     const api = mockApi({
       "GET /instances": {
@@ -666,6 +742,7 @@ describe("instances pages", () => {
     await waitFor(() =>
       expect(paths().sort()).toEqual([
         "/assignments",
+        "/group-blocks",
         "/health",
         "/indexer-sync",
         "/indexers",
@@ -1264,6 +1341,10 @@ describe("settings spec", () => {
     expect(rangeError(spec("queue_actions_per_scan"), 1000)).toBeNull();
     expect(rangeError(spec("queue_stalled_after"), 3599)).not.toBeNull();
     expect(rangeError(spec("queue_blocked_after"), 30 * 86_400)).toBeNull();
+    // 0 turns the warning off; anything else must be 1 h – 30 d, as the server checks.
+    expect(rangeError(spec("queue_no_progress_after"), 0)).toBeNull();
+    expect(rangeError(spec("queue_no_progress_after"), 3600)).toBeNull();
+    expect(rangeError(spec("queue_no_progress_after"), 1800)).toBe("Use 0 or 1 h – 30 days.");
     // The message states the range, not the hint's prose.
     expect(rangeError(spec("daily_upgrade_cap"), 0)).toBe("Use 1 – 10,000.");
     expect(rangeError(spec("bazarr_daily_cap"), 0)).toBe("Use 1 – 1,000.");
@@ -1616,7 +1697,9 @@ describe("Bazarr connection", () => {
       "GET /instances": { status: 200, body: [withBazarr({ last_error: "bazarr_auth_failed" })] },
     });
     page();
-    expect(await screen.findByText("Bazarr rejected the API key.")).toBeTruthy();
+    const chip = await screen.findByText("Bazarr rejected the API key.");
+    // A long error wraps inside a phone's width instead of running off the screen.
+    expect(chip.classList.contains(ui.chipWrap as string)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit the Bazarr connection" });
     expect(within(dialog).getByLabelText<HTMLInputElement>("Bazarr API key").value).toBe("");

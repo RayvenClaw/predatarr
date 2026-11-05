@@ -647,6 +647,18 @@ describe("upcoming page", () => {
     expect(last?.has("q") || last?.has("format")).toBe(false);
   });
 
+  it("drops control characters from a search in the URL, as the server refuses them", async () => {
+    const api = server({
+      "GET /discovery/candidates": { status: 200, body: { items: [], next_cursor: null } },
+    });
+    renderUpcoming("/upcoming?q=al%09pha%0A");
+    await waitFor(() =>
+      expect(api.find("GET", "/discovery/candidates").at(-1)?.url.searchParams.get("q")).toBe(
+        "alpha",
+      ),
+    );
+  });
+
   it("switches views and filters through the URL", async () => {
     const api = server();
     renderApp("/upcoming");

@@ -282,6 +282,38 @@ pub async fn item_facets(
     }))
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct QualityQuery {
+    /// Only this instance's items.
+    pub instance: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct QualityCount {
+    /// As the *arr names it; what `quality` on `/items` matches.
+    pub name: String,
+    pub items: i64,
+}
+
+/// The quality names of the items' files, most common first, for the `quality` filter.
+#[utoipa::path(
+    get, path = "/api/v1/items/qualities", tag = "items", params(QualityQuery),
+    responses((status = 200, body = Vec<QualityCount>), (status = 400, body = ErrorBody)),
+)]
+pub async fn item_qualities(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<QualityQuery>,
+) -> Result<Json<Vec<QualityCount>>, ApiError> {
+    if q.instance.is_some_and(|i| i < 1) {
+        return Err(ApiError::invalid("instance must be a positive id."));
+    }
+    let rows = item_db::qualities(&st.db, q.instance).await?;
+    Ok(Json(rows.into_iter().map(|(name, items)| QualityCount { name, items }).collect()))
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct LanguageInfo {
     pub code: Option<String>,

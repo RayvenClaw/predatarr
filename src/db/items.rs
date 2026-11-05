@@ -470,6 +470,20 @@ fn facets_of(groups: &[Group], f: &ItemFilter) -> Facets {
     }
 }
 
+/// Quality names of the items, most common first, from the index `item_instance_quality` alone
+/// (migration 0104). Names longer than the 64 bytes the `quality` filter takes are left out:
+/// `length` of text counts characters, so the name is measured as a blob.
+pub async fn qualities(db: &SqlitePool, instance: Option<i64>) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT quality_name, COUNT(*) AS n FROM item
+         WHERE quality_name IS NOT NULL AND length(CAST(quality_name AS BLOB)) <= 64 AND (?1 IS NULL OR instance_id = ?1)
+         GROUP BY quality_name ORDER BY n DESC, quality_name LIMIT 200",
+    )
+    .bind(instance)
+    .fetch_all(db)
+    .await
+}
+
 /// Answered from the index `item_instance_profile` alone (migration 0041), not the item rows.
 const PROFILE_COUNTS: &str = "SELECT quality_profile_id, COUNT(*) FROM item
     WHERE instance_id = ? AND quality_profile_id IS NOT NULL GROUP BY quality_profile_id";

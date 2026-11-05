@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, ApiError, unwrap } from "../../api/client";
 import { keys } from "../../api/queries";
 import { formatCount, plural } from "../../lib/format";
@@ -12,7 +12,7 @@ export type ItemActionName = "ignore" | "unignore" | "hunt" | "reset" | "rescan"
  * An ignore reason as the server takes it: one line without control characters. A tab or a
  * pasted line break becomes a space instead of a refused request.
  */
-const oneLine = (text: string) => text.replace(/[\p{Cc}\s]+/gu, " ").trim();
+export const oneLine = (text: string) => text.replace(/[\p{Cc}\s]+/gu, " ").trim();
 
 /**
  * Why the server left items out. Hunt skips ignored items and those whose search is still
@@ -39,6 +39,12 @@ export interface IgnoreOptions {
   reason?: string;
   /** Unix seconds; undefined = forever. */
   until?: number;
+}
+
+/** Refresh what an action on items changes: the list, its counts, the drawer and the hunts. */
+export function refreshItemViews(qc: QueryClient) {
+  for (const key of [keys.items, keys.facets, keys.stats, ["item"], keys.hunts, keys.instances])
+    void qc.invalidateQueries({ queryKey: key });
 }
 
 /**
@@ -87,14 +93,7 @@ export function useItemAction() {
       return affected;
     },
     // Also after a failure: earlier chunks may have changed items.
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: keys.items });
-      void qc.invalidateQueries({ queryKey: keys.facets });
-      void qc.invalidateQueries({ queryKey: keys.stats });
-      void qc.invalidateQueries({ queryKey: ["item"] });
-      void qc.invalidateQueries({ queryKey: keys.hunts });
-      void qc.invalidateQueries({ queryKey: keys.instances });
-    },
+    onSettled: () => refreshItemViews(qc),
   });
 }
 

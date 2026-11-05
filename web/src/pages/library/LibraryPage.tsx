@@ -242,6 +242,8 @@ export function LibraryPage() {
         const next = new URLSearchParams(prev);
         if (value && !(key === "sort" && value === "title")) next.set(key, value);
         else next.delete(key);
+        // A profile id belongs to one instance.
+        if (key === "instance") next.delete("profile");
         return next;
       },
       { replace: key === "q" },
@@ -263,6 +265,24 @@ export function LibraryPage() {
       String(i.id),
       `${i.name} (${formatCount(i.count)})`,
     ]),
+  ];
+  // A profile id means something only within one instance: the chosen one, or the only one.
+  const only = fc?.instances.length === 1 ? (fc.instances[0]?.id ?? null) : null;
+  const profileInstance = f.instance ?? only;
+  const setProfile = (v: string) =>
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (v && profileInstance) {
+        next.set("instance", String(profileInstance));
+        next.set("profile", v);
+      } else next.delete("profile");
+      return next;
+    });
+  const profileOptions: [string, string][] = [
+    ["", "Any quality profile"],
+    ...(fc?.profiles ?? [])
+      .filter((p) => p.instance_id === profileInstance)
+      .map((p): [string, string] => [String(p.id), `${p.name} (${formatCount(p.count)})`]),
   ];
   const statusOptions: [string, string][] = [
     ["", "Any release status"],
@@ -330,6 +350,14 @@ export function LibraryPage() {
               value={f.instance ? String(f.instance) : ""}
               onChange={(v) => set("instance", v)}
               options={instanceOptions}
+            />
+          )}
+          {profileInstance !== null && (profileOptions.length > 1 || f.profile !== null) && (
+            <FilterSelect
+              label="Quality profile"
+              value={f.profile ? String(f.profile) : ""}
+              onChange={setProfile}
+              options={profileOptions}
             />
           )}
           <FilterSelect

@@ -163,6 +163,29 @@ describe("Release filter tester and rules", () => {
     expect(await within(box).findByText(/Not here\./)).toBeTruthy();
   });
 
+  it("counts the name and the search in bytes and refuses a size past what the server reads", async () => {
+    const api = server({});
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const box = await screen.findByRole("region", { name: "Try a release" });
+    const judge = within(box).getByRole("button", { name: "Judge it" });
+    // 300 characters, 600 bytes: the server's limit is 512 bytes.
+    fireEvent.change(within(box).getByLabelText("Release name"), {
+      target: { value: "ä".repeat(300) },
+    });
+    expect(within(box).getByText(/At most 512 bytes/)).toBeTruthy();
+    fireEvent.submit(judge);
+    fireEvent.change(within(box).getByLabelText("Release name"), { target: { value: "A" } });
+    fireEvent.change(within(box).getByLabelText(/^Search/), {
+      target: { value: `q=${"ü".repeat(1500)}` },
+    });
+    expect(within(box).getByText(/At most 2,048 bytes/)).toBeTruthy();
+    fireEvent.submit(judge);
+    fireEvent.change(within(box).getByLabelText(/^Search/), { target: { value: "" } });
+    fireEvent.change(within(box).getByLabelText(/^Size in GiB/), { target: { value: "1e30" } });
+    fireEvent.submit(judge);
+    expect(api.find("GET", "/instances/1/release-filter/explain")).toHaveLength(0);
+  });
+
   it("loads the rules only when they are opened", async () => {
     const api = server({
       "GET /instances/{id}/release-filter/rules": {

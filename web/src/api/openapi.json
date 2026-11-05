@@ -6064,6 +6064,50 @@
         }
       }
     },
+    "/api/v1/items/qualities": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The quality names of the items' files, most common first, for the `quality` filter.",
+        "operationId": "item_qualities",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance's items.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QualityCount"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/release-checks": {
       "post": {
         "tags": [
@@ -25999,6 +26043,23 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "QualityCount": {
+        "type": "object",
+        "required": [
+          "name",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "As the *arr names it; what `quality` on `/items` matches."
           }
         }
       },

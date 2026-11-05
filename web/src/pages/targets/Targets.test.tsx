@@ -829,6 +829,13 @@ describe("target usage", () => {
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Loading…"));
   });
 
+  it("links a used target to its findings", async () => {
+    server();
+    renderPage(<TargetsPage />, { path: "/targets" });
+    const link = await screen.findByRole("link", { name: "Show its findings" });
+    expect(link.getAttribute("href")).toBe("/findings?target=5");
+  });
+
   it("gives the exact time behind a target's last update", async () => {
     server();
     const { container } = renderPage(<TargetsPage />, { path: "/targets" });

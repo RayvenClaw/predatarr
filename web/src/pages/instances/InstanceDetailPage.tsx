@@ -32,6 +32,7 @@ import { Tabs } from "../../components/Tabs";
 import { AssignmentsTab } from "./AssignmentsTab";
 import { BazarrCard } from "./BazarrCard";
 import { HealthCard } from "./HealthCard";
+import { GroupBlocksCard, SeriesIgnoresCard } from "./HoldsCard";
 import { WebhookCard } from "./WebhookCard";
 import { IndexersCard } from "./IndexersCard";
 import { InstanceForm } from "./InstanceForm";
@@ -246,6 +247,10 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       <HealthCard inst={inst} />
 
       <IndexersCard inst={inst} />
+
+      <GroupBlocksCard inst={inst} />
+
+      {inst.kind === "sonarr" && <SeriesIgnoresCard inst={inst} />}
 
       <Card>
         <h2 className={ui.cardTitle}>Connection</h2>
