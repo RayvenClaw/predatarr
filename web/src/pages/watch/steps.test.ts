@@ -52,6 +52,25 @@ describe("the steps", () => {
     expect(steps[2]).toMatchObject({ ms: null, detail: null });
   });
 
+  it("times the file picked last, not the first one opened", () => {
+    // The timeline only grows: the file list comes back and another file is opened.
+    const steps = stepsOf(
+      stream("opening", {
+        elapsed_ms: 9_000,
+        timeline: timeline(
+          ["probing", 0],
+          ["checking", 100],
+          ["opening", 200],
+          ["ready", 700],
+          ["browse", 5_000],
+          ["opening", 8_000],
+        ),
+      }),
+      { library: true, browser: nothing },
+    );
+    expect(steps.find((s) => s.key === "opening")).toMatchObject({ state: "now", ms: 1_000 });
+  });
+
   it("leaves the indexer out for a saved release", () => {
     expect(states(stream("checking"), nothing, true)[0]).toBe("probing:done");
   });
@@ -128,6 +147,10 @@ describe("what a step is doing", () => {
     [{ what: "password", done: 0, total: 0 }, "Opening the archive"],
     [{ what: "speed", done: 0, total: 0 }, "Measuring the download speed"],
     [{ what: "index", done: 0, total: 0 }, "1.0 MB of the file read"],
+    // A total of 0 could not be counted.
+    [{ what: "files", done: 3, total: 0 }, "File 3"],
+    [{ what: "volumes", done: 5, total: 0 }, "Reading RAR volume 5"],
+    [{ what: "articles", done: 16, total: 0 }, "16 articles checked"],
   ])("reads %j", (work, text) => {
     expect(workText(progress({ work, bytes_read: 1_048_576 }))).toBe(text);
   });
@@ -157,6 +180,7 @@ describe("how a file is posted", () => {
       file({ packing: "7z", posted_files: 2, compressed: true, encrypted: true }),
       "7z archive, 2 volumes, compressed, encrypted",
     ],
+    [file({ packing: "zip", posted_files: 1 }), "ZIP archive, 1 volume"],
   ])("%#", (f, text) => {
     expect(packingText(f)).toBe(text);
   });

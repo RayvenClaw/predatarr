@@ -938,3 +938,33 @@ describe("the library's own address", () => {
     expect(screen.getByRole("link", { name: /Back to the NZB library/ })).toBeTruthy();
   });
 });
+
+describe("the subtitle tuner", () => {
+  const tuner = () => screen.queryByText("Subtitle timing and looks");
+
+  it("comes once a subtitle file is added to a film without subtitles of its own", async () => {
+    const user = userEvent.setup();
+    const tracks: { kind: string }[] = [];
+    const list = Object.assign(new EventTarget(), { length: 0 });
+    const add = (kind: string) => {
+      tracks.push({ kind });
+      Object.assign(list, { length: tracks.length, [tracks.length - 1]: { kind } });
+      list.dispatchEvent(new Event("addtrack"));
+    };
+    film.video = { textTracks: list };
+    setup(info("ready", ready({ subtitles: [] })));
+    await player();
+    expect(tuner()).toBeNull();
+    await user.click(screen.getByRole("button", { name: "video attached" }));
+    act(() => add("metadata"));
+    expect(tuner()).toBeNull();
+    act(() => add("subtitles"));
+    expect(tuner()).not.toBeNull();
+  });
+
+  it("is there from the start when the film has subtitles", async () => {
+    setup();
+    await player();
+    expect(tuner()).not.toBeNull();
+  });
+});

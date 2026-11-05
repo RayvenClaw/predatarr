@@ -67,7 +67,9 @@ describe("videoFamily", () => {
     expect(videoFamily("hvc1.1.6.L120.90").name).toBe("HEVC (H.265)");
     expect(videoFamily("hev1.2.4.L153.B0").who).toContain("Safari");
     expect(videoFamily("av01.0.08M.10").name).toBe("AV1");
-    expect(videoFamily("vp09.00.10.08").name).toBe("vp09.00.10.08");
+    expect(videoFamily("vp09.00.10.08").name).toBe("VP9");
+    expect(videoFamily("vp09.00.10.08").who).toContain("Firefox");
+    expect(videoFamily("dvh1.05.06").name).toBe("dvh1.05.06");
   });
 
   it("does not promise every browser for the rare H.264 profiles", () => {
@@ -86,6 +88,8 @@ describe("videoFamily", () => {
     expect(audioName("dtsh")).toBe("DTS");
     expect(audioName("dtsl")).toBe("DTS-HD Master Audio");
     expect(audioName("opus")).toBe("Opus");
+    expect(audioName("mp4a.6B")).toBe("MP3");
+    expect(audioName("mp4a.69")).toBe("MP3");
     expect(audioName("weird")).toBe("weird");
   });
 });

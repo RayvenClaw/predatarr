@@ -42,7 +42,9 @@ const SERVER_STEPS = [
 export function workText(p: Progress): string | null {
   const w = p.work;
   if (!w) return null;
-  const count = `${formatCount(w.done)} of ${formatCount(w.total)}`;
+  // A total of 0 means it could not be counted: only what is done is known then.
+  const count =
+    w.total > 0 ? `${formatCount(w.done)} of ${formatCount(w.total)}` : formatCount(w.done);
   switch (w.what) {
     case "files":
       return `File ${count}`;
@@ -91,9 +93,13 @@ function found(key: string, info: StreamInfo): string | null {
   }
 }
 
-/** How long the step `key` took, or has taken so far. */
+/**
+ * How long the step `key` took, or has taken so far. The timeline only grows: picking another file
+ * of a release opens it again, and the latest time a step began is the one that counts.
+ */
 function took(p: Progress, key: string): number | null {
-  const i = p.timeline.findIndex((t) => t.phase === key);
+  let i = p.timeline.length - 1;
+  while (i >= 0 && p.timeline[i]?.phase !== key) i--;
   const began = p.timeline[i];
   if (!began) return null;
   return (p.timeline[i + 1]?.at_ms ?? p.elapsed_ms) - began.at_ms;
@@ -206,9 +212,11 @@ export function packingText(f: NonNullable<Progress["file"]>): string {
       ? `RAR archive, ${volumes}`
       : f.packing === "7z"
         ? `7z archive, ${volumes}`
-        : f.packing === "split"
-          ? `split into ${formatCount(f.posted_files)} pieces`
-          : "plain file";
+        : f.packing === "zip"
+          ? `ZIP archive, ${volumes}`
+          : f.packing === "split"
+            ? `split into ${formatCount(f.posted_files)} pieces`
+            : "plain file";
   const flags = [f.compressed && "compressed", f.encrypted && "encrypted"].filter(Boolean);
   return [how, ...flags].join(", ");
 }

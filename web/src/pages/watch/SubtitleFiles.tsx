@@ -15,6 +15,7 @@ import {
   videoWithin,
   type SubtitleFile,
 } from "./subtitleFiles";
+import { useDismiss } from "./useDismiss";
 import s from "./Watch.module.css";
 
 export function SubtitleFiles({
@@ -35,11 +36,14 @@ export function SubtitleFiles({
   const [saved, setSaved] = useState<SubtitleFile[]>([]);
   const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const menu = useId();
   const toggle = (next: boolean) => {
     setOpen(next);
     onOpenChange(next);
   };
+
+  useDismiss(open, wrap, () => toggle(false), trigger);
 
   // Files kept with the entry come back as tracks, switched off until the viewer picks one.
   const loaded = useRef(false);
@@ -105,6 +109,7 @@ export function SubtitleFiles({
   return (
     <div ref={wrap} className={s.audioWrap} data-visible={visible || open}>
       <button
+        ref={trigger}
         type="button"
         className={s.audioBtn}
         aria-haspopup="menu"

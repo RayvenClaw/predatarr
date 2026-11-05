@@ -51,6 +51,12 @@ export function videoFamily(codec: string): VideoFamily {
       who: "current Chrome, Edge and Firefox (Safari only on recent Apple hardware)",
     };
   }
+  if (c.startsWith("vp09")) {
+    return {
+      name: "VP9",
+      who: "current Chrome, Edge and Firefox (Safari only on recent Apple hardware)",
+    };
+  }
   return { name: codec, who: "browsers that support this codec" };
 }
 
@@ -58,7 +64,8 @@ export function videoFamily(codec: string): VideoFamily {
 export function audioName(codec: string): string {
   const c = codec.toLowerCase();
   if (c.startsWith("mp4a.40")) return "AAC";
-  if (c.startsWith("mp4a.6b")) return "MP3";
+  // MPEG-1 (0x6B) and MPEG-2 (0x69) audio; layer II is refused before it gets here.
+  if (c.startsWith("mp4a.6b") || c.startsWith("mp4a.69")) return "MP3";
   if (c === "opus") return "Opus";
   if (c === "flac") return "FLAC";
   if (c === "ac-3") return "Dolby Digital (AC-3)";

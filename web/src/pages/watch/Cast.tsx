@@ -14,6 +14,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, unwrap } from "../../api/client";
 import { command, playlistText, vlcLink } from "./players";
+import { useDismiss } from "./useDismiss";
 import s from "./Watch.module.css";
 
 type Link = { url: string; http_url?: string | null; expires_at: number };
@@ -70,6 +71,8 @@ export function CastMenu({
   const [note, setNote] = useState<string | null>(null);
   const menuId = useId();
   const caster = useRef<AirPlayVideo>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const startAt = useRef(at);
   useEffect(() => {
     startAt.current = at;
@@ -92,6 +95,8 @@ export function CastMenu({
     // A fresh link each time the menu opens: the audio may have changed, and links run out.
     if (next) link.mutate();
   };
+
+  useDismiss(open, wrap, () => toggle(false), trigger);
 
   // The hidden element follows the TV: once connected it plays there from the page's time.
   useEffect(() => {
@@ -172,8 +177,13 @@ export function CastMenu({
   };
 
   return (
-    <div className={s.audioWrap} data-visible={visible || remoteState !== "disconnected"}>
+    <div
+      ref={wrap}
+      className={s.audioWrap}
+      data-visible={visible || remoteState !== "disconnected"}
+    >
       <button
+        ref={trigger}
         type="button"
         className={s.audioBtn}
         aria-haspopup="menu"

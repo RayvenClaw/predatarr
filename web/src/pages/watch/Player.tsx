@@ -19,6 +19,7 @@ type Plan = { audio: number | null; startAt: number; autoPlay: boolean };
 export function Player({
   id,
   ready,
+  playable,
   initialAudio,
   startAt,
   trying = false,
@@ -31,6 +32,8 @@ export function Player({
   id: string;
   libraryId?: number | null;
   ready: Ready;
+  /** The audio tracks this browser can decode. */
+  playable?: readonly number[];
   initialAudio: number | null;
   startAt: number;
   /** The film plays under another name ("Try anyway"): hls.js must not re-check the real one. */
@@ -87,6 +90,7 @@ export function Player({
             id={id}
             ready={ready}
             audio={plan.audio}
+            playable={playable}
             onSwitchAudio={switchAudio}
             onCanPlay={onCanPlay}
             onFrame={onFrame}

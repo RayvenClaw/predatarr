@@ -35,8 +35,8 @@ type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K
 
 /**
  * `params` (path and query) and the JSON `body`, each required when the operation needs it (a
- * body may also be optional, or not taken at all), and an optional `signal` that cancels the
- * request (pass TanStack's to every queryFn).
+ * body may also be optional, or not taken at all), an optional `signal` that cancels the
+ * request (pass TanStack's to every queryFn), and `keepalive` for one that must outlive the page.
  */
 type Init<O> = (O extends { parameters: infer X }
   ? RequiredKeys<Pick<X, keyof X & ("path" | "query")>> extends never
@@ -50,7 +50,7 @@ type Init<O> = (O extends { parameters: infer X }
       ? { body: B }
       : O extends { requestBody?: { content: { "application/json": infer B } } }
         ? { body?: B }
-        : { body?: never }) & { signal?: AbortSignal };
+        : { body?: never }) & { signal?: AbortSignal; keepalive?: boolean };
 
 type Args<O> = RequiredKeys<Init<O>> extends never ? [init?: Init<O>] : [init: Init<O>];
 
@@ -79,7 +79,13 @@ async function request(
     params,
     body,
     signal,
-  }: { params?: { path?: object; query?: object }; body?: unknown; signal?: AbortSignal } = {},
+    keepalive = false,
+  }: {
+    params?: { path?: object; query?: object };
+    body?: unknown;
+    signal?: AbortSignal;
+    keepalive?: boolean;
+  } = {},
 ): Promise<Result<unknown>> {
   const pathParams: Record<string, unknown> = { ...params?.path };
   const url = new URL(
@@ -99,6 +105,7 @@ async function request(
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: "same-origin",
       signal,
+      keepalive,
     }),
   );
   const text = response.status === 204 ? "" : await response.text();

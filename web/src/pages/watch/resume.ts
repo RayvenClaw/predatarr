@@ -58,14 +58,22 @@ export async function fetchShared(key: string): Promise<SharedPosition | null> {
   return Promise.race([asked, late]);
 }
 
-/** Tells the server; a failure only means the other devices stay a little behind. */
+/**
+ * Tells the server; a failure only means the other devices stay a little behind. `keepalive` lets
+ * the request finish after the page is gone.
+ */
 export function sharePosition(
   key: string,
   seconds: number,
   extra: { duration?: number; watched?: boolean; library?: number } = {},
+  { keepalive = false }: { keepalive?: boolean } = {},
 ) {
   void api
-    .PUT("/api/v1/positions/{key}", { params: { path: { key } }, body: { seconds, ...extra } })
+    .PUT("/api/v1/positions/{key}", {
+      params: { path: { key } },
+      body: { seconds, ...extra },
+      keepalive,
+    })
     .catch(() => {});
 }
 

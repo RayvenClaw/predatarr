@@ -6,7 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Ready } from "./codec";
 import { Player } from "./Player";
 import { waitFor } from "@testing-library/react";
+import { savePrefs } from "./langPrefs";
 import { sameCaption } from "./PlayerExtras";
+import { addTrack } from "./subtitleFiles";
 
 /** The cast menu asks the server for its link, so the player needs a query client around it. */
 const render = (ui: ReactElement) =>
@@ -252,6 +254,16 @@ describe("the audio menu", () => {
     expect(items.map((i) => i.getAttribute("aria-checked"))).toEqual(["true", "false"]);
   });
 
+  it("marks the tracks this browser cannot decode and does not switch to them", async () => {
+    const user = userEvent.setup();
+    render(<Player id="s1" ready={ready()} initialAudio={0} startAt={0} playable={[0]} />);
+    await user.click(screen.getByRole("button", { name: "Audio track" }));
+    const german = screen.getByRole("menuitemradio", { name: /Deutsch/ });
+    expect(german.textContent).toBe("Deutsch · Dolby Digital (AC-3) · stereo · cannot play here");
+    expect((german as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("menuitemradio", { name: /ENG/ }).textContent).not.toContain("cannot");
+  });
+
   it("is not offered when there is nothing to choose", () => {
     setup(ready({ audio: ready().audio.slice(0, 1) }));
     expect(screen.queryByRole("button", { name: "Audio track" })).toBeNull();
@@ -297,6 +309,40 @@ describe("the audio menu", () => {
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("menu")).toBeNull();
   });
+});
+
+describe("the cast and subtitle file menus", () => {
+  it.each([
+    ["Play on another screen", "Play on another screen"],
+    ["Add subtitles", "Add subtitles"],
+  ])(
+    "%s closes on Escape and on a press elsewhere, giving the controls back",
+    async (name, menu) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() => new Promise(() => {})),
+      );
+      const release = vi.fn();
+      const lock = vi.fn(() => release);
+      player.set({ controls: { controlsVisible: true, requestControlsLock: lock } });
+      const user = userEvent.setup();
+      setup();
+      const button = screen.getByRole("button", { name });
+      await user.click(button);
+      expect(screen.getByRole("menu", { name: menu })).toBeTruthy();
+      expect(lock).toHaveBeenCalledTimes(1);
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("menu", { name: menu })).toBeNull();
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(document.activeElement).toBe(button);
+      await user.click(button);
+      expect(screen.getByRole("menu", { name: menu })).toBeTruthy();
+      fireEvent.pointerDown(document.body);
+      expect(screen.queryByRole("menu", { name: menu })).toBeNull();
+      expect(release).toHaveBeenCalledTimes(2);
+      vi.unstubAllGlobals();
+    },
+  );
 });
 
 describe("switching the audio track", () => {
@@ -374,6 +420,54 @@ describe("switching the audio track", () => {
   });
 });
 
+describe("the subtitles to start with", () => {
+  it("picks the file's track by its place even when a saved file came in first", () => {
+    savePrefs({ audio: "", subs: "de", byAudio: {} });
+    // A file kept with the library entry, added by the page before hls.js made its tracks.
+    const video = {
+      textTracks: [],
+      addTextTrack: (kind: string, label: string, language: string) => ({
+        kind,
+        label,
+        language,
+        mode: "disabled",
+        addCue: () => {},
+      }),
+    } as unknown as HTMLVideoElement;
+    addTrack(
+      video,
+      { id: 4, language: "eng", name: "Film.en.srt", forced: false, cues: [] },
+      false,
+    );
+    const sub = (id: string, label: string, language: string) => ({
+      id,
+      kind: "subtitles",
+      label,
+      language,
+      mode: "disabled",
+    });
+    const tracks = {
+      textTrackList: [
+        sub("p1", "Film.en.srt", "eng"),
+        sub("t1", "English", "eng"),
+        sub("t2", "Deutsch", "deu"),
+      ],
+      selectSubtitlesTrack: vi.fn(),
+    };
+    player.set({ tracks });
+    const s = (index: number, language: string, name: string) => ({
+      index,
+      language,
+      name,
+      default: false,
+      forced: false,
+      external: false,
+    });
+    setup(ready({ subtitles: [s(0, "eng", "English"), s(1, "deu", "Deutsch")] }));
+    expect(tracks.selectSubtitlesTrack).toHaveBeenCalledWith("t2");
+  });
+});
+
 describe("sameCaption", () => {
   const tracks = [
     { id: "a", language: "eng", label: "English" },
@@ -437,6 +531,46 @@ describe("status, position and lock screen", () => {
     act(() => player.set({ time: { currentTime: 907, duration: 7200 } }));
     act(() => player.set({ playback: { paused: true } }));
     expect(saved()).toBe(907);
+  });
+
+  describe("the position for other devices", () => {
+    const puts = () => {
+      const seen: Request[] = [];
+      vi.stubGlobal("fetch", (r: Request) => {
+        if (r.method === "PUT") seen.push(r);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      });
+      return seen;
+    };
+    const seconds = async (r: Request | undefined) =>
+      ((await r?.clone().json()) as { seconds: number } | undefined)?.seconds;
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("goes to the server one last time when the player goes away", async () => {
+      const seen = puts();
+      player.set({ playback: { paused: false } });
+      const { unmount } = setup();
+      act(() => player.set({ time: { currentTime: 900, duration: 7200 } }));
+      act(() => player.set({ time: { currentTime: 960, duration: 7200 } }));
+      // Shared at 900; 960 waits for the next half minute.
+      expect(seen).toHaveLength(1);
+      unmount();
+      expect(seen).toHaveLength(2);
+      expect(await seconds(seen[1])).toBe(960);
+      expect(seen[1]?.keepalive).toBe(true);
+    });
+
+    it("goes to the server when the page is hidden or closed", async () => {
+      const seen = puts();
+      player.set({ playback: { paused: false } });
+      setup();
+      act(() => player.set({ time: { currentTime: 900, duration: 7200 } }));
+      act(() => player.set({ time: { currentTime: 1000, duration: 7200 } }));
+      window.dispatchEvent(new Event("pagehide"));
+      expect(seen).toHaveLength(2);
+      expect(await seconds(seen[1])).toBe(1000);
+      expect(seen[1]?.keepalive).toBe(true);
+    });
   });
 
   it("shows the release name on the lock screen and clears it again", () => {
@@ -532,6 +666,36 @@ describe("status, position and lock screen", () => {
         "10%",
         "10%",
       ]);
+    });
+
+    it("lets a slow answer finish while the film plays on, and cancels it only on leaving", async () => {
+      const signals: AbortSignal[] = [];
+      pictures.fetch.mockImplementation(
+        (_id: string, _k: number, _at: number, signal: AbortSignal) => {
+          signals.push(signal);
+          return new Promise(() => {});
+        },
+      );
+      player.set({ time: { currentTime: 2, duration: 7200 } });
+      const english = {
+        index: 0,
+        language: "eng",
+        name: "English",
+        default: true,
+        forced: false,
+        external: false,
+      };
+      const { unmount } = setup(withPictures({ image_subtitles: [english] }));
+      await waitFor(() => expect(pictures.fetch).toHaveBeenCalledTimes(2));
+      // Seconds of playback in half-second steps: the same two seconds are still being asked for.
+      for (const t of [2.1, 2.6, 3.1, 3.6]) {
+        act(() => player.set({ time: { currentTime: t, duration: 7200 } }));
+      }
+      expect(signals.slice(0, 2).map((s) => s.aborted)).toEqual([false, false]);
+      const asked = pictures.fetch.mock.calls.map((c) => Math.floor((c[2] as number) / 1000));
+      expect(new Set(asked).size).toBe(asked.length);
+      unmount();
+      expect(signals.every((s) => s.aborted)).toBe(true);
     });
 
     it("starts on the file's default or forced track", async () => {

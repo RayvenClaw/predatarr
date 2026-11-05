@@ -19,6 +19,8 @@ import { ChapterStrip, SkipButton } from "./Chapters";
 import { chapterAt, clock } from "./chapters";
 import { Pictures } from "./Pictures";
 import { SubtitleFiles } from "./SubtitleFiles";
+import { addedHere } from "./subtitleFiles";
+import { useDismiss } from "./useDismiss";
 import { chooseSubtitle, lang2, loadPrefs, rememberSubtitle, savePrefs } from "./langPrefs";
 import { savePosition, sharePosition, WATCHED_AT } from "./resume";
 import s from "./Watch.module.css";
@@ -41,7 +43,7 @@ export function sameCaption<T extends Caption & { id: string }>(
   return tracks.find((t) => t.language === want.language && t.label === want.label);
 }
 
-type Item = { index: number; label: string };
+type Item = { index: number; label: string; disabled?: boolean };
 
 /** A button over the film with a menu of tracks to choose one from (audio, image subtitles). */
 function TrackMenu({
@@ -70,37 +72,23 @@ function TrackMenu({
     onOpenChange(next);
   };
 
-  // Open: focus goes to the track in use, and a press elsewhere closes the menu, which otherwise
-  // would keep the controls locked up over the film.
+  // Open: focus goes to the track in use.
   useEffect(() => {
     if (!open) return;
     const items = wrap.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]');
     const current = wrap.current?.querySelector<HTMLElement>('[aria-checked="true"]');
     (current ?? items?.[0])?.focus();
-    const away = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) {
-        setOpen(false);
-        onOpenChange(false);
-      }
-    };
-    document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
-  }, [open, onOpenChange]);
+  }, [open]);
+  useDismiss(open, wrap, () => toggle(false), trigger);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!open) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      toggle(false);
-      trigger.current?.focus();
-      return;
-    }
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (!step) return;
     e.preventDefault();
     const items = [
-      ...(wrap.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? []),
+      ...(wrap.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not(:disabled)') ??
+        []),
     ];
     const at = items.indexOf(document.activeElement as HTMLElement);
     items[(at + step + items.length) % items.length]?.focus();
@@ -128,6 +116,7 @@ function TrackMenu({
               type="button"
               role="menuitemradio"
               aria-checked={a.index === current}
+              disabled={a.disabled}
               className={s.menuItem}
               onClick={() => {
                 toggle(false);
@@ -150,6 +139,7 @@ export function PlayerExtras({
   id,
   ready,
   audio,
+  playable,
   onSwitchAudio,
   onCanPlay,
   onFrame,
@@ -162,6 +152,8 @@ export function PlayerExtras({
   libraryId?: number | null;
   ready: Ready;
   audio: number | null;
+  /** The audio tracks this browser can decode; all of them when not given. */
+  playable?: readonly number[];
   onSwitchAudio: (audio: number, resume: Resume) => void;
   /** Enough of the film arrived to show a picture. */
   onCanPlay?: () => void;
@@ -199,24 +191,58 @@ export function PlayerExtras({
   const pending = useRef<{ rate: number; caption: Caption | null; from: string } | null>(null);
   const saved = useRef(0);
   const shared = useRef(0);
+  /** The playing time last sent to the server. */
+  const sharedAt = useRef(0);
   const duration = time?.duration ?? 0;
   const at = time?.currentTime ?? 0;
 
   // The position, every few seconds and when playback stops.
   const paused = playback?.paused ?? true;
+  const share = useCallback(
+    (seconds: number, length: number, keepalive = false) => {
+      const kept = savePosition(ready.resume_key, seconds, length, Date.now());
+      sharedAt.current = seconds;
+      sharePosition(
+        ready.resume_key,
+        kept,
+        {
+          ...(length > 0 ? { duration: Math.round(length) } : {}),
+          ...(length > 0 && seconds >= length * WATCHED_AT ? { watched: true } : {}),
+          ...(libraryId != null ? { library: libraryId } : {}),
+        },
+        { keepalive },
+      );
+    },
+    [ready.resume_key, libraryId],
+  );
   useEffect(() => {
     if (!(at > 0) || (!paused && Math.abs(at - saved.current) < SAVE_EVERY)) return;
     saved.current = at;
     const now = Date.now();
-    const kept = savePosition(ready.resume_key, at, duration, now);
-    if (!paused && now - shared.current < SHARE_EVERY_MS) return;
+    if (!paused && now - shared.current < SHARE_EVERY_MS) {
+      savePosition(ready.resume_key, at, duration, now);
+      return;
+    }
     shared.current = now;
-    sharePosition(ready.resume_key, kept, {
-      ...(duration > 0 ? { duration: Math.round(duration) } : {}),
-      ...(duration > 0 && at >= duration * WATCHED_AT ? { watched: true } : {}),
-      ...(libraryId != null ? { library: libraryId } : {}),
-    });
-  }, [at, paused, duration, ready.resume_key, libraryId]);
+    share(at, duration);
+  }, [at, paused, duration, ready.resume_key, share]);
+  // Leaving the film or closing the page sends where it stands, so that the other devices do not
+  // start up to half a minute earlier. The request outlives the page.
+  const last = useRef({ at, duration });
+  useEffect(() => {
+    last.current = { at, duration };
+  }, [at, duration]);
+  useEffect(() => {
+    const leave = () => {
+      const { at: seconds, duration: length } = last.current;
+      if (seconds > 0 && seconds !== sharedAt.current) share(seconds, length, true);
+    };
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      leave();
+    };
+  }, [share]);
 
   // The lock screen and the media notification show the release name.
   useEffect(() => {
@@ -251,10 +277,13 @@ export function PlayerExtras({
   const applied = useRef<string | null | undefined>(undefined);
   useEffect(() => {
     if (applied.current !== undefined || !select || !trackList) return;
-    const list = trackList.filter((t) => t.kind === "subtitles" || t.kind === "captions");
+    // The release's tracks only: a file added on the page (§38) can come before them.
+    const list = trackList.filter(
+      (t) => (t.kind === "subtitles" || t.kind === "captions") && !addedHere(t),
+    );
     if (list.length === 0 || list.length < ready.subtitles.length) return;
     const wanted = chooseSubtitle(ready.subtitles, audioLang, loadPrefs());
-    // The tracks of the page come in the order of the file's: the nth subtitle track is `subs/n`.
+    // The release's tracks come in the order of the file's: the nth subtitle track is `subs/n`.
     const track = wanted === undefined || wanted === null ? undefined : list[wanted];
     applied.current = wanted === undefined ? "" : (track?.id ?? null);
     if (wanted === null) select(null);
@@ -386,7 +415,14 @@ export function PlayerExtras({
           <TrackMenu
             label="Audio track"
             button="Audio"
-            items={ready.audio.map((a) => ({ index: a.index, label: audioLabel(a) }))}
+            items={ready.audio.map((a) => {
+              const cannot = playable !== undefined && !playable.includes(a.index);
+              return {
+                index: a.index,
+                label: cannot ? `${audioLabel(a)} · cannot play here` : audioLabel(a),
+                disabled: cannot,
+              };
+            })}
             current={audio}
             visible={visible}
             onPick={pick}

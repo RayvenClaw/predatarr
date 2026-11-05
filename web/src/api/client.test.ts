@@ -101,6 +101,19 @@ describe("api client", () => {
     });
   });
 
+  it("lets a request outlive the page when asked, with the same headers", async () => {
+    const seen = stubFetch();
+    await api.PUT("/api/v1/positions/{key}", {
+      params: { path: { key: "k" } },
+      body: { seconds: 60 },
+      keepalive: true,
+    });
+    await api.GET("/api/v1/targets");
+    expect(seen.map((r) => r.keepalive)).toEqual([true, false]);
+    expect(seen[0]?.headers.get("Content-Type")).toBe("application/json");
+    expect(seen[0]?.credentials).toBe("same-origin");
+  });
+
   it("passes the abort signal to fetch, and keeps an abort apart from an outage", async () => {
     const seen = stubFetch();
     const ac = new AbortController();

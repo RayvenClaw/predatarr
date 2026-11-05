@@ -206,6 +206,15 @@
   content: "✓ ";
 }
 
+.menuItem:disabled {
+  color: rgb(255 255 255 / 0.55);
+  cursor: default;
+}
+
+.menuItem:disabled:hover {
+  background: transparent;
+}
+
 .framePreview {
   display: flex;
   flex-wrap: wrap;

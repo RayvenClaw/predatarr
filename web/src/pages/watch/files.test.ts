@@ -60,5 +60,6 @@ describe("what a row says", () => {
       "in a 7z archive, encrypted",
     );
     expect(packingNote(entry("a", { packing: "split", parts: 3 }))).toBe("split into 3 pieces");
+    expect(packingNote(entry("a", { packing: "zip", parts: 1 }))).toBe("in a ZIP archive");
   });
 });

@@ -26,25 +26,38 @@ export function Pictures({
   useEffect(() => {
     have.current = loaded;
   }, [loaded]);
-  const asking = useRef(new Set<number>());
+  // One request per second asked for. The server can take seconds to answer, so a request lives
+  // on while the film plays and is cancelled only when the track goes away.
+  const asking = useRef(new Map<number, AbortController>());
+  useEffect(() => {
+    const open = asking.current;
+    return () => {
+      for (const ctrl of open.values()) ctrl.abort();
+      open.clear();
+    };
+  }, [id, track]);
   const [tick, setTick] = useState(0);
   const ms = at * 1000;
   // A bucket of the time: the effect below runs a few times a second, not on every frame.
   const bucket = Math.floor(ms / 500);
 
   useEffect(() => {
-    const ctrl = new AbortController();
     const now = Date.now();
+    const open = asking.current;
     for (const want of [ms, ms + AHEAD_MS]) {
       const key = Math.floor(want / 1000);
-      if (covered(have.current, want, now) || asking.current.has(key)) continue;
-      asking.current.add(key);
+      if (covered(have.current, want, now) || open.has(key)) continue;
+      const ctrl = new AbortController();
+      open.set(key, ctrl);
       fetchPictures(id, track, want, ctrl.signal)
-        .then((seg) => setLoaded((l) => merge(l, { ...seg, at: Date.now() }, ms)))
+        .then((seg) => {
+          if (!ctrl.signal.aborted) setLoaded((l) => merge(l, { ...seg, at: Date.now() }, ms));
+        })
         .catch(() => {})
-        .finally(() => asking.current.delete(key));
+        .finally(() => {
+          if (open.get(key) === ctrl) open.delete(key);
+        });
     }
-    return () => ctrl.abort();
     // `ms` moves every frame; its half-second bucket decides when to look again.
   }, [id, track, bucket, tick]); // oxlint-disable-line react-hooks/exhaustive-deps
 

@@ -74,9 +74,11 @@ export function packingNote(e: Entry): string | null {
       ? "in a RAR archive"
       : e.packing === "7z"
         ? "in a 7z archive"
-        : e.packing === "split"
-          ? `split into ${e.parts} pieces`
-          : null;
+        : e.packing === "zip"
+          ? "in a ZIP archive"
+          : e.packing === "split"
+            ? `split into ${e.parts} pieces`
+            : null;
   return [how, e.encrypted ? "encrypted" : null].filter(Boolean).join(", ") || null;
 }
 

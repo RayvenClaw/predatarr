@@ -390,6 +390,17 @@ function Playable({
   const [delay, setDelay] = useState(() => loadDelay(ready.resume_key));
   const [look, setLook] = useState(loadLook);
   useSubtitleTuning(video, delay, look);
+  // A file added on the page (§38) is shifted by the tuner too, also for a film without subtitles.
+  const [ownTracks, setOwnTracks] = useState(false);
+  useEffect(() => {
+    const list = video?.textTracks;
+    if (!list || typeof list.addEventListener !== "function") return;
+    const look = () =>
+      setOwnTracks(Array.from(list).some((t) => t.kind === "subtitles" || t.kind === "captions"));
+    look();
+    list.addEventListener("addtrack", look);
+    return () => list.removeEventListener("addtrack", look);
+  }, [video]);
   // Set by "Try anyway": the name this browser accepts for a film it refused (§12.2).
   const [tryAs, setTryAs] = useState<string | null>(null);
   const checked = useMemo(
@@ -500,6 +511,7 @@ function Playable({
         <Player
           id={info.id}
           ready={{ ...ready, audio: play.tracks }}
+          playable={play.playable}
           initialAudio={
             preferredAudio(play.tracks, (a) => play.playable.includes(a.index), prefs)?.index ??
             play.audio
@@ -514,7 +526,7 @@ function Playable({
         />
       </Suspense>
       <NextUp info={info} video={video} />
-      {ready.subtitles.length > 0 && (
+      {(ready.subtitles.length > 0 || ownTracks) && (
         <SubtitleTuner
           delay={delay}
           look={look}
