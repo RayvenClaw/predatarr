@@ -1089,6 +1089,35 @@ async fn bazarr_confirming_subtitles_settles_an_item_unclear_data_left_open() {
     assert_eq!(c.send(Method::PUT, &format!("/api/v1/targets/{target}"), def).await.status, StatusCode::OK);
     assert_eq!(c.get(&format!("/api/v1/items/{id}")).await.body["item"]["status"], "ok");
     assert_eq!(c.get(&format!("/api/v1/items/{id}")).await.body["waiver"]["file_source"], "bazarr");
+
+    // A save with "accept the file" off keeps Bazarr's confirmation, also with nothing else waived;
+    // removing the waiver ends it.
+    let path = format!("/api/v1/items/{id}/waiver");
+    for body in [json!({ "kinds": ["quality"], "note": "fine" }), json!({ "accept_file": false })] {
+        let put = c.send(Method::PUT, &path, body.clone()).await;
+        assert_eq!(put.status, StatusCode::OK, "{body}: {}", put.raw);
+        assert_eq!(
+            (put.body["waiver"]["file_source"].clone(), put.body["waiver"]["file_kinds"].clone()),
+            (json!("bazarr"), json!(["subtitle"])),
+            "{body}"
+        );
+        let detail = c.get(&format!("/api/v1/items/{id}")).await.body;
+        assert_eq!(detail["item"]["status"], "ok", "{body}");
+    }
+    let accept = c.send(Method::PUT, &path, json!({ "accept_file": true })).await;
+    assert_eq!(accept.body["waiver"]["file_source"], "user", "accepting the file is the person's own");
+    let put = c.send(Method::PUT, &path, json!({})).await;
+    assert!(put.body["waiver"].is_null(), "a person's accept is theirs to take back: {}", put.raw);
+    bazarr_confirms_again(&c, id).await;
+    assert_eq!(c.send(Method::DELETE, &path, json!({})).await.status, StatusCode::NO_CONTENT);
+    let detail = c.get(&format!("/api/v1/items/{id}")).await.body;
+    assert!(detail["waiver"].is_null());
+    assert_eq!(detail["item"]["status"], "unknown");
+}
+
+async fn bazarr_confirms_again(c: &Ctx, id: i64) {
+    let marked = predatarr::db::waivers::bazarr_confirms(&c.app.state.db, &[id], predatarr::now()).await.unwrap();
+    assert_eq!(marked, [id]);
 }
 
 /// SPEC §4.5: ignoring a series covers its episodes now and the ones a later sync adds, can end,

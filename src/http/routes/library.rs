@@ -64,7 +64,7 @@ impl LibraryQuery {
         };
         let q = self.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
         if q.is_some_and(|q| q.chars().count() > Q_MAX || q.chars().any(char::is_control)) {
-            return Err(ApiError::invalid("q must be at most 200 characters."));
+            return Err(ApiError::invalid("q must be at most 200 characters without control characters."));
         }
         let genre = self.genre.as_deref().map(str::trim).filter(|g| !g.is_empty());
         if genre.is_some_and(|g| g.chars().count() > 64 || g.contains(',')) {

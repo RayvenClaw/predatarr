@@ -177,6 +177,8 @@ async fn covers_are_fetched_once_per_version_and_kept_on_disk() {
         .await;
     let rid = synced(&app, "radarr", &radarr.uri()).await;
     let eng = app.send(get("/api/v1/library?q=eng%20only").cookie(&cookie)).await.body["items"][0].clone();
+    let bad = app.send(get("/api/v1/library?q=a%01b").cookie(&cookie)).await;
+    assert_eq!(bad.body["error"]["message"], "q must be at most 200 characters without control characters.");
     let id = eng["id"].as_i64().unwrap();
     let version = eng["images"]["poster"].as_str().unwrap().to_owned();
     assert_eq!(version, "638000000000000000");

@@ -81,7 +81,7 @@ pub struct MediaFileSummary {
 pub struct ReleaseSummary {
     /// What the media file chosen is.
     pub kind: String,
-    /// How it is posted: `file`, `split`, `rar` or `7z`.
+    /// How it is posted: `file`, `split`, `rar`, `7z` or `zip`.
     pub packing: &'static str,
     pub compressed: bool,
     pub encrypted: bool,
@@ -243,8 +243,9 @@ impl SessionDiag {
 #[derive(Debug, Serialize)]
 pub struct Ended {
     pub ended_at: i64,
-    /// `stopped` (the user), `idle` (reaped), `settings_changed`, `retried` (replaced by a new
-    /// start of the same release after it failed).
+    /// `stopped` (the user), `idle` (reaped), `left` (the page closed and its grace ran out),
+    /// `replaced` (a left stream freed for a new one), `settings_changed`, `retried` (replaced by
+    /// a new start of the same release after it failed).
     pub ended_by: &'static str,
     #[serde(flatten)]
     pub session: SessionDiag,

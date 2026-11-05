@@ -524,7 +524,7 @@ pub async fn list_quality_claims(
         return Err(ApiError::invalid("verdict must be agrees, lower, higher or differs."));
     }
     if q.q.as_deref().is_some_and(|t| t.chars().count() > 200 || t.chars().any(char::is_control)) {
-        return Err(ApiError::invalid("q must be at most 200 characters."));
+        return Err(ApiError::invalid("q must be at most 200 characters without control characters."));
     }
     let since = match q.days {
         Some(_) => Some(crate::now() - claim_days(q.days, 90)? * 86_400),

@@ -52,9 +52,6 @@ export function WaiverPanel({ detail }: { detail: ItemDetail }) {
     oneLine(note) === (waiver?.note ?? "") &&
     [...kinds].sort().join() === [...(waiver?.kinds ?? [])].sort().join();
   const busy = save.isPending || clear.isPending;
-  // A person's waiver has no room for Bazarr's file confirmation: saving one without accepting
-  // the file ends it.
-  const dropsBazarr = waiver?.file_source === "bazarr" && !accept && !unchanged;
   const noteError = note.length > REASON_MAX ? `At most ${REASON_MAX} characters.` : undefined;
 
   return (
@@ -62,7 +59,7 @@ export function WaiverPanel({ detail }: { detail: ItemDetail }) {
       {waiver?.file_source === "bazarr" && (
         <p className={ui.muted}>
           Bazarr has the wanted subtitles for this file; the *arr data could not show them. This
-          holds until the file changes.
+          holds until the file changes. Saving keeps it; Remove ends it too.
         </p>
       )}
       {KINDS.map((k) => (
@@ -98,12 +95,6 @@ export function WaiverPanel({ detail }: { detail: ItemDetail }) {
           />
         )}
       </Field>
-      {dropsBazarr && (
-        <p className={ui.muted}>
-          Saving replaces Bazarr's confirmation: the subtitles are judged from the *arr data again
-          unless you stop hunting subtitles or accept the file.
-        </p>
-      )}
       <div className={ui.actions}>
         <Button
           size="sm"

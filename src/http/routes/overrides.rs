@@ -133,15 +133,17 @@ pub struct WaiverIn {
     /// Kinds the hunt leaves alone for good: `quality`, `audio`, `subtitle`.
     #[serde(default)]
     pub kinds: Vec<String>,
-    /// Accept the current file as it is: it holds until the file changes.
+    /// Accept the current file as it is: it holds until the file changes. Left off, a Bazarr
+    /// confirmation of the current file stays; `DELETE` removes it with the rest.
     #[serde(default)]
     pub accept_file: bool,
     /// At most 200 characters.
     pub note: Option<String>,
 }
 
-/// Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set. Nothing
-/// waived removes the waiver. The instance is evaluated again, as after a rule change.
+/// Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set, except that a
+/// Bazarr confirmation of the current file stays unless the file is accepted. Nothing waived (and
+/// no such confirmation) removes the waiver. The instance is evaluated again, as after a rule change.
 #[utoipa::path(
     put, path = "/api/v1/items/{id}/waiver", tag = "items", params(("id" = i64, Path)), request_body = WaiverIn,
     responses((status = 200, body = WaiverState), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),

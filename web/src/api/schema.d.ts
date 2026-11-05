@@ -1859,8 +1859,9 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set. Nothing
-         *     waived removes the waiver. The instance is evaluated again, as after a rule change.
+         * Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set, except that a
+         *     Bazarr confirmation of the current file stays unless the file is accepted. Nothing waived (and
+         *     no such confirmation) removes the waiver. The instance is evaluated again, as after a rule change.
          */
         put: operations["put_waiver"];
         post?: never;
@@ -10256,7 +10257,7 @@ export interface components {
             kind: string;
             /** @description The path inside the release, `/` between folders. */
             name: string;
-            /** @description `file`, `split`, `rar` or `7z`. */
+            /** @description `file`, `split`, `rar`, `7z` or `zip`. */
             packing: string;
             /** @description Posted files it is made of (volumes of an archive, pieces of a split file). */
             parts: number;
@@ -10286,7 +10287,7 @@ export interface components {
             /** @description What its first bytes showed: `ebml`, `mp4`, `ts`, `avi` or `flv`. */
             container: string;
             encrypted: boolean;
-            /** @description `file`, `split`, `rar` or `7z`. */
+            /** @description `file`, `split`, `rar`, `7z` or `zip`. */
             packing: string;
             /** @description The posted files it is read from (every RAR volume, every split piece). */
             posted_files: number;
@@ -10470,7 +10471,7 @@ export interface components {
              * @description When it ended; absent while it runs.
              */
             ended_at?: number | null;
-            /** @description `stopped`, `idle`, `settings_changed` or `retried`; absent while it runs. */
+            /** @description `stopped`, `idle`, `left`, `replaced`, `settings_changed` or `retried`; absent while it runs. */
             ended_by?: string | null;
             /** @description The failure's stable code and the text the player showed. */
             failure_code?: string | null;
@@ -10478,7 +10479,7 @@ export interface components {
             /** @description `ok`, `degraded` or `failed`, once the release was checked. */
             health?: string | null;
             id: string;
-            /** @description How the media is posted: `file`, `split`, `rar` or `7z`. */
+            /** @description How the media is posted: `file`, `split`, `rar`, `7z` or `zip`. */
             packing?: string | null;
             /** @description `fetching_nzb`, `probing`, `checking`, `opening`, `ready`, `browse` or `failed`. */
             phase: string;
@@ -11215,7 +11216,10 @@ export interface components {
             username: string;
         };
         WaiverIn: {
-            /** @description Accept the current file as it is: it holds until the file changes. */
+            /**
+             * @description Accept the current file as it is: it holds until the file changes. Left off, a Bazarr
+             *     confirmation of the current file stays; `DELETE` removes it with the rest.
+             */
             accept_file?: boolean;
             /** @description Kinds the hunt leaves alone for good: `quality`, `audio`, `subtitle`. */
             kinds?: string[];

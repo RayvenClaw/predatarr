@@ -55,7 +55,8 @@ pub struct NewWaiver<'a> {
     pub note: Option<&'a str>,
 }
 
-/// Replace the item's waiver; nothing waived removes it. Accepting needs a file: `Ok(false)` when
+/// Replace the item's waiver; nothing waived removes it, except a Bazarr confirmation of the
+/// current file, which stays unless the file is accepted. Accepting needs a file: `Ok(false)` when
 /// the item has none (or does not exist).
 pub async fn set(db: &SqlitePool, item_id: i64, w: &NewWaiver<'_>, now: i64) -> Result<bool, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
@@ -68,13 +69,24 @@ pub async fn set(db: &SqlitePool, item_id: i64, w: &NewWaiver<'_>, now: i64) -> 
     if w.accept_file && key.is_none() {
         return Ok(false);
     }
+    // Bazarr's confirmation of the current file is not the person's to lose by leaving "accept the
+    // file" off: it stays (accepting the file replaces it, `clear` removes it, a new file ends it).
+    let bazarr: Option<i64> = sqlx::query_scalar(
+        "SELECT file_kinds FROM item_waiver WHERE item_id = ? AND file_source = 'bazarr' AND file_key IS ?",
+    )
+    .bind(item_id)
+    .bind(key.as_deref())
+    .fetch_optional(&mut *tx)
+    .await?;
+    let bazarr = bazarr.filter(|_| key.is_some() && !w.accept_file);
     let kinds = i64::from(w.kinds & WAIVABLE);
-    if kinds == 0 && !w.accept_file {
+    if kinds == 0 && !w.accept_file && bazarr.is_none() {
         sqlx::query("DELETE FROM item_waiver WHERE item_id = ?").bind(item_id).execute(&mut *tx).await?;
     } else {
-        let (file_key, file_kinds, source) = match w.accept_file {
-            true => (key, i64::from(WAIVABLE), Some("user")),
-            false => (None, 0, None),
+        let (file_key, file_kinds, source) = match (w.accept_file, bazarr) {
+            (true, _) => (key, i64::from(WAIVABLE), Some("user")),
+            (false, Some(file_kinds)) => (key, file_kinds, Some("bazarr")),
+            (false, None) => (None, 0, None),
         };
         sqlx::query(
             "INSERT INTO item_waiver (item_id, kinds, file_key, file_kinds, file_source, note, updated_at)

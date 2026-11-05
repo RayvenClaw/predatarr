@@ -1345,6 +1345,8 @@ async fn every_listed_file_keeps_what_its_name_claimed() {
         let r = q.app.send(common::get(&format!("/api/v1/queue/quality-claims?{bad}")).cookie(&cookie)).await;
         assert_eq!(r.status, 400, "{bad}: {}", r.raw);
     }
+    let r = q.app.send(common::get("/api/v1/queue/quality-claims?q=a%01b").cookie(&cookie)).await;
+    assert_eq!(r.body["error"]["message"], "q must be at most 200 characters without control characters.");
 
     // The retention job keeps the newest claims within its bound.
     assert_eq!(qdb::trim_claims(&q.app.state.db, 1, 0).await.unwrap(), 1);

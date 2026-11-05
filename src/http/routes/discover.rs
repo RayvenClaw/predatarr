@@ -680,7 +680,7 @@ pub async fn list_candidates(
     };
     let text = q.q.as_deref().map(str::trim).filter(|t| !t.is_empty());
     if text.is_some_and(|t| t.chars().count() > Q_MAX || t.chars().any(char::is_control)) {
-        return Err(ApiError::invalid("q must be at most 200 characters."));
+        return Err(ApiError::invalid("q must be at most 200 characters without control characters."));
     }
     let bound = |v: Option<i64>| match v {
         Some(k) if !(0..=21_001_232).contains(&k) => Err(ApiError::invalid("from/to must be YYYYMMDD.")),

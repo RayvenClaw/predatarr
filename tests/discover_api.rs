@@ -273,6 +273,10 @@ async fn preview_listing_and_settings() {
     }
     let long = "a".repeat(201);
     assert_eq!(c.get(&format!("/api/v1/discovery/candidates?q={long}")).await.status, StatusCode::BAD_REQUEST);
+    // A control character is refused with a message that says so, not one about the length.
+    let r = c.get("/api/v1/discovery/candidates?q=a%01b").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.body["error"]["message"], "q must be at most 200 characters without control characters.");
 
     let r = c
         .send(Method::PATCH, "/api/v1/discovery/settings", json!({ "discovery_enabled": true, "seasons_ahead": 2 }))

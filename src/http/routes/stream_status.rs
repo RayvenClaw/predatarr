@@ -25,13 +25,13 @@ pub struct StreamRow {
     pub created_at: i64,
     /// When it ended; absent while it runs.
     pub ended_at: Option<i64>,
-    /// `stopped`, `idle`, `settings_changed` or `retried`; absent while it runs.
+    /// `stopped`, `idle`, `left`, `replaced`, `settings_changed` or `retried`; absent while it runs.
     pub ended_by: Option<String>,
     /// The failure's stable code and the text the player showed.
     pub failure_code: Option<String>,
     pub failure_message: Option<String>,
     pub bytes_read: u64,
-    /// How the media is posted: `file`, `split`, `rar` or `7z`.
+    /// How the media is posted: `file`, `split`, `rar`, `7z` or `zip`.
     pub packing: Option<String>,
     /// `ok`, `degraded` or `failed`, once the release was checked.
     pub health: Option<String>,

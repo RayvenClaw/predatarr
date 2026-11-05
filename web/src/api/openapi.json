@@ -6353,7 +6353,7 @@
         "tags": [
           "items"
         ],
-        "summary": "Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set. Nothing\nwaived removes the waiver. The instance is evaluated again, as after a rule change.",
+        "summary": "Set what the hunt leaves alone for an item (SPEC §4.4), replacing what was set, except that a\nBazarr confirmation of the current file stays unless the file is accepted. Nothing waived (and\nno such confirmation) removes the waiver. The instance is evaluated again, as after a rule change.",
         "operationId": "put_waiver",
         "parameters": [
           {
@@ -29418,7 +29418,7 @@
           },
           "packing": {
             "type": "string",
-            "description": "`file`, `split`, `rar` or `7z`."
+            "description": "`file`, `split`, `rar`, `7z` or `zip`."
           },
           "parts": {
             "type": "integer",
@@ -29490,7 +29490,7 @@
           },
           "packing": {
             "type": "string",
-            "description": "`file`, `split`, `rar` or `7z`."
+            "description": "`file`, `split`, `rar`, `7z` or `zip`."
           },
           "posted_files": {
             "type": "integer",
@@ -30012,7 +30012,7 @@
               "string",
               "null"
             ],
-            "description": "`stopped`, `idle`, `settings_changed` or `retried`; absent while it runs."
+            "description": "`stopped`, `idle`, `left`, `replaced`, `settings_changed` or `retried`; absent while it runs."
           },
           "failure_code": {
             "type": [
@@ -30042,7 +30042,7 @@
               "string",
               "null"
             ],
-            "description": "How the media is posted: `file`, `split`, `rar` or `7z`."
+            "description": "How the media is posted: `file`, `split`, `rar`, `7z` or `zip`."
           },
           "phase": {
             "type": "string",
@@ -32021,7 +32021,7 @@
         "properties": {
           "accept_file": {
             "type": "boolean",
-            "description": "Accept the current file as it is: it holds until the file changes."
+            "description": "Accept the current file as it is: it holds until the file changes. Left off, a Bazarr\nconfirmation of the current file stays; `DELETE` removes it with the rest."
           },
           "kinds": {
             "type": "array",

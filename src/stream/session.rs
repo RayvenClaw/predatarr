@@ -438,7 +438,7 @@ pub struct StreamNzb {
 pub struct StreamFile {
     /// What its first bytes showed: `ebml`, `mp4`, `ts`, `avi` or `flv`.
     pub container: String,
-    /// `file`, `split`, `rar` or `7z`.
+    /// `file`, `split`, `rar`, `7z` or `zip`.
     pub packing: &'static str,
     /// Unpacked in sequence, so a seek reads its way there.
     pub compressed: bool,
@@ -538,7 +538,7 @@ pub struct StreamEntry {
     pub kind: &'static str,
     /// Posted files it is made of (volumes of an archive, pieces of a split file).
     pub parts: usize,
-    /// `file`, `split`, `rar` or `7z`.
+    /// `file`, `split`, `rar`, `7z` or `zip`.
     pub packing: &'static str,
     pub encrypted: bool,
     /// For a video: the key its position is saved under (`PUT /positions/{key}`); empty otherwise.

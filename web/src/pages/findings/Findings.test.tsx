@@ -453,7 +453,7 @@ describe("findings table actions", () => {
     });
   });
 
-  it("keeps the waiver's note and says before saving that Bazarr's confirmation goes", async () => {
+  it("keeps the waiver's note and Bazarr's confirmation on a save", async () => {
     const api = server({
       "GET /items/{id}": {
         status: 200,
@@ -485,12 +485,10 @@ describe("findings table actions", () => {
     });
     renderFindings("/findings?item=1");
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
-    expect(within(dialog).getByText(/Bazarr has the wanted subtitles/)).toBeTruthy();
+    expect(within(dialog).getByText(/Saving keeps it; Remove ends it too/)).toBeTruthy();
     const note = within(dialog).getByLabelText<HTMLInputElement>("Note (optional)");
     expect(note.value).toBe("Dub is fine");
-    expect(within(dialog).queryByText(/Saving replaces Bazarr/)).toBeNull();
     fireEvent.click(within(dialog).getByLabelText("Stop hunting quality"));
-    expect(within(dialog).getByText(/Saving replaces Bazarr/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("PUT", "/items/1/waiver")).toHaveLength(1));
     expect(api.find("PUT", "/items/1/waiver")[0]?.body).toEqual({
