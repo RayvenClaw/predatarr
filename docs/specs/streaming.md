@@ -2381,7 +2381,7 @@ file that sets `snroffststr` 1 or 2 or switches SPX or coupling on after block 0
 decoder), Firefox playing the converted track through a real sound device, Edge and Safari choosing
 the real track.
 
-## 35. Watched marks and Continue watching
+## 35. Watched marks
 
 Built on the server's positions (§24); the table `stream_position` gains `duration`, `watched` and
 `library_id` (migration 0094). Still no name anywhere: the key is the keyed digest of the file's name.
@@ -2399,17 +2399,14 @@ Built on the server's positions (§24); the table `stream_position` gains `durat
   own for an entry nobody played).
 - **Files:** `GET /stream/{id}/files` gives each video its `resume_key`, `watched` and
   `resume_seconds`, from one query; the list shows a *Watched* chip and a toggle.
-- **Library page:** a *Watched* chip or "41:12 of 2:01:30" on each row, a toggle, and a Continue
-  watching row (eight entries at most, not watched, with a position) above the list, linking to
-  `/watch/library/<id>` (§29).
-- **Dashboard:** the same row sits under the problems card (2026-11-04): `GET /api/v1/watch/continue`
-  answers up to eight unfinished entries of the principal with their name, position, length and
-  poster version (eight lookups by primary key at most), and the card is its own chunk, loaded after
-  the dashboard shows; it is absent when the list is empty or cannot be read. The names stay out of
-  the AI API, as above.
+- **Library page:** a *Watched* chip or "41:12 of 2:01:30" on each row and a toggle. No Continue
+  watching row: the list itself shows what was started.
+- **Dashboard:** no row either. `GET /api/v1/watch/continue` answers up to eight unfinished entries of the
+  principal with their name, position, length and poster version (eight lookups by primary key at
+  most). The names stay out of the AI API, as above.
 - **AI API:** `/ai/nzb-library` gains `positions` with three counts (rows, watched, tied to an
   entry); keys and names stay out.
-- **Proof:** `db::positions` tests, `tests/positions_api.rs`, `Files.test.tsx`, `NzbLibrary.test.tsx`, `ContinueCard.test.tsx`.
+- **Proof:** `db::positions` tests, `tests/positions_api.rs`, `Files.test.tsx`, `NzbLibrary.test.tsx`.
 
 ## 36. Stream limits and bandwidth caps as settings
 

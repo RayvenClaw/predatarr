@@ -30,7 +30,6 @@ import { ArrangeHint, useArrange } from "./Arrange";
 import s from "./Dashboard.module.css";
 import { DiscoveryCard, useDiscoveryShown } from "./DiscoveryCard";
 import { GettingStarted, useGuideHidden, WaitingForYou } from "./GettingStarted";
-import ContinueCard from "./ContinueCard";
 import { ProblemsCard } from "./ProblemsCard";
 import { CARD_MIN_REM, instanceCard } from "./layout";
 
@@ -262,7 +261,6 @@ export function DashboardPage() {
         />
       )}
       <ProblemsCard />
-      <ContinueCard />
       {!guideHidden && <GettingStarted onHide={hideGuide} />}
       {hasCards && <WaitingForYou />}
       {instances.data?.length === 0 && guideHidden && (

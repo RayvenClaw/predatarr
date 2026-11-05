@@ -48,7 +48,6 @@ import {
 import s from "./NzbLibrary.module.css";
 import { OwnNzbButton } from "../watch/OwnNzb";
 import { posterUrl, PosterThumb } from "./Poster";
-import { ContinueWatching } from "./ContinueWatching";
 import { PROGRESS_KEY, useProgress, where, type EntryProgress } from "./progress";
 import { useSendTargets } from "./sendTargets";
 
@@ -535,7 +534,6 @@ export function NzbLibraryPage() {
             </div>
             {move.error && <ErrorText error={move.error} />}
             {!filtering && <FolderTiles folders={inside} counts={counts} go={go} />}
-            {!filtering && <ContinueWatching entries={entries} progress={watching.data ?? []} />}
             {list}
           </div>
         </div>

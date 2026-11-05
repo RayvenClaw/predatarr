@@ -603,7 +603,7 @@ describe("what was watched", () => {
     ...over,
   });
 
-  it("shows a Continue watching row for an entry stopped part way, linking to its address", async () => {
+  it("shows where an entry stopped and a Watched chip, with no Continue watching row", async () => {
     page({
       "GET /nzb-library": { status: 200, body: [entry(), entry({ id: 2, name: "Done.Film" })] },
       "GET /watch/progress": {
@@ -611,12 +611,9 @@ describe("what was watched", () => {
         body: [progress(), progress({ library_id: 2, watched: true })],
       },
     });
-    const row = await screen.findByRole("region", { name: "Continue watching" });
-    const link = within(row).getByRole("link");
-    expect(link.getAttribute("href")).toBe("/watch/library/1");
-    expect(within(row).getByText("41:12 of 2:01:30")).toBeTruthy();
-    expect(within(row).queryByText("Done.Film")).toBeNull();
+    expect(await screen.findByText("41:12 of 2:01:30")).toBeTruthy();
     expect((await screen.findAllByText("Watched", { selector: "span" })).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("region", { name: "Continue watching" })).toBeNull();
   });
 
   it("marks an entry watched by hand", async () => {

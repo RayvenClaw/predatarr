@@ -6,9 +6,6 @@ export type EntryProgress = Schemas["EntryProgress"];
 
 export const PROGRESS_KEY = ["watch-progress"] as const;
 
-/** Entries shown in the Continue watching row. */
-export const SHELF_MAX = 8;
-
 export function useProgress() {
   return useQuery({
     queryKey: PROGRESS_KEY,
@@ -17,10 +14,6 @@ export function useProgress() {
     retry: false,
   });
 }
-
-/** Entries stopped part way, newest first (the server already orders by time). */
-export const shelf = (progress: readonly EntryProgress[]) =>
-  progress.filter((p) => !p.watched && p.seconds > 0).slice(0, SHELF_MAX);
 
 /** "41:12 of 2:01:30", or just the position when the length is not known. */
 export function where(p: Pick<EntryProgress, "seconds" | "duration">): string {
