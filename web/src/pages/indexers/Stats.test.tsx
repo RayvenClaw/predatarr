@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { useNavigate } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import { indexer } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import type { IndexerLimit, IndexerStats, StatsDay } from "./queries";
@@ -233,6 +234,7 @@ describe("indexer statistics page", () => {
         status: 200,
         body: { queries_per_day: 100, grabs_per_day: null, days: [day(0, 40, 3), day(1, 100, 9)] },
       },
+      "GET /indexers": { status: 200, body: [indexer()] },
     });
     renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
     const card = await screen.findByRole("region", { name: "Use per day" });
@@ -249,6 +251,76 @@ describe("indexer statistics page", () => {
     ]);
     expect(within(rows[0] as HTMLElement).getAllByRole("cell")[2]?.textContent).toBe("9");
     expect(api.find("GET", "/indexers/1/usage")[0]?.url.searchParams.get("days")).toBe("7");
+  });
+
+  it("compares the days only with limits that count per day", async () => {
+    const day = {
+      day_start: 1_793_577_600,
+      queries: 100,
+      cache_hits: 0,
+      stale_served: 0,
+      grabs: 9,
+      errors: 0,
+    };
+    mockApi({
+      "GET /indexers/stats": answer([stats(), quiet], { days: 7 }),
+      "GET /indexers/{id}/usage": {
+        status: 200,
+        body: { queries_per_day: 100, grabs_per_day: 5, days: [day] },
+      },
+      "GET /indexers": {
+        status: 200,
+        body: [indexer({ queries_unit: "hour", grabs_unit: "day" })],
+      },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
+    const card = await screen.findByRole("region", { name: "Use per day" });
+    const details = card.querySelector("details") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    const table = await within(card).findByRole("table", { name: "Use per day" });
+    const cells = within(within(table).getAllByRole("row")[1] as HTMLElement).getAllByRole("cell");
+    await waitFor(() => expect(cells[2]?.textContent).toBe("9 of 5 Limit reached"));
+    expect(cells[1]?.textContent).toBe("100");
+    expect(within(card).getByText(/query limit counts per hour/)).toBeTruthy();
+  });
+
+  it("adds the completeness checks and grabs served elsewhere when there are any", async () => {
+    const day = {
+      day_start: 1_793_577_600,
+      queries: 1,
+      cache_hits: 0,
+      stale_served: 0,
+      grabs: 5,
+      errors: 0,
+      grab_checks: 4,
+      grab_incomplete: 1,
+      grab_unchecked: 0,
+      grab_elsewhere: 2,
+    };
+    mockApi({
+      "GET /indexers/stats": answer([stats(), quiet], { days: 7 }),
+      "GET /indexers/{id}/usage": {
+        status: 200,
+        body: { queries_per_day: null, grabs_per_day: null, days: [day] },
+      },
+      "GET /indexers": { status: 200, body: [indexer()] },
+    });
+    renderPage(<StatsPage />, { path: "/indexers/stats?days=7&indexer=1" });
+    const card = await screen.findByRole("region", { name: "Use per day" });
+    const details = card.querySelector("details") as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    const table = await within(card).findByRole("table", { name: "Use per day" });
+    const heads = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(heads).toContain("Checked");
+    expect(heads).toContain("Incomplete");
+    expect(heads).toContain("From another indexer");
+    expect(heads).not.toContain("Unchecked");
+    const cells = within(within(table).getAllByRole("row")[1] as HTMLElement).getAllByRole("cell");
+    expect(cells.slice(-3).map((c) => c.textContent)).toEqual(["4", "1", "2"]);
   });
 
   it("leaves the days out of the hourly view", async () => {

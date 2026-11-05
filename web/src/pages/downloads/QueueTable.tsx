@@ -73,6 +73,7 @@ const QueueCells = memo(function QueueCells({ e, narrow }: { e: QueueEntry; narr
     <>
       <Chip tone={CLASS_TONE[e.class] ?? "neutral"}>{label(QUEUE_CLASS_LABEL, e.class)}</Chip>
       {e.no_progress && <Chip tone="warn">No progress</Chip>}
+      {e.left && <Chip tone="neutral">Left alone</Chip>}
     </>
   );
   const seen = <RelTime at={e.first_seen_at} />;

@@ -73,6 +73,7 @@ const SHOW = [
   "no_progress",
   "failed",
   "healthy",
+  "left",
 ] as const;
 type Show = (typeof SHOW)[number];
 const SHOW_LABEL: Record<Show, string> = {
@@ -83,6 +84,7 @@ const SHOW_LABEL: Record<Show, string> = {
   no_progress: "No progress",
   failed: QUEUE_CLASS_LABEL.failed ?? "Failed",
   healthy: QUEUE_CLASS_LABEL.healthy ?? "Downloading",
+  left: "Left alone",
 };
 
 /** How the queue table is ordered. The default shows what has waited longest first. */
@@ -134,9 +136,11 @@ const shows = (show: Show, e: QueueEntry) =>
   show === "all" ||
   (show === "attention"
     ? (e.class !== "healthy" || e.no_progress) && !e.left
-    : show === "no_progress"
-      ? e.no_progress
-      : e.class === show);
+    : show === "left"
+      ? e.left
+      : show === "no_progress"
+        ? e.no_progress
+        : e.class === show);
 
 /** Everything a search can match on one entry, lower-cased once. */
 const haystack = (e: QueueEntry) =>
@@ -353,7 +357,10 @@ export function DownloadsPage() {
     [entries.data, filter.sort],
   );
   const waiting = indexed.filter(({ e }) => (e.class !== "healthy" || e.no_progress) && !e.left);
-  const healthy = indexed.filter(({ e }) => e.class === "healthy" && !e.no_progress).length;
+  const healthy = indexed.filter(
+    ({ e }) => e.class === "healthy" && !e.no_progress && !e.left,
+  ).length;
+  const left = indexed.filter(({ e }) => e.left).length;
   const needle = filter.q.trim().toLowerCase();
   const matching = useMemo(
     () =>
@@ -363,8 +370,9 @@ export function DownloadsPage() {
     [indexed, filter.show, needle],
   );
   const filtered = filter.show !== "attention" || needle !== "";
-  // The table stays up while a filter is set, so the filter can be cleared again.
-  const showQueue = waiting.length > 0 || (filtered && indexed.length > 0);
+  // The table stays up while a filter is set, so the filter can be cleared again, and while a
+  // download is left alone, so it can be counted again.
+  const showQueue = waiting.length > 0 || left > 0 || (filtered && indexed.length > 0);
   // Healthy downloads need nothing from the user, so they do not count as something to show.
   // A list that failed or is still loading is not known to be empty.
   const nothing =
@@ -559,9 +567,15 @@ export function DownloadsPage() {
                 ? `${formatCount(matching.length)} ${matching.length === 1 ? "download" : "downloads"}`
                 : `${formatCount(matching.length)} of ${formatCount(indexed.length)} downloads match`}
             </span>
-            {filter.show === "attention" && healthy > 0 && (
+            {filter.show === "attention" && healthy + left > 0 && (
               <span className={ui.hint}>
-                {formatCount(healthy)} more downloading normally.{" "}
+                {[
+                  healthy > 0 ? `${formatCount(healthy)} more downloading normally` : "",
+                  left > 0 ? `${formatCount(left)} left alone` : "",
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                .{" "}
                 <Button size="sm" variant="ghost" onClick={() => filter.set({ show: "all" })}>
                   Show all
                 </Button>

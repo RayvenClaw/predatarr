@@ -2556,6 +2556,78 @@ describe("indexer bulk actions", () => {
   });
 });
 
+describe("indexer bulk fixes", () => {
+  const rows = () => [indexer({ id: 1, name: "Alpha" }), indexer({ id: 2, name: "Beta" })];
+
+  it("reloads the list after a stored test, which clears a backoff on the server", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: rows() },
+      "POST /indexers/test": { status: 200, body: { ok: true } },
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Test Alpha" }));
+    await screen.findByText("Test passed.");
+    await waitFor(() => expect(api.find("GET", "/indexers").length).toBeGreaterThan(1));
+  });
+
+  it("edits the pacing too, in each indexer's own unit, and checks the ranges", async () => {
+    const api = mockApi({
+      "GET /indexers": { status: 200, body: rows() },
+      "POST /indexers/bulk": (c) => ({
+        status: 200,
+        body: { changed: (c.body as { ids: number[] }).ids, links_added: 0 },
+      }),
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByLabelText("Searches per day")).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText(/^Search limit/), { target: { value: "1.5" } });
+    fireEvent.change(within(dialog).getByLabelText(/^Minimum time between requests/), {
+      target: { value: "70000" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/A whole number from 0 to 60,000/)).toBeTruthy();
+    expect(within(dialog).getByText(/A whole number from 1 to 1,000,000/)).toBeTruthy();
+    expect(api.find("POST", "/indexers/bulk")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText(/^Search limit/), { target: { value: "500" } });
+    fireEvent.change(within(dialog).getByLabelText(/^Minimum time between requests/), {
+      target: { value: "1000" },
+    });
+    fireEvent.change(within(dialog).getByLabelText(/^Requests at once/), {
+      target: { value: "3" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("POST", "/indexers/bulk")).toHaveLength(1));
+    expect(api.find("POST", "/indexers/bulk")[0]?.body).toEqual({
+      ids: [1, 2],
+      action: "edit",
+      edit: { queries_per_day: 500, min_interval_ms: 1000, max_concurrent: 3 },
+    });
+  });
+
+  it("says how many links a link to all made, and shows a failure without throwing", async () => {
+    let fail = false;
+    mockApi({
+      "GET /indexers": { status: 200, body: rows() },
+      "POST /indexers/bulk": () =>
+        fail
+          ? { status: 500, body: apiError("internal", "Something went wrong.") }
+          : { status: 200, body: { changed: [1, 2], links_added: 3 } },
+    });
+    renderPage(<IndexersPage />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Link to all instances" }));
+    expect(await screen.findByText(/3 new links/)).toBeTruthy();
+    fail = true;
+    fireEvent.click(screen.getByRole("checkbox", { name: "Choose all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enable" }));
+    expect(await screen.findByText("Something went wrong.")).toBeTruthy();
+  });
+});
+
 describe("limit units", () => {
   it("words the usage by what each limit counts over", () => {
     const base = {

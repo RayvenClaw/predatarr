@@ -15840,7 +15840,8 @@
             "format": "int64"
           },
           "enabled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Off, too, once every indexer it was given has been deleted: it then lists none, and switching\nit back on with none chosen gives it every enabled indexer."
           },
           "grabs_per_day": {
             "type": [
@@ -15864,7 +15865,7 @@
               "type": "integer",
               "format": "int64"
             },
-            "description": "Indexers it may use; empty = every enabled indexer."
+            "description": "Indexers it may use; empty = every enabled indexer. Deleted indexers drop out."
           },
           "last_used_at": {
             "type": [

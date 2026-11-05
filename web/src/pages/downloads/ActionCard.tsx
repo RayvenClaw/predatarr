@@ -306,7 +306,7 @@ export function ActionCard({
               </Button>
             }
             title="Dismiss this proposal?"
-            description="The download stays as it is, and predatarr will not propose this download again. This cannot be undone."
+            description="The download stays as it is, and predatarr will not propose this download again unless you choose Undo dismissal under Past actions."
             confirmLabel="Dismiss"
             onConfirm={() => decide.mutateAsync("dismiss")}
           />

@@ -4875,6 +4875,10 @@ export interface components {
             categories: number[];
             /** Format: int64 */
             created_at: number;
+            /**
+             * @description Off, too, once every indexer it was given has been deleted: it then lists none, and switching
+             *     it back on with none chosen gives it every enabled indexer.
+             */
             enabled: boolean;
             /** Format: int64 */
             grabs_per_day?: number | null;
@@ -4885,7 +4889,7 @@ export interface components {
             grabs_today: number;
             /** Format: int64 */
             id: number;
-            /** @description Indexers it may use; empty = every enabled indexer. */
+            /** @description Indexers it may use; empty = every enabled indexer. Deleted indexers drop out. */
             indexer_ids: number[];
             /** Format: int64 */
             last_used_at?: number | null;

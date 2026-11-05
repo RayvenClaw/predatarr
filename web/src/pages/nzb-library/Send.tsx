@@ -6,7 +6,7 @@
  */
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, ErrorText, Field, Modal, Select, ui } from "../../components/ui";
+import { Alert, Button, ErrorText, Field, Modal, Select, ui } from "../../components/ui";
 import { type Schemas } from "../../api/client";
 import { type SendTargets } from "./sendTargets";
 import s from "./NzbLibrary.module.css";
@@ -50,6 +50,9 @@ export function SendDialog({
       ),
   });
   const result = run.data;
+  // An *arr that answered but refused the release has not taken it: the dialog stays open for
+  // another try or another target.
+  const done = !!result?.ok && result.approved !== false;
   return (
     <Modal
       open
@@ -61,7 +64,7 @@ export function SendDialog({
           <Button disabled={run.isPending} onClick={onClose}>
             {result ? "Close" : "Cancel"}
           </Button>
-          {!result?.ok && (
+          {!done && (
             <Button
               variant="primary"
               busy={run.isPending}
@@ -79,7 +82,7 @@ export function SendDialog({
           <Select
             {...p}
             value={choice}
-            disabled={run.isPending || !!result?.ok}
+            disabled={run.isPending || done}
             onChange={(e) => {
               setChoice(e.target.value);
               run.reset();
@@ -115,7 +118,7 @@ export function SendDialog({
                 className={ui.input}
                 spellCheck={false}
                 value={origin}
-                disabled={run.isPending || !!result?.ok}
+                disabled={run.isPending || done}
                 onChange={(e) => setOrigin(e.target.value)}
               />
             )}
@@ -123,15 +126,21 @@ export function SendDialog({
         </>
       )}
       {result && (
-        <div className={s.sendResult} role="status">
-          <p>{result.message}</p>
-          {result.rejections.length > 0 && (
-            <ul>
-              {result.rejections.map((r) => (
-                <li key={r}>{r}</li>
-              ))}
-            </ul>
-          )}
+        <div className={s.sendResult}>
+          <Alert
+            role="status"
+            tone={done ? "ok" : result.ok ? "warn" : "danger"}
+            icon={done ? "✓" : result.ok ? "!" : "✕"}
+          >
+            <p>{result.message}</p>
+            {result.rejections.length > 0 && (
+              <ul>
+                {result.rejections.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            )}
+          </Alert>
         </div>
       )}
       <ErrorText error={run.error} />

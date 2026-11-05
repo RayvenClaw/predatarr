@@ -80,7 +80,7 @@ export function BulkBar({
           </Button>
         }
         title={`Dismiss ${plural(count, "proposal")}?`}
-        description="The downloads stay as they are, and predatarr will not propose them again. This cannot be undone."
+        description="The downloads stay as they are, and predatarr will not propose them again unless you choose Undo dismissal under Past actions."
         confirmLabel="Dismiss"
         onConfirm={() => onDecide("dismiss")}
       />

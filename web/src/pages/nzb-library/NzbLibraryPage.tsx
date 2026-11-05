@@ -173,6 +173,7 @@ function Row({
       </td>
       <td className={s.actions}>
         {check.error && <ErrorText error={check.error} />}
+        {mark.error && <ErrorText error={mark.error} />}
         <div className={s.actionButtons}>
           <Link
             className={buttonClass("primary", "sm")}
@@ -199,8 +200,10 @@ function Row({
           >
             Check
           </Button>
+          {/* Busy until the progress reloads, so a second click cannot send the opposite. */}
           <Button
             size="sm"
+            busy={mark.isPending}
             onClick={() => mark.mutate(!progress?.watched)}
             aria-label={`${progress?.watched ? "Mark unwatched" : "Mark watched"} ${entry.name}`}
           >

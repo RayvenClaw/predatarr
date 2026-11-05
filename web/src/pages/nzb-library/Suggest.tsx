@@ -42,7 +42,8 @@ export function SuggestDialog({ ids, onClose }: { ids?: number[]; onClose: () =>
   const [posters, setPosters] = useState(true);
   const [off, setOff] = useState<ReadonlySet<number>>(new Set());
   const preview = useQuery({
-    queryKey: ["nzb-library", "suggest", ids ?? "all", movies],
+    // Its own root: under the library's key every reload or cancel of the list would hit it too.
+    queryKey: ["nzb-suggest", ids ?? "all", movies],
     queryFn: ({ signal }) =>
       unwrap(
         api.POST("/api/v1/nzb-library/suggest", {

@@ -8,10 +8,11 @@ import { api, unwrap } from "../../api/client";
 import type { components } from "../../api/schema";
 import { Button, Checkbox, Confirm, ErrorText, Field, Modal, ui } from "../../components/ui";
 import { plural } from "../../lib/format";
-import { INDEXER_ERROR, indexerKeys, type Indexer } from "./queries";
+import { INDEXER_ERROR, indexerKeys, wholeError, type Indexer } from "./queries";
 import s from "./Indexers.module.css";
 
 type BulkBody = components["schemas"]["IndexerBulk"];
+type BulkResult = components["schemas"]["IndexerBulkResult"];
 
 /** A test's outcome on a row: running, passed, or the reason it failed. */
 export type TestState = { state: "running" } | { state: "ok" } | { state: "failed"; text: string };
@@ -59,19 +60,31 @@ export function TestResult({ result }: { result: TestState | undefined }) {
   return <span className={ui.fieldError}>Test failed: {result.text}</span>;
 }
 
-function useBulk(onDone: () => void) {
+function useBulk(onDone: (r: BulkResult, body: BulkBody) => void) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: BulkBody) => unwrap(api.POST("/api/v1/indexers/bulk", { body })),
-    onSuccess: () => {
+    onSuccess: (r, body) => {
       void qc.invalidateQueries({ queryKey: indexerKeys.all });
-      onDone();
+      onDone(r, body);
     },
   });
 }
 
 /** A number field's value: empty = `null`, else a whole number. */
 const parsed = (v: string) => (v.trim() === "" ? null : Number(v));
+
+/** The error of an optional whole-number field; empty keeps each indexer's own value. */
+const optionalError = (v: string, min: number, max: number) =>
+  v.trim() === "" ? undefined : wholeError(v, min, max);
+
+/** What a bulk action did, for the line under the list once the choice is cleared. */
+export function bulkText(r: BulkResult, body: BulkBody): string {
+  if (body.action !== "link_all") return "";
+  return r.links_added > 0
+    ? `Made ${plural(r.links_added, "new link")}; the instances get them on the next sync.`
+    : "Every chosen indexer was already linked to every instance.";
+}
 
 function EditModal({
   ids,
@@ -82,21 +95,36 @@ function EditModal({
   ids: number[];
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  onDone: () => void;
+  onDone: (r: BulkResult, body: BulkBody) => void;
 }) {
   const [priority, setPriority] = useState("");
   const [timeout, setTimeout] = useState("");
+  const [interval, setIntervalMs] = useState("");
+  const [concurrent, setConcurrent] = useState("");
+  const [touched, setTouched] = useState(false);
   const [queries, setQueries] = useState("");
   const [grabs, setGrabs] = useState("");
   const [clearQueries, setClearQueries] = useState(false);
   const [clearGrabs, setClearGrabs] = useState(false);
-  const bulk = useBulk(() => {
-    onDone();
+  const bulk = useBulk((r, body) => {
+    onDone(r, body);
     onOpenChange(false);
   });
+  const errors = {
+    priority: optionalError(priority, 1, 50),
+    timeout: optionalError(timeout, 5, 25),
+    interval: optionalError(interval, 0, 60_000),
+    concurrent: optionalError(concurrent, 1, 10),
+    queries: clearQueries ? undefined : optionalError(queries, 1, 1_000_000),
+    grabs: clearGrabs ? undefined : optionalError(grabs, 1, 1_000_000),
+  };
+  const invalid = Object.values(errors).some(Boolean);
+  const show = (m: string | undefined) => (touched ? m : undefined);
   const edit: NonNullable<BulkBody["edit"]> = {
     ...(parsed(priority) !== null ? { priority: parsed(priority) as number } : {}),
     ...(parsed(timeout) !== null ? { timeout_s: parsed(timeout) as number } : {}),
+    ...(parsed(interval) !== null ? { min_interval_ms: parsed(interval) as number } : {}),
+    ...(parsed(concurrent) !== null ? { max_concurrent: parsed(concurrent) as number } : {}),
     ...(clearQueries
       ? { queries_per_day: null }
       : parsed(queries) !== null
@@ -111,7 +139,8 @@ function EditModal({
   const empty = Object.keys(edit).length === 0;
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!empty) bulk.mutate({ ids, action: "edit", edit });
+    setTouched(true);
+    if (!empty && !invalid) bulk.mutate({ ids, action: "edit", edit });
   }
   const formId = "bulk-edit";
   return (
@@ -119,7 +148,7 @@ function EditModal({
       open={open}
       onOpenChange={onOpenChange}
       title={`Edit ${plural(ids.length, "indexer")}`}
-      description="Fields left empty stay as each indexer has them."
+      description="Fields left empty stay as each indexer has them. The limits count in each indexer's own unit: per day, per hour or per rolling 24 hours, as set on it."
       dirty={!empty}
       busy={bulk.isPending}
       footer={
@@ -133,54 +162,78 @@ function EditModal({
         </>
       }
     >
-      <form id={formId} className={s.form} onSubmit={submit}>
+      <form id={formId} className={s.form} onSubmit={submit} noValidate>
         <div className={s.limits}>
-          <Field label="Priority (1–50)">
+          <Field label="Priority (1–50)" error={show(errors.priority)}>
             {(p) => (
               <input
                 {...p}
                 className={ui.input}
-                type="number"
-                min={1}
-                max={50}
+                inputMode="numeric"
                 value={priority}
                 onChange={(e) => setPriority(e.target.value)}
               />
             )}
           </Field>
-          <Field label="Timeout in seconds (5–25)">
+          <Field label="Timeout in seconds (5–25)" error={show(errors.timeout)}>
             {(p) => (
               <input
                 {...p}
                 className={ui.input}
-                type="number"
-                min={5}
-                max={25}
+                inputMode="numeric"
                 value={timeout}
                 onChange={(e) => setTimeout(e.target.value)}
               />
             )}
           </Field>
-          <Field label="Searches per day">
+          <Field label="Minimum time between requests (ms)" error={show(errors.interval)}>
             {(p) => (
               <input
                 {...p}
                 className={ui.input}
-                type="number"
-                min={1}
+                inputMode="numeric"
+                value={interval}
+                onChange={(e) => setIntervalMs(e.target.value)}
+              />
+            )}
+          </Field>
+          <Field label="Requests at once (1–10)" error={show(errors.concurrent)}>
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                inputMode="numeric"
+                value={concurrent}
+                onChange={(e) => setConcurrent(e.target.value)}
+              />
+            )}
+          </Field>
+          <Field
+            label="Search limit"
+            hint="In each indexer's own unit."
+            error={show(errors.queries)}
+          >
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                inputMode="numeric"
                 disabled={clearQueries}
                 value={queries}
                 onChange={(e) => setQueries(e.target.value)}
               />
             )}
           </Field>
-          <Field label="Downloads per day">
+          <Field
+            label="Download limit"
+            hint="In each indexer's own unit."
+            error={show(errors.grabs)}
+          >
             {(p) => (
               <input
                 {...p}
                 className={ui.input}
-                type="number"
-                min={1}
+                inputMode="numeric"
                 disabled={clearGrabs}
                 value={grabs}
                 onChange={(e) => setGrabs(e.target.value)}
@@ -197,21 +250,28 @@ function EditModal({
 }
 
 /** The actions for the chosen indexers, shown while any is chosen. */
-export function BulkBar({ chosen, onDone }: { chosen: Indexer[]; onDone: () => void }) {
+export function BulkBar({
+  chosen,
+  onDone,
+}: {
+  chosen: Indexer[];
+  onDone: (r: BulkResult, body: BulkBody) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const bulk = useBulk(onDone);
   const ids = chosen.map((i) => i.id);
-  const run = (action: BulkBody["action"]) => bulk.mutateAsync({ ids, action });
+  // A failure shows below the buttons; the delete dialog awaits its own.
+  const run = (action: BulkBody["action"]) => bulk.mutate({ ids, action });
   return (
     <div className={s.bulk} role="group" aria-label="Chosen indexers">
       <span className={ui.hint}>{plural(ids.length, "indexer")} chosen</span>
-      <Button disabled={bulk.isPending} onClick={() => void run("enable")}>
+      <Button disabled={bulk.isPending} onClick={() => run("enable")}>
         Enable
       </Button>
-      <Button disabled={bulk.isPending} onClick={() => void run("disable")}>
+      <Button disabled={bulk.isPending} onClick={() => run("disable")}>
         Disable
       </Button>
-      <Button disabled={bulk.isPending} onClick={() => void run("link_all")}>
+      <Button disabled={bulk.isPending} onClick={() => run("link_all")}>
         Link to all instances
       </Button>
       <Button disabled={bulk.isPending} onClick={() => setEditing(true)}>
@@ -222,7 +282,7 @@ export function BulkBar({ chosen, onDone }: { chosen: Indexer[]; onDone: () => v
         title={`Delete ${plural(ids.length, "indexer")}?`}
         description="Their cached answers and links are removed; the instances' shared entries follow on the next sync."
         confirmLabel="Delete indexers"
-        onConfirm={() => run("delete")}
+        onConfirm={() => bulk.mutateAsync({ ids, action: "delete" })}
       />
       <ErrorText error={bulk.error} />
       {editing && <EditModal ids={ids} open onOpenChange={setEditing} onDone={onDone} />}

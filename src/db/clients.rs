@@ -22,18 +22,25 @@ pub struct ClientRow {
 }
 
 impl ClientRow {
-    pub fn allowed_indexers(&self) -> Vec<i64> {
-        serde_json::from_str(&self.indexer_ids).unwrap_or_default()
+    /// `None` when the stored list can't be read. An empty list means every indexer, so an
+    /// unreadable one must never fall back to it: it allows none.
+    pub fn allowed_indexers(&self) -> Option<Vec<i64>> {
+        serde_json::from_str(&self.indexer_ids).ok()
     }
 
-    pub fn allowed_categories(&self) -> Vec<u32> {
-        serde_json::from_str(&self.categories).unwrap_or_default()
+    /// `None` when the stored list can't be read (see `allowed_indexers`).
+    pub fn allowed_categories(&self) -> Option<Vec<u32>> {
+        serde_json::from_str(&self.categories).ok()
+    }
+
+    /// Switched on, with both of its lists readable.
+    pub fn usable(&self) -> bool {
+        self.enabled && self.allowed_indexers().is_some() && self.allowed_categories().is_some()
     }
 
     /// Whether this client may use indexer `id`.
     pub fn may_use(&self, id: i64) -> bool {
-        let list = self.allowed_indexers();
-        list.is_empty() || list.contains(&id)
+        self.usable() && self.allowed_indexers().is_some_and(|list| list.is_empty() || list.contains(&id))
     }
 }
 
@@ -135,6 +142,30 @@ pub async fn set_key(db: &SqlitePool, id: i64, key_enc: &[u8], now: i64) -> Resu
         .await?
         .rows_affected()
         > 0)
+}
+
+/// Drop ids of indexers that no longer exist from every key's list. Indexer ids can be reused, so a
+/// kept id could later open a new indexer; and an emptied list would mean every indexer, so a key
+/// left with none is switched off instead and reaches nothing until someone chooses again.
+/// Migration 0103 runs the same two statements once.
+pub async fn prune_indexers(conn: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE client_key SET enabled = 0
+         WHERE json_array_length(indexer_ids) > 0
+           AND NOT EXISTS (SELECT 1 FROM json_each(client_key.indexer_ids) j JOIN indexer i ON i.id = j.value)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE client_key SET indexer_ids = (
+            SELECT json_group_array(id) FROM (
+                SELECT i.id FROM json_each(client_key.indexer_ids) j JOIN indexer i ON i.id = j.value ORDER BY i.id))
+         WHERE EXISTS (
+            SELECT 1 FROM json_each(client_key.indexer_ids) j WHERE j.value NOT IN (SELECT id FROM indexer))",
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {

@@ -18,7 +18,7 @@ import {
 import { Sparkline } from "../../components/Sparkline";
 import { formatCount, plural } from "../../lib/format";
 import { IndexerForm } from "./IndexerForm";
-import { BulkBar, inTurns, testStored, TestResult, type TestState } from "./bulk";
+import { BulkBar, bulkText, inTurns, testStored, TestResult, type TestState } from "./bulk";
 import { LinkDialog } from "./LinkDialog";
 import { HealthChip, HealthProblem, usageText } from "./Health";
 import {
@@ -162,6 +162,7 @@ function IndexerRow({
 }
 
 export function IndexersPage() {
+  const qc = useQueryClient();
   const list = useIndexers({ poll: true });
   const week = useIndexerWeek();
   const weeks = new Map(week.data?.indexers.map((w) => [w.id, w]));
@@ -172,9 +173,13 @@ export function IndexersPage() {
   const [tests, setTests] = useState<ReadonlyMap<number, TestState>>(new Map());
   const [testingAll, setTestingAll] = useState(false);
   const setTest = (id: number, t: TestState) => setTests((m) => new Map(m).set(id, t));
+  const [bulkNote, setBulkNote] = useState("");
   const test = async (ix: Indexer) => {
     setTest(ix.id, { state: "running" });
-    setTest(ix.id, await testStored(ix));
+    const r = await testStored(ix);
+    setTest(ix.id, r);
+    // A passed test of the stored connection clears its backoff and a refused key on the server.
+    if (r.state === "ok") void qc.invalidateQueries({ queryKey: indexerKeys.all });
   };
   async function testAll() {
     setTestingAll(true);
@@ -253,7 +258,18 @@ export function IndexersPage() {
               Choose all
             </label>
           </div>
-          {picked.length > 0 && <BulkBar chosen={picked} onDone={() => setChosen(new Set())} />}
+          {picked.length > 0 && (
+            <BulkBar
+              chosen={picked}
+              onDone={(r, body) => {
+                setChosen(new Set());
+                setBulkNote(bulkText(r, body));
+              }}
+            />
+          )}
+          <span className={bulkNote ? ui.hint : "visually-hidden"} role="status">
+            {bulkNote}
+          </span>
           <ul className={ui.list} aria-label="Indexer list">
             {list.data.map((ix) => (
               <IndexerRow

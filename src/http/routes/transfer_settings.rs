@@ -439,13 +439,14 @@ pub async fn export_clients(st: &AppState) -> Result<Vec<BackupClient>, ApiError
         .await?
         .into_iter()
         .map(|r| {
-            let ids = r.allowed_indexers();
+            let usable = r.usable();
+            let ids = r.allowed_indexers().unwrap_or_default();
             let indexers: Vec<String> = ids.iter().filter_map(|i| names.get(i).cloned()).collect();
             // Ids of deleted indexers can't be named: a client that named only those exports switched
-            // off, as an empty list would mean every indexer.
-            let enabled = r.enabled && (ids.is_empty() || !indexers.is_empty());
+            // off, as an empty list would mean every indexer. So does one whose lists can't be read.
+            let enabled = usable && (ids.is_empty() || !indexers.is_empty());
             BackupClient {
-                categories: r.allowed_categories(),
+                categories: r.allowed_categories().unwrap_or_default(),
                 name: r.name,
                 enabled,
                 indexers,

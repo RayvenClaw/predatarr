@@ -35,6 +35,7 @@ import {
   CALL_KIND_TEXT,
   FAILURE_TEXT,
   useIndexerStats,
+  useIndexers,
   type IndexerStats,
   type StatsDay,
 } from "./queries";
@@ -244,8 +245,35 @@ function againstLimit(used: number, limit: number | null | undefined) {
   );
 }
 
-/** Each UTC day of the range against the indexer's own daily limits, newest first. */
+/** Columns of grab checks (spec §5.8) and grabs served by another indexer (§5.9), shown only
+ *  for a range where one of them happened. */
+const GRAB_COLUMNS = [
+  {
+    key: "grab_checks",
+    label: "Checked",
+    text: "Checked: Usenet releases checked for completeness",
+  },
+  { key: "grab_incomplete", label: "Incomplete", text: "Incomplete: refused as incomplete" },
+  { key: "grab_unchecked", label: "Unchecked", text: "Unchecked: let through without an answer" },
+  {
+    key: "grab_elsewhere",
+    label: "From another indexer",
+    text: "From another indexer: over the download limit, served by another linked indexer",
+  },
+] as const;
+
+/** How a limit that does not count per calendar day counts, for the note under the table. */
+const OTHER_UNIT: Record<string, string> = {
+  hour: "per hour",
+  rolling: "per rolling 24 hours",
+};
+
+/**
+ * Each UTC day of the range against the indexer's own daily limits, newest first. A limit
+ * set per hour or per rolling 24 hours is not compared with a calendar day.
+ */
 function UsageTable({ id, days }: { id: number; days: number }) {
+  const ix = useIndexers().data?.find((x) => x.id === id);
   const usage = useQuery({
     queryKey: ["indexer-usage", id, days],
     queryFn: ({ signal }) =>
@@ -268,6 +296,18 @@ function UsageTable({ id, days }: { id: number; days: number }) {
   }
   const u = usage.data;
   const rows = [...u.days].reverse();
+  const grabCols = GRAB_COLUMNS.filter((c) => rows.some((d) => d[c.key] > 0));
+  const perDay = (unit: string | undefined) => ix !== undefined && unit === "day";
+  const queryLimit = perDay(ix?.queries_unit) ? u.queries_per_day : null;
+  const grabLimit = perDay(ix?.grabs_unit) ? u.grabs_per_day : null;
+  const notes = [
+    u.queries_per_day != null && ix && OTHER_UNIT[ix.queries_unit]
+      ? `The query limit counts ${OTHER_UNIT[ix.queries_unit]}`
+      : "",
+    u.grabs_per_day != null && ix && OTHER_UNIT[ix.grabs_unit]
+      ? `The download limit counts ${OTHER_UNIT[ix.grabs_unit]}`
+      : "",
+  ].filter(Boolean);
   if (rows.length === 0) return <EmptyState title="Nothing used this indexer in this period" />;
   return (
     <div className={ui.tableWrap}>
@@ -286,21 +326,37 @@ function UsageTable({ id, days }: { id: number; days: number }) {
             <th scope="col" className={ui.num}>
               Failed
             </th>
+            {grabCols.map((c) => (
+              <th key={c.key} scope="col" className={ui.num}>
+                {c.label}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
           {rows.map((d) => (
             <tr key={d.day_start}>
               <td>{formatCalendarDate(d.day_start)}</td>
-              <td>{againstLimit(d.queries, u.queries_per_day)}</td>
-              <td>{againstLimit(d.grabs, u.grabs_per_day)}</td>
+              <td>{againstLimit(d.queries, queryLimit)}</td>
+              <td>{againstLimit(d.grabs, grabLimit)}</td>
               <td className={ui.num}>{formatCount(d.cache_hits)}</td>
               <td className={ui.num}>{formatCount(d.stale_served)}</td>
               <td className={ui.num}>{formatCount(d.errors)}</td>
+              {grabCols.map((c) => (
+                <td key={c.key} className={ui.num}>
+                  {formatCount(d[c.key])}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>
       </Table>
+      {grabCols.length > 0 && <p className={ui.hint}>{grabCols.map((c) => c.text).join(". ")}.</p>}
+      {notes.length > 0 && (
+        <p className={ui.hint}>
+          {notes.join("; ")}, so the days are not compared with {notes.length > 1 ? "them" : "it"}.
+        </p>
+      )}
     </div>
   );
 }

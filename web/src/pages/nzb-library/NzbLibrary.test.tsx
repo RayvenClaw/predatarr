@@ -631,6 +631,27 @@ describe("what was watched", () => {
   });
 });
 
+describe("the Watched toggle", () => {
+  it("sends one change at a time and shows a failure", async () => {
+    let answer: (r: { status: number; body?: unknown }) => void = () => {};
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry()] },
+      "PUT /nzb-library/{id}/watched": () =>
+        new Promise((r) => {
+          answer = r;
+        }),
+    });
+    const button = await screen.findByRole("button", { name: `Mark watched ${entry().name}` });
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
+    fireEvent.click(button);
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/1/watched")).toHaveLength(1));
+    answer({ status: 500, body: apiError("internal", "Could not save that.") });
+    expect(await screen.findByText("Could not save that.")).toBeTruthy();
+    expect(api.find("PUT", "/nzb-library/1/watched")).toHaveLength(1);
+  });
+});
+
 describe("whether a saved NZB is still on Usenet", () => {
   it("shows what the last check found and an age hint for one never checked", async () => {
     page({
@@ -735,6 +756,9 @@ describe("suggested names", () => {
       "textContent",
       expect.stringContaining("1 entry renamed"),
     );
+    // Reloading the library after the apply does not work the preview out again.
+    await waitFor(() => expect(api.find("GET", "/nzb-library").length).toBeGreaterThan(1));
+    expect(api.find("POST", "/nzb-library/suggest")).toHaveLength(1);
   });
 
   it("asks about one entry from its row", async () => {
@@ -825,5 +849,10 @@ describe("sending a release on", () => {
     expect(api.find("POST", "/nzb-library/1/send")[0]?.body).toEqual({
       target: { kind: "arr", id: 2, origin: null },
     });
+    // A refusal is not done: it can be sent again, or elsewhere, and it reads as a warning.
+    expect(within(dialog).getByRole("button", { name: "Send" })).toBeTruthy();
+    expect(within(dialog).getByLabelText("Send to")).toHaveProperty("disabled", false);
+    const status = within(dialog).getByRole("status");
+    expect(status.className).toMatch(/tone-warn/);
   });
 });

@@ -39,6 +39,13 @@ function useClients() {
 /** A whole number, or null for an empty or bad box. */
 const whole = (v: string) => (/^\d{1,7}$/.test(v.trim()) ? Number(v) : null);
 
+/** The ids of a key that still name an indexer, and how many name a deleted one. */
+function liveIds(ids: number[], indexers: { id: number }[] | undefined) {
+  if (!indexers) return { live: ids, deleted: 0 };
+  const live = ids.filter((id) => indexers.some((ix) => ix.id === id));
+  return { live, deleted: ids.length - live.length };
+}
+
 /** Category ids typed as `2000, 5000`; null when something else is in the box. */
 function categoryIds(v: string): number[] | null {
   const parts = v
@@ -63,6 +70,10 @@ function ClientForm({
   const [name, setName] = useState(client?.name ?? "");
   const [enabled, setEnabled] = useState(client?.enabled ?? true);
   const [chosen, setChosen] = useState<number[]>(client?.indexer_ids ?? []);
+  // A deleted indexer stays on a key until it is saved; it cannot be ticked and the server
+  // refuses it, so it is left out of the save.
+  const kept = liveIds(chosen, indexers.data).live;
+  const was = liveIds(client?.indexer_ids ?? [], indexers.data);
   const [cats, setCats] = useState((client?.categories ?? []).join(", "));
   const [seeders, setSeeders] = useState(String(client?.min_seeders ?? 0));
   const [perMinute, setPerMinute] = useState(String(client?.requests_per_minute ?? 60));
@@ -88,7 +99,7 @@ function ClientForm({
   const body = () => ({
     name: name.trim(),
     enabled,
-    indexer_ids: chosen,
+    indexer_ids: kept,
     categories: ids ?? [],
     min_seeders: sd ?? 0,
     requests_per_minute: pm ?? 60,
@@ -150,6 +161,13 @@ function ClientForm({
         <Checkbox label="Use this client" checked={enabled} onChange={setEnabled} />
         <fieldset className={s.stack}>
           <legend className={ui.hint}>Indexers it may use (none ticked: all enabled ones)</legend>
+          {was.deleted > 0 && (
+            <p className={ui.hint}>
+              {was.live.length === 0
+                ? "Every indexer this key was limited to has been deleted, so it reaches no indexer now. Saving with none ticked opens all enabled indexers to it."
+                : `${plural(was.deleted, "deleted indexer")} ${was.deleted === 1 ? "is" : "are"} no longer on this key; saving removes ${was.deleted === 1 ? "it" : "them"} from its list.`}
+            </p>
+          )}
           {(indexers.data ?? []).map((ix) => (
             <Checkbox
               key={ix.id}
@@ -252,14 +270,22 @@ function KeyDialog({
 
 function ClientRow({
   c,
+  indexers,
   onEdit,
   onKey,
 }: {
   c: Client;
+  indexers: { id: number }[] | undefined;
   onEdit: () => void;
   onKey: (made: { client: Client; key: string }) => void;
 }) {
   const qc = useQueryClient();
+  const { live, deleted } = liveIds(c.indexer_ids, indexers);
+  const reach = !c.indexer_ids.length
+    ? "All indexers"
+    : !live.length
+      ? "No indexers: all deleted"
+      : plural(live.length, "indexer") + (deleted ? ` (${deleted} deleted)` : "");
   const rotate = useMutation({
     mutationFn: () =>
       unwrap(api.POST("/api/v1/client-keys/{id}/rotate", { params: { path: { id: c.id } } })),
@@ -282,7 +308,7 @@ function ClientRow({
             <span className={ui.rowMeta}>
               {!c.enabled && <Chip tone="neutral">Off</Chip>}
               <span className={ui.hint}>
-                {c.indexer_ids.length ? plural(c.indexer_ids.length, "indexer") : "All indexers"}
+                {reach}
                 {c.categories.length ? ` · categories ${c.categories.join(", ")}` : ""}
               </span>
             </span>
@@ -336,6 +362,7 @@ function ClientRow({
 
 export function ClientsPage() {
   const list = useClients();
+  const indexers = useIndexers();
   const [editing, setEditing] = useState<Client | "new" | null>(null);
   const [made, setMade] = useState<{ client: Client; key: string } | null>(null);
   return (
@@ -364,7 +391,13 @@ export function ClientsPage() {
       {list.data && list.data.length > 0 && (
         <ul className={ui.list} aria-label="Client list">
           {list.data.map((c) => (
-            <ClientRow key={c.id} c={c} onEdit={() => setEditing(c)} onKey={setMade} />
+            <ClientRow
+              key={c.id}
+              c={c}
+              indexers={indexers.data}
+              onEdit={() => setEditing(c)}
+              onKey={setMade}
+            />
           ))}
         </ul>
       )}

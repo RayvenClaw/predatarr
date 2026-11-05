@@ -23,18 +23,22 @@ export function Summary({
   /** Whether the server pushes changes; otherwise the page polls. */
   live: boolean;
 }) {
-  const count = (c: string) => entries.filter((e) => e.class === c).length;
+  // A download you chose to leave alone is counted on its own, not as stalled or failed.
+  const kept = entries.filter((e) => !e.left);
+  const left = entries.length - kept.length;
+  const count = (c: string) => kept.filter((e) => e.class === c).length;
   const stats: Stat[] = [
     { label: "to review", value: proposals, tone: "warn" },
     { label: "waiting for import", value: count("import_wait"), tone: "info" },
     { label: "stalled", value: count("stalled"), tone: "warn" },
-    { label: "no progress", value: entries.filter((e) => e.no_progress).length, tone: "warn" },
+    { label: "no progress", value: kept.filter((e) => e.no_progress).length, tone: "warn" },
     { label: "failed", value: count("failed"), tone: "danger" },
     {
       label: "downloading",
-      value: entries.filter((e) => e.class === "healthy" && !e.no_progress).length,
+      value: kept.filter((e) => e.class === "healthy" && !e.no_progress).length,
       tone: "neutral",
     },
+    ...(left > 0 ? [{ label: "left alone", value: left, tone: "neutral" as const }] : []),
   ];
   return (
     <div className={s.summary} role="group" aria-label="Queue summary">

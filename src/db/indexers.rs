@@ -104,6 +104,11 @@ pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer ORDER BY name"))).fetch_all(db).await
 }
 
+/// Every indexer's id.
+pub async fn ids(db: &SqlitePool) -> Result<Vec<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM indexer ORDER BY id").fetch_all(db).await
+}
+
 pub async fn get(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<IndexerRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer WHERE id = ?")))
         .bind(id)
@@ -253,10 +258,17 @@ pub async fn update_in(
     Ok(())
 }
 
-/// Delete an indexer. Its cache goes first, in batches (see `update`).
+/// Delete an indexer. Its cache goes first, in batches (see `update`); client keys forget its id in
+/// the same transaction as the delete (see `clients::prune_indexers`).
 pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     cache_purge(db, Some(id), None).await?;
-    Ok(sqlx::query("DELETE FROM indexer WHERE id = ?").bind(id).execute(db).await?.rows_affected() > 0)
+    let mut tx = super::begin_write(db).await?;
+    let gone = sqlx::query("DELETE FROM indexer WHERE id = ?").bind(id).execute(&mut *tx).await?.rows_affected() > 0;
+    if gone {
+        super::clients::prune_indexers(&mut tx).await?;
+    }
+    tx.commit().await?;
+    Ok(gone)
 }
 
 // ---- health --------------------------------------------------------------------------------

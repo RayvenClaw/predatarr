@@ -303,7 +303,7 @@ describe("downloads page", () => {
     expect(api.find("POST", "/queue/actions/7/approve")).toHaveLength(0);
   });
 
-  it("asks before dismissing, since predatarr never proposes that download again", async () => {
+  it("asks before dismissing, and names how to take it back", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [on()] },
       "GET /queue/actions": (c) => ({
@@ -319,7 +319,9 @@ describe("downloads page", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Dismiss this proposal?" });
     expect(dialog.textContent).toContain("will not propose this download again");
-    expect(dialog.textContent).toContain("cannot be undone");
+    // Past actions offer Undo dismissal, so the dialog does not call it final.
+    expect(dialog.textContent).not.toContain("cannot be undone");
+    expect(dialog.textContent).toContain("Undo dismissal under Past actions");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(0);
@@ -1418,6 +1420,7 @@ describe("downloads page", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Dismiss selected" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Dismiss 3 proposals?" });
+    expect(dialog.textContent).toContain("Undo dismissal under Past actions");
     fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(api.find("POST", "/queue/actions/7/dismiss")).toHaveLength(1));
     expect(api.find("POST", "/queue/actions/5/dismiss")).toHaveLength(1);
@@ -1458,6 +1461,56 @@ describe("downloads page", () => {
     // A download with an open proposal is decided on its card, not here.
     fireEvent.click(within(rows[1] as HTMLElement).getByText("Proposed"));
     expect(screen.getAllByRole("button", { name: "Leave it" })).toHaveLength(1);
+  });
+
+  it("offers import and remove only while the instance can run them", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [{ ...on(), paused_reason: "manual" }] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [entry(1, { title: "Quiet" })] },
+      "POST /queue/entries/{instance}/{queue_id}/decide": { status: 200, body: null },
+    });
+    renderDownloads();
+    const rows = await queueRows();
+    fireEvent.click(within(rows[0] as HTMLElement).getByText("Quiet"));
+    const importBtn = (await screen.findByRole("button", {
+      name: "Import anyway",
+    })) as HTMLButtonElement;
+    expect(importBtn.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Remove" }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(screen.getByText(/Resume or enable Radarr to import or remove it/)).toBeTruthy();
+    // Leaving it alone needs no scan, so it stays.
+    fireEvent.click(screen.getByRole("button", { name: "Leave it" }));
+    await waitFor(() => expect(api.find("POST", "/queue/entries/1/1/decide")).toHaveLength(1));
+  });
+
+  it("keeps downloads left alone findable, marked and out of the counts", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": {
+        status: 200,
+        body: [
+          entry(1, { title: "Parked", class: "stalled", left: true }),
+          entry(2, { title: "Flowing", class: "healthy", note: null }),
+        ],
+      },
+    });
+    renderDownloads();
+    const summary = await screen.findByRole("group", { name: "Queue summary" });
+    expect(within(summary).getByText(/stalled/).textContent).toContain("0");
+    expect(within(summary).getByText(/left alone/).textContent).toContain("1");
+    // Nothing needs attention, but the queue stays up so the parked one can be counted again.
+    expect(await screen.findByText(/1 left alone/)).toBeTruthy();
+    fireEvent.change(screen.getByRole("combobox", { name: "Show" }), {
+      target: { value: "left" },
+    });
+    const rows = await queueRows();
+    expect(rows).toHaveLength(1);
+    expect(within(rows[0] as HTMLElement).getByText("Parked")).toBeTruthy();
+    expect(within(rows[0] as HTMLElement).getByText("Left alone")).toBeTruthy();
   });
 
   it("takes a dismissal back from the history", async () => {

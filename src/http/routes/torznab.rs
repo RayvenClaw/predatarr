@@ -1208,7 +1208,7 @@ async fn client_authorize(
     let dummy = [0u8; 64];
     let exp: &[u8] = plain.as_ref().map_or(&dummy[..], |k| k.as_slice());
     let same: bool = exp.ct_eq(presented.unwrap_or("").as_bytes()).into();
-    let Some(client) = client.filter(|c| same && plain.is_some() && c.enabled) else {
+    let Some(client) = client.filter(|c| same && plain.is_some() && c.usable()) else {
         return Err(client_denied(st, client_id, ip));
     };
     if indexer_id < 1 || !client.may_use(indexer_id) {
@@ -1267,7 +1267,8 @@ async fn client_api(
     let clear = crate::http::arrived_in_clear(&st, &parts.extensions);
     let Some(origin) = origin(&st, &parts.headers, clear) else { return param_error(ParamError::Invalid) };
     let torrent = ix.protocol == "torrent";
-    let allowed = client.allowed_categories();
+    // `client_authorize` let only a client with readable lists through.
+    let Some(allowed) = client.allowed_categories() else { return *client_denied(&st, client.id, ip) };
     let log = |kind: &'static str, canon: String, origin: &'static str, error: Option<&'static str>, n: usize| {
         let mut r = client_row(&ix, kind, Some(canon), None);
         r.origin = origin;
@@ -1337,8 +1338,7 @@ async fn client_download(
         Err(LinkRefused::Expired { .. }) => return gone(),
     };
     // The link is the credential, as for an *arr (§5.1); the client must still exist, be on, and may use the indexer.
-    let client =
-        crate::db::clients::get(&st.db, client_id).await.ok().flatten().filter(|c| c.enabled && c.may_use(indexer_id));
+    let client = crate::db::clients::get(&st.db, client_id).await.ok().flatten().filter(|c| c.may_use(indexer_id));
     let ix = db::get(&st.db, indexer_id).await.ok().flatten().filter(|i| i.enabled);
     let (Some(client), Some(ix)) = (client, ix) else { return gone() };
     let log = |origin: &'static str, error: Option<&'static str>| {

@@ -163,3 +163,89 @@ async fn calls_are_logged_as_the_client_and_keys_are_managed_safely() {
     assert_eq!(dup.status, StatusCode::CONFLICT);
     assert_eq!(s.app.send(post("/api/v1/client-keys", json!({ "name": "y" }))).await.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn deleting_an_indexer_takes_it_off_every_key_and_never_widens_one() {
+    let s = setup().await;
+    let add = |name: &'static str| {
+        let body = json!({ "name": name, "protocol": "torrent", "base_url": s.upstream.uri(), "allow_http": true, "api_key": UPSTREAM_KEY });
+        s.app.send(post("/api/v1/indexers", body).cookie(&s.cookie))
+    };
+    let second = add("second").await;
+    assert_eq!(second.status, StatusCode::CREATED, "{}", second.raw);
+    let second = second.body["id"].as_i64().unwrap();
+    let (both, both_key) = create(&s, json!({ "name": "both", "indexer_ids": [s.indexer, second] })).await;
+    let (only, only_key) = create(&s, json!({ "name": "only", "indexer_ids": [second] })).await;
+
+    let gone = s.app.send(req(Method::DELETE, &format!("/api/v1/indexers/{second}")).cookie(&s.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.raw);
+    let listed = s.app.send(get("/api/v1/client-keys").cookie(&s.cookie)).await;
+    let find = |id: i64| listed.body.as_array().unwrap().iter().find(|x| x["id"] == id).unwrap().clone();
+    assert_eq!((find(both)["indexer_ids"].clone(), find(both)["enabled"].clone()), (json!([s.indexer]), json!(true)));
+    // Left with none, the key is switched off: an empty list would have meant every indexer.
+    assert_eq!((find(only)["indexer_ids"].clone(), find(only)["enabled"].clone()), (json!([]), json!(false)));
+    assert_eq!(s.app.send(get(&url(only, s.indexer, SEARCH, &only_key))).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.app.send(get(&url(both, s.indexer, SEARCH, &both_key))).await.status, StatusCode::OK);
+    // What the list shows saves back.
+    let saved = put(&s, both, json!({ "name": "both", "indexer_ids": find(both)["indexer_ids"] })).await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.raw);
+
+    // A new indexer may get the old id; neither key reaches it.
+    let third = add("third").await;
+    assert_eq!(third.status, StatusCode::CREATED, "{}", third.raw);
+    let third = third.body["id"].as_i64().unwrap();
+    assert_eq!(s.app.send(get(&url(both, third, SEARCH, &both_key))).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.app.send(get(&url(only, third, SEARCH, &only_key))).await.status, StatusCode::UNAUTHORIZED);
+
+    // Ids of deleted indexers already in the database are left out of the list, and a key that named
+    // only those reads as off.
+    sqlx::query("UPDATE client_key SET indexer_ids = ? WHERE id = ?")
+        .bind(format!("[{}, 9999]", s.indexer))
+        .bind(both)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE client_key SET indexer_ids = '[9999]', enabled = 1 WHERE id = ?")
+        .bind(only)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    let listed = s.app.send(get("/api/v1/client-keys").cookie(&s.cookie)).await;
+    let find = |id: i64| listed.body.as_array().unwrap().iter().find(|x| x["id"] == id).unwrap().clone();
+    assert_eq!(find(both)["indexer_ids"], json!([s.indexer]), "{}", listed.raw);
+    assert_eq!((find(only)["indexer_ids"].clone(), find(only)["enabled"].clone()), (json!([]), json!(false)));
+    // The next delete prunes them from the database too (the same statements as migration 0103).
+    s.app.send(req(Method::DELETE, &format!("/api/v1/indexers/{third}")).cookie(&s.cookie)).await;
+    let rows: Vec<(i64, String, bool)> = sqlx::query_as("SELECT id, indexer_ids, enabled FROM client_key ORDER BY id")
+        .fetch_all(&s.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(rows, vec![(both, format!("[{}]", s.indexer), true), (only, "[]".to_owned(), false)]);
+}
+
+#[tokio::test]
+async fn a_key_whose_stored_lists_cannot_be_read_reaches_nothing() {
+    let s = setup().await;
+    let (c, key) = create(&s, json!({ "name": "cross-seed", "indexer_ids": [s.indexer] })).await;
+    let (d, dkey) = create(&s, json!({ "name": "autobrr", "indexer_ids": [] })).await;
+    assert_eq!(s.app.send(get(&url(c, s.indexer, SEARCH, &key))).await.status, StatusCode::OK);
+    // An empty list means every indexer; a list that can't be read must not fall back to it.
+    for (col, id) in [("indexer_ids", c), ("categories", d)] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("UPDATE client_key SET {col} = 'not json' WHERE id = ?")))
+            .bind(id)
+            .execute(&s.app.state.db)
+            .await
+            .unwrap();
+    }
+    for (id, k) in [(c, &key), (d, &dkey)] {
+        for ix in [s.indexer, s.indexer + 1] {
+            let r = s.app.send(get(&url(id, ix, SEARCH, k))).await;
+            assert_eq!(r.status, StatusCode::UNAUTHORIZED, "client {id} on indexer {ix}: {}", r.raw);
+        }
+    }
+    let list = s.app.send(get("/api/v1/client-keys").cookie(&s.cookie)).await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
+    for k in list.body.as_array().unwrap() {
+        assert_eq!(k["enabled"], json!(false), "{k}");
+    }
+}

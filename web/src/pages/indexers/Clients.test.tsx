@@ -110,4 +110,35 @@ describe("client keys page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete client" }));
     await waitFor(() => expect(api.find("DELETE", "/client-keys/4")).toHaveLength(1));
   });
+  it("drops deleted indexers from a key before saving, and says so", async () => {
+    const api = mockApi({
+      "GET /client-keys": { status: 200, body: [client({ indexer_ids: [1, 9] })] },
+      "GET /indexers": { status: 200, body: [indexer()] },
+      "PUT /client-keys/{id}": { status: 204 },
+    });
+    renderPage(<ClientsPage />);
+    const list = await screen.findByRole("list", { name: "Client list" });
+    expect(await within(list).findByText(/1 indexer \(1 deleted\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit cross-seed" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/1 deleted indexer is no longer on this key/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/client-keys/4")).toHaveLength(1));
+    expect(api.find("PUT", "/client-keys/4")[0]?.body).toMatchObject({ indexer_ids: [1] });
+  });
+
+  it("warns when every indexer of a key was deleted", async () => {
+    mockApi({
+      "GET /client-keys": { status: 200, body: [client({ indexer_ids: [9] })] },
+      "GET /indexers": { status: 200, body: [indexer()] },
+    });
+    renderPage(<ClientsPage />);
+    const list = await screen.findByRole("list", { name: "Client list" });
+    expect(await within(list).findByText(/No indexers: all deleted/)).toBeTruthy();
+    expect(within(list).queryByText("All indexers")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit cross-seed" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/reaches no indexer now/)).toBeTruthy();
+    expect(within(dialog).getByText(/opens all enabled indexers/)).toBeTruthy();
+  });
 });

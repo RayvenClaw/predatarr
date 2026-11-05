@@ -22,8 +22,10 @@ const MAX_CATEGORIES: usize = 64;
 pub struct ClientOut {
     pub id: i64,
     pub name: String,
+    /// Off, too, once every indexer it was given has been deleted: it then lists none, and switching
+    /// it back on with none chosen gives it every enabled indexer.
     pub enabled: bool,
-    /// Indexers it may use; empty = every enabled indexer.
+    /// Indexers it may use; empty = every enabled indexer. Deleted indexers drop out.
     pub indexer_ids: Vec<i64>,
     /// Categories it may search; empty = all.
     pub categories: Vec<u32>,
@@ -96,7 +98,8 @@ async fn check(st: &AppState, r: &ClientIn) -> Result<Checked, ApiError> {
     let mut ids = r.indexer_ids.clone();
     ids.sort_unstable();
     ids.dedup();
-    let known: Vec<i64> = crate::db::indexers::list(&st.db).await?.into_iter().map(|i| i.id).collect();
+    // An unknown id is refused, not dropped: dropping the last one would leave the empty list, all.
+    let known = crate::db::indexers::ids(&st.db).await?;
     if ids.iter().any(|i| !known.contains(i)) {
         return Err(ApiError::invalid("One of the indexers does not exist."));
     }
@@ -122,16 +125,24 @@ async fn check(st: &AppState, r: &ClientIn) -> Result<Checked, ApiError> {
     })
 }
 
-async fn out(st: &AppState, r: db::ClientRow) -> Result<ClientOut, ApiError> {
+/// `known`: every indexer's id. Ids of deleted indexers are left out, so the list can be saved back;
+/// deleting an indexer prunes them anyway (`db::prune_indexers`). A key that named only such ids
+/// reads as switched off, never as one for every indexer.
+async fn out(st: &AppState, known: &[i64], r: db::ClientRow) -> Result<ClientOut, ApiError> {
     let today = crate::db::indexers::day_of(crate::now());
+    // A list that can't be read reaches nothing, so the key reads as switched off.
+    let usable = r.usable();
+    let named = r.allowed_indexers().unwrap_or_default();
+    let indexer_ids: Vec<i64> = named.iter().copied().filter(|i| known.contains(i)).collect();
+    let enabled = usable && (named.is_empty() || !indexer_ids.is_empty());
     Ok(ClientOut {
         grabs_today: db::grabs_on(&st.db, r.id, today).await?,
-        indexer_ids: r.allowed_indexers(),
-        categories: r.allowed_categories(),
+        indexer_ids,
+        categories: r.allowed_categories().unwrap_or_default(),
         path: format!("/torznab/client/{}", r.id),
         id: r.id,
         name: r.name,
-        enabled: r.enabled,
+        enabled,
         min_seeders: r.min_seeders,
         requests_per_minute: r.requests_per_minute,
         grabs_per_day: r.grabs_per_day,
@@ -153,9 +164,10 @@ async fn audit(
 
 #[utoipa::path(get, path = "/api/v1/client-keys", tag = "indexers", responses((status = 200, body = Vec<ClientOut>)))]
 pub async fn list_clients(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<ClientOut>>, ApiError> {
+    let known = crate::db::indexers::ids(&st.db).await?;
     let mut v = Vec::new();
     for r in db::list(&st.db).await? {
-        v.push(out(&st, r).await?);
+        v.push(out(&st, &known, r).await?);
     }
     Ok(Json(v))
 }
@@ -186,7 +198,8 @@ pub async fn create_client(
     let id = db::insert(&st.db, &settings, |id| st.key.encrypt(key.as_bytes(), &db::key_aad(id)), crate::now()).await?;
     audit(&st, &principal, "client_key_created", id, json!({ "name": c.name })).await?;
     let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
-    Ok((StatusCode::CREATED, Json(ClientCreated { client: out(&st, row).await?, key })))
+    let known = crate::db::indexers::ids(&st.db).await?;
+    Ok((StatusCode::CREATED, Json(ClientCreated { client: out(&st, &known, row).await?, key })))
 }
 
 #[utoipa::path(
@@ -217,7 +230,8 @@ pub async fn update_client(
     db::update(&st.db, id, &settings).await?;
     audit(&st, &principal, "client_key_updated", id, json!({ "enabled": req.enabled })).await?;
     let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
-    Ok(Json(out(&st, row).await?))
+    let known = crate::db::indexers::ids(&st.db).await?;
+    Ok(Json(out(&st, &known, row).await?))
 }
 
 #[utoipa::path(
@@ -235,7 +249,8 @@ pub async fn rotate_client(
     db::set_key(&st.db, id, &st.key.encrypt(key.as_bytes(), &db::key_aad(id)), crate::now()).await?;
     audit(&st, &principal, "client_key_rotated", id, json!({})).await?;
     let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
-    Ok(Json(ClientCreated { client: out(&st, row).await?, key }))
+    let known = crate::db::indexers::ids(&st.db).await?;
+    Ok(Json(ClientCreated { client: out(&st, &known, row).await?, key }))
 }
 
 #[utoipa::path(
