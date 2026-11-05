@@ -16,7 +16,7 @@ All notable changes are listed here, newest first. The format follows
   keys, and a device and address for each session.
 - A renewed TLS certificate is loaded without a restart; `predatarr rekey` and
   `PREDATARR_SECRET_KEY_PREVIOUS` replace the secret key.
-- The release version and commit are built in and shown; the image is built for amd64 and arm64
+- The release version and commit are built in and shown; the image is built for amd64
   with an SBOM and provenance; `compose.deploy.yaml` takes `PREDATARR_IMAGE`.
 - User documentation in [docs/](docs/).
 

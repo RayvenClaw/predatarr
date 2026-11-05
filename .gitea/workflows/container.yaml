@@ -3,9 +3,9 @@
 # image to this Gitea's container registry (<registry>/<owner>/<repo>).
 #
 # Runs only when a v* tag is pushed (git tag v1.0.0 && git push origin v1.0.0).
-# The image is published as :<tag> (e.g. :v1.0.0), :latest and :sha-<commit> for linux/amd64 and
-# linux/arm64, with an SBOM and a provenance attestation, only after the Rust and web gates and the
-# smoke test pass. The tag (without its v) and the commit are built into the binary
+# The image is published as :<tag> (e.g. :v1.0.0), :latest and :sha-<commit> for linux/amd64 only
+# (no QEMU on the runner), with an SBOM and a provenance attestation, only after the Rust and web
+# gates and the smoke test pass. The tag (without its v) and the commit are built into the binary
 # (Settings, System, Status; `predatarr --version`).
 #
 # Jobs run against the runner host's Docker daemon. Nothing is bind-mounted
@@ -118,7 +118,7 @@ jobs:
   image:
     needs: [rust, web]
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 60
     env:
       GITEA_TOKEN: ${{ gitea.token }}
       # Unique per run so parallel runs on one host never share a stack.
@@ -182,18 +182,14 @@ jobs:
         if: always()
         run: docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml down -v --remove-orphans || true
 
-      # Both architectures in one manifest list, with a provenance attestation (how and from what it
-      # was built) and an SBOM (what is inside). Needs a runner whose buildx can build linux/arm64
-      # (QEMU binfmt installed once on the runner host: `docker run --privileged --rm
-      # tonistiigi/binfmt --install arm64`), and a registry that stores OCI attestations (Gitea 1.21+).
-      - name: Publish the image for amd64 and arm64
+      # amd64 only: the runner has no QEMU, so no arm64. Rebuilt from the smoke test's local cache, so
+      # the published image is the one that passed, with a provenance attestation (how and from
+      # what it was built) and an SBOM (what is inside); needs a registry that stores OCI
+      # attestations (Gitea 1.21+).
+      - name: Publish the image for amd64
         run: |
           set -eu
           builder="predatarr-ci-${{ gitea.run_id }}"
-          if ! docker buildx inspect --builder "$builder" --bootstrap | grep -q 'linux/arm64'; then
-            echo "::error::this runner cannot build linux/arm64 (install QEMU binfmt on the runner host)"
-            exit 1
-          fi
           image="$REGISTRY/$(printf '%s' "${{ gitea.repository }}" | tr '[:upper:]' '[:lower:]')"
           # Validated in the login step.
           tag_args=""
@@ -202,7 +198,7 @@ jobs:
           done
           # shellcheck disable=SC2086
           docker buildx build --builder "$builder" \
-            --platform linux/amd64,linux/arm64 \
+            --platform linux/amd64 \
             --cache-from "type=local,src=$BUILD_CACHE" \
             --provenance=mode=max --sbom=true \
             --build-arg "VERSION=${VERSION#v}" --build-arg "COMMIT=${{ gitea.sha }}" \
