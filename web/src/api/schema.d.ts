@@ -7134,13 +7134,15 @@ export interface components {
              */
             formats_profile_language_any: boolean;
             /**
-             * @description Raise a profile's "Upgrade Until Custom Format Score" to `formats_score` when it is lower.
+             * @description Raise a profile's "Upgrade Until Custom Format Score" to the score of its targets' weakest
+             *     preferred alternative when it is lower.
              * @default true
              */
             formats_raise_cutoff: boolean;
             /**
              * Format: int32
-             * @description The score predatarr's language formats get in the profiles that want them (1 – 100 000).
+             * @description The score of the most wanted language's format in the profiles that want it (1 – 100 000);
+             *     each language ranked below it in the target gets a tenth of the one above.
              * @default 1000
              */
             formats_score: number;

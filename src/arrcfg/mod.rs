@@ -111,23 +111,32 @@ pub struct Report {
     pub applied: bool,
 }
 
-/// Items per (profile, language): which profiles' items want which languages.
-async fn wanted(deps: &Deps, instance_id: i64) -> Result<Vec<formats::Wanted>, Error> {
+/// Items per (profile, language) with the language's best rank there, and the preferred
+/// alternatives of each target used on a profile.
+async fn wanted(deps: &Deps, instance_id: i64) -> Result<(Vec<formats::Wanted>, Vec<formats::Preferred>), Error> {
     let resolver = Resolver::load(&deps.db, instance_id).await?;
-    let mut counts: HashMap<(i64, Lang), i64> = HashMap::new();
+    let mut counts: HashMap<(i64, Lang), (i64, u32)> = HashMap::new();
+    let mut preferred: BTreeSet<formats::Preferred> = BTreeSet::new();
     for (profile_id, tags_json, series_type, n) in db::profile_tag_counts(&deps.db, instance_id).await? {
         let tags: Vec<i64> = serde_json::from_str(&tags_json).unwrap_or_default();
         if let Resolved::Target(_, t) = resolver.resolve(&tags, SeriesType::of(series_type.as_deref())) {
             // `$original` is no language of its own (spec §12 D1).
-            for lang in t.preferred_audio_langs(None) {
-                *counts.entry((profile_id, lang)).or_default() += n;
+            let alternatives = t.preferred_audio_sets();
+            for (lang, rank) in formats::ranks(&alternatives) {
+                let e = counts.entry((profile_id, lang)).or_insert((0, rank));
+                e.0 += n;
+                // Two targets on one profile: the higher rank wins.
+                e.1 = e.1.min(rank);
             }
+            preferred.insert(formats::Preferred { profile_id, alternatives });
         }
     }
-    let mut out: Vec<formats::Wanted> =
-        counts.into_iter().map(|((profile_id, lang), items)| formats::Wanted { profile_id, lang, items }).collect();
+    let mut out: Vec<formats::Wanted> = counts
+        .into_iter()
+        .map(|((profile_id, lang), (items, rank))| formats::Wanted { profile_id, lang, items, rank })
+        .collect();
     out.sort_by_key(|w| (w.profile_id, w.lang));
-    Ok(out)
+    Ok((out, preferred.into_iter().collect()))
 }
 
 fn recorded(rows: Vec<db::ChangeRow>) -> Vec<formats::Recorded> {
@@ -187,7 +196,7 @@ async fn language_formats_inner(deps: &Deps, inst: &InstanceRow, run: Run<'_>, a
     let kind = ArrKind::parse(&inst.kind).ok_or(Error::Internal)?;
     let settings = InstanceSettings::from_db(&inst.settings_json);
     let client = crate::hunt::sync::client_for(deps, inst)?;
-    let wanted = wanted(deps, inst.id).await?;
+    let (wanted, preferred) = wanted(deps, inst.id).await?;
     let recorded = recorded(db::changes(&deps.db, inst.id, formats::FEATURE).await?);
     let remove = run == Run::Remove;
     let mut r = read(&client).await?;
@@ -198,6 +207,7 @@ async fn language_formats_inner(deps: &Deps, inst: &InstanceRow, run: Run<'_>, a
             profiles: &r.profiles,
             formats: &r.formats,
             wanted: &wanted,
+            preferred: &preferred,
             options: options(&settings),
             recorded: &recorded,
             remove,

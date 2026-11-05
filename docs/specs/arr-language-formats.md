@@ -13,9 +13,10 @@ what to click. This feature does the clicking:
 
 - one managed custom format per wanted language, `German Audio (predatarr)`: a single required Language
   specification;
-- a positive score for it in exactly the profiles whose items want that language;
-- the profile's `cutoffFormatScore` raised to that score when it is lower (otherwise the *arr stops
-  upgrading at score 0);
+- a positive score for it in exactly the profiles whose items want that language, by the language's rank
+  in the target (§3.4): German + English, German, English scores German 1000 and English 100;
+- the profile's `cutoffFormatScore` raised to the score of the target's weakest preferred alternative when
+  it is lower (otherwise the *arr stops upgrading at score 0);
 - in Radarr, the profile's own `language` set to *Any* where it would reject the wanted language;
 - optionally, "Upgrades Allowed" switched on in those profiles.
 
@@ -54,10 +55,26 @@ score of a format predatarr does not own.
 4. Per row, the **desired score** of predatarr's format for that language:
    - `0` if the profile already scores the language above 0 through a format predatarr does not own (the
      row names it: "already scored by *German DL*");
-   - else the instance's `formats_score` (default 1000, range 1–100 000).
-   Profiles in no row keep predatarr's formats at 0 (the *arr's own default for a new format).
-5. **Cutoff**: with `formats_raise_cutoff` (default on), a profile with a row scored above 0 and a
-   `cutoffFormatScore` below that score gets `cutoffFormatScore = formats_score`.
+   - else `formats_score` (default 1000, range 1–100 000) divided by 10 per **rank**, never below 1:
+     rank 0 gets 1000, rank 1 100, rank 2 10.
+   The rank comes from the target's preferred alternatives in order (`formats::ranks`): a language that is
+   enough alone (`any_of`, or an `all_of` of one) ranks by the first alternative that takes it alone, and
+   the languages of one `any_of` share a rank; a language wanted only together with others ranks below all
+   of those. So German + English, German, English gives German rank 0 and English rank 1, and the *arr
+   ranks German + English (1100) over German (1000) over English (100): each rank's score is above the sum
+   of all lower ones. When several targets on one profile rank a language differently, the higher rank
+   wins. Profiles in no row keep predatarr's formats at 0 (the *arr's own default for a new format).
+   Rejected: one score for every wanted language (until 2026-11-05). German and English both got 1000, so
+   an English file already met the cutoff and the *arr never took a German release over it, while the
+   target still wanted one.
+5. **Cutoff**: with `formats_raise_cutoff` (default on), a profile with a row scored above 0 gets the
+   score of each target's **weakest preferred alternative** (an `all_of` scores the sum of its languages,
+   an `any_of` its lowest scored one; a language scores predatarr's format plus the user's formats for it),
+   the highest of them when several targets share the profile. With the target above and `upgrade_until =
+   2`: min(1100, 1000) = 1000, so an English-only file (100) is upgraded and a German one is not; with
+   `upgrade_until = 3` English alone is enough and the cutoff is 100. A cutoff the user set is never
+   lowered; one predatarr raised earlier (recorded, unchanged since) may move down, but not below what the
+   profile held before.
 6. **Upgrades**: with `formats_allow_upgrades` (default off), such a profile with `upgradeAllowed: false`
    gets `true`. Off, the row stays blocked `upgrades_disabled`, as today.
 7. **Profile language** (Radarr): with `formats_profile_language_any` (default on), a profile in a row whose
@@ -182,7 +199,8 @@ formats**.
   where the *arr, scoring with the same formats, would refuse it as well.
 - **Queue automation** compares custom-format scores as the *arr reports them; a German download now scores
   higher, which is what its "verifiably better" check wants.
-- **Delay profiles** ([arr-delay-profiles.md](arr-delay-profiles.md)) use `formats_score` as their bypass score.
+- **Delay profiles** ([arr-delay-profiles.md](arr-delay-profiles.md)) use the lowest score a format gives a
+  wanted language other than English as their bypass score: `formats_score` for German in the target above.
 - **MULTi releases**: **P:** `MULTi` parses as English only, so such a release gets no language score. The
   *arr's per-indexer `multiLanguages` setting (**P:** in the Torznab schema) tells it what MULTi means; index
   sync could set it to the wanted languages (§12 D2).
@@ -191,9 +209,9 @@ formats**.
 
 | Where | What |
 |---|---|
-| `src/arrcfg/formats.rs` unit tests | planner, table-driven: new language → create + score + cutoff; user format already scoring → score 0 and `scored_by`; `upgrade_until` limits languages; `$original` skipped; unknown language skipped; profile in no row → 0; cutoff only raised; upgrades only with the switch; obsolete language → delete + restore; restore skipped when the field changed since; managed test (name, one spec, language matches); unmanaged name clash |
+| `src/arrcfg/formats.rs` unit tests | planner, table-driven: new language → create + score + cutoff; ranks (enough alone before only together, shared `any_of` rank) and their scores; cutoff from the weakest preferred alternative, the highest of several targets, own raise lowered but never a user's; user format already scoring → score 0 and `scored_by`; `upgrade_until` limits languages; `$original` skipped; unknown language skipped; profile in no row → 0; cutoff only raised; upgrades only with the switch; obsolete language → delete + restore; restore skipped when the field changed since; managed test (name, one spec, language matches); unmanaged name clash |
 | `tests/formats_api.rs` (mock *arr) | apply sends POST format, then a full-profile PUT that differs only in the allowed fields; `plan_changed` on a stale hash; `auto` applies after a sync; `remove` deletes and restores; guard refuses a profile PUT that changes anything else; audit rows; restore keeps the local mode |
-| `tests/e2e_formats.rs` (real Radarr and Sonarr) | apply on the e2e library: the *arr's `/api/v3/parse` of a German DL title scores `formats_score`, the preflight row turns OK and the blocked finding becomes a violation the hunt may pick; remove deletes the format and puts the cutoff back |
+| `tests/e2e_formats.rs` (real Radarr and Sonarr) | apply on the e2e library: the *arr's `/api/v3/parse` of a German DL title scores the German and English format scores, the preflight row turns OK and the blocked finding becomes a violation the hunt may pick; remove deletes the format and puts the cutoff back |
 
 ## 11. Probe results
 

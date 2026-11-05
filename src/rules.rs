@@ -372,6 +372,32 @@ impl TargetDef {
     pub fn preferred_audio_langs(&self, original: Option<Lang>) -> Vec<Lang> {
         audio_langs_of(self.preferred(), original)
     }
+
+    /// The concrete audio languages of each preferred alternative, in the target's order. `$original`
+    /// is left out (it is no language of its own), and so is an alternative left without one.
+    pub fn preferred_audio_sets(&self) -> Vec<AudioSet> {
+        self.preferred()
+            .iter()
+            .filter_map(|a| a.audio.as_ref())
+            .filter_map(|a| {
+                let (mode, refs) = lang_set(&a.any_of, &a.all_of);
+                let mut langs: Vec<Lang> = Vec::new();
+                for l in refs.iter().filter_map(|r| resolve(*r, None)) {
+                    if !langs.contains(&l) {
+                        langs.push(l);
+                    }
+                }
+                (!langs.is_empty()).then_some(AudioSet { all: matches!(mode, Mode::All), langs })
+            })
+            .collect()
+    }
+}
+
+/// The audio languages of one alternative: every one of them (`all_of`) or one of them (`any_of`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AudioSet {
+    pub all: bool,
+    pub langs: Vec<Lang>,
 }
 
 fn audio_langs_of(alts: &[Alternative], original: Option<Lang>) -> Vec<Lang> {
@@ -1456,6 +1482,26 @@ mod tests {
         );
         assert_eq!(subs_first.preferred_audio_langs(Some(lang("eng"))), [lang("eng")]);
         assert_eq!(t.preferred_audio_langs(Some(lang("jpn"))), [lang("deu")]);
+    }
+
+    #[test]
+    fn preferred_audio_sets_keep_the_order_and_drop_original() {
+        let mut t: TargetDef = serde_json::from_value(serde_json::json!({
+            "name": "dual first",
+            "accept": [{ "audio": { "all_of": ["deu", "eng"] } }, { "audio": { "any_of": ["deu", "$original"] } },
+                       { "audio": { "any_of": ["$original"] } }, { "audio": { "any_of": ["eng"] } }],
+            "upgrade_until": 3
+        }))
+        .unwrap();
+        t.validate().unwrap();
+        assert_eq!(
+            t.preferred_audio_sets(),
+            [
+                AudioSet { all: true, langs: vec![lang("deu"), lang("eng")] },
+                AudioSet { all: false, langs: vec![lang("deu")] },
+            ],
+            "alternative 3 holds only $original, alternative 4 is past upgrade_until"
+        );
     }
 
     #[test]

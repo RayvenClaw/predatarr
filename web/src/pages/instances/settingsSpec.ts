@@ -919,16 +919,16 @@ export const SETTING_GROUPS: {
       {
         key: "formats_score",
         kind: "int",
-        label: "Score of the language format",
-        hint: `1 – ${formatCount(100_000)}. Higher than your other formats' scores makes the language win.`,
+        label: "Score of the most wanted language",
+        hint: `1 – ${formatCount(100_000)}. Each language the target ranks lower gets a tenth: German + English, German, English gives German ${formatCount(1000)} and English 100. Higher than your other formats' scores makes the language win.`,
         min: 1,
         max: 100_000,
       },
       {
         key: "formats_raise_cutoff",
         kind: "bool",
-        label: "Raise “Upgrade Until Custom Format Score” to that score",
-        hint: "Otherwise a profile at 0 never upgrades for the language.",
+        label: "Raise “Upgrade Until Custom Format Score” to what the target needs",
+        hint: "The score of its weakest preferred alternative. Otherwise a profile at 0 never upgrades for the language.",
       },
       {
         key: "formats_allow_upgrades",

@@ -291,9 +291,11 @@ pub struct InstanceSettings {
     pub filter_upgrades: bool,
     /// Language custom formats (docs/specs/arr-language-formats.md). A restore keeps the local mode.
     pub formats_mode: ArrWriteMode,
-    /// The score predatarr's language formats get in the profiles that want them (1 – 100 000).
+    /// The score of the most wanted language's format in the profiles that want it (1 – 100 000);
+    /// each language ranked below it in the target gets a tenth of the one above.
     pub formats_score: u32,
-    /// Raise a profile's "Upgrade Until Custom Format Score" to `formats_score` when it is lower.
+    /// Raise a profile's "Upgrade Until Custom Format Score" to the score of its targets' weakest
+    /// preferred alternative when it is lower.
     pub formats_raise_cutoff: bool,
     /// Switch "Upgrades Allowed" on in the profiles that want a language.
     pub formats_allow_upgrades: bool,

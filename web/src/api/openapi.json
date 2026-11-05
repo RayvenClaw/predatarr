@@ -21562,13 +21562,13 @@
           },
           "formats_raise_cutoff": {
             "type": "boolean",
-            "description": "Raise a profile's \"Upgrade Until Custom Format Score\" to `formats_score` when it is lower.",
+            "description": "Raise a profile's \"Upgrade Until Custom Format Score\" to the score of its targets' weakest\npreferred alternative when it is lower.",
             "default": true
           },
           "formats_score": {
             "type": "integer",
             "format": "int32",
-            "description": "The score predatarr's language formats get in the profiles that want them (1 – 100 000).",
+            "description": "The score of the most wanted language's format in the profiles that want it (1 – 100 000);\neach language ranked below it in the target gets a tenth of the one above.",
             "default": 1000,
             "minimum": 0
           },

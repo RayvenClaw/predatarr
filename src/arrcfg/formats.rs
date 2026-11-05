@@ -1,6 +1,6 @@
 //! Language custom formats (docs/specs/arr-language-formats.md): one managed format per wanted
-//! language, scored in the profiles whose items want it, with the profile fields that would stop
-//! it from working. `plan` is pure; `super::apply` writes a plan.
+//! language, scored in the profiles whose items want it by the language's rank in their targets, with
+//! the profile fields that would stop it from working. `plan` is pure; `super::apply` writes a plan.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::arr::ArrKind;
 use crate::arr::models::{LANGUAGE_ANY, LanguageRef};
 use crate::lang::Lang;
+use crate::rules::AudioSet;
 
 pub const SUFFIX: &str = " (predatarr)";
 pub const FEATURE: &str = "formats";
@@ -23,6 +24,7 @@ pub fn format_name(arr_language: &str) -> String {
 /// What the instance's settings ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
+    /// The most wanted language's score; each rank below gets a tenth of the one above.
     pub score: i64,
     pub raise_cutoff: bool,
     pub allow_upgrades: bool,
@@ -35,6 +37,41 @@ pub struct Wanted {
     pub profile_id: i64,
     pub lang: Lang,
     pub items: i64,
+    /// The language's best rank in the targets of those items (0 = most wanted), from `ranks`.
+    pub rank: u32,
+}
+
+/// The preferred alternatives of one target used by items on `profile_id`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Preferred {
+    pub profile_id: i64,
+    pub alternatives: Vec<AudioSet>,
+}
+
+/// Each language of `sets` (a target's preferred alternatives, in order) with its rank, 0 the most
+/// wanted. A language that is enough alone ranks by the first alternative that takes it alone; the
+/// languages of one `any_of` share a rank. A language wanted only together with others ranks below
+/// all of those, in the order of its alternatives. German + English, German, English gives German 0
+/// and English 1: German alone beats English alone, and both together beat either.
+pub fn ranks(sets: &[AudioSet]) -> Vec<(Lang, u32)> {
+    let mut out: Vec<(Lang, u32)> = Vec::new();
+    let mut level = 0;
+    let alone = sets.iter().filter(|s| !s.all || s.langs.len() == 1);
+    let together = sets.iter().filter(|s| s.all && s.langs.len() > 1);
+    for s in alone.chain(together) {
+        let new: Vec<Lang> = s.langs.iter().copied().filter(|l| !out.iter().any(|(x, _)| x == l)).collect();
+        if !new.is_empty() {
+            out.extend(new.into_iter().map(|l| (l, level)));
+            level += 1;
+        }
+    }
+    out
+}
+
+/// The score of a rank: `top`, a tenth of it for rank 1, a hundredth for rank 2, never below 1. A
+/// rank's score stays above the sum of all lower ones, so a better language always wins.
+pub fn rank_score(top: i64, rank: u32) -> i64 {
+    (top / 10_i64.pow(rank.min(18))).max(1)
 }
 
 /// A profile field predatarr changed, and what it held before (`arr_change`).
@@ -52,6 +89,8 @@ pub struct Inputs<'a> {
     pub profiles: &'a [Value],
     pub formats: &'a [Value],
     pub wanted: &'a [Wanted],
+    /// The cutoff each target needs: the weakest of its preferred alternatives.
+    pub preferred: &'a [Preferred],
     pub options: Options,
     pub recorded: &'a [Recorded],
     /// Remove everything predatarr made and put back what it changed.
@@ -280,14 +319,32 @@ pub fn plan(inp: &Inputs<'_>) -> Plan {
                 format_languages(f).iter().any(|l| ids.contains(l)).then(|| name_of(f).to_owned())
             })
         };
+        // What the user's formats give the language here.
+        let user_score = |lang: Lang| -> i64 {
+            let ids: Vec<i64> = arr_id.get(&lang).map(|l| vec![l.id]).unwrap_or_default();
+            items
+                .iter()
+                .filter(|i| int(i, "score") > 0 && !managed_ids.contains(&int(i, "format")))
+                .filter(|i| {
+                    inp.formats
+                        .iter()
+                        .find(|f| int(f, "id") == int(i, "format"))
+                        .is_some_and(|f| format_languages(f).iter().any(|l| ids.contains(l)))
+                })
+                .map(|i| int(i, "score"))
+                .sum()
+        };
         let rows: Vec<&Wanted> =
             inp.wanted.iter().filter(|w| w.profile_id == pid && usable.contains(&w.lang)).collect();
         let mut edit = ProfileEdit { profile_id: pid, name: pname.clone(), scores: vec![], fields: vec![] };
         let mut will_score = false;
         let mut desired: HashMap<Lang, i64> = HashMap::new();
         for &lang in &usable {
-            let want_here = rows.iter().any(|w| w.lang == lang) && user_scores(lang).is_none();
-            let to = if want_here { s } else { 0 };
+            let rank = rows.iter().filter(|w| w.lang == lang).map(|w| w.rank).min();
+            let to = match rank {
+                Some(r) if user_scores(lang).is_none() => rank_score(s, r),
+                _ => 0,
+            };
             will_score |= to > 0;
             desired.insert(lang, to);
             if let Some((fid, fname)) = managed.get(&lang)
@@ -307,14 +364,36 @@ pub fn plan(inp: &Inputs<'_>) -> Plan {
         let mut upgrade_after = upgrade;
         let mut language_after = language.cloned();
         if will_score {
-            if inp.options.raise_cutoff && cutoff < s {
-                edit.fields.push(FieldEdit {
-                    field: "cutoffFormatScore".into(),
-                    from: json!(cutoff),
-                    to: json!(s),
-                    restore: false,
-                });
-                cutoff_after = s;
+            if inp.options.raise_cutoff {
+                // A release's score here in a language: predatarr's format plus the user's.
+                let lang_score = |l: Lang| desired.get(&l).copied().unwrap_or(0) + user_score(l);
+                let alternative = |a: &AudioSet| -> Option<i64> {
+                    let scores = a.langs.iter().map(|l| lang_score(*l));
+                    if a.all { Some(scores.sum()).filter(|n| *n > 0) } else { scores.filter(|n| *n > 0).min() }
+                };
+                // The weakest preferred alternative of each target must reach the cutoff; of
+                // several targets on the profile, the one that asks most wins.
+                let wanted_cutoff = inp
+                    .preferred
+                    .iter()
+                    .filter(|p| p.profile_id == pid)
+                    .filter_map(|p| p.alternatives.iter().filter_map(alternative).min())
+                    .max()
+                    .unwrap_or(s);
+                // predatarr's own earlier raise, still in place, may move down to what the profile held
+                // before it; a cutoff the user set is never lowered.
+                let own = rec("cutoffFormatScore").filter(|r| r.after == json!(cutoff));
+                let floor = own.and_then(|r| r.before.as_i64()).unwrap_or(cutoff);
+                let to = floor.max(wanted_cutoff);
+                if to != cutoff {
+                    edit.fields.push(FieldEdit {
+                        field: "cutoffFormatScore".into(),
+                        from: json!(cutoff),
+                        to: json!(to),
+                        restore: own.is_some() && to == floor,
+                    });
+                    cutoff_after = to;
+                }
             }
             if inp.options.allow_upgrades && !upgrade {
                 edit.fields.push(FieldEdit {
@@ -489,6 +568,17 @@ mod tests {
     }
 
     fn run(profiles: &[Value], formats: &[Value], wanted: &[Wanted], recorded: &[Recorded], remove: bool) -> Plan {
+        run_with(profiles, formats, wanted, &[], recorded, remove)
+    }
+
+    fn run_with(
+        profiles: &[Value],
+        formats: &[Value],
+        wanted: &[Wanted],
+        preferred: &[Preferred],
+        recorded: &[Recorded],
+        remove: bool,
+    ) -> Plan {
         let languages = langs();
         plan(&Inputs {
             kind: ArrKind::Radarr,
@@ -496,6 +586,7 @@ mod tests {
             profiles,
             formats,
             wanted,
+            preferred,
             options: OPT,
             recorded,
             remove,
@@ -504,7 +595,7 @@ mod tests {
 
     #[test]
     fn a_new_language_gets_a_format_then_its_score_cutoff_and_any() {
-        let wanted = [Wanted { profile_id: 1, lang: deu(), items: 12 }];
+        let wanted = [Wanted { profile_id: 1, lang: deu(), items: 12, rank: 0 }];
         let original = json!({ "id": -2, "name": "Original" });
         let profiles = [profile(1, json!([]), Some(original.clone())), profile(2, json!([]), Some(original.clone()))];
         // First pass: the format is created; the profile edits wait for its id.
@@ -541,7 +632,7 @@ mod tests {
         let user = json!({ "id": 9, "name": "German DL", "specifications": [{ "implementation": "LanguageSpecification",
             "negate": false, "required": false, "fields": [{ "name": "value", "value": 4 }] }] });
         let items = json!([{ "format": 9, "score": 50 }, { "format": 5, "score": 1000 }]);
-        let wanted = [Wanted { profile_id: 1, lang: deu(), items: 3 }];
+        let wanted = [Wanted { profile_id: 1, lang: deu(), items: 3, rank: 0 }];
         let p = run(&[profile(1, items, None)], &[user, ours(5, 4, "German")], &wanted, &[], false);
         assert_eq!(p.rows[0].scored_by.as_deref(), Some("German DL"));
         assert_eq!(p.profiles[0].scores[0].to, 0, "no score on top of the user's");
@@ -570,7 +661,7 @@ mod tests {
         let p = run(
             &[profile(1, json!([]), None)],
             &[wrong],
-            &[Wanted { profile_id: 1, lang: deu(), items: 1 }],
+            &[Wanted { profile_id: 1, lang: deu(), items: 1, rank: 0 }],
             &[],
             false,
         );
@@ -616,7 +707,7 @@ mod tests {
         p1["cutoffFormatScore"] = json!(1000);
         let recorded =
             [Recorded { profile_id: 1, field: "cutoffFormatScore".into(), before: json!(0), after: json!(1000) }];
-        let wanted = [Wanted { profile_id: 1, lang: deu(), items: 3 }];
+        let wanted = [Wanted { profile_id: 1, lang: deu(), items: 3, rank: 0 }];
         let p = run(&[p1], &[ours(5, 4, "German")], &wanted, &recorded, true);
         assert_eq!(p.delete.len(), 1);
         assert_eq!(p.profiles[0].fields[0].to, json!(0));
@@ -640,5 +731,88 @@ mod tests {
         let mut extra = after;
         extra["minFormatScore"] = json!(5);
         assert!(!only_allowed_changes(&before, &extra, &own));
+    }
+
+    fn eng() -> Lang {
+        Lang::parse("eng").unwrap()
+    }
+
+    fn set(all: bool, langs: &[Lang]) -> AudioSet {
+        AudioSet { all, langs: langs.to_vec() }
+    }
+
+    #[test]
+    fn a_language_enough_alone_outranks_one_wanted_only_together() {
+        let fra = Lang::parse("fra").unwrap();
+        // German + English, German, English: German alone beats English alone.
+        let dual_first = [set(true, &[deu(), eng()]), set(false, &[deu()]), set(false, &[eng()])];
+        assert_eq!(ranks(&dual_first), [(deu(), 0), (eng(), 1)]);
+        // Within upgrade_until 2 English is wanted only beside German: still below it.
+        assert_eq!(ranks(&dual_first[..2]), [(deu(), 0), (eng(), 1)]);
+        assert_eq!(ranks(&[set(false, &[eng()]), set(false, &[deu()])]), [(eng(), 0), (deu(), 1)]);
+        assert_eq!(ranks(&[set(false, &[deu(), fra]), set(false, &[eng()])]), [(deu(), 0), (fra, 0), (eng(), 1)]);
+        assert_eq!(ranks(&dual_first[..1]), [(deu(), 0), (eng(), 0)], "only together: equal");
+        assert_eq!(ranks(&[set(true, &[deu()])]), [(deu(), 0)], "all_of of one is enough alone");
+        assert_eq!([0, 1, 2, 3, 40].map(|r| rank_score(1000, r)), [1000, 100, 10, 1, 1]);
+    }
+
+    /// Both languages at 1000, cutoff raised from 0 to 1000 earlier.
+    fn both_at_1000(cutoff: i64) -> (Value, [Value; 2]) {
+        let items = json!([{ "format": 5, "score": 1000 }, { "format": 6, "score": 1000 }]);
+        let mut p = profile(1, items, Some(json!({ "id": -1, "name": "Any" })));
+        p["upgradeAllowed"] = json!(true);
+        p["cutoffFormatScore"] = json!(cutoff);
+        (p, [ours(5, 4, "German"), ours(6, 1, "English")])
+    }
+
+    fn ranked(profile_id: i64) -> [Wanted; 2] {
+        [Wanted { profile_id, lang: eng(), items: 4, rank: 1 }, Wanted { profile_id, lang: deu(), items: 4, rank: 0 }]
+    }
+
+    #[test]
+    fn scores_follow_the_targets_ranks_and_the_cutoff_its_weakest_preferred_alternative() {
+        let (p1, formats) = both_at_1000(1000);
+        let raised =
+            [Recorded { profile_id: 1, field: "cutoffFormatScore".into(), before: json!(0), after: json!(1000) }];
+        // upgrade_until 2: German + English (1100) or German (1000) is enough, English alone (100) is not.
+        let preferred =
+            [Preferred { profile_id: 1, alternatives: vec![set(true, &[deu(), eng()]), set(false, &[deu()])] }];
+        let p = run_with(std::slice::from_ref(&p1), &formats, &ranked(1), &preferred, &raised, false);
+        assert_eq!(
+            p.profiles[0].scores,
+            [ScoreEdit { format_id: 6, name: "English Audio (predatarr)".into(), from: 1000, to: 100 }]
+        );
+        assert!(p.profiles[0].fields.is_empty(), "the cutoff is already 1000");
+        let row = |l: &str| p.rows.iter().find(|r| r.language == l).unwrap();
+        assert_eq!((row("deu").score_after, row("eng").score_after), (1000, 100));
+        assert_eq!(row("eng").cutoff_after, 1000);
+        // upgrade_until 3 takes English alone too: predatarr's own raise comes down to 100.
+        let preferred = [Preferred {
+            profile_id: 1,
+            alternatives: vec![set(true, &[deu(), eng()]), set(false, &[deu()]), set(false, &[eng()])],
+        }];
+        let p = run_with(std::slice::from_ref(&p1), &formats, &ranked(1), &preferred, &raised, false);
+        assert_eq!(
+            p.profiles[0].fields,
+            [FieldEdit { field: "cutoffFormatScore".into(), from: json!(1000), to: json!(100), restore: false }]
+        );
+        // The user's own 1000 is never lowered.
+        let p = run_with(std::slice::from_ref(&p1), &formats, &ranked(1), &preferred, &[], false);
+        assert!(p.profiles[0].fields.is_empty(), "{:?}", p.profiles[0].fields);
+        // A profile at 0: raised to the weakest preferred alternative.
+        let (p0, _) = both_at_1000(0);
+        let p = run_with(&[p0], &formats, &ranked(1), &preferred[..], &[], false);
+        assert_eq!(p.profiles[0].fields[0].to, json!(100));
+    }
+
+    #[test]
+    fn of_two_targets_on_a_profile_the_higher_cutoff_wins() {
+        let (p1, formats) = both_at_1000(0);
+        let preferred = [
+            Preferred { profile_id: 1, alternatives: vec![set(false, &[deu()]), set(false, &[eng()])] },
+            Preferred { profile_id: 1, alternatives: vec![set(true, &[deu(), eng()])] },
+        ];
+        let p = run_with(&[p1], &formats, &ranked(1), &preferred, &[], false);
+        assert_eq!(p.profiles[0].fields[0].to, json!(1100), "the second target wants both");
     }
 }
