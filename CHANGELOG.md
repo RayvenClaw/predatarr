@@ -23,3 +23,6 @@ All notable changes are listed here, newest first. The format follows
 ### Changed
 
 - `predatarr serve` refuses to start twice on one data directory.
+- A release run takes about half as long: the image is built and smoke-tested while the Rust and
+  web gates run, the Rust build cache stays below its limit between runs, and tests copy one
+  migrated database instead of migrating their own.

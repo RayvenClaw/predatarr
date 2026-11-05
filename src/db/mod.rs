@@ -5,7 +5,9 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use sqlx::query::Query;
-use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{
+    SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqliteOwnedBuf, SqlitePoolOptions, SqliteSynchronous,
+};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 pub mod arrcfg;
@@ -361,13 +363,29 @@ pub async fn delete_batched_by<'q>(
 }
 
 /// A private in-memory database for tests.
+///
+/// Migrating one takes most of a second in a debug build, and nearly every test opens one: the
+/// first call in a process migrates a database and keeps its image, later calls load a copy of it.
 pub async fn open_memory() -> Result<SqlitePool, sqlx::Error> {
+    static MIGRATED: tokio::sync::OnceCell<Vec<u8>> = tokio::sync::OnceCell::const_new();
+    let image = MIGRATED
+        .get_or_try_init(|| async {
+            let pool = memory_pool().await?;
+            sqlx::migrate!().run(&pool).await?;
+            let image = pool.acquire().await?.serialize(None).await?.to_vec();
+            pool.close().await;
+            Ok::<_, sqlx::Error>(image)
+        })
+        .await?;
+    let pool = memory_pool().await?;
+    pool.acquire().await?.deserialize(None, SqliteOwnedBuf::try_from(image.as_slice())?, false).await?;
+    Ok(pool)
+}
+
+async fn memory_pool() -> Result<SqlitePool, sqlx::Error> {
     let opts = SqliteConnectOptions::from_str("sqlite::memory:")?
         .foreign_keys(true)
         .auto_vacuum(sqlx::sqlite::SqliteAutoVacuum::Incremental);
     // One connection that never expires: each in-memory connection is its own database.
-    let pool =
-        SqlitePoolOptions::new().max_connections(1).idle_timeout(None).max_lifetime(None).connect_with(opts).await?;
-    sqlx::migrate!().run(&pool).await?;
-    Ok(pool)
+    SqlitePoolOptions::new().max_connections(1).idle_timeout(None).max_lifetime(None).connect_with(opts).await
 }

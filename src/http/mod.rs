@@ -1,8 +1,8 @@
 //! The HTTP server: router, middleware stack, OpenAPI (SPEC §7.5, §8).
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -522,12 +522,19 @@ pub fn openapi() -> OpenApiDoc {
 /// The whole application. `web_dir` holds the built GUI, if any.
 pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
     let (public, protected, doc) = api_parts();
-    let doc_json: Arc<str> = doc.to_json().expect("the OpenAPI document serializes").into();
-    // Built once: the document is fixed for the life of the process.
-    let reference_html: Arc<str> = serde_json::from_str::<serde_json::Value>(&doc_json)
-        .map(|v| routes::reference::render(&v))
-        .expect("the OpenAPI document is JSON")
-        .into();
+    // Built once per process, not per router (tests build one each): the document is fixed for the
+    // life of the process.
+    static DOCS: OnceLock<(Arc<str>, Arc<str>)> = OnceLock::new();
+    let (doc_json, reference_html) = DOCS
+        .get_or_init(|| {
+            let doc_json: Arc<str> = doc.to_json().expect("the OpenAPI document serializes").into();
+            let reference_html: Arc<str> = serde_json::from_str::<serde_json::Value>(&doc_json)
+                .map(|v| routes::reference::render(&v))
+                .expect("the OpenAPI document is JSON")
+                .into();
+            (doc_json, reference_html)
+        })
+        .clone();
 
     // Deny by default: everything not explicitly public sits behind `require_auth`,
     // including the catch-all, so unknown /api paths answer 401 rather than 404.

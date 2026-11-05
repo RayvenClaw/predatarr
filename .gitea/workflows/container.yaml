@@ -5,8 +5,9 @@
 # Runs only when a v* tag is pushed (git tag v1.0.0 && git push origin v1.0.0).
 # The image is published as :<tag> (e.g. :v1.0.0), :latest and :sha-<commit> for linux/amd64 only
 # (no QEMU on the runner), with an SBOM and a provenance attestation, only after the Rust and web
-# gates and the smoke test pass. The tag (without its v) and the commit are built into the binary
-# (Settings, System, Status; `predatarr --version`).
+# gates and the smoke test pass; the image is built and smoke-tested while the gates run. The tag
+# (without its v) and the commit are built into the binary (Settings, System, Status;
+# `predatarr --version`).
 #
 # Jobs run against the runner host's Docker daemon. Nothing is bind-mounted
 # from the workspace (it does not exist on the host): sources reach
@@ -88,6 +89,17 @@ jobs:
             --cap-drop ALL --security-opt no-new-privileges $RUST_CACHE \
             predatarr-dev:ci-${{ gitea.run_id }} \
             sh -euc 'mkdir /tmp/src && tar -x -m -C /tmp/src && cd /tmp/src && sh docker/check-rust.sh build'
+      # The test executables are ~20 GB and relinked by every run anyway (the crate changes with
+      # each tag). Kept, they pushed the cache past the 10 GB trim above, so every run started over
+      # and compiled all dependencies again. Executables have no extension; proc macros are .so.
+      - name: Drop the test executables from the build cache
+        if: always()
+        run: |
+          docker run --rm --network none \
+            --cap-drop ALL --security-opt no-new-privileges $RUST_CACHE \
+            predatarr-dev:ci-${{ gitea.run_id }} \
+            sh -euc 'find /target/debug/deps -maxdepth 1 -type f -perm -u+x ! -name "*.*" -delete
+              echo "build cache: $(du -sm /target | cut -f1) MB"'
       - name: Remove the dev image
         if: always()
         run: docker image rm -f predatarr-dev:ci-${{ gitea.run_id }} || true
@@ -115,8 +127,10 @@ jobs:
         if: always()
         run: docker image rm -f predatarr-web-dev:ci-${{ gitea.run_id }} || true
 
+  # Builds and smoke-tests the image while the Rust and web gates run: the release build takes
+  # as long as the gates, and waiting for them first doubled the run. Nothing leaves the runner
+  # here; `publish` pushes only once all three jobs have passed.
   image:
-    needs: [rust, web]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -127,6 +141,70 @@ jobs:
       # Passed to scripts through the environment, never spliced into their text: a tag name may
       # hold `$(...)`, which the shell would run before the format check.
       VERSION: ${{ gitea.ref_name }}
+      BUILDER: predatarr-ci-${{ gitea.run_id }}
+      REGISTRY: ${{ vars.REGISTRY }}
+    steps:
+      - name: Check out
+        run: sh -c "$CHECKOUT"
+      # Here, not only before the push: a missing token should fail in seconds, not after the build.
+      - name: Check the version tag and the registry settings
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          set -eu
+          printf '%s' "$VERSION" | grep -Eq '^v[0-9A-Za-z._-]{1,120}$' || { echo "bad version tag" >&2; exit 1; }
+          if [ -z "$REGISTRY_TOKEN" ]; then
+            echo "::error::Repository secret REGISTRY_TOKEN is not set (needs a personal access token with write:package)"
+            exit 1
+          fi
+          printf '%s' "$REGISTRY" | grep -Eq '^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$' || { echo "::error::Repository variable REGISTRY is not set or not a host name"; exit 1; }
+      # A builder outlives its job (publish reuses it, see below), so one a cancelled run never
+      # removed would stay on the host with its cache. Past the longest a run can take (the three
+      # jobs' timeouts) no run still needs it.
+      - name: Remove builders that cancelled runs left behind
+        run: |
+          set -eu
+          cutoff=$(( $(date +%s) - 3 * 3600 ))
+          for c in $(docker ps -aq --filter name=buildx_buildkit_predatarr-ci-); do
+            name=$(docker inspect -f '{{.Name}}' "$c" | sed 's,^/,,')
+            created=$(date -d "$(docker inspect -f '{{.Created}}' "$c")" +%s)
+            if [ "$created" -lt "$cutoff" ]; then
+              docker rm -f "$c" >/dev/null && docker volume rm -f "${name}_state" >/dev/null
+              echo "removed $name"
+            fi
+          done
+      # A docker-container builder: its buildkit container and cache live on the runner host's
+      # daemon, under the builder's name, so the publish job's builder of the same name is this one,
+      # cache included, and rebuilds the image that passed the smoke test from it.
+      - name: Build the runtime image (amd64) for the smoke test
+        run: |
+          set -eu
+          docker buildx create --name "$BUILDER" --driver docker-container >/dev/null
+          docker buildx build --builder "$BUILDER" --pull \
+            --platform linux/amd64 --load -t "$LOCAL_TAG" \
+            --build-arg "VERSION=${VERSION#v}" --build-arg "COMMIT=${{ gitea.sha }}" \
+            --label org.opencontainers.image.source=https://$REGISTRY/${{ gitea.repository }} .
+      - name: Smoke-test the image (read-only, cap-drop ALL, no-new-privileges)
+        run: |
+          docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml \
+            run --rm -T smoke < docker/smoke.sh
+      - name: Server logs on failure
+        if: failure()
+        run: docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml logs predatarr || true
+      - name: Tear down the smoke stack
+        if: always()
+        run: docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml down -v --remove-orphans || true
+      - name: Remove the local image
+        if: always()
+        run: docker image rm -f "$LOCAL_TAG" || true
+
+  publish:
+    needs: [rust, web, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ gitea.ref_name }}
+      BUILDER: predatarr-ci-${{ gitea.run_id }}
       # The public host, not gitea.server_url: the runner may reach Gitea over
       # an internal http address, but the registry is served over https on the
       # public name (docker always uses https unless told otherwise).
@@ -134,11 +212,11 @@ jobs:
       # Registry credentials live here, inside the job container, and are
       # deleted at the end of the job.
       DOCKER_CONFIG: ${{ gitea.workspace }}/.docker-registry
-      BUILD_CACHE: ${{ gitea.workspace }}/.buildx-cache
     steps:
       - name: Check out
+        env:
+          GITEA_TOKEN: ${{ gitea.token }}
         run: sh -c "$CHECKOUT"
-      # Before the long build, so a missing or wrong token fails in seconds.
       - name: Log in to the container registry
         env:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
@@ -159,37 +237,15 @@ jobs:
           registry=$REGISTRY
           mkdir -p -m 700 "$DOCKER_CONFIG"
           printf '%s' "$REGISTRY_TOKEN" | docker login "$registry" -u "$REGISTRY_USER" --password-stdin
-      # One builder for the whole job: the amd64 image under test is built and loaded here, and the
-      # push step below reuses its layers from a local cache, so the amd64 image that is published is the
-      # one that passed the smoke test.
-      - name: Build the runtime image (amd64) for the smoke test
-        run: |
-          set -eu
-          docker buildx create --name "predatarr-ci-${{ gitea.run_id }}" --driver docker-container >/dev/null
-          docker buildx build --builder "predatarr-ci-${{ gitea.run_id }}" --pull \
-            --platform linux/amd64 --load -t "$LOCAL_TAG" \
-            --cache-to "type=local,dest=$BUILD_CACHE,mode=max" \
-            --build-arg "VERSION=${VERSION#v}" --build-arg "COMMIT=${{ gitea.sha }}" \
-            --label org.opencontainers.image.source=https://$REGISTRY/${{ gitea.repository }} .
-      - name: Smoke-test the image (read-only, cap-drop ALL, no-new-privileges)
-        run: |
-          docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml \
-            run --rm -T smoke < docker/smoke.sh
-      - name: Server logs on failure
-        if: failure()
-        run: docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml logs predatarr || true
-      - name: Tear down the smoke stack
-        if: always()
-        run: docker compose -f compose.test.yaml -f .gitea/compose.ci.yaml down -v --remove-orphans || true
 
-      # amd64 only: the runner has no QEMU, so no arm64. Rebuilt from the smoke test's local cache, so
-      # the published image is the one that passed, with a provenance attestation (how and from
-      # what it was built) and an SBOM (what is inside); needs a registry that stores OCI
-      # attestations (Gitea 1.21+).
+      # amd64 only: the runner has no QEMU, so no arm64. The image job's builder (same name, see
+      # there) rebuilds it from its cache, so the published image is the one that passed, with a
+      # provenance attestation (how and from what it was built) and an SBOM (what is inside);
+      # needs a registry that stores OCI attestations (Gitea 1.21+).
       - name: Publish the image for amd64
         run: |
           set -eu
-          builder="predatarr-ci-${{ gitea.run_id }}"
+          docker buildx create --name "$BUILDER" --driver docker-container >/dev/null
           image="$REGISTRY/$(printf '%s' "${{ gitea.repository }}" | tr '[:upper:]' '[:lower:]')"
           # Validated in the login step.
           tag_args=""
@@ -197,9 +253,8 @@ jobs:
             tag_args="$tag_args -t $image:$t"
           done
           # shellcheck disable=SC2086
-          docker buildx build --builder "$builder" \
+          docker buildx build --builder "$BUILDER" \
             --platform linux/amd64 \
-            --cache-from "type=local,src=$BUILD_CACHE" \
             --provenance=mode=max --sbom=true \
             --build-arg "VERSION=${VERSION#v}" --build-arg "COMMIT=${{ gitea.sha }}" \
             --label org.opencontainers.image.source=https://$REGISTRY/${{ gitea.repository }} \
@@ -211,9 +266,18 @@ jobs:
           [ -d "$DOCKER_CONFIG" ] || exit 0
           docker logout "$REGISTRY" || true
           rm -rf "$DOCKER_CONFIG"
-      - name: Remove the local image
-        if: always()
+
+  # Also after a failed or skipped publish (a failed gate skips it), so the builder and its
+  # cache never outlive the run.
+  cleanup:
+    needs: [publish]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BUILDER: predatarr-ci-${{ gitea.run_id }}
+    steps:
+      - name: Remove the builder
         run: |
-          docker image rm -f "$LOCAL_TAG" || true
-          docker buildx rm -f "predatarr-ci-${{ gitea.run_id }}" || true
-          rm -rf "$BUILD_CACHE"
+          docker rm -f "buildx_buildkit_${BUILDER}0" || true
+          docker volume rm -f "buildx_buildkit_${BUILDER}0_state" || true
