@@ -17,7 +17,7 @@ const MAX_DEPTH: usize = 8;
 const MAX_SUBJECT: usize = 1024;
 const MAX_GROUPS: usize = 64;
 /// An article is at most this many encoded bytes (a normal one is under 1 MiB).
-const MAX_SEGMENT_BYTES: u64 = 16 << 20;
+pub const MAX_SEGMENT_BYTES: u64 = 16 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NzbError {

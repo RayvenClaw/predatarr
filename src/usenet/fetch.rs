@@ -119,7 +119,7 @@ impl Default for FetchConfig {
             attempts: 4,
             backoff: Duration::from_millis(250),
             wait: Duration::from_secs(20),
-            cache_bytes: 256 << 20,
+            cache_bytes: 1 << 30,
         }
     }
 }
@@ -503,7 +503,8 @@ impl<D: Dialer> Fetcher<D> {
                         Err(_) => Outcome::NotThere,
                     };
                 }
-                Some(Err(ArticleError::NotFound)) => return Outcome::NotThere,
+                // Too large to keep: unusable from here, but the provider is fine.
+                Some(Err(ArticleError::NotFound | ArticleError::TooLarge)) => return Outcome::NotThere,
                 // The provider said "try later": its pool now holds new connections back, so the
                 // next acquire says how long to wait, and the budget bounds the waiting.
                 Some(Err(ArticleError::Busy)) => {
@@ -793,6 +794,24 @@ mod tests {
         p.pool.dialer_for_test().fail.store(true, Ordering::SeqCst);
         let f = Fetcher::new(vec![p, slot("b", &b, 2)], fast());
         assert_eq!(f.article("y@t", Priority::Blocking).await.err(), Some(FetchError::Unavailable));
+    }
+
+    /// Articles of 4.3 MB once broke every connection and paused the provider.
+    #[tokio::test]
+    async fn large_articles_arrive_and_one_too_large_does_not_pause_the_provider() {
+        use crate::usenet::client::MAX_BODY;
+        let s = MockServer::new();
+        let large: Vec<u8> = (0..4_400_000usize).map(|i| (i as u8).wrapping_mul(31)).collect();
+        s.add_part("large@t", "f.bin", 4_400_000, (1, 1), 0, &large);
+        s.add_article("over@t", vec![b'a'; MAX_BODY + 10]);
+        let f = Fetcher::new(vec![slot("p", &s, 1)], fast());
+        assert_eq!(&f.article("large@t", Priority::Blocking).await.unwrap().data[..], &large[..]);
+        // Misses are not cached: each read asks the provider again, over the same connection.
+        for _ in 0..8 {
+            assert_eq!(f.article("over@t", Priority::Blocking).await.err(), Some(FetchError::Missing));
+        }
+        let pool = &f.snapshot().providers[0].pool;
+        assert_eq!((pool.breaker, pool.broken_returns, pool.dials_ok), ("closed", 0, 1), "{pool:?}");
     }
 
     #[tokio::test]

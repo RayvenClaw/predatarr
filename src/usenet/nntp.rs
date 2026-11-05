@@ -17,7 +17,7 @@ pub enum NntpError {
     BadStatus,
     #[error("argument is empty, too long or has a control character")]
     BadArgument,
-    #[error("multi-line answer is larger than {0} bytes")]
+    #[error("multi-line answer runs past twice its cap of {0} bytes")]
     TooLarge(usize),
     #[error("malformed multi-line terminator")]
     BadTerminator,
@@ -162,16 +162,27 @@ pub enum Fed {
 }
 
 /// Collects a dot-terminated multi-line answer, undoing dot-stuffing, with a size cap.
+///
+/// An answer over the cap is still read to its terminator, keeping nothing, so the connection stays
+/// in step and usable: one oversized article says nothing about the provider. Only an answer that
+/// runs past twice the cap is an error, because then the terminator may never come.
 pub struct MultiLine {
     buf: Vec<u8>,
     state: State,
     max: usize,
+    /// Bytes dropped after the cap was reached.
+    dropped: usize,
 }
 
 impl MultiLine {
     /// `max` bounds the unstuffed size.
     pub fn new(max: usize) -> Self {
-        MultiLine { buf: Vec::new(), state: State::LineStart, max }
+        MultiLine { buf: Vec::new(), state: State::LineStart, max, dropped: 0 }
+    }
+
+    /// Whether the answer was larger than the cap; its body is then empty.
+    pub fn overflowed(&self) -> bool {
+        self.dropped > 0
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Result<Fed, NntpError> {
@@ -209,8 +220,15 @@ impl MultiLine {
     }
 
     fn put(&mut self, b: u8) -> Result<(), NntpError> {
-        if self.buf.len() >= self.max {
-            return Err(NntpError::TooLarge(self.max));
+        if self.dropped > 0 || self.buf.len() >= self.max {
+            if self.dropped == 0 {
+                self.buf = Vec::new();
+            }
+            self.dropped = self.dropped.saturating_add(1);
+            if self.dropped > self.max {
+                return Err(NntpError::TooLarge(self.max));
+            }
+            return Ok(());
         }
         self.buf.push(b);
         Ok(())
@@ -314,10 +332,22 @@ mod tests {
 
     #[test]
     fn the_size_cap_holds() {
+        // Over the cap: read to the terminator, keep nothing, leave the next answer alone.
         let mut m = MultiLine::new(8);
-        assert_eq!(m.feed(b"0123456789"), Err(NntpError::TooLarge(8)));
+        assert_eq!(m.feed(b"0123456789\r\n.\r\nNEXT"), Ok(Fed::Done(15)));
+        assert!(m.overflowed());
+        assert!(m.into_body().is_empty());
         let mut m = MultiLine::new(4);
         assert_eq!(m.feed(b"abcd"), Ok(Fed::More));
-        assert_eq!(m.feed(b"e"), Err(NntpError::TooLarge(4)));
+        assert!(!m.overflowed(), "exactly the cap fits");
+        assert_eq!(m.feed(b"e"), Ok(Fed::More));
+        assert!(m.overflowed());
+        // Past twice the cap the terminator may never come.
+        assert_eq!(m.feed(b"fgh"), Ok(Fed::More));
+        assert_eq!(m.feed(b"i"), Err(NntpError::TooLarge(4)));
+        let mut m = MultiLine::new(5);
+        assert_eq!(m.feed(b"abcd\n.\n"), Ok(Fed::Done(7)));
+        assert!(!m.overflowed());
+        assert_eq!(m.into_body(), b"abcd\n");
     }
 }

@@ -12,12 +12,16 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
 
 use super::nntp::{
-    DATE_COMMAND, Fed, Kind, MAX_STATUS_LINE, MultiLine, QUIT_COMMAND, Status, authinfo_pass_command,
+    DATE_COMMAND, Fed, Kind, MAX_STATUS_LINE, MultiLine, NntpError, QUIT_COMMAND, Status, authinfo_pass_command,
     authinfo_user_command, body_command, parse_status, stat_command,
 };
 
-/// Largest article body accepted (unstuffed).
-pub const MAX_BODY: usize = 4 << 20;
+/// Largest article body kept (unstuffed). It sits above what an NZB may declare for one article and
+/// what yEnc may decode from one part (16 MiB each) plus yEnc's line and escape overhead, so any
+/// article the NZB accepted fits. Posters do use ~4.3 MB articles; an earlier 4 MiB cap refused
+/// every one of them.
+pub const MAX_BODY: usize = 20 << 20;
+const _: () = assert!(MAX_BODY as u64 > super::nzb::MAX_SEGMENT_BYTES + (1 << 20));
 /// Most `BODY` commands in flight on one connection.
 pub const MAX_PIPELINE: usize = 4;
 const READ_CHUNK: usize = 64 * 1024;
@@ -69,6 +73,9 @@ pub enum ArticleError {
     /// The provider answered with a "try later" status instead of the article.
     #[error("provider is busy or limiting connections")]
     Busy,
+    /// The body was larger than [`MAX_BODY`]: it was read and dropped, the connection is fine.
+    #[error("article is too large")]
+    TooLarge,
 }
 
 pub struct Connection<S> {
@@ -245,7 +252,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
     async fn read_answer(&mut self) -> Result<Result<Vec<u8>, ArticleError>, ClientError> {
         let status = self.read_status(self.t.status).await?;
         match status.kind() {
-            Kind::BodyFollows => Ok(Ok(self.read_body().await?)),
+            Kind::BodyFollows => self.read_body().await,
             Kind::NoSuchArticle => Ok(Err(ArticleError::NotFound)),
             Kind::Busy => Err(ClientError::Busy(status.code)),
             _ => Err(ClientError::Protocol("unexpected answer to BODY")),
@@ -282,16 +289,25 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         }
     }
 
-    async fn read_body(&mut self) -> Result<Vec<u8>, ClientError> {
+    /// One article body; one over [`MAX_BODY`] is read to its end and reported as
+    /// [`ArticleError::TooLarge`], leaving the connection usable.
+    async fn read_body(&mut self) -> Result<Result<Vec<u8>, ArticleError>, ClientError> {
         let mut body = MultiLine::new(MAX_BODY);
         let started = tokio::time::Instant::now();
         let deadline = started.checked_add(BODY_DEADLINE).unwrap_or(started);
         loop {
             if !self.inbuf.is_empty() {
-                match body.feed(&self.inbuf).map_err(|_| ClientError::Protocol("multi-line body"))? {
+                let fed = body.feed(&self.inbuf).map_err(|e| match e {
+                    NntpError::TooLarge(_) => ClientError::Protocol("article body has no end"),
+                    _ => ClientError::Protocol("malformed article body terminator"),
+                })?;
+                match fed {
                     Fed::Done(used) => {
                         self.inbuf.advance(used.min(self.inbuf.len()));
-                        return Ok(body.into_body());
+                        if body.overflowed() {
+                            return Ok(Err(ArticleError::TooLarge));
+                        }
+                        return Ok(Ok(body.into_body()));
                     }
                     Fed::More => self.inbuf.clear(),
                 }
@@ -484,7 +500,7 @@ mod tests {
     #[tokio::test]
     async fn an_endless_body_is_cut_off_at_the_cap() {
         let s = MockServer::new();
-        s.add_article("big@t", vec![b'a'; MAX_BODY + 10]);
+        s.add_article("big@t", vec![b'a'; 2 * MAX_BODY + 10]);
         let mut c = Connection::open(
             s.connect(),
             None,
@@ -494,6 +510,29 @@ mod tests {
         .unwrap();
         assert_eq!(c.bodies(&["big@t"], 1).await[0], Err(ArticleError::Connection));
         assert!(c.is_broken());
+    }
+
+    /// Posters' 4.3 MB articles hit an earlier 4 MiB cap: every connection broke, the provider was
+    /// paused and good releases failed as "provider unavailable".
+    #[tokio::test]
+    async fn a_large_article_is_read_and_one_over_the_cap_leaves_the_connection_usable() {
+        let s = MockServer::new();
+        let large = data(4_400_000, 3);
+        s.add_part("large@t", "f.bin", 4_400_000, (1, 1), 0, &large);
+        s.add_article("over@t", vec![b'a'; MAX_BODY + 10]);
+        s.add_part("after@t", "f.bin", 10, (1, 1), 0, b"0123456789");
+        let mut c = Connection::open(
+            s.connect(),
+            None,
+            Timeouts { status: Duration::from_secs(5), stall: Duration::from_secs(5) },
+        )
+        .await
+        .unwrap();
+        let got = c.bodies(&["large@t", "over@t", "after@t"], 2).await;
+        assert_eq!(yenc::decode(got[0].as_ref().unwrap()).unwrap().data, large);
+        assert_eq!(got[1], Err(ArticleError::TooLarge));
+        assert_eq!(yenc::decode(got[2].as_ref().unwrap()).unwrap().data, b"0123456789");
+        assert!(!c.is_broken(), "the oversized body was read to its end");
     }
 
     #[tokio::test]

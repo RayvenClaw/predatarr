@@ -49,7 +49,8 @@ Search ──Play──▶ POST /api/v1/stream ──▶ Session
   a missing article. Target above 1 GB/s on one core.
 - `nntp`: pure response parser and command writer, then an async client over TLS only (port 563,
   certificate verification on; plain 119 is rejected). `AUTHINFO`, `BODY`, `STAT`, `DATE`.
-  Responses are capped at 4 MiB. Pipelining of 2–4 `BODY` commands per connection.
+  Article bodies are capped at 20 MiB (above the NZB and yEnc limit of 16 MiB per article).
+  Pipelining of 2–4 `BODY` commands per connection.
 - `pool`: per-provider pool with a connection cap, idle reaping, circuit breaker with half-open
   probing, and adaptive concurrency from measured throughput and latency.
 - `fetch`: scheduler with three priorities (blocking, readahead, metadata). Seeks cancel stale
@@ -149,7 +150,10 @@ The provider's total limit must cover predatarr **and** SABnzbd, which share the
   After a connection error or an unexpected status the connection is `broken` and every later id of
   that batch gets the error; the pool drops broken connections.
 - Timeouts: connect 10 s, status line 15 s, body stall 15 s (time since the last byte, not a total).
-  A body is capped at 4 MiB unstuffed.
+  A body is capped at 20 MiB unstuffed. A larger one is read to its end and dropped (`TooLarge`,
+  counted as a missing article); the connection stays usable and the provider is not blamed. Only a
+  body running past twice the cap breaks the connection. Posters do use ~4.3 MB articles: an
+  earlier 4 MiB cap broke every connection on them and paused the provider.
 - `stat(id)` and `date()` (keepalive) use the same machinery.
 
 ### 6.2 Providers, pool and scheduler
@@ -195,7 +199,7 @@ The provider's total limit must cover predatarr **and** SABnzbd, which share the
   free permit before any `Readahead` one. Dropping a request's future cancels it.
 - **Hedging** (later in M1): a `Blocking` request that is slower than 2× the provider's p95 is
   repeated on another connection; the first answer wins.
-- **Cache**: `Bytes` per message id, LRU, capped by total bytes (default 256 MiB). Entries are
+- **Cache**: `Bytes` per message id, LRU, capped by total bytes (default 1 GiB). Entries are
   `Arc`-shared, never copied.
 
 ### 6.3 Mock NNTP server (`usenet::mock`, test support)
