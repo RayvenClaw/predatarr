@@ -18,6 +18,7 @@ import { useLogout, type Me } from "./auth";
 import { NAV_GROUPS, type NavGroup, type NavItem } from "./nav";
 import { useNavCounts, type NavCounts } from "./navCounts";
 import { QuickJump, shortcutLabel, usePageSearchShortcut, useQuickJumpShortcut } from "./QuickJump";
+import { TrustNotice } from "./TrustNotice";
 import qj from "./QuickJump.module.css";
 
 const SEARCH_ICON = "M21 21l-4.3-4.3M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z";
@@ -428,6 +429,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
       <QuickJump open={jumpOpen} onOpenChange={setJumpOpen} />
 
       <main id="main" tabIndex={-1} className={cx(s.main, fill && s.fill)}>
+        <TrustNotice />
         {children}
       </main>
     </div>
