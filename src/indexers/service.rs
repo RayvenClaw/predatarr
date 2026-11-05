@@ -610,6 +610,37 @@ impl Indexers {
         }
     }
 
+    /// The next `limit` of an indexer's cached search and RSS answers below `before` (rowid; start
+    /// at `i64::MAX`), opened: each answer's terms (`Query::terms`) and its releases, links
+    /// encrypted as [`Self::search`] gives them. The indexer is not asked and no hit is counted.
+    /// Also returns where the next batch starts, `None` after the last. An answer that does not open
+    /// is passed over.
+    pub async fn cached_answers(
+        self: &Arc<Self>,
+        indexer_id: i64,
+        before: i64,
+        limit: i64,
+    ) -> Result<(Vec<(String, Vec<xml::Release>)>, Option<i64>), sqlx::Error> {
+        let rows = db::cache_scan(&self.db, indexer_id, crate::now(), before, limit).await?;
+        let next = (usize::try_from(limit).is_ok_and(|l| rows.len() >= l)).then(|| rows.last().map(|r| r.rowid));
+        let me = Arc::clone(self);
+        // Decrypting and inflating a batch is CPU work: keep it off the async threads.
+        let opened = tokio::task::spawn_blocking(move || {
+            rows.into_iter()
+                .filter_map(|r| {
+                    let key: [u8; 32] = r.key.as_slice().try_into().ok()?;
+                    match me.unpack(indexer_id, &key, &r.body)? {
+                        Stored::Page(p) => Some((r.terms, p.releases)),
+                        Stored::Caps(_) => None,
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        Ok((opened, next.flatten()))
+    }
+
     /// Whether the indexer can take extra text searches now: not backing off, and at least a fifth
     /// of its daily query limit left, so expansion never starves the *arr's own searches and RSS
     /// (docs/specs/language-titles.md §7.2).

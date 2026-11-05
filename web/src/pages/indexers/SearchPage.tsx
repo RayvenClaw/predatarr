@@ -125,6 +125,8 @@ export function SearchPage() {
     ? chosen.filter((id) => enabled.some((ix) => String(ix.id) === id))
     : chosen;
   const [categories, setCategories] = useState<string[]>(saved?.categories ?? []);
+  // Read only what the indexers answered before: no request, no limit spent.
+  const [cacheOnly, setCacheOnly] = useState(saved?.cacheOnly ?? false);
   const [view, setView] = useState<View>(() =>
     saved ? viewOf(saved, prefs.limit) : { ...DEFAULT_VIEW, limit: prefs.limit },
   );
@@ -168,6 +170,7 @@ export function SearchPage() {
       ep,
       chosen,
       categories,
+      cacheOnly,
       request: search.request,
       searchId: search.id,
       text: view.text,
@@ -176,7 +179,7 @@ export function SearchPage() {
       dir: view.dir,
       offset: view.offset,
     });
-  }, [q, kind, season, ep, chosen, categories, search.request, search.id, view]);
+  }, [q, kind, season, ep, chosen, categories, cacheOnly, search.request, search.id, view]);
 
   // The result set shrank below the page: go to the last page that still has rows.
   const matched = search.results?.matched;
@@ -199,6 +202,7 @@ export function SearchPage() {
       indexers: picked.map(Number),
       ...(tv && season !== "" && { season: Number(season) }),
       ...(tv && season !== "" && ep !== "" && { ep: Number(ep) }),
+      ...(cacheOnly && { cache_only: true }),
     });
   };
 
@@ -235,7 +239,7 @@ export function SearchPage() {
       <PageHeader
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Manual search"
-        description="Search all your enabled indexers at once, whatever instance, tag or category they are linked with. Write {ImdbId:tt0133093}, {TvdbId:81189} or {TmdbId:603} in the box to search a movie or series by id (as Movies or TV); leave the box empty to list the newest releases. Every release each indexer has for the search is collected, so a big search makes several requests per indexer. Nothing is sent to Radarr or Sonarr. Searches count against each indexer's limits and show in the request log."
+        description="Search all your enabled indexers at once, whatever instance, tag or category they are linked with. Write {ImdbId:tt0133093}, {TvdbId:81189} or {TmdbId:603} in the box to search a movie or series by id (as Movies or TV); leave the box empty to list the newest releases. Every release each indexer has for the search is collected, so a big search makes several requests per indexer. Nothing is sent to Radarr or Sonarr. Searches count against each indexer's limits and show in the request log; tick Only cached answers to search what the indexers answered before instead, without asking them."
         actions={<OwnNzbButton />}
       />
       <Card>
@@ -310,6 +314,14 @@ export function SearchPage() {
               value={categories}
               onChange={setCategories}
             />
+            <label className={ui.check}>
+              <input
+                type="checkbox"
+                checked={cacheOnly}
+                onChange={(e) => setCacheOnly(e.target.checked)}
+              />
+              <span>Only cached answers</span>
+            </label>
           </div>
         </form>
       </Card>
@@ -382,7 +394,10 @@ export function SearchPage() {
             {search.error ? (
               <ErrorText error={search.error} />
             ) : results === undefined ? (
-              <Skeletons className={s.results} label="Asking the indexers…">
+              <Skeletons
+                className={s.results}
+                label={search.status?.cache_only ? "Reading the cache…" : "Asking the indexers…"}
+              >
                 <Skeleton height="2rem" />
                 <Skeleton height="12rem" />
               </Skeletons>
@@ -390,7 +405,15 @@ export function SearchPage() {
               <Card>
                 {search.running ? (
                   <EmptyState title="Waiting for the first results">
-                    The indexers are being asked. Releases show up here as they arrive.
+                    {search.status?.cache_only
+                      ? "The cached answers are being read."
+                      : "The indexers are being asked."}{" "}
+                    Releases show up here as they arrive.
+                  </EmptyState>
+                ) : search.status?.cache_only ? (
+                  <EmptyState title="Nothing found in the cache">
+                    No cached answer has a release for this search. Untick Only cached answers to
+                    ask the indexers.
                   </EmptyState>
                 ) : (
                   <EmptyState title="Nothing found">

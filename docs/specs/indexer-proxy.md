@@ -795,6 +795,18 @@ sorted, filtered and text-searched there, so a few thousand rows cost the browse
   newest releases of each indexer, RSS style, one page each (walking everything an indexer has would
   spend its limits for nothing); `q` is no longer required. Ids, like the text, never reach logs, the
   request log or the AI API.
+  **Cache only** **[built 2026-11-05]**: `cache_only: true` asks no indexer. It reads every cached
+  search and RSS answer (§7) of the chosen indexers that is still served (`stale_until` not passed),
+  the last stored first, and predatarr matches the releases itself: the text as in the releases'
+  text search (words, `"phrases"`, `-word`); ids by the release's own `imdb`/`imdbid`/`tvdbid`/
+  `tmdbid` attribute or by the request the answer was for (`cache_entry.terms`), a release naming
+  another id of that kind is left out, and with ids and text a release matching the text also
+  counts; categories with a main category taking its subcategories, and `movie`/`tv` without
+  categories meaning 2000/5000; season and episode from the parsed title. A release in several
+  answers is kept once (guid, else title and size). Caps do not apply (nothing is skipped), no
+  budget is spent, no request log row is written and no hit is counted. Each indexer's `origin` is
+  `cache`, `pages` counts the answers read, and the status says `cache_only: true`. Download links
+  work as in any search (the download itself is a grab).
 - `GET /api/v1/search/{id}` is the status (below); 404 once the search is gone.
 - `POST /api/v1/search/{id}/releases` takes the view as its JSON body and answers one page of the
   releases, with the facet counts (below). A body, because a query string with the filter words
@@ -825,7 +837,8 @@ most 6 searches and drops one after 30 minutes without a call.
 #### Status
 
 ```
-{ id, state: "running" | "done" | "cancelled", started, finished|null, total,   // releases collected
+{ id, state: "running"   cache_only,                                                                     // §8.7 cache only
+| "done" | "cancelled", started, finished|null, total,   // releases collected
   indexers: [ { id, name, protocol, state: "waiting" | "running" | "done" | "failed" | "skipped",
                 origin|null, error|null, pages, releases, reported_total|null, more, ms } ] }
 ```

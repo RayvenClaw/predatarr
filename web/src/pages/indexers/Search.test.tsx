@@ -99,6 +99,7 @@ function status(over: Partial<SearchStatus> = {}): SearchStatus {
     started: 1_700_000_000,
     finished: 1_700_000_005,
     total: 250,
+    cache_only: false,
     indexers: [progress()],
     ...over,
   };
@@ -345,6 +346,47 @@ describe("starting a search", () => {
       season: 2,
       ep: 3,
     });
+  });
+
+  it("searches only the cache when asked, says so, and keeps the choice for the tab", async () => {
+    const { api } = serve({
+      status: () =>
+        status({
+          cache_only: true,
+          indexers: [progress({ origin: "cache", reported_total: null })],
+        }),
+    });
+    renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "matrix" } });
+    fireEvent.click(within(form()).getByRole("checkbox", { name: "Only cached answers" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    await screen.findByRole("table");
+    expect(api.find("POST", "/search")[0]?.body).toEqual({
+      q: "matrix",
+      kind: "search",
+      categories: [],
+      indexers: [],
+      cache_only: true,
+    });
+    expect(await screen.findByText("250 releases from the cache of 1 indexer")).toBeTruthy();
+    const chips = screen.getByRole("list", { name: "Indexers read from the cache" });
+    expect(chips.textContent).toContain("NZBs: 250 releases · 3 cached answers");
+    expect(loadSaved()?.cacheOnly).toBe(true);
+    expect(loadSaved()?.request?.cache_only).toBe(true);
+  });
+
+  it("says when the cache has nothing for the search", async () => {
+    serve({
+      status: () =>
+        status({ cache_only: true, total: 0, indexers: [progress({ origin: "cache" })] }),
+      page: () => results({ total: 0, matched: 0, releases: [] }),
+    });
+    renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.click(within(form()).getByRole("checkbox", { name: "Only cached answers" }));
+    fireEvent.click(within(form()).getByRole("button", { name: "Show newest" }));
+    expect(await screen.findByText("Nothing found in the cache")).toBeTruthy();
   });
 
   it("shows why a search could not start", async () => {

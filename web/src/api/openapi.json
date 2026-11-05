@@ -20851,12 +20851,12 @@
               "string",
               "null"
             ],
-            "description": "`hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did."
+            "description": "`hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did.\n`cache` throughout a cache-only search."
           },
           "pages": {
             "type": "integer",
             "format": "int32",
-            "description": "Pages fetched.",
+            "description": "Pages fetched; in a cache-only search, cached answers read.",
             "minimum": 0
           },
           "protocol": {
@@ -27900,6 +27900,10 @@
       "SearchIn": {
         "type": "object",
         "properties": {
+          "cache_only": {
+            "type": "boolean",
+            "description": "Search only the answers the indexers gave before and predatarr still caches (searches and RSS\npolls), matched by predatarr: no indexer is asked, nothing counts against a limit and nothing\nlands in the request log."
+          },
           "categories": {
             "type": "array",
             "items": {
@@ -28217,10 +28221,15 @@
           "id",
           "state",
           "started",
+          "cache_only",
           "total",
           "indexers"
         ],
         "properties": {
+          "cache_only": {
+            "type": "boolean",
+            "description": "Only the cached answers were searched; no indexer was asked."
+          },
           "finished": {
             "type": [
               "integer",

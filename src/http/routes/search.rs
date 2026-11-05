@@ -1,7 +1,8 @@
 //! `/search`: a manual search of every enabled indexer at once, for the signed-in user. Nothing is
 //! sent to Radarr or Sonarr; no instance link, tag or category restriction applies. The searches go
 //! through the proxy's cache and per-indexer budgets like any other, and land in the request log as
-//! source `manual`. A release file is fetched through `/search/download/…`, never by the browser
+//! source `manual`. With `cache_only`, only the answers predatarr still caches are searched and no
+//! indexer is asked. A release file is fetched through `/search/download/…`, never by the browser
 //! from the indexer, so the indexer's key stays inside predatarr.
 
 use std::collections::HashSet;
@@ -19,7 +20,7 @@ use super::torznab::{file_ext, grab, served};
 use super::valid_id;
 use crate::db::indexers::{self as db, IndexerRow, RequestAdd};
 use crate::http::auth::Principal;
-use crate::http::search_store::{self, CreateError, IndexerMeta, Job, Params, Search, page_size};
+use crate::http::search_store::{self, CacheMatch, CreateError, IndexerMeta, Job, Params, Search, page_size};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::indexers::params::Query;
 use crate::indexers::relinfo::ParsedRelease;
@@ -75,6 +76,11 @@ pub struct SearchIn {
     pub season: Option<u32>,
     /// TV search only, with a season: 0–9999.
     pub ep: Option<u32>,
+    /// Search only the answers the indexers gave before and predatarr still caches (searches and RSS
+    /// polls), matched by predatarr: no indexer is asked, nothing counts against a limit and nothing
+    /// lands in the request log.
+    #[serde(default)]
+    pub cache_only: bool,
 }
 
 /// Where a search stands.
@@ -112,6 +118,8 @@ pub struct SearchStatus {
     /// Unix seconds.
     pub started: i64,
     pub finished: Option<i64>,
+    /// Only the cached answers were searched; no indexer was asked.
+    pub cache_only: bool,
     /// Releases collected so far, over all indexers.
     pub total: usize,
     /// In indexer name order.
@@ -126,11 +134,12 @@ pub struct IndexerProgress {
     pub protocol: String,
     pub state: IndexerState,
     /// `hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did.
+    /// `cache` throughout a cache-only search.
     pub origin: Option<String>,
     /// Why it stopped early or gave nothing: `not_supported`, `timeout`, or the request log's codes
     /// (`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, …).
     pub error: Option<String>,
-    /// Pages fetched.
+    /// Pages fetched; in a cache-only search, cached answers read.
     pub pages: u32,
     pub releases: usize,
     /// What the indexer says it has for the query.
@@ -578,8 +587,28 @@ pub async fn manual_search(
     let mut metas = Vec::with_capacity(indexers.len());
     let mut skipped = Vec::with_capacity(indexers.len());
     let mut jobs = Vec::new();
+    // A cache-only search matches the stored answers itself: any indexer's cache can be read.
+    let from_cache = req.cache_only.then(|| {
+        Arc::new(CacheMatch::new(
+            query.q.as_deref(),
+            [query.imdbid.as_deref(), query.tvdbid.as_deref(), query.tmdbid.as_deref()],
+            match (req.categories.is_empty(), req.kind) {
+                (true, SearchKind::Movie) => vec![2000],
+                (true, SearchKind::Tv) => vec![5000],
+                _ => req.categories.clone(),
+            },
+            req.season,
+            req.ep,
+        ))
+    });
     for (idx, ix) in indexers.into_iter().enumerate() {
         metas.push(IndexerMeta::new(ix.id, &ix.name, &ix.protocol));
+        if let Some(m) = &from_cache {
+            skipped.push(false);
+            let job = Job { page_size: 0, query: query.clone(), idx, ix, browse, from_cache: Some(Arc::clone(m)) };
+            jobs.push(job);
+            continue;
+        }
         let caps = ix
             .caps_json
             .as_deref()
@@ -593,11 +622,18 @@ pub async fn manual_search(
             None => skipped.push(true),
             Some(fitted) => {
                 skipped.push(false);
-                jobs.push(Job { page_size: page_size(caps.as_ref().map(|c| c.max)), query: fitted, idx, ix, browse });
+                jobs.push(Job {
+                    page_size: page_size(caps.as_ref().map(|c| c.max)),
+                    query: fitted,
+                    idx,
+                    ix,
+                    browse,
+                    from_cache: None,
+                });
             }
         }
     }
-    let search = st.searches.create(metas, &skipped).map_err(|CreateError::Busy| {
+    let search = st.searches.create(metas, &skipped, req.cache_only).map_err(|CreateError::Busy| {
         ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "searches_busy",
@@ -778,6 +814,7 @@ mod tests {
             indexers: vec![],
             season: None,
             ep: None,
+            cache_only: false,
         }
     }
 

@@ -6771,11 +6771,14 @@ export interface components {
              */
             ms: number;
             name: string;
-            /** @description `hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did. */
+            /**
+             * @description `hit`, `miss`, `coalesced` or `stale` for the last page that came; `null` before one did.
+             *     `cache` throughout a cache-only search.
+             */
             origin?: string | null;
             /**
              * Format: int32
-             * @description Pages fetched.
+             * @description Pages fetched; in a cache-only search, cached answers read.
              */
             pages: number;
             /** @description `usenet` or `torrent`. */
@@ -9657,6 +9660,12 @@ export interface components {
             tags: components["schemas"]["FacetValue"][];
         };
         SearchIn: {
+            /**
+             * @description Search only the answers the indexers gave before and predatarr still caches (searches and RSS
+             *     polls), matched by predatarr: no indexer is asked, nothing counts against a limit and nothing
+             *     lands in the request log.
+             */
+            cache_only?: boolean;
             /** @description Newznab category ids (at most 32); empty = every category. */
             categories?: number[];
             /**
@@ -9788,6 +9797,8 @@ export interface components {
          */
         SearchState: "running" | "done" | "cancelled";
         SearchStatus: {
+            /** @description Only the cached answers were searched; no indexer was asked. */
+            cache_only: boolean;
             /** Format: int64 */
             finished?: number | null;
             id: string;

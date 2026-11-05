@@ -647,6 +647,39 @@ pub async fn cache_get(db: &SqlitePool, key: &[u8], now: i64) -> Result<Option<C
     Ok(row)
 }
 
+/// A cached search or RSS answer as a cache-only manual search reads it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct CacheScanRow {
+    pub rowid: i64,
+    pub key: Vec<u8>,
+    /// The request's `imdb:… tmdb:… tvdb:…` (see `Query::terms`).
+    pub terms: String,
+    pub body: Vec<u8>,
+}
+
+/// Up to `limit` of an indexer's cached search and RSS answers that are still served (`stale_until`
+/// not passed) and hold releases, below `before` in rowid order, the last written first. Nothing
+/// is counted as a hit: reading the cache through is not a request.
+pub async fn cache_scan(
+    db: &SqlitePool,
+    indexer_id: i64,
+    now: i64,
+    before: i64,
+    limit: i64,
+) -> Result<Vec<CacheScanRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.rowid AS rowid, c.key, c.terms, b.body FROM cache_entry c JOIN cache_body b ON b.key = c.key
+         WHERE c.indexer_id = ? AND c.kind IN ('search', 'rss') AND c.empty = 0 AND c.stale_until > ? AND c.rowid < ?
+         ORDER BY c.rowid DESC LIMIT ?",
+    )
+    .bind(indexer_id)
+    .bind(now)
+    .bind(before)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
 /// Record served hits in one transaction: `(key, how many, when last)`. Reads never write; the
 /// service batches these (a write per hit would make the single writer the bottleneck).
 pub async fn cache_touch_many(db: &SqlitePool, hits: &[([u8; 32], i64, i64)]) -> Result<(), sqlx::Error> {

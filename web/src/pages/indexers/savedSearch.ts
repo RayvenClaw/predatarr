@@ -31,6 +31,8 @@ export type Saved = {
   ep: string;
   chosen: string[];
   categories: string[];
+  /** Search the cached answers only. */
+  cacheOnly: boolean;
   /** The last search that was started; null until one was. */
   request: SearchIn | null;
   /** The server's id of it, while it may still know it. */
@@ -65,6 +67,7 @@ function request(v: unknown): SearchIn | null {
   const out: SearchIn = { q: r.q, kind: r.kind, categories: r.categories, indexers: r.indexers };
   if (Number.isInteger(r.season)) out.season = r.season as number;
   if (Number.isInteger(r.ep)) out.ep = r.ep as number;
+  if (r.cache_only === true) out.cache_only = true;
   return out;
 }
 
@@ -118,6 +121,8 @@ export function loadSaved(): Saved | null {
       ep: v.ep,
       chosen: v.chosen,
       categories: v.categories,
+      // A tab saved before the option existed searched the indexers.
+      cacheOnly: v.cacheOnly === true,
       request: request(v.request),
       searchId: v.searchId as string | null,
       text: v.text,

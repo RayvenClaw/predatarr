@@ -841,6 +841,8 @@ impl Progress {
 pub struct Search {
     pub id: String,
     pub started: i64,
+    /// Only the cached answers were read; no indexer was asked.
+    pub cache_only: bool,
     pub metas: Vec<IndexerMeta>,
     state: Mutex<(SearchState, Option<i64>)>,
     rows: RwLock<Vec<Row>>,
@@ -924,6 +926,7 @@ impl Search {
             state,
             started: self.started,
             finished,
+            cache_only: self.cache_only,
             total: read(&self.rows).len(),
             indexers,
         }
@@ -1017,8 +1020,13 @@ impl SearchStore {
     }
 
     /// Makes room (finished searches oldest first) and registers a new search; `skipped` are the
-    /// indexers that cannot search this way, in `metas` order.
-    pub fn create(self: &Arc<Self>, metas: Vec<IndexerMeta>, skipped: &[bool]) -> Result<Arc<Search>, CreateError> {
+    /// indexers that cannot search this way, in `metas` order; `cache_only` marks a search of the cache.
+    pub fn create(
+        self: &Arc<Self>,
+        metas: Vec<IndexerMeta>,
+        skipped: &[bool],
+        cache_only: bool,
+    ) -> Result<Arc<Search>, CreateError> {
         self.evict_expired();
         let cfg = *lock(&self.config);
         let mut dropped: Vec<Arc<Search>> = Vec::new();
@@ -1050,6 +1058,7 @@ impl SearchStore {
             let s = Arc::new(Search {
                 id: id.clone(),
                 started: crate::now(),
+                cache_only,
                 metas,
                 state: Mutex::new((SearchState::Running, None)),
                 rows: RwLock::new(Vec::new()),
@@ -1096,6 +1105,8 @@ pub struct Job {
     pub page_size: u32,
     /// No text and no id: the newest releases, one page, not everything the indexer has.
     pub browse: bool,
+    /// Read the indexer's cached answers with this instead of asking it.
+    pub from_cache: Option<Arc<CacheMatch>>,
 }
 
 /// The page size to ask for: the caps' `max` within 50 to 500, 100 when unknown.
@@ -1110,7 +1121,12 @@ pub fn spawn(search: &Arc<Search>, indexers: &Arc<Indexers>, jobs: Vec<Job>, lim
     let handle = tokio::spawn(async move {
         let one = |job: Job| {
             let (s, ix) = (&s, &ix);
-            async move { collect_one(s, ix, job, limits).await }
+            async move {
+                match job.from_cache.clone() {
+                    Some(m) => collect_cached(s, ix, job, &m, limits).await,
+                    None => collect_one(s, ix, job, limits).await,
+                }
+            }
         };
         futures_util::future::join_all(jobs.into_iter().map(one)).await;
         s.finish();
@@ -1240,6 +1256,194 @@ async fn collect_one(search: &Arc<Search>, indexers: &Arc<Indexers>, job: Job, l
         if pages >= lim.pages || got >= lim.per_indexer {
             more = true;
             break;
+        }
+    }
+    let ms = stats::millis(started.elapsed());
+    search.update(job.idx, |p| {
+        p.state = if error.is_some() { IndexerState::Failed } else { IndexerState::Done };
+        p.error = error.map(str::to_owned);
+        p.more = more;
+        p.ms = ms;
+    });
+}
+
+// ---- reading the cache instead -------------------------------------------------------------------
+
+/// Cached answers read per batch of a cache-only search.
+const CACHE_BATCH: i64 = 64;
+
+/// The id kinds a cache-only search matches, as `Query::terms` names them, and the release
+/// attributes that carry them.
+const ID_ATTRS: [(&str, &[&str]); 3] = [("imdb", &["imdb", "imdbid"]), ("tvdb", &["tvdbid"]), ("tmdb", &["tmdbid"])];
+
+/// An id as digits without `tt` and leading zeros, so `tt0133093`, `0133093` and `133093` agree.
+fn id_digits(v: &str) -> Option<&str> {
+    let v = v.trim();
+    let v = v.strip_prefix("tt").or_else(|| v.strip_prefix("TT")).unwrap_or(v);
+    let d = v.trim_start_matches('0');
+    (!d.is_empty() && d.len() <= 12 && d.bytes().all(|b| b.is_ascii_digit())).then_some(d)
+}
+
+/// What a cache-only search keeps of the cached releases: the indexer matched the request it was
+/// sent, so predatarr matches this one itself (docs/specs/indexer-proxy.md §8.7).
+#[derive(Debug, Default, Clone)]
+pub struct CacheMatch {
+    /// Words the title must have (and not have); `None` = any title.
+    pub text: Option<Text>,
+    /// `(kind, digits)`, kind as in [`ID_ATTRS`].
+    pub ids: Vec<(&'static str, String)>,
+    /// Newznab categories; a main category (`2000`) takes its subcategories. Empty = any.
+    pub categories: Vec<u32>,
+    pub season: Option<u32>,
+    /// Only with a season.
+    pub ep: Option<u32>,
+}
+
+impl CacheMatch {
+    /// From the validated request: `q` the text without its id tokens, ids as the query holds them.
+    pub fn new(
+        q: Option<&str>,
+        ids: [Option<&str>; 3],
+        categories: Vec<u32>,
+        season: Option<u32>,
+        ep: Option<u32>,
+    ) -> CacheMatch {
+        let text = q.map(Text::parse).filter(|t| !t.include.is_empty() || !t.exclude.is_empty());
+        let ids = ID_ATTRS
+            .iter()
+            .zip(ids)
+            .filter_map(|((kind, _), v)| v.and_then(id_digits).map(|d| (*kind, d.to_owned())))
+            .collect();
+        CacheMatch { text, ids, categories, season, ep: season.and(ep) }
+    }
+
+    /// The id this release's attributes give for `kind`, if any.
+    fn attr_id<'a>(r: &'a Release, kind: &str) -> Option<&'a str> {
+        let names = ID_ATTRS.iter().find(|(k, _)| *k == kind).map_or(&[][..], |(_, n)| *n);
+        r.attrs.iter().find(|(k, _)| names.contains(&k.as_str())).and_then(|(_, v)| id_digits(v))
+    }
+
+    fn category_fits(&self, r: &Release) -> bool {
+        self.categories.is_empty()
+            || r.categories.iter().any(|c| {
+                self.categories.iter().any(|w| w == c || (*w % 1000 == 0 && *c < 100_000 && c / 1000 * 1000 == *w))
+            })
+    }
+
+    /// Whether a release of a cached answer belongs to this search; `terms` are those of the
+    /// request the answer was for.
+    pub fn accepts(&self, terms: &str, r: &Release) -> bool {
+        if !self.category_fits(r) {
+            return false;
+        }
+        let text_fits = || self.text.as_ref().is_none_or(|t| t.matches(&normalize(&r.title)));
+        let found = if self.ids.is_empty() {
+            text_fits()
+        } else {
+            // A release that names another id of a kind asked for is another title.
+            if self.ids.iter().any(|(kind, id)| Self::attr_id(r, kind).is_some_and(|a| a != id)) {
+                return false;
+            }
+            let by_attr = self.ids.iter().any(|(kind, id)| Self::attr_id(r, kind) == Some(id.as_str()));
+            // The answer to a search by the same id: the indexer matched it.
+            let by_request = terms
+                .split_whitespace()
+                .filter_map(|t| t.split_once(':'))
+                .any(|(kind, v)| self.ids.iter().any(|(k, id)| *k == kind && id_digits(v) == Some(id.as_str())));
+            by_attr || by_request || (self.text.is_some() && text_fits())
+        };
+        if !found {
+            return false;
+        }
+        if let Some(season) = self.season {
+            let parsed = relinfo::parse(&r.title);
+            if parsed.season != Some(season) || self.ep.is_some_and(|e| parsed.episode != Some(e)) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// A cache-only search of one indexer: its cached search and RSS answers, the last stored first,
+/// matched with `m`. Nothing is sent to the indexer and nothing lands in the request log, since no
+/// request was made.
+async fn collect_cached(search: &Arc<Search>, indexers: &Arc<Indexers>, job: Job, m: &CacheMatch, lim: CollectLimits) {
+    let started = Instant::now();
+    search.update(job.idx, |p| {
+        p.state = IndexerState::Running;
+        p.started = Some(started);
+        p.origin = Some("cache".to_owned());
+    });
+    let mut before = i64::MAX;
+    let mut pages: u32 = 0;
+    let mut got: usize = 0;
+    let mut error: Option<&'static str> = None;
+    let mut more = false;
+    // The same release sits in many answers (each RSS poll, each search that found it): once.
+    let mut seen: HashSet<String> = HashSet::new();
+    loop {
+        if search.is_cancelled() {
+            break;
+        }
+        if started.elapsed() >= lim.indexer_time {
+            error = Some("timeout");
+            more = true;
+            break;
+        }
+        let (answers, next) = match indexers.cached_answers(job.ix.id, before, CACHE_BATCH).await {
+            Ok(a) => a,
+            Err(e) => {
+                tracing::warn!(indexer = job.ix.id, error = %e, "reading the cache for a manual search failed");
+                error = Some("internal_error");
+                break;
+            }
+        };
+        let mut rows = Vec::new();
+        let mut full = false;
+        for (terms, releases) in answers {
+            pages = pages.saturating_add(1);
+            for r in releases {
+                if !m.accepts(&terms, &r) {
+                    continue;
+                }
+                let key = if r.guid.is_empty() { format!("{}\n{}", r.title, r.size) } else { r.guid.clone() };
+                if !seen.insert(key) {
+                    continue;
+                }
+                if got + rows.len() >= lim.per_indexer {
+                    full = true;
+                    break;
+                }
+                let link = indexers
+                    .mint_manual_link(job.ix.id, &r.link, &r.title)
+                    .map(|t| format!("/api/v1/search/download/{}/{t}", job.ix.id));
+                rows.push(to_row(job.idx, r, link));
+            }
+            if full {
+                break;
+            }
+        }
+        let n = rows.len();
+        let room = {
+            let mut all = write(&search.rows);
+            let room = lim.max_rows.saturating_sub(all.len());
+            let take = n.min(room);
+            all.extend(rows.into_iter().take(take));
+            take
+        };
+        got += room;
+        search.update(job.idx, |p| {
+            p.pages = pages;
+            p.releases = got;
+        });
+        if full || room < n {
+            more = true;
+            break;
+        }
+        match next {
+            Some(b) => before = b,
+            None => break,
         }
     }
     let ms = stats::millis(started.elapsed());
@@ -1841,19 +2045,19 @@ mod tests {
     #[tokio::test]
     async fn the_store_holds_six_searches_and_drops_finished_ones_first() {
         let store = SearchStore::new();
-        let first = store.create(one_meta(), &[false]).unwrap();
+        let first = store.create(one_meta(), &[false], false).unwrap();
         assert_eq!(first.id.len(), 32);
         assert!(crate::secrets::is_lower_hex(&first.id, 32));
         let mut ids = vec![first.id.clone()];
         for _ in 1..MAX_SEARCHES {
-            ids.push(store.create(one_meta(), &[false]).unwrap().id.clone());
+            ids.push(store.create(one_meta(), &[false], false).unwrap().id.clone());
         }
         // All six are running: no room.
-        assert_eq!(store.create(one_meta(), &[false]).err(), Some(CreateError::Busy));
+        assert_eq!(store.create(one_meta(), &[false], false).err(), Some(CreateError::Busy));
         // A finished one makes room, the oldest finished first.
         store.get(&ids[2]).unwrap().finish();
         store.get(&ids[1]).unwrap().finish();
-        let newest = store.create(one_meta(), &[false]).unwrap();
+        let newest = store.create(one_meta(), &[false], false).unwrap();
         assert!(store.get(&newest.id).is_some());
         let gone: Vec<bool> = ids.iter().map(|i| store.get(i).is_none()).collect();
         assert_eq!(gone.iter().filter(|g| **g).count(), 1, "{gone:?}");
@@ -1868,8 +2072,8 @@ mod tests {
     async fn an_idle_search_expires_and_a_call_keeps_it_alive() {
         let store = SearchStore::new();
         store.configure(MAX_SEARCHES, Duration::from_millis(150), CollectLimits::default());
-        let kept = store.create(one_meta(), &[false]).unwrap();
-        let lost = store.create(one_meta(), &[false]).unwrap();
+        let kept = store.create(one_meta(), &[false], false).unwrap();
+        let lost = store.create(one_meta(), &[false], false).unwrap();
         for _ in 0..4 {
             tokio::time::sleep(Duration::from_millis(60)).await;
             assert!(store.get(&kept.id).is_some(), "asking for it resets the idle time");
@@ -1882,7 +2086,7 @@ mod tests {
     async fn skipped_indexers_are_marked_and_a_fresh_status_shows_waiting_ones() {
         let store = SearchStore::new();
         let two = vec![IndexerMeta::new(1, "a", "usenet"), IndexerMeta::new(2, "b", "torrent")];
-        let s = store.create(two, &[false, true]).unwrap();
+        let s = store.create(two, &[false, true], false).unwrap();
         let st = s.status();
         assert_eq!(st.state, SearchState::Running);
         assert_eq!((st.indexers[0].state, st.indexers[0].error.as_deref()), (IndexerState::Waiting, None));
@@ -1891,5 +2095,47 @@ mod tests {
             (IndexerState::Skipped, Some("not_supported"))
         );
         assert_eq!((st.total, st.finished), (0, None));
+    }
+
+    fn cached(title: &str, cats: &[u32], attrs: &[(&str, &str)]) -> Release {
+        Release {
+            title: title.to_owned(),
+            categories: cats.to_vec(),
+            attrs: attrs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+            ..Release::default()
+        }
+    }
+
+    #[test]
+    fn the_cache_is_matched_by_words_category_id_and_episode() {
+        let matrix = cached("The.Matrix.1999.1080p.BluRay-AAA", &[2040], &[("imdb", "0133093")]);
+        let show = cached("Some.Show.S02E03.720p.WEB-BBB", &[5040, 100_123], &[]);
+        let words = CacheMatch::new(Some("matrix -720p"), [None; 3], vec![], None, None);
+        assert!(words.accepts("", &matrix) && !words.accepts("", &show));
+        let browse = CacheMatch::new(Some("  "), [None; 3], vec![], None, None);
+        assert!(browse.text.is_none() && browse.accepts("", &show));
+
+        // A main category takes its subcategories; a subcategory only itself.
+        assert!(CacheMatch::new(None, [None; 3], vec![2000], None, None).accepts("", &matrix));
+        assert!(!CacheMatch::new(None, [None; 3], vec![2000], None, None).accepts("", &show));
+        assert!(!CacheMatch::new(None, [None; 3], vec![2045], None, None).accepts("", &matrix));
+        assert!(CacheMatch::new(None, [None; 3], vec![100_123], None, None).accepts("", &show));
+        assert!(!CacheMatch::new(None, [None; 3], vec![100_000], None, None).accepts("", &show));
+
+        // Ids: the release's own, or the request the answer was for; another id of the kind refuses.
+        let by_id = CacheMatch::new(None, [Some("tt0133093"), None, None], vec![], None, None);
+        assert!(by_id.accepts("", &matrix));
+        assert!(!by_id.accepts("", &show));
+        assert!(by_id.accepts("tmdb:603 imdb:133093", &show));
+        let other = cached("The.Matrix.Reloaded.2003-CCC", &[2040], &[("imdbid", "tt0234215")]);
+        assert!(!by_id.accepts("imdb:0133093", &other));
+        let id_or_text = CacheMatch::new(Some("show"), [None, Some("81189"), None], vec![], None, None);
+        assert!(id_or_text.accepts("", &show) && !id_or_text.accepts("", &matrix));
+
+        let season = CacheMatch::new(None, [None; 3], vec![], Some(2), None);
+        assert!(season.accepts("", &show) && !season.accepts("", &matrix));
+        assert!(!CacheMatch::new(None, [None; 3], vec![], Some(2), Some(4)).accepts("", &show));
+        assert_eq!(CacheMatch::new(None, [None; 3], vec![], None, Some(4)).ep, None, "an episode needs a season");
+        assert_eq!((id_digits("TT00042"), id_digits("000"), id_digits("12a")), (Some("42"), None, None));
     }
 }

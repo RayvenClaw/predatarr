@@ -780,3 +780,161 @@ async fn the_indexers_flags_are_shown_filtered_and_counted() {
     let bad = view(json!({ "max_download_factor": 11 })).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.raw);
 }
+
+// ---- searching only the cache ---------------------------------------------------------------------
+
+/// Four releases of different kinds, whatever is asked; links on the server at this address.
+struct Mixed(String);
+
+impl Respond for Mixed {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let host = &self.0;
+        let mut items = String::new();
+        for (i, (title, cat, imdb)) in [
+            ("The.Matrix.1999.1080p.BluRay.x264-AAA", 2040, Some("tt0133093")),
+            ("Other.Film.2001.720p.WEB-DL.x264-BBB", 2040, Some("tt0000042")),
+            ("Some.Show.S02E03.1080p.WEB-DL.x264-CCC", 5040, None),
+            ("Some.Show.S02.1080p.WEB-DL.x264-DDD", 5040, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let imdb = imdb.map(|v| format!(r#"<torznab:attr name="imdbid" value="{v}"/>"#)).unwrap_or_default();
+            items += &format!(
+                r#"<item><title>{title}</title><guid>mixed-{i}</guid>
+<link>{host}/files/{i}.torrent?apikey={UPSTREAM_KEY}</link><pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate>
+<size>{size}</size><category>{cat}</category><torznab:attr name="category" value="{cat}"/>{imdb}</item>"#,
+                size = 1_000_000 + i
+            );
+        }
+        xml(format!(
+            r#"<?xml version="1.0"?><rss version="2.0" xmlns:torznab="http://torznab.com/schemas/2015/feed"><channel><title>m</title>
+<torznab:response offset="0" total="4"/>{items}</channel></rss>"#
+        ))
+    }
+}
+
+/// The titles a finished search found, sorted.
+async fn titles(s: &Setup, body: Value) -> Vec<String> {
+    let r = search(s, body).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let mut t: Vec<String> =
+        r.body["releases"].as_array().unwrap().iter().map(|r| r["title"].as_str().unwrap().to_owned()).collect();
+    t.sort();
+    t
+}
+
+#[tokio::test]
+async fn a_cache_only_search_reads_the_cached_answers_and_asks_no_indexer() {
+    let s = setup().await;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "caps"))
+        .respond_with(xml(CAPS.to_owned()))
+        .mount(&server)
+        .await;
+    for t in ["search", "tvsearch", "movie"] {
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", t))
+            .respond_with(Mixed(server.uri()))
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("GET"))
+        .and(wiremock::matchers::path_regex(r"^/files/\d+\.torrent$"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "application/x-bittorrent")
+                .set_body_bytes(b"d8:announce3:fooe".to_vec()),
+        )
+        .mount(&server)
+        .await;
+    let ix = add_indexer(&s, "mixed", &server, true).await;
+    let only = |extra: Value| {
+        let mut body = json!({ "indexers": [ix], "cache_only": true });
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        body
+    };
+
+    // Nothing cached yet: nothing found, and the indexer is not asked.
+    assert!(titles(&s, only(json!({ "q": "matrix" }))).await.is_empty());
+    assert_eq!(searches(&server).await, 0);
+
+    // Two live searches fill the cache with the same four releases twice.
+    search(&s, json!({ "q": "first", "indexers": [ix] })).await;
+    search(&s, json!({ "q": "second", "kind": "movie", "imdb_id": "tt0133093", "indexers": [ix] })).await;
+    let asked = searches(&server).await;
+    assert_eq!(asked, 2);
+    let logged = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
+    let logged = logged.body["requests"].as_array().unwrap().len();
+
+    // Words that are in no live query are matched in the cached titles.
+    let id = start(&s, only(json!({ "q": "matrix 1080p" }))).await;
+    let st = wait_search(&s.app, &s.cookie, &id).await;
+    let i = indexer_status(&st, ix);
+    assert_eq!(
+        (
+            st["cache_only"].as_bool(),
+            i["state"].as_str(),
+            i["origin"].as_str(),
+            i["pages"].as_u64(),
+            st["total"].as_u64()
+        ),
+        (Some(true), Some("done"), Some("cache"), Some(2), Some(1)),
+        "{st}"
+    );
+    let page = releases(&s, &id, "").await;
+    let link = page.body["releases"][0]["download"].as_str().unwrap().to_owned();
+    assert!(!page.raw.contains(UPSTREAM_KEY), "{}", page.raw);
+
+    // Each release once, however many answers hold it; the kinds pick their main category.
+    assert_eq!(titles(&s, only(json!({}))).await.len(), 4);
+    assert_eq!(
+        titles(&s, only(json!({ "kind": "movie" }))).await,
+        ["Other.Film.2001.720p.WEB-DL.x264-BBB", "The.Matrix.1999.1080p.BluRay.x264-AAA"]
+    );
+    assert_eq!(
+        titles(&s, only(json!({ "q": "-matrix", "categories": [2000] }))).await,
+        ["Other.Film.2001.720p.WEB-DL.x264-BBB"]
+    );
+    assert_eq!(titles(&s, only(json!({ "q": "\"some show\"", "kind": "tv", "season": 2 }))).await.len(), 2);
+    assert_eq!(
+        titles(&s, only(json!({ "kind": "tv", "season": 2, "ep": 3 }))).await,
+        ["Some.Show.S02E03.1080p.WEB-DL.x264-CCC"]
+    );
+    // By id: the release's own id, not the words.
+    assert_eq!(
+        titles(&s, only(json!({ "kind": "movie", "q": "{ImdbId:133093}" }))).await,
+        ["The.Matrix.1999.1080p.BluRay.x264-AAA"]
+    );
+    assert_eq!(titles(&s, only(json!({ "kind": "movie", "tmdb_id": 603 }))).await.len(), 0);
+
+    // None of it asked the indexer or landed in the request log.
+    assert_eq!(searches(&server).await, asked);
+    let after = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
+    assert_eq!(after.body["requests"].as_array().unwrap().len(), logged, "{}", after.raw);
+
+    // A release found in the cache downloads like any other.
+    let file = s.app.send(get(&link).cookie(&s.cookie)).await;
+    assert_eq!((file.status, file.raw.as_str()), (StatusCode::OK, "d8:announce3:fooe"));
+
+    // An answer past its stale time is no longer served, so it is not searched either.
+    sqlx::query("UPDATE cache_entry SET stale_until = 1").execute(&s.app.state.db).await.unwrap();
+    assert!(titles(&s, only(json!({}))).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_cache_only_search_is_validated_like_any_other() {
+    let s = setup().await;
+    for body in [
+        json!({ "q": "x", "cache_only": "yes" }),
+        json!({ "q": "{ImdbId:tt0133093}", "cache_only": true }),
+        json!({ "q": "x", "season": 1, "cache_only": true }),
+    ] {
+        let r = s.app.send(post("/api/v1/search", body.clone()).cookie(&s.cookie)).await;
+        assert!(r.status.is_client_error(), "{body}: {}", r.raw);
+    }
+    assert_eq!(searches(&s.upstream).await, 0);
+}

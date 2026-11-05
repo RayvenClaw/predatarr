@@ -17,10 +17,13 @@ export function indexerError(code: string): string {
 /** What one indexer is doing, in words. */
 export function progressText(ix: IndexerProgress): string {
   const releases = plural(ix.releases, "release");
+  // A cache-only search reads stored answers, not pages of the indexer.
+  const cache = ix.origin === "cache";
   switch (ix.state) {
     case "waiting":
       return "waiting";
     case "running":
+      if (cache) return `reading the cache · ${releases} so far`;
       return ix.pages === 0
         ? "asking…"
         : `reading page ${formatCount(ix.pages + 1)} · ${releases} so far`;
@@ -29,7 +32,7 @@ export function progressText(ix: IndexerProgress): string {
     case "failed":
       return `stopped: ${indexerError(ix.error ?? "failed")} · ${releases} so far`;
     default:
-      return `${releases} · ${plural(ix.pages, "page")}`;
+      return `${releases} · ${plural(ix.pages, cache ? "cached answer" : "page")}`;
   }
 }
 
@@ -43,6 +46,12 @@ function tone(ix: IndexerProgress): Tone {
 function headline(status: SearchStatus): string {
   const asked = status.indexers.filter((i) => i.state !== "skipped").length;
   const total = plural(status.total, "release");
+  if (status.cache_only) {
+    const from = `the cache of ${plural(asked, "indexer")}`;
+    return status.state === "running"
+      ? `Searching ${from}… ${total} so far`
+      : `${total} from ${from}`;
+  }
   if (status.state === "running") {
     return `Searching ${plural(asked, "indexer")}… ${total} so far`;
   }
@@ -81,7 +90,10 @@ export function ProgressStrip({
           </Button>
         )}
       </div>
-      <ul className={s.indexers} aria-label="Indexers asked">
+      <ul
+        className={s.indexers}
+        aria-label={status.cache_only ? "Indexers read from the cache" : "Indexers asked"}
+      >
         {status.indexers.map((ix) => (
           <li key={ix.id}>
             <Chip tone={tone(ix)}>
@@ -89,7 +101,10 @@ export function ProgressStrip({
             </Chip>
             {stoppedNote(ix) && <span className={ui.hint}> {stoppedNote(ix)}</span>}
             {ix.state === "done" && !ix.more && (
-              <span className={ui.hint}> {ix.origin === "hit" ? "cached" : formatMs(ix.ms)}</span>
+              <span className={ui.hint}>
+                {" "}
+                {ix.origin === "hit" || ix.origin === "cache" ? "cached" : formatMs(ix.ms)}
+              </span>
             )}
           </li>
         ))}
