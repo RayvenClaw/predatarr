@@ -23,6 +23,8 @@ import { addedHere } from "./subtitleFiles";
 import { useDismiss } from "./useDismiss";
 import { chooseSubtitle, lang2, loadPrefs, rememberSubtitle, savePrefs } from "./langPrefs";
 import { savePosition, sharePosition, WATCHED_AT } from "./resume";
+import { ShaderMenu } from "./ShaderMenu";
+import { OFF as SHADER_OFF, type Choice } from "./shaders/catalogue";
 import s from "./Watch.module.css";
 
 const SAVE_EVERY = 5;
@@ -145,6 +147,9 @@ export function PlayerExtras({
   onFrame,
   waitNote,
   libraryId,
+  shader = SHADER_OFF,
+  onShader,
+  shaderNote,
 }: {
   /** The stream, for its image subtitles. */
   id: string;
@@ -160,6 +165,11 @@ export function PlayerExtras({
   onFrame?: () => void;
   /** Why Usenet is not answering, while it is not. */
   waitNote?: string | null;
+  /** The picture shader in use (§41) and how to pick another; no menu without `onShader`. */
+  shader?: Choice;
+  onShader?: (choice: Choice) => void;
+  /** Why the shader turned itself off. */
+  shaderNote?: string | null;
 }) {
   const time = usePlayer(selectTime);
   const playback = usePlayer(selectPlayback);
@@ -172,6 +182,7 @@ export function PlayerExtras({
   const [castOpen, setCastOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [shaderOpen, setShaderOpen] = useState(false);
   // The film went to a TV: this player stops, so that the two do not play at once. A ref keeps the
   // callback the same, as the cast menu listens to the TV for as long as it lives.
   const pauseRef = useRef<(() => void) | undefined>(undefined);
@@ -256,9 +267,10 @@ export function PlayerExtras({
   // Keep the controls up while the audio menu is open.
   const lock = controls?.requestControlsLock;
   useEffect(() => {
-    if (!(menuOpen || picturesOpen || castOpen || chaptersOpen || filesOpen) || !lock) return;
+    if (!(menuOpen || picturesOpen || castOpen || chaptersOpen || filesOpen || shaderOpen) || !lock)
+      return;
     return lock();
-  }, [menuOpen, picturesOpen, castOpen, chaptersOpen, filesOpen, lock]);
+  }, [menuOpen, picturesOpen, castOpen, chaptersOpen, filesOpen, shaderOpen, lock]);
 
   // After an audio switch: the speed and the caption track come back with the new source.
   const canPlay = source?.canPlay ?? false;
@@ -336,7 +348,8 @@ export function PlayerExtras({
     picturesOpen ||
     castOpen ||
     chaptersOpen ||
-    filesOpen;
+    filesOpen ||
+    shaderOpen;
   const seek = time?.seek;
   const goTo = (seconds: number) => void seek?.(seconds);
   const chapters = ready.chapters ?? [];
@@ -430,10 +443,23 @@ export function PlayerExtras({
           />
         )}
       </div>
+      {onShader && (
+        <ShaderMenu
+          shader={shader}
+          onShader={onShader}
+          visible={visible}
+          onOpenChange={setShaderOpen}
+        />
+      )}
       {onFrame && paused && at > 0 && (
         <button type="button" className={s.frameBtn} onClick={onFrame}>
           Use this frame as poster
         </button>
+      )}
+      {shaderNote && (
+        <p role="status" className={s.shaderNote}>
+          {shaderNote}
+        </p>
       )}
       {playback?.waiting && !paused && (
         <p role="status" className={s.waiting}>

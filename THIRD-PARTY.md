@@ -10,6 +10,8 @@ pinned by lockfile, and `cargo deny check` holds the crates to an allow-list.
 | `src/codec/mpeg4/idct.rs` | Follows Xvid's inverse DCT as in FFmpeg's `xvididct.c`, Copyright 2006-2011 Xvid Solutions GmbH | LGPL-2.1-or-later, used under GPL-3.0 |
 | `src/codec/mp3/tables.rs` | Copied from the `puremp3` crate 0.1.0 | MIT OR CC0-1.0, used under CC0-1.0 |
 | `src/vfs/rarppm.rs` | Follows Dmitry Shkarin's PPMd var.H; libarchive's `archive_ppmd7.c` (Igor Pavlov) is the same model and range coder | Public domain |
+| `web/src/pages/watch/shaders/glsl/anime4k/` | [Anime4K](https://github.com/bloc97/Anime4K), Copyright 2019-2021 bloc97 | MIT; the two `AutoDownscalePre` files are Unlicense |
+| `web/src/pages/watch/shaders/glsl/{fsr,cas}.glsl` | Written from AMD FidelityFX FSR 1.0 and CAS, Copyright 2020, 2021 Advanced Micro Devices, Inc. | MIT |
 | `tests/fixtures/rar/` | Archives of the [libarchive](https://github.com/libarchive/libarchive) test suite; not in the image | BSD-2-Clause |
 
 The decoders and encoders for AC-3, E-AC-3, DTS and H.264 are written from the published standards. A copyright license

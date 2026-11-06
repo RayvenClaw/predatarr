@@ -26,6 +26,16 @@ describe("precompress", () => {
     expect(existsSync(join(dir, "favicon.svg.br"))).toBe(true);
   });
 
+  it("compresses the picture shaders' GLSL sources", () => {
+    writeFileSync(
+      join(dir, "assets", "fsr-abc.glsl"),
+      "vec4 hook() { return vec4(0.0); }\n".repeat(100),
+    );
+
+    expect(precompress(dir).length).toBe(2);
+    expect(existsSync(join(dir, "assets", "fsr-abc.glsl.br"))).toBe(true);
+  });
+
   it("skips small files, binary formats and its own output", () => {
     writeFileSync(join(dir, "assets", "tiny.css"), "a{}");
     writeFileSync(join(dir, "assets", "font.woff2"), "x".repeat(4096));

@@ -8,6 +8,9 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- Picture shaders on the watch page, off by default: Anime4K (modes A, B, C, a light A and line
+  effects), AMD FSR 1.0 and CAS sharpening, and debanding, run on the viewer's GPU with WebGL2
+  ([spec §41](docs/specs/streaming.md)).
 - A copy of the database before an upgrade changes its schema, and `predatarr restore`.
 - `GET /api/v1/ready`, a system status with background jobs, free disk space, a weekly database check
   and one list of what is wrong (also on the Dashboard and in the AI API).

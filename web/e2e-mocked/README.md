@@ -12,3 +12,8 @@ focus ring, a dialog that does not take focus or close with Escape.
     sh web/e2e-mocked/run.sh <dist dir> <node_modules volume> [spec names]
 
 Kept out of `e2e/` because the CI `ui` run there needs the real stack. Not run in CI.
+
+`shaders.audit.ts` is different: it checks the watch page's picture shaders (docs/specs/streaming.md
+§41) with WebGL2 on SwiftShader, every preset against pictures with a known answer and the player with
+a canvas stream as its video, under the CSP read from `src/http/mod.rs`. Its screenshots go to
+`$SHOTS`.

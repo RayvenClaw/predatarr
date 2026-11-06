@@ -58,6 +58,10 @@ describe("pagePrefetches", () => {
         viteMetadata: css("assets/Player.css"),
       }),
       "assets/lucide.js": chunk("assets/lucide.js", { name: "lucide", isDynamicEntry: true }),
+      "assets/shaderEngine.js": chunk("assets/shaderEngine.js", {
+        name: "shaderEngine",
+        isDynamicEntry: true,
+      }),
       "assets/shared.js": chunk("assets/shared.js"),
       "assets/hls.js": chunk("assets/hls.js"),
     });

@@ -2621,3 +2621,119 @@ corruption sweep), `vfs::release` (stored film among other files, deflated film,
 refusal, a ZIP of documents listed and an `.epub` left alone, junk that stays a plain file). Not verified: a
 real 8 GB ZIP release on a real provider, and the player's behaviour on a deflated Matroska film (the unit
 tests read bytes, no browser played one).
+
+## 41. Picture shaders
+
+The watch page can run a GPU shader over the picture: upscaling and line restoration for anime,
+sharpening and upscaling for films and series, debanding for low-bitrate video. It runs **in the
+viewer's browser only**: the server, the stream and every other device are untouched. It is **off by
+default** and stays off until the viewer picks a shader with the player's **shader button** (two
+stars, in the control bar just before the settings gear).
+
+### 41.1 Presets
+
+| Menu name | For | Files | Licence |
+|---|---|---|---|
+| Anime4K A | Anime from 1080p: blur, ringing and aliasing | Anime4K `Clamp_Highlights`, `Restore_CNN_M`, `Upscale_CNN_x2_M`, `AutoDownscalePre_x2`/`_x4`, `Upscale_CNN_x2_S` (Anime4K's "Mode A (Fast)") | MIT (Anime4K 4.0.1, bloc97; the AutoDownscale files are public domain) |
+| Anime4K B | Anime from 720p or soft sources | as A with `Restore_CNN_Soft_M` ("Mode B (Fast)") | MIT |
+| Anime4K C | Clean or grainy anime: upscale and denoise, no restore | `Clamp_Highlights`, `Upscale_Denoise_CNN_x2_M`, the downscalers, `Upscale_CNN_x2_S` ("Mode C (Fast)") | MIT |
+| Anime4K A (light) | Mode A with the small networks, for phones and laptops | the `_S` restore and upscale | MIT |
+| Anime4K lines | Darker, thinner line art (a style change) | `Darken_Fast`, `Thin_Fast` | MIT |
+| FSR 1.0 | Films and series: upscaling 720p/1080p to a bigger screen | `fsr.glsl`: AMD FidelityFX Super Resolution 1.0, EASU then RCAS (sharpness 0.2 stops) | MIT (AMD), written for predatarr from the published algorithm |
+| Sharpen / Sharpen (strong) | Films and series: detail softened by compression | `cas.glsl`: AMD FidelityFX CAS, sharpness 0.4 / 0.8 | MIT (AMD), written for predatarr |
+| Deband | Any video: banding in skies and dark scenes | `deband.glsl`: four rounds of a random-circle average with a shrinking threshold, then light grain | predatarr's own |
+| Deband + FSR 1.0 | Low-bitrate films on a bigger screen | `deband.glsl`, then `fsr.glsl` | as above |
+
+The files are in `web/src/pages/watch/shaders/glsl/`, the Anime4K ones unchanged and with their
+licence (`anime4k/LICENSE`); each file keeps its own notice, and they are served as they are.
+Anime4K's larger networks (`L`, `VL`, `UL`) and its GAN variants were left out: they need a strong
+desktop GPU and the GAN ones use compute shaders, which WebGL2 does not have.
+
+### 41.2 How it runs (`web/src/pages/watch/shaders/`)
+
+- **Control** (`ShaderMenu.tsx`). The button is put into the Video.js skin's control bar, before its
+  settings button, and looks like the skin's own buttons (its size, round shape, accent on hover and
+  while open, a tooltip "Picture shader: <name>"); its stars are filled while a shader runs. It shows
+  and hides with the bar. The menu opens above the button, inside the player, drawn like the skin's
+  menus but denser (lines of text over a moving film): "Off", then the presets in three sections,
+  **Anime**, **Films and series** and **Any video**, each with its hint and a check on the one in
+  use; arrows, Home and End move, Escape closes. With little room above the bar (a phone held
+  upright) it opens as a sheet in the middle of the screen with the page dimmed, as the other menus
+  over the film do there. A pick shows its name over the film for a moment. The skin has no public
+  way to add a control, so the button relies on its settings button's class
+  (`video-controls-settings-button`); should a skin release drop it, the button sits above the
+  bar's right end instead, and the browser test below fails.
+- **Format.** Every shader is an mpv user shader ("hook" file), the format Anime4K and most mpv
+  shaders ship in. `hook.ts` reads `//!DESC`, `//!HOOK` (`MAIN` and `PREKERNEL` only), `//!BIND`,
+  `//!SAVE`, `//!WIDTH`, `//!HEIGHT`, `//!WHEN` and `//!COMPONENTS`, and refuses anything else
+  (`//!TEXTURE`, `//!COMPUTE`, other hook points) by name. Size and condition expressions are mpv's
+  reverse Polish (`OUTPUT.w MAIN.w / 1.2 >`). A preset can set numeric `#define`s (CAS sharpness).
+- **Plan** (`plan.ts`). For a film size and a picture size, the passes run in mpv's order (every
+  `MAIN` pass, then every `PREKERNEL` one); a pass whose `//!WHEN` is false or that reads a texture
+  nobody made is skipped, as in mpv. `OUTPUT` is the picture's box on the screen in device pixels,
+  so Anime4K upscales only when the screen is at least 1.2 times the film, and FSR only when it is
+  larger at all. Results share half-float textures as soon as nothing reads them (Anime4K A: 20
+  passes in a handful of textures); a plan over 1 GiB of textures or with a side over 8192 is refused.
+- **GPU** (`gl.ts`, `glsl.ts`). WebGL2 with `EXT_color_buffer_float` (or the half-float one): the
+  video frame is uploaded with `texImage2D` each time the video presents one
+  (`requestVideoFrameCallback`; `requestAnimationFrame` where that is missing), every pass draws into
+  an RGBA16F texture with mpv's names (`NAME_tex`, `NAME_pos`, `NAME_size`, `NAME_pt`, `NAME_texOff`,
+  `HOOKED_*`, `frame`, `random`, `input_size`, `target_size`), and the last one is drawn letterboxed
+  onto a canvas over the video, with a four-tap filter when it is larger than its box. All programs
+  compile before the first frame, so a shader that does not compile fails at once instead of
+  stuttering the film. The canvas is at most 3840x2160 drawing pixels.
+- **Loading.** The runner is its own chunk (`shaderEngine`, about 5 kB gzipped), never prefetched
+  (`ON_DEMAND` in `web/scripts/prefetch-pages.ts`); the GLSL files are build assets (`?url&no-inline`,
+  about 210 kB for all presets, 66 kB gzipped; `precompress.mjs` now writes `.br`/`.gz` copies of
+  `.glsl` too), and a preset fetches only its own files once it is picked. Nothing needs a policy change: WebGL and `fetch` of the page's own assets are
+  allowed by the CSP as it is, which the browser test serves.
+- **Subtitles.** The canvas covers the video, and Video.js lifts the browser's own subtitles above
+  everything in Chromium (`::-webkit-media-text-track-container`, z-index 20) while Firefox would
+  draw them under the canvas. So while a shader runs the video carries `data-shaded`, the browser's
+  subtitles are hidden, and `ShaderLayer` draws the showing track's active cues itself
+  (`getCueAsHTML`, so WebVTT italics stay and no HTML is parsed), in the viewer's look (§32, read off
+  the video's style), lifted by the subtitle tuner's line, and moving up with the control bar
+  (`--media-caption-track-y`). Picture subtitles (§25) already sit in their own layer above.
+- **The pick** is kept per release under its opaque resume key (`predatarr.watch.shader.v1`, the
+  newest 200), like the subtitle delay: an anime episode keeps Anime4K, the next film starts off.
+- **Failure.** No WebGL2, no half-float targets, a program that does not compile, a context loss or a
+  file that does not load turns the shader off and shows "Shader off: <reason>" for ten seconds. The
+  reason is one of the runner's own sentences; anything else (a browser error) reads "it could not
+  start" and goes to the console. Each pick gets a new canvas, because the old one's context is
+  released when it goes.
+
+### 41.3 What it does not do
+
+- It does nothing on a TV (cast, AirPlay), in picture in picture, in the video download, or for a
+  poster taken from a frame: those use the video itself.
+- iPhone Safari's own full screen shows the video element, not the page, so the shader is not seen
+  there; the player's full screen (the page's) keeps it.
+- HDR becomes SDR while a shader runs: the canvas is an 8-bit SDR surface.
+- It costs GPU time. Anime4K A at 1080p to 4K is a mid-range desktop GPU's work; the light variant
+  and FSR are meant for phones and laptops. There is no automatic "too slow" detection.
+
+### 41.4 Tests
+
+- `shaders/hook.test.ts` (directives, defines, every refusal, the RPN evaluator), `plan.test.ts`
+  (stage order, `WHEN` and missing-texture skips, sizes, texture reuse, limits),
+  `catalogue.test.ts` (off by default, per-release memory, every shipped file parses and plans at
+  common sizes, Anime4K A's sizes at 4K, 1440p and 1080p, licences present), `Player.test.tsx` "the
+  picture shader menu" (off by default, the list in its sections with its hints, the button in the
+  bar before the settings button, the name on the button and over the film, keys, a pick mounts
+  the canvas and is remembered, the failure reasons), `web/scripts/*.test.*` (`.glsl`
+  precompressed, `shaderEngine` not prefetched).
+- `web/e2e-mocked/shaders.audit.ts` in real Chromium (WebGL2 on SwiftShader), under the CSP read
+  from `src/http/mod.rs`: every preset compiles and draws; against a line drawing at twice the film's
+  size the upscalers beat the browser's smooth scaling (2026-11-05: Anime4K A 27.9 dB, B 28.4, C 33.3,
+  light 28.9, FSR 31.2, browser 26.6); CAS and FSR raise fine detail and the strong CAS more; deband
+  takes a band edge's step from 2.0 to 0.37 levels. On the watch page (desktop and a phone with every
+  player menu): off by default, the button in the skin's bar before the settings button at its
+  size, the open menu inside the player above the bar (a sheet on the phone) without scrolling the
+  page, the canvas covers the playing video exactly and lets clicks through,
+  the cue is drawn once with its italics, with the video element itself made invisible the shaded,
+  moving picture is still on screen, switching to Anime4K A works, the pick is remembered, and Off
+  removes the canvas. Run: `sh web/e2e-mocked/run.sh <dist> <node_modules volume> shaders.audit.ts`.
+
+Not verified: a real GPU (frame times, phones, Intel/AMD/Apple drivers), Firefox and Safari, a real
+H.264 film from a provider (the browser test plays a canvas stream), HDR sources, and how Anime4K's
+output compares with mpv's on the same frame.

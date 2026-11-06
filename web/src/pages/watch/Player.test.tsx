@@ -29,6 +29,8 @@ const player = vi.hoisted(() => {
   let state: Record<string, unknown> = {};
   return {
     video: vi.fn(),
+    /** The skin draws its control bar (the shader button goes in it). */
+    bar: false,
     get: () => state,
     set(patch: Record<string, unknown>) {
       state = { ...state, ...patch };
@@ -62,7 +64,19 @@ vi.mock("@videojs/react/video", () => ({
       {children}
     </div>
   ),
-  VideoSkin: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  VideoSkin: ({ children }: { children: React.ReactNode }) => (
+    <div>
+      {children}
+      {player.bar && (
+        <div data-testid="bar">
+          <button type="button">Play</button>
+          <button type="button" className="video-controls-settings-button">
+            Settings
+          </button>
+        </div>
+      )}
+    </div>
+  ),
 }));
 vi.mock("@videojs/react/media/hlsjs-video", () => ({
   HlsJsVideo: (props: Record<string, unknown>) => {
@@ -738,5 +752,181 @@ describe("status, position and lock screen", () => {
       await waitFor(() => expect(pictures.fetch).toHaveBeenCalled());
       expect(document.querySelector("img[src^='data:image/png']")).toBeNull();
     });
+  });
+});
+
+describe("the picture shader menu", () => {
+  const SHADER_KEY = "predatarr.watch.shader.v1";
+  // The lock screen tests above leave navigator.mediaSession in place.
+  beforeEach(() => {
+    vi.stubGlobal("MediaMetadata", vi.fn());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  const canvas = () => document.querySelector("canvas");
+  const open = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "Picture shader" }));
+    return within(screen.getByRole("menu", { name: "Picture shader" }));
+  };
+
+  it("is off by default and lists the shipped shaders by what they are for", async () => {
+    const user = userEvent.setup();
+    setup();
+    expect(canvas()).toBeNull();
+    const menu = await open(user);
+    const items = menu.getAllByRole("menuitemradio");
+    expect(items[0]?.textContent).toBe("Off");
+    expect(items[0]?.getAttribute("aria-checked")).toBe("true");
+    expect(items.map((i) => i.firstChild?.textContent)).toEqual([
+      "Off",
+      "Anime4K A",
+      "Anime4K B",
+      "Anime4K C",
+      "Anime4K A (light)",
+      "Anime4K lines",
+      "FSR 1.0",
+      "Sharpen",
+      "Sharpen (strong)",
+      "Deband + FSR 1.0",
+      "Deband",
+    ]);
+    const sections = menu.getAllByRole("group");
+    expect(sections.map((g) => g.getAttribute("aria-label"))).toEqual([
+      "Anime",
+      "Films and series",
+      "Any video",
+    ]);
+    expect(
+      within(sections[1] as HTMLElement)
+        .getAllByRole("menuitemradio")
+        .map((i) => i.firstChild?.textContent),
+    ).toEqual(["FSR 1.0", "Sharpen", "Sharpen (strong)", "Deband + FSR 1.0"]);
+    expect(
+      menu.getByRole("menuitemradio", { name: "FSR 1.0" }).getAttribute("aria-description"),
+    ).toBe("Sharper upscaling for 720p and 1080p on a bigger screen");
+  });
+
+  it("sits in the skin's control bar, just before its settings button", async () => {
+    player.bar = true;
+    try {
+      const user = userEvent.setup();
+      setup();
+      const bar = screen.getByTestId("bar");
+      const button = within(bar).getByRole("button", { name: "Picture shader" });
+      const settings = within(bar).getByRole("button", { name: "Settings" });
+      expect(button.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+      expect(screen.getAllByRole("button", { name: "Picture shader" })).toHaveLength(1);
+      // The menu itself is over the film, outside the bar; a press on the button closes it again.
+      await user.click(button);
+      const menu = screen.getByRole("menu", { name: "Picture shader" });
+      expect(bar.contains(menu)).toBe(false);
+      await user.click(button);
+      expect(screen.queryByRole("menu")).toBeNull();
+    } finally {
+      player.bar = false;
+    }
+  });
+
+  it("says which shader runs, on its button and for a moment over the film", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    const user = userEvent.setup();
+    setup();
+    const button = screen.getByRole("button", { name: "Picture shader" });
+    expect(button.getAttribute("aria-description")).toBe("Off");
+    expect(button.getAttribute("data-on")).toBe("false");
+    await user.click((await open(user)).getByRole("menuitemradio", { name: "Anime4K C" }));
+    expect(button.getAttribute("aria-description")).toBe("Anime4K C");
+    expect(button.getAttribute("data-on")).toBe("true");
+    expect(screen.getByRole("status").textContent).toBe("Anime4K C");
+    expect(document.activeElement).toBe(button);
+    await waitFor(() => expect(screen.queryByText("Anime4K C", { selector: "p" })).toBeNull());
+  });
+
+  it("is used from the keyboard: arrows, Home and End move, Escape closes", async () => {
+    const user = userEvent.setup();
+    setup();
+    const menu = await open(user);
+    expect(document.activeElement).toBe(menu.getByRole("menuitemradio", { name: "Off" }));
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(menu.getByRole("menuitemradio", { name: "Anime4K A" }));
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(document.activeElement).toBe(menu.getByRole("menuitemradio", { name: "Deband" }));
+    await user.keyboard("{Home}");
+    expect(document.activeElement).toBe(menu.getByRole("menuitemradio", { name: "Off" }));
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(menu.getByRole("menuitemradio", { name: "Deband" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Picture shader" }));
+  });
+
+  it("puts the shaded picture over the video when one is picked, and remembers it per release", async () => {
+    // No WebGL here: only the canvas and the choice are checked, the failure below.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    const user = userEvent.setup();
+    setup();
+    await user.click((await open(user)).getByRole("menuitemradio", { name: "FSR 1.0" }));
+    expect(canvas()?.getAttribute("aria-hidden")).toBe("true");
+    expect(JSON.parse(localStorage.getItem(SHADER_KEY) ?? "{}")).toEqual({ opaque: "fsr" });
+    await user.click((await open(user)).getByRole("menuitemradio", { name: "Off" }));
+    expect(canvas()).toBeNull();
+    expect(localStorage.getItem(SHADER_KEY)).toBe("{}");
+  });
+
+  it("starts with the release's own pick, and another release starts off", () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    localStorage.setItem(SHADER_KEY, JSON.stringify({ opaque: "a4k-a" }));
+    const { unmount } = setup();
+    expect(canvas()).not.toBeNull();
+    unmount();
+    setup(ready({ resume_key: "another" }));
+    expect(canvas()).toBeNull();
+  });
+
+  it("turns itself off with the reason when the browser cannot run it", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const shader = "//!HOOK MAIN\n//!BIND HOOKED\nvec4 hook() { return HOOKED_tex(HOOKED_pos); }\n";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(shader)),
+    );
+    const user = userEvent.setup();
+    setup();
+    await user.click((await open(user)).getByRole("menuitemradio", { name: "Sharpen" }));
+    expect(await screen.findByText("Shader off: this browser has no WebGL2.")).toBeTruthy();
+    expect(canvas()).toBeNull();
+    const menu = await open(user);
+    expect(menu.getByRole("menuitemradio", { name: "Off" }).getAttribute("aria-checked")).toBe(
+      "true",
+    );
+  });
+
+  it("says only that it could not start when the files do not load", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch https://secret.example/");
+      }),
+    );
+    const user = userEvent.setup();
+    setup();
+    await user.click((await open(user)).getByRole("menuitemradio", { name: "Deband" }));
+    expect(await screen.findByText("Shader off: it could not start.")).toBeTruthy();
   });
 });

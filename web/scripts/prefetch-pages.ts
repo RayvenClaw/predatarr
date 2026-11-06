@@ -22,9 +22,10 @@ export interface Chunk {
  * Chunks that are loaded on demand and never prefetched: heavy, and wanted by few visitors. The video
  * player (Video.js, hls.js and the skin's styles, about 250 kB gzipped) is fetched by the watch page
  * itself while the stream is being prepared; the icon library (`lucide`, about 170 kB gzipped) by the
- * NZB Library once a folder shows one of its icons or the picker opens.
+ * NZB Library once a folder shows one of its icons or the picker opens; the picture shader runner
+ * (`shaderEngine`) by the player once a viewer picks a shader, which few do.
  */
-export const ON_DEMAND = new Set(["Player", "lucide"]);
+export const ON_DEMAND = new Set(["Player", "lucide", "shaderEngine"]);
 
 /** The `<link>` tags for the files of the lazily loaded pages that the entry does not load. */
 export function pagePrefetches(

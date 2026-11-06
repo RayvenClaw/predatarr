@@ -7,10 +7,12 @@
 import { HlsJsVideo } from "@videojs/react/media/hlsjs-video";
 import { VideoPlayer, VideoSkin } from "@videojs/react/video";
 import "@videojs/react/video/skin.css";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { baseUrl } from "../../api/client";
 import type { Ready } from "./codec";
 import { PlayerExtras, type Resume } from "./PlayerExtras";
+import { loadChoice, OFF, saveChoice, type Choice } from "./shaders/catalogue";
+import { ShaderLayer } from "./shaders/ShaderLayer";
 import s from "./Watch.module.css";
 
 /** Where the media comes from and where it starts: one value, so the two change together. */
@@ -47,10 +49,30 @@ export function Player({
   waitNote?: string | null;
 }) {
   const stage = useRef<HTMLDivElement>(null);
+  const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   useEffect(() => {
-    onVideo?.(stage.current?.querySelector("video") ?? null);
+    const el = stage.current?.querySelector("video") ?? null;
+    setVideo(el);
+    onVideo?.(el);
     return () => onVideo?.(null);
   }, [onVideo]);
+  // The picture shader (§41): off unless picked for this release; a failure turns it off and says why.
+  const [shader, setShader] = useState<Choice>(() => loadChoice(ready.resume_key));
+  const [shaderNote, setShaderNote] = useState<string | null>(null);
+  const pickShader = (next: Choice) => {
+    setShader(next);
+    setShaderNote(null);
+    saveChoice(ready.resume_key, next);
+  };
+  const shaderFailed = useCallback((reason: string) => {
+    setShader(OFF);
+    setShaderNote(`Shader off: ${reason}.`);
+  }, []);
+  useEffect(() => {
+    if (!shaderNote) return;
+    const t = setTimeout(() => setShaderNote(null), 10_000);
+    return () => clearTimeout(t);
+  }, [shaderNote]);
   const [plan, setPlan] = useState<Plan>({ audio: initialAudio, startAt, autoPlay: true });
   const query = plan.audio === null ? "" : `?audio=${plan.audio}`;
   const src = `${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}/master.m3u8${query}`;
@@ -86,6 +108,10 @@ export function Player({
             playsInline
             aria-label={ready.release_name}
           />
+          {/* A new canvas per preset: the old one's WebGL context is released when it goes. */}
+          {shader !== OFF && (
+            <ShaderLayer key={shader} video={video} preset={shader} onFail={shaderFailed} />
+          )}
           <PlayerExtras
             id={id}
             ready={ready}
@@ -96,6 +122,9 @@ export function Player({
             onFrame={onFrame}
             waitNote={waitNote}
             libraryId={libraryId}
+            shader={shader}
+            onShader={pickShader}
+            shaderNote={shaderNote}
           />
         </VideoSkin>
       </VideoPlayer>

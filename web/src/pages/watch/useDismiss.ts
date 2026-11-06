@@ -1,7 +1,8 @@
 /**
- * Closes an open menu over the film on a press outside it or on Escape (focus then goes back to its
- * button). An open menu keeps the player's controls up, so one that stayed open would hold them
- * over the film.
+ * Closes an open menu over the film on a press outside it and its button, or on Escape (focus then
+ * goes back to its button). The button may sit apart from the menu (the shader one is in the bar).
+ * An open menu keeps the player's controls up, so one that stayed open would hold them over the
+ * film.
  */
 import { useEffect, useRef, type RefObject } from "react";
 
@@ -18,7 +19,8 @@ export function useDismiss(
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) latest.current();
+      const t = e.target as Node;
+      if (!wrap.current?.contains(t) && !trigger?.current?.contains(t)) latest.current();
     };
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
