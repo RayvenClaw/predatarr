@@ -36,22 +36,38 @@ const BASE: &str = "/api/v1/ai";
 const REDACTED: &str = "[redacted]";
 /// The largest answer that is rewritten; the handlers' own limits keep real ones far below.
 const SCRUB_MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Distinct warnings the overview lists (see `fold_warnings`).
 const RECENT_PROBLEM_LOGS: usize = 50;
+/// The newest warnings the overview folds into those.
+const RECENT_WARNING_WINDOW: usize = 2000;
 /// Free pages worth a problem: over this, and over half the file.
 const DB_FREE_WARN_BYTES: i64 = 256 << 20;
 
 /// Every endpoint, for `GET /api/v1/ai`. The tests fetch each one, so this list can't rot.
 const ENDPOINTS: &[(&str, &str, &str)] = &[
-    ("/overview", "", "Start here: health summary, detected problems, config, instances, indexers, recent warnings."),
+    (
+        "/overview",
+        "",
+        "Start here: health summary, detected problems, config, instances, indexers, recent warnings (each kind once, with repeats and first_ts).",
+    ),
     ("/config", "", "Runtime configuration (environment) with every secret left out."),
     ("/openapi.json", "", "The OpenAPI document: the full schema of every shared endpoint's answer."),
     ("/database", "", "SQLite size and free space, rows and bytes (table, indexes) per table, applied migrations."),
     (
         "/logs",
-        "level=error|warn|info|debug|trace, q=<text>, after=<seq>, before=<seq>, limit=1-1000 (the newest that match)",
+        "level=error|warn|info|debug|trace, q=<text>, target=<module prefixes, e.g. predatarr::usenet>, skip_target=<module prefixes, e.g. boringtun>, since=<unix s>, until=<unix s>, after=<seq>, before=<seq>, limit=1-1000 (the newest that match)",
         "In-memory log ring (10 000 newest entries since the last restart). Secrets scrubbed.",
     ),
-    ("/audit", "before=<id>, limit=1-500", "Audit log: logins, key, instance, target and settings changes."),
+    (
+        "/logs/summary",
+        "source=memory|stored (memory), level=error|warn|info|debug|trace (warn), q=<text>, target=<module prefixes>, skip_target=<module prefixes>, since=<unix s>, until=<unix s>, limit=1-200 kinds (50)",
+        "The log folded by kind (level, module, message, code field): count, first and last time, the newest entry's seq and fields, most frequent first; and entries per UTC hour, to spot bursts.",
+    ),
+    (
+        "/audit",
+        "action=<prefix, e.g. nzb_library. or login>, actor=predatarr|user:<name>, since=<unix s>, before=<id>, limit=1-500",
+        "Audit log: logins, key, instance, target and settings changes.",
+    ),
     (
         "/streams",
         "",
@@ -98,6 +114,13 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "",
         "Everything wrong now in one list: paused instances, failing or disabled indexers, paused Usenet providers, low disk, a failed integrity check or snapshot.",
     ),
+    ("/users", "", "Who can sign in: username, last sign-in, two-factor on or off, open sessions. No hashes."),
+    (
+        "/logs/stored",
+        "level=error|warn (warn), q=<text>, target=<module prefixes>, skip_target=<module prefixes>, since=<unix s>, until=<unix s>, before=<seq>, limit=1-1000 (200)",
+        "Warnings and errors kept in the database across restarts (14 days by default, at most 20 000), scrubbed when written: what happened before the last restart.",
+    ),
+    ("/logs/level", "", "The log filter in force, the one from PREDATARR_LOG, and whether it was changed at run time."),
     ("/instances", "", "Radarr/Sonarr connections: settings, sync and hunt state, schedule, Bazarr link."),
     ("/instances/{id}", "", "One instance."),
     (
@@ -181,7 +204,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ),
     (
         "/indexers/requests",
-        "indexer, instance, kind, source, origin, release=<title text>, before, limit=1-500",
+        "indexer, instance, kind, source, origin, error=<codes>, skip_error=<codes, e.g. indexer_rate_limited>, since=<unix s>, release=<title text>, before, limit=1-500",
         "The request log: each query, grab and RSS prefetch, newest first, with its answer's origin and time; arr_request_id links to what the *arr got.",
     ),
     (
@@ -202,6 +225,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Library items with their findings.",
     ),
     ("/items/facets", "same filters as /items", "Counts per filter value."),
+    (
+        "/items/loops",
+        "instance=<id> (required), group=<release group>, limit=1-100 (20)",
+        "Upgrade loops: their counted imports by release group, indexer, audio and series; group= keeps the items one group looped on.",
+    ),
     (
         "/items/{id}",
         "",
@@ -237,13 +265,21 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/stats/history", "days=1-365 | hours=1-168, instance", "Findings, hunts and imports over time."),
     ("/stats/outcomes", "days=1-365, instance", "What hunts achieved."),
     ("/stats/forecast", "instance", "How long the backlog takes, what holds it, what a change would do."),
-    ("/hunts", "instance, item, state, before, limit=1-200", "Search and rescan commands predatarr sent."),
+    (
+        "/hunts",
+        "instance, item, state, trigger=auto|manual, command=MoviesSearch,SeasonSearch,…, since=<unix s>, grabbed=true|false, before, limit=1-200",
+        "Search and rescan commands predatarr sent, with what each grabbed and imported.",
+    ),
     (
         "/queue/actions",
-        "instance, state=proposed,approved,…, before=<id>, limit=1-200",
+        "instance, state=proposed,approved,…, action=import|remove, reason=not_upgrade,failed,…, before=<id>, limit=1-200",
         "What queue automation proposed or did.",
     ),
-    ("/queue/entries", "instance", "The *arr download queues as predatarr classified them."),
+    (
+        "/queue/entries",
+        "instance, class=healthy,failed,stalled,import_wait, no_progress=true|false, left=true|false, q=<release title text>",
+        "The *arr download queues as predatarr classified them.",
+    ),
     (
         "/queue/quality-claims",
         "instance, verdict=agrees|lower|higher|differs, q=<release title text>, days=1-365, before=<id>, limit=1-500",
@@ -307,7 +343,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "instance_id, days=1-90",
         "What the extra searches of language titles brought, per link and title source: searches, new releases, sent, grabbed.",
     ),
-    ("/titles/renames", "instance_id", "Release renames the proxy did or would do."),
+    (
+        "/titles/renames",
+        "instance_id, media_id, applied=true|false, q=<text in either name>, before=<id>, limit=1-500 (200)",
+        "Release renames the proxy did or would do, newest first.",
+    ),
     ("/api-keys", "", "API keys (names and use only)."),
     ("/ai-keys", "", "AI keys (names and use only)."),
     ("/sessions", "", "Signed-in browser sessions (no tokens)."),
@@ -327,6 +367,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route(&format!("{BASE}/database"), get(database))
         .route(&format!("{BASE}/logs"), get(logs))
+        .route(&format!("{BASE}/logs/summary"), get(log_summary))
         .route(&format!("{BASE}/audit"), get(keys::list_audit))
         .route(&format!("{BASE}/streams"), get(super::ai_streams::streams))
         .route(&format!("{BASE}/streams/history"), get(super::ai_streams::streams_history))
@@ -382,6 +423,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/library/{{id}}/dubs"), get(dubs::get_dubs))
         .route(&format!("{BASE}/items"), get(items::list_items))
         .route(&format!("{BASE}/items/facets"), get(items::item_facets))
+        .route(&format!("{BASE}/items/loops"), get(upgrade_loops))
         .route(&format!("{BASE}/items/{{id}}"), get(items::get_item))
         .route(&format!("{BASE}/series-ignores"), get(super::overrides::list_series_ignores))
         .route(&format!("{BASE}/stats"), get(items::stats))
@@ -738,7 +780,9 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
                 scope.clone(),
                 format!(
                     "{looping} item(s) were imported again and again without a fix and are no longer hunted \
-                     (upgrade loops).{common} Each item's upgrade_loop says what the imports lacked."
+                     (upgrade loops).{common} Each item's upgrade_loop says what the imports lacked; \
+                     /items/loops?instance={} groups them by release group, indexer, audio and series.",
+                    i.id
                 ),
                 format!("{BASE}/items?instance={}&hunt_state=looping", i.id),
             ));
@@ -876,7 +920,13 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             format!("{BASE}/database"),
         ));
     }
-    let warnings = LogBuffer::global().query(tracing::Level::WARN, None, None, RECENT_PROBLEM_LOGS);
+    let warnings = fold_warnings(
+        LogBuffer::global()
+            .query(tracing::Level::WARN, None, None, RECENT_WARNING_WINDOW)
+            .into_iter()
+            .filter(|e| !own_slow_statement(e)),
+        RECENT_PROBLEM_LOGS,
+    );
     Ok(Json(json!({
         "generated_at": now,
         "version": status.version,
@@ -890,6 +940,50 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
         "discovery": { "settings": as_json(&discovery_settings)?, "status": discovery_json },
         "recent_warnings": as_json(&warnings)?,
     })))
+}
+
+/// sqlx's slow-statement warning for a query this API ran itself, such as `/database`'s `dbstat`
+/// pass over every page (seconds on a large library). It says nothing about the installation, yet the overview
+/// listed it among the recent warnings: reading `/database` polluted the next overview. `/logs`
+/// still shows it.
+fn own_slow_statement(e: &crate::logs::LogEntry) -> bool {
+    e.target == "sqlx::query"
+        && e.fields.get("path").and_then(Value::as_str).is_some_and(|p| p == BASE || p.starts_with(&format!("{BASE}/")))
+}
+
+/// One distinct warning of the overview: the newest entry of its kind (level, module, message),
+/// how many of that kind the window held and when the first came.
+#[derive(Serialize)]
+struct RecentWarning {
+    #[serde(flatten)]
+    entry: crate::logs::LogEntry,
+    repeats: usize,
+    /// Unix milliseconds.
+    first_ts: i64,
+}
+
+/// `entries` (oldest first) folded by kind, the `keep` kinds seen last, oldest first. One retry that
+/// warns again and again would hide the few warnings that matter; folded, each kind takes one line
+/// and says how often it came.
+fn fold_warnings(entries: impl DoubleEndedIterator<Item = crate::logs::LogEntry>, keep: usize) -> Vec<RecentWarning> {
+    let mut out: Vec<RecentWarning> = Vec::new();
+    let mut seen: std::collections::HashMap<(String, String, String), usize> = std::collections::HashMap::new();
+    for e in entries.rev() {
+        match seen.get(&(e.level.clone(), e.target.clone(), e.message.clone())) {
+            Some(&i) => {
+                out[i].repeats += 1;
+                out[i].first_ts = e.ts;
+            }
+            None if out.len() < keep => {
+                seen.insert((e.level.clone(), e.target.clone(), e.message.clone()), out.len());
+                out.push(RecentWarning { first_ts: e.ts, repeats: 1, entry: e });
+            }
+            // Another kind past `keep`: older than every kept one, so it is not shown.
+            None => {}
+        }
+    }
+    out.reverse();
+    out
 }
 
 /// Downloads that need a look, and queue actions that wait for the admin's approval.
@@ -924,16 +1018,27 @@ async fn queue_problems(
     .map(|(n, what)| format!("{n} {what}"))
     .collect();
     if !parts.is_empty() {
+        // Link to the rows counted, not to a queue of mostly healthy downloads.
+        let classes: Vec<&str> = [(failed, "failed"), (stalled, "stalled"), (blocked, "import_wait")]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(_, c)| c)
+            .collect();
+        let narrow =
+            if classes.is_empty() { "no_progress=true".to_owned() } else { format!("class={}", classes.join(",")) };
         out.push(problem(
             "warn",
             scope.to_owned(),
             format!("Downloads: {}.", parts.join(", ")),
-            format!("{BASE}/queue/entries?instance={}", i.id),
+            format!("{BASE}/queue/entries?instance={}&{narrow}", i.id),
         ));
     }
-    let proposed = crate::db::queue::list_actions(&st.db, Some(i.id), &[crate::db::queue::state::PROPOSED], None, 1000)
-        .await?
-        .len();
+    let filter = crate::db::queue::ActionFilter {
+        instance: Some(i.id),
+        states: &[crate::db::queue::state::PROPOSED],
+        ..Default::default()
+    };
+    let proposed = crate::db::queue::list_actions(&st.db, &filter, None, 1000).await?.len();
     if proposed > 0 {
         out.push(problem(
             "warn",
@@ -1129,6 +1234,95 @@ async fn rule_preview(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LoopsQuery {
+    instance: i64,
+    group: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Counted imports read at most; far above what loops leave (3 per item by default).
+const LOOP_IMPORTS_MAX: i64 = 20_000;
+
+/// How many counted imports and items one value (a group, an indexer, …) stands for.
+#[derive(Serialize)]
+struct LoopShare {
+    /// `null`: unknown (no release group in the name, no mediaInfo for the audio).
+    name: Option<String>,
+    imports: usize,
+    items: usize,
+    /// The series' Sonarr id, in `series` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    series_arr_id: Option<i64>,
+}
+
+/// The `limit` values with the most imports, by `key`.
+fn loop_shares<'a>(
+    rows: &[&'a crate::db::outcomes::LoopImport],
+    key: impl Fn(&'a crate::db::outcomes::LoopImport) -> (Option<String>, Option<i64>),
+    limit: usize,
+) -> Vec<LoopShare> {
+    // Per value: its imports and the items they went to.
+    let mut by: std::collections::HashMap<_, (usize, std::collections::HashSet<i64>)> =
+        std::collections::HashMap::new();
+    for r in rows {
+        let e = by.entry(key(r)).or_default();
+        e.0 += 1;
+        e.1.insert(r.item_id);
+    }
+    let mut out: Vec<LoopShare> = by
+        .into_iter()
+        .map(|((name, series_arr_id), (imports, items))| LoopShare { name, imports, items: items.len(), series_arr_id })
+        .collect();
+    out.sort_by(|a, b| b.imports.cmp(&a.imports).then(b.items.cmp(&a.items)).then_with(|| a.name.cmp(&b.name)));
+    out.truncate(limit);
+    out
+}
+
+/// What the instance's upgrade loops have in common: the counted imports by release group,
+/// indexer, audio and series. The overview names only the top group ("34 of their imports came
+/// from the group df68"), and each item's `upgrade_loop` only its own imports, so which series
+/// that group loops on, or whether one indexer feeds most loops, took reading every item.
+/// `group` keeps only the items with an import from that group (case-insensitive).
+async fn upgrade_loops(State(st): State<AppState>, Query(q): Query<LoopsQuery>) -> Result<Json<Value>, ApiError> {
+    if q.instance < 1 {
+        return Err(ApiError::invalid("instance must be an id."));
+    }
+    let limit = q.limit.unwrap_or(20);
+    if !(1..=100).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1–100."));
+    }
+    let group = q.group.as_deref().map(str::trim);
+    if group.is_some_and(|g| g.is_empty() || g.chars().count() > 100 || g.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("group must be 1–100 characters of text."));
+    }
+    let (looping, _) = crate::db::outcomes::looping_summary(&st.db, q.instance).await?;
+    let all = crate::db::outcomes::looping_imports(&st.db, q.instance, LOOP_IMPORTS_MAX).await?;
+    let truncated = all.len() as i64 >= LOOP_IMPORTS_MAX;
+    let of_group: Option<std::collections::HashSet<i64>> = group.map(|g| {
+        all.iter()
+            .filter(|r| r.release_group.as_deref().is_some_and(|rg| rg.eq_ignore_ascii_case(g)))
+            .map(|r| r.item_id)
+            .collect()
+    });
+    let rows: Vec<_> = all.iter().filter(|r| of_group.as_ref().is_none_or(|ids| ids.contains(&r.item_id))).collect();
+    let items: std::collections::HashSet<i64> = rows.iter().map(|r| r.item_id).collect();
+    Ok(Json(json!({
+        "instance_id": q.instance,
+        "looping_items": looping,
+        "group": group,
+        "items": items.len(),
+        "imports": rows.len(),
+        "truncated": truncated,
+        "release_groups": as_json(&loop_shares(&rows, |r| (r.release_group.clone(), None), limit))?,
+        "indexers": as_json(&loop_shares(&rows, |r| (Some(r.indexer.clone()), None), limit))?,
+        "audio": as_json(&loop_shares(&rows, |r| (r.audio.clone(), None), limit))?,
+        "series": as_json(&loop_shares(&rows, |r| (Some(r.title.clone()), r.series_arr_id), limit))?,
+        "see": format!("{BASE}/items?instance={}&hunt_state=looping&q=<series title>", q.instance),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MatchQuery {
     instance: i64,
     release: String,
@@ -1157,7 +1351,128 @@ async fn logs(Query(q): Query<LogQuery>) -> Result<Json<Value>, ApiError> {
         return Err(ApiError::invalid("q must be at most 200 characters."));
     }
     // Searched in the scrubbed text the answer shows, so `q` can't probe what was redacted.
-    as_json(&LogBuffer::global().query_window_as(level, search, q.after, q.before, limit, scrub)).map(Json)
+    let targets = super::hunts::log_targets(q.target.as_deref(), q.skip_target.as_deref())?;
+    let span = super::hunts::log_span(q.since, q.until)?;
+    as_json(&LogBuffer::global().query_window_as(level, search, q.after, q.before, limit, &targets, span, scrub))
+        .map(Json)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LogSummaryQuery {
+    source: Option<String>,
+    level: Option<String>,
+    q: Option<String>,
+    target: Option<String>,
+    skip_target: Option<String>,
+    since: Option<i64>,
+    until: Option<i64>,
+    limit: Option<usize>,
+}
+
+/// The rows `/logs/summary?source=stored` reads at most: every row the table keeps.
+const STORED_SUMMARY_MAX: i64 = crate::db::logs::KEEP_ROWS;
+
+/// One kind of log entry in `/logs/summary`: level, module, message and the `code` field.
+#[derive(Serialize)]
+struct LogKind {
+    level: String,
+    target: String,
+    message: String,
+    code: Option<String>,
+    count: usize,
+    /// Unix milliseconds of the oldest and newest entry of the kind.
+    first_ts: i64,
+    last_ts: i64,
+    /// The newest entry's `seq` (pass as `before=` + 1 to read around it) and its fields.
+    last_seq: u64,
+    last_fields: serde_json::Map<String, Value>,
+}
+
+/// `entries` (oldest first) folded by kind, most frequent first, and counted per UTC hour.
+fn summarize_logs(entries: Vec<crate::logs::LogEntry>, keep: usize) -> (Vec<LogKind>, usize, Vec<(i64, usize)>) {
+    let mut kinds: Vec<LogKind> = Vec::new();
+    let mut at: std::collections::HashMap<(String, String, String, Option<String>), usize> =
+        std::collections::HashMap::new();
+    let mut hours: std::collections::BTreeMap<i64, usize> = std::collections::BTreeMap::new();
+    for e in entries {
+        *hours.entry(e.ts.div_euclid(3_600_000) * 3600).or_default() += 1;
+        let code = e.fields.get("code").and_then(Value::as_str).map(str::to_owned);
+        let key = (e.level.clone(), e.target.clone(), e.message.clone(), code.clone());
+        match at.get(&key) {
+            Some(&i) => {
+                let k = &mut kinds[i];
+                k.count += 1;
+                k.last_ts = e.ts;
+                k.last_seq = e.seq;
+                k.last_fields = e.fields;
+            }
+            None => {
+                at.insert(key, kinds.len());
+                kinds.push(LogKind {
+                    level: e.level,
+                    target: e.target,
+                    message: e.message,
+                    code,
+                    count: 1,
+                    first_ts: e.ts,
+                    last_ts: e.ts,
+                    last_seq: e.seq,
+                    last_fields: e.fields,
+                });
+            }
+        }
+    }
+    kinds.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_ts.cmp(&a.last_ts)));
+    let total = kinds.len();
+    kinds.truncate(keep);
+    (kinds, total, hours.into_iter().collect())
+}
+
+/// The log folded by kind: what happened how often, from when to when, and how many entries per
+/// hour. Reading 300 warnings to learn that 120 were WireGuard handshake retries and that 72 slow
+/// statements came in one half-hour burst (a storage freeze) took a script; this is one request.
+async fn log_summary(State(st): State<AppState>, Query(q): Query<LogSummaryQuery>) -> Result<Json<Value>, ApiError> {
+    let level = parse_level(q.level.as_deref().unwrap_or("warn")).ok_or(ApiError::invalid("Unknown log level."))?;
+    let limit = q.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1–200."));
+    }
+    let search = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if search.is_some_and(|s| s.chars().count() > 200) {
+        return Err(ApiError::invalid("q must be at most 200 characters."));
+    }
+    let targets = super::hunts::log_targets(q.target.as_deref(), q.skip_target.as_deref())?;
+    let span = super::hunts::log_span(q.since, q.until)?;
+    let source = q.source.as_deref().unwrap_or("memory");
+    let entries = match source {
+        // Searched in the scrubbed text, as `/logs`, so `q` can't probe what was redacted.
+        "memory" => {
+            LogBuffer::global().query_window_as(level, search, None, None, crate::logs::CAPACITY, &targets, span, scrub)
+        }
+        "stored" => {
+            if level > tracing::Level::WARN {
+                return Err(ApiError::invalid(
+                    "Stored logs hold warnings and errors only: level must be error or warn.",
+                ));
+            }
+            let error_only = level == tracing::Level::ERROR;
+            crate::db::logs::query(&st.db, error_only, search, None, &targets, span, STORED_SUMMARY_MAX).await?
+        }
+        _ => return Err(ApiError::invalid("source must be memory or stored.")),
+    };
+    let entries_count = entries.len();
+    let (from_ts, to_ts) = (entries.first().map(|e| e.ts), entries.last().map(|e| e.ts));
+    let (kinds, kinds_total, hours) = summarize_logs(entries, limit);
+    Ok(Json(json!({
+        "source": source,
+        "entries": entries_count,
+        "from_ts": from_ts,
+        "to_ts": to_ts,
+        "kinds_total": kinds_total,
+        "kinds": as_json(&kinds)?,
+        "per_hour": hours.into_iter().map(|(hour, count)| json!({ "hour": hour, "count": count })).collect::<Vec<_>>(),
+    })))
 }
 
 #[cfg(test)]
@@ -1208,10 +1523,143 @@ mod tests {
     }
 
     #[test]
+    fn only_this_apis_own_slow_statements_leave_the_overview() {
+        let entry = |target: &str, path: Option<&str>| crate::logs::LogEntry {
+            seq: 1,
+            ts: 0,
+            level: "warn".into(),
+            target: target.into(),
+            message: "slow statement: execution time exceeded alert threshold".into(),
+            fields: path.map(|p| [("path".to_owned(), json!(p))].into_iter().collect()).unwrap_or_default(),
+        };
+        assert!(own_slow_statement(&entry("sqlx::query", Some("/api/v1/ai/database"))));
+        assert!(own_slow_statement(&entry("sqlx::query", Some("/api/v1/ai"))));
+        for kept in [
+            entry("sqlx::query", Some("/api/v1/items")),
+            entry("sqlx::query", Some("/api/v1/aircraft")),
+            entry("sqlx::query", None),
+            entry("predatarr::indexers::service", Some("/api/v1/ai/database")),
+        ] {
+            assert!(!own_slow_statement(&kept), "{}", kept.target);
+        }
+    }
+
+    #[test]
+    fn loop_imports_are_counted_per_value_and_item() {
+        let import = |item_id: i64, group: Option<&str>, title: &str| crate::db::outcomes::LoopImport {
+            item_id,
+            title: title.into(),
+            series_arr_id: Some(item_id / 10),
+            release_group: group.map(Into::into),
+            indexer: "NZBdemo".into(),
+            audio: None,
+        };
+        let all = [
+            import(11, Some("df68"), "A"),
+            import(11, Some("df68"), "A"),
+            import(12, Some("df68"), "A"),
+            import(21, None, "B"),
+            import(22, Some("flux"), "B"),
+        ];
+        let rows: Vec<_> = all.iter().collect();
+        let groups = loop_shares(&rows, |r| (r.release_group.clone(), None), 10);
+        let seen: Vec<_> = groups.iter().map(|s| (s.name.as_deref(), s.imports, s.items)).collect();
+        assert_eq!(
+            seen,
+            [(Some("df68"), 3, 2), (None, 1, 1), (Some("flux"), 1, 1)],
+            "most imports first, then by name"
+        );
+        let series = loop_shares(&rows, |r| (Some(r.title.clone()), r.series_arr_id), 1);
+        assert_eq!((series.len(), series[0].series_arr_id, series[0].imports), (1, Some(1), 3), "limit keeps the top");
+        let v = serde_json::to_value(&groups[0]).unwrap();
+        assert!(v.get("series_arr_id").is_none(), "{v}");
+    }
+
+    #[test]
+    fn repeated_warnings_fold_into_one_line_each() {
+        let entry = |seq: u64, target: &str, message: &str| crate::logs::LogEntry {
+            seq,
+            ts: seq as i64 * 1000,
+            level: "warn".into(),
+            target: target.into(),
+            message: message.into(),
+            fields: [("n".to_owned(), json!(seq))].into_iter().collect(),
+        };
+        let mut log = vec![entry(1, "a", "x"), entry(2, "boringtun", "HANDSHAKE")];
+        log.extend((3..50).map(|s| entry(s, "boringtun", "HANDSHAKE")));
+        log.push(entry(50, "a", "x"));
+        log.push(entry(51, "b", "y"));
+        let folded = fold_warnings(log.clone().into_iter(), 50);
+        let lines: Vec<(&str, usize, i64, i64)> =
+            folded.iter().map(|w| (w.entry.target.as_str(), w.repeats, w.first_ts, w.entry.ts)).collect();
+        assert_eq!(lines, [("boringtun", 48, 2000, 49_000), ("a", 2, 1000, 50_000), ("b", 1, 51_000, 51_000)]);
+        assert_eq!(folded[1].entry.fields["n"], 50, "the newest of a kind is shown");
+        let v = serde_json::to_value(&folded[0]).unwrap();
+        assert_eq!(
+            (v["seq"].as_u64(), v["repeats"].as_u64(), v["first_ts"].as_i64()),
+            (Some(49), Some(48), Some(2000))
+        );
+
+        // Only the kinds seen last; older kinds don't count into them.
+        let two = fold_warnings(log.into_iter(), 2);
+        let kinds: Vec<(&str, usize)> = two.iter().map(|w| (w.entry.target.as_str(), w.repeats)).collect();
+        assert_eq!(kinds, [("a", 2), ("b", 1)]);
+        assert!(fold_warnings(std::iter::empty(), 50).is_empty());
+    }
+
+    #[test]
+    fn the_log_summary_counts_kinds_by_code_and_entries_per_hour() {
+        let at = |seq: u64, ts: i64, target: &str, code: Option<&str>| crate::logs::LogEntry {
+            seq,
+            ts,
+            level: "warn".into(),
+            target: target.into(),
+            message: "m".into(),
+            fields: code.map(|c| serde_json::Map::from_iter([("code".to_owned(), json!(c))])).unwrap_or_default(),
+        };
+        let h = 3_600_000;
+        let log = vec![
+            at(1, 10 * h + 5, "a", Some("x")),
+            at(2, 10 * h + 9, "b", None),
+            at(3, 11 * h, "a", Some("y")),
+            at(4, 11 * h + 1, "a", Some("x")),
+            at(5, 12 * h + 2, "a", Some("x")),
+        ];
+        let (kinds, total, hours) = summarize_logs(log, 2);
+        assert_eq!(total, 3);
+        // Most frequent first; the same message under another code is another kind.
+        let got: Vec<_> =
+            kinds.iter().map(|k| (k.target.as_str(), k.code.as_deref(), k.count, k.first_ts, k.last_seq)).collect();
+        assert_eq!(got, [("a", Some("x"), 3, 10 * h + 5, 5), ("a", Some("y"), 1, 11 * h, 3)]);
+        assert_eq!(kinds[0].last_ts, 12 * h + 2);
+        assert_eq!(kinds[0].last_fields["code"], "x");
+        assert_eq!(hours, [(36_000, 2), (39_600, 2), (43_200, 1)]);
+        let (kinds, total, hours) = summarize_logs(vec![], 50);
+        assert!(kinds.is_empty() && total == 0 && hours.is_empty());
+    }
+
+    #[test]
     fn every_listed_endpoint_has_a_route() {
         // The route table above and ENDPOINTS list the same paths; a typo shows in the HTTP test
         // (tests/ai_api.rs), which fetches every entry.
         let mut seen = std::collections::HashSet::new();
         assert!(ENDPOINTS.iter().all(|(p, _, _)| p.starts_with('/') && seen.insert(*p)));
+    }
+
+    #[test]
+    fn every_route_is_listed() {
+        // The other way round: a route missing from ENDPOINTS works but no agent finds it.
+        let source = include_str!("ai.rs");
+        let routed: Vec<String> = source
+            .split(".route(&format!(\"{BASE}")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .map(|p| p.replace("{{", "{").replace("}}", "}"))
+            .filter(|p| !p.is_empty() && p != "/" && p != "/{*rest}")
+            .collect();
+        assert!(routed.len() > 80, "{routed:?}");
+        for p in routed {
+            assert!(ENDPOINTS.iter().any(|(e, _, _)| *e == p), "{p} is routed but not in ENDPOINTS");
+        }
     }
 }

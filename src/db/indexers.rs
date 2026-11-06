@@ -1712,8 +1712,19 @@ pub struct RequestFilter<'a> {
     pub origin: Option<&'a str>,
     /// Only answers whose *arr request brought a release with this text in its title (§8.6).
     pub release: Option<&'a str>,
+    /// Only failed requests with one of these error codes (empty: no constraint).
+    pub errors: Vec<&'a str>,
+    /// Leaves out failed requests with one of these error codes; the rest stay.
+    pub skip_errors: Vec<&'a str>,
+    /// Only rows from this Unix second on.
+    pub since: Option<i64>,
     /// Only rows with a smaller id (the page before).
     pub before: Option<i64>,
+}
+
+/// A code list as the JSON array `json_each` reads; `None` when empty (no constraint).
+fn code_list(codes: &[&str]) -> Option<String> {
+    (!codes.is_empty()).then(|| serde_json::Value::from(codes.to_vec()).to_string())
 }
 
 /// `%text%` for `LIKE … ESCAPE '\'`.
@@ -1732,12 +1743,16 @@ const REQUESTS_LIST: &str = "SELECT r.id, r.at, r.instance_id, i.name AS instanc
        LEFT JOIN client_key c ON c.id = r.client_id
      WHERE (? IS NULL OR r.indexer_id = ?) AND (? IS NULL OR r.instance_id = ?) AND (? IS NULL OR r.kind = ?)
        AND (? IS NULL OR r.source = ?) AND (? IS NULL OR r.origin = ?) AND (? IS NULL OR r.id < ?)
+       AND (? IS NULL OR r.error IN (SELECT value FROM json_each(?)))
+       AND (? IS NULL OR r.error IS NULL OR r.error NOT IN (SELECT value FROM json_each(?)))
+       AND (? IS NULL OR r.at >= ?)
        AND (? IS NULL OR (r.arr_request_id, r.indexer_id) IN (SELECT request_id, indexer_id FROM arr_request_release
               WHERE title LIKE ? ESCAPE '\\' OR sent_title LIKE ? ESCAPE '\\'))
      ORDER BY r.id DESC LIMIT ?";
 
 /// Logged requests, newest first.
 pub async fn requests_list(db: &SqlitePool, f: &RequestFilter<'_>, limit: i64) -> Result<Vec<RequestRow>, sqlx::Error> {
+    let (errors, skip_errors) = (code_list(&f.errors), code_list(&f.skip_errors));
     sqlx::query_as(REQUESTS_LIST)
         .bind(f.indexer)
         .bind(f.indexer)
@@ -1751,6 +1766,12 @@ pub async fn requests_list(db: &SqlitePool, f: &RequestFilter<'_>, limit: i64) -
         .bind(f.origin)
         .bind(f.before)
         .bind(f.before)
+        .bind(errors.as_deref())
+        .bind(errors.as_deref())
+        .bind(skip_errors.as_deref())
+        .bind(skip_errors.as_deref())
+        .bind(f.since)
+        .bind(f.since)
         .bind(f.release)
         .bind(f.release.map(contains_pattern))
         .bind(f.release.map(contains_pattern))

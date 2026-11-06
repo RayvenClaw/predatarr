@@ -208,7 +208,9 @@ impl Hunt {
     }
 
     async fn hunts(&self) -> Vec<hdb::HuntRow> {
-        hdb::list_hunts(&self.app.state.db, Some(self.id), None, &[], None, 100).await.unwrap()
+        hdb::list_hunts(&self.app.state.db, &hdb::HuntFilter { instance: Some(self.id), ..Default::default() }, 100)
+            .await
+            .unwrap()
     }
 }
 
@@ -612,6 +614,20 @@ async fn imports_without_a_fix_make_an_upgrade_loop_that_is_explained_and_retrie
     assert_eq!(lp["grabs"][0]["audio"], json!(["fra"]));
     let looping = h.app.send(common::get("/api/v1/items?hunt_state=looping").cookie(&cookie)).await.body;
     assert_eq!(looping["items"][0]["id"], json!(french));
+    // The imports the AI API's /items/loops groups: the ones the loop counted, newest first.
+    let instance: i64 = sqlx::query_scalar("SELECT instance_id FROM item WHERE id = ?")
+        .bind(french)
+        .fetch_one(&h.app.state.db)
+        .await
+        .unwrap();
+    let counted = outcomes::looping_imports(&h.app.state.db, instance, 10).await.unwrap();
+    let seen: Vec<_> = counted
+        .iter()
+        .map(|r| (r.item_id, r.release_group.as_deref(), r.indexer.as_str(), r.audio.as_deref()))
+        .collect();
+    assert_eq!(seen, [(french, Some("FLUX"), "NZBdemo", Some("fra")); 2]);
+    assert_eq!(counted[0].title, "French");
+    assert_eq!(outcomes::looping_imports(&h.app.state.db, instance + 1, 10).await.unwrap(), []);
 
     // A cycle leaves it alone, cooldown or not.
     sqlx::query("UPDATE item_hunt SET cooldown_until = NULL WHERE item_id = ?")
@@ -2545,4 +2561,50 @@ async fn a_queue_with_too_many_bytes_left_skips_the_cycle_unless_a_person_left_t
         .unwrap();
     h.tick(true).await;
     assert_eq!(h.arr.posts().len(), 1);
+}
+
+#[tokio::test]
+async fn hunts_filter_by_trigger_command_time_and_grabs() {
+    let h = Hunt::new(json!({})).await;
+    let cookie = h.app.login().await;
+    for (command, trigger, at, outcome) in [
+        ("SeasonSearch", "auto", 1_000, r#"{"grabbed":0}"#),
+        ("EpisodeSearch", "manual", 2_000, r#"{"grabbed":2}"#),
+        ("SeasonSearch", "auto", 3_000, r#"{"grabbed":1}"#),
+        ("RescanSeries", "auto", 4_000, "{}"),
+    ] {
+        sqlx::query(
+            "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, search_units, state, created_at,
+                               outcome_json)
+             VALUES (?, ?, ?, '[]', 1, 'completed', ?, ?)",
+        )
+        .bind(h.id)
+        .bind(command)
+        .bind(trigger)
+        .bind(at)
+        .bind(outcome)
+        .execute(&h.app.state.db)
+        .await
+        .unwrap();
+    }
+    let times = |query: &str| {
+        let (app, cookie) = (&h.app, &cookie);
+        let path = format!("/api/v1/hunts?instance={}&{query}", h.id);
+        async move {
+            let r = app.send(common::get(&path).cookie(cookie)).await;
+            assert_eq!(r.status, StatusCode::OK, "{path}: {}", r.raw);
+            r.body.as_array().unwrap().iter().map(|x| x["created_at"].as_i64().unwrap()).collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(times("").await, [4_000, 3_000, 2_000, 1_000]);
+    assert_eq!(times("trigger=manual").await, [2_000]);
+    assert_eq!(times("command=SeasonSearch,RescanSeries").await, [4_000, 3_000, 1_000]);
+    assert_eq!(times("since=2000").await, [4_000, 3_000, 2_000]);
+    assert_eq!(times("grabbed=true").await, [3_000, 2_000]);
+    assert_eq!(times("grabbed=false").await, [1_000], "a hunt that recorded nothing matches neither");
+    assert_eq!(times("trigger=auto&command=SeasonSearch&grabbed=true").await, [3_000]);
+    for bad in ["trigger=cron", "command=Season%20Search", "command=a,b,c,d,e,f,g,h,i", "since=-1", "grabbed=maybe"] {
+        let r = h.app.send(common::get(&format!("/api/v1/hunts?{bad}")).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }

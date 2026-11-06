@@ -68,7 +68,9 @@ async fn an_episode_gets_its_subtitle_through_bazarr() {
     let mut plan = VecDeque::new();
     app.state.hunt.tick(&inst, &settings, &mut plan, true).await.unwrap();
     assert_eq!(bz.patches(), ["/api/episodes/subtitles?seriesid=1&episodeid=11&language=de&forced=False&hi=False"]);
-    let hunts = hdb::list_hunts(&app.state.db, Some(id), None, &[], None, 10).await.unwrap();
+    let hunts = hdb::list_hunts(&app.state.db, &hdb::HuntFilter { instance: Some(id), ..Default::default() }, 10)
+        .await
+        .unwrap();
     assert_eq!((hunts[0].command.as_str(), hunts[0].state.as_str()), ("BazarrSearch", "dispatched"));
 
     // Bazarr wrote the subtitle next to the file; Sonarr's folder listing shows it.
@@ -76,7 +78,9 @@ async fn an_episode_gets_its_subtitle_through_bazarr() {
     sqlx::query("UPDATE hunt SET dispatched_at = dispatched_at - 120").execute(&app.state.db).await.unwrap();
     app.state.hunt.tick(&inst, &settings, &mut plan, false).await.unwrap();
     assert_eq!(status(pilot).await, "ok");
-    let hunts = hdb::list_hunts(&app.state.db, Some(id), None, &[], None, 10).await.unwrap();
+    let hunts = hdb::list_hunts(&app.state.db, &hdb::HuntFilter { instance: Some(id), ..Default::default() }, 10)
+        .await
+        .unwrap();
     assert_eq!(hunts[0].state, "completed");
     assert_eq!(hunts[0].outcome()["still_violating"], 0);
     let state: String = sqlx::query_scalar("SELECT state FROM item_hunt WHERE item_id = ?")

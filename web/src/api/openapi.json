@@ -198,6 +198,34 @@
         "operationId": "list_audit",
         "parameters": [
           {
+            "name": "action",
+            "in": "query",
+            "description": "Only actions that start with this text (1–64 of `a-z 0-9 _ .`): `login`, `nzb_library.`,\n`queue_action_approved`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "description": "Only this actor, exactly: `predatarr` or `user:<name>` (1–100 characters).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only entries at or after this Unix time.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
             "name": "before",
             "in": "query",
             "description": "Return entries older than this id.",
@@ -2352,6 +2380,43 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "description": "`auto` or `manual`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "command",
+            "in": "query",
+            "description": "Comma-separated *arr commands (`MoviesSearch`, `SeasonSearch`, …), at most 8.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only hunts created at or after this Unix time (seconds).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "grabbed",
+            "in": "query",
+            "description": "`true`: hunts that grabbed a release; `false`: hunts that recorded grabbing none (older\nhunts that recorded nothing match neither).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2626,6 +2691,34 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "Only failed requests with one of these error codes, comma-separated (at most 8), e.g.\n`indexer_error,indexer_timeout`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skip_error",
+            "in": "query",
+            "description": "Leaves out failed requests with one of these error codes, comma-separated (at most 8), e.g.\n`indexer_rate_limited`: one indexer out of budget otherwise fills `origin=error`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only requests from this Unix second on.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           },
           {
@@ -7030,6 +7123,44 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Only these modules: comma-separated target prefixes (`predatarr::usenet` covers\n`predatarr::usenet::pool`), at most 8.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skip_target",
+            "in": "query",
+            "description": "Leave these modules out, as `target` (e.g. a noisy dependency).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only entries from this time on (Unix seconds).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only entries before this time (Unix seconds).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -7229,6 +7360,44 @@
             "schema": {
               "type": "integer",
               "minimum": 0
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Only these modules: comma-separated target prefixes, at most 8.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "skip_target",
+            "in": "query",
+            "description": "Leave these modules out, as `target` (e.g. a noisy dependency).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only rows from this time on (Unix seconds).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "description": "Only rows before this time (Unix seconds).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
             }
           }
         ],
@@ -8952,6 +9121,24 @@
             }
           },
           {
+            "name": "action",
+            "in": "query",
+            "description": "`import` or `remove`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "query",
+            "description": "Comma-separated reasons: better_download, failed, stalled, unimportable, not_upgrade,\npending_not_upgrade, arr_upgrade, manual_import, manual_remove, no_progress.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "before",
             "in": "query",
             "description": "Return actions older than this id.",
@@ -9159,6 +9346,42 @@
             "schema": {
               "type": "integer",
               "format": "int64"
+            }
+          },
+          {
+            "name": "class",
+            "in": "query",
+            "description": "Comma-separated: healthy, failed, stalled, import_wait.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "no_progress",
+            "in": "query",
+            "description": "Only downloads that made no progress for the instance's warning time (`true`), or only\nthe others (`false`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "left",
+            "in": "query",
+            "description": "Only downloads a person chose to leave alone (`true`), or only the others (`false`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text in the release title, case-insensitive, at most 200 characters.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -12229,10 +12452,55 @@
             "in": "query",
             "required": false,
             "schema": {
-              "type": [
-                "integer",
-                "null"
-              ],
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "media_id",
+            "in": "query",
+            "description": "Only renames of this title (`media_id`).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "applied",
+            "in": "query",
+            "description": "`true`: only renames that were made; `false`: only the ones `log` mode would make.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only renames whose original or new name holds this text (1–200 characters).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Only renames older than this id: pass the last row's `id`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "1–500, default 200.",
+            "required": false,
+            "schema": {
+              "type": "integer",
               "format": "int64"
             }
           }
@@ -12246,6 +12514,15 @@
                   "items": {
                     "$ref": "#/components/schemas/RenameOut"
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -26847,6 +27124,7 @@
       "RenameOut": {
         "type": "object",
         "required": [
+          "id",
           "at",
           "instance_id",
           "applied",
@@ -26859,6 +27137,10 @@
             "description": "False for `log` mode: nothing was changed."
           },
           "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
             "type": "integer",
             "format": "int64"
           },

@@ -9248,6 +9248,8 @@ export interface components {
             /** Format: int64 */
             at: number;
             /** Format: int64 */
+            id: number;
+            /** Format: int64 */
             instance_id: number;
             /** Format: int64 */
             media_id?: number | null;
@@ -11494,6 +11496,15 @@ export interface operations {
     list_audit: {
         parameters: {
             query?: {
+                /**
+                 * @description Only actions that start with this text (1–64 of `a-z 0-9 _ .`): `login`, `nzb_library.`,
+                 *     `queue_action_approved`.
+                 */
+                action?: string;
+                /** @description Only this actor, exactly: `predatarr` or `user:<name>` (1–100 characters). */
+                actor?: string;
+                /** @description Only entries at or after this Unix time. */
+                since?: number;
                 /** @description Return entries older than this id. */
                 before?: number;
                 /** @description 1–500, default 100. */
@@ -13181,6 +13192,17 @@ export interface operations {
                 limit?: number;
                 /** @description How many items of each hunt to name, 0–25 (default). `item_count` always tells them all. */
                 items?: number;
+                /** @description `auto` or `manual`. */
+                trigger?: string;
+                /** @description Comma-separated *arr commands (`MoviesSearch`, `SeasonSearch`, …), at most 8. */
+                command?: string;
+                /** @description Only hunts created at or after this Unix time (seconds). */
+                since?: number;
+                /**
+                 * @description `true`: hunts that grabbed a release; `false`: hunts that recorded grabbing none (older
+                 *     hunts that recorded nothing match neither).
+                 */
+                grabbed?: boolean;
             };
             header?: never;
             path?: never;
@@ -13367,6 +13389,18 @@ export interface operations {
                  *     kept for the newest 3 000 requests of the last 7 days.
                  */
                 release?: string;
+                /**
+                 * @description Only failed requests with one of these error codes, comma-separated (at most 8), e.g.
+                 *     `indexer_error,indexer_timeout`.
+                 */
+                error?: string;
+                /**
+                 * @description Leaves out failed requests with one of these error codes, comma-separated (at most 8), e.g.
+                 *     `indexer_rate_limited`: one indexer out of budget otherwise fills `origin=error`.
+                 */
+                skip_error?: string;
+                /** @description Only requests from this Unix second on. */
+                since?: number;
                 /** @description Only requests older than this id: pass the last page's `next_before`. */
                 before?: number;
                 /** @description 1–500, default 100. */
@@ -16397,6 +16431,17 @@ export interface operations {
                 before?: number;
                 /** @description 1–1000, default 200. */
                 limit?: number;
+                /**
+                 * @description Only these modules: comma-separated target prefixes (`predatarr::usenet` covers
+                 *     `predatarr::usenet::pool`), at most 8.
+                 */
+                target?: string;
+                /** @description Leave these modules out, as `target` (e.g. a noisy dependency). */
+                skip_target?: string;
+                /** @description Only entries from this time on (Unix seconds). */
+                since?: number;
+                /** @description Only entries before this time (Unix seconds). */
+                until?: number;
             };
             header?: never;
             path?: never;
@@ -16526,6 +16571,14 @@ export interface operations {
                 before?: number;
                 /** @description 1–1000, default 200. */
                 limit?: number;
+                /** @description Only these modules: comma-separated target prefixes, at most 8. */
+                target?: string;
+                /** @description Leave these modules out, as `target` (e.g. a noisy dependency). */
+                skip_target?: string;
+                /** @description Only rows from this time on (Unix seconds). */
+                since?: number;
+                /** @description Only rows before this time (Unix seconds). */
+                until?: number;
             };
             header?: never;
             path?: never;
@@ -17845,6 +17898,13 @@ export interface operations {
                 instance?: number;
                 /** @description Comma-separated: proposed, approved, executing, done, failed, dismissed, expired. */
                 state?: string;
+                /** @description `import` or `remove`. */
+                action?: string;
+                /**
+                 * @description Comma-separated reasons: better_download, failed, stalled, unimportable, not_upgrade,
+                 *     pending_not_upgrade, arr_upgrade, manual_import, manual_remove, no_progress.
+                 */
+                reason?: string;
                 /** @description Return actions older than this id. */
                 before?: number;
                 /** @description 1–200, default 50. */
@@ -17989,6 +18049,17 @@ export interface operations {
         parameters: {
             query?: {
                 instance?: number;
+                /** @description Comma-separated: healthy, failed, stalled, import_wait. */
+                class?: string;
+                /**
+                 * @description Only downloads that made no progress for the instance's warning time (`true`), or only
+                 *     the others (`false`).
+                 */
+                no_progress?: boolean;
+                /** @description Only downloads a person chose to leave alone (`true`), or only the others (`false`). */
+                left?: boolean;
+                /** @description Text in the release title, case-insensitive, at most 200 characters. */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -20287,7 +20358,17 @@ export interface operations {
     title_renames: {
         parameters: {
             query?: {
-                instance_id?: number | null;
+                instance_id?: number;
+                /** @description Only renames of this title (`media_id`). */
+                media_id?: number;
+                /** @description `true`: only renames that were made; `false`: only the ones `log` mode would make. */
+                applied?: boolean;
+                /** @description Only renames whose original or new name holds this text (1–200 characters). */
+                q?: string;
+                /** @description Only renames older than this id: pass the last row's `id`. */
+                before?: number;
+                /** @description 1–500, default 200. */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -20301,6 +20382,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RenameOut"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

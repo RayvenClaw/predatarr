@@ -16,6 +16,7 @@ use crate::db::queue::{self as qdb, ActionRow, SeenRow, state};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
 use crate::hunt::{Control, Event};
+use crate::queue::engine::reason;
 use crate::settings::{InstanceSettings, QueueMode};
 
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -25,6 +26,11 @@ pub struct ActionQuery {
     pub instance: Option<i64>,
     /// Comma-separated: proposed, approved, executing, done, failed, dismissed, expired.
     pub state: Option<String>,
+    /// `import` or `remove`.
+    pub action: Option<String>,
+    /// Comma-separated reasons: better_download, failed, stalled, unimportable, not_upgrade,
+    /// pending_not_upgrade, arr_upgrade, manual_import, manual_remove, no_progress.
+    pub reason: Option<String>,
     /// Return actions older than this id.
     pub before: Option<i64>,
     /// 1–200, default 50.
@@ -125,19 +131,27 @@ pub async fn list_actions(
     if !(1..=200).contains(&limit) {
         return Err(ApiError::invalid("limit must be 1–200."));
     }
-    let states: Vec<&str> = match q.state.as_deref().filter(|s| !s.is_empty()) {
-        None => vec![],
-        Some(s) => s
-            .split(',')
-            .take(8)
-            .map(|x| {
-                state::ALL.iter().copied().find(|h| *h == x.trim()).ok_or(ApiError::invalid("Unknown action state."))
-            })
-            .collect::<Result<_, _>>()?,
-    };
-    let rows = qdb::list_actions(&st.db, q.instance, &states, q.before, limit).await?;
+    let states = one_of_list(q.state.as_deref(), state::ALL, "Unknown action state.")?;
+    let action = one_of_list(q.action.as_deref(), &["import", "remove"], "action must be import or remove.")?;
+    if action.len() > 1 {
+        return Err(ApiError::invalid("action must be import or remove."));
+    }
+    let reasons = one_of_list(q.reason.as_deref(), reason::ALL, "Unknown action reason.")?;
+    let filter =
+        qdb::ActionFilter { instance: q.instance, states: &states, action: action.first().copied(), reasons: &reasons };
+    let rows = qdb::list_actions(&st.db, &filter, q.before, limit).await?;
     let names = names(&st).await?;
     Ok(Json(rows.into_iter().map(|a| action_out(&names, a)).collect()))
+}
+
+/// A comma-separated list where every entry is one of `allowed`; empty or absent is no filter.
+fn one_of_list(v: Option<&str>, allowed: &[&'static str], what: &'static str) -> Result<Vec<&'static str>, ApiError> {
+    let Some(v) = v.filter(|v| !v.is_empty()) else { return Ok(vec![]) };
+    let parts: Vec<&str> = v.split(',').collect();
+    if parts.len() > allowed.len() {
+        return Err(ApiError::invalid(what));
+    }
+    parts.into_iter().map(|x| allowed.iter().copied().find(|a| *a == x.trim()).ok_or(ApiError::invalid(what))).collect()
 }
 
 async fn load_action(st: &AppState, id: i64) -> Result<ActionRow, ApiError> {
@@ -226,6 +240,15 @@ pub async fn undismiss_action(
 #[into_params(parameter_in = Query)]
 pub struct EntryQuery {
     pub instance: Option<i64>,
+    /// Comma-separated: healthy, failed, stalled, import_wait.
+    pub class: Option<String>,
+    /// Only downloads that made no progress for the instance's warning time (`true`), or only
+    /// the others (`false`).
+    pub no_progress: Option<bool>,
+    /// Only downloads a person chose to leave alone (`true`), or only the others (`false`).
+    pub left: Option<bool>,
+    /// Text in the release title, case-insensitive, at most 200 characters.
+    pub q: Option<String>,
 }
 
 /// A download in an *arr queue, as predatarr last saw it.
@@ -263,6 +286,8 @@ pub struct EntryOut {
     pub no_progress: bool,
 }
 
+const CLASSES: &[&str] = &["healthy", "failed", "stalled", "import_wait"];
+
 /// What is in the *arr queues, as of each instance's last scan.
 #[utoipa::path(
     get, path = "/api/v1/queue/entries", tag = "queue", params(EntryQuery),
@@ -273,6 +298,12 @@ pub async fn list_entries(
     _: Principal,
     Query(q): Query<EntryQuery>,
 ) -> Result<Json<Vec<EntryOut>>, ApiError> {
+    let classes = one_of_list(q.class.as_deref(), CLASSES, "class must be healthy, failed, stalled or import_wait.")?;
+    let text = q.q.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if text.is_some_and(|s| s.chars().count() > 200 || s.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("q must be at most 200 characters of text."));
+    }
+    let text = text.map(str::to_lowercase);
     let mut out = Vec::new();
     for inst in lib::list_instances(&st.db).await? {
         if q.instance.is_some_and(|i| i != inst.id) {
@@ -301,6 +332,14 @@ pub async fn list_entries(
             } = r;
             let no_progress =
                 crate::queue::classify::no_progress(&class, &status, sizeleft, last_progress_at, now, after);
+            let is_left = left.contains(&group_key);
+            if (!classes.is_empty() && !classes.contains(&class.as_str()))
+                || q.no_progress.is_some_and(|want| want != no_progress)
+                || q.left.is_some_and(|want| want != is_left)
+                || text.as_deref().is_some_and(|t| !title.to_lowercase().contains(t))
+            {
+                continue;
+            }
             out.push(EntryOut {
                 instance_id: inst.id,
                 instance_name: inst.name.clone(),
@@ -316,7 +355,7 @@ pub async fn list_entries(
                 blocked_since,
                 bytes_left: sizeleft,
                 open_action: open.get(&group_key).cloned(),
-                left: left.contains(&group_key),
+                left: is_left,
                 no_progress,
             });
         }

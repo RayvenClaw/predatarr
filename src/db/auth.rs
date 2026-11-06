@@ -317,12 +317,31 @@ pub struct AuditRow {
 }
 
 /// Newest first; `before` is an exclusive id cursor.
-pub async fn list_audit(db: &SqlitePool, before: Option<i64>, limit: i64) -> Result<Vec<AuditRow>, sqlx::Error> {
-    sqlx::query_as("SELECT id, at, actor, action, target, detail_json FROM audit WHERE id < ? ORDER BY id DESC LIMIT ?")
-        .bind(before.unwrap_or(i64::MAX))
-        .bind(limit)
-        .fetch_all(db)
-        .await
+/// Which audit entries [`list_audit`] returns; `None` is no filter.
+#[derive(Default)]
+pub struct AuditFilter<'a> {
+    /// A prefix of the action.
+    pub action: Option<&'a str>,
+    pub actor: Option<&'a str>,
+    pub since: Option<i64>,
+    pub before: Option<i64>,
+}
+
+pub async fn list_audit(db: &SqlitePool, f: &AuditFilter<'_>, limit: i64) -> Result<Vec<AuditRow>, sqlx::Error> {
+    // `substr` instead of LIKE: an action holds `_`, which LIKE reads as a wildcard.
+    sqlx::query_as(
+        "SELECT id, at, actor, action, target, detail_json FROM audit
+         WHERE id < ?1 AND (?2 IS NULL OR substr(action, 1, length(?2)) = ?2)
+           AND (?3 IS NULL OR actor = ?3) AND (?4 IS NULL OR at >= ?4)
+         ORDER BY id DESC LIMIT ?5",
+    )
+    .bind(f.before.unwrap_or(i64::MAX))
+    .bind(f.action)
+    .bind(f.actor)
+    .bind(f.since)
+    .bind(limit)
+    .fetch_all(db)
+    .await
 }
 
 #[derive(sqlx::FromRow)]

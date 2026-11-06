@@ -120,3 +120,74 @@ async fn the_level_endpoint_validates_audits_and_needs_a_session() {
     assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.raw);
     assert!(!app.audit_actions().await.contains(&"log_level_changed".to_owned()));
 }
+
+#[tokio::test]
+async fn logs_are_picked_and_left_out_by_module() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let rows = [
+        entry("warn", "boringtun::noise::timers", "module-marker handshake", json!({})),
+        entry("warn", "predatarr::usenet::pool", "module-marker paused", json!({})),
+        entry("warn", "predatarr::usenet", "module-marker usenet", json!({})),
+        entry("warn", "predatarr::usenet_x", "module-marker look-alike", json!({})),
+    ];
+    predatarr::db::logs::insert_batch(&app.state.db, &rows).await.unwrap();
+    for e in &rows {
+        LogBuffer::global().push(e.clone());
+    }
+    let messages = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().replace("module-marker ", "")).collect()
+    };
+    for path in ["/api/v1/logs?level=warn&", "/api/v1/logs/stored?"] {
+        for (query, expect) in [
+            ("", vec!["handshake", "paused", "usenet", "look-alike"]),
+            ("skip_target=boringtun", vec!["paused", "usenet", "look-alike"]),
+            ("target=predatarr::usenet", vec!["paused", "usenet"]),
+            ("target=predatarr::usenet::,boringtun&skip_target=predatarr::usenet::pool", vec!["handshake", "usenet"]),
+        ] {
+            let r = app.send(get(&format!("{path}q=module-marker&{query}")).cookie(&cookie)).await;
+            assert_eq!(r.status, StatusCode::OK, "{path}{query}: {}", r.raw);
+            assert_eq!(messages(&r.body), expect, "{path}{query}");
+        }
+        for bad in ["target=a%20b", "skip_target=a,b,c,d,e,f,g,h,i", "target=x;drop"] {
+            let r = app.send(get(&format!("{path}{bad}")).cookie(&cookie)).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path}{bad}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn logs_are_picked_by_time() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    // 1 800 000 000 s is the helper's time; one entry each 10 minutes from there.
+    let rows: Vec<LogEntry> = (0..4)
+        .map(|i| LogEntry {
+            ts: (1_800_000_000 + i * 600) * 1000,
+            ..entry("warn", "t", &format!("time-marker {i}"), json!({}))
+        })
+        .collect();
+    predatarr::db::logs::insert_batch(&app.state.db, &rows).await.unwrap();
+    for e in &rows {
+        LogBuffer::global().push(e.clone());
+    }
+    let messages = |v: &serde_json::Value| -> Vec<String> {
+        v.as_array().unwrap().iter().map(|e| e["message"].as_str().unwrap().replace("time-marker ", "")).collect()
+    };
+    for path in ["/api/v1/logs?level=warn&", "/api/v1/logs/stored?"] {
+        for (query, expect) in [
+            ("", vec!["0", "1", "2", "3"]),
+            ("since=1800000600", vec!["1", "2", "3"]),
+            ("until=1800001200", vec!["0", "1"]),
+            ("since=1800000001&until=1800001201", vec!["1", "2"]),
+        ] {
+            let r = app.send(get(&format!("{path}q=time-marker&{query}")).cookie(&cookie)).await;
+            assert_eq!(r.status, StatusCode::OK, "{path}{query}: {}", r.raw);
+            assert_eq!(messages(&r.body), expect, "{path}{query}");
+        }
+        for bad in ["since=-1", "since=5&until=5", "until=x", "since=99999999999999"] {
+            let r = app.send(get(&format!("{path}{bad}")).cookie(&cookie)).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path}{bad}");
+        }
+    }
+}

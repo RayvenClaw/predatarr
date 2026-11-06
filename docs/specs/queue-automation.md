@@ -290,13 +290,13 @@ All need a session or `X-Api-Key`.
 
 | Endpoint | |
 |---|---|
-| `GET /api/v1/queue/actions?instance=&state=&before=&limit=` | actions, newest first; `detail` holds the *arr's messages and, per file, quality, languages, verdict, why skipped |
+| `GET /api/v1/queue/actions?instance=&state=&action=&reason=&before=&limit=` | actions, newest first (`state` and `reason` take comma-separated lists, `action` is `import` or `remove`); `detail` holds the *arr's messages and, per file, quality, languages, verdict, why skipped |
 | `POST /api/v1/queue/actions/{id}/approve` | proposed → approved; 409 `queue_off`, `instance_paused`, `not_proposed`; audit-logged |
 | `POST /api/v1/queue/actions/{id}/dismiss` | proposed → dismissed; audit-logged |
 | `POST /api/v1/queue/actions/{id}/undismiss` | dismissed → expired (`dismissal_undone`), with every other dismissal of that download and kind, so it may be proposed again; 409 `not_dismissed`; audit-logged |
 | `POST /api/v1/queue/entries/{instance}/{queue_id}/decide` | `{"decision": "import" \| "remove" \| "leave" \| "count"}` on the download of that queue entry (§5.7); 409 `queue_off`, `instance_paused` (import, remove), `not_finished` (import), `action_open`; 404 for an entry the last scan didn't see; audit-logged |
 | `GET /api/v1/queue/pending` | the proposals waiting (`proposed`) and the downloads without progress (`no_progress`), for the navigation's badge |
-| `GET /api/v1/queue/entries?instance=` | what the last scan saw, its class and note, and the *arr's reason (`arr_block`, `arr_message`), the open action's reason (`open_action`) whether a person left it alone (`left`) and `no_progress` (§5.8) |
+| `GET /api/v1/queue/entries?instance=&class=&no_progress=&left=&q=` | what the last scan saw (`class` a comma-separated list, `left` the downloads a person left alone or the others, `q` text in the release title), its class and note, and the *arr's reason (`arr_block`, `arr_message`), the open action's reason (`open_action`) whether a person left it alone (`left`) and `no_progress` (§5.8) |
 | `POST /api/v1/instances/{id}/queue/scan` | scan now (202; 409 when off or paused) |
 | `GET /api/v1/queue/quality-claims?instance=&verdict=&q=&days=&before=&limit=` | the stored quality claims (§10), newest first, each with its release-name `markers` |
 | `GET /api/v1/queue/quality-claims/summary?instance=&days=&limit=` | the claims grouped by `claimed → file` quality, marker, release group, indexer, and where predatarr's parser disagrees with the *arr's |

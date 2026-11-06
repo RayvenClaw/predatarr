@@ -1975,6 +1975,14 @@ pub struct RequestsQuery {
     /// as the *arr got it (1–200 characters). Searches what each *arr request got (§8.6), which is
     /// kept for the newest 3 000 requests of the last 7 days.
     pub release: Option<String>,
+    /// Only failed requests with one of these error codes, comma-separated (at most 8), e.g.
+    /// `indexer_error,indexer_timeout`.
+    pub error: Option<String>,
+    /// Leaves out failed requests with one of these error codes, comma-separated (at most 8), e.g.
+    /// `indexer_rate_limited`: one indexer out of budget otherwise fills `origin=error`.
+    pub skip_error: Option<String>,
+    /// Only requests from this Unix second on.
+    pub since: Option<i64>,
     /// Only requests older than this id: pass the last page's `next_before`.
     pub before: Option<i64>,
     /// 1–500, default 100.
@@ -2065,6 +2073,23 @@ fn one_of<'a>(v: &'a Option<String>, allowed: &[&str], what: &'static str) -> Re
     }
 }
 
+/// A comma-separated list of 1–8 error codes (`indexer_rate_limited`); none when absent. Codes are
+/// not a closed set (each failure path names its own), so only their shape is checked.
+fn error_codes<'a>(v: Option<&'a str>, what: &'static str) -> Result<Vec<&'a str>, ApiError> {
+    let Some(v) = v else { return Ok(Vec::new()) };
+    let codes: Vec<&str> = v.split(',').map(str::trim).collect();
+    let code = |c: &&str| {
+        (1..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    };
+    if codes.len() > 8 || !codes.iter().all(code) {
+        return Err(ApiError::invalid(match what {
+            "error" => "error takes 1–8 comma-separated error codes, e.g. indexer_error.",
+            _ => "skip_error takes 1–8 comma-separated error codes, e.g. indexer_rate_limited.",
+        }));
+    }
+    Ok(codes)
+}
+
 /// The request log (spec §8.5): every query and grab Radarr and Sonarr sent through predatarr and
 /// every RSS prefetch, newest first, with where the answer came from and how long it took. Keeps
 /// the newest 100 000 requests of the last 30 days.
@@ -2096,6 +2121,12 @@ pub async fn indexer_requests(
                 return Err(ApiError::invalid("release must be 1–200 characters of text."));
             }
             other => other.map(str::trim),
+        },
+        errors: error_codes(q.error.as_deref(), "error")?,
+        skip_errors: error_codes(q.skip_error.as_deref(), "skip_error")?,
+        since: match q.since {
+            Some(s) if s < 0 => return Err(ApiError::invalid("since must be a Unix time in seconds.")),
+            other => other,
         },
         before: positive(q.before, "before must be an id.")?,
     };

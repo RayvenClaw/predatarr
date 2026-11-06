@@ -319,6 +319,35 @@ pub async fn looping_summary(db: &SqlitePool, instance_id: i64) -> Result<(i64, 
     Ok((items, group))
 }
 
+/// One import that counts towards an upgrade loop, with the item it went to.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct LoopImport {
+    pub item_id: i64,
+    /// The movie's or the series' title.
+    pub title: String,
+    pub series_arr_id: Option<i64>,
+    pub release_group: Option<String>,
+    pub indexer: String,
+    /// The imported file's audio languages, comma-separated; `None` without mediaInfo.
+    pub audio: Option<String>,
+}
+
+/// The newest `limit` imports that count towards the instance's upgrade loops (the ones
+/// [`looping_summary`] counts), newest first.
+pub async fn looping_imports(db: &SqlitePool, instance_id: i64, limit: i64) -> Result<Vec<LoopImport>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT g.item_id, i.title, i.series_arr_id, g.release_group, g.indexer, g.audio
+         FROM grab g JOIN item_hunt h ON h.item_id = g.item_id JOIN item i ON i.id = g.item_id
+         WHERE g.instance_id = ? AND h.state = 'looping' AND g.result = 'no_fix'
+           AND g.finished_at > COALESCE(h.loop_since, -1)
+         ORDER BY g.id DESC LIMIT ?",
+    )
+    .bind(instance_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
 /// Seconds → (median, 90th percentile) by nearest rank. `None` when empty.
 pub fn percentiles(mut secs: Vec<i64>) -> Option<(i64, i64)> {
     if secs.is_empty() {

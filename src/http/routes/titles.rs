@@ -473,12 +473,25 @@ pub async fn title_stats(
 }
 
 #[derive(Deserialize, IntoParams)]
-pub struct LogQuery {
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct RenameQuery {
     pub instance_id: Option<i64>,
+    /// Only renames of this title (`media_id`).
+    pub media_id: Option<i64>,
+    /// `true`: only renames that were made; `false`: only the ones `log` mode would make.
+    pub applied: Option<bool>,
+    /// Only renames whose original or new name holds this text (1–200 characters).
+    pub q: Option<String>,
+    /// Only renames older than this id: pass the last row's `id`.
+    pub before: Option<i64>,
+    /// 1–500, default 200.
+    pub limit: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
 pub struct RenameOut {
+    pub id: i64,
     pub at: i64,
     pub instance_id: i64,
     pub media_id: Option<i64>,
@@ -489,19 +502,38 @@ pub struct RenameOut {
 }
 
 #[utoipa::path(
-    get, path = "/api/v1/titles/renames", tag = "titles", params(LogQuery),
-    responses((status = 200, body = Vec<RenameOut>)),
+    get, path = "/api/v1/titles/renames", tag = "titles", params(RenameQuery),
+    responses((status = 200, body = Vec<RenameOut>), (status = 400, body = ErrorBody)),
 )]
 pub async fn title_renames(
     State(st): State<AppState>,
     _: Principal,
-    Query(q): Query<LogQuery>,
+    Query(q): Query<RenameQuery>,
 ) -> Result<Json<Vec<RenameOut>>, ApiError> {
+    let limit = q.limit.unwrap_or(200);
+    if !(1..=500).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1–500."));
+    }
+    if [q.instance_id, q.media_id, q.before].into_iter().flatten().any(|id| id < 1) {
+        return Err(ApiError::invalid("instance_id, media_id and before must be ids."));
+    }
+    let text = q.q.as_deref().map(str::trim);
+    if text.is_some_and(|t| t.is_empty() || t.chars().count() > 200 || t.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("q must be 1–200 characters of text."));
+    }
     st.flush_titles_for_read().await;
-    let rows = db::rename_log(&st.db, q.instance_id, 200).await?;
+    let filter = db::RenameFilter {
+        instance_id: q.instance_id,
+        media_id: q.media_id,
+        applied: q.applied,
+        text,
+        before: q.before,
+    };
+    let rows = db::rename_log(&st.db, &filter, limit).await?;
     Ok(Json(
         rows.into_iter()
             .map(|r| RenameOut {
+                id: r.id,
                 at: r.at,
                 instance_id: r.instance_id,
                 media_id: r.media_id,

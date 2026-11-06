@@ -153,23 +153,37 @@ pub async fn open_actions(db: &SqlitePool, instance_id: i64) -> Result<Vec<Actio
 }
 
 /// Newest first; `before` is an exclusive id cursor.
+/// Which actions [`list_actions`] returns; an empty list or `None` is no filter.
+#[derive(Default)]
+pub struct ActionFilter<'a> {
+    pub instance: Option<i64>,
+    pub states: &'a [&'a str],
+    pub action: Option<&'a str>,
+    pub reasons: &'a [&'a str],
+}
+
 pub async fn list_actions(
     db: &SqlitePool,
-    instance: Option<i64>,
-    states: &[&str],
+    f: &ActionFilter<'_>,
     before: Option<i64>,
     limit: i64,
 ) -> Result<Vec<ActionRow>, sqlx::Error> {
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {ACTION_COLS} FROM queue_action WHERE id < "));
     q.push_bind(before.unwrap_or(i64::MAX));
-    if let Some(i) = instance {
+    if let Some(i) = f.instance {
         q.push(" AND instance_id = ").push_bind(i);
     }
-    if !states.is_empty() {
-        q.push(" AND state IN (");
+    if let Some(a) = f.action {
+        q.push(" AND action = ").push_bind(a);
+    }
+    for (col, values) in [(" AND state IN (", f.states), (" AND reason IN (", f.reasons)] {
+        if values.is_empty() {
+            continue;
+        }
+        q.push(col);
         let mut sep = q.separated(", ");
-        for s in states {
-            sep.push_bind(*s);
+        for v in values {
+            sep.push_bind(*v);
         }
         sep.push_unseparated(")");
     }

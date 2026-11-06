@@ -41,6 +41,14 @@ pub struct StoredQuery {
     pub before: Option<u64>,
     /// 1–1000, default 200.
     pub limit: Option<usize>,
+    /// Only these modules: comma-separated target prefixes, at most 8.
+    pub target: Option<String>,
+    /// Leave these modules out, as `target` (e.g. a noisy dependency).
+    pub skip_target: Option<String>,
+    /// Only rows from this time on (Unix seconds).
+    pub since: Option<i64>,
+    /// Only rows before this time (Unix seconds).
+    pub until: Option<i64>,
 }
 
 fn search(q: &Option<String>) -> Result<Option<&str>, ApiError> {
@@ -100,13 +108,30 @@ pub async fn download(
     let search = search(&q.q)?;
     let entries: Vec<LogEntry> = match q.source.as_deref().unwrap_or("memory") {
         "memory" => LogBuffer::global()
-            .query_window_as(level, search, None, None, DOWNLOAD_MAX, super::ai::scrub)
+            .query_window_as(
+                level,
+                search,
+                None,
+                None,
+                DOWNLOAD_MAX,
+                &Default::default(),
+                crate::logs::TimeWindow::ALL,
+                super::ai::scrub,
+            )
             .iter()
             .map(scrub_entry)
             .collect(),
         "stored" => {
-            let rows =
-                crate::db::logs::query(&st.db, level == tracing::Level::ERROR, None, None, DOWNLOAD_MAX as i64).await?;
+            let rows = crate::db::logs::query(
+                &st.db,
+                level == tracing::Level::ERROR,
+                None,
+                None,
+                &Default::default(),
+                crate::logs::TimeWindow::ALL,
+                DOWNLOAD_MAX as i64,
+            )
+            .await?;
             // Matched here, against the scrubbed text (the rows were scrubbed when written).
             let needle = search.map(str::to_lowercase);
             rows.into_iter()
@@ -147,7 +172,10 @@ pub async fn stored(
     }
     let search = search(&q.q)?;
     let before = q.before.map(|b| i64::try_from(b).unwrap_or(i64::MAX));
-    Ok(Json(crate::db::logs::query(&st.db, level == tracing::Level::ERROR, search, before, limit as i64).await?))
+    let targets = super::hunts::log_targets(q.target.as_deref(), q.skip_target.as_deref())?;
+    let span = super::hunts::log_span(q.since, q.until)?;
+    let error_only = level == tracing::Level::ERROR;
+    Ok(Json(crate::db::logs::query(&st.db, error_only, search, before, &targets, span, limit as i64).await?))
 }
 
 #[derive(Serialize, ToSchema)]

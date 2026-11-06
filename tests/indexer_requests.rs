@@ -171,6 +171,26 @@ async fn a_failed_search_is_logged_with_its_error() {
     let r = requests(&s, "?origin=error").await;
     let errors: Vec<&str> = rows(&r).iter().map(|e| e["error"].as_str().unwrap()).collect();
     assert_eq!(errors, ["indexer_backing_off", "indexer_error"], "{}", r.raw);
+
+    // By error code: only these, or all but these (requests without an error stay).
+    let codes = |r: &Resp| rows(r).iter().map(|e| e["error"].as_str().unwrap_or("-").to_owned()).collect::<Vec<_>>();
+    assert_eq!(codes(&requests(&s, "?error=indexer_error").await), ["indexer_error"]);
+    assert_eq!(
+        codes(&requests(&s, "?error=indexer_error,indexer_backing_off").await),
+        ["indexer_backing_off", "indexer_error"]
+    );
+    let skipped = requests(&s, "?skip_error=indexer_backing_off").await;
+    assert!(!codes(&skipped).contains(&"indexer_backing_off".to_owned()), "{}", skipped.raw);
+    assert!(codes(&skipped).contains(&"indexer_error".to_owned()), "{}", skipped.raw);
+    assert_eq!(rows(&skipped).len() + 1, rows(&requests(&s, "").await).len(), "only the skipped code goes");
+    assert_eq!(codes(&requests(&s, "?origin=error&skip_error=indexer_backing_off,indexer_error").await).len(), 0);
+    // From a time on.
+    assert_eq!(rows(&requests(&s, "?since=0").await).len(), rows(&requests(&s, "").await).len());
+    assert_eq!(rows(&requests(&s, &format!("?since={}", predatarr::now() + 60)).await).len(), 0);
+    let nine = ["a"; 9].join(",");
+    for bad in ["?error=", "?error=Indexer", "?error=a;b", &format!("?skip_error={nine}"), "?since=-1"] {
+        assert_eq!(requests(&s, bad).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }
 
 #[tokio::test]

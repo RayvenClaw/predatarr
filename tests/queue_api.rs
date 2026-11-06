@@ -69,7 +69,29 @@ async fn actions_are_listed_filtered_and_decided() {
 
     let r = app.send(get("/api/v1/queue/actions?state=done,failed").cookie(&cookie)).await;
     assert!(r.body.as_array().unwrap().is_empty());
-    for bad in ["limit=0", "limit=201", "state=bogus", "nope=1"] {
+    let ids = |r: &Resp| r.body.as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    for (query, want) in [
+        ("action=import", vec![a]),
+        ("action=remove", vec![b]),
+        ("reason=failed", vec![b]),
+        ("reason=failed,better_download", vec![b, a]),
+        ("reason=not_upgrade", vec![]),
+        ("action=import&reason=failed", vec![]),
+        ("state=proposed&reason=better_download", vec![a]),
+    ] {
+        let r = app.send(get(&format!("/api/v1/queue/actions?{query}")).cookie(&cookie)).await;
+        assert_eq!((r.status, ids(&r)), (StatusCode::OK, want), "{query}");
+    }
+    for bad in [
+        "limit=0",
+        "limit=201",
+        "state=bogus",
+        "nope=1",
+        "action=delete",
+        "action=import,remove",
+        "reason=bogus",
+        "reason=failed,",
+    ] {
         let r = app.send(get(&format!("/api/v1/queue/actions?{bad}")).cookie(&cookie)).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
     }
@@ -178,6 +200,66 @@ async fn entries_show_what_was_seen() {
     assert_eq!(r.body[0]["arr_message"], "Not a Custom Format upgrade for existing episode file(s).");
     let r = app.send(get(&format!("/api/v1/queue/entries?instance={}", inst + 1)).cookie(&cookie)).await;
     assert!(r.body.as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn entries_filter_by_class_and_progress() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    let now = predatarr::now();
+    let row = |queue_id: i64, class: &str, status: &str, last_progress_at: i64| SeenRow {
+        queue_id,
+        group_key: format!("d:{queue_id}"),
+        title: format!("Release.{queue_id}"),
+        status: status.into(),
+        first_seen_at: now - 86_400,
+        last_seen_at: now,
+        last_progress_at,
+        sizeleft: Some(1000),
+        blocked_since: None,
+        class: class.into(),
+        note: None,
+        arr_block: None,
+        arr_message: None,
+    };
+    // 3 has made no progress for a day: past the default warning time.
+    let rows = [
+        row(1, "healthy", "downloading", now),
+        row(2, "failed", "failed", now),
+        row(3, "healthy", "downloading", now - 86_400),
+        row(4, "import_wait", "completed", now),
+    ];
+    qdb::replace_seen(&app.state.db, inst, &rows).await.unwrap();
+    qdb::leave(&app.state.db, inst, "d:3", now).await.unwrap();
+    let ids = |r: &Resp| {
+        let mut v: Vec<i64> = r.body.as_array().unwrap().iter().map(|x| x["queue_id"].as_i64().unwrap()).collect();
+        v.sort_unstable();
+        v
+    };
+    for (query, want) in [
+        ("", vec![1, 2, 3, 4]),
+        ("class=healthy", vec![1, 3]),
+        ("class=failed,import_wait", vec![2, 4]),
+        ("class=stalled", vec![]),
+        ("no_progress=true", vec![3]),
+        ("no_progress=false&class=healthy", vec![1]),
+        ("left=true", vec![3]),
+        ("left=false&class=healthy", vec![1]),
+        ("q=release.4", vec![4]),
+        ("q=%20RELEASE.%20", vec![1, 2, 3, 4]),
+        ("q=nothing", vec![]),
+    ] {
+        let r = app.send(get(&format!("/api/v1/queue/entries?instance={inst}&{query}")).cookie(&cookie)).await;
+        assert_eq!((r.status, ids(&r)), (StatusCode::OK, want), "{query}");
+    }
+    let long = format!("q={}", "x".repeat(201));
+    for bad in
+        ["class=bogus", "class=failed,,healthy", "no_progress=maybe", "status=failed", "left=1", "q=a%0Ab", &long]
+    {
+        let r = app.send(get(&format!("/api/v1/queue/entries?{bad}")).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }
 
 #[tokio::test]

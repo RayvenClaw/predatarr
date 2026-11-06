@@ -712,7 +712,8 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `POST /items/{id}/release-check` | Start a release check (§6.4). 202; 404, 409, 429 |
 | `GET /items/{id}/poster` | Proxied *arr poster. `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400`. |
 | `POST /items/actions` | `{action: hunt\|ignore\|unignore\|reset\|rescan, item_ids: [≤1000], until?, reason? (≤200)}`. Manual `hunt` still obeys the search caps. An action that changed an item sends `item.updated` for its instance; so does the instance's worker when an `until` passes. Neither an ignore, an unignore nor an `until` passing sends anything to the *arr or brings the worker's next tick forward. |
-| `GET /hunts` · `GET /stats` · `GET /logs` | |
+| `GET /hunts` | Filters: `instance`, `item`, `state`, `trigger` (`auto`\|`manual`), `command` (≤ 8 *arr command names), `since` (Unix s), `grabbed` (`true`: grabbed a release; `false`: recorded grabbing none). Keyset `before`, `limit` ≤ 200. |
+| `GET /stats` · `GET /logs` | `/logs` and `/logs/stored` also take `target` and `skip_target`: ≤ 8 comma-separated module prefixes each, and `since` / `until` (Unix seconds; `since` included) (§7.14). |
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
 | `GET /stats/forecast?instance=` | How long the backlog takes at the current limits, what holds it, what a change would do, and each target's share of the searches (§7.12). |
@@ -966,7 +967,8 @@ The History page shows it under the charts, and the AI API serves it at `/stats/
 - **Stored log.** Warnings and errors (not `sqlx` lines, not this module's own) are also written to
   `log_stored` (0095) by a background writer: a queue of 1 024 that drops, never blocks, batches
   of up to 200 per second, scrubbed before the insert. They survive a restart; `GET /logs/stored`
-  and `GET /ai/logs/stored` read them (`seq` is the row id). Kept 14 days by default
+  and `GET /ai/logs/stored` read them (`seq` is the row id), both, like `GET /logs`, filtered by module
+  with `target` / `skip_target` (target prefixes: `predatarr::usenet` covers `predatarr::usenet::pool`) and by time with `since` / `until`. Kept 14 days by default
   (`retention_settings.log_days`, 1–365 or forever) and at most 20 000 rows.
 - **Level at run time.** `GET, PUT /logs/level`: `filter` takes the text of `PREDATARR_LOG`
   (at most 256 characters); `null` returns to it. The logger's filter is swapped and the callsite

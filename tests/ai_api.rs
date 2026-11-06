@@ -160,6 +160,7 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
         "/discovery/sonarr/1/options",
         "/indexer-sync/preview",
         "/explain",
+        "/items/loops",
     ];
     for e in endpoints {
         let path = e["path"].as_str().unwrap().replace("{id}", "1");
@@ -209,6 +210,11 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
         ("/api/v1/ai/library?media=book", StatusCode::BAD_REQUEST),
         ("/api/v1/ai/library?limit=0", StatusCode::BAD_REQUEST),
         ("/api/v1/ai/library/99", StatusCode::NOT_FOUND),
+        ("/api/v1/ai/items/loops?instance=1&group=flux&limit=5", StatusCode::OK),
+        ("/api/v1/ai/items/loops?instance=0", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/items/loops?instance=1&limit=0", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/items/loops?instance=1&group=%20", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/items/loops?instance=1&other=1", StatusCode::BAD_REQUEST),
     ] {
         let r = app.send(bearer(path, &key)).await;
         assert_eq!(r.status, status, "{path}: {}", r.raw);
@@ -358,8 +364,13 @@ async fn overview_reports_queue_discovery_and_title_source_problems() {
         .map(|p| (p["message"].as_str().unwrap().to_owned(), p["see"].as_str().unwrap().to_owned()))
         .collect();
     let has = |m: &str, see: &str| messages.iter().any(|(a, b)| a == m && b == see);
-    let queue = format!("/api/v1/ai/queue/entries?instance={instance}");
+    let queue = format!("/api/v1/ai/queue/entries?instance={instance}&class=failed,import_wait");
     assert!(has("Downloads: 1 failed, 1 waiting for an import too long.", &queue), "{messages:?}");
+    // The link lists the downloads the problem counts.
+    let entries = app.send(bearer(&queue, &key)).await;
+    assert_eq!(entries.status, StatusCode::OK, "{}", entries.raw);
+    let ids: Vec<i64> = entries.body.as_array().unwrap().iter().map(|e| e["queue_id"].as_i64().unwrap()).collect();
+    assert_eq!(ids, [1, 2, 3], "{}", entries.raw);
     let actions = format!("/api/v1/ai/queue/actions?instance={instance}&state=proposed");
     assert!(has("1 queue action(s) wait for approval.", &actions), "{messages:?}");
     let enabled = app.state.discover.settings().await.unwrap().discovery_enabled;
@@ -380,4 +391,76 @@ async fn overview_reports_queue_discovery_and_title_source_problems() {
     let doc = app.send(bearer("/api/v1/ai/openapi.json", &key)).await;
     assert_eq!(doc.status, StatusCode::OK);
     assert!(doc.body["paths"]["/api/v1/queue/entries"].is_object());
+}
+
+#[tokio::test]
+async fn the_log_summary_folds_kinds_scrubbed_from_memory_and_storage() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (_, key) = ai_key(&app, &cookie).await;
+    let at = |ts: i64, message: &str, code: &str| LogEntry {
+        seq: 0,
+        ts,
+        level: "warn".into(),
+        target: "summary_marker::net".into(),
+        message: message.into(),
+        fields: serde_json::Map::from_iter([
+            ("code".to_owned(), json!(code)),
+            ("url".to_owned(), json!(format!("https://h/api?apikey={ARR_KEY}"))),
+        ]),
+    };
+    let hour = 1_800_000_000_000;
+    let rows = vec![
+        at(hour + 1, "request failed", "unreachable"),
+        at(hour + 2, "request failed", "unreachable"),
+        at(hour + 3_600_000, "request failed", "rate_limited"),
+        at(hour + 3_600_001, "request failed", "unreachable"),
+    ];
+    predatarr::db::logs::insert_batch(&app.state.db, &rows).await.unwrap();
+    for e in &rows {
+        LogBuffer::global().push(e.clone());
+    }
+    for source in ["memory", "stored"] {
+        let r = app.send(bearer(&format!("/api/v1/ai/logs/summary?source={source}&target=summary_marker"), &key)).await;
+        assert_eq!(r.status, StatusCode::OK, "{source}: {}", r.raw);
+        assert!(!r.raw.contains(ARR_KEY), "{source} leaks the key: {}", r.raw);
+        assert_eq!((r.body["entries"].as_u64(), r.body["kinds_total"].as_u64()), (Some(4), Some(2)), "{}", r.raw);
+        let kinds: Vec<_> = r.body["kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| {
+                (k["code"].as_str().unwrap().to_owned(), k["count"].as_u64().unwrap(), k["first_ts"].as_i64().unwrap())
+            })
+            .collect();
+        assert_eq!(kinds, [("unreachable".to_owned(), 3, hour + 1), ("rate_limited".to_owned(), 1, hour + 3_600_000)]);
+        assert_eq!(r.body["kinds"][0]["last_ts"], hour + 3_600_001);
+        assert_eq!(r.body["kinds"][0]["last_fields"]["url"], "https://h/api?apikey=[redacted]");
+        assert_eq!(
+            r.body["per_hour"],
+            json!([{ "hour": 1_800_000_000, "count": 2 }, { "hour": 1_800_003_600, "count": 2 }])
+        );
+        // A time window and a limit on the kinds.
+        let r = app
+            .send(bearer(
+                &format!("/api/v1/ai/logs/summary?source={source}&target=summary_marker&since=1800003600&limit=1"),
+                &key,
+            ))
+            .await;
+        assert_eq!((r.body["entries"].as_u64(), r.body["kinds_total"].as_u64()), (Some(2), Some(2)), "{}", r.raw);
+        assert_eq!(r.body["kinds"].as_array().unwrap().len(), 1);
+    }
+    for bad in [
+        "source=disk",
+        "level=loud",
+        "source=stored&level=info",
+        "limit=0",
+        "limit=201",
+        "since=10&until=5",
+        "target=a%20b",
+        "other=1",
+    ] {
+        let r = app.send(bearer(&format!("/api/v1/ai/logs/summary?{bad}"), &key)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
 }

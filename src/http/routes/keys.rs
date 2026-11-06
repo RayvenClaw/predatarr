@@ -253,6 +253,13 @@ pub async fn delete_session(
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 pub struct AuditQuery {
+    /// Only actions that start with this text (1–64 of `a-z 0-9 _ .`): `login`, `nzb_library.`,
+    /// `queue_action_approved`.
+    pub action: Option<String>,
+    /// Only this actor, exactly: `predatarr` or `user:<name>` (1–100 characters).
+    pub actor: Option<String>,
+    /// Only entries at or after this Unix time.
+    pub since: Option<i64>,
     /// Return entries older than this id.
     pub before: Option<i64>,
     /// 1–500, default 100.
@@ -284,7 +291,23 @@ pub async fn list_audit(
     if !(1..=500).contains(&limit) {
         return Err(ApiError::invalid("limit must be 1–500."));
     }
-    let rows = db::list_audit(&st.db, q.before, limit).await?;
+    let action = q.action.as_deref().map(str::trim);
+    if action.is_some_and(|a| {
+        a.is_empty()
+            || a.len() > 64
+            || !a.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'.')
+    }) {
+        return Err(ApiError::invalid("action must be 1–64 characters of a–z, 0–9, _ and ."));
+    }
+    let actor = q.actor.as_deref().map(str::trim);
+    if actor.is_some_and(|a| a.is_empty() || a.chars().count() > 100 || a.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("actor must be 1–100 characters of text."));
+    }
+    if q.since.is_some_and(|s| s < 0) || q.before.is_some_and(|b| b < 1) {
+        return Err(ApiError::invalid("since and before must be positive."));
+    }
+    let filter = db::AuditFilter { action, actor, since: q.since, before: q.before };
+    let rows = db::list_audit(&st.db, &filter, limit).await?;
     Ok(Json(
         rows.into_iter()
             .map(|r| AuditEntry {

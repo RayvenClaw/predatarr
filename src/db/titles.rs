@@ -783,13 +783,31 @@ pub struct LogRow {
     pub renamed: String,
 }
 
-pub async fn rename_log(db: &SqlitePool, instance_id: Option<i64>, limit: i64) -> Result<Vec<LogRow>, sqlx::Error> {
+/// Which renames [`rename_log`] returns; `None` is no filter.
+#[derive(Default)]
+pub struct RenameFilter<'a> {
+    pub instance_id: Option<i64>,
+    pub media_id: Option<i64>,
+    pub applied: Option<bool>,
+    /// Text in the original or the new name.
+    pub text: Option<&'a str>,
+    pub before: Option<i64>,
+}
+
+pub async fn rename_log(db: &SqlitePool, f: &RenameFilter<'_>, limit: i64) -> Result<Vec<LogRow>, sqlx::Error> {
+    let pattern = f.text.map(|t| format!("%{}%", t.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
     sqlx::query_as(
         "SELECT id, instance_id, media_id, at, applied, original, renamed FROM title_rename_log
-         WHERE (? IS NULL OR instance_id = ?) ORDER BY id DESC LIMIT ?",
+         WHERE id < ?1 AND (?2 IS NULL OR instance_id = ?2) AND (?3 IS NULL OR media_id = ?3)
+           AND (?4 IS NULL OR applied = ?4)
+           AND (?5 IS NULL OR original LIKE ?5 ESCAPE '\\' OR renamed LIKE ?5 ESCAPE '\\')
+         ORDER BY id DESC LIMIT ?6",
     )
-    .bind(instance_id)
-    .bind(instance_id)
+    .bind(f.before.unwrap_or(i64::MAX))
+    .bind(f.instance_id)
+    .bind(f.media_id)
+    .bind(f.applied)
+    .bind(pattern)
     .bind(limit)
     .fetch_all(db)
     .await

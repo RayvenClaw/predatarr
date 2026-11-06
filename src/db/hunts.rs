@@ -244,29 +244,60 @@ pub async fn get_hunt(db: &SqlitePool, id: i64) -> Result<Option<HuntRow>, sqlx:
         .await
 }
 
-/// Newest first, optionally filtered; `before` is an exclusive id cursor.
-pub async fn list_hunts(
-    db: &SqlitePool,
-    instance: Option<i64>,
-    item: Option<i64>,
-    states: &[&str],
-    before: Option<i64>,
-    limit: i64,
-) -> Result<Vec<HuntRow>, sqlx::Error> {
+/// What [`list_hunts`] returns; every field narrows it, the default lists all.
+#[derive(Debug, Default)]
+pub struct HuntFilter<'a> {
+    pub instance: Option<i64>,
+    /// Hunts that covered this item.
+    pub item: Option<i64>,
+    pub states: &'a [&'a str],
+    /// An exclusive id cursor.
+    pub before: Option<i64>,
+    /// `auto` or `manual`.
+    pub trigger: Option<&'a str>,
+    /// *arr command names (`SeasonSearch`, …).
+    pub commands: &'a [&'a str],
+    /// Created at or after this Unix time.
+    pub since: Option<i64>,
+    /// Some(true): it grabbed at least one release; Some(false): it recorded grabbing none.
+    pub grabbed: Option<bool>,
+}
+
+/// Newest first.
+pub async fn list_hunts(db: &SqlitePool, f: &HuntFilter<'_>, limit: i64) -> Result<Vec<HuntRow>, sqlx::Error> {
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {HUNT_COLS} FROM hunt WHERE id < "));
-    q.push_bind(before.unwrap_or(i64::MAX));
-    if let Some(i) = instance {
+    q.push_bind(f.before.unwrap_or(i64::MAX));
+    if let Some(i) = f.instance {
         q.push(" AND instance_id = ").push_bind(i);
     }
-    if let Some(item) = item {
+    if let Some(t) = f.trigger {
+        q.push(" AND trigger = ").push_bind(t.to_owned());
+    }
+    if let Some(s) = f.since {
+        q.push(" AND created_at >= ").push_bind(s);
+    }
+    match f.grabbed {
+        Some(true) => q.push(" AND json_extract(outcome_json, '$.grabbed') > 0"),
+        Some(false) => q.push(" AND json_extract(outcome_json, '$.grabbed') = 0"),
+        None => &mut q,
+    };
+    if !f.commands.is_empty() {
+        q.push(" AND command IN (");
+        let mut sep = q.separated(", ");
+        for c in f.commands {
+            sep.push_bind(c.to_string());
+        }
+        sep.push_unseparated(")");
+    }
+    if let Some(item) = f.item {
         // The text search only skips most rows without parsing their JSON; EXISTS decides.
         q.push(" AND instr(item_ids_json, ").push_bind(item.to_string()).push(") > 0");
         q.push(" AND EXISTS (SELECT 1 FROM json_each(item_ids_json) WHERE value = ").push_bind(item).push(")");
     }
-    if !states.is_empty() {
+    if !f.states.is_empty() {
         q.push(" AND state IN (");
         let mut sep = q.separated(", ");
-        for s in states {
+        for s in f.states {
             sep.push_bind(*s);
         }
         sep.push_unseparated(")");

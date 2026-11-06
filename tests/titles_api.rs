@@ -404,6 +404,57 @@ async fn sources_stats_and_the_report_start_empty_and_validate_input() {
 }
 
 #[tokio::test]
+async fn renames_filter_and_page() {
+    let f = fx(true).await;
+    let db = &f.app.state.db;
+    let mut ids = Vec::new();
+    for (media, applied, original, renamed) in [
+        (f.godfather, true, "Der.Pate.1972.German.1080p", "The.Godfather.1972.German.1080p"),
+        (f.matrix, false, "Matrix.1999.German.720p", "The.Matrix.1999.German.720p"),
+        (f.godfather, false, "Der_Pate.1972.GERMAN", "The.Godfather.1972.GERMAN"),
+    ] {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO title_rename_log (instance_id, media_id, at, applied, original, renamed)
+             VALUES (?, ?, 1, ?, ?, ?) RETURNING id",
+        )
+        .bind(f.instance)
+        .bind(media)
+        .bind(applied)
+        .bind(original)
+        .bind(renamed)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        ids.push(id);
+    }
+    let got = |r: &Resp| r.body.as_array().unwrap().iter().map(|x| x["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    for (query, want) in [
+        (String::new(), vec![ids[2], ids[1], ids[0]]),
+        (format!("instance_id={}", f.instance), vec![ids[2], ids[1], ids[0]]),
+        (format!("instance_id={}", f.instance + 1), vec![]),
+        (format!("media_id={}", f.godfather), vec![ids[2], ids[0]]),
+        ("applied=true".into(), vec![ids[0]]),
+        ("applied=false".into(), vec![ids[2], ids[1]]),
+        ("q=matrix".into(), vec![ids[1]]),
+        // In the new name only.
+        ("q=Godfather".into(), vec![ids[2], ids[0]]),
+        // `_` and `%` are plain text, not wildcards.
+        ("q=Der_Pate".into(), vec![ids[2]]),
+        ("q=%25".into(), vec![]),
+        ("limit=1".into(), vec![ids[2]]),
+        (format!("before={}&limit=1", ids[2]), vec![ids[1]]),
+    ] {
+        let r = f.get(&format!("/api/v1/titles/renames?{query}")).await;
+        assert_eq!((r.status, got(&r)), (StatusCode::OK, want), "{query}: {}", r.raw);
+    }
+    let r = f.get("/api/v1/titles/renames?limit=1").await;
+    assert_eq!(r.body[0]["renamed"], "The.Godfather.1972.GERMAN");
+    for bad in ["limit=0", "limit=501", "q=", "before=0", "media_id=-1", "applied=yes", "page=2"] {
+        assert_eq!(f.get(&format!("/api/v1/titles/renames?{bad}")).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[tokio::test]
 async fn a_refresh_is_audited_under_its_own_source() {
     let f = fx(true).await;
     // Nothing answers there, so the passes the endpoint starts end at once.

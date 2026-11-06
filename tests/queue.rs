@@ -245,7 +245,8 @@ impl Q {
     }
 
     async fn actions(&self) -> Vec<qdb::ActionRow> {
-        let mut a = qdb::list_actions(&self.app.state.db, Some(self.id), &[], None, 100).await.unwrap();
+        let filter = qdb::ActionFilter { instance: Some(self.id), ..Default::default() };
+        let mut a = qdb::list_actions(&self.app.state.db, &filter, None, 100).await.unwrap();
         a.reverse();
         a
     }

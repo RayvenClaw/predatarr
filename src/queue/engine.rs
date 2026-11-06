@@ -64,6 +64,18 @@ pub mod reason {
     pub const MANUAL_REMOVE: &str = "manual_remove";
     /// A download that should be moving made no progress for `queue_no_progress_remove_after`.
     pub const NO_PROGRESS: &str = "no_progress";
+    pub const ALL: &[&str] = &[
+        BETTER,
+        FAILED,
+        STALLED,
+        UNIMPORTABLE,
+        NOT_UPGRADE,
+        PENDING_NOT_UPGRADE,
+        ARR_UPGRADE,
+        MANUAL_IMPORT,
+        MANUAL_REMOVE,
+        NO_PROGRESS,
+    ];
 }
 
 pub fn action_for(reason: &str) -> &'static str {

@@ -182,12 +182,17 @@ impl LogBuffer {
         before: Option<u64>,
         limit: usize,
     ) -> Vec<LogEntry> {
-        self.query_window_as(min_level, q, after, before, limit, |s| std::borrow::Cow::Borrowed(s))
+        self.query_window_as(min_level, q, after, before, limit, &Targets::default(), TimeWindow::ALL, |s| {
+            std::borrow::Cow::Borrowed(s)
+        })
     }
 
     /// [`Self::query_window`], with `q` matched against `view` of each entry's text rather than
     /// the text itself. A reader that only sees scrubbed entries must search scrubbed text too:
     /// matched against the raw text, `q` would tell a redacted value apart one guess at a time.
+    /// `targets` keeps only the entries of some modules, or leaves some out; `span` only those of a
+    /// time window.
+    #[allow(clippy::too_many_arguments)]
     pub fn query_window_as(
         &self,
         min_level: Level,
@@ -195,6 +200,8 @@ impl LogBuffer {
         after: Option<u64>,
         before: Option<u64>,
         limit: usize,
+        targets: &Targets,
+        span: TimeWindow,
         view: impl for<'a> Fn(&'a str) -> std::borrow::Cow<'a, str>,
     ) -> Vec<LogEntry> {
         let q = q.map(str::to_lowercase);
@@ -205,6 +212,7 @@ impl LogBuffer {
             .skip_while(|e| before.is_some_and(|b| e.seq >= b))
             .take_while(|e| after.is_none_or(|a| e.seq > a))
             .filter(|e| level_of(&e.level) <= min_level)
+            .filter(|e| targets.keeps(&e.target) && span.contains(e.ts))
             .filter(|e| {
                 q.as_deref().is_none_or(|q| {
                     let fields = serde_json::Value::Object(e.fields.clone()).to_string();
@@ -218,6 +226,66 @@ impl LogBuffer {
             .collect();
         out.reverse();
         out
+    }
+}
+
+/// Which modules a log reader wants, by target prefix: `predatarr::usenet` covers itself and
+/// `predatarr::usenet::pool`, not `predatarr::usenet_x`. `only` empty = every module; `skip` wins.
+#[derive(Debug, Default, Clone)]
+pub struct Targets {
+    pub only: Vec<String>,
+    pub skip: Vec<String>,
+}
+
+impl Targets {
+    /// At most this many prefixes per list.
+    pub const MAX: usize = 8;
+
+    /// Comma-separated prefixes of `[A-Za-z0-9_:]`, each at most 100 characters; `None` when one
+    /// is not, or a list is longer than [`Self::MAX`].
+    pub fn parse(only: Option<&str>, skip: Option<&str>) -> Option<Self> {
+        fn list(s: Option<&str>) -> Option<Vec<String>> {
+            let Some(s) = s.map(str::trim).filter(|s| !s.is_empty()) else { return Some(vec![]) };
+            let v: Vec<String> = s.split(',').map(|p| p.trim().trim_end_matches(':').to_owned()).collect();
+            let ok = v.len() <= Targets::MAX
+                && v.iter().all(|p| {
+                    (1..=100).contains(&p.len())
+                        && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':')
+                });
+            ok.then_some(v)
+        }
+        Some(Self { only: list(only)?, skip: list(skip)? })
+    }
+
+    pub fn keeps(&self, target: &str) -> bool {
+        let covers = |p: &String| target == p || target.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with("::"));
+        (self.only.is_empty() || self.only.iter().any(covers)) && !self.skip.iter().any(covers)
+    }
+}
+
+/// A time window of log entries, in Unix milliseconds: `since` included, `until` left out.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct TimeWindow {
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+}
+
+impl TimeWindow {
+    pub const ALL: Self = Self { since: None, until: None };
+
+    /// From the Unix seconds a reader passes; `None` when one is negative or past the year 9999,
+    /// or the window is empty.
+    pub fn from_secs(since: Option<i64>, until: Option<i64>) -> Option<Self> {
+        const MAX: i64 = 253_402_300_799;
+        let ok = |s: Option<i64>| s.is_none_or(|s| (0..=MAX).contains(&s));
+        if !ok(since) || !ok(until) || since.zip(until).is_some_and(|(a, b)| a >= b) {
+            return None;
+        }
+        Some(Self { since: since.map(|s| s * 1000), until: until.map(|s| s * 1000) })
+    }
+
+    pub fn contains(self, ts: i64) -> bool {
+        self.since.is_none_or(|s| ts >= s) && self.until.is_none_or(|u| ts < u)
     }
 }
 
@@ -292,6 +360,30 @@ mod tests {
         assert_eq!(seqs(buf.query_window(Level::WARN, None, None, Some(20), 2)), [16, 18]);
         assert!(buf.query_window(Level::TRACE, None, Some(19), Some(20), 10).is_empty());
         assert!(buf.query_window(Level::TRACE, None, None, Some(1), 10).is_empty());
+    }
+
+    #[test]
+    fn a_span_keeps_a_time_window() {
+        let buf = LogBuffer { entries: Mutex::default(), seq: AtomicU64::new(1), tx: broadcast::channel(4).0 };
+        for i in 0..10 {
+            buf.push(LogEntry { ts: i * 1000, ..entry("warn", &format!("line {i}")) });
+        }
+        let seqs = |span| {
+            buf.query_window_as(Level::TRACE, None, None, None, 100, &Targets::default(), span, |s| {
+                std::borrow::Cow::Borrowed(s)
+            })
+            .iter()
+            .map(|e| e.seq)
+            .collect::<Vec<_>>()
+        };
+        // `since` included, `until` left out.
+        assert_eq!(seqs(TimeWindow::from_secs(Some(3), Some(6)).unwrap()), [4, 5, 6]);
+        assert_eq!(seqs(TimeWindow::from_secs(Some(8), None).unwrap()), [9, 10]);
+        assert_eq!(seqs(TimeWindow::from_secs(None, Some(1)).unwrap()), [1]);
+        assert_eq!(seqs(TimeWindow::ALL).len(), 10);
+        for (since, until) in [(Some(5), Some(5)), (Some(6), Some(5)), (Some(-1), None), (None, Some(i64::MAX))] {
+            assert!(TimeWindow::from_secs(since, until).is_none(), "{since:?} {until:?}");
+        }
     }
 
     #[test]

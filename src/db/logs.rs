@@ -23,29 +23,47 @@ pub async fn insert_batch(db: &SqlitePool, entries: &[LogEntry]) -> Result<(), s
 }
 
 /// The newest stored entries, oldest first. `error_only` leaves out warnings; `before` is a row id;
-/// `q` is a case-insensitive substring of message or target.
+/// `q` is a case-insensitive substring of message or target; `targets` picks modules by prefix,
+/// `span` a time window.
 pub async fn query(
     db: &SqlitePool,
     error_only: bool,
     q: Option<&str>,
     before: Option<i64>,
+    targets: &crate::logs::Targets,
+    span: crate::logs::TimeWindow,
     limit: i64,
 ) -> Result<Vec<LogEntry>, sqlx::Error> {
+    let only = serde_json::to_string(&targets.only).unwrap_or_else(|_| "[]".into());
+    let skip = serde_json::to_string(&targets.skip).unwrap_or_else(|_| "[]".into());
     let rows: Vec<(i64, i64, String, String, String, String)> = sqlx::query_as(
         "SELECT id, ts, level, target, message, fields_json FROM log_stored
          WHERE (? = 0 OR level = 'error')
            AND (? IS NULL OR id < ?)
+           AND (? IS NULL OR ts >= ?)
+           AND (? IS NULL OR ts < ?)
            AND (? IS NULL OR instr(lower(message), lower(?)) > 0 OR instr(lower(target), lower(?)) > 0
                 OR instr(lower(fields_json), lower(?)) > 0)
+           AND (json_array_length(?) = 0 OR EXISTS (SELECT 1 FROM json_each(?) p
+                WHERE target = p.value OR substr(target, 1, length(p.value) + 2) = p.value || '::'))
+           AND NOT EXISTS (SELECT 1 FROM json_each(?) p
+                WHERE target = p.value OR substr(target, 1, length(p.value) + 2) = p.value || '::')
          ORDER BY id DESC LIMIT ?",
     )
     .bind(error_only)
     .bind(before)
     .bind(before)
+    .bind(span.since)
+    .bind(span.since)
+    .bind(span.until)
+    .bind(span.until)
     .bind(q)
     .bind(q)
     .bind(q)
     .bind(q)
+    .bind(&only)
+    .bind(&only)
+    .bind(&skip)
     .bind(limit)
     .fetch_all(db)
     .await?;

@@ -42,6 +42,15 @@ pub struct HuntQuery {
     pub limit: Option<i64>,
     /// How many items of each hunt to name, 0–25 (default). `item_count` always tells them all.
     pub items: Option<usize>,
+    /// `auto` or `manual`.
+    pub trigger: Option<String>,
+    /// Comma-separated *arr commands (`MoviesSearch`, `SeasonSearch`, …), at most 8.
+    pub command: Option<String>,
+    /// Only hunts created at or after this Unix time (seconds).
+    pub since: Option<i64>,
+    /// `true`: hunts that grabbed a release; `false`: hunts that recorded grabbing none (older
+    /// hunts that recorded nothing match neither).
+    pub grabbed: Option<bool>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -162,7 +171,31 @@ pub async fn list_hunts(
             })
             .collect::<Result<_, _>>()?,
     };
-    let rows = hdb::list_hunts(&st.db, q.instance, q.item, &states, q.before, limit).await?;
+    let trigger = match q.trigger.as_deref().filter(|s| !s.is_empty()) {
+        None => None,
+        Some(t @ ("auto" | "manual")) => Some(t),
+        Some(_) => return Err(ApiError::invalid("trigger must be auto or manual.")),
+    };
+    let commands: Vec<&str> = q.command.as_deref().filter(|s| !s.is_empty()).map_or(vec![], |s| s.split(',').collect());
+    if commands.len() > 8
+        || !commands.iter().all(|c| (1..=40).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphabetic()))
+    {
+        return Err(ApiError::invalid("command takes at most 8 comma-separated *arr command names."));
+    }
+    if q.since.is_some_and(|s| s < 0) {
+        return Err(ApiError::invalid("since must be positive."));
+    }
+    let filter = hdb::HuntFilter {
+        instance: q.instance,
+        item: q.item,
+        states: &states,
+        before: q.before,
+        trigger,
+        commands: &commands,
+        since: q.since,
+        grabbed: q.grabbed,
+    };
+    let rows = hdb::list_hunts(&st.db, &filter, limit).await?;
     Ok(Json(hunt_out(&st, rows, named).await?))
 }
 
@@ -180,6 +213,15 @@ pub struct LogQuery {
     pub before: Option<u64>,
     /// 1–1000, default 200.
     pub limit: Option<usize>,
+    /// Only these modules: comma-separated target prefixes (`predatarr::usenet` covers
+    /// `predatarr::usenet::pool`), at most 8.
+    pub target: Option<String>,
+    /// Leave these modules out, as `target` (e.g. a noisy dependency).
+    pub skip_target: Option<String>,
+    /// Only entries from this time on (Unix seconds).
+    pub since: Option<i64>,
+    /// Only entries before this time (Unix seconds).
+    pub until: Option<i64>,
 }
 
 /// The newest log entries (an in-memory ring of 10 000).
@@ -197,7 +239,25 @@ pub async fn list_logs(_: Principal, Query(q): Query<LogQuery>) -> Result<Json<V
     if search.is_some_and(|s| s.chars().count() > 200) {
         return Err(ApiError::invalid("q must be at most 200 characters."));
     }
-    Ok(Json(LogBuffer::global().query_window(level, search, q.after, q.before, limit)))
+    let targets = log_targets(q.target.as_deref(), q.skip_target.as_deref())?;
+    let span = log_span(q.since, q.until)?;
+    Ok(Json(
+        LogBuffer::global().query_window_as(level, search, q.after, q.before, limit, &targets, span, |s| {
+            std::borrow::Cow::Borrowed(s)
+        }),
+    ))
+}
+
+/// `target` and `skip_target` of a log query.
+pub(crate) fn log_targets(only: Option<&str>, skip: Option<&str>) -> Result<crate::logs::Targets, ApiError> {
+    crate::logs::Targets::parse(only, skip)
+        .ok_or(ApiError::invalid("target and skip_target take at most 8 comma-separated module prefixes."))
+}
+
+/// `since` and `until` of a log query, in Unix seconds.
+pub(crate) fn log_span(since: Option<i64>, until: Option<i64>) -> Result<crate::logs::TimeWindow, ApiError> {
+    crate::logs::TimeWindow::from_secs(since, until)
+        .ok_or(ApiError::invalid("since and until must be Unix seconds, since before until."))
 }
 
 fn sse_event(e: &Event) -> SseEvent {
