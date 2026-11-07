@@ -252,7 +252,7 @@ async fn what_is_still_pending_at_shutdown_is_written_out() {
         cache_max_age_minutes: None,
         ignores_ids: false,
     };
-    let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap();
+    let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap().unwrap();
     // Logged in memory, as the proxy does; the flush loop is not running.
     app.state.indexers.log_request(RequestAdd {
         at: predatarr::now(),
@@ -304,7 +304,7 @@ async fn a_read_does_not_wait_out_a_held_write_lock_and_loses_nothing() {
         cache_max_age_minutes: None,
         ignores_ids: false,
     };
-    let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap();
+    let ix = idb::insert(&app.state.db, &new, |_| vec![1], 1).await.unwrap().unwrap();
     app.state.indexers.log_request(RequestAdd {
         at: predatarr::now(),
         instance_id: None,

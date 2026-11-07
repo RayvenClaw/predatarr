@@ -252,3 +252,18 @@ async fn bad_values_in_the_new_sections_are_refused_before_anything_changes() {
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{field}: {}", r.raw);
     }
 }
+
+/// A stream pair that only breaks against the limits set here (5 per user over the default 3 in
+/// all) is refused by the dry run too, and the real restore writes nothing before refusing it.
+#[tokio::test]
+async fn stream_limits_are_checked_against_this_install_before_anything_is_written() {
+    let c = Ctx::new().await;
+    let mut doc = c.get("/api/v1/backup/config").await.body;
+    doc["stream_settings"] = json!({ "convert_video": false, "stream_per_user": 5 });
+    for path in ["/api/v1/backup/config?dry_run=true", "/api/v1/backup/config"] {
+        let r = c.app.send(req(Method::POST, path).body(doc.to_string()).cookie(&c.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path}: {}", r.raw);
+    }
+    let after = c.get("/api/v1/backup/config").await.body;
+    assert_eq!(after["stream_settings"]["convert_video"], true, "nothing of the refused restore was written");
+}

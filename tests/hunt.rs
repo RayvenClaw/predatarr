@@ -2090,7 +2090,7 @@ async fn a_hunt_clears_the_indexer_cache_for_the_items_it_searches() {
         cache_max_age_minutes: None,
         ignores_ids: false,
     };
-    let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
+    let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap().unwrap();
     let link = idx::LinkSettings {
         enabled: true,
         categories_json: "[]",
@@ -2161,7 +2161,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
         cache_max_age_minutes: None,
         ignores_ids: false,
     };
-    let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
+    let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap().unwrap();
     let link = idx::LinkSettings {
         enabled: true,
         categories_json: "[]",
@@ -2226,7 +2226,7 @@ async fn a_search_is_held_back_while_every_linked_indexer_is_down() {
             cache_max_age_minutes: None,
             ignores_ids: false,
         };
-        let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap();
+        let ix = idx::insert(&db, &new, |_| vec![1], 1).await.unwrap().unwrap();
         idx::put_link(&db, ix, h.id, &link, 1).await.unwrap();
         ids.push(ix);
     }

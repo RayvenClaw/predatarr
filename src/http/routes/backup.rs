@@ -61,11 +61,12 @@ fn default_true() -> bool {
 
 const FORMAT: &str = "predatarr-config";
 const VERSION: u32 = 1;
-const MAX_TARGETS: usize = 200;
-const MAX_INSTANCES: usize = 50;
+// The caps an install itself keeps to, so that every export of it restores.
+const MAX_TARGETS: usize = db::MAX_TARGETS as usize;
+const MAX_INSTANCES: usize = db::MAX_INSTANCES as usize;
 const MAX_OVERRIDES: usize = 100;
-const MAX_INDEXERS: usize = 200;
-const MAX_TITLE_ALIASES: usize = 5000;
+const MAX_INDEXERS: usize = idb::MAX_INDEXERS as usize;
+const MAX_TITLE_ALIASES: usize = tdb::MAX_MANUAL_TOTAL as usize;
 const TMP_DIR: &str = ".backup-tmp";
 const CHUNK: usize = 64 * 1024;
 
@@ -447,7 +448,8 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
     }
 
     let mut title_aliases = Vec::new();
-    for m in tdb::export_manual(&st.db).await?.into_iter().take(MAX_TITLE_ALIASES) {
+    // All of them: creating more than a restore takes is refused, so nothing is cut here.
+    for m in tdb::export_manual(&st.db).await? {
         let Some((name, kind)) = instance_names.get(&m.instance_id).cloned() else { continue };
         title_aliases.push(BackupTitleAlias {
             instance: name,
@@ -807,6 +809,12 @@ pub async fn restore_config(
         stream: backup.stream_settings.take(),
     };
     extra.validate()?;
+    if let Some(s) = &extra.stream {
+        // The per-user and total pair against what is set here, now, as the apply will: checked
+        // only after the transactional part, a dry run passed and the real restore stopped half
+        // way with targets and instances already written.
+        s.limits(crate::db::usenet::stream_limits(&st.db).await?)?;
+    }
     let more_settings = More::take(&mut backup)?;
     let settings = match &backup.discovery_settings {
         Some(patch) => Some(
@@ -833,6 +841,33 @@ pub async fn restore_config(
     let copy: ConfigBackup = serde_json::from_value(serde_json::to_value(&backup).map_err(ApiError::internal)?)
         .map_err(ApiError::internal)?;
     plan(copy, &existing, &with_bazarr, &syncing, &indexers_here)?;
+    // What the restore would leave here, within the caps the install keeps: refused before
+    // anything is written, not half way by an insert.
+    let would = transfer::create_missing(
+        &st,
+        &backup.instances,
+        &backup.indexers,
+        &existing,
+        &indexers_here,
+        &secrets,
+        true,
+        &actor,
+    )
+    .await?;
+    let targets_here = db::list_targets(&st.db).await?;
+    let new_targets = backup
+        .targets
+        .iter()
+        .filter(|t| !targets_here.iter().any(|h| h.name.eq_ignore_ascii_case(t.definition.name.trim())))
+        .count();
+    if targets_here.len() + new_targets > MAX_TARGETS
+        || existing.len() + would.instance_names.len() > MAX_INSTANCES
+        || indexers_here.len() + would.indexer_names.len() > MAX_INDEXERS
+    {
+        return Err(ApiError::invalid(
+            "With this backup predatarr would hold more than 200 targets, 50 instances or 200 indexers.",
+        ));
+    }
     let created = transfer::create_missing(
         &st,
         &backup.instances,
@@ -844,6 +879,9 @@ pub async fn restore_config(
         &actor,
     )
     .await?;
+    // Instances made here are started however the rest ends (an error, the time limit, a client
+    // that goes away): committed, they must not sit unsynced until a restart.
+    let _start = StartCreated { st: st.clone(), ids: created.instances.iter().map(|(id, _)| *id).collect() };
     let (existing, indexers_here) = if created.instances.is_empty() && created.indexer_names.is_empty() || q.dry_run {
         (existing, indexers_here)
     } else {
@@ -927,15 +965,26 @@ pub async fn restore_config(
     report.original_languages_restored = rest.originals_restored;
     report.original_languages_skipped = rest.originals_skipped;
     report.settings_restored.extend(rest.settings_restored.into_iter().map(str::to_owned));
-    for (id, _) in &created.instances {
-        // Started once it holds its restored settings, not before.
-        st.hunt.start(*id);
-        crate::filter::instance_changed(*id);
-    }
-    if !created.instances.is_empty() {
-        crate::titles::changed();
-    }
+    // `_start` starts the created instances here, once they hold their restored settings.
     Ok(Json(report))
+}
+
+/// Starts the instances a restore created when it goes out of scope.
+struct StartCreated {
+    st: AppState,
+    ids: Vec<i64>,
+}
+
+impl Drop for StartCreated {
+    fn drop(&mut self) {
+        for id in &self.ids {
+            self.st.hunt.start(*id);
+            crate::filter::instance_changed(*id);
+        }
+        if !self.ids.is_empty() {
+            crate::titles::changed();
+        }
+    }
 }
 
 /// Write a validated restore in one transaction, so that a failure part way changes nothing, then
@@ -1137,6 +1186,7 @@ async fn apply(
     responses((status = 200, content_type = "application/octet-stream", description = "A SQLite database file")),
 )]
 pub async fn download_database(State(st): State<AppState>, principal: Principal) -> Result<Response, ApiError> {
+    principal.deny_read_only()?;
     let one_at_a_time = backup::SNAPSHOT.lock().await;
     let dir = st.cfg.data_dir.join(TMP_DIR);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(ApiError::internal)?;
@@ -1296,6 +1346,7 @@ pub async fn download_snapshot(
     principal: Principal,
     Path(name): Path<String>,
 ) -> Result<Response, ApiError> {
+    principal.deny_read_only()?;
     let path = backup::path_of(&st.cfg.data_dir, &name).ok_or(NO_SNAPSHOT)?;
     let file = tokio::fs::File::open(&path).await.map_err(|_| NO_SNAPSHOT)?;
     let size = file.metadata().await.map_err(ApiError::internal)?.len();

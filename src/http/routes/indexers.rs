@@ -492,7 +492,7 @@ pub async fn create_indexer(
         match db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await {
             // Another save took the name since the check above (the name is the table's only UNIQUE).
             Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Err(name_taken()),
-            r => r?,
+            r => r?.ok_or(ApiError::invalid("predatarr holds at most 200 indexers: delete one first."))?,
         };
     if let Some(Some(proxy)) = c.proxy {
         db::set_outbound_proxy(&st.db, id, Some(proxy)).await?;

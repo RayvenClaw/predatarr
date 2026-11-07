@@ -285,3 +285,37 @@ async fn a_restore_answers_without_waiting_for_a_sync_and_evaluates_after_it() {
     .await
     .expect("item.updated after the evaluation");
 }
+
+/// The user's own aliases and blocks stop at what a restore takes (5000 of all items together),
+/// so the export carries all of them instead of quietly cutting the rest.
+#[tokio::test]
+async fn own_aliases_stop_at_what_a_restore_takes() {
+    let (app, cookie, instance) = install(&[lt(1, "The Godfather", 238)]).await;
+    let db = &app.state.db;
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100)
+         INSERT INTO media_title (instance_id, kind, arr_id, tmdb_id, title, synced_at)
+         SELECT ?, 'movie', 1000 + i, 1000 + i, 'Movie ' || i, 1 FROM n",
+    )
+    .bind(instance)
+    .execute(db)
+    .await
+    .unwrap();
+    // 50 on each of the 100 others: 5000, under the 64 a single item may carry.
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 49)
+         INSERT INTO title_alias (media_id, title, source, role, blocked, fetched_at)
+         SELECT m.id, 'Alias ' || n.i, 'manual', 'official', 0, 1 FROM media_title m, n WHERE m.arr_id > 1000",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    let g = media_id(&app, "The Godfather").await;
+    let r =
+        app.send(post(&format!("/api/v1/titles/{g}/aliases"), json!({ "title": "Der Pate" })).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    let backup = app.send(get("/api/v1/backup/config").cookie(&cookie)).await;
+    assert_eq!(backup.body["title_aliases"].as_array().unwrap().len(), 5000);
+    let r = app.send(post("/api/v1/backup/config?dry_run=true", backup.body).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "the full export restores: {}", r.raw);
+}

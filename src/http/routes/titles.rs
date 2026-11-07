@@ -215,7 +215,9 @@ pub async fn add_alias(
         return Err(ApiError::invalid("The title is too short or too generic to match releases safely."));
     }
     if db::add_manual_alias(&st.db, id, &title, crate::now()).await? == db::Added::TooMany {
-        return Err(ApiError::invalid("An item may have at most 64 aliases and blocks of its own."));
+        return Err(ApiError::invalid(
+            "An item may have at most 64 aliases and blocks of its own, and all items 5000 together.",
+        ));
     }
     crate::db::auth::audit(&st.db, crate::now(), &principal.actor(), "title_alias_added", None, json!({ "media": id }))
         .await?;
@@ -237,7 +239,9 @@ pub async fn remove_alias(
     match db::remove_alias(&st.db, id, alias_id, crate::now()).await? {
         db::Removed::NotFound => return Err(ApiError::NOT_FOUND),
         db::Removed::TooMany => {
-            return Err(ApiError::invalid("An item may have at most 64 aliases and blocks of its own."));
+            return Err(ApiError::invalid(
+                "An item may have at most 64 aliases and blocks of its own, and all items 5000 together.",
+            ));
         }
         db::Removed::Deleted | db::Removed::Blocked => {}
     }

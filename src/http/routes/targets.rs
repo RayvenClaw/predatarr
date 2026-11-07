@@ -135,7 +135,14 @@ pub async fn create_target(
     def.quality.reject_low_sources.get_or_insert(true);
     let def = validated(def)?;
     let json = serde_json::to_string(&def).map_err(ApiError::internal)?;
-    let id = db::insert_target(&st.db, &def.name, &json, crate::now()).await?.ok_or_else(conflict_name)?;
+    let Some(id) = db::insert_target(&st.db, &def.name, &json, crate::now()).await? else {
+        // A taken name says so first; otherwise the install is full.
+        let taken = db::list_targets(&st.db).await?.iter().any(|t| t.name.eq_ignore_ascii_case(&def.name));
+        if !taken && db::counts(&st.db).await?.1 >= db::MAX_TARGETS {
+            return Err(ApiError::invalid("predatarr holds at most 200 targets: delete one first."));
+        }
+        return Err(conflict_name());
+    };
     audit(&st, &principal, "target_created", id, json!({ "name": def.name })).await?;
     let row = db::get_target(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     Ok((StatusCode::CREATED, Json(to_out(row, vec![])?)))

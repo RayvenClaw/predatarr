@@ -53,8 +53,20 @@ pub struct NewInstance<'a> {
     pub settings_json: &'a str,
 }
 
-/// Insert an instance and encrypt its API key under the new row's id, atomically.
-/// Returns `None` if the name is taken.
+/// The most instances an install holds: what a configuration restore takes, so every export of
+/// this install restores.
+pub const MAX_INSTANCES: i64 = 50;
+/// The most targets an install holds, for the same reason.
+pub const MAX_TARGETS: i64 = 200;
+
+/// How many instances and targets there are.
+pub async fn counts(db: &SqlitePool) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as("SELECT (SELECT COUNT(*) FROM instance), (SELECT COUNT(*) FROM target)").fetch_one(db).await
+}
+
+/// Insert an instance and encrypt its API key under the new row's id, atomically. `None` when
+/// the name is taken or [`MAX_INSTANCES`] are there (checked in the same statement, so two at
+/// once cannot pass it together).
 pub async fn insert_instance(
     db: &SqlitePool,
     new: &NewInstance<'_>,
@@ -64,7 +76,8 @@ pub async fn insert_instance(
     let mut tx = super::begin_write(db).await?;
     let res = sqlx::query(
         "INSERT INTO instance (kind, name, base_url, api_key_enc, allow_http, enabled, settings_json, created_at, updated_at)
-         VALUES (?, ?, ?, x'', ?, ?, ?, ?, ?) ON CONFLICT (name) DO NOTHING",
+         SELECT ?, ?, ?, x'', ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM instance) < ?
+         ON CONFLICT (name) DO NOTHING",
     )
     .bind(new.kind)
     .bind(new.name)
@@ -74,6 +87,7 @@ pub async fn insert_instance(
     .bind(new.settings_json)
     .bind(now)
     .bind(now)
+    .bind(MAX_INSTANCES)
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() == 0 {
@@ -158,7 +172,7 @@ pub async fn get_target(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<T
         .await
 }
 
-/// Returns `None` if the name is taken.
+/// Adds a target; `None` when the name is taken or [`MAX_TARGETS`] are there.
 pub async fn insert_target(
     db: impl SqliteExecutor<'_>,
     name: &str,
@@ -166,11 +180,13 @@ pub async fn insert_target(
     now: i64,
 ) -> Result<Option<i64>, sqlx::Error> {
     let res = sqlx::query(
-        "INSERT INTO target (name, definition_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING",
+        "INSERT INTO target (name, definition_json, updated_at)
+         SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM target) < ? ON CONFLICT (name) DO NOTHING",
     )
     .bind(name)
     .bind(json)
     .bind(now)
+    .bind(MAX_TARGETS)
     .execute(db)
     .await?;
     Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))

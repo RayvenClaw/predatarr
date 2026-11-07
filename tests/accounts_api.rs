@@ -173,6 +173,11 @@ async fn an_api_key_can_expire_or_only_read() {
         )
         .await;
     assert_eq!((w.status, w.code()), (StatusCode::FORBIDDEN, "read_only_key"), "{}", w.raw);
+    // The database holds every password hash and sealed secret: a GET, but more than a read.
+    for path in ["/api/v1/backup/database", "/api/v1/backup/snapshots/missing.db"] {
+        let d = app.send(get(path).header("x-api-key", &reader_key)).await;
+        assert_eq!((d.status, d.code()), (StatusCode::FORBIDDEN, "read_only_key"), "{path}: {}", d.raw);
+    }
 
     // Past its expiry the key is refused like a wrong one, and the list says so.
     sqlx::query("UPDATE api_key SET expires_at = ? WHERE id = ?")

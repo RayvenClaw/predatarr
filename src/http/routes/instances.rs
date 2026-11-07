@@ -359,10 +359,17 @@ pub async fn create_instance(
     };
     let key = st.key.clone();
     let api_key = req.api_key;
-    let id =
+    let inserted =
         db::insert_instance(&st.db, &new, |id| key.encrypt(api_key.as_bytes(), &db::api_key_aad(id)), crate::now())
-            .await?
-            .ok_or(ApiError::new(StatusCode::CONFLICT, "name_taken", "An instance with this name exists."))?;
+            .await?;
+    let Some(id) = inserted else {
+        // A taken name says so first; otherwise the install is full.
+        let taken = db::list_instances(&st.db).await?.iter().any(|i| i.name.eq_ignore_ascii_case(&name));
+        if !taken && db::counts(&st.db).await?.0 >= db::MAX_INSTANCES {
+            return Err(ApiError::invalid("predatarr holds at most 50 instances: delete one first."));
+        }
+        return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "An instance with this name exists."));
+    };
     audit(&st, &principal, "instance_created", id, json!({ "kind": req.kind, "name": name })).await?;
     st.hunt.start(id);
     crate::titles::changed();

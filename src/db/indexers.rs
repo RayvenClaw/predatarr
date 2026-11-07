@@ -143,19 +143,26 @@ pub struct NewIndexer<'a> {
     pub cache_max_age_minutes: Option<i64>,
 }
 
+/// The most indexers an install holds: what a configuration restore takes, so every export of
+/// this install restores.
+pub const MAX_INDEXERS: i64 = 200;
+
 /// Insert with a placeholder key, then store the key under its own id (the AAD names the id).
+/// `None` when [`MAX_INDEXERS`] are there (checked in the same statement); a taken name is the
+/// table's UNIQUE violation.
 pub async fn insert(
     db: &SqlitePool,
     n: &NewIndexer<'_>,
     encrypt_key: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Option<i64>, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
-    let id: i64 = sqlx::query_scalar(
+    let id: Option<i64> = sqlx::query_scalar(
         "INSERT INTO indexer (name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority,
             timeout_s, queries_per_day, grabs_per_day, min_interval_ms, max_concurrent, rss_prefetch_minutes,
             ignores_ids, cache_max_age_minutes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+         SELECT ?, ?, ?, ?, x'', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM indexer) < ?
+         RETURNING id",
     )
     .bind(n.name)
     .bind(n.protocol)
@@ -174,15 +181,17 @@ pub async fn insert(
     .bind(n.cache_max_age_minutes)
     .bind(now)
     .bind(now)
-    .fetch_one(&mut *tx)
+    .bind(MAX_INDEXERS)
+    .fetch_optional(&mut *tx)
     .await?;
+    let Some(id) = id else { return Ok(None) };
     sqlx::query("UPDATE indexer SET api_key_enc = ? WHERE id = ?")
         .bind(encrypt_key(id))
         .bind(id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(Some(id))
 }
 
 /// Update the editable fields. `api_key_enc` is set only when a new key was given; a changed

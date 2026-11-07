@@ -101,6 +101,14 @@ impl Principal {
             Self::Ai { id, .. } => format!("ai_key:{id}"),
         }
     }
+
+    /// Refuses a `read` key on a GET that hands out more than a read (the whole database).
+    pub fn deny_read_only(&self) -> Result<(), ApiError> {
+        match self {
+            Self::ApiKey { read_only: true, .. } => Err(ApiError::READ_ONLY_KEY),
+            _ => Ok(()),
+        }
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Principal {

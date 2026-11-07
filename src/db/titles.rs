@@ -640,6 +640,16 @@ pub async fn aliases_of(db: &SqlitePool, media_id: i64, langs: Langs) -> Result<
 
 /// The most manual aliases and blocks an item may carry.
 pub const MAX_MANUAL: i64 = 64;
+/// The most manual aliases and blocks of all items together: what a configuration restore takes,
+/// so every export of this install restores.
+pub const MAX_MANUAL_TOTAL: i64 = 5000;
+
+/// Whether one more manual row would pass [`MAX_MANUAL_TOTAL`].
+async fn manual_full(tx: &mut SqliteConnection) -> Result<bool, sqlx::Error> {
+    let n: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE source = 'manual'").fetch_one(&mut *tx).await?;
+    Ok(n >= MAX_MANUAL_TOTAL)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Added {
@@ -685,7 +695,7 @@ async fn add_manual_alias_in(
             Added::Replaced(id)
         }
         Some((id, false)) => Added::Created(id),
-        None if n >= MAX_MANUAL => Added::TooMany,
+        None if n >= MAX_MANUAL || manual_full(&mut *tx).await? => Added::TooMany,
         None => {
             let id = sqlx::query_scalar(
                 "INSERT INTO title_alias (media_id, title, source, role, blocked, fetched_at)
@@ -736,7 +746,7 @@ pub async fn remove_alias(db: &SqlitePool, media_id: i64, alias_id: i64, now: i6
         .bind(media_id)
         .fetch_one(&mut *tx)
         .await?;
-        if n >= MAX_MANUAL && !own {
+        if !own && (n >= MAX_MANUAL || manual_full(&mut tx).await?) {
             return Ok(Removed::TooMany);
         }
         sqlx::query(
@@ -968,7 +978,7 @@ pub async fn put_manual(
     .bind(title)
     .fetch_one(&mut *tx)
     .await?;
-    if exists == 0 && n >= MAX_MANUAL {
+    if exists == 0 && (n >= MAX_MANUAL || manual_full(&mut *tx).await?) {
         return Ok(false);
     }
     sqlx::query(

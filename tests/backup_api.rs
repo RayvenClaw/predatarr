@@ -827,3 +827,69 @@ async fn a_bad_secret_or_section_creates_nothing() {
     assert_eq!(fresh.send(Method::POST, "/api/v1/backup/config", bad_provider).await.status, StatusCode::BAD_REQUEST);
     assert_eq!(fresh.get("/api/v1/instances").await.body.as_array().unwrap().len(), 0, "nothing was created");
 }
+
+/// An install never holds more targets, instances or indexers than a restore takes, so its own
+/// export always restores; and a restore that would pass a cap is refused before it writes.
+#[tokio::test]
+async fn an_install_holds_no_more_than_its_restore_takes() {
+    use predatarr::db::{indexers as idb, library as lib};
+    let c = Ctx::new().await;
+    let db = &c.app.state.db;
+    let def = |n: usize| json!({ "name": format!("T{n}"), "accept": [{ "audio": { "any_of": ["fra"] } }] });
+    for n in 0..200 {
+        let json = serde_json::to_string(&def(n)).unwrap();
+        lib::insert_target(db, &format!("T{n}"), &json, 1).await.unwrap().unwrap();
+    }
+    let r = c.send(Method::POST, "/api/v1/targets", def(200)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "the 201st target: {}", r.raw);
+    let r = c.send(Method::POST, "/api/v1/targets", def(5)).await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "a taken name still says so: {}", r.raw);
+
+    // The export of a full install restores; one more target in the file is refused unwritten.
+    let mut doc = c.get("/api/v1/backup/config").await.body;
+    assert_eq!(doc["targets"].as_array().unwrap().len(), 200);
+    let r = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", doc.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    doc["targets"][0]["definition"]["name"] = json!("A new one");
+    let r = c.send(Method::POST, "/api/v1/backup/config", doc).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    assert!(lib::list_targets(db).await.unwrap().iter().all(|t| t.name != "A new one"));
+
+    // Instances and indexers stop at their caps in the insert itself.
+    let settings = serde_json::to_string(&predatarr::settings::InstanceSettings::default()).unwrap();
+    for n in 0..=lib::MAX_INSTANCES {
+        let name = format!("i{n}");
+        let new = lib::NewInstance {
+            kind: "radarr",
+            name: &name,
+            base_url: "http://x",
+            allow_http: true,
+            enabled: false,
+            settings_json: &settings,
+        };
+        let id = lib::insert_instance(db, &new, |_| vec![0], 1).await.unwrap();
+        assert_eq!(id.is_some(), n < lib::MAX_INSTANCES, "instance {n}");
+    }
+    for n in 0..=idb::MAX_INDEXERS {
+        let name = format!("x{n}");
+        let new = idb::NewIndexer {
+            name: &name,
+            protocol: "torrent",
+            base_url: "https://x.test",
+            api_path: "/api",
+            allow_http: false,
+            enabled: false,
+            priority: 25,
+            timeout_s: 30,
+            queries_per_day: None,
+            grabs_per_day: None,
+            min_interval_ms: 0,
+            max_concurrent: 1,
+            rss_prefetch_minutes: None,
+            ignores_ids: false,
+            cache_max_age_minutes: None,
+        };
+        let id = idb::insert(db, &new, |_| vec![1], 1).await.unwrap();
+        assert_eq!(id.is_some(), n < idb::MAX_INDEXERS, "indexer {n}");
+    }
+}

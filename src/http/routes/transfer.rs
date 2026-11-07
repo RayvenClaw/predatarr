@@ -276,7 +276,9 @@ pub async fn create_missing(
             ignores_ids: ix.ignores_ids,
             cache_max_age_minutes: ix.cache_max_age_minutes,
         };
-        let id = idb::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &idb::api_key_aad(id)), now).await?;
+        let id = idb::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &idb::api_key_aad(id)), now)
+            .await?
+            .ok_or(ApiError::invalid("The backup would hold more indexers than predatarr keeps."))?;
         audit(
             &st.db,
             now,
