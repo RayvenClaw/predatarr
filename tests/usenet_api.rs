@@ -241,7 +241,19 @@ async fn the_ca_certificate_is_set_kept_and_removed() {
         false,
         "null removes it"
     );
-    assert_eq!(c.patch(&format!("{BASE}/{id}"), json!({ "ca_pem": cert })).await.body["has_ca"], true);
+    // A new CA vouches for whoever holds its key: the stored password does not follow it.
+    let r = c.patch(&format!("{BASE}/{id}"), json!({ "ca_pem": cert })).await;
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "password_required"), "{}", r.raw);
+    let (other, _) = predatarr::tls::generate(&["y.test".to_owned()]).unwrap();
+    let r = c.patch(&format!("{BASE}/{id}"), json!({ "ca_pem": other, "password": "p" })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let r = c.patch(&format!("{BASE}/{id}"), json!({ "ca_pem": cert })).await;
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "password_required"), "a swapped CA too");
+    assert_eq!(
+        c.patch(&format!("{BASE}/{id}"), json!({ "ca_pem": other, "name": "pem2" })).await.body["has_ca"],
+        true,
+        "the same CA again needs nothing"
+    );
     assert_eq!(
         c.patch(&format!("{BASE}/{id}"), json!({ "ca_pem": "" })).await.body["has_ca"],
         false,

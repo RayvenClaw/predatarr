@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
-import { ProxyPicker } from "../../components/ProxyPicker";
+import { PROXIES, ProxyPicker } from "../../components/ProxyPicker";
 import {
   Button,
   Card,
@@ -143,6 +143,7 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
       void qc.invalidateQueries({ queryKey: DOWNLOAD_CLIENTS });
       void qc.invalidateQueries({ queryKey: SEND_TARGETS });
       void qc.invalidateQueries({ queryKey: AUDIT });
+      void qc.invalidateQueries({ queryKey: PROXIES });
       onClose();
     },
   });
@@ -379,6 +380,7 @@ function ClientRow({ c, onEdit }: { c: Client; onEdit: (c: Client) => void }) {
               } finally {
                 void qc.invalidateQueries({ queryKey: AUDIT });
                 void qc.invalidateQueries({ queryKey: SEND_TARGETS });
+                void qc.invalidateQueries({ queryKey: PROXIES });
                 await qc.invalidateQueries({ queryKey: DOWNLOAD_CLIENTS });
               }
             }}

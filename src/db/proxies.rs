@@ -1,6 +1,6 @@
 //! Saved outbound proxies (SPEC §7.11).
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 
 use crate::proxy::Summary;
 
@@ -23,12 +23,17 @@ pub struct ProxyRow {
     pub indexers: i64,
     /// Whether Usenet goes through it.
     pub usenet: bool,
+    /// Notification channels and download clients that go through it.
+    pub notify_channels: i64,
+    pub download_clients: i64,
 }
 
 const SELECT: &str = "SELECT id, name, scheme, host, port, username, url_enc, has_password, created_at, updated_at,
         last_test_at, last_test_ok, last_exit_ip,
         (SELECT COUNT(*) FROM indexer i WHERE i.proxy_id = proxy_server.id) AS indexers,
-        EXISTS (SELECT 1 FROM stream_settings s WHERE s.proxy_id = proxy_server.id) AS usenet
+        EXISTS (SELECT 1 FROM stream_settings s WHERE s.proxy_id = proxy_server.id) AS usenet,
+        (SELECT COUNT(*) FROM notify_channel n WHERE n.proxy_id = proxy_server.id) AS notify_channels,
+        (SELECT COUNT(*) FROM download_client d WHERE d.proxy_id = proxy_server.id) AS download_clients
     FROM proxy_server";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<ProxyRow>, sqlx::Error> {
@@ -39,12 +44,19 @@ pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<ProxyRow>, sqlx::Err
     sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE id = ?"))).bind(id).fetch_optional(db).await
 }
 
-/// How many indexers on plain http go through this proxy.
-pub async fn plain_http_indexers(db: &SqlitePool, id: i64) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT COUNT(*) FROM indexer WHERE proxy_id = ? AND base_url LIKE 'http://%'")
-        .bind(id)
-        .fetch_one(db)
-        .await
+/// How many users of this proxy may send a key or password through it in the clear: indexers on
+/// plain http or with `allow_http` (an https one may still hand out http links), and notification
+/// channels and download clients with `allow_http`. The same cases make their forms ask for the
+/// secret again when they choose a proxy.
+pub async fn plain_key_users(db: impl SqliteExecutor<'_>, id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM indexer WHERE proxy_id = ?1 AND (base_url LIKE 'http://%' OR allow_http = 1))
+              + (SELECT COUNT(*) FROM notify_channel WHERE proxy_id = ?1 AND allow_http = 1)
+              + (SELECT COUNT(*) FROM download_client WHERE proxy_id = ?1 AND allow_http = 1)",
+    )
+    .bind(id)
+    .fetch_one(db)
+    .await
 }
 
 pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
@@ -85,14 +97,22 @@ pub async fn insert(
     Ok(id)
 }
 
+/// Write what a proxy now holds. With `moves`, refused (`Ok(false)`) while something sends a key
+/// through it in the clear: counted in the same write, so none can be added between the check
+/// and the move.
 pub async fn update(
     db: &SqlitePool,
     id: i64,
     name: &str,
     summary: &Summary<'_>,
     sealed: &[u8],
+    moves: bool,
     now: i64,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    if moves && plain_key_users(&mut *tx, id).await? > 0 {
+        return Ok(false);
+    }
     sqlx::query(
         "UPDATE proxy_server SET name = ?, scheme = ?, host = ?, port = ?, username = ?, url_enc = ?, has_password = ?,
              updated_at = ?, last_test_at = NULL, last_test_ok = NULL, last_exit_ip = NULL
@@ -107,8 +127,20 @@ pub async fn update(
     .bind(summary.has_password)
     .bind(now)
     .bind(id)
-    .execute(db)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// A new name and nothing else: the sealed endpoint, its tunnel and its last test stay.
+pub async fn rename(db: &SqlitePool, id: i64, name: &str, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE proxy_server SET name = ?, updated_at = ? WHERE id = ?")
+        .bind(name)
+        .bind(now)
+        .bind(id)
+        .execute(db)
+        .await?;
     Ok(())
 }
 

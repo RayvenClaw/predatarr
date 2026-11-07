@@ -101,6 +101,11 @@ fn encode_component(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect::<String>().replace('+', "%20")
 }
 
+/// A host as stored: lower case, an IPv6 address without its brackets.
+pub fn bare_host(host: &str) -> String {
+    host.trim().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase()
+}
+
 impl Endpoint {
     /// From the fields of the form. Everything is checked here: this is the trust boundary.
     pub fn new(
@@ -133,11 +138,15 @@ impl Endpoint {
             (Some(u), None) => format!("{}@", encode_component(u)),
             _ => String::new(),
         };
-        let url = Zeroizing::new(format!("{}://{auth}{host}:{port}", scheme.as_str()));
+        // Stored bare, as the list shows it and the edit form sends it back: an IPv6 address gets
+        // its brackets in the URL either way.
+        let host = bare_host(host);
+        let in_url = if host.contains(':') { format!("[{host}]") } else { host.clone() };
+        let url = Zeroizing::new(format!("{}://{auth}{in_url}:{port}", scheme.as_str()));
         validate_proxy_url(&url)?;
         Ok(Self {
             scheme,
-            host: host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase(),
+            host,
             port,
             username: username.map(SecretString::from),
             password: password.map(SecretString::from),

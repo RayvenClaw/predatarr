@@ -281,12 +281,21 @@ pub async fn update_provider(
     };
     let username = req.username.clone().unwrap_or_else(|| row.username.clone());
     check::credential(&username, "user").map_err(invalid)?;
-    // A stored password never follows the account to another server or user.
-    if req.password.is_none() && (host != row.host || port != row.port || username != row.username) {
+    let ca: Option<String> = match &req.ca_pem {
+        None => row.ca_pem.clone(),
+        Some(None) => None,
+        Some(Some(c)) if c.trim().is_empty() => None,
+        Some(Some(c)) => Some(check::ca_pem(c.trim()).map_err(invalid)?.to_owned()),
+    };
+    // A stored password never follows the account to another server or user. A new CA counts: the
+    // server it vouches for under the same name may be anyone holding that CA's key. Dropping
+    // the CA only narrows who is trusted.
+    let new_ca = ca.is_some() && ca != row.ca_pem;
+    if req.password.is_none() && (host != row.host || port != row.port || username != row.username || new_ca) {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
             "password_required",
-            "Enter the password again when the server or the user name changes.",
+            "Enter the password again when the server, the user name or the certificate changes.",
         ));
     }
     let sealed = match req.password.as_deref() {
@@ -295,12 +304,6 @@ pub async fn update_provider(
             Some(st.key.encrypt(p.as_bytes(), &db::password_aad(row.id)))
         }
         None => None,
-    };
-    let ca: Option<String> = match &req.ca_pem {
-        None => row.ca_pem.clone(),
-        Some(None) => None,
-        Some(Some(c)) if c.trim().is_empty() => None,
-        Some(Some(c)) => Some(check::ca_pem(c.trim()).map_err(invalid)?.to_owned()),
     };
     let new = NewProvider {
         name: &name,

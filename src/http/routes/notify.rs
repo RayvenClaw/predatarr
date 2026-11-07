@@ -221,6 +221,16 @@ pub async fn update_channel(
     let name = checked_name(&body.name)?;
     let events = checked_events(&body.events)?;
     let proxy_id = checked_proxy(&st, body.proxy_id).await?;
+    // As for indexers: with `allow_http` a token or login may travel in the clear, and a proxy reads
+    // a plain request whole. Only gaining a reader counts; going direct sends it to no one new.
+    let reproxied = body.allow_http && proxy_id.is_some() && (proxy_id != row.proxy_id || !row.allow_http);
+    if reproxied && body.config.is_none() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "config_required",
+            "Enter the channel's settings again: they are needed when it goes through another proxy.",
+        ));
+    }
     let (mut config, fresh) = match body.config {
         Some(c) => (c, true),
         None => {

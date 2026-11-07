@@ -19,6 +19,8 @@ const PROXY = {
   last_exit_ip: null,
   indexers: 2,
   usenet: false,
+  notify_channels: 0,
+  download_clients: 0,
 };
 
 const SETTINGS = { convert_video: true, grab_check: true, cast_http: false, proxy_id: null };
@@ -248,5 +250,20 @@ describe("Proxies card", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete proxy" }));
     expect(await screen.findByText(/Something still goes through this proxy/)).toBeTruthy();
+  });
+});
+
+describe("what a proxy carries", () => {
+  it("names notification channels and download clients, which also keep it from going", async () => {
+    mockApi({
+      "GET /proxies": {
+        status: 200,
+        body: [{ ...PROXY, indexers: 0, notify_channels: 1, download_clients: 2 }],
+      },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+    });
+    renderPage(<ProxiesCard />);
+    expect(await screen.findByText("1 notification channel, 2 download clients")).toBeTruthy();
+    expect(screen.queryByText("Nothing yet")).toBeNull();
   });
 });

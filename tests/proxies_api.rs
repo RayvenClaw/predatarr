@@ -119,6 +119,33 @@ async fn a_proxy_that_sees_a_plain_key_does_not_move() {
     sqlx::query("UPDATE indexer SET base_url = 'https://indexer.example/'").execute(&app.state.db).await.unwrap();
     let r = app.send(req(Method::PUT, &path).body(moved.to_string()).cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // Unless allow_http lets it fetch links in the clear (the indexer form asks for the key then).
+    sqlx::query("UPDATE indexer SET allow_http = 1").execute(&app.state.db).await.unwrap();
+    let mut again = form("renamed");
+    again["host"] = json!("third.lan");
+    let r = app.send(req(Method::PUT, &path).body(again.to_string()).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_carries_plain_key"), "{}", r.raw);
+    sqlx::query("UPDATE indexer SET proxy_id = NULL").execute(&app.state.db).await.unwrap();
+    // A notification channel on plain http hands its token over just the same.
+    let ch = app
+        .send(
+            post(
+                "/api/v1/notifications",
+                json!({ "name": "Phone", "events": [], "allow_http": true, "proxy_id": id,
+                        "config": { "kind": "ntfy", "url": "http://ntfy.lan/topic", "token": "tk" } }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(ch.status, StatusCode::CREATED, "{}", ch.raw);
+    // The list says what still uses it.
+    let listed = app.send(get("/api/v1/proxies").cookie(&cookie)).await;
+    assert_eq!(
+        (listed.body[0]["notify_channels"].as_i64(), listed.body[0]["download_clients"].as_i64()),
+        (Some(1), Some(0))
+    );
+    let r = app.send(req(Method::PUT, &path).body(again.to_string()).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_carries_plain_key"), "{}", r.raw);
 }
 
 #[tokio::test]
@@ -127,6 +154,7 @@ async fn bad_forms_are_refused() {
     for (field, value) in [
         ("name", json!("")),
         ("name", json!("x".repeat(65))),
+        ("name", json!("a\nb\u{7}")),
         ("host", json!("a b")),
         ("host", json!("169.254.169.254")),
         ("host", json!("a/b")),
@@ -466,4 +494,61 @@ async fn two_proxies_saved_at_once_under_one_name_get_name_taken() {
         got.sort();
         assert_eq!(got, [StatusCode::CREATED, StatusCode::CONFLICT], "round {round}: {} {}", a.raw, b.raw);
     }
+}
+
+#[tokio::test]
+async fn an_ipv6_proxy_saves_again_from_its_own_form_and_keeps_its_password() {
+    let (app, cookie) = signed_in().await;
+    let mut body = form("v6");
+    body["host"] = json!("[2001:DB8::5]");
+    let made = app.send(post("/api/v1/proxies", body.clone()).cookie(&cookie)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    assert_eq!(made.body["host"], json!("2001:db8::5"));
+    let path = format!("/api/v1/proxies/{}", made.body["id"]);
+
+    // The edit form sends the host back as the list showed it, with or without brackets.
+    body.as_object_mut().unwrap().remove("password");
+    for host in ["2001:db8::5", "[2001:db8::5]"] {
+        body["host"] = json!(host);
+        let r = app.send(req(Method::PUT, &path).body(body.to_string()).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::OK, "{host}: {}", r.raw);
+        assert_eq!(r.body["has_password"], json!(true), "{host}");
+    }
+    let sealed = sealed_of(&app).await;
+    let opened = proxy::open(&app.state.key, made.body["id"].as_i64().unwrap(), &sealed).unwrap();
+    assert_eq!(opened.url(), "socks5h://bob:hunter2@[2001:db8::5]:1080");
+}
+
+#[tokio::test]
+async fn a_rename_keeps_the_proxy_its_tunnel_and_its_last_test() {
+    let (app, cookie) = signed_in().await;
+    let id = app.add_proxy(&cookie, "out", "socks5h://bob:hunter2@proxy.lan:1080").await;
+    let path = format!("/api/v1/proxies/{id}");
+    sqlx::query("UPDATE proxy_server SET last_test_at = 5, last_test_ok = 1, last_exit_ip = '203.0.113.9'")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let before = sealed_of(&app).await;
+
+    let mut body = form("renamed");
+    body.as_object_mut().unwrap().remove("password");
+    let r = app.send(req(Method::PUT, &path).body(body.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!((r.body["name"].as_str(), r.body["last_test_ok"].as_bool()), (Some("renamed"), Some(true)));
+    assert_eq!(r.body["last_exit_ip"], json!("203.0.113.9"));
+    // Not sealed again: a VPN's tunnel is found by what is sealed, so it would start over.
+    assert_eq!(sealed_of(&app).await, before);
+
+    // Typing the same password again is no change either.
+    let r = app.send(req(Method::PUT, &path).body(form("renamed").to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(sealed_of(&app).await, before);
+
+    // A new password is: sealed again, and the old test no longer says anything.
+    let mut changed = form("renamed");
+    changed["password"] = json!("other");
+    let r = app.send(req(Method::PUT, &path).body(changed.to_string()).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(r.body["last_test_ok"], json!(null));
+    assert_ne!(sealed_of(&app).await, before);
 }

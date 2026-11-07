@@ -149,6 +149,44 @@ async fn bad_channels_are_refused_and_a_used_proxy_cannot_go() {
 }
 
 #[tokio::test]
+async fn a_stored_secret_sent_in_the_clear_does_not_follow_a_new_proxy() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let made = app
+        .send(
+            post(
+                "/api/v1/notifications",
+                json!({ "name": "Phone", "events": ["backup_failed"], "allow_http": true,
+                        "config": { "kind": "ntfy", "url": "http://ntfy.lan/topic", "token": "tk_123" } }),
+            )
+            .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    let id = made.body["id"].as_i64().unwrap();
+    let proxy = app
+        .send(
+            post("/api/v1/proxies", json!({ "name": "p", "scheme": "socks5h", "host": "127.0.0.1", "port": 1080 }))
+                .cookie(&cookie),
+        )
+        .await;
+    let pid = proxy.body["id"].as_i64().unwrap();
+    let path = format!("/api/v1/notifications/{id}");
+    // A proxy reads a plain-http request whole, the token included: it must be typed again.
+    let edit = json!({ "name": "Phone", "events": ["backup_failed"], "allow_http": true, "proxy_id": pid });
+    let r = app.send(put(&path, edit.clone()).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "config_required"), "{}", r.raw);
+    let mut retyped = edit;
+    retyped["config"] = json!({ "kind": "ntfy", "url": "http://ntfy.lan/topic", "token": "tk_123" });
+    assert_eq!(app.send(put(&path, retyped).cookie(&cookie)).await.status, StatusCode::OK);
+    // Under the same proxy an edit keeps the stored settings; going direct sends them to no one new.
+    let same = json!({ "name": "Phone 2", "events": [], "allow_http": true, "proxy_id": pid });
+    assert_eq!(app.send(put(&path, same).cookie(&cookie)).await.status, StatusCode::OK);
+    let direct = json!({ "name": "Phone 2", "events": [], "allow_http": true, "proxy_id": null });
+    assert_eq!(app.send(put(&path, direct).cookie(&cookie)).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn saves_at_once_keep_the_channel_cap_and_the_names_apart() {
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;

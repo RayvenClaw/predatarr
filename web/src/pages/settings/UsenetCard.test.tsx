@@ -177,6 +177,29 @@ describe("Usenet providers card", () => {
     );
   });
 
+  it("keeps a limit typed while the save ran", async () => {
+    const api = server();
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    vi.stubGlobal("fetch", async (r: Request) => {
+      if (r.method === "PATCH") await held;
+      return api.fetch(r);
+    });
+    renderPage(<UsenetCard />);
+    const save = await screen.findByRole("button", { name: "Save limits" });
+    fireEvent.change(screen.getByLabelText("Streams in all"), { target: { value: "5" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(save.getAttribute("aria-busy")).toBe("true"));
+    const cap = screen.getByLabelText<HTMLInputElement>("Download cap, Mbit/s");
+    fireEvent.change(cap, { target: { value: "40" } });
+    release();
+    await waitFor(() => expect(api.find("PATCH", "/usenet/settings")).toHaveLength(1));
+    await waitFor(() => expect(save.getAttribute("aria-busy")).not.toBe("true"));
+    expect(screen.getByLabelText<HTMLInputElement>("Streams in all").value).toBe("5");
+    expect(cap.value).toBe("40");
+    expect((save as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("takes a cleared quota field as missing, not as 0, and says which field", async () => {
     const api = server([MAIN], { "PUT /usenet/providers/{id}/quota": { status: 200, body: MAIN } });
     renderPage(<UsenetCard />);
@@ -410,6 +433,26 @@ describe("Usenet providers card", () => {
       host: "other.example.com",
       password: "new-pw",
     });
+  });
+
+  it("asks for the password again with a new certificate, not to remove one", async () => {
+    const api = server();
+    renderPage(<UsenetCard />);
+    const row = await rowOf("bak.example.net");
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+    fireEvent.change(within(dialog).getByLabelText(/Extra CA certificate/), {
+      target: { value: pem },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByText(/certificate changed/)).toBeTruthy();
+    expect(api.find("PATCH", "/usenet/providers/2")).toHaveLength(0);
+
+    fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "pw" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PATCH", "/usenet/providers/2")).toHaveLength(1));
+    expect(sent(api, "PATCH", "/usenet/providers/2")).toEqual({ password: "pw", ca_pem: pem });
   });
 
   it("removes a stored certificate on request", async () => {

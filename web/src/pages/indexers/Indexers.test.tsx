@@ -1858,6 +1858,8 @@ const PROXY = {
   updated_at: 1,
   indexers: 0,
   usenet: false,
+  notify_channels: 0,
+  download_clients: 0,
 };
 
 describe("limits, proxy and tags", () => {

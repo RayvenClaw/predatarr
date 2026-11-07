@@ -411,6 +411,13 @@ function ProxyRow({ p, onEdit }: { p: Proxy; onEdit: (p: Proxy) => void }) {
   const uses = [
     ...(p.usenet ? ["Usenet"] : []),
     ...(p.indexers > 0 ? [`${p.indexers} ${p.indexers === 1 ? "indexer" : "indexers"}`] : []),
+    // Deleting is refused while any of these is left, so the list names them all.
+    ...(p.notify_channels > 0
+      ? [`${p.notify_channels} notification ${p.notify_channels === 1 ? "channel" : "channels"}`]
+      : []),
+    ...(p.download_clients > 0
+      ? [`${p.download_clients} download ${p.download_clients === 1 ? "client" : "clients"}`]
+      : []),
   ];
   return (
     <tr>

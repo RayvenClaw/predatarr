@@ -214,7 +214,7 @@ pub fn validate_proxy_url(raw: &str) -> Result<Url, &'static str> {
 /// Whether a host only reads as a number, like `2852039166` or `0xa9.0xfe.0xa9.0xfe`. Not a name
 /// any DNS holds, and the system's resolver reads it as an address, past the check above. The URL
 /// parser leaves such hosts alone under `socks5`, which is no scheme it knows.
-fn numeric_name(host: &str) -> bool {
+pub fn numeric_name(host: &str) -> bool {
     let last = host.trim_end_matches('.').rsplit('.').next().unwrap_or_default();
     let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
     (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))

@@ -26135,12 +26135,19 @@
           "created_at",
           "updated_at",
           "indexers",
-          "usenet"
+          "usenet",
+          "notify_channels",
+          "download_clients"
         ],
         "properties": {
           "created_at": {
             "type": "integer",
             "format": "int64"
+          },
+          "download_clients": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many download clients go through it."
           },
           "has_password": {
             "type": "boolean"
@@ -26179,6 +26186,11 @@
           },
           "name": {
             "type": "string"
+          },
+          "notify_channels": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many notification channels go through it."
           },
           "port": {
             "type": "integer",

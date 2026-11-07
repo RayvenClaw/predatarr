@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
-import { ProxyPicker } from "../../components/ProxyPicker";
+import { PROXIES, ProxyPicker } from "../../components/ProxyPicker";
 import {
   Button,
   Card,
@@ -69,7 +69,8 @@ interface Draft {
   secret: string;
   host: string;
   port: string;
-  security: "tls" | "starttls";
+  /** `""` on an edit: the stored choice is never shown, so none is picked until one is. */
+  security: "" | "tls" | "starttls";
   username: string;
   password: string;
   from: string;
@@ -103,6 +104,7 @@ const draftOf = (c: Channel): Draft => ({
   allowHttp: c.allow_http,
   proxyId: c.proxy_id ?? null,
   port: "",
+  security: "",
 });
 
 const recipients = (text: string) =>
@@ -116,7 +118,7 @@ const ADDRESS = /^[^\s@<>,;"()[\]\\]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 /** Whether any setting of the kind was typed: on an edit, none typed keeps the stored ones. */
 function typed(d: Draft) {
   return d.kind === "email"
-    ? [d.host, d.port, d.username, d.password, d.from, d.to].some((v) => v.trim())
+    ? [d.host, d.port, d.security, d.username, d.password, d.from, d.to].some((v) => v.trim())
     : [d.url, d.secret].some((v) => v.trim());
 }
 
@@ -148,6 +150,7 @@ function errorsOf(d: Draft, stored: boolean) {
       mail && !(Number.isInteger(port) && port >= 1 && port <= 65535)
         ? "Use a port from 1 to 65535."
         : undefined,
+    security: mail && !d.security ? "Choose the encryption." : undefined,
     login:
       mail && !!d.username.trim() !== !!d.password
         ? "Give the login and its password, or neither."
@@ -171,7 +174,8 @@ function configOf(d: Draft): Schemas["Config"] {
         kind: "email",
         host: d.host.trim(),
         port: Number(d.port),
-        security: d.security,
+        // Never "" here: errorsOf refuses a typed mail config without one.
+        security: d.security || "tls",
         ...(d.username.trim() ? { username: d.username.trim(), password: d.password } : {}),
         from: d.from.trim(),
         to: recipients(d.to),
@@ -215,6 +219,7 @@ function ChannelModal({ editing, onClose }: { editing: Channel | undefined; onCl
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: CHANNELS });
       void qc.invalidateQueries({ queryKey: AUDIT });
+      void qc.invalidateQueries({ queryKey: PROXIES });
       onClose();
     },
   });
@@ -356,7 +361,11 @@ function ChannelModal({ editing, onClose }: { editing: Channel | undefined; onCl
                 error: show("port"),
               })}
             </div>
-            <Field label="Encryption" hint="There is no unencrypted choice.">
+            <Field
+              label="Encryption"
+              hint="There is no unencrypted choice."
+              error={show("security")}
+            >
               {(p) => (
                 <select
                   {...p}
@@ -373,6 +382,7 @@ function ChannelModal({ editing, onClose }: { editing: Channel | undefined; onCl
                     set({ security, port });
                   }}
                 >
+                  {editing && <option value="">Unchanged</option>}
                   <option value="tls">TLS (usually port 465)</option>
                   <option value="starttls">STARTTLS (usually port 587)</option>
                 </select>
@@ -502,6 +512,7 @@ function ChannelRow({ c, onEdit }: { c: Channel; onEdit: (c: Channel) => void })
                 );
               } finally {
                 void qc.invalidateQueries({ queryKey: AUDIT });
+                void qc.invalidateQueries({ queryKey: PROXIES });
                 await qc.invalidateQueries({ queryKey: CHANNELS });
               }
             }}

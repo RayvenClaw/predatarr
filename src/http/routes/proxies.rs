@@ -41,6 +41,10 @@ pub struct ProxyOut {
     pub indexers: i64,
     /// All Usenet traffic goes through it.
     pub usenet: bool,
+    /// How many notification channels go through it.
+    pub notify_channels: i64,
+    /// How many download clients go through it.
+    pub download_clients: i64,
 }
 
 impl TryFrom<ProxyRow> for ProxyOut {
@@ -62,6 +66,8 @@ impl TryFrom<ProxyRow> for ProxyOut {
             last_exit_ip: r.last_exit_ip,
             indexers: r.indexers,
             usenet: r.usenet,
+            notify_channels: r.notify_channels,
+            download_clients: r.download_clients,
         })
     }
 }
@@ -141,7 +147,7 @@ fn endpoint(
 ) -> Result<Endpoint, ApiError> {
     let username = not_empty(username);
     let kept = saved.filter(|s| {
-        s.scheme == scheme && s.host == host.trim().to_ascii_lowercase() && s.port == port && s.username() == username
+        s.scheme == scheme && s.host == proxy::bare_host(host) && s.port == port && s.username() == username
     });
     let password = match password {
         Some("") => None,
@@ -181,6 +187,19 @@ impl Made {
             (Self::Url(new), Saved::Url(old)) => (new.scheme, &new.host, new.port) != (old.scheme, &old.host, old.port),
             (Self::Vpn(new, _), Saved::Vpn(old)) => new.kind != old.kind || new.config != old.config,
             _ => true,
+        }
+    }
+
+    /// Whether it holds exactly what is stored: then only the name may have changed, and nothing
+    /// that uses the proxy needs to start again.
+    fn same_as(&self, saved: &Saved) -> bool {
+        match (self, saved) {
+            (Self::Url(new), Saved::Url(old)) => new.url() == old.url(),
+            (Self::Vpn(new, _), Saved::Vpn(old)) => {
+                (new.kind, &new.config, &new.username, &new.password)
+                    == (old.kind, &old.config, &old.username, &old.password)
+            }
+            _ => false,
         }
     }
 
@@ -260,7 +279,7 @@ fn make(
 
 fn check_name(name: &str) -> Result<&str, ApiError> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > NAME_MAX {
+    if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
         return Err(ApiError::invalid("A name is 1–64 characters."));
     }
     Ok(name)
@@ -328,21 +347,27 @@ pub async fn update_proxy(
     if db::name_taken(&st.db, name, Some(id)).await? {
         return Err(name_taken());
     }
-    // A proxy reads the whole request of a plain http indexer, its key included. Choosing a proxy
-    // for such an indexer asks for the key again; moving the proxy must not get around that.
-    if made.moves_from(&saved) && db::plain_http_indexers(&st.db, id).await? > 0 {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "proxy_carries_plain_key",
-            "An indexer on plain http uses this proxy, which sees its key. Take the proxy off that indexer first.",
-        ));
-    }
     let now = crate::now();
-    super::name_clash(db::update(&st.db, id, name, &made.summary(), &made.seal(&st, id), now).await, name_taken)?;
-    // Its old tunnel must not carry on: what uses this proxy now goes the new way or fails.
-    vpn::forget(&row.url_enc);
-    if row.usenet {
-        st.streams.drop_all().await;
+    if made.same_as(&saved) {
+        // A rename: the tunnel, the streams through it and its last test carry on.
+        super::name_clash(db::rename(&st.db, id, name, now).await, name_taken)?;
+    } else {
+        // A proxy reads a plain http request whole, its key or password included. Choosing a proxy
+        // for such a connection asks for the secret again; moving the proxy must not get around that.
+        let moves = made.moves_from(&saved);
+        let sealed = made.seal(&st, id);
+        if !super::name_clash(db::update(&st.db, id, name, &made.summary(), &sealed, moves, now).await, name_taken)? {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "proxy_carries_plain_key",
+                "Something that may use plain http goes through this proxy, which sees its key or password. Take the proxy off it first.",
+            ));
+        }
+        // Its old tunnel must not carry on: what uses this proxy now goes the new way or fails.
+        vpn::forget(&row.url_enc);
+        if row.usenet {
+            st.streams.drop_all().await;
+        }
     }
     audit(&st.db, now, &principal.actor(), "proxy_updated", Some(&format!("proxy:{id}")), json!({ "name": name }))
         .await?;

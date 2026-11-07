@@ -88,7 +88,10 @@ function errorsOf(d: Draft, editing: Provider | undefined) {
   const host = d.host.trim();
   const moved =
     !!editing &&
-    (host !== editing.host || d.port !== String(editing.port) || d.username !== editing.username);
+    (host !== editing.host ||
+      d.port !== String(editing.port) ||
+      d.username !== editing.username ||
+      (!d.removeCa && !!d.ca.trim()));
   return {
     name: !name || name.length > NAME_MAX ? `Use 1–${NAME_MAX} characters.` : undefined,
     host:
@@ -104,7 +107,7 @@ function errorsOf(d: Draft, editing: Provider | undefined) {
         : !editing && !d.password
           ? "Enter the account password."
           : moved && !d.password
-            ? "Enter the password again: the server or user name changed."
+            ? "Enter the password again: the server, user name or certificate changed."
             : undefined,
     connections: intIn(d.connections, 1, 100) === undefined ? wholeText(1, 100) : undefined,
   };
@@ -271,7 +274,7 @@ function ProviderModal({
           label="Password"
           hint={
             editing?.has_password
-              ? "A password is stored. Leave this empty to keep it. Changing the server or user name needs it again."
+              ? "A password is stored. Leave this empty to keep it. Changing the server, user name or certificate needs it again."
               : "Stored encrypted. It is never shown again."
           }
           error={serverError?.field === "password" ? serverError.text : show("password")}
@@ -772,9 +775,12 @@ function LimitsSetting() {
   const save = useMutation({
     mutationFn: (body: Partial<Record<LimitKey, number>>) =>
       unwrap(api.PATCH("/api/v1/usenet/settings", { body })),
-    onSuccess: (data) => {
+    onSuccess: (data, sent) => {
       qc.setQueryData(STREAM_SETTINGS, data);
-      setDraft({});
+      // Only what went out is saved: a field typed into while the save ran keeps its new value.
+      setDraft((d) =>
+        Object.fromEntries(Object.entries(d).filter(([k, v]) => Number(v) !== sent[k as LimitKey])),
+      );
       void qc.invalidateQueries({ queryKey: AUDIT });
     },
   });

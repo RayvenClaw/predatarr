@@ -1,8 +1,12 @@
 //! What a channel holds and how it is checked (docs/specs/notifications.md §3). The whole config is
 //! sealed; [`Config::summary`] is the part the GUI shows, without anything secret.
 
+use std::net::IpAddr;
+
 use serde::{Deserialize, Serialize};
 use url::Url;
+
+use crate::arr::client::{forbidden_ip, numeric_name};
 use utoipa::ToSchema;
 
 const MAX_URL: usize = 2048;
@@ -101,7 +105,34 @@ fn valid_url(raw: &str, allow_http: bool) -> Result<Url, &'static str> {
     if url.fragment().is_some() {
         return Err("The address must not have a #fragment.");
     }
+    // The client's resolver refuses these addresses for a name, but an address in the URL never
+    // reaches a resolver: it is refused here, as an instance's URL is.
+    let literal = match url.host() {
+        Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
+        Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
+        _ => None,
+    };
+    if literal.is_some_and(forbidden_ip) {
+        return Err(FORBIDDEN);
+    }
     Ok(url)
+}
+
+const FORBIDDEN: &str = "Link-local, unspecified and multicast addresses are not allowed.";
+
+/// A mail server's host: a name, or an address predatarr may connect to. A name that only reads
+/// as a number would reach the system's resolver as an address, past that check.
+fn valid_mail_host(h: &str) -> Result<(), &'static str> {
+    let invalid = "The mail server's host or port is not valid.";
+    if !valid_host(h) {
+        return Err(invalid);
+    }
+    match h.parse::<IpAddr>() {
+        Ok(ip) if forbidden_ip(ip) => Err(FORBIDDEN),
+        Ok(_) => Ok(()),
+        Err(_) if numeric_name(h) => Err(invalid),
+        Err(_) => Ok(()),
+    }
 }
 
 fn optional(v: &mut Option<String>, max: usize, what: &'static str) -> Result<(), &'static str> {
@@ -144,7 +175,8 @@ impl Config {
             }
             Config::Email { host, port, username, password, from, to, .. } => {
                 *host = host.trim().to_ascii_lowercase();
-                if !valid_host(host) || *port == 0 {
+                valid_mail_host(host)?;
+                if *port == 0 {
                     return Err("The mail server's host or port is not valid.");
                 }
                 optional(username, MAX_LOGIN, "The mail login is not valid.")?;
@@ -163,8 +195,9 @@ impl Config {
                 for a in to.iter_mut() {
                     *a = a.trim().to_owned();
                 }
-                to.retain(|a| !a.is_empty());
-                to.dedup();
+                // Each address once, wherever it repeats: the mail goes to it once.
+                let mut seen = std::collections::HashSet::new();
+                to.retain(|a| !a.is_empty() && seen.insert(a.clone()));
                 if to.is_empty() || to.len() > MAX_RECIPIENTS || !to.iter().all(|a| valid_address(a)) {
                     return Err("Give 1–10 valid recipient addresses.");
                 }
@@ -228,8 +261,37 @@ mod tests {
     }
 
     #[test]
+    fn no_channel_sends_to_a_link_local_or_unspecified_address() {
+        for url in [
+            "http://169.254.169.254/latest/meta-data",
+            "https://[fe80::1]/x",
+            "https://[::ffff:169.254.169.254]/x",
+            "http://2852039166/x",
+            "http://0.0.0.0/x",
+            "https://224.0.0.1/x",
+        ] {
+            assert!(Config::Webhook { url: url.into(), secret: None }.validate(true).is_err(), "{url}");
+            assert!(Config::Ntfy { url: format!("{url}/topic"), token: None }.validate(true).is_err(), "{url}");
+        }
+        for host in ["169.254.169.254", "0.0.0.0", "2852039166", "0xa9fea9fe"] {
+            let mut c = email(&["a@b.example"]);
+            if let Config::Email { host: h, .. } = &mut c {
+                *h = host.into();
+            }
+            assert!(c.validate(false).is_err(), "{host}");
+        }
+        // The local network stays allowed: a self-hosted ntfy or mail server lives there.
+        Config::Webhook { url: "http://192.168.1.5:8080/hook".into(), secret: None }.validate(true).unwrap();
+        let mut lan = email(&["a@b.example"]);
+        if let Config::Email { host, .. } = &mut lan {
+            *host = "192.168.1.5".into();
+        }
+        lan.validate(false).unwrap();
+    }
+
+    #[test]
     fn mail_addresses_cannot_carry_header_or_command_tricks() {
-        let mut ok = email(&[" a@b.example ", "a@b.example", "c@d.example"]);
+        let mut ok = email(&[" a@b.example ", "c@d.example", "a@b.example"]);
         ok.validate(false).unwrap();
         assert_eq!(ok.summary(), "mail.example.org:465, 2 recipients");
         for bad in [

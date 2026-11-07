@@ -8872,6 +8872,11 @@ export interface components {
         ProxyOut: {
             /** Format: int64 */
             created_at: number;
+            /**
+             * Format: int64
+             * @description How many download clients go through it.
+             */
+            download_clients: number;
             has_password: boolean;
             host: string;
             /** Format: int64 */
@@ -8887,6 +8892,11 @@ export interface components {
             last_test_at?: number | null;
             last_test_ok?: boolean | null;
             name: string;
+            /**
+             * Format: int64
+             * @description How many notification channels go through it.
+             */
+            notify_channels: number;
             /** Format: int64 */
             port: number;
             scheme: components["schemas"]["Scheme"];
