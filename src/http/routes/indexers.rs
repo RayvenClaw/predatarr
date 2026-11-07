@@ -699,7 +699,8 @@ fn check_edit(e: &BulkEdit) -> Result<(), ApiError> {
 }
 
 /// Enable, disable, delete, edit or link several indexers at once (spec §10): one request, one
-/// transaction for the writes, one audit entry per indexer.
+/// audit entry per indexer changed. Enable, disable and edit are one statement; deletes and links go
+/// one indexer at a time, so a failure part-way still logs and syncs the ones done.
 #[utoipa::path(
     post, path = "/api/v1/indexers/bulk", tag = "indexers", request_body = IndexerBulk,
     responses((status = 200, body = IndexerBulkResult), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
@@ -727,40 +728,54 @@ pub async fn bulk_indexers(
     }
     let now = crate::now();
     let mut links_added = 0i64;
-    match req.action {
-        BulkAction::Enable | BulkAction::Disable => {
-            db::set_enabled_many(&st.db, &ids, req.action == BulkAction::Enable, now).await?;
-        }
-        BulkAction::Delete => {
-            for id in &ids {
-                db::delete(&st.db, *id).await?;
+    let mut done: Vec<i64> = Vec::new();
+    let wrote: Result<(), ApiError> = async {
+        match req.action {
+            BulkAction::Enable | BulkAction::Disable => {
+                db::set_enabled_many(&st.db, &ids, req.action == BulkAction::Enable, now).await?;
+                done.extend(&ids);
+            }
+            BulkAction::Delete => {
+                for id in &ids {
+                    db::delete(&st.db, *id).await?;
+                    done.push(*id);
+                }
+            }
+            BulkAction::Edit => {
+                if let Some(e) = &req.edit {
+                    let edit = db::BulkEdit {
+                        priority: e.priority,
+                        timeout_s: e.timeout_s,
+                        min_interval_ms: e.min_interval_ms,
+                        max_concurrent: e.max_concurrent,
+                        queries_per_day: e.queries_per_day,
+                        grabs_per_day: e.grabs_per_day,
+                    };
+                    db::edit_many(&st.db, &ids, &edit, now).await?;
+                    done.extend(&ids);
+                }
+            }
+            BulkAction::LinkAll => {
+                let instances = crate::db::library::list_instances(&st.db).await?;
+                for id in &ids {
+                    links_added += link_everywhere(&st, *id, &instances, now).await?;
+                    done.push(*id);
+                }
             }
         }
-        BulkAction::Edit => {
-            if let Some(e) = &req.edit {
-                let edit = db::BulkEdit {
-                    priority: e.priority,
-                    timeout_s: e.timeout_s,
-                    min_interval_ms: e.min_interval_ms,
-                    max_concurrent: e.max_concurrent,
-                    queries_per_day: e.queries_per_day,
-                    grabs_per_day: e.grabs_per_day,
-                };
-                db::edit_many(&st.db, &ids, &edit, now).await?;
-            }
-        }
-        BulkAction::LinkAll => {
-            let instances = crate::db::library::list_instances(&st.db).await?;
-            for id in &ids {
-                links_added += link_everywhere(&st, *id, &instances, now).await?;
-            }
-        }
+        Ok(())
     }
-    for id in &ids {
+    .await;
+    // What was done is logged and synced to the *arr even when a later write failed: a deleted
+    // indexer must not stay in their lists until some other change asks for a sync.
+    if !done.is_empty() {
+        st.indexers.request_sync();
+    }
+    for id in &done {
         let name = rows.get(id).map(|r| r.name.as_str()).unwrap_or_default();
         audit_ix(&st, &principal, "indexer_bulk", *id, json!({ "action": req.action, "name": name })).await?;
     }
-    st.indexers.request_sync();
+    wrote?;
     Ok(Json(IndexerBulkResult { changed: ids, links_added }))
 }
 

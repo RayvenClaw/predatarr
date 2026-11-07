@@ -92,6 +92,33 @@ describe("client keys page", () => {
     expect(key.closest("dialog")?.textContent ?? "").toContain("/torznab/client/4/");
   });
 
+  it("gives the address below the base path predatarr serves under", async () => {
+    const base = document.createElement("base");
+    base.href = "/predatarr/";
+    document.head.prepend(base);
+    try {
+      mockApi({
+        "GET /client-keys": { status: 200, body: [] },
+        "GET /indexers": { status: 200, body: [indexer()] },
+        "POST /client-keys": { status: 201, body: { client: client(), key: "KEY-SHOWN-ONCE" } },
+      });
+      renderPage(<ClientsPage />);
+      fireEvent.click(
+        (await screen.findAllByRole("button", { name: /Add client/ }))[0] as HTMLElement,
+      );
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "cross-seed" } });
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: "NZBs" }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+      const key = await screen.findByText("KEY-SHOWN-ONCE");
+      expect(key.closest("dialog")?.textContent ?? "").toContain(
+        `${window.location.origin}/predatarr/torznab/client/4/`,
+      );
+    } finally {
+      base.remove();
+    }
+  });
+
   it("makes a new key and deletes a client only after a confirmation", async () => {
     const api = mockApi({
       "GET /client-keys": { status: 200, body: [client()] },

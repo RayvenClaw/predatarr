@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { api, unwrap, type Schemas } from "../../api/client";
+import { api, ApiError, unwrap, type Schemas } from "../../api/client";
 import {
   Alert,
   Button,
@@ -17,6 +17,19 @@ import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
 
 const STATUS = ["two-factor"] as const;
+/** Answers that mean the card is out of date: another tab or an admin changed it meanwhile. */
+const STATE_CHANGED = new Set(["two_factor_on", "two_factor_off", "two_factor_no_setup"]);
+
+/** Refetches the state after such an answer, so the card stops offering the wrong button. */
+function useRefetchOnStale() {
+  const qc = useQueryClient();
+  return (e: unknown) => {
+    if (e instanceof ApiError && STATE_CHANGED.has(e.code)) {
+      void qc.invalidateQueries({ queryKey: STATUS });
+      void qc.invalidateQueries({ queryKey: ["users"] });
+    }
+  };
+}
 /** Fewer than this left is worth a warning. */
 const FEW_CODES = 3;
 /** The server takes a recovery code however it is spaced, up to this length. */
@@ -110,16 +123,21 @@ function SetupDialog({
 }) {
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  const refetchOnStale = useRefetchOnStale();
   const begin = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/auth/2fa/setup", { body: { password } })),
     gcTime: 1_000,
+    onError: refetchOnStale,
     onSettled: () => setPassword(""),
   });
   const enable = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/auth/2fa/enable", { body: { code } })),
     gcTime: 1_000,
     onSuccess: (done) => onEnabled(done.recovery_codes),
-    onError: () => setCode(""),
+    onError: (e) => {
+      setCode("");
+      refetchOnStale(e);
+    },
   });
   const setup = begin.data;
   const formId = "two-factor-setup";
@@ -226,6 +244,7 @@ function ChangeDialog({
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const off = change === "disable";
+  const refetchOnStale = useRefetchOnStale();
   const body = { password, code };
   const run = useMutation({
     mutationFn: async () =>
@@ -236,7 +255,10 @@ function ChangeDialog({
           ),
     gcTime: 1_000,
     onSuccess: onDone,
-    onError: () => setCode(""),
+    onError: (e) => {
+      setCode("");
+      refetchOnStale(e);
+    },
   });
   const formId = "two-factor-change";
 

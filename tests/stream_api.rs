@@ -438,6 +438,11 @@ async fn the_streams_page_shows_streams_and_providers_without_names_or_error_tex
     let live = &s.body["running"][0];
     assert_eq!((live["id"].as_str(), live["phase"].as_str()), (Some(id.as_str()), Some("ready")), "{live}");
     assert_eq!(live["ended_at"], Value::Null, "{live}");
+    // Only its owner can open it in the player; the page links only those.
+    assert_eq!(live["mine"], json!(true), "{live}");
+    let made = r.app.send(post("/api/v1/api-keys", json!({ "name": "script" })).cookie(&r.cookie)).await;
+    let other = r.app.send(get("/api/v1/usenet/status").header("x-api-key", made.body["key"].as_str().unwrap())).await;
+    assert_eq!(other.body["running"][0]["mine"], json!(false), "{}", other.raw);
     let provider = &s.body["providers"][0];
     assert!(provider["throttled"].as_u64().unwrap() >= 1, "{provider}");
     assert!(provider["last_error_at"].is_i64(), "{provider}");
@@ -1968,8 +1973,16 @@ async fn subtitle_files_are_uploaded_converted_saved_listed_and_forgotten() {
     assert_eq!(list.body["subtitles"][0]["id"], sub_id);
     assert_eq!(list.body["subtitles"][0]["cues"][0]["text"], "Hallo <i>Welt</i> &amp; Co");
 
+    // An SDH file comes back marked SDH, under the name it was added with.
+    let sdh = up("Film.2020.en.SDH.srt", srt.as_bytes(), true).await;
+    assert_eq!(sdh.status, StatusCode::OK, "{}", sdh.raw);
+    assert!(sdh.body["name"].as_str().unwrap().contains("SDH"), "{}", sdh.raw);
+    let list = r.get(&format!("/api/v1/stream/{sid}/saved-subtitles")).await;
+    let back = list.body["subtitles"].as_array().unwrap().iter().find(|f| f["id"] == sdh.body["id"]).unwrap();
+    assert_eq!(back["name"], sdh.body["name"]);
+
     // At most eight per entry.
-    for _ in 0..7 {
+    for _ in 0..6 {
         assert_eq!(up("x.de.srt", srt.as_bytes(), true).await.status, StatusCode::OK);
     }
     let full = up("x.de.srt", srt.as_bytes(), true).await;

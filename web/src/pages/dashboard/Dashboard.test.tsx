@@ -326,6 +326,21 @@ describe("dashboard layout", () => {
     expect(names()).toEqual(["inst-2", "inst-1"]);
   });
 
+  it("does not move a card behind the hidden Upcoming card", async () => {
+    // No discovery API answers here, so its card is not shown, but it keeps its place last.
+    two();
+    renderPage(<DashboardPage />);
+    await screen.findByRole("region", { name: "Movies" });
+    fireEvent.click(screen.getByRole("button", { name: "Edit layout" }));
+    const later = screen.getByRole("button", { name: "Move Shows later" });
+    expect(later.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(later);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Move Shows" }), { key: "ArrowRight" });
+    expect(localStorage.getItem(LAYOUT_KEY)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset layout" })).toBeNull();
+    expect(names()).toEqual(["inst-1", "inst-2"]);
+  });
+
   it("sizes a card in columns and pixels, and resets to the default", async () => {
     wideScreen();
     two();

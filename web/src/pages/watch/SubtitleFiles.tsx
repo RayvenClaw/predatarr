@@ -38,6 +38,9 @@ export function SubtitleFiles({
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useId();
+  // Each saved file's own track: names repeat ("English (added)" for every English file), so
+  // switching tracks off by label would hit the others too.
+  const tracks = useRef(new Map<number, TextTrack>());
   const toggle = (next: boolean) => {
     setOpen(next);
     onOpenChange(next);
@@ -59,7 +62,9 @@ export function SubtitleFiles({
       clearInterval(timer);
       savedFiles(id, ctl.signal)
         .then((r) => {
-          for (const f of r.subtitles) if (video) addTrack(video, f, false);
+          for (const f of r.subtitles) {
+            if (video && f.id != null) tracks.current.set(f.id, addTrack(video, f, false));
+          }
           setSaved(r.subtitles);
         })
         .catch(() => {});
@@ -80,8 +85,11 @@ export function SubtitleFiles({
     setNote(null);
     try {
       const f = await upload(id, file, keep && libraryId != null);
-      addTrack(video, f, true);
-      if (f.id != null) setSaved((list) => [...list, f]);
+      const track = addTrack(video, f, true);
+      if (f.id != null) {
+        tracks.current.set(f.id, track);
+        setSaved((list) => [...list, f]);
+      }
       setNote(`Added ${f.name} (${f.cues.length} lines).`);
     } catch (e) {
       setNote(errorMessage(e));
@@ -97,10 +105,9 @@ export function SubtitleFiles({
       await forgetSaved(id, f.id);
       setSaved((list) => list.filter((x) => x.id !== f.id));
       // The track stays on the element until the page is left; it is switched off.
-      const video = videoWithin(wrap.current);
-      for (const t of Array.from(video?.textTracks ?? [])) {
-        if (t.label === f.name) t.mode = "disabled";
-      }
+      const track = tracks.current.get(f.id);
+      if (track) track.mode = "disabled";
+      tracks.current.delete(f.id);
     } catch (e) {
       setNote(errorMessage(e));
     }

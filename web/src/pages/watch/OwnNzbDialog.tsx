@@ -48,8 +48,9 @@ export default function OwnNzbDialog({
   });
   const typedName = name.trim() || undefined;
   const send = () => {
-    if (source === "file" && file) play.mutate({ text: file.text, name: typedName ?? file.name });
-    else if (source === "text") play.mutate({ text, name: typedName });
+    if (source === "file" && file) {
+      play.mutate({ text: file.text, name: typedName ?? (file.name || undefined) });
+    } else if (source === "text") play.mutate({ text, name: typedName });
     else if (source === "address") {
       play.mutate({ url: url.trim(), proxy: proxy ? Number(proxy) : undefined, name: typedName });
     }
@@ -70,16 +71,21 @@ export default function OwnNzbDialog({
     setFile(read);
     return read;
   };
-  // A dropped file plays at once; one that cannot be read leaves the dialog open with the reason.
-  const started = useRef(false);
+  // A dropped file plays at once; one that cannot be read leaves the dialog open with the reason,
+  // and the next file dropped on the page while it is open is taken the same way.
+  const started = useRef<File | null>(null);
   useEffect(() => {
-    if (!dropped || started.current) return;
-    started.current = true;
+    if (!dropped || started.current === dropped) return;
+    started.current = dropped;
+    setSource("file");
+    setReadError(null);
     void readNzbFile(dropped).then((read) => {
-      if (typeof read === "string") setReadError(read);
-      else {
+      if (typeof read === "string") {
+        setFile(null);
+        setReadError(read);
+      } else {
         setFile(read);
-        play.mutate({ text: read.text, name: read.name });
+        play.mutate({ text: read.text, name: read.name || undefined });
       }
     });
   }, [dropped, play]);

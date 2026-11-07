@@ -180,7 +180,8 @@ function Providers({ status }: { status: Status }) {
 }
 
 function Fetch({ f }: { f: NonNullable<Status["fetch"]> }) {
-  const asked = f.fetched + f.cache_hits;
+  // Every article asked for ends in one of these: a failed one was asked for too.
+  const asked = f.fetched + f.cache_hits + f.missing + f.unavailable;
   return (
     <Tiles label="Articles since the connections were made">
       <Tile
@@ -246,7 +247,12 @@ function Running({ rows }: { rows: Row[] }) {
               {rows.map((r) => (
                 <tr key={r.id}>
                   <td>
-                    <Link to={`/watch/${r.id}`}>{PHASE[r.phase] ?? r.phase}</Link>
+                    {/* Another user's stream does not open in this player. */}
+                    {r.mine ? (
+                      <Link to={`/watch/${r.id}`}>{PHASE[r.phase] ?? r.phase}</Link>
+                    ) : (
+                      (PHASE[r.phase] ?? r.phase)
+                    )}
                   </td>
                   <td>
                     <RelTime at={r.created_at} />

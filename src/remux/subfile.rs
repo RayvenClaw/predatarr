@@ -104,9 +104,14 @@ pub fn parse_upload(name: &str, bytes: &[u8]) -> Result<(Vec<SideCue>, Guess), S
     Ok((cues, guess(name, None)))
 }
 
-/// A stored file, whose name is gone: its first lines say what it is.
+/// A stored file, whose name is gone: its first lines say what it is. An upload is read by its
+/// name, so a kept file whose first lines say nothing (a long comment before the first cue) is
+/// read as each format in turn: refusing it here would hide it while it still takes a slot.
 pub fn parse_any(bytes: &[u8]) -> Result<Vec<SideCue>, SubError> {
-    parse(bytes, sniff(&decode(bytes)).ok_or(SubError::Format)?)
+    match sniff(&decode(bytes)) {
+        Some(format) => parse(bytes, format),
+        None => parse(bytes, SubFormat::Srt).or_else(|_| parse(bytes, SubFormat::Ass)),
+    }
 }
 
 /// Which format a file is by its first lines, for an upload whose name lies or is missing.
@@ -326,6 +331,19 @@ pub fn guess(path: &str, video_stem: Option<&str>) -> Guess {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_kept_file_is_read_even_when_its_first_lines_say_nothing() {
+        let note = "x".repeat(5000);
+        let srt = format!("{note}\n\n1\n00:00:01,000 --> 00:00:02,000\nHello\n");
+        assert_eq!(sniff(&srt), None);
+        assert_eq!(parse_any(srt.as_bytes()).unwrap()[0].text, "Hello");
+        let ass = format!(
+            "; {note}\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,Hi\n"
+        );
+        assert_eq!(parse_any(ass.as_bytes()).unwrap()[0].text, "Hi");
+        assert!(matches!(parse_any(note.as_bytes()), Err(SubError::NoCues)));
+    }
 
     #[test]
     fn srt_cues_are_read_cleaned_and_sorted() {

@@ -210,6 +210,7 @@ export function DashboardPage() {
   const { cards, setGrid, item, customized, reset } = useArrange(
     [...byCard.keys(), "discovery"],
     editing,
+    discoveryShown ? [] : ["discovery"],
   );
   const hasCards = !!instances.data?.length;
   const [guideHidden, hideGuide] = useGuideHidden();
@@ -284,17 +285,16 @@ export function DashboardPage() {
           className={cx(s.grid, s.instances, editing && s.editing)}
           style={{ "--card-min": `${CARD_MIN_REM}rem` } as CSSProperties}
         >
-          {cards.map((card, index) => {
+          {cards.map((card) => {
             // Next to the instances by default, so a wide screen fills the free columns instead
             // of starting a row of its own below them.
             if (card.id === "discovery") {
-              return discoveryShown ? item(card, index, "Upcoming", <DiscoveryCard />) : null;
+              return discoveryShown ? item(card, "Upcoming", <DiscoveryCard />) : null;
             }
             const inst = byCard.get(card.id);
             if (!inst) return null;
             return item(
               card,
-              index,
               inst.name,
               <InstanceCard
                 inst={inst}

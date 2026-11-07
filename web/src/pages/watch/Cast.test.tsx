@@ -125,3 +125,42 @@ describe("external desktop players", () => {
     expect(screen.queryByRole("menuitem", { name: /Download a playlist/ })).toBeNull();
   });
 });
+
+describe("while on a TV", () => {
+  it("keeps the TV's link when the menu opens again, so the TV does not start over", async () => {
+    let n = 0;
+    const api = mockApi({
+      "POST /stream/s1/cast": () => {
+        n += 1;
+        return { status: 200, body: { ...LINK, url: LINK.url.replace("/ab/", `/ab${n}/`) } };
+      },
+    });
+    const view = menu();
+    const caster = view.container.querySelector("video") as HTMLVideoElement;
+    caster.play = vi.fn().mockResolvedValue(undefined);
+    const trigger = screen.getByRole("button", { name: "Play on another screen" });
+    fireEvent.click(trigger);
+    await screen.findByRole("menuitem", { name: "Copy link for a player app" });
+    const first = caster.getAttribute("src");
+    expect(first).toContain("/ab1/");
+    // Safari's AirPlay says the element now plays on a TV.
+    Object.defineProperty(caster, "webkitCurrentPlaybackTargetIsWireless", {
+      configurable: true,
+      value: true,
+    });
+    fireEvent(caster, new Event("webkitcurrentplaybacktargetiswirelesschanged"));
+    await waitFor(() => expect(trigger.textContent).toBe("On TV"));
+    fireEvent.click(trigger);
+    fireEvent.click(trigger);
+    await waitFor(() => expect(api.find("POST", "/stream/s1/cast")).toHaveLength(2));
+    await screen.findByRole("menuitem", { name: "Copy link for a player app" });
+    expect(caster.getAttribute("src")).toBe(first);
+    // Back on this screen, the next cast takes the newest link.
+    Object.defineProperty(caster, "webkitCurrentPlaybackTargetIsWireless", {
+      configurable: true,
+      value: false,
+    });
+    fireEvent(caster, new Event("webkitcurrentplaybacktargetiswirelesschanged"));
+    await waitFor(() => expect(caster.getAttribute("src")).toContain("/ab2/"));
+  });
+});

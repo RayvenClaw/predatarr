@@ -534,7 +534,7 @@ async fn user_command(command: UserCommand) -> Result<()> {
             eprintln!("Password changed for `{}`; {revoked} session(s) revoked.", user.username);
         }
         UserCommand::List => {
-            for u in db_auth::list_users(&pool).await? {
+            for u in db_auth::list_users(&pool, predatarr::now(), http::auth::SESSION_IDLE_SECS).await? {
                 let last = u.last_login_at.and_then(predatarr::date::format_rfc3339).unwrap_or_else(|| "never".into());
                 println!(
                     "{}\tlast sign-in {}\ttwo-factor {}\t{} session(s)",

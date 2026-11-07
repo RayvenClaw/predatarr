@@ -9,9 +9,15 @@ use predatarr::secrets::SecretKey;
 use serde_json::{Value, json};
 
 /// The code an authenticator app would show now for a base32 secret. Written here independently
-/// of the module under test (RFC 6238).
+/// of the module under test (RFC 6238). In the last 3 seconds of a step it first waits for the
+/// next one: the server accepts one step either side, so a code of the previous step computed at
+/// 29.9 s was refused once the request reached the server in the step after (CI run #101).
 fn code_for(base32: &str, offset_steps: i64) -> String {
     use hmac::{Hmac, KeyInit, Mac};
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 30_000;
+    if ms >= 27_000 {
+        std::thread::sleep(std::time::Duration::from_millis(30_050 - ms as u64));
+    }
     let mut secret = Vec::new();
     let (mut buffer, mut bits) = (0u64, 0);
     for c in base32.bytes() {
@@ -278,4 +284,82 @@ async fn a_second_setup_cannot_replace_an_enabled_secret() {
     let (cookie, ..) = enrolled(&app).await;
     let r = app.send(post("/api/v1/auth/2fa/setup", json!({ "password": PASSWORD })).cookie(&cookie)).await;
     assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "two_factor_on"));
+}
+
+/// Two tabs: the code is for the first setup's secret, and the second setup replaces that secret
+/// while the code is checked. The replaced secret must not be turned on, or the app the user
+/// scanned never matches again.
+#[tokio::test]
+async fn a_code_for_a_replaced_setup_turns_nothing_on() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    app.add_user("admin", PASSWORD).await;
+    let cookie = app.login().await;
+    let (first, _) = begin(&app, &cookie).await;
+    // Holding the write lock parks the enable after its check, right before it writes.
+    let mut tx = predatarr::db::begin_write(&app.state.db).await.unwrap();
+    let enable = app.send(post("/api/v1/auth/2fa/enable", json!({ "code": code_for(&first, 0) })).cookie(&cookie));
+    let replace = async {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        sqlx::query("UPDATE user_totp SET secret = x'00'").execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let (r, ()) = tokio::join!(enable, replace);
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "two_factor_no_setup"), "{}", r.raw);
+    let on: Option<i64> =
+        sqlx::query_scalar("SELECT enabled_at FROM user_totp").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(on, None, "the replaced secret stays off");
+}
+
+#[tokio::test]
+async fn a_password_change_during_the_check_starts_no_challenge() {
+    // On a file: readers then pass a held write lock, which only the sign-in's write waits for.
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    app.add_user("admin", PASSWORD).await;
+    enrolled(&app).await;
+    // Holding the write lock parks the sign-in right before it stores its challenge.
+    let mut tx = predatarr::db::begin_write(&app.state.db).await.unwrap();
+    let sign_in = app.send(post("/api/v1/auth/login", json!({ "username": "admin", "password": PASSWORD })));
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        let hash = predatarr::users::hash_password("a brand new passphrase");
+        sqlx::query(r#"UPDATE "user" SET password_hash = ? WHERE username = 'admin'"#)
+            .bind(hash)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM login_challenge").execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let (r, ()) = tokio::join!(sign_in, change);
+    assert_eq!((r.status, r.code()), (StatusCode::UNAUTHORIZED, "invalid_credentials"), "{}", r.raw);
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM login_challenge").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(left, 0, "no challenge outlives the old password");
+}
+
+#[tokio::test]
+async fn a_new_password_ends_sign_ins_waiting_for_a_code() {
+    let app = app_with_user(&[]).await;
+    let (cookie, secret, codes) = enrolled(&app).await;
+
+    // Someone with the old password got as far as the code; the owner then changes it.
+    let c = challenge(&app).await;
+    let change = json!({ "current_password": PASSWORD, "new_password": "a brand new passphrase" });
+    let r = app.send(post("/api/v1/auth/password", change).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    assert_eq!(answer(&app, &c, &code_for(&secret, 0)).await.code(), "two_factor_expired");
+
+    // The same when an admin resets it from the users list.
+    let r = app
+        .send(post("/api/v1/auth/login", json!({ "username": "admin", "password": "a brand new passphrase" })))
+        .await;
+    assert_eq!(r.status, StatusCode::ACCEPTED, "{:?}", r.body);
+    let c = r.body["challenge"].as_str().unwrap().to_owned();
+    let id: i64 =
+        sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = 'admin'"#).fetch_one(&app.state.db).await.unwrap();
+    let reset = json!({ "password": "yet another passphrase" });
+    let r = app.send(patch(&format!("/api/v1/users/{id}"), reset).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    assert_eq!(answer(&app, &c, &codes[0]).await.code(), "two_factor_expired");
 }

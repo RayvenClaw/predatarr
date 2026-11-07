@@ -69,38 +69,57 @@ pub async fn insert_user(
     Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
 }
 
+/// Set a new password and drop the user's pending two-factor sign-ins: a challenge was earned
+/// with the old password, so it must not outlive it.
 pub async fn set_password(db: &SqlitePool, user_id: i64, password_hash: &str) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
     sqlx::query(r#"UPDATE "user" SET password_hash = ? WHERE id = ?"#)
         .bind(password_hash)
         .bind(user_id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    sqlx::query("DELETE FROM login_challenge WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
+    tx.commit().await
 }
 
+/// Who a new session is for, and what the sign-in checked: the session opens only while the user
+/// still has that password hash, and, for a sign-in without a code, still has no second factor on.
+/// A password change, a reset or turning two-factor on while the check ran wins over it.
+pub struct NewSession<'a> {
+    pub user_id: i64,
+    pub password_hash: &'a str,
+    pub without_second_factor: bool,
+}
+
+/// Opens a session; `None` when the user changed (or lost) what the sign-in was checked against.
 pub async fn insert_session(
     db: &SqlitePool,
     token_sha256: &[u8; 32],
-    user_id: i64,
+    who: &NewSession<'_>,
     now: i64,
     expires_at: i64,
     ip: Option<&str>,
     device: Option<&str>,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Option<i64>, sqlx::Error> {
     let res = sqlx::query(
-        "INSERT INTO session (token_sha256, user_id, created_at, last_seen_at, expires_at, ip, device)
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        r#"INSERT INTO session (token_sha256, user_id, created_at, last_seen_at, expires_at, ip, device)
+           SELECT ?, u.id, ?, ?, ?, ?, ? FROM "user" u
+           WHERE u.id = ? AND u.password_hash = ?
+             AND (? = 0 OR NOT EXISTS (
+               SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled_at IS NOT NULL))"#,
     )
     .bind(&token_sha256[..])
-    .bind(user_id)
     .bind(now)
     .bind(now)
     .bind(expires_at)
     .bind(ip)
     .bind(device)
+    .bind(who.user_id)
+    .bind(who.password_hash)
+    .bind(who.without_second_factor)
     .execute(db)
     .await?;
-    Ok(res.last_insert_rowid())
+    Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
 }
 
 type SessionTuple = (i64, i64, String, i64, i64, i64, Option<String>, Option<String>);
@@ -147,12 +166,16 @@ pub async fn touch_session(db: &SqlitePool, id: i64, now: i64) -> Result<(), sql
     Ok(())
 }
 
-pub async fn list_sessions(db: &SqlitePool) -> Result<Vec<SessionRow>, sqlx::Error> {
+/// Sessions that still sign someone in: run-out ones wait for the hourly purge, but are gone.
+pub async fn list_sessions(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec<SessionRow>, sqlx::Error> {
     let rows: Vec<SessionTuple> = sqlx::query_as(
         r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at, s.ip, s.device
            FROM session s JOIN "user" u ON u.id = s.user_id
+           WHERE s.expires_at > ? AND s.last_seen_at > ?
            ORDER BY s.last_seen_at DESC LIMIT 1000"#,
     )
+    .bind(now)
+    .bind(now - idle_secs)
     .fetch_all(db)
     .await?;
     Ok(rows.into_iter().map(session_row).collect())
@@ -239,8 +262,12 @@ pub async fn list_api_keys(db: &SqlitePool) -> Result<Vec<ApiKeyRow>, sqlx::Erro
         .collect())
 }
 
+/// Revoke a key and drop its playback positions: SQLite may hand the id to the next key.
 pub async fn delete_api_key(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
-    let res = sqlx::query("DELETE FROM api_key WHERE id = ?").bind(id).execute(db).await?;
+    let mut tx = super::begin_write(db).await?;
+    let res = sqlx::query("DELETE FROM api_key WHERE id = ?").bind(id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM stream_position WHERE actor = ?").bind(format!("api_key:{id}")).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(res.rows_affected() > 0)
 }
 
@@ -418,17 +445,21 @@ pub async fn reserve_totp_guess(
 pub async fn enable_totp(
     db: &SqlitePool,
     user_id: i64,
+    secret: &[u8],
     step: i64,
     code_tags: &[String],
     now: i64,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
+    // Only the secret the code was checked against: a setup started meanwhile replaced it.
     let res = sqlx::query(
-        "UPDATE user_totp SET enabled_at = ?, last_step = ?, failed = 0 WHERE user_id = ? AND enabled_at IS NULL",
+        "UPDATE user_totp SET enabled_at = ?, last_step = ?, failed = 0
+         WHERE user_id = ? AND enabled_at IS NULL AND secret = ?",
     )
     .bind(now)
     .bind(step)
     .bind(user_id)
+    .bind(secret)
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() != 1 {
@@ -487,19 +518,26 @@ pub async fn take_recovery_code(db: &SqlitePool, id: i64) -> Result<bool, sqlx::
     Ok(res.rows_affected() == 1)
 }
 
+/// Starts a two-factor sign-in, only while the user still has the password hash it was checked
+/// against: a challenge must not outlive the password that earned it. False when it did not start.
 pub async fn insert_challenge(
     db: &SqlitePool,
     token_sha256: &[u8; 32],
     user_id: i64,
+    password_hash: &str,
     expires_at: i64,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO login_challenge (token_sha256, user_id, expires_at) VALUES (?, ?, ?)")
-        .bind(&token_sha256[..])
-        .bind(user_id)
-        .bind(expires_at)
-        .execute(db)
-        .await?;
-    Ok(())
+) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        r#"INSERT INTO login_challenge (token_sha256, user_id, expires_at)
+           SELECT ?, id, ? FROM "user" WHERE id = ? AND password_hash = ?"#,
+    )
+    .bind(&token_sha256[..])
+    .bind(expires_at)
+    .bind(user_id)
+    .bind(password_hash)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() == 1)
 }
 
 /// The user waiting behind a challenge that has not run out.
@@ -557,13 +595,16 @@ pub struct UserInfoRow {
     pub sessions: i64,
 }
 
-pub async fn list_users(db: &SqlitePool) -> Result<Vec<UserInfoRow>, sqlx::Error> {
+/// Users with their live sessions counted, as `list_sessions` lists them.
+pub async fn list_users(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec<UserInfoRow>, sqlx::Error> {
     let rows: Vec<(i64, String, i64, Option<i64>, bool, i64)> = sqlx::query_as(
         r#"SELECT u.id, u.username, u.created_at, u.last_login_at,
                   EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled_at IS NOT NULL),
-                  (SELECT COUNT(*) FROM session s WHERE s.user_id = u.id)
+                  (SELECT COUNT(*) FROM session s WHERE s.user_id = u.id AND s.expires_at > ?1 AND s.last_seen_at > ?2)
            FROM "user" u ORDER BY u.username COLLATE NOCASE LIMIT 1000"#,
     )
+    .bind(now)
+    .bind(now - idle_secs)
     .fetch_all(db)
     .await?;
     Ok(rows
@@ -593,13 +634,32 @@ pub enum Renamed {
     Taken,
 }
 
+/// Rename the user. Playback positions are kept under `user:<name>`, so they move with the name;
+/// anything still stored under the new name belonged to an earlier user of that name and goes.
 pub async fn rename_user(db: &SqlitePool, id: i64, new_name: &str) -> Result<Renamed, sqlx::Error> {
-    match sqlx::query(r#"UPDATE "user" SET username = ? WHERE id = ?"#).bind(new_name).bind(id).execute(db).await {
-        Ok(r) if r.rows_affected() == 1 => Ok(Renamed::Done),
-        Ok(_) => Ok(Renamed::Missing),
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Ok(Renamed::Taken),
-        Err(e) => Err(e),
+    let mut tx = super::begin_write(db).await?;
+    let old: Option<String> =
+        sqlx::query_scalar(r#"SELECT username FROM "user" WHERE id = ?"#).bind(id).fetch_optional(&mut *tx).await?;
+    let Some(old) = old else {
+        return Ok(Renamed::Missing);
+    };
+    match sqlx::query(r#"UPDATE "user" SET username = ? WHERE id = ?"#).bind(new_name).bind(id).execute(&mut *tx).await
+    {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Ok(Renamed::Taken),
+        Err(e) => return Err(e),
     }
+    let (from, to) = (format!("user:{old}"), format!("user:{new_name}"));
+    if from != to {
+        sqlx::query("DELETE FROM stream_position WHERE actor = ?").bind(&to).execute(&mut *tx).await?;
+        sqlx::query("UPDATE stream_position SET actor = ? WHERE actor = ?")
+            .bind(&to)
+            .bind(&from)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(Renamed::Done)
 }
 
 /// What deleting a user came to.
@@ -612,19 +672,26 @@ pub enum Deleted {
 }
 
 /// Delete the user. Their sessions, two-factor secret, recovery codes and pending challenges go
-/// with them (`ON DELETE CASCADE`). The last-user check and the delete are one statement, so two
+/// with them (`ON DELETE CASCADE`), their playback positions by name. The last-user check and the delete are one statement, so two
 /// deletes racing cannot both pass it.
 pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
-    let exists: Option<i64> =
-        sqlx::query_scalar(r#"SELECT 1 FROM "user" WHERE id = ?"#).bind(id).fetch_optional(&mut *tx).await?;
-    if exists.is_none() {
+    let name: Option<String> =
+        sqlx::query_scalar(r#"SELECT username FROM "user" WHERE id = ?"#).bind(id).fetch_optional(&mut *tx).await?;
+    let Some(name) = name else {
         return Ok(Deleted::Missing);
-    }
+    };
     let res = sqlx::query(r#"DELETE FROM "user" WHERE id = ? AND (SELECT COUNT(*) FROM "user") > 1"#)
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    if res.rows_affected() == 1 {
+        // A new user of the same name must not find this one's watch history.
+        sqlx::query("DELETE FROM stream_position WHERE actor = ?")
+            .bind(format!("user:{name}"))
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await?;
     Ok(if res.rows_affected() == 1 { Deleted::Done } else { Deleted::Last })
 }

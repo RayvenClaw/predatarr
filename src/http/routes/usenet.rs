@@ -118,7 +118,7 @@ pub async fn set_quota(
         crate::now(),
         &principal.actor(),
         "usenet_provider_quota_set",
-        Some(&id.to_string()),
+        Some(&format!("usenet_provider:{id}")),
         json!({ "gb": req.gb, "days": req.days }),
     )
     .await?;

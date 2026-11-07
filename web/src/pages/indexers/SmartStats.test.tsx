@@ -140,6 +140,24 @@ describe("answer statistics page", () => {
     await waitFor(() => expect(screen.queryByRole("table", { name: "By instance" })).toBeNull());
   });
 
+  it("leaves out an indexer or instance from the address that no longer exists", async () => {
+    const api = mockApi({
+      ...lists,
+      "GET /indexers/answers": (c) =>
+        c.url.searchParams.has("indexer") || c.url.searchParams.has("instance")
+          ? { status: 404, body: apiError("not_found") }
+          : { status: 200, body: answers() },
+    });
+    // A bookmark from before indexer 7 and instance 9 were deleted.
+    renderPage(<SmartStatsPage />, { path: "/smart-indexing/stats?indexer=7&instance=9" });
+    expect(await screen.findByRole("list", { name: "Answer totals" })).toBeTruthy();
+    const last = api.calls.filter((c) => c.path === "/indexers/answers").at(-1);
+    expect(last?.url.searchParams.toString()).toBe("hours=24");
+    // A range press writes the address afresh, without them.
+    fireEvent.click(screen.getByRole("button", { name: /3 days/ }));
+    await waitFor(() => expect(currentLocation()).toBe("/smart-indexing/stats?hours=72"));
+  });
+
   it("says when nothing was answered yet", async () => {
     mockApi({
       ...lists,

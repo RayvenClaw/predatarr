@@ -174,3 +174,26 @@ async fn a_refused_key_is_tried_again_later_not_never() {
         .unwrap();
     assert_eq!(n, 0);
 }
+
+#[tokio::test]
+async fn a_bulk_delete_that_fails_part_way_still_logs_what_it_deleted() {
+    let s = setup().await;
+    let a = add(&s, "a").await;
+    let b = add(&s, "b").await;
+    let c = add(&s, "c").await;
+    // The third delete fails (as a busy or full disk would).
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "CREATE TRIGGER fail_third BEFORE DELETE ON indexer WHEN old.id = {c} BEGIN SELECT RAISE(ABORT, 'x'); END"
+    )))
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+    let r = bulk(&s, json!({ "ids": [a, b, c], "action": "delete" })).await;
+    assert_eq!(r.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", r.raw);
+    let logged: Vec<String> =
+        sqlx::query_scalar("SELECT target FROM audit WHERE action = 'indexer_bulk' ORDER BY target")
+            .fetch_all(&s.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(logged, [format!("indexer:{a}"), format!("indexer:{b}")], "each delete that happened is logged");
+}

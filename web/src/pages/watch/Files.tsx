@@ -166,8 +166,10 @@ export function FileBrowser({ info }: { info: StreamInfo }) {
     queryKey: filesKey(info.id),
     queryFn: ({ signal }) =>
       unwrap(api.GET("/api/v1/stream/{id}/files", { params: { path: { id: info.id } }, signal })),
-    // The names of a release do not change while the stream lives.
+    // The names of a release do not change while the stream lives, but its marks and resume
+    // points do while a video plays: read them again whenever the list comes back.
     staleTime: Infinity,
+    refetchOnMount: "always",
   });
   const [picture, setPicture] = useState<number | null>(null);
   const [book, setBook] = useState<Entry | null>(null);
@@ -179,13 +181,14 @@ export function FileBrowser({ info }: { info: StreamInfo }) {
     onSuccess: (next) => queryClient.setQueryData<StreamInfo>(streamKey(info.id), next),
   });
 
-  // The mark goes to the server and into the list at once; the position stays as it is.
+  // The mark goes to the server and into the list at once. It sends no seconds: the list may be
+  // older than a place the player saved since, here or on another device, and the server keeps that.
   const mark = useMutation({
     mutationFn: ({ e, watched }: { e: Entry; watched: boolean }) =>
       unwrap(
         api.PUT("/api/v1/positions/{key}", {
           params: { path: { key: e.resume_key } },
-          body: { seconds: e.resume_seconds, watched },
+          body: { watched },
         }),
       ),
     onSuccess: (_, { e, watched }) =>

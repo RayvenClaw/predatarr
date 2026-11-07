@@ -25263,9 +25263,6 @@
       },
       "PositionIn": {
         "type": "object",
-        "required": [
-          "seconds"
-        ],
         "properties": {
           "duration": {
             "type": [
@@ -25284,9 +25281,12 @@
             "description": "The library entry being watched, to show progress there. Ignored when there is no such entry."
           },
           "seconds": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Seconds into the release; 0 clears it on every device."
+            "description": "Seconds into the release; 0 clears it on every device. Absent: keep the saved place (a\nwatched mark from a list read earlier must not put back a place saved since)."
           },
           "watched": {
             "type": [
@@ -30312,7 +30312,8 @@
           "id",
           "phase",
           "created_at",
-          "bytes_read"
+          "bytes_read",
+          "mine"
         ],
         "properties": {
           "bytes_read": {
@@ -30361,6 +30362,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "Started by whoever asks: only those open in the player, every other answers not found."
           },
           "packing": {
             "type": [

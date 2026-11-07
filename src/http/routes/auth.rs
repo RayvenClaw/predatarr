@@ -153,17 +153,16 @@ pub async fn login(
     };
     attempt.succeeded();
 
-    if let Some(challenge) = two_factor::begin_challenge(&st, user.id, now).await? {
+    if let Some(challenge) = two_factor::begin_challenge(&st, user.id, &user.password_hash, now).await? {
         return Ok((StatusCode::ACCEPTED, Json(challenge)).into_response());
     }
-    establish_session(&st, user.id, user.username, ip, &headers, None, now).await
+    establish_session(&st, &user, ip, &headers, None, now).await
 }
 
 /// Open a session for a user who passed every check, and audit how.
 pub(super) async fn establish_session(
     st: &AppState,
-    user_id: i64,
-    username: String,
+    user: &db::UserRow,
     ip: std::net::IpAddr,
     headers: &HeaderMap,
     second_factor: Option<&str>,
@@ -171,24 +170,33 @@ pub(super) async fn establish_session(
 ) -> Result<Response, ApiError> {
     let token = Zeroizing::new(random_token());
     let device = device_name(headers.get(USER_AGENT).and_then(|v| v.to_str().ok()));
-    db::insert_session(
+    // The user as the check saw them: a password change, a reset or two-factor turned on since wins.
+    let who = db::NewSession {
+        user_id: user.id,
+        password_hash: &user.password_hash,
+        without_second_factor: second_factor.is_none(),
+    };
+    let opened = db::insert_session(
         &st.db,
         &sha256(token.as_bytes()),
-        user_id,
+        &who,
         now,
         now + SESSION_ABSOLUTE_SECS,
         Some(&ip.to_string()),
         device.as_deref(),
     )
     .await?;
-    db::touch_login(&st.db, user_id, now).await?;
+    if opened.is_none() {
+        return Err(if second_factor.is_some() { ApiError::TWO_FACTOR_EXPIRED } else { ApiError::INVALID_CREDENTIALS });
+    }
+    db::touch_login(&st.db, user.id, now).await?;
     let mut detail = json!({ "ip": ip.to_string() });
     if let Some(factor) = second_factor {
         detail["second_factor"] = json!(factor);
     }
-    db::audit(&st.db, now, &format!("user:{username}"), "login", None, detail).await?;
+    db::audit(&st.db, now, &format!("user:{}", user.username), "login", None, detail).await?;
 
-    let me = Me { kind: PrincipalKind::User, name: username };
+    let me = Me { kind: PrincipalKind::User, name: user.username.clone() };
     Ok(([(SET_COOKIE, session_cookie(st, &token, SESSION_ABSOLUTE_SECS))], Json(me)).into_response())
 }
 

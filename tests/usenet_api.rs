@@ -380,7 +380,11 @@ async fn a_provider_quota_is_set_checked_audited_and_listed() {
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     let anon = c.app.send(req(Method::PUT, &path).body(json!({ "gb": 1, "days": 1 }).to_string())).await;
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
-    assert!(c.get("/api/v1/audit").await.raw.contains("usenet_provider_quota_set"));
+    let audit = c.get("/api/v1/audit").await;
+    let rows = audit.body.as_array().expect("audit rows");
+    let quota = rows.iter().find(|r| r["action"] == "usenet_provider_quota_set").expect("quota audited");
+    // Named like every other provider entry, so the audit table says "Usenet provider".
+    assert_eq!(quota["target"].as_str(), Some(format!("usenet_provider:{id}").as_str()), "{quota}");
 }
 
 #[tokio::test]

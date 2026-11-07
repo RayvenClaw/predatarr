@@ -4,7 +4,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { api, unwrap, type Schemas } from "../../api/client";
+import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
 import {
   Button,
   Card,
@@ -240,7 +240,8 @@ function KeyDialog({
   made: { client: Client; key: string };
   onClose: () => void;
 }) {
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  // Below <base href>: predatarr may serve under a base path, /torznab included.
+  const origin = baseUrl();
   return (
     <Modal
       open

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useInstances } from "../../api/queries";
 import { InstanceSelect } from "../../components/InstanceSelect";
 import { Link, useSearchParams } from "react-router";
 import { RangePicker } from "../../components/RangePicker";
@@ -245,9 +246,19 @@ function GroupTable({
 
 export function SmartStatsPage() {
   const [params, setParams] = useSearchParams();
-  const f = parseAnswers(params);
-  const answers = useIndexerAnswers(f);
   const indexers = useIndexers();
+  const instances = useInstances();
+  // An id from an old address whose indexer or instance was deleted would answer 404 for good,
+  // and its select would show "All" with no way to pick it: it is left out once the lists are in.
+  const known = (id: number | null, list: { id: number }[] | undefined) =>
+    id === null || !list || list.some((x) => x.id === id) ? id : null;
+  const parsed = parseAnswers(params);
+  const f = {
+    ...parsed,
+    instance: known(parsed.instance, instances.data),
+    indexer: known(parsed.indexer, indexers.data),
+  };
+  const answers = useIndexerAnswers(f);
   // A new entry, as on History, so each Back undoes one change; none for a press that changes
   // nothing.
   const set = (next: Partial<typeof f>) => {

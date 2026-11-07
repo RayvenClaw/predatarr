@@ -3,6 +3,7 @@ import { useState, type FormEvent } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { Button, Card, Chip, ErrorState, ErrorText, Field, Loading, ui } from "../../components/ui";
 import { plural } from "../../lib/format";
+import { useServerDraft } from "../../lib/hooks";
 import { wholeText } from "../indexers/queries";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
@@ -104,7 +105,7 @@ function fieldError(value: string, min: number, max: number): string | undefined
 
 function RetentionForm({ current }: { current: Retention }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState(() => toDraft(current));
+  const [draft, setDraft] = useServerDraft(current, toDraft);
   const [touched, setTouched] = useState(false);
   const errors = Object.fromEntries(
     FIELDS.map((f) => [f.key, fieldError(draft[f.key], f.min, f.max)]),

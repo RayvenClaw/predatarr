@@ -55,6 +55,21 @@ describe("Users card", () => {
     ).toBeNull();
   });
 
+  it("says what a new password signs out: yours keeps this session", async () => {
+    mockApi({ "GET /users": { status: 200, body: USERS } });
+    renderPage(<UsersCard />);
+    const table = await screen.findByRole("table", { name: "Users" });
+    const hint = async (row: number, want: string) => {
+      fireEvent.click(within(rowAt(table, row)).getByRole("button", { name: "Reset password" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(want)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await hint(1, "Your other sessions are signed out; this one stays.");
+    await hint(2, "The user is signed out everywhere.");
+  });
+
   it("adds a user after checking the name and password", async () => {
     const api = mockApi({
       "GET /users": { status: 200, body: USERS },

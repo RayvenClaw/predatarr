@@ -57,7 +57,11 @@ interface Drag {
  * The dashboard grid's arrangement: its cards in order, and while `editing` the controls that
  * move and size them. A drag shows its result as it goes and is saved when the pointer lets go.
  */
-export function useArrange(ids: string[], editing: boolean) {
+/**
+ * Arranging the cards `ids`. Those in `hidden` keep their place but are not on screen, so a
+ * move steps over them: otherwise "later" could put a card behind one nobody sees.
+ */
+export function useArrange(ids: string[], editing: boolean, hidden: readonly string[] = []) {
   const layout = useDashboardLayout(ids);
   const [grid, setGrid] = useState<HTMLDivElement | null>(null);
   const columns = useColumns(grid);
@@ -166,11 +170,19 @@ export function useArrange(ids: string[], editing: boolean) {
     });
   }
 
-  function onHandleKey(id: string, index: number, e: KeyboardEvent<HTMLElement>) {
+  const shown = cards.filter((c) => !hidden.includes(c.id));
+  /** Where `id` lands one shown card earlier (-1) or later (1); undefined at either end. */
+  function step(id: string, by: number): number | undefined {
+    const next = shown[shown.findIndex((c) => c.id === id) + by];
+    return next ? cards.findIndex((c) => c.id === next.id) : undefined;
+  }
+
+  function onHandleKey(id: string, e: KeyboardEvent<HTMLElement>) {
     const by = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key];
     if (!by) return;
     e.preventDefault();
-    commit(moveTo(cards, id, index + by), id, "handle");
+    const to = step(id, by);
+    if (to !== undefined) commit(moveTo(cards, id, to), id, "handle");
   }
 
   function onGripKey(card: CardLayout, span: number, e: KeyboardEvent<HTMLElement>) {
@@ -191,12 +203,12 @@ export function useArrange(ids: string[], editing: boolean) {
    * One card in the grid: `children` sized and placed as the layout says, and while editing the
    * controls to move and size it. `name` says which card they are for.
    */
-  function item(card: CardLayout, index: number, name: string, children: ReactNode) {
+  function item(card: CardLayout, name: string, children: ReactNode) {
     const span = Math.min(card.cols, columns);
     const style: CSSProperties = {};
     if (span > 1) style.gridColumn = `span ${span}`;
     if (card.height !== undefined) style.height = `${card.height}px`;
-    const last = index === cards.length - 1;
+    const [earlier, later] = [step(card.id, -1), step(card.id, 1)];
     const button = (
       control: string,
       label: string,
@@ -239,15 +251,15 @@ export function useArrange(ids: string[], editing: boolean) {
               aria-describedby="arrange-hint"
               aria-keyshortcuts="ArrowLeft ArrowRight"
               onPointerDown={(e) => startMove(card.id, e)}
-              onKeyDown={(e) => onHandleKey(card.id, index, e)}
+              onKeyDown={(e) => onHandleKey(card.id, e)}
             >
               <span aria-hidden>⠿</span>
             </button>
-            {button("earlier", `Move ${name} earlier`, "←", index === 0, () =>
-              commit(moveTo(cards, card.id, index - 1), card.id, "earlier"),
+            {button("earlier", `Move ${name} earlier`, "←", earlier === undefined, () =>
+              commit(moveTo(cards, card.id, earlier ?? 0), card.id, "earlier"),
             )}
-            {button("later", `Move ${name} later`, "→", last, () =>
-              commit(moveTo(cards, card.id, index + 1), card.id, "later"),
+            {button("later", `Move ${name} later`, "→", later === undefined, () =>
+              commit(moveTo(cards, card.id, later ?? 0), card.id, "later"),
             )}
             <span className={s.toolbarGap} />
             {button("narrower", `Make ${name} narrower`, "−", span <= 1, () =>

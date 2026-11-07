@@ -69,6 +69,9 @@ export function CastMenu({
     "disconnected",
   );
   const [note, setNote] = useState<string | null>(null);
+  // The link the TV plays from. Each opening of the menu makes a fresh link, and a new src on the
+  // element starts the TV over from 0:00, so the element keeps this one while it is on a TV.
+  const [tvSrc, setTvSrc] = useState<string | null>(null);
   const menuId = useId();
   const caster = useRef<AirPlayVideo>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -104,13 +107,18 @@ export function CastMenu({
     const remote = v?.remote;
     if (!v) return;
     const connected = () => {
+      setTvSrc(v.getAttribute("src"));
       setRemoteState("connected");
       onRemote(true);
       v.currentTime = startAt.current;
       void v.play().catch(() => {});
     };
-    const connecting = () => setRemoteState("connecting");
+    const connecting = () => {
+      setTvSrc(v.getAttribute("src"));
+      setRemoteState("connecting");
+    };
     const disconnected = () => {
+      setTvSrc(null);
       setRemoteState("disconnected");
       onRemote(false);
     };
@@ -198,7 +206,7 @@ export function CastMenu({
       <video
         ref={caster}
         className={s.caster}
-        src={url}
+        src={tvSrc ?? url}
         preload="none"
         x-webkit-airplay="allow"
         aria-hidden="true"

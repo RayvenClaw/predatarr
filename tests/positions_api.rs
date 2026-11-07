@@ -151,3 +151,66 @@ async fn continue_watching_lists_at_most_eight_unfinished_entries_of_this_viewer
     assert_eq!(theirs.body.as_array().unwrap().len(), 1);
     assert_eq!(app.send(get("/api/v1/watch/continue")).await.status, StatusCode::UNAUTHORIZED);
 }
+
+async fn user_id(app: &TestApp, name: &str) -> i64 {
+    sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = ?"#).bind(name).fetch_one(&app.state.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn positions_follow_a_rename_and_go_with_the_account() {
+    let app = app_with_user(&[]).await;
+    let admin = app.login().await;
+    app.add_user("alice", PASSWORD).await;
+    let key = "d".repeat(64);
+    let alice = app.login_as("alice", PASSWORD).await;
+    assert_eq!(app.send(put_seconds(&key, 100).cookie(&alice)).await.status, StatusCode::NO_CONTENT);
+
+    // A rename, even of the case alone, keeps the place.
+    let id = user_id(&app, "alice").await;
+    for name in ["Alice", "bob"] {
+        let r = app.send(patch(&format!("/api/v1/users/{id}"), json!({ "username": name })).cookie(&admin)).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+        let me = app.login_as(name, PASSWORD).await;
+        let read = app.send(get(&format!("/api/v1/positions/{key}")).cookie(&me)).await;
+        assert_eq!(read.body["seconds"], 100, "after the rename to {name}");
+    }
+
+    // A new account with a deleted one's name starts with nothing.
+    let r = app.send(req(Method::DELETE, &format!("/api/v1/users/{id}")).cookie(&admin)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{:?}", r.body);
+    app.add_user("bob", PASSWORD).await;
+    let newcomer = app.login_as("bob", PASSWORD).await;
+    let read = app.send(get(&format!("/api/v1/positions/{key}")).cookie(&newcomer)).await;
+    assert_eq!(read.body["seconds"], 0);
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stream_position").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(left, 0);
+
+    // A revoked key's id can come back for the next key, so its positions go with it.
+    sqlx::query("INSERT INTO stream_position (actor, resume_key, seconds, updated_at) VALUES ('api_key:7', ?, 5, 1)")
+        .bind(&key)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    predatarr::db::auth::delete_api_key(&app.state.db, 7).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stream_position").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn a_mark_without_seconds_keeps_the_saved_place() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let key = "e".repeat(64);
+    let at = format!("/api/v1/positions/{key}");
+    let mark =
+        |watched: bool| app.send(req(Method::PUT, &at).body(json!({ "watched": watched }).to_string()).cookie(&cookie));
+    // A mark for a release never played saves no place.
+    assert_eq!(mark(true).await.status, StatusCode::NO_CONTENT);
+    let read = app.send(get(&at).cookie(&cookie)).await;
+    assert_eq!((read.body["seconds"].as_i64(), read.body["watched"].as_bool()), (Some(0), Some(true)));
+    // The player saved 25 minutes on another device; a mark from a list read before keeps them.
+    app.send(put_seconds(&key, 1500).cookie(&cookie)).await;
+    assert_eq!(mark(false).await.status, StatusCode::NO_CONTENT);
+    let read = app.send(get(&at).cookie(&cookie)).await;
+    assert_eq!((read.body["seconds"].as_i64(), read.body["watched"].as_bool()), (Some(1500), Some(false)));
+}

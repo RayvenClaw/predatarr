@@ -139,6 +139,7 @@ pub async fn upload(
             entry_id: entry,
             language: &guess.language,
             forced: guess.forced,
+            sdh: guess.sdh,
             bytes: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
             body_enc: &sealed,
         };
@@ -175,7 +176,7 @@ pub async fn saved(
         // A file that does not open (another key) or no longer parses is skipped, not an error.
         let Ok(bytes) = st.key.decrypt(&row.body_enc, &aad(entry)) else { continue };
         let Ok(cues) = subfile::parse_any(&bytes) else { continue };
-        let guess = Guess { language: row.language.clone(), forced: row.forced, sdh: false };
+        let guess = Guess { language: row.language.clone(), forced: row.forced, sdh: row.sdh };
         out.push(shown(Some(row.id), &guess, &cues, offset));
     }
     Ok(Json(SavedSubtitles { subtitles: out }))

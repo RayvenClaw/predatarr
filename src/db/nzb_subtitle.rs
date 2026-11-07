@@ -11,6 +11,7 @@ pub struct Row {
     pub id: i64,
     pub language: String,
     pub forced: bool,
+    pub sdh: bool,
     pub body_enc: Vec<u8>,
 }
 
@@ -18,6 +19,7 @@ pub struct New<'a> {
     pub entry_id: i64,
     pub language: &'a str,
     pub forced: bool,
+    pub sdh: bool,
     pub bytes: i64,
     pub body_enc: &'a [u8],
 }
@@ -31,14 +33,15 @@ pub async fn count(db: &SqlitePool, entry_id: i64) -> Result<i64, sqlx::Error> {
 /// uploads at once cannot pass the limit together.
 pub async fn add(db: &SqlitePool, n: &New<'_>, now: i64) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar(
-        "INSERT INTO nzb_subtitle (entry_id, created_at, language, forced, bytes, body_enc)
-         SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM nzb_subtitle WHERE entry_id = ?) < ?
+        "INSERT INTO nzb_subtitle (entry_id, created_at, language, forced, sdh, bytes, body_enc)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM nzb_subtitle WHERE entry_id = ?) < ?
          RETURNING id",
     )
     .bind(n.entry_id)
     .bind(now)
     .bind(n.language)
     .bind(n.forced)
+    .bind(n.sdh)
     .bind(n.bytes)
     .bind(n.body_enc)
     .bind(n.entry_id)
@@ -54,7 +57,7 @@ pub fn aad(entry_id: i64) -> Vec<u8> {
 
 /// The entry's files, oldest first.
 pub async fn list(db: &SqlitePool, entry_id: i64) -> Result<Vec<Row>, sqlx::Error> {
-    sqlx::query_as("SELECT id, language, forced, body_enc FROM nzb_subtitle WHERE entry_id = ? ORDER BY id")
+    sqlx::query_as("SELECT id, language, forced, sdh, body_enc FROM nzb_subtitle WHERE entry_id = ? ORDER BY id")
         .bind(entry_id)
         .fetch_all(db)
         .await

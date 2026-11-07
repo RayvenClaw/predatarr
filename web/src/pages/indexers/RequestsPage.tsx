@@ -163,7 +163,11 @@ export function parseRequests(sp: URLSearchParams): RequestFilters {
     kind: oneOf(sp.get("kind"), KINDS),
     origin: oneOf(sp.get("origin"), ORIGINS),
     source: oneOf(sp.get("source"), SOURCES),
-    release: (sp.get("release") ?? "").trim().slice(0, RELEASE_MAX),
+    // The server refuses a control character, and its 400 would hide the whole log.
+    release: (sp.get("release") ?? "")
+      .replace(/\p{Cc}/gu, "")
+      .trim()
+      .slice(0, RELEASE_MAX),
   };
 }
 

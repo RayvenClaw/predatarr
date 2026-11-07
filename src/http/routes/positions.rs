@@ -31,8 +31,9 @@ pub struct Position {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PositionIn {
-    /// Seconds into the release; 0 clears it on every device.
-    pub seconds: i64,
+    /// Seconds into the release; 0 clears it on every device. Absent: keep the saved place (a
+    /// watched mark from a list read earlier must not put back a place saved since).
+    pub seconds: Option<i64>,
     /// The release's length in seconds. With it, passing nine tenths marks the release watched.
     pub duration: Option<i64>,
     /// Mark it watched or not by hand. Absent: leave the mark as it is.
@@ -74,7 +75,7 @@ pub async fn put_position(
     Path(key): Path<String>,
     ApiJson(body): ApiJson<PositionIn>,
 ) -> Result<StatusCode, ApiError> {
-    if !(0..=MAX_SECONDS).contains(&body.seconds) {
+    if body.seconds.is_some_and(|s| !(0..=MAX_SECONDS).contains(&s)) {
         return Err(ApiError::INVALID_REQUEST);
     }
     if body.duration.is_some_and(|d| !(0..=MAX_SECONDS).contains(&d)) || body.library.is_some_and(|l| l <= 0) {

@@ -14,6 +14,9 @@ describe("reading an NZB file", () => {
     expect(isNzbName("film.mkv")).toBe(false);
     const read = await readNzbFile(new File([NZB], "A.Film.nzb"));
     expect(read).toEqual({ text: NZB, name: "A.Film" });
+    // The server counts characters, not UTF-16 units, and refuses half an emoji.
+    const long = await readNzbFile(new File([NZB], `${"😀".repeat(300)}.nzb`));
+    expect(typeof long !== "string" && [...long.name]).toEqual(Array(255).fill("😀"));
   });
 
   it("refuses what is empty, too large or no NZB, saying why", async () => {
@@ -77,5 +80,31 @@ describe("Play your own NZB", () => {
     await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
     expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB, name: "Dropped" });
     expect(drop.defaultPrevented).toBe(true);
+  });
+  it("takes a second dropped file after the first could not be read", async () => {
+    const api = mockApi({ "POST /stream/nzb": STREAM });
+    renderPage(<OwnNzbButton />);
+    const dropFile = (file: File) => {
+      const drop = new Event("drop", { cancelable: true }) as Event & { dataTransfer?: unknown };
+      drop.dataTransfer = { types: ["Files"], files: [file] };
+      window.dispatchEvent(drop);
+    };
+    dropFile(new File([], "Empty.nzb"));
+    expect(await screen.findByText("That file is empty.")).toBeTruthy();
+    // Also when another source was picked meanwhile: the drop is a file.
+    fireEvent.change(screen.getByLabelText("Where it is"), { target: { value: "text" } });
+    dropFile(new File([NZB], "Right.nzb"));
+    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
+    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB, name: "Right" });
+  });
+
+  it("sends no name of its own for a file named only .nzb", async () => {
+    const api = mockApi({ "POST /stream/nzb": STREAM });
+    renderPage(<OwnNzbButton />);
+    const drop = new Event("drop", { cancelable: true }) as Event & { dataTransfer?: unknown };
+    drop.dataTransfer = { types: ["Files"], files: [new File([NZB], " .nzb")] };
+    window.dispatchEvent(drop);
+    await waitFor(() => expect(api.find("POST", "/stream/nzb")).toHaveLength(1));
+    expect(api.find("POST", "/stream/nzb")[0]?.body).toEqual({ text: NZB });
   });
 });

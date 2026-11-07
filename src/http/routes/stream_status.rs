@@ -35,9 +35,11 @@ pub struct StreamRow {
     pub packing: Option<String>,
     /// `ok`, `degraded` or `failed`, once the release was checked.
     pub health: Option<String>,
+    /// Started by whoever asks: only those open in the player, every other answers not found.
+    pub mine: bool,
 }
 
-fn row(s: &SessionDiag, ended: Option<(i64, &str)>) -> StreamRow {
+fn row(s: &SessionDiag, ended: Option<(i64, &str)>, actor: &str) -> StreamRow {
     StreamRow {
         id: s.id.clone(),
         phase: s.phase.to_owned(),
@@ -49,6 +51,7 @@ fn row(s: &SessionDiag, ended: Option<(i64, &str)>) -> StreamRow {
         bytes_read: s.bytes_read,
         packing: s.release.as_ref().map(|r| r.packing.to_owned()),
         health: s.health.as_ref().map(|h| h.verdict.to_owned()),
+        mine: s.owner == actor,
     }
 }
 
@@ -155,7 +158,8 @@ pub struct UsenetStatus {
     get, path = "/api/v1/usenet/status", tag = "usenet",
     responses((status = 200, body = UsenetStatus)),
 )]
-pub async fn usenet_status(State(st): State<AppState>, _: Principal) -> Result<Json<UsenetStatus>, ApiError> {
+pub async fn usenet_status(State(st): State<AppState>, p: Principal) -> Result<Json<UsenetStatus>, ApiError> {
+    let actor = p.actor();
     let hub = st.streams.diagnostics().await;
     let matches_settings = registry_matches(&st, &hub).await?;
     Ok(Json(UsenetStatus {
@@ -176,7 +180,7 @@ pub async fn usenet_status(State(st): State<AppState>, _: Principal) -> Result<J
             cache_bytes: f.cache_bytes,
             cache_capacity_bytes: f.cache_capacity_bytes,
         }),
-        running: hub.sessions.iter().map(|s| row(s, None)).collect(),
-        ended: st.streams.ended(|e: &Ended| row(&e.session, Some((e.ended_at, e.ended_by)))),
+        running: hub.sessions.iter().map(|s| row(s, None, &actor)).collect(),
+        ended: st.streams.ended(|e: &Ended| row(&e.session, Some((e.ended_at, e.ended_by)), &actor)),
     }))
 }

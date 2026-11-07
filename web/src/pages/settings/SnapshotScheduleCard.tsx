@@ -19,6 +19,7 @@ import {
 } from "../../components/ui";
 import { useClock } from "../../lib/clock";
 import { formatBytes, formatDateTime } from "../../lib/format";
+import { useServerDraft } from "../../lib/hooks";
 import { wholeText } from "../indexers/queries";
 import { offsetText, parseOffset } from "../instances/settingsSpec";
 import { AUDIT } from "./queries";
@@ -103,7 +104,7 @@ function browserOffset(): number {
 
 function ScheduleForm({ current }: { current: Schedule }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState(() => toDraft(current));
+  const [draft, setDraft] = useServerDraft(current, toDraft);
   const [touched, setTouched] = useState(false);
   const errors = draftErrors(draft);
   const save = useMutation({

@@ -212,7 +212,7 @@ pub async fn list_sessions(
         Principal::User { session_id, .. } => Some(session_id),
         _ => None,
     };
-    let sessions = db::list_sessions(&st.db).await?;
+    let sessions = db::list_sessions(&st.db, crate::now(), crate::http::auth::SESSION_IDLE_SECS).await?;
     Ok(Json(
         sessions
             .into_iter()

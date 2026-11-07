@@ -362,6 +362,35 @@ async fn password_change_revokes_other_sessions() {
     app.login_as("admin", new).await;
 }
 
+/// The password changes while a sign-in with the old one is past its check but has not opened its
+/// session yet: the change wins, so "a new password signs everyone else out" holds.
+#[tokio::test]
+async fn a_sign_in_checked_before_a_password_change_opens_no_session() {
+    // On a file: readers then pass a held write lock, which only the sign-in's write waits for.
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = app_on_disk(&[], dir.path()).await;
+    app.add_user("admin", PASSWORD).await;
+    // Holding the write lock parks the sign-in right before its session insert.
+    let mut tx = predatarr::db::begin_write(&app.state.db).await.unwrap();
+    let sign_in = app.send(post("/api/v1/auth/login", json!({ "username": "admin", "password": PASSWORD })));
+    let change = async {
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        let hash = predatarr::users::hash_password("a brand new passphrase");
+        sqlx::query(r#"UPDATE "user" SET password_hash = ? WHERE username = 'admin'"#)
+            .bind(hash)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM session").execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let (r, ()) = tokio::join!(sign_in, change);
+    assert_eq!((r.status, r.code()), (StatusCode::UNAUTHORIZED, "invalid_credentials"), "{}", r.raw);
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(sessions, 0, "no session outlives the old password");
+    app.login_as("admin", "a brand new passphrase").await;
+}
+
 #[tokio::test]
 async fn sessions_can_be_listed_and_revoked() {
     let app = app_with_user(&[]).await;

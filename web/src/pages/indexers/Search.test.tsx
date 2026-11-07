@@ -221,6 +221,27 @@ beforeEach(() => {
 // ---- the model ------------------------------------------------------------------------------
 
 describe("the search model", () => {
+  it("sends only numbers the server can read, however large or fractional the box", () => {
+    const q = releaseQuery({
+      ...DEFAULT_VIEW,
+      filters: {
+        ...EMPTY_FILTERS,
+        minSize: "1e300",
+        maxSize: "100000000000",
+        sizeUnit: "GB",
+        maxAge: "1.5",
+        minSeeders: "1e19",
+        minGrabs: "1e400",
+      },
+    });
+    // u64 sizes, u32 days, i64 counts: JSON writes 1e20 as "1e+20" and Infinity as null.
+    for (const k of ["min_size", "max_size", "min_seeders"] as const) {
+      expect(Number.isSafeInteger(q[k]), `${k} = ${q[k]}`).toBe(true);
+    }
+    expect(q.max_age).toBe(2);
+    expect(q.min_grabs).toBeUndefined();
+  });
+
   it("builds the query from the view: only what is set, lists comma separated, sizes in bytes", () => {
     expect(releaseQuery(DEFAULT_VIEW)).toEqual({
       sort: "published",

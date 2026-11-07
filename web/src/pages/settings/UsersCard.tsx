@@ -100,7 +100,13 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
         {wantsPassword && (
           <Field
             label="Password"
-            hint={mode.kind === "password" ? "The user is signed out everywhere." : undefined}
+            hint={
+              mode.kind !== "password"
+                ? undefined
+                : mode.user.current
+                  ? "Your other sessions are signed out; this one stays."
+                  : "The user is signed out everywhere."
+            }
             error={touched ? passwordError : undefined}
           >
             {(p) => (

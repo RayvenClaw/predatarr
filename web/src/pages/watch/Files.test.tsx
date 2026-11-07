@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
@@ -246,10 +247,43 @@ describe("watched marks", () => {
     expect(screen.getByText("Watched", { selector: "span" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Mark unwatched Film.mkv" }));
     await waitFor(() => expect(api.find("PUT", `/positions/${"k".repeat(64)}`)).toHaveLength(1));
-    expect(api.find("PUT", `/positions/${"k".repeat(64)}`)[0]?.body).toEqual({
-      seconds: 90,
-      watched: false,
-    });
+    expect(api.find("PUT", `/positions/${"k".repeat(64)}`)[0]?.body).toEqual({ watched: false });
     await screen.findByRole("button", { name: "Mark watched Film.mkv" });
+  });
+});
+
+describe("returning to the list", () => {
+  it("reads the marks and resume points again after a video played", async () => {
+    const user = userEvent.setup();
+    const key = "k".repeat(64);
+    let film = entry(4, "Film.mkv", "video", { resume_key: key });
+    const api = mockApi({
+      "GET /stream/{id}/files": () => ({
+        status: 200,
+        body: { entries: [film], truncated: false },
+      }),
+      "PUT /positions/{key}": { status: 204 },
+    });
+    // The watch page swaps the list for the player and back.
+    function Toggle() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen((o) => !o)}>
+            toggle
+          </button>
+          {open && <FileBrowser info={info()} />}
+        </>
+      );
+    }
+    renderPage(<Toggle />);
+    await screen.findByRole("button", { name: "Mark watched Film.mkv" });
+    await user.click(screen.getByRole("button", { name: "toggle" }));
+    // Meanwhile the player saved 25 minutes and the server marked the video watched.
+    film = { ...film, watched: true, resume_seconds: 1500 };
+    await user.click(screen.getByRole("button", { name: "toggle" }));
+    await user.click(await screen.findByRole("button", { name: "Mark unwatched Film.mkv" }));
+    await waitFor(() => expect(api.find("PUT", `/positions/${key}`)).toHaveLength(1));
+    expect(api.find("PUT", `/positions/${key}`)[0]?.body).toEqual({ watched: false });
   });
 });

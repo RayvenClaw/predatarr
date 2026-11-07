@@ -3,6 +3,7 @@
 /** What the server takes (`OWN_NZB_BYTES`). */
 export const NZB_MAX_BYTES = 16 * 1024 * 1024;
 
+/** `name` is empty when the file has none of its own (".nzb"): the server names it then. */
 export type Own = { text: string; name: string };
 
 /** Whether a dragged or chosen file is an NZB, by its name: browsers have no type for it. */
@@ -19,7 +20,9 @@ export async function readNzbFile(file: File): Promise<Own | string> {
     return "That file could not be read.";
   }
   if (!text.includes("<nzb")) return "That file is not an NZB.";
-  return { text, name: file.name.replace(/\.nzb$/i, "").slice(0, 255) };
+  // 255 characters as the server counts them: slicing UTF-16 units could cut an emoji in half.
+  const name = [...file.name.replace(/\.nzb$/i, "").trim()].slice(0, 255).join("");
+  return { text, name };
 }
 
 /** Whether a drag carries files (the only kind a page takes). */

@@ -228,3 +228,32 @@ async fn sessions_show_where_and_with_what_and_the_others_can_be_signed_out() {
     assert_eq!(app.send(get("/api/v1/sessions").cookie(&second)).await.status, StatusCode::UNAUTHORIZED);
     assert!(app.audit_actions().await.contains(&"sessions_revoked_others".to_owned()));
 }
+
+#[tokio::test]
+async fn sessions_that_ran_out_are_not_listed_or_counted() {
+    let app = app_with_user(&[]).await;
+    let me = app.login().await;
+    app.login().await;
+    app.login().await;
+    let now = predatarr::now();
+    let ids: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM session ORDER BY id").fetch_all(&app.state.db).await.unwrap();
+    sqlx::query("UPDATE session SET expires_at = ? WHERE id = ?")
+        .bind(now - 1)
+        .bind(ids[1])
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE session SET last_seen_at = ? WHERE id = ?")
+        .bind(now - predatarr::http::auth::SESSION_IDLE_SECS - 1)
+        .bind(ids[2])
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    // Neither signs anyone in any more; the hourly purge has not run yet, and no request with
+    // them came back to delete them.
+    let list = app.send(get("/api/v1/sessions").cookie(&me)).await.body;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    let users = app.send(get("/api/v1/users").cookie(&me)).await.body;
+    assert_eq!(users[0]["sessions"], 1, "{users}");
+}

@@ -8560,9 +8560,10 @@ export interface components {
             library?: number | null;
             /**
              * Format: int64
-             * @description Seconds into the release; 0 clears it on every device.
+             * @description Seconds into the release; 0 clears it on every device. Absent: keep the saved place (a
+             *     watched mark from a list read earlier must not put back a place saved since).
              */
-            seconds: number;
+            seconds?: number | null;
             /** @description Mark it watched or not by hand. Absent: leave the mark as it is. */
             watched?: boolean | null;
         };
@@ -10511,6 +10512,8 @@ export interface components {
             /** @description `ok`, `degraded` or `failed`, once the release was checked. */
             health?: string | null;
             id: string;
+            /** @description Started by whoever asks: only those open in the player, every other answers not found. */
+            mine: boolean;
             /** @description How the media is posted: `file`, `split`, `rar`, `7z` or `zip`. */
             packing?: string | null;
             /** @description `fetching_nzb`, `probing`, `checking`, `opening`, `ready`, `browse` or `failed`. */

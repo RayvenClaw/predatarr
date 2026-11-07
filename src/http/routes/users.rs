@@ -52,7 +52,7 @@ pub async fn list_users(State(st): State<AppState>, principal: Principal) -> Res
         Principal::User { id, .. } => Some(id),
         _ => None,
     };
-    let rows = db::list_users(&st.db).await?;
+    let rows = db::list_users(&st.db, crate::now(), crate::http::auth::SESSION_IDLE_SECS).await?;
     Ok(Json(
         rows.into_iter()
             .map(|u| UserInfo {

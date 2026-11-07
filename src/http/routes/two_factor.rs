@@ -206,12 +206,20 @@ async fn guarded_code(
 }
 
 /// A challenge for a user whose password was right. `None` when they have no second factor.
-pub async fn begin_challenge(st: &AppState, user_id: i64, now: i64) -> Result<Option<TwoFactorChallenge>, ApiError> {
+pub async fn begin_challenge(
+    st: &AppState,
+    user_id: i64,
+    password_hash: &str,
+    now: i64,
+) -> Result<Option<TwoFactorChallenge>, ApiError> {
     if !db::totp(&st.db, user_id).await?.is_some_and(|row| row.enabled_at.is_some()) {
         return Ok(None);
     }
     let token = Zeroizing::new(random_token());
-    db::insert_challenge(&st.db, &sha256(token.as_bytes()), user_id, now + CHALLENGE_SECS).await?;
+    // The password changed while it was checked: that sign-in is over.
+    if !db::insert_challenge(&st.db, &sha256(token.as_bytes()), user_id, password_hash, now + CHALLENGE_SECS).await? {
+        return Err(ApiError::INVALID_CREDENTIALS);
+    }
     Ok(Some(TwoFactorChallenge { challenge: token.to_string(), expires_in: CHALLENGE_SECS }))
 }
 
@@ -250,7 +258,7 @@ pub async fn login_code(
     if !db::take_challenge(&st.db, &token).await? {
         return Err(ApiError::TWO_FACTOR_EXPIRED);
     }
-    establish_session(&st, user.id, user.username, ip, &headers, Some(accepted.name()), now).await
+    establish_session(&st, &user, ip, &headers, Some(accepted.name()), now).await
 }
 
 fn local_user(principal: &Principal) -> Result<(i64, &str, i64), ApiError> {
@@ -357,8 +365,10 @@ pub async fn two_factor_enable(
     };
     attempt.succeeded();
     let (shown, tags) = new_recovery_codes(&st, id);
-    if !db::enable_totp(&st.db, id, step, &tags, now).await? {
-        return Err(ApiError::TWO_FACTOR_ON);
+    if !db::enable_totp(&st.db, id, &row.secret, step, &tags, now).await? {
+        // Turned on meanwhile, or a new setup replaced the secret this code was checked against.
+        let on = db::totp(&st.db, id).await?.is_some_and(|r| r.enabled_at.is_some());
+        return Err(if on { ApiError::TWO_FACTOR_ON } else { ApiError::TWO_FACTOR_NO_SETUP });
     }
     let revoked = db::delete_user_sessions(&st.db, id, Some(session_id)).await?;
     db::audit(&st.db, now, &principal.actor(), "two_factor_enabled", None, json!({ "revoked_sessions": revoked }))

@@ -143,9 +143,17 @@ export function amount(text: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
+/**
+ * A whole number the server can read: past 2^53 JSON writes "1e+20" (or null for Infinity), which
+ * a u64 or i64 refuses, and the whole result list failed. Nothing is that large anyway.
+ */
+const whole = (n: number) => Math.min(Math.floor(n), Number.MAX_SAFE_INTEGER);
+
 function bytesOf(text: string, unit: SizeUnit): number | null {
   const n = amount(text);
-  return n === null ? null : Math.round(n * 1024 ** (unit === "GB" ? 3 : 2));
+  return n === null
+    ? null
+    : whole(Math.round(Math.min(n, Number.MAX_SAFE_INTEGER) * 1024 ** (unit === "GB" ? 3 : 2)));
 }
 
 /** The body of the releases request for this view. */
@@ -162,11 +170,12 @@ export function releaseQuery(v: View): ReleasesParams {
   if (min !== null) q.min_size = min;
   if (max !== null) q.max_size = max;
   const age = amount(f.maxAge);
-  if (age !== null && age > 0) q.max_age = age;
+  // Whole days (the server reads a u32): a part day counts as a whole one, so nothing is left out.
+  if (age !== null && age > 0) q.max_age = Math.min(Math.ceil(age), 2 ** 32 - 1);
   const seeders = amount(f.minSeeders);
-  if (seeders !== null) q.min_seeders = Math.floor(seeders);
+  if (seeders !== null) q.min_seeders = whole(seeders);
   const grabs = amount(f.minGrabs);
-  if (grabs !== null) q.min_grabs = Math.floor(grabs);
+  if (grabs !== null) q.min_grabs = whole(grabs);
   if (f.password !== "any") q.password = f.password;
   if (f.playable) q.playable = true;
   if (f.freeleech) q.freeleech = true;

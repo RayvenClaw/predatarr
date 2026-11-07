@@ -136,3 +136,19 @@ export function useLeaveGuard(dirty: boolean) {
     return () => window.removeEventListener("beforeunload", onUnload);
   }, [dirty]);
 }
+
+/**
+ * A form's draft of server data. While the draft is unedited it follows new data (a restore, a
+ * save in another tab, a refetch), so a later save cannot write back what the server no longer
+ * holds; once edited it is kept. `toDraft` must give plain JSON values.
+ */
+export function useServerDraft<S, D>(current: S, toDraft: (s: S) => D): [D, (d: D) => void] {
+  const [state, setState] = useState(() => ({ base: current, draft: toDraft(current) }));
+  let shown = state;
+  if (state.base !== current) {
+    const clean = JSON.stringify(state.draft) === JSON.stringify(toDraft(state.base));
+    shown = { base: current, draft: clean ? toDraft(current) : state.draft };
+    setState(shown);
+  }
+  return [shown.draft, (draft: D) => setState((s) => ({ ...s, draft }))];
+}

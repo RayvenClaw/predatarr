@@ -91,6 +91,8 @@ describe("request log helpers", () => {
     expect(parseRequests(new URLSearchParams(`release=${"x".repeat(250)}`)).release).toHaveLength(
       200,
     );
+    // The server refuses a control character with a 400 that would hide the whole log.
+    expect(parseRequests(new URLSearchParams("release=a%09b%07c")).release).toBe("abc");
     const sp = writeRequests({ ...f, kind: "" }, new URLSearchParams("tab=x&kind=grab"));
     expect(sp.toString()).toBe("tab=x&indexer=2&source=prefetch");
   });

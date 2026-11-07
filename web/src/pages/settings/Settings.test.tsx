@@ -257,11 +257,37 @@ describe("settings page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
     // It opens on its one field rather than on its close button.
     expect(document.activeElement).toBe(within(dialog).getByLabelText("Name"));
+    // No stray characters in the form (a ")" once rendered below its fields).
+    const form = dialog.querySelector("form");
+    expect([...(form?.childNodes ?? [])].filter((n) => n.nodeType === Node.TEXT_NODE)).toEqual([]);
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "backup" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
     expect(await screen.findByDisplayValue("pdt_3_secret")).toBeTruthy();
     expect(screen.getByText("Copy this key now. It is shown only once.")).toBeTruthy();
     expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: "backup" });
+  });
+
+  it("counts a key name in characters, as the server does", async () => {
+    const api = server({
+      "POST /api-keys": {
+        status: 201,
+        body: { id: 5, name: "tv", created_at: 1, key: "pdt_5_secret" },
+      },
+    });
+    renderApp("/settings/access");
+    fireEvent.click(await screen.findByRole("button", { name: "Create API key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create an API key" });
+    const name = within(dialog).getByLabelText("Name");
+    // 65 letters are too many; 40 emoji (80 UTF-16 units) are 40 characters, which fits.
+    fireEvent.change(name, { target: { value: "a".repeat(65) } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
+    expect(await within(dialog).findByText("Use 1–64 characters.")).toBeTruthy();
+    expect(name.getAttribute("maxlength")).toBeNull();
+    const emoji = "📺".repeat(40);
+    fireEvent.change(name, { target: { value: emoji } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create API key" }));
+    expect(await screen.findByDisplayValue("pdt_5_secret")).toBeTruthy();
+    expect(api.find("POST", "/api-keys")[0]?.body).toEqual({ name: emoji });
   });
 
   it("links the API reference and the OpenAPI document from the API keys", async () => {

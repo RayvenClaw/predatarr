@@ -428,8 +428,11 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
   const [saved, setSaved] = useState(false);
   const keyRef = useRef<HTMLInputElement>(null);
   const trimmed = name.trim();
+  // Characters, as the server counts them: `length` counts an emoji twice.
   const nameError =
-    !trimmed || trimmed.length > KEY_NAME_MAX ? `Use 1–${KEY_NAME_MAX} characters.` : undefined;
+    !trimmed || [...trimmed].length > KEY_NAME_MAX
+      ? `Use 1–${KEY_NAME_MAX} characters.`
+      : undefined;
 
   const create = useMutation({
     mutationFn: () => kind.create(trimmed, { days: days ? Number(days) : null, readOnly }),
@@ -548,7 +551,6 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
                 {...p}
                 data-autofocus
                 className={ui.input}
-                maxLength={KEY_NAME_MAX}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -573,7 +575,7 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
               />
             </>
           )}
-          <ErrorText error={create.error} />)
+          <ErrorText error={create.error} />
         </form>
       )}
       <div className={ui.dialogFooter}>

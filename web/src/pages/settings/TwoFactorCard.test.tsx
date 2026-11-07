@@ -77,6 +77,28 @@ describe("Two-factor sign-in card", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Code from the app").value).toBe("");
   });
 
+  it("catches up when it was turned off elsewhere meanwhile", async () => {
+    let enabled = true;
+    const api = mockApi({
+      "GET /auth/2fa": () => ({ status: 200, body: enabled ? ON : OFF }),
+      "POST /auth/2fa/disable": () => {
+        // An admin turned it off from the users list before this request arrived.
+        enabled = false;
+        return { status: 409, body: apiError("two_factor_off", "Two-factor sign-in is off.") };
+      },
+    });
+    renderPage(<TwoFactorCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off" }));
+    type("Password", "correct horse battery");
+    type("Code", "123456");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Turn off" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Two-factor sign-in is off.");
+    // The card asks again, so it offers what fits the real state once the dialog is closed.
+    await waitFor(() => expect(api.find("GET", "/auth/2fa")).toHaveLength(2));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Turn on" })).toBeTruthy();
+  });
+
   it("takes the password and a code to turn it off", async () => {
     let enabled = true;
     const api = mockApi({

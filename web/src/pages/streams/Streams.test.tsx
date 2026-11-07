@@ -34,6 +34,7 @@ const stream = (over = {}) => ({
   bytes_read: 3 * 1024 * 1024,
   packing: "rar",
   health: "degraded",
+  mine: true,
   ...over,
 });
 
@@ -72,6 +73,14 @@ describe("streams page", () => {
     expect(within(card).getByText("RAR")).toBeTruthy();
     expect(within(card).getByText("Gaps")).toBeTruthy();
     expect(within(card).getByText("3.0 MB")).toBeTruthy();
+  });
+
+  it("does not link another user's stream, which only its owner can open", async () => {
+    answer(status({ running: [stream({ mine: false })] }));
+    renderPage(<StreamsPage />, { path: "/streams" });
+    const card = await screen.findByRole("region", { name: "Running streams" });
+    expect(within(card).getByText("Playing")).toBeTruthy();
+    expect(within(card).queryByRole("link")).toBeNull();
   });
 
   it("says what a provider is doing, in words", async () => {
@@ -126,6 +135,14 @@ describe("streams page", () => {
     expect(within(tiles).getByText("1,200")).toBeTruthy();
     expect(within(tiles).getByText("2 missing, 1 unavailable.")).toBeTruthy();
     expect(within(tiles).getByText("5 retries.")).toBeTruthy();
+  });
+
+  it("counts failed articles as asked for", async () => {
+    const fetch = { ...status().fetch, fetched: 0, cache_hits: 0, missing: 3, unavailable: 2 };
+    answer(status({ fetch }));
+    renderPage(<StreamsPage />, { path: "/streams" });
+    expect(await screen.findByText("3 missing, 2 unavailable.")).toBeTruthy();
+    expect(screen.queryByText("Nothing asked yet.")).toBeNull();
   });
 
   it("says when the connections are not there yet, or are out of date", async () => {

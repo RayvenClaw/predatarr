@@ -39,12 +39,13 @@ pub async fn put(
     db: &SqlitePool,
     actor: &str,
     key: &str,
-    seconds: i64,
+    seconds: Option<i64>,
     now: i64,
     extra: Extra,
 ) -> Result<(), sqlx::Error> {
     // Past nine tenths of a known length the release counts as watched, unless the caller says.
     let watched = extra.watched.or_else(|| {
+        let seconds = seconds?;
         extra
             .duration
             .filter(|d| *d > 0)
@@ -53,9 +54,9 @@ pub async fn put(
     let mut tx = super::begin_write(db).await?;
     sqlx::query(
         "INSERT INTO stream_position (actor, resume_key, seconds, updated_at, duration, watched, library_id)
-         VALUES (?, ?, ?, ?, COALESCE(?, 0), COALESCE(?, 0), (SELECT id FROM nzb_library WHERE id = ?))
+         VALUES (?, ?, COALESCE(?, 0), ?, COALESCE(?, 0), COALESCE(?, 0), (SELECT id FROM nzb_library WHERE id = ?))
          ON CONFLICT (actor, resume_key) DO UPDATE SET
-             seconds = excluded.seconds,
+             seconds = CASE WHEN ? IS NULL THEN seconds ELSE excluded.seconds END,
              updated_at = excluded.updated_at,
              duration = CASE WHEN ? IS NULL THEN duration ELSE excluded.duration END,
              watched = CASE WHEN ? IS NULL THEN watched ELSE excluded.watched END,
@@ -68,6 +69,7 @@ pub async fn put(
     .bind(extra.duration)
     .bind(watched)
     .bind(extra.library)
+    .bind(seconds)
     .bind(extra.duration)
     .bind(watched)
     .execute(&mut *tx)
@@ -183,8 +185,8 @@ mod tests {
     #[tokio::test]
     async fn a_position_belongs_to_one_principal_and_the_newest_stay() {
         let db = crate::db::open_memory().await.unwrap();
-        put(&db, "user:a", &key(1), 90, 10, Extra::default()).await.unwrap();
-        put(&db, "user:a", &key(1), 120, 11, Extra::default()).await.unwrap();
+        put(&db, "user:a", &key(1), Some(90), 10, Extra::default()).await.unwrap();
+        put(&db, "user:a", &key(1), Some(120), 11, Extra::default()).await.unwrap();
         assert_eq!(
             get(&db, "user:a", &key(1)).await.unwrap(),
             Some(Saved { seconds: 120, updated_at: 11, duration: 0, watched: false })
@@ -192,7 +194,7 @@ mod tests {
         assert_eq!(get(&db, "user:b", &key(1)).await.unwrap(), None);
 
         for n in 0..=MAX_PER_ACTOR {
-            put(&db, "user:b", &key(n), 60, 100 + n, Extra::default()).await.unwrap();
+            put(&db, "user:b", &key(n), Some(60), 100 + n, Extra::default()).await.unwrap();
         }
         assert_eq!(get(&db, "user:b", &key(0)).await.unwrap(), None, "the oldest went");
         assert!(get(&db, "user:b", &key(1)).await.unwrap().is_some());
@@ -203,16 +205,16 @@ mod tests {
     async fn watched_comes_at_nine_tenths_or_by_hand_and_stays_until_changed() {
         let db = crate::db::open_memory().await.unwrap();
         let known = |d| Extra { duration: Some(d), ..Extra::default() };
-        put(&db, "u", &key(1), 500, 10, known(1000)).await.unwrap();
+        put(&db, "u", &key(1), Some(500), 10, known(1000)).await.unwrap();
         assert!(!get(&db, "u", &key(1)).await.unwrap().unwrap().watched);
-        put(&db, "u", &key(1), 900, 11, known(1000)).await.unwrap();
+        put(&db, "u", &key(1), Some(900), 11, known(1000)).await.unwrap();
         assert!(get(&db, "u", &key(1)).await.unwrap().unwrap().watched, "nine tenths");
         // Going back does not unmark it; a save without a duration leaves it alone.
-        put(&db, "u", &key(1), 10, 12, Extra::default()).await.unwrap();
+        put(&db, "u", &key(1), Some(10), 12, Extra::default()).await.unwrap();
         let s = get(&db, "u", &key(1)).await.unwrap().unwrap();
         assert_eq!((s.watched, s.duration), (true, 1000));
         let off = Extra { watched: Some(false), ..Extra::default() };
-        put(&db, "u", &key(1), 10, 13, off).await.unwrap();
+        put(&db, "u", &key(1), Some(10), 13, off).await.unwrap();
         assert!(!get(&db, "u", &key(1)).await.unwrap().unwrap().watched);
     }
 
@@ -228,10 +230,10 @@ mod tests {
         .await
         .unwrap();
         let lib = |id| Extra { library: Some(id), duration: Some(100), ..Extra::default() };
-        put(&db, "u", &key(1), 30, 10, lib(7)).await.unwrap();
-        put(&db, "u", &key(2), 40, 20, lib(7)).await.unwrap();
-        put(&db, "u", &key(3), 5, 30, lib(999)).await.unwrap();
-        put(&db, "other", &key(4), 50, 40, lib(7)).await.unwrap();
+        put(&db, "u", &key(1), Some(30), 10, lib(7)).await.unwrap();
+        put(&db, "u", &key(2), Some(40), 20, lib(7)).await.unwrap();
+        put(&db, "u", &key(3), Some(5), 30, lib(999)).await.unwrap();
+        put(&db, "other", &key(4), Some(50), 40, lib(7)).await.unwrap();
         let progress = library_progress(&db, "u").await.unwrap();
         assert_eq!(progress.len(), 1, "the latest position of entry 7 only; 999 does not exist");
         assert_eq!((progress[0].library_id, progress[0].seconds, progress[0].watched), (7, 40, false));
