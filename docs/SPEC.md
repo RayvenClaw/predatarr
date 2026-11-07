@@ -872,7 +872,8 @@ and which limit, if any, holds it. `GET /stats/forecast?instance=` (`src/hunt/fo
 top of `src/db/forecast.rs`) answers per instance. It reads and estimates, and changes nothing.
 
 **What waits.** Open findings (`violation`, `missing`) the cycle would search, by the same rules as
-§5.2: its kind is hunted, and it is not ignored, blocked, given up or an upgrade loop, has no fresh
+§5.2: its kind is hunted, and it is not ignored, blocked, given up, an upgrade loop or being searched
+or downloaded already (a hunt under way, or in a fresh read of the *arr's queue), has no fresh
 release check saying a search is futile, and its batch is not 0. Items in cooldown wait too. The
 rest is listed as `held`, per reason, and never enters the estimate.
 

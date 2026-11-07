@@ -78,6 +78,11 @@ impl TargetPolicies {
             | on(e.subtitle_fix == SubtitleFix::Search, kinds::SUBTITLE)
     }
 
+    /// Every kind the cycle searches for some item of the instance: its own and each target's.
+    pub fn any_hunted_kinds(&self, s: &InstanceSettings) -> u8 {
+        self.by_target.keys().fold(self.hunted_kinds(None, s), |all, t| all | self.hunted_kinds(Some(*t), s))
+    }
+
     pub fn kind_enabled(&self, c: &Candidate, s: &InstanceSettings) -> bool {
         c.kinds as u8 & self.hunted_kinds(c.target_id, s) != 0
     }
@@ -117,6 +122,15 @@ mod tests {
         // Movies: a full hunt, subtitles included.
         assert_eq!(p.hunted_kinds(Some(2), &s), kinds::MISSING | kinds::QUALITY | kinds::AUDIO | kinds::SUBTITLE);
         assert!(p.uses_bazarr(&s));
+    }
+
+    #[test]
+    fn every_kind_some_target_hunts_counts() {
+        let s = InstanceSettings::default();
+        // Movies add subtitles to what the instance hunts; anime's quality-off takes nothing away.
+        let all = kinds::MISSING | kinds::QUALITY | kinds::AUDIO | kinds::SUBTITLE;
+        assert_eq!(policies(true).any_hunted_kinds(&s), all);
+        assert_eq!(TargetPolicies::default().any_hunted_kinds(&s), kinds::MISSING | kinds::QUALITY | kinds::AUDIO);
     }
 
     #[test]

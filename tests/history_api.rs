@@ -246,3 +246,29 @@ async fn snapshot_also_keeps_the_hours_last_row_and_drops_old_hours() {
         .unwrap();
     assert_eq!(rows, [(now / 3600, now + 5)]);
 }
+
+#[tokio::test]
+async fn an_instance_without_new_snapshots_keeps_its_last_hour() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let a = instance(&app, "radarr").await;
+    let b = instance(&app, "sonarr").await;
+    let now = predatarr::now();
+    // A was last counted 15 days ago (paused, or its *arr unreachable); B keeps syncing.
+    sqlx::query(
+        "INSERT INTO stats_snapshot_hour (instance_id, hour, taken_at, total, violation, missing, unknown, ok,
+                                          ignored, excluded, audio, subtitle, quality, blocked)
+         VALUES (?, ?, ?, 3, 2, 0, 0, 1, 0, 0, 2, 0, 0, 0)",
+    )
+    .bind(a)
+    .bind(now / 3600 - 15 * 24)
+    .bind(now - 15 * DAY_SECS)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    history::snapshot(&app.state.db, b, now).await.unwrap();
+    let r = app.send(get(&format!("/api/v1/stats/history?hours=24&instance={a}")).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let hours = r.body["days"].as_array().unwrap();
+    assert_eq!(hours.last().unwrap()["findings"]["violation"], 2, "carried forward as the daily view does");
+}

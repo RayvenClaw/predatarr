@@ -25,7 +25,6 @@ import { OutcomesSection } from "./Outcomes";
 import { formatCount, plural, NO_VALUE } from "../../lib/format";
 import { dayLabel } from "../../lib/chart";
 import {
-  daysOf,
   DEFAULT_HOURS,
   HOUR_RANGES,
   parseHistory,
@@ -382,7 +381,7 @@ export function HistoryPage() {
       {/* Outside the history block: its own request starts at once, and shows even when the
           history fails. */}
       <ForecastSection instance={f.instance} />
-      <OutcomesSection days={daysOf(f)} instance={f.instance} />
+      <OutcomesSection range={f} instance={f.instance} />
     </>
   );
 }

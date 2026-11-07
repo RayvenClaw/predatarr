@@ -116,9 +116,22 @@ describe("hourly range", () => {
     const f = parseHistory(new URLSearchParams("hours=72&days=90"));
     expect(f.hours).toBe(72);
     expect(writeHistory(f, new URLSearchParams()).toString()).toBe("hours=72");
-    expect(daysOf(f)).toBe(3);
     expect(parseHistory(new URLSearchParams("hours=5")).hours).toBeNull();
-    expect(daysOf(parseHistory(new URLSearchParams("hours=24")))).toBe(1);
+  });
+
+  it("counts the UTC days the hours reach into, the current hour included", () => {
+    const at = (iso: string) => Date.parse(iso);
+    const h24 = parseHistory(new URLSearchParams("hours=24"));
+    const h72 = parseHistory(new URLSearchParams("hours=72"));
+    // 02:30: the last 24 hours start at 03:00 yesterday.
+    expect(daysOf(h24, at("2026-11-06T02:30:00Z"))).toBe(2);
+    expect(daysOf(h72, at("2026-11-06T02:30:00Z"))).toBe(4);
+    // 23:30: the current hour is the 24th of today.
+    expect(daysOf(h24, at("2026-11-06T23:30:00Z"))).toBe(1);
+    expect(daysOf(h72, at("2026-11-06T23:30:00Z"))).toBe(3);
+    expect(daysOf(parseHistory(new URLSearchParams("days=90")), at("2026-11-06T02:30:00Z"))).toBe(
+      90,
+    );
   });
 });
 
@@ -158,6 +171,7 @@ describe("forecast wording", () => {
       given_up: 0,
       looping: 0,
       no_release: 0,
+      in_progress: 0,
       not_hunted: 0,
       batch_off: 0,
     };
@@ -166,5 +180,6 @@ describe("forecast wording", () => {
       "1,200 blocked",
       "3 with a batch size of 0",
     ]);
+    expect(heldNotes({ ...none, in_progress: 50 })).toEqual(["50 being searched or downloaded"]);
   });
 });

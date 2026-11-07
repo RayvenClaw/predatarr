@@ -16,6 +16,10 @@ pub struct OpenItem {
     /// No search has covered it yet.
     pub never_searched: bool,
     pub hunt_state: String,
+    /// In a fresh read of the *arr's queue: downloading already.
+    pub downloading: bool,
+    /// The target the finding is judged against: its hunt policy decides what is searched.
+    pub target_id: Option<i64>,
 }
 
 impl OpenItem {
@@ -26,6 +30,12 @@ impl OpenItem {
     pub fn looping(&self) -> bool {
         self.hunt_state == state::LOOPING
     }
+
+    /// A search or a download is under way: the cycle leaves it alone until that ends.
+    pub fn in_progress(&self) -> bool {
+        self.downloading
+            || [state::QUEUED, state::DISPATCHED, state::SEARCHED, state::GRABBED].contains(&&*self.hunt_state)
+    }
 }
 
 pub async fn open_items(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Vec<OpenItem>, sqlx::Error> {
@@ -34,12 +44,16 @@ pub async fn open_items(db: &SqlitePool, instance_id: i64, now: i64) -> Result<V
                 COALESCE(h.ignored_until > ?1, 0) AS ignored,
                 COALESCE(h.cooldown_until > ?1, 0) AS cooling,
                 h.last_searched_at IS NULL AS never_searched,
-                COALESCE(h.state, 'idle') AS hunt_state
+                COALESCE(h.state, 'idle') AS hunt_state,
+                EXISTS (SELECT 1 FROM queue_item d WHERE d.instance_id = i.instance_id AND d.kind = i.kind
+                        AND d.arr_id = i.arr_id AND d.seen_at >= ?3) AS downloading,
+                f.target_id
          FROM item i JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id
          WHERE i.instance_id = ?2 AND f.status IN ('violation', 'missing')",
     )
     .bind(now)
     .bind(instance_id)
+    .bind(now - super::hunts::DOWNLOADING_FRESH)
     .fetch_all(db)
     .await
 }
@@ -132,6 +146,8 @@ pub struct TargetBudget {
     pub fixed: i64,
     /// Findings open now.
     pub open: i64,
+    /// Search units of every target, the listed ones and the rest.
+    pub all_searches: f64,
 }
 
 /// Search units per target since a moment, largest first. An item counts under the target it has
@@ -156,7 +172,8 @@ pub async fn target_budget(
            WHERE (closed_at IS NULL OR closed_at >= ?1) AND (?2 IS NULL OR instance_id = ?2)
            GROUP BY target_id)
          SELECT s.target_id, t.name AS name, s.searches AS searches,
-                COALESCE(o.fixed, 0) AS fixed, COALESCE(o.open, 0) AS open
+                COALESCE(o.fixed, 0) AS fixed, COALESCE(o.open, 0) AS open,
+                SUM(s.searches) OVER () AS all_searches
          FROM spent s
          LEFT JOIN target t ON t.id = s.target_id
          LEFT JOIN outcome o ON o.target_id IS s.target_id

@@ -138,6 +138,36 @@ async fn findings_the_cycle_would_skip_are_held_and_stay_out_of_the_estimate() {
     assert_eq!(row["held"]["ignored"], 1);
 }
 
+/// An item the hunt is searching, or the *arr is downloading, is not waiting for a search.
+#[tokio::test]
+async fn searches_and_downloads_under_way_are_held_not_waiting() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (id, _server) = synced(&app, InstanceSettings::default()).await;
+    let db = &app.state.db;
+    let open = open_items(db).await;
+    let now = predatarr::now();
+    sqlx::query("INSERT INTO item_hunt (item_id, state, last_searched_at, updated_at) VALUES (?, 'grabbed', ?, ?)")
+        .bind(open[0])
+        .bind(now)
+        .bind(now)
+        .execute(db)
+        .await
+        .unwrap();
+    let arr_id: i64 =
+        sqlx::query_scalar("SELECT arr_id FROM item WHERE id = ?").bind(open[1]).fetch_one(db).await.unwrap();
+    predatarr::db::hunts::replace_downloading(db, id, &[("movie", arr_id)], now).await.unwrap();
+
+    let row = &forecast(&app, &cookie, id).await["instances"][0];
+    assert_eq!(row["held"]["in_progress"], 2, "{row}");
+    assert_eq!(row["waiting"], open.len() - 2, "{row}");
+
+    // A queue read from long ago no longer says it is downloading.
+    predatarr::db::hunts::replace_downloading(db, id, &[("movie", arr_id)], now - 2 * 3600).await.unwrap();
+    let row = &forecast(&app, &cookie, id).await["instances"][0];
+    assert_eq!(row["held"]["in_progress"], 1, "{row}");
+}
+
 #[tokio::test]
 async fn measures_items_per_search_the_recent_pace_and_fixes() {
     let app = app_with_user(&[]).await;
@@ -228,6 +258,76 @@ async fn a_stopped_hunt_has_no_estimate_and_every_instance_gets_its_own() {
 }
 
 #[tokio::test]
+async fn a_paused_instance_has_no_estimate() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (a, _one) = synced(&app, InstanceSettings::default()).await;
+    // The worker hunts only while enabled and not paused (by a person or a failed login).
+    lib::set_paused(&app.state.db, a, Some("user")).await.unwrap();
+    let body = forecast(&app, &cookie, a).await;
+    let row = &body["instances"][0];
+    assert_eq!(row["estimate"]["trend"], "off", "{row}");
+    assert_eq!(row["estimate"]["round_days"], json!(null), "{row}");
+}
+
+/// Only the 20 busiest targets are listed, but each share is of every target's searches.
+#[tokio::test]
+async fn shares_are_of_all_searches_when_more_targets_searched_than_are_listed() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (id, _server) = synced(&app, InstanceSettings::default()).await;
+    let db = &app.state.db;
+    let model = open_items(db).await[0];
+    for k in 0..21_i64 {
+        // A copy of an open item, judged by a target of its own, searched once.
+        let mut tx = db.begin().await.unwrap();
+        sqlx::query("CREATE TEMP TABLE IF NOT EXISTS copy AS SELECT * FROM item WHERE 0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM copy").execute(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO copy SELECT * FROM item WHERE id = ?").bind(model).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE copy SET id = NULL, arr_id = 90000 + ?").bind(k).execute(&mut *tx).await.unwrap();
+        let item: i64 =
+            sqlx::query_scalar("INSERT INTO item SELECT * FROM copy RETURNING id").fetch_one(&mut *tx).await.unwrap();
+        let target: i64 = sqlx::query_scalar(
+            "INSERT INTO target (name, definition_json, updated_at)
+             SELECT 'Copy ' || ?, definition_json, updated_at FROM target LIMIT 1 RETURNING id",
+        )
+        .bind(k)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        sqlx::query("CREATE TEMP TABLE IF NOT EXISTS fcopy AS SELECT * FROM finding WHERE 0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM fcopy").execute(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO fcopy SELECT * FROM finding WHERE item_id = ?")
+            .bind(model)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE fcopy SET item_id = ?, target_id = ?")
+            .bind(item)
+            .bind(target)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO finding SELECT * FROM fcopy").execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        hunt(db, id, &[item], 1, DAY).await;
+    }
+    let body = forecast(&app, &cookie, id).await;
+    let rows = body["targets"].as_array().unwrap();
+    assert_eq!(rows.len(), 20, "{body}");
+    for row in rows {
+        let share = row["share"].as_f64().unwrap();
+        assert!((share - 1.0 / 21.0).abs() < 1e-9, "{row}");
+    }
+}
+
+#[tokio::test]
 async fn targets_share_the_searches_and_season_searches_split_evenly() {
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;
@@ -304,4 +404,34 @@ async fn an_indexer_without_a_limit_lifts_the_indexer_limit() {
 
     sqlx::query("UPDATE indexer SET queries_per_day = NULL WHERE id = ?").bind(ids[0]).execute(db).await.unwrap();
     assert_eq!(predatarr::db::forecast::indexer_query_limit(db, id).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_target_that_does_not_hunt_a_kind_holds_its_findings() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (id, _server) = synced(&app, InstanceSettings::default()).await;
+    let db = &app.state.db;
+    let open = open_items(db).await;
+    // The instance hunts audio, the target of the open findings does not (SPEC §5.7).
+    sqlx::query(
+        "UPDATE target SET definition_json = json_set(definition_json, '$.hunt', json('{\"hunt_audio\":false}'))
+         WHERE id IN (SELECT target_id FROM finding WHERE item_id = ?)",
+    )
+    .bind(open[0])
+    .execute(db)
+    .await
+    .unwrap();
+    let on_target: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM finding WHERE status = 'violation'
+         AND target_id = (SELECT target_id FROM finding WHERE item_id = ?)",
+    )
+    .bind(open[0])
+    .fetch_one(db)
+    .await
+    .unwrap();
+    let body = forecast(&app, &cookie, id).await;
+    let row = &body["instances"][0];
+    assert_eq!(row["held"]["not_hunted"], on_target, "{row}");
+    assert_eq!(row["waiting"], open.len() as i64 - on_target, "{row}");
 }

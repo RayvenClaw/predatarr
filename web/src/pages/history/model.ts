@@ -62,9 +62,18 @@ export interface Summary {
 /** A rate the server worked out (0.42) as a whole percent ("42%"), like `formatShare`. */
 export const formatRate = (rate: number) => formatShare(rate, 1);
 
-/** Whole days an hourly range reaches into, for the day-based outcomes beside it. */
-export const daysOf = (f: Pick<HistoryFilters, "days" | "hours">) =>
-  f.hours === null ? f.days : Math.ceil(f.hours / 24);
+const HOUR_MS = 3_600_000;
+
+/**
+ * Whole UTC days an hourly range reaches into at `now` (ms), for the day-based outcomes beside
+ * it. The range ends with the current hour, like the server's `last_hours`, so 24 hours touch
+ * two days unless it is the first hour of one.
+ */
+export const daysOf = (f: Pick<HistoryFilters, "days" | "hours">, now: number) => {
+  if (f.hours === null) return f.days;
+  const last = Math.floor(now / HOUR_MS);
+  return Math.floor(last / 24) - Math.floor((last - f.hours + 1) / 24) + 1;
+};
 
 export const attention = (d: HistoryDay) =>
   d.findings ? d.findings.violation + d.findings.missing : null;
@@ -139,6 +148,7 @@ export function heldNotes(held: {
   ignored: number;
   given_up: number;
   looping: number;
+  in_progress: number;
   no_release: number;
   not_hunted: number;
   batch_off: number;
@@ -148,6 +158,7 @@ export function heldNotes(held: {
     [held.ignored, "ignored"],
     [held.given_up, "given up"],
     [held.looping, "in an upgrade loop"],
+    [held.in_progress, "being searched or downloaded"],
     [held.no_release, "with no usable release"],
     [held.not_hunted, "of a kind this instance does not hunt"],
     [held.batch_off, "with a batch size of 0"],

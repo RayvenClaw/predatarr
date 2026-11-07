@@ -97,7 +97,16 @@ pub async fn snapshot(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(),
     write_snapshot(db, DAILY, instance_id, day, now, &c).await?;
     let hour = now / HOUR_SECS;
     write_snapshot(db, HOURLY, instance_id, hour, now, &c).await?;
-    sqlx::query("DELETE FROM stats_snapshot_hour WHERE hour < ?").bind(hour - KEEP_HOURS).execute(db).await?;
+    // Each instance keeps its newest hour, however old: the hourly view carries it forward, as the
+    // daily one does. An instance left without new snapshots (paused, its *arr unreachable) lost
+    // its counts from the hourly view while another instance's snapshots pruned them.
+    sqlx::query(
+        "DELETE FROM stats_snapshot_hour WHERE hour < ?
+           AND hour < (SELECT MAX(h.hour) FROM stats_snapshot_hour h WHERE h.instance_id = stats_snapshot_hour.instance_id)",
+    )
+    .bind(hour - KEEP_HOURS)
+    .execute(db)
+    .await?;
     Ok(())
 }
 

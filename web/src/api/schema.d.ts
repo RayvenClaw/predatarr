@@ -5997,6 +5997,11 @@ export interface components {
             ignored: number;
             /**
              * Format: int64
+             * @description Being searched or downloaded now; it waits again if that does not fix it.
+             */
+            in_progress: number;
+            /**
+             * Format: int64
              * @description Imported again and again without a fix.
              */
             looping: number;

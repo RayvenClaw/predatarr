@@ -20,9 +20,10 @@ import {
   KIND_LABEL,
   NO_VALUE,
 } from "../../lib/format";
+import { useClock } from "../../lib/clock";
 import { ChartCard } from "./cards";
 import s from "./History.module.css";
-import { formatRate } from "./model";
+import { daysOf, formatRate, type HistoryFilters } from "./model";
 
 function OutcomeTiles({ o }: { o: Outcomes }) {
   const sum = o.summary;
@@ -215,7 +216,15 @@ function Indexers({ o }: { o: Outcomes }) {
 }
 
 /** What hunts achieved: time to fix, cost per fix, targets and indexers. */
-export function OutcomesSection({ days, instance }: { days: number; instance: number | null }) {
+export function OutcomesSection({
+  range,
+  instance,
+}: {
+  range: Pick<HistoryFilters, "days" | "hours">;
+  instance: number | null;
+}) {
+  // The clock re-renders only this section; the key changes once an hour at most.
+  const days = daysOf(range, useClock());
   const q = useQuery({
     queryKey: [...keys.outcomes, { days, instance }],
     queryFn: ({ signal }) =>

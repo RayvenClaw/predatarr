@@ -15,8 +15,8 @@ use crate::db::library as lib;
 use crate::db::{outcomes as odb, probes};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
-use crate::hunt::cycle::hunted_kinds;
 use crate::hunt::forecast::{self as model, Backlog, Knobs, Measured, Projection};
+use crate::hunt::policy::TargetPolicies;
 use crate::hunt::probe::CheckVerdict;
 use crate::rules::kinds;
 use crate::settings::InstanceSettings;
@@ -40,6 +40,8 @@ pub struct ForecastHeld {
     pub given_up: i64,
     /// Imported again and again without a fix.
     pub looping: i64,
+    /// Being searched or downloaded now; it waits again if that does not fix it.
+    pub in_progress: i64,
     /// A fresh release check found nothing a search could use.
     pub no_release: i64,
     /// Of a kind this instance does not hunt, such as subtitles left to Bazarr or only reported.
@@ -157,8 +159,12 @@ struct Sorted {
     held: ForecastHeld,
 }
 
-fn sort_items(items: &[fdb::OpenItem], s: &InstanceSettings, futile: &HashSet<i64>) -> Sorted {
-    let mask = hunted_kinds(s);
+fn sort_items(
+    items: &[fdb::OpenItem],
+    s: &InstanceSettings,
+    policies: &TargetPolicies,
+    futile: &HashSet<i64>,
+) -> Sorted {
     let mut out = Sorted { backlog: Backlog::default(), cooling: 0, never_searched: 0, held: ForecastHeld::default() };
     for item in items {
         let missing = item.kinds as u8 & kinds::MISSING != 0;
@@ -171,7 +177,9 @@ fn sort_items(items: &[fdb::OpenItem], s: &InstanceSettings, futile: &HashSet<i6
             out.held.given_up += 1;
         } else if item.looping() {
             out.held.looping += 1;
-        } else if item.kinds as u8 & mask == 0 {
+        } else if item.in_progress() {
+            out.held.in_progress += 1;
+        } else if item.kinds as u8 & policies.hunted_kinds(item.target_id, s) == 0 {
             out.held.not_hunted += 1;
         } else if futile.contains(&item.item_id) {
             out.held.no_release += 1;
@@ -203,13 +211,16 @@ async fn instance_forecast(st: &AppState, inst: &lib::InstanceRow, now: i64) -> 
     } else {
         HashSet::new()
     };
-    let sorted = sort_items(&items, &s, &futile);
+    // Each finding is searched as its target's hunt policy says, as in the cycle (SPEC §5.7).
+    let policies = TargetPolicies::load(db, inst.id).await?;
+    let sorted = sort_items(&items, &s, &policies, &futile);
 
     let spent = fdb::searches(db, inst.id, window).await?;
     let outcome = odb::summary(db, window, now + 1, Some(inst.id)).await?;
     let since = odb::recorded_since(db, Some(inst.id)).await?.unwrap_or(now);
     let observed = ((now - since) / DAY_SECS).clamp(1, model::WINDOW_DAYS);
-    let opened = fdb::opened_days(db, inst.id, window, i64::from(hunted_kinds(&s))).await?;
+    // Outcomes carry no target: count the kinds any of them hunts.
+    let opened = fdb::opened_days(db, inst.id, window, i64::from(policies.any_hunted_kinds(&s))).await?;
     let peak = fdb::search_days(db, inst.id, now - model::PACE_DAYS * DAY_SECS).await?;
     let recent = fdb::searches(db, inst.id, now - model::RECENT_DAYS * DAY_SECS).await?;
     let other_fixes = (outcome.fixed - outcome.fixed_by_hunt - outcome.fixed_by_subtitle).max(0);
@@ -226,7 +237,8 @@ async fn instance_forecast(st: &AppState, inst: &lib::InstanceRow, now: i64) -> 
         indexer_limit: fdb::indexer_query_limit(db, inst.id).await?,
     };
     let mut knobs = Knobs::of(&s);
-    if !inst.enabled {
+    // The worker hunts only while enabled and not paused (hunt::mod's `active`).
+    if !inst.enabled || inst.paused_reason.is_some() {
         knobs.active_share = 0.0;
     }
     let forecast = model::forecast(&knobs, &sorted.backlog, &measured);
@@ -281,7 +293,8 @@ pub async fn forecast(
     }
 
     let budget = fdb::target_budget(&st.db, now - model::WINDOW_DAYS * DAY_SECS, q.instance).await?;
-    let total: f64 = budget.iter().map(|t| t.searches).sum();
+    // Of every target's searches, not only of the ones listed.
+    let total = budget.first().map_or(0.0, |t| t.all_searches);
     let targets = budget
         .into_iter()
         .map(|t| TargetBudget {
@@ -309,6 +322,8 @@ mod tests {
             cooling: false,
             never_searched: false,
             hunt_state: "idle".to_owned(),
+            downloading: false,
+            target_id: None,
         }
     }
 
@@ -324,8 +339,10 @@ mod tests {
             item(6, kinds::SUBTITLE),
             item(7, kinds::AUDIO),
             item(8, kinds::MISSING),
+            fdb::OpenItem { hunt_state: "grabbed".to_owned(), ..item(9, kinds::AUDIO) },
+            fdb::OpenItem { downloading: true, ..item(10, kinds::AUDIO) },
         ];
-        let got = sort_items(&items, &s, &HashSet::from([7]));
+        let got = sort_items(&items, &s, &TargetPolicies::default(), &HashSet::from([7]));
         assert_eq!(got.backlog, Backlog { missing: 0, upgrades: 1 });
         assert_eq!((got.cooling, got.never_searched), (1, 1));
         assert_eq!(
@@ -335,6 +352,7 @@ mod tests {
                 ignored: 1,
                 given_up: 1,
                 looping: 1,
+                in_progress: 2,
                 no_release: 1,
                 not_hunted: 1,
                 batch_off: 1

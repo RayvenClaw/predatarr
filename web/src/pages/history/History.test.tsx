@@ -15,6 +15,7 @@ import { instance } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { HistoryPage } from "./HistoryPage";
+import { daysOf } from "./model";
 
 function days(n: number, over: (i: number) => Partial<HistoryDay> = () => ({})): HistoryDay[] {
   return Array.from({ length: n }, (_, i) => ({
@@ -150,6 +151,7 @@ const INSTANCE_FORECAST: InstanceForecast = {
     given_up: 10,
     looping: 0,
     no_release: 0,
+    in_progress: 0,
     not_hunted: 0,
     batch_off: 0,
   },
@@ -300,10 +302,11 @@ describe("history page", () => {
       screen.getAllByRole("group", { name: /Arrow keys move by an hour/ }).length,
     ).toBeGreaterThan(0);
     expect(screen.queryAllByRole("group", { name: /Arrow keys move by a day/ })).toHaveLength(0);
-    // The outcomes beside it are told in whole days.
+    // The outcomes beside it are told in the whole UTC days the 24 hours reach into.
+    const want = String(daysOf({ days: 30, hours: 24 }, Date.now()));
     await waitFor(() =>
       expect(
-        api.find("GET", "/stats/outcomes").some((c) => c.url.searchParams.get("days") === "1"),
+        api.find("GET", "/stats/outcomes").some((c) => c.url.searchParams.get("days") === want),
       ).toBe(true),
     );
     fireEvent.click(screen.getByRole("button", { name: "Daily" }));
