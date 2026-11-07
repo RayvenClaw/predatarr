@@ -323,7 +323,13 @@ impl Feed {
                         let data = serde_json::to_string(&entry).unwrap_or_default();
                         return Some(SseEvent::default().event("log").data(data));
                     }
-                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                    Ok(_) => continue,
+                    // Lost lines (debug ones fill the channel too) would leave a gap in the live
+                    // view with no sign of it; a reconnect fetches the newest lines again.
+                    Err(RecvError::Lagged(missed)) => {
+                        tracing::debug!(missed, "a log stream fell behind; ending it so the GUI catches up");
+                        return None;
+                    }
                     Err(RecvError::Closed) => return None,
                 },
                 d = self.disc.recv() => match d {

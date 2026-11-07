@@ -224,3 +224,61 @@ async fn a_server_on_someone_elses_certificate_offers_no_ca() {
     let file = app.send(get("/api/v1/system/certificate/download").cookie(&cookie)).await;
     assert_eq!((file.status, file.code()), (StatusCode::NOT_FOUND, "not_found"));
 }
+
+#[tokio::test]
+async fn a_live_log_stream_that_fell_behind_ends_instead_of_skipping_lines() {
+    use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use http_body_util::BodyExt;
+    use predatarr::logs::{LogBuffer, LogEntry};
+    use tower::ServiceExt;
+
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let mut request = axum::http::Request::get("/api/v1/events")
+        .header("host", HOST)
+        .header("cookie", &cookie)
+        .body(Body::empty())
+        .unwrap();
+    request.extensions_mut().insert(ConnectInfo::<std::net::SocketAddr>(PEER.parse().unwrap()));
+    let resp = app.router.clone().oneshot(request).await.unwrap();
+    let mut body = resp.into_body();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, body.frame()).await.unwrap().unwrap().unwrap();
+    // A warning, then a burst of debug lines past what the stream holds, then another warning.
+    let line = |level: &str, message: &str| LogEntry {
+        seq: 0,
+        ts: 0,
+        level: level.into(),
+        target: "predatarr::lagtest".into(),
+        message: message.into(),
+        fields: serde_json::Map::new(),
+    };
+    let buf = LogBuffer::global();
+    buf.push(line("warn", "lagtest-first"));
+    for i in 0..2000 {
+        buf.push(line("debug", &format!("lagtest-noise {i}")));
+    }
+    buf.push(line("warn", "lagtest-last"));
+    let mut text = String::new();
+    loop {
+        match tokio::time::timeout(wait, body.frame()).await {
+            Ok(Some(Ok(frame))) => {
+                if let Ok(data) = frame.into_data() {
+                    text.push_str(&String::from_utf8_lossy(&data));
+                }
+            }
+            // The stream ended: the GUI reconnects and fetches the newest lines again.
+            Ok(None | Some(Err(_))) => break,
+            Err(_) => break,
+        }
+        if text.contains("lagtest-last") {
+            break;
+        }
+    }
+    assert!(
+        !text.contains("lagtest-last") || text.contains("lagtest-first"),
+        "the stream went on past lost lines: {}",
+        text.len()
+    );
+}

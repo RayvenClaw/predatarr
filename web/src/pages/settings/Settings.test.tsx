@@ -855,6 +855,24 @@ describe("settings page", () => {
     expect(api.find("PUT", "/logs/level")[1]?.body).toEqual({ filter: null });
   });
 
+  it("says when the log level could not be read, and reads it again", async () => {
+    let fail = true;
+    server({
+      "GET /system/status": { status: 200, body: STATUS },
+      "GET /logs/level": () =>
+        fail
+          ? { status: 500, body: apiError("internal", "Something went wrong.") }
+          : { status: 200, body: { filter: "info", default: "info", changed: false } },
+    });
+    renderApp("/settings/system");
+    const card = await screen.findByRole("region", { name: "Status" });
+    const alert = await within(card).findByRole("alert");
+    expect(alert.textContent).toContain("Could not read the log level");
+    fail = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await within(card).findByRole("combobox", { name: "Log level" })).toBeTruthy();
+  });
+
   it("lists the background jobs and the disk, and runs a job now", async () => {
     const api = server({
       "GET /system/status": { status: 200, body: STATUS },

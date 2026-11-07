@@ -163,6 +163,24 @@ describe("log buffer", () => {
     expect(next.shown.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
   });
 
+  it("takes no line written out of order for a restart after Clear view", () => {
+    // Line 2 was stamped before line 1 but numbered after it (both threads raced for the
+    // ring), or the clock stepped back between them.
+    let t = tail(EMPTY_TAIL, {
+      type: "seed",
+      lines: [line(1, { ts: 2000 }), line(2, { ts: 1000 })],
+    });
+    t = tail(t, { type: "clear" });
+    const after = tail(t, {
+      type: "catchUp",
+      lines: [line(1, { ts: 2000 }), line(2, { ts: 1000 }), line(3, { ts: 2001 })],
+      full: false,
+      since: -1,
+    });
+    expect(after.gap).toBeNull();
+    expect(after.shown.map((e) => e.seq)).toEqual([3]);
+  });
+
   it("matches the search in message or target, ignoring case", () => {
     expect(matchesQuery(line(1, { message: "Sync FAILED" }), "failed")).toBe(true);
     expect(matchesQuery(line(1), "hunt")).toBe(true);
@@ -216,6 +234,22 @@ describe("logs page", () => {
     expect(screen.queryByText("queue info")).toBeNull();
     expect(screen.queryByText("other error")).toBeNull();
     expect(screen.getByRole("log", { name: "Log lines" }).querySelectorAll("li")).toHaveLength(2);
+    stop();
+  });
+
+  it("trims the URL's search as the server does before matching live lines", async () => {
+    installEventSource();
+    const api = mockApi({
+      "GET /logs": { status: 200, body: [line(1, { message: "boom" })] },
+    });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs("/logs?q=%20boom%20");
+    expect(await screen.findByText("boom")).toBeTruthy();
+    expect(api.find("GET", "/logs")[0]?.url.searchParams.get("q")).toBe("boom");
+    act(() => es.emit("log", line(2, { message: "boom again" })));
+    expect(await screen.findByText("boom again")).toBeTruthy();
     stop();
   });
 

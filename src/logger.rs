@@ -259,6 +259,14 @@ pub fn reload(text: &str) -> Result<(), ReloadError> {
     Ok(())
 }
 
+/// [`reload`] with the filter from the environment, `text`: afterwards nothing counts as set at run
+/// time, so [`active_filter`] is `None` again.
+pub fn restore(text: &str) -> Result<(), ReloadError> {
+    reload(text)?;
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(())
+}
+
 fn log_level(max: LevelFilter) -> log::LevelFilter {
     match max {
         LevelFilter::OFF => log::LevelFilter::Off,

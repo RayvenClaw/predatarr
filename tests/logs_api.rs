@@ -97,6 +97,36 @@ async fn warnings_are_stored_scrubbed_and_trimmed() {
 }
 
 #[tokio::test]
+async fn the_stored_download_finds_what_the_stored_view_finds() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let db = &app.state.db;
+    // Matched only by a field, then one matched by its message under 10,000 newer lines.
+    sqlx::query("INSERT INTO log_stored (ts, level, target, message, fields_json) VALUES (1, 'warn', 'predatarr::x', 'request failed', '{\"indexer\":\"fieldmark\"}')")
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO log_stored (ts, level, target, message) VALUES (2, 'warn', 'predatarr::x', 'oldmark')")
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+         INSERT INTO log_stored (ts, level, target, message) SELECT 3, 'warn', 'predatarr::x', 'filler' FROM n",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+    for q in ["fieldmark", "oldmark"] {
+        let view = app.send(get(&format!("/api/v1/logs/stored?q={q}")).cookie(&cookie)).await;
+        assert_eq!(view.body.as_array().map(Vec::len), Some(1), "{q}: {}", view.raw);
+        let dl = app.send(get(&format!("/api/v1/logs/download?source=stored&level=warn&q={q}")).cookie(&cookie)).await;
+        assert_eq!(dl.status, StatusCode::OK);
+        assert_eq!(dl.raw.lines().count(), 1, "{q}: {}", dl.raw);
+    }
+}
+
+#[tokio::test]
 async fn the_level_endpoint_validates_audits_and_needs_a_session() {
     let app = app_with_user(&[("PREDATARR_LOG", "info")]).await;
     let cookie = app.login().await;

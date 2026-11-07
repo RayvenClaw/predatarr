@@ -121,28 +121,21 @@ pub async fn download(
             .iter()
             .map(scrub_entry)
             .collect(),
-        "stored" => {
-            let rows = crate::db::logs::query(
-                &st.db,
-                level == tracing::Level::ERROR,
-                None,
-                None,
-                &Default::default(),
-                crate::logs::TimeWindow::ALL,
-                DOWNLOAD_MAX as i64,
-            )
-            .await?;
-            // Matched here, against the scrubbed text (the rows were scrubbed when written).
-            let needle = search.map(str::to_lowercase);
-            rows.into_iter()
-                .filter(|e| {
-                    needle
-                        .as_deref()
-                        .is_none_or(|n| e.message.to_lowercase().contains(n) || e.target.to_lowercase().contains(n))
-                })
-                .map(|e| scrub_entry(&e))
-                .collect()
-        }
+        // Searched in SQL like `/logs/stored` (message, target and fields; the rows were scrubbed
+        // when written), so the file holds what the view finds, not a cut of the newest lines.
+        "stored" => crate::db::logs::query(
+            &st.db,
+            level == tracing::Level::ERROR,
+            search,
+            None,
+            &Default::default(),
+            crate::logs::TimeWindow::ALL,
+            DOWNLOAD_MAX as i64,
+        )
+        .await?
+        .iter()
+        .map(scrub_entry)
+        .collect(),
         _ => return Err(ApiError::invalid("source must be memory or stored.")),
     };
     let stamp = crate::date::format_rfc3339(crate::now()).unwrap_or_default().replace([':', '-'], "");
@@ -221,11 +214,13 @@ pub async fn put_level(
     principal: Principal,
     ApiJson(body): ApiJson<SetLogLevel>,
 ) -> Result<Json<LogLevel>, ApiError> {
+    let restore = body.filter.is_none();
     let text = body.filter.unwrap_or_else(|| st.cfg.log_filter.clone());
     if text.len() > 256 || text.chars().any(char::is_control) {
         return Err(ApiError::invalid("The log level must be at most 256 characters."));
     }
-    match crate::logger::reload(&text) {
+    let done = if restore { crate::logger::restore(&text) } else { crate::logger::reload(&text) };
+    match done {
         Ok(()) => {}
         Err(crate::logger::ReloadError::Unreadable) => {
             return Err(ApiError::invalid("Use a level (error, warn, info, debug, trace) or target=level entries."));

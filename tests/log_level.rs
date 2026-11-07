@@ -61,6 +61,9 @@ async fn reload_changes_what_is_logged_without_a_restart() {
     // null returns to the default.
     let r = put(json!({ "filter": null }).to_string()).await;
     assert_eq!(r.body["filter"], "info");
+    // ... and no longer counts as changed, so "Back to info" goes away.
+    assert_eq!(r.body["changed"], false, "{}", r.raw);
+    assert_eq!(logger::active_filter(), None);
     tracing::debug!(target: "predatarr::t", "marker-endpoint-off");
     assert!(!seen("marker-endpoint-off"));
 }

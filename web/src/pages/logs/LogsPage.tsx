@@ -69,7 +69,11 @@ export interface Tail {
    * nor a new filter's first load, brings it back.
    */
   clearedAt: number;
-  /** When the line at `clearedAt` was written: a restarted server's lines below it come later. */
+  /**
+   * The latest time a cleared line was written: a restarted server's lines below `clearedAt` come
+   * later. Not the time of the line at `clearedAt` alone: a line is stamped before it is numbered,
+   * so racing threads (or a clock stepped back) leave an older seq with a later time.
+   */
   clearedTs: number;
   /** Why lines may be missing: the server restarted, or more came than a fetch returns. */
   gap: "restarted" | "skipped" | null;
@@ -177,7 +181,9 @@ export function tail(t: Tail, a: TailAction): Tail {
         unseen: 0,
         following: true,
         clearedAt: later ? top.seq : t.clearedAt,
-        clearedTs: later ? top.ts : t.clearedTs,
+        clearedTs: later
+          ? Math.max(t.clearedTs, ...t.shown.map((e) => e.ts), ...t.held.map((e) => e.ts))
+          : t.clearedTs,
         gap: null,
       };
     }
@@ -284,7 +290,8 @@ function useLogParams() {
   return {
     params,
     level: parseLevel(params.get("level")),
-    q: (params.get("q") ?? "").slice(0, 200),
+    // The server trims the search (src/logs.rs); live lines must be matched the same way.
+    q: (params.get("q") ?? "").trim().slice(0, 200),
     stored: params.get("source") === "stored",
     setParam,
   };

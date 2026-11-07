@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
-import { Button, ErrorText, Select, Table, ui } from "../../components/ui";
+import { Button, ErrorState, ErrorText, Select, Table, ui } from "../../components/ui";
 import { formatBytes, formatDateTime, formatRelative, plural } from "../../lib/format";
 import { AUDIT } from "./queries";
 import s from "./Settings.module.css";
@@ -142,7 +142,16 @@ function LogLevel() {
     },
   });
   const d = q.data;
-  if (!d) return null;
+  if (!d) {
+    // A failed read says so, rather than leaving the control out.
+    return q.isError ? (
+      <ErrorState
+        title="Could not read the log level"
+        error={q.error}
+        onRetry={() => void q.refetch()}
+      />
+    ) : null;
+  }
   return (
     <dl className={s.facts}>
       <dt>Log level</dt>
