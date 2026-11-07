@@ -38,6 +38,9 @@ The end-to-end stack (real Radarr and Sonarr, a browser) is `compose.test.yaml`;
   (`cargo run -q --example gen_types`).
 - A migration takes the next free number in `migrations/`; check `ls migrations | cut -c1-4 | sort |
   uniq -d` prints nothing before you push. Never edit one that has shipped.
+- Every new table is `STRICT` (with `WITHOUT ROWID` after it where wanted). Types are `INTEGER`, `REAL`,
+  `TEXT`, `BLOB` or `ANY`; flags are `INTEGER` with `CHECK (x IN (0, 1))`, times Unix seconds.
+  `tests/db_writes.rs` fails on a table without it, including one a rebuild left loose.
 - The web bundle has size budgets (`pnpm run budget`). Load pages and heavy cards on demand. Raise a
   budget only with the reason in the commit message.
 - No secret, token, host name, library title or figure from a real install in a tracked file, a test,

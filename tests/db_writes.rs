@@ -421,6 +421,24 @@ async fn every_foreign_key_has_an_index() {
     assert!(missing.is_empty(), "foreign keys without an index:\n{}", missing.join("\n"));
 }
 
+/// Every table is STRICT (SPEC §7.3): a value of the wrong type is refused, not stored as it came.
+/// Four tables went without it once (0106 rebuilt them); a new `CREATE TABLE` without it fails
+/// here, and so does a rebuild that drops it.
+#[tokio::test]
+async fn every_table_is_strict() {
+    let pool = db::open_memory().await.unwrap();
+    let tables: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT name, strict FROM pragma_table_list WHERE schema = 'main' AND type = 'table'
+           AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(tables.len() > 90, "the scan found too few tables: {}", tables.len());
+    let loose: Vec<_> = tables.into_iter().filter(|(_, strict)| !strict).map(|(name, _)| name).collect();
+    assert!(loose.is_empty(), "tables without STRICT: {}", loose.join(", "));
+}
+
 /// A plain `begin()` is deferred; write transactions use `db::begin_write`.
 #[test]
 fn write_transactions_take_the_lock_at_begin() {
