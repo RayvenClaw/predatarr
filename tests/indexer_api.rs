@@ -851,3 +851,90 @@ async fn a_proxy_needs_the_key_again_only_where_it_could_read_it() {
     }
     assert_eq!(sealed().await, key);
 }
+
+#[tokio::test]
+async fn a_stored_key_never_follows_a_save_that_raced_a_move() {
+    let s = setup().await;
+    let up = MockServer::start().await;
+    let c = &s.cookie;
+    let made = s.app.send(post("/api/v1/indexers", new_indexer(&up)).cookie(c)).await;
+    let id = made.body["id"].as_i64().unwrap();
+    let path = format!("/api/v1/indexers/{id}");
+    let enc = || async {
+        sqlx::query_as::<_, (String, Vec<u8>)>("SELECT base_url, api_key_enc FROM indexer WHERE id = ?")
+            .bind(id)
+            .fetch_one(&s.app.state.db)
+            .await
+            .unwrap()
+    };
+    for round in 0..20i64 {
+        // Back at X with X's own key.
+        let r = s.app.send(put(&path, new_indexer(&up)).cookie(c)).await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+        let (x, x_key) = enc().await;
+        // One tab moves the indexer to Y with Y's key; another, opened earlier, saves X with no key.
+        let mut to_y = new_indexer(&up);
+        to_y["base_url"] = json!("http://127.0.0.1:1/");
+        to_y["api_key"] = json!("key-of-y");
+        let mut stay = new_indexer(&up);
+        stay["api_key"] = Value::Null;
+        stay["priority"] = json!(round + 1);
+        let (a, b) = tokio::join!(s.app.send(put(&path, to_y).cookie(c)), s.app.send(put(&path, stay).cookie(c)));
+        assert_eq!(a.status, StatusCode::OK, "{}", a.raw);
+        assert!(b.status == StatusCode::OK || b.code() == "api_key_required", "{}", b.raw);
+        let (url, key) = enc().await;
+        if url == x {
+            assert_eq!(key, x_key, "round {round}: Y's key went to X");
+        }
+    }
+}
+
+#[tokio::test]
+async fn two_indexers_created_at_once_under_one_name_get_name_taken() {
+    let s = setup().await;
+    let up = MockServer::start().await;
+    let c = &s.cookie;
+    for round in 0..10 {
+        let mut a = new_indexer(&up);
+        a["name"] = json!(format!("Geek {round}"));
+        let mut b = a.clone();
+        b["name"] = json!(format!("geek {round}"));
+        let (a, b) = tokio::join!(
+            s.app.send(post("/api/v1/indexers", a).cookie(c)),
+            s.app.send(post("/api/v1/indexers", b).cookie(c))
+        );
+        let mut got = [(a.status, a.code()), (b.status, b.code())];
+        got.sort_by_key(|g| g.0);
+        assert_eq!(got[0].0, StatusCode::CREATED, "round {round}: {} {}", a.raw, b.raw);
+        assert_eq!(got[1], (StatusCode::CONFLICT, "name_taken"), "round {round}: {} {}", a.raw, b.raw);
+    }
+}
+
+#[tokio::test]
+async fn linking_to_all_instances_keeps_a_link_saved_at_the_same_time() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let s = setup_on_disk(dir.path()).await;
+    let up = MockServer::start().await;
+    let (n, c) = (s.instance, &s.cookie);
+    for round in 0..100 {
+        let mut body = new_indexer(&up);
+        body["name"] = json!(format!("Fresh {round}"));
+        let ix = s.app.send(post("/api/v1/indexers", body).cookie(c)).await.body["id"].as_i64().unwrap();
+        let (set, all) = tokio::join!(
+            s.app.send(
+                put(&format!("/api/v1/instances/{n}/indexers/{ix}"), json!({ "enabled": true, "categories": [2000] }))
+                    .cookie(c)
+            ),
+            s.app.send(post("/api/v1/indexers/bulk", json!({ "ids": [ix], "action": "link_all" })).cookie(c))
+        );
+        assert_eq!((set.status, all.status), (StatusCode::OK, StatusCode::OK), "{} {}", set.raw, all.raw);
+        let cats: String =
+            sqlx::query_scalar("SELECT categories_json FROM indexer_link WHERE indexer_id = ? AND instance_id = ?")
+                .bind(ix)
+                .bind(n)
+                .fetch_one(&s.app.state.db)
+                .await
+                .unwrap();
+        assert_eq!(cats, "[2000]", "round {round}: the saved link was overwritten with the defaults");
+    }
+}

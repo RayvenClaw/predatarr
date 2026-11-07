@@ -1,6 +1,6 @@
 //! The optional Bazarr connection of an instance (docs/specs/bazarr.md).
 
-use sqlx::SqlitePool;
+use sqlx::{SqliteExecutor, SqlitePool};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct BazarrRow {
@@ -22,7 +22,7 @@ pub fn api_key_aad(instance_id: i64) -> Vec<u8> {
 const COLS: &str =
     "instance_id, base_url, api_key_enc, allow_http, version, last_error, last_ok_at, created_at, updated_at";
 
-pub async fn get(db: &SqlitePool, instance_id: i64) -> Result<Option<BazarrRow>, sqlx::Error> {
+pub async fn get(db: impl SqliteExecutor<'_>, instance_id: i64) -> Result<Option<BazarrRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM bazarr WHERE instance_id = ?")))
         .bind(instance_id)
         .fetch_optional(db)
@@ -74,7 +74,7 @@ pub async fn put_url(
     Ok(())
 }
 
-pub async fn delete(db: &SqlitePool, instance_id: i64) -> Result<bool, sqlx::Error> {
+pub async fn delete(db: impl SqliteExecutor<'_>, instance_id: i64) -> Result<bool, sqlx::Error> {
     Ok(sqlx::query("DELETE FROM bazarr WHERE instance_id = ?").bind(instance_id).execute(db).await?.rows_affected() > 0)
 }
 

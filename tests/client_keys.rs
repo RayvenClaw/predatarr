@@ -249,3 +249,18 @@ async fn a_key_whose_stored_lists_cannot_be_read_reaches_nothing() {
         assert_eq!(k["enabled"], json!(false), "{k}");
     }
 }
+
+#[tokio::test]
+async fn two_client_keys_made_at_once_under_one_name_get_name_taken() {
+    let s = setup().await;
+    for round in 0..10 {
+        let body = json!({ "name": format!("tool {round}"), "indexer_ids": [] });
+        let (a, b) = tokio::join!(
+            s.app.send(post("/api/v1/client-keys", body.clone()).cookie(&s.cookie)),
+            s.app.send(post("/api/v1/client-keys", body).cookie(&s.cookie))
+        );
+        let mut got = [a.status, b.status];
+        got.sort();
+        assert_eq!(got, [StatusCode::CREATED, StatusCode::CONFLICT], "round {round}: {} {}", a.raw, b.raw);
+    }
+}

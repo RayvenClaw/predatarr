@@ -488,7 +488,12 @@ pub async fn create_indexer(
         cache_max_age_minutes: req.cache_max_age_minutes,
         ignores_ids: req.ignores_ids,
     };
-    let id = db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await?;
+    let id =
+        match db::insert(&st.db, &new, |id| st.key.encrypt(key.as_bytes(), &db::api_key_aad(id)), crate::now()).await {
+            // Another save took the name since the check above (the name is the table's only UNIQUE).
+            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Err(name_taken()),
+            r => r?,
+        };
     if let Some(Some(proxy)) = c.proxy {
         db::set_outbound_proxy(&st.db, id, Some(proxy)).await?;
     }
@@ -519,10 +524,14 @@ pub async fn update_indexer(
     Path(id): Path<i64>,
     ApiJson(req): ApiJson<IndexerIn>,
 ) -> Result<Json<IndexerOut>, ApiError> {
-    let row = load_ix(&st, id).await?;
+    let id = valid_id(id)?;
     let c = check(&req)?;
     known_proxy(&st, &c).await?;
-    if db::name_taken(&st.db, &c.name, Some(row.id)).await? {
+    // Read, checked and written in one transaction: a save that raced another one decided on a
+    // row that was no longer there, and could keep the other save's key on its own (old) server.
+    let mut tx = crate::db::begin_write(&st.db).await?;
+    let row = db::get(&mut *tx, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    if db::name_taken(&mut *tx, &c.name, Some(row.id)).await? {
         return Err(name_taken());
     }
     let moved = row.base_url != c.base_url || row.api_path != c.api_path || row.protocol != req.protocol.as_str();
@@ -560,25 +569,26 @@ pub async fn update_indexer(
     // Saved again as it was, a proxy is no new connection: the caps, health and cache stay.
     let proxy_changed = c.proxy.is_some_and(|p| p != row.proxy_id);
     let connection_changed = moved || enc.is_some() || proxy_changed;
-    db::update(&st.db, row.id, &new, enc.as_deref(), connection_changed, crate::now()).await?;
-    if !connection_changed && row.cache_max_age_minutes != req.cache_max_age_minutes {
-        let global = db::cache_max_age(&st.db).await?;
-        db::retime_cache(&st.db, row.id, req.cache_max_age_minutes, global, crate::now()).await?;
-    }
-    if connection_changed {
-        st.indexers.forget_backoff(row.id);
-    }
+    db::update_in(&mut tx, row.id, &new, enc.as_deref(), connection_changed, crate::now()).await?;
     if let Some(proxy) = c.proxy {
-        db::set_outbound_proxy(&st.db, row.id, proxy).await?;
+        db::set_outbound_proxy(&mut *tx, row.id, proxy).await?;
     }
     db::set_limit_options(
-        &st.db,
+        &mut *tx,
         row.id,
         req.queries_unit.as_deref().and_then(db::LimitUnit::parse),
         req.grabs_unit.as_deref().and_then(db::LimitUnit::parse),
         req.use_reported_limits,
     )
     .await?;
+    tx.commit().await?;
+    if connection_changed {
+        db::connection_changed_after(&st.db, row.id).await;
+        st.indexers.forget_backoff(row.id);
+    } else if row.cache_max_age_minutes != req.cache_max_age_minutes {
+        let global = db::cache_max_age(&st.db).await?;
+        db::retime_cache(&st.db, row.id, req.cache_max_age_minutes, global, crate::now()).await?;
+    }
     audit_ix(
         &st,
         &principal,
@@ -762,10 +772,10 @@ async fn link_everywhere(
     instances: &[crate::db::library::InstanceRow],
     now: i64,
 ) -> Result<i64, sqlx::Error> {
-    let have: std::collections::HashSet<i64> =
-        db::links_for_indexer(&st.db, id).await?.into_iter().map(|l| l.instance_id).collect();
     let mut added = 0;
-    for inst in instances.iter().filter(|i| !have.contains(&i.id)) {
+    // Insert-only: a link saved meanwhile from the Instances page keeps its own settings (an
+    // upsert after a read of which links exist reset it to the defaults below).
+    for inst in instances {
         let settings = db::LinkSettings {
             tags_json: "[]",
             enabled: true,
@@ -777,8 +787,9 @@ async fn link_everywhere(
             priority: None,
             titles_expand: true,
         };
-        db::put_link(&st.db, id, inst.id, &settings, now).await?;
-        added += 1;
+        if db::add_link(&st.db, id, inst.id, &settings, now).await? {
+            added += 1;
+        }
     }
     Ok(added)
 }

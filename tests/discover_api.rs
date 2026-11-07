@@ -126,6 +126,49 @@ async fn rules_are_validated_against_the_live_sonarr() {
     assert_eq!(r.body["quality_profiles"][0], json!({ "id": 4, "name": "HD-1080p" }));
 }
 
+/// The cap holds for two rules saved at once: each waits on Sonarr between the check and the write.
+#[tokio::test]
+async fn two_rules_saved_at_once_cannot_pass_the_cap() {
+    let c = Ctx::new().await;
+    for n in 0..31 {
+        let mut def = d::spec_rule(c.instance, "propose");
+        def["name"] = json!(format!("Stored {n}"));
+        d::add_rule(&c.app.state, n, def).await;
+    }
+    let named = |name: &str| {
+        let mut r = c.rule("propose");
+        r["definition"]["name"] = json!(name);
+        r
+    };
+    let (a, b) = tokio::join!(
+        c.post("/api/v1/discovery/rules", named("Racing A")),
+        c.post("/api/v1/discovery/rules", named("Racing B"))
+    );
+    let mut statuses = [a.status, b.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::CREATED, StatusCode::BAD_REQUEST], "{} / {}", a.raw, b.raw);
+    assert_eq!(predatarr::db::discover::count_rules(&c.app.state.db).await.unwrap(), 32);
+}
+
+/// A rule deleted while its change waits on Sonarr's check: the change answers 404 and is not
+/// audited as an update of a rule that no longer exists.
+#[tokio::test]
+async fn a_change_to_a_rule_deleted_meanwhile_is_not_found() {
+    let c = Ctx::new().await;
+    let id = d::add_rule(&c.app.state, 0, d::spec_rule(c.instance, "propose")).await;
+    c.sonarr.lock().unwrap().options_delay = std::time::Duration::from_millis(1500);
+    let path = format!("/api/v1/discovery/rules/{id}");
+    let delete = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        c.app.send(req(Method::DELETE, &path).cookie(&c.cookie)).await
+    };
+    let (put, del) = tokio::join!(c.send(Method::PUT, &path, c.rule("add")), delete);
+    assert_eq!(del.status, StatusCode::NO_CONTENT, "{}", del.raw);
+    assert_eq!(put.status, StatusCode::NOT_FOUND, "{}", put.raw);
+    let actions = c.app.audit_actions().await;
+    assert!(!actions.contains(&"discovery_rule_updated".to_owned()), "{actions:?}");
+}
+
 #[tokio::test]
 async fn propose_flow_user_picks_what_to_add() {
     let c = Ctx::new().await;
@@ -287,6 +330,28 @@ async fn preview_listing_and_settings() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     let r = c.get("/api/v1/discovery/status").await;
     assert!(r.body["next_run_at"].is_i64(), "{}", r.raw);
+}
+
+/// The page saves a number on blur and a checkbox on click, so two PATCHes of different fields
+/// can be in flight at once: neither may undo the other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn simultaneous_settings_patches_keep_both_changes() {
+    let c = Ctx::new().await;
+    for round in 0..20u64 {
+        let pages = 1 + round % 50;
+        let ahead = round % 5;
+        let (a, b) = tokio::join!(
+            c.send(Method::PATCH, "/api/v1/discovery/settings", json!({ "max_pages": pages })),
+            c.send(Method::PATCH, "/api/v1/discovery/settings", json!({ "seasons_ahead": ahead })),
+        );
+        assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK), "{} {}", a.raw, b.raw);
+        let s = c.get("/api/v1/discovery/settings").await.body;
+        assert_eq!(
+            (s["max_pages"].as_u64(), s["seasons_ahead"].as_u64()),
+            (Some(pages), Some(ahead)),
+            "round {round}: {s}"
+        );
+    }
 }
 
 #[tokio::test]

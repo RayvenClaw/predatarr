@@ -240,7 +240,10 @@ pub async fn create_provider(
         return Err(name_taken());
     }
     let now = crate::now();
-    let id = db::insert(&st.db, &new, |id| st.key.encrypt(req.password.as_bytes(), &db::password_aad(id)), now).await?;
+    let id = super::name_clash(
+        db::insert(&st.db, &new, |id| st.key.encrypt(req.password.as_bytes(), &db::password_aad(id)), now).await,
+        name_taken,
+    )?;
     audit(
         &st.db,
         now,
@@ -324,7 +327,7 @@ pub async fn update_provider(
         || new.enabled != row.enabled
         || new.ca_pem != row.ca_pem.as_deref();
     let now = crate::now();
-    if !db::update(&st.db, row.id, &new, sealed.as_deref(), now).await? {
+    if !super::name_clash(db::update(&st.db, row.id, &new, sealed.as_deref(), now).await, name_taken)? {
         return Err(ApiError::NOT_FOUND);
     }
     if connection_changed {
@@ -659,6 +662,16 @@ pub async fn patch_settings(
     principal: Principal,
     ApiJson(req): ApiJson<StreamSettingsPatch>,
 ) -> Result<Json<StreamSettings>, ApiError> {
+    // One patch at a time: the limits are read, merged and written back whole, so two forms saved
+    // at once (a number on blur beside a switch) would otherwise undo each other.
+    static PATCHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _held = PATCHING.lock().await;
+    // Everything is checked before anything is written: a refused request changes nothing.
+    if let Some(Some(id)) = req.proxy_id
+        && proxies::get(&st.db, valid_id(id)?).await?.is_none()
+    {
+        return Err(invalid("That proxy does not exist."));
+    }
     let mut limits = db::stream_limits(&st.db).await?;
     let before = limits;
     for (new, field, lo, hi) in [
@@ -740,11 +753,6 @@ pub async fn patch_settings(
         .await?;
     }
     if let Some(proxy) = req.proxy_id {
-        if let Some(id) = proxy
-            && proxies::get(&st.db, id).await?.is_none()
-        {
-            return Err(invalid("That proxy does not exist."));
-        }
         proxies::set_usenet_proxy(&st.db, proxy).await?;
         // A running stream must not keep the old path: that may be the direct one.
         st.streams.drop_all().await;

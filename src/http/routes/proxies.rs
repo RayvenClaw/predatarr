@@ -304,7 +304,8 @@ pub async fn create_proxy(
         return Err(name_taken());
     }
     let now = crate::now();
-    let id = db::insert(&st.db, name, &made.summary(), |id| made.seal(&st, id), now).await?;
+    let id =
+        super::name_clash(db::insert(&st.db, name, &made.summary(), |id| made.seal(&st, id), now).await, name_taken)?;
     audit(&st.db, now, &principal.actor(), "proxy_created", Some(&format!("proxy:{id}")), json!({ "name": name }))
         .await?;
     Ok((StatusCode::CREATED, Json(load(&st, id).await?.try_into()?)))
@@ -337,7 +338,7 @@ pub async fn update_proxy(
         ));
     }
     let now = crate::now();
-    db::update(&st.db, id, name, &made.summary(), &made.seal(&st, id), now).await?;
+    super::name_clash(db::update(&st.db, id, name, &made.summary(), &made.seal(&st, id), now).await, name_taken)?;
     // Its old tunnel must not carry on: what uses this proxy now goes the new way or fails.
     vpn::forget(&row.url_enc);
     if row.usenet {

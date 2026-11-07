@@ -64,22 +64,55 @@ pub async fn insert_rule(
     json: &str,
     now: i64,
 ) -> Result<Option<i64>, sqlx::Error> {
-    let res =
-        sqlx::query("INSERT INTO discovery_rule (position, name, definition_json, updated_at) VALUES (?, ?, ?, ?)")
-            .bind(position)
-            .bind(name)
-            .bind(json)
-            .bind(now)
-            .execute(db)
-            .await;
+    Ok(insert_rule_below(db, position, name, json, now, i64::MAX).await?.ok())
+}
+
+/// Why a rule was not stored.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotInserted {
+    NameTaken,
+    /// `max` rules exist already.
+    Full,
+}
+
+/// Store a rule unless `max` exist: the count is part of the insert, so two saves at once cannot
+/// both pass it.
+pub async fn insert_rule_below(
+    db: &SqlitePool,
+    position: i64,
+    name: &str,
+    json: &str,
+    now: i64,
+    max: i64,
+) -> Result<Result<i64, NotInserted>, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO discovery_rule (position, name, definition_json, updated_at)
+         SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM discovery_rule) < ?",
+    )
+    .bind(position)
+    .bind(name)
+    .bind(json)
+    .bind(now)
+    .bind(max)
+    .execute(db)
+    .await;
     match res {
-        Ok(r) => Ok(Some(r.last_insert_rowid())),
-        Err(e) if is_unique_violation(&e) => Ok(None),
+        Ok(r) if r.rows_affected() == 0 => Ok(Err(NotInserted::Full)),
+        Ok(r) => Ok(Ok(r.last_insert_rowid())),
+        Err(e) if is_unique_violation(&e) => Ok(Err(NotInserted::NameTaken)),
         Err(e) => Err(e),
     }
 }
 
-/// `Ok(false)` if the name is taken by another rule.
+/// Why `update_rule` changed nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotUpdated {
+    /// Another rule has the name.
+    NameTaken,
+    /// The rule is gone (deleted while the change was checked).
+    Gone,
+}
+
 pub async fn update_rule(
     db: &SqlitePool,
     id: i64,
@@ -87,7 +120,7 @@ pub async fn update_rule(
     name: &str,
     json: &str,
     now: i64,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Result<(), NotUpdated>, sqlx::Error> {
     let res = sqlx::query(
         "UPDATE discovery_rule SET position = ?, name = ?, definition_json = ?, updated_at = ? WHERE id = ?",
     )
@@ -99,8 +132,9 @@ pub async fn update_rule(
     .execute(db)
     .await;
     match res {
-        Ok(_) => Ok(true),
-        Err(e) if is_unique_violation(&e) => Ok(false),
+        Ok(r) if r.rows_affected() == 0 => Ok(Err(NotUpdated::Gone)),
+        Ok(_) => Ok(Ok(())),
+        Err(e) if is_unique_violation(&e) => Ok(Err(NotUpdated::NameTaken)),
         Err(e) => Err(e),
     }
 }

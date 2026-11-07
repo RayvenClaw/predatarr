@@ -224,6 +224,8 @@ pub struct FakeSonarr {
     pub posts: Vec<Value>,
     pub puts: Vec<(i64, Value)>,
     pub post_mode: PostMode,
+    /// How long the root folder list (asked when a rule is checked) takes to answer.
+    pub options_delay: std::time::Duration,
     next_id: i64,
 }
 
@@ -237,6 +239,7 @@ impl Default for FakeSonarr {
             posts: vec![],
             puts: vec![],
             post_mode: PostMode::Ok,
+            options_delay: std::time::Duration::ZERO,
             next_id: 100,
         }
     }
@@ -291,7 +294,9 @@ impl Respond for SonarrResponder {
             ("GET", "/api/v3/importlistexclusion") => {
                 ok(json!(s.excluded.iter().map(|t| json!({ "id": t, "tvdbId": t, "title": "x" })).collect::<Vec<_>>()))
             }
-            ("GET", "/api/v3/rootfolder") => ok(json!([{ "id": 1, "path": "/tv/anime" }, { "id": 2, "path": "/tv" }])),
+            ("GET", "/api/v3/rootfolder") => {
+                ok(json!([{ "id": 1, "path": "/tv/anime" }, { "id": 2, "path": "/tv" }])).set_delay(s.options_delay)
+            }
             ("GET", "/api/v3/qualityprofile") => {
                 ok(json!([{ "id": 4, "name": "HD-1080p" }, { "id": 1, "name": "Any" }]))
             }

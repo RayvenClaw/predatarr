@@ -9,6 +9,7 @@ use serde_json::json;
 use utoipa::ToSchema;
 
 use super::instances::{audit, load, url_error, validate_key};
+use super::valid_id;
 use crate::arr::validate_base_url;
 use crate::bazarr::client::BazarrClient;
 use crate::db::bazarr as bdb;
@@ -148,16 +149,22 @@ pub async fn delete_bazarr(
     principal: Principal,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    let mut inst = load(&st, id).await?;
-    if !bdb::delete(&st.db, inst.id).await? {
+    // One write transaction, as in the instance PATCH: the write-back covers every column.
+    let mut tx = crate::db::begin_write(&st.db).await?;
+    let mut inst = db::get_instance(&mut *tx, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    if !bdb::delete(&mut *tx, inst.id).await? {
         return Err(ApiError::NOT_FOUND);
     }
     // Subtitles can no longer be fetched through it; go back to reporting them.
     let mut settings = InstanceSettings::from_db(&inst.settings_json);
-    if settings.subtitle_fix == SubtitleFix::Bazarr {
+    let reload = settings.subtitle_fix == SubtitleFix::Bazarr;
+    if reload {
         settings.subtitle_fix = SubtitleFix::Report;
         inst.settings_json = serde_json::to_string(&settings).map_err(ApiError::internal)?;
-        db::update_instance(&st.db, &inst, crate::now()).await?;
+        db::update_instance(&mut *tx, &inst, crate::now()).await?;
+    }
+    tx.commit().await?;
+    if reload {
         st.hunt.send(inst.id, Control::Reload);
     }
     audit(&st, &principal, "bazarr_removed", inst.id, json!({})).await?;

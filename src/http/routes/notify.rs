@@ -19,7 +19,15 @@ use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::notify::channel::Config;
 use crate::notify::{Kind, Sender, test_message};
 
-const MAX_CHANNELS: usize = 20;
+const MAX_CHANNELS: i64 = 20;
+
+/// The cap and the name are checked inside the write (see [`db::Refused`]).
+fn refused(r: db::Refused) -> ApiError {
+    match r {
+        db::Refused::Full => ApiError::invalid("At most 20 channels can be set up."),
+        db::Refused::NameTaken => ApiError::new(StatusCode::CONFLICT, "name_taken", "Another channel has that name."),
+    }
+}
 
 #[derive(Serialize, ToSchema)]
 pub struct ChannelOut {
@@ -171,12 +179,6 @@ pub async fn create_channel(
     let proxy_id = checked_proxy(&st, body.proxy_id).await?;
     let mut config = body.config.ok_or_else(|| ApiError::invalid("Enter where the notifications go."))?;
     config.validate(body.allow_http).map_err(ApiError::invalid)?;
-    if db::list(&st.db).await?.len() >= MAX_CHANNELS {
-        return Err(ApiError::invalid("At most 20 channels can be set up."));
-    }
-    if db::name_taken(&st.db, name, None).await? {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "Another channel has that name."));
-    }
     let summary = config.summary();
     let new = NewChannel {
         name,
@@ -188,7 +190,9 @@ pub async fn create_channel(
         proxy_id,
     };
     let now = crate::now();
-    let id = db::insert(&st.db, &new, |id| st.key.encrypt(&config.to_json(), &config_aad(id)), now).await?;
+    let id = db::insert(&st.db, &new, MAX_CHANNELS, |id| st.key.encrypt(&config.to_json(), &config_aad(id)), now)
+        .await?
+        .map_err(refused)?;
     audit(
         &st.db,
         now,
@@ -230,9 +234,6 @@ pub async fn update_channel(
         return Err(ApiError::invalid("A channel keeps its kind. Add a new channel instead."));
     }
     config.validate(body.allow_http).map_err(ApiError::invalid)?;
-    if db::name_taken(&st.db, name, Some(row.id)).await? {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "Another channel has that name."));
-    }
     let summary = config.summary();
     let new = NewChannel {
         name,
@@ -245,7 +246,7 @@ pub async fn update_channel(
     };
     let sealed = fresh.then(|| st.key.encrypt(&config.to_json(), &config_aad(row.id)));
     let now = crate::now();
-    if !db::update(&st.db, row.id, &new, sealed.as_deref(), now).await? {
+    if !db::update(&st.db, row.id, &new, sealed.as_deref(), now).await?.map_err(refused)? {
         return Err(ApiError::NOT_FOUND);
     }
     audit(

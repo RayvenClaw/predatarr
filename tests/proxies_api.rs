@@ -453,3 +453,17 @@ async fn a_vpn_config_cannot_change_under_a_plain_http_indexer() {
     let r = app.send(req(Method::PUT, &path).body(rename.to_string()).cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
 }
+
+#[tokio::test]
+async fn two_proxies_saved_at_once_under_one_name_get_name_taken() {
+    let (app, cookie) = signed_in().await;
+    for round in 0..10 {
+        let (a, b) = tokio::join!(
+            app.send(post("/api/v1/proxies", form(&format!("Out {round}"))).cookie(&cookie)),
+            app.send(post("/api/v1/proxies", form(&format!("out {round}"))).cookie(&cookie))
+        );
+        let mut got = [a.status, b.status];
+        got.sort();
+        assert_eq!(got, [StatusCode::CREATED, StatusCode::CONFLICT], "round {round}: {} {}", a.raw, b.raw);
+    }
+}

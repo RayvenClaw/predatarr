@@ -58,22 +58,43 @@ pub async fn count_enabled(db: &SqlitePool) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) FROM download_client WHERE enabled = 1").fetch_one(db).await
 }
 
-pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
+/// Why a write was refused. Checked inside the write's transaction: checked before it, two saves at
+/// once both passed (six clients, or a UNIQUE violation answered as a 500).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    Full,
+    NameTaken,
+}
+
+async fn name_taken_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    name: &str,
+    except: Option<i64>,
+) -> Result<bool, sqlx::Error> {
     let found: Option<i64> = sqlx::query_scalar("SELECT id FROM download_client WHERE name = ? AND id IS NOT ?")
         .bind(name)
         .bind(except)
-        .fetch_optional(db)
+        .fetch_optional(&mut **tx)
         .await?;
     Ok(found.is_some())
 }
 
+/// Inserts a client unless `max` exist already or the name is taken.
 pub async fn insert(
     db: &SqlitePool,
     n: &NewClient<'_>,
+    max: i64,
     seal: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Result<i64, Refused>, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM download_client").fetch_one(&mut *tx).await?;
+    if count >= max {
+        return Ok(Err(Refused::Full));
+    }
+    if name_taken_in(&mut tx, n.name, None).await? {
+        return Ok(Err(Refused::NameTaken));
+    }
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO download_client (name, kind, base_url, allow_http, username, secret_enc, category, enabled,
              proxy_id, created_at, updated_at)
@@ -97,18 +118,22 @@ pub async fn insert(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(Ok(id))
 }
 
-/// Updates the editable fields; the sealed secret changes only when one is given.
+/// Updates the editable fields; the sealed secret changes only when one is given. False when the
+/// client is gone.
 pub async fn update(
     db: &SqlitePool,
     id: i64,
     n: &NewClient<'_>,
     secret_enc: Option<&[u8]>,
     now: i64,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Result<bool, Refused>, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
+    if name_taken_in(&mut tx, n.name, Some(id)).await? {
+        return Ok(Err(Refused::NameTaken));
+    }
     let done = sqlx::query(
         "UPDATE download_client SET name = ?, base_url = ?, allow_http = ?, username = ?, category = ?,
              enabled = ?, proxy_id = ?, updated_at = ?, last_error = NULL, last_error_at = NULL
@@ -136,7 +161,7 @@ pub async fn update(
             .await?;
     }
     tx.commit().await?;
-    Ok(done)
+    Ok(Ok(done))
 }
 
 pub async fn delete(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
@@ -182,19 +207,28 @@ mod tests {
     async fn crud_keeps_the_sealed_secret_until_a_new_one_comes() {
         let db = crate::db::open_memory().await.unwrap();
         assert_eq!(count_enabled(&db).await.unwrap(), 0);
-        let id = insert(&db, &new("sab"), |id| format!("sealed-{id}").into_bytes(), 10).await.unwrap();
+        let id = insert(&db, &new("sab"), 2, |id| format!("sealed-{id}").into_bytes(), 10).await.unwrap().unwrap();
         assert_eq!(count_enabled(&db).await.unwrap(), 1);
-        assert!(name_taken(&db, "sab", None).await.unwrap() && !name_taken(&db, "sab", Some(id)).await.unwrap());
+        let again = insert(&db, &new("sab"), 2, |_| Vec::new(), 10).await.unwrap();
+        assert_eq!(again, Err(Refused::NameTaken));
+        let other = insert(&db, &new("other"), 2, |_| Vec::new(), 10).await.unwrap().unwrap();
+        assert_eq!(insert(&db, &new("third"), 2, |_| Vec::new(), 10).await.unwrap(), Err(Refused::Full));
+        assert_eq!(update(&db, other, &new("sab"), None, 10).await.unwrap(), Err(Refused::NameTaken));
+        assert!(delete(&db, other).await.unwrap());
         record(&db, id, Some("timeout"), 11).await.unwrap();
         let row = get(&db, id).await.unwrap().unwrap();
         assert_eq!((row.secret_enc, row.last_error.as_deref()), (format!("sealed-{id}").into_bytes(), Some("timeout")));
 
-        assert!(update(&db, id, &NewClient { enabled: false, ..new("sab 2") }, None, 12).await.unwrap());
+        assert_eq!(update(&db, id, &NewClient { enabled: false, ..new("sab 2") }, None, 12).await.unwrap(), Ok(true));
         let row = get(&db, id).await.unwrap().unwrap();
         assert_eq!((row.name.as_str(), row.enabled, row.last_error), ("sab 2", false, None));
         assert_eq!(row.secret_enc, format!("sealed-{id}").into_bytes(), "kept without a new secret");
         assert_eq!(count_enabled(&db).await.unwrap(), 0);
-        assert!(!update(&db, id, &NewClient { kind: "nzbget", ..new("x") }, None, 13).await.unwrap(), "kind is fixed");
+        assert_eq!(
+            update(&db, id, &NewClient { kind: "nzbget", ..new("x") }, None, 13).await.unwrap(),
+            Ok(false),
+            "kind is fixed"
+        );
         assert!(delete(&db, id).await.unwrap() && !delete(&db, id).await.unwrap());
     }
 }

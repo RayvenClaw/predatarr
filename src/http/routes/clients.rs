@@ -183,7 +183,7 @@ pub async fn create_client(
 ) -> Result<(StatusCode, Json<ClientCreated>), ApiError> {
     let c = check(&st, &req).await?;
     if db::name_taken(&st.db, &c.name, None).await? {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "A client with that name exists."));
+        return Err(name_taken());
     }
     let key = crate::secrets::random_token();
     let settings = db::ClientSettings {
@@ -195,7 +195,10 @@ pub async fn create_client(
         requests_per_minute: req.requests_per_minute,
         grabs_per_day: req.grabs_per_day,
     };
-    let id = db::insert(&st.db, &settings, |id| st.key.encrypt(key.as_bytes(), &db::key_aad(id)), crate::now()).await?;
+    let id = super::name_clash(
+        db::insert(&st.db, &settings, |id| st.key.encrypt(key.as_bytes(), &db::key_aad(id)), crate::now()).await,
+        name_taken,
+    )?;
     audit(&st, &principal, "client_key_created", id, json!({ "name": c.name })).await?;
     let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     let known = crate::db::indexers::ids(&st.db).await?;
@@ -216,7 +219,7 @@ pub async fn update_client(
     db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     let c = check(&st, &req).await?;
     if db::name_taken(&st.db, &c.name, Some(id)).await? {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "A client with that name exists."));
+        return Err(name_taken());
     }
     let settings = db::ClientSettings {
         name: &c.name,
@@ -227,7 +230,7 @@ pub async fn update_client(
         requests_per_minute: req.requests_per_minute,
         grabs_per_day: req.grabs_per_day,
     };
-    db::update(&st.db, id, &settings).await?;
+    super::name_clash(db::update(&st.db, id, &settings).await, name_taken)?;
     audit(&st, &principal, "client_key_updated", id, json!({ "enabled": req.enabled })).await?;
     let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     let known = crate::db::indexers::ids(&st.db).await?;
@@ -267,4 +270,8 @@ pub async fn delete_client(
     db::delete(&st.db, id).await?;
     audit(&st, &principal, "client_key_deleted", id, json!({ "name": row.name })).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn name_taken() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "name_taken", "A client with that name exists.")
 }

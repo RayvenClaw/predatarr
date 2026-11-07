@@ -594,3 +594,23 @@ async fn a_restore_never_switches_the_release_push_on() {
     let targets = r.app.send(get("/api/v1/send-targets").cookie(&r.cookie)).await;
     assert_eq!(targets.body["arrs"], json!([]), "instance {on} stays closed");
 }
+
+#[tokio::test]
+async fn saves_at_once_keep_the_client_cap_and_the_names_apart() {
+    let r = rig().await;
+    let sab_server = mock_sab().await;
+    let named = |name: &str| {
+        let mut b = sab(&sab_server.uri());
+        b["name"] = json!(name);
+        b
+    };
+    // Seven at once, two of them with the same name: five fit, the name is taken once.
+    let bodies = ["a", "b", "c", "d", "e", "f", "a"].map(named);
+    let all = futures_util::future::join_all(bodies.iter().map(|b| r.client(b.clone()))).await;
+    let statuses: Vec<StatusCode> = all.iter().map(|x| x.status).collect();
+    assert!(!statuses.contains(&StatusCode::INTERNAL_SERVER_ERROR), "{statuses:?}");
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM download_client").fetch_one(&r.app.state.db).await.unwrap();
+    assert_eq!(count, 5, "{statuses:?}");
+    assert_eq!(statuses.iter().filter(|s| **s == StatusCode::CREATED).count(), 5, "{statuses:?}");
+}

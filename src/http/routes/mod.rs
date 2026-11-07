@@ -53,6 +53,19 @@ pub mod usenet;
 pub mod users;
 pub mod webhook;
 
+/// A write's result, with a UNIQUE violation answered as `clash`: a save that raced the name check
+/// before it (two tabs, a double submit) is a name taken, not a 500. Only for tables whose one
+/// UNIQUE constraint is the name.
+pub(crate) fn name_clash<T>(
+    r: Result<T, sqlx::Error>,
+    clash: impl FnOnce() -> crate::http::ApiError,
+) -> Result<T, crate::http::ApiError> {
+    match r {
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(clash()),
+        r => Ok(r?),
+    }
+}
+
 /// Path ids are positive SQLite rowids; anything else can't exist.
 pub(crate) fn valid_id(id: i64) -> Result<i64, crate::http::ApiError> {
     if id > 0 { Ok(id) } else { Err(crate::http::ApiError::NOT_FOUND) }

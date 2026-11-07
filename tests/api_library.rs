@@ -1218,3 +1218,48 @@ async fn ignoring_a_series_covers_episodes_added_later_and_can_be_undone() {
     let anon = c.app.send(req(Method::PUT, &path).body("{}".to_owned())).await;
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn simultaneous_instance_patches_keep_both_changes() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let made = c
+        .post(
+            "/api/v1/instances",
+            json!({ "kind": "radarr", "name": "R", "base_url": server.uri(), "api_key": ARR_KEY, "allow_http": true }),
+        )
+        .await;
+    let id = made.body["id"].as_i64().unwrap();
+    let path = format!("/api/v1/instances/{id}");
+    for round in 0..20i64 {
+        let missing = 1 + round % 9;
+        let upgrade = 1 + (round + 3) % 9;
+        let (a, b) = tokio::join!(
+            c.send(Method::PATCH, &path, json!({ "settings": { "batch_missing": missing } })),
+            c.send(Method::PATCH, &path, json!({ "settings": { "batch_upgrade": upgrade } })),
+        );
+        assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK), "{} {}", a.raw, b.raw);
+        let s = &c.get(&path).await.body["settings"];
+        assert_eq!(
+            (s["batch_missing"].as_i64(), s["batch_upgrade"].as_i64()),
+            (Some(missing), Some(upgrade)),
+            "round {round}: {s}"
+        );
+    }
+    // A pause beside a settings save stays.
+    let pause = format!("{path}/pause");
+    for round in 0..10 {
+        let (p, s) = tokio::join!(
+            c.post(&pause, json!({})),
+            c.send(Method::PATCH, &path, json!({ "settings": { "batch_missing": 2 + round } })),
+        );
+        assert!(p.status.is_success() && s.status == StatusCode::OK, "{} {}", p.raw, s.raw);
+        let paused: Option<String> = sqlx::query_scalar("SELECT paused_reason FROM instance WHERE id = ?")
+            .bind(id)
+            .fetch_one(&c.app.state.db)
+            .await
+            .unwrap();
+        assert_eq!(paused.as_deref(), Some("user"), "round {round}");
+        assert!(c.post(&format!("{path}/resume"), json!({})).await.status.is_success());
+    }
+}

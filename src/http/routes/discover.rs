@@ -412,8 +412,14 @@ pub async fn patch_settings(
     principal: Principal,
     ApiJson(patch): ApiJson<serde_json::Value>,
 ) -> Result<Json<DiscoverySettings>, ApiError> {
+    // Read, merge and write as one step: two PATCHes of different fields at once (the page saves
+    // a number on blur and a checkbox on click) would otherwise both read the old settings, and
+    // the later write would undo the earlier one.
+    static PATCHING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let held = PATCHING.lock().await;
     let next = st.discover.settings().await?.patched(&patch).map_err(ApiError::invalid)?;
     db::put_settings(&st.db, &serde_json::to_string(&next).map_err(ApiError::internal)?).await?;
+    drop(held);
     let fields: Vec<&String> = patch.as_object().map(|o| o.keys().collect()).unwrap_or_default();
     audit_action(&st, &principal, "discovery_settings_changed", None, json!({ "fields": fields })).await?;
     st.discover.emit("settings", None);
@@ -487,14 +493,21 @@ pub async fn create_rule(
     ApiJson(mut req): ApiJson<RuleIn>,
 ) -> Result<(StatusCode, Json<RuleOut>), ApiError> {
     req.definition.name = req.definition.name.trim().to_owned();
+    let full = || ApiError::invalid("At most 32 discovery rules can exist.");
+    // Checked again by the insert: validating asks Sonarr, and another save can land meanwhile.
     if db::count_rules(&st.db).await? >= MAX_RULES as i64 {
-        return Err(ApiError::invalid("At most 32 discovery rules can exist."));
+        return Err(full());
     }
     validate_rule(&st, &req).await?;
     let json = serde_json::to_string(&req.definition).map_err(ApiError::internal)?;
-    let id = db::insert_rule(&st.db, req.position, &req.definition.name, &json, crate::now())
-        .await?
-        .ok_or_else(name_taken)?;
+    let id =
+        match db::insert_rule_below(&st.db, req.position, &req.definition.name, &json, crate::now(), MAX_RULES as i64)
+            .await?
+        {
+            Ok(id) => id,
+            Err(db::NotInserted::NameTaken) => return Err(name_taken()),
+            Err(db::NotInserted::Full) => return Err(full()),
+        };
     audit_action(
         &st,
         &principal,
@@ -537,8 +550,11 @@ pub async fn update_rule(
     req.definition.name = req.definition.name.trim().to_owned();
     validate_rule(&st, &req).await?;
     let json = serde_json::to_string(&req.definition).map_err(ApiError::internal)?;
-    if !db::update_rule(&st.db, id, req.position, &req.definition.name, &json, crate::now()).await? {
-        return Err(name_taken());
+    // Validation asks Sonarr and takes seconds: the rule may have been deleted meanwhile.
+    match db::update_rule(&st.db, id, req.position, &req.definition.name, &json, crate::now()).await? {
+        Ok(()) => {}
+        Err(db::NotUpdated::NameTaken) => return Err(name_taken()),
+        Err(db::NotUpdated::Gone) => return Err(ApiError::NOT_FOUND),
     }
     audit_action(
         &st,

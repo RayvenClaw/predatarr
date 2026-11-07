@@ -430,7 +430,8 @@ pub async fn apply_extra(
                         allow_http: row.allow_http,
                         proxy_id: row.proxy_id,
                     };
-                    ndb::update(&st.db, row.id, &keep, None, now).await?;
+                    // The name is the row's own, so it cannot be taken.
+                    let _ = ndb::update(&st.db, row.id, &keep, None, now).await?;
                 }
             }
             // Its address is a secret the file does not have: add it in Settings.

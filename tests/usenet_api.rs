@@ -370,3 +370,48 @@ async fn a_provider_quota_is_set_checked_audited_and_listed() {
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
     assert!(c.get("/api/v1/audit").await.raw.contains("usenet_provider_quota_set"));
 }
+
+#[tokio::test]
+async fn a_refused_settings_patch_saves_nothing_and_parallel_patches_keep_both() {
+    let c = Ctx::new().await;
+    let patch = |body: Value| {
+        c.app.send(req(Method::PATCH, "/api/v1/usenet/settings").body(body.to_string()).cookie(&c.cookie))
+    };
+    let before = c.get("/api/v1/usenet/settings").await.body;
+    let r = patch(
+        json!({ "stream_total": 5, "convert_video": !before["convert_video"].as_bool().unwrap(), "proxy_id": 999 }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
+    assert_eq!(c.get("/api/v1/usenet/settings").await.body, before, "a refused request changes nothing");
+
+    for round in 0..20i64 {
+        let total = 2 + round % 20;
+        let mbps = 10 + round;
+        let (a, b) =
+            tokio::join!(patch(json!({ "stream_total": total })), patch(json!({ "download_limit_mbps": mbps })));
+        assert_eq!((a.status, b.status), (StatusCode::OK, StatusCode::OK), "{} {}", a.raw, b.raw);
+        let s = c.get("/api/v1/usenet/settings").await.body;
+        assert_eq!(
+            (s["stream_total"].as_i64(), s["download_limit_mbps"].as_i64()),
+            (Some(total), Some(mbps)),
+            "round {round}: {s}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn two_providers_saved_at_once_under_one_name_get_name_taken() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    for round in 0..10 {
+        let name = format!("News {round}");
+        let (a, b) = tokio::join!(
+            app.send(post(BASE, provider(&name)).cookie(&cookie)),
+            app.send(post(BASE, provider(&name)).cookie(&cookie))
+        );
+        let mut got = [a.status, b.status];
+        got.sort();
+        assert_eq!(got, [StatusCode::CREATED, StatusCode::CONFLICT], "round {round}: {} {}", a.raw, b.raw);
+    }
+}

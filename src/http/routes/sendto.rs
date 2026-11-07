@@ -32,7 +32,7 @@ use crate::sendto::{self, Kind, Target};
 use crate::stream::source::{self, NzbSource};
 use crate::usenet::nzb::{self, Password};
 
-const MAX_CLIENTS: usize = 5;
+const MAX_CLIENTS: i64 = 5;
 const NAME_MAX: usize = 64;
 const LOGIN_MAX: usize = 256;
 /// How long the link the *arr fetches the NZB from works: past the longest delay profile, as the
@@ -206,8 +206,13 @@ async fn load(st: &AppState, id: i64) -> Result<ClientRow, ApiError> {
     db::get(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)
 }
 
-fn name_taken() -> ApiError {
-    ApiError::new(StatusCode::CONFLICT, "name_taken", "Another download client has that name.")
+fn refused(r: db::Refused) -> ApiError {
+    match r {
+        db::Refused::Full => bad("At most 5 download clients can be set up."),
+        db::Refused::NameTaken => {
+            ApiError::new(StatusCode::CONFLICT, "name_taken", "Another download client has that name.")
+        }
+    }
 }
 
 /// Every download client.
@@ -235,12 +240,6 @@ pub async fn create_download_client(
         ApiError::new(StatusCode::BAD_REQUEST, "api_key_required", "Enter the client's API key or password.")
     })?;
     checked_secret(body.kind, secret)?;
-    if db::list(&st.db).await?.len() >= MAX_CLIENTS {
-        return Err(bad("At most 5 download clients can be set up."));
-    }
-    if db::name_taken(&st.db, &c.name, None).await? {
-        return Err(name_taken());
-    }
     let new = NewClient {
         name: &c.name,
         kind: body.kind.kind().as_str(),
@@ -252,7 +251,9 @@ pub async fn create_download_client(
         proxy_id,
     };
     let now = crate::now();
-    let id = db::insert(&st.db, &new, |id| st.key.encrypt(secret.as_bytes(), &secret_aad(id)), now).await?;
+    let id = db::insert(&st.db, &new, MAX_CLIENTS, |id| st.key.encrypt(secret.as_bytes(), &secret_aad(id)), now)
+        .await?
+        .map_err(refused)?;
     audit(
         &st.db,
         now,
@@ -297,9 +298,6 @@ pub async fn update_download_client(
     if let Some(s) = body.secret.as_deref() {
         checked_secret(body.kind, s)?;
     }
-    if db::name_taken(&st.db, &c.name, Some(row.id)).await? {
-        return Err(name_taken());
-    }
     let new = NewClient {
         name: &c.name,
         kind: &row.kind,
@@ -312,7 +310,7 @@ pub async fn update_download_client(
     };
     let sealed = body.secret.as_deref().map(|s| st.key.encrypt(s.as_bytes(), &secret_aad(row.id)));
     let now = crate::now();
-    if !db::update(&st.db, row.id, &new, sealed.as_deref(), now).await? {
+    if !db::update(&st.db, row.id, &new, sealed.as_deref(), now).await?.map_err(refused)? {
         return Err(ApiError::NOT_FOUND);
     }
     audit(

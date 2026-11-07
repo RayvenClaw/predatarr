@@ -347,7 +347,7 @@ pub async fn create_instance(
     if req.settings.as_ref().and_then(|p| p.get("loop_block_group")).is_none() {
         settings.loop_block_group = true;
     }
-    require_bazarr(&st, None, &settings).await?;
+    require_bazarr(&st.db, None, &settings).await?;
     let settings_json = serde_json::to_string(&settings).map_err(ApiError::internal)?;
     let new = NewInstance {
         kind: req.kind.as_str(),
@@ -395,7 +395,11 @@ pub async fn update_instance(
     Path(id): Path<i64>,
     ApiJson(req): ApiJson<InstancePatch>,
 ) -> Result<Json<InstanceOut>, ApiError> {
-    let mut row = load(&st, id).await?;
+    // Read, patch and write back in one write transaction: the write covers every column, so two
+    // overlapping patches (the settings form and the enable switch), or a patch beside a pause,
+    // otherwise undid each other.
+    let mut tx = crate::db::begin_write(&st.db).await?;
+    let mut row = db::get_instance(&mut *tx, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
     let mut changed = Vec::new();
     if let Some(name) = &req.name {
         row.name = validate_name(name)?;
@@ -439,13 +443,14 @@ pub async fn update_instance(
         let prev = InstanceSettings::from_db(&row.settings_json);
         let next = prev.patched(patch).map_err(ApiError::invalid)?;
         policy_changed = (prev.monitored_only, prev.skip_unreleased) != (next.monitored_only, next.skip_unreleased);
-        require_bazarr(&st, Some(row.id), &next).await?;
+        require_bazarr(&mut *tx, Some(row.id), &next).await?;
         row.settings_json = serde_json::to_string(&next).map_err(ApiError::internal)?;
         changed.push("settings");
     }
-    if !db::update_instance(&st.db, &row, crate::now()).await? {
+    if !db::update_instance(&mut *tx, &row, crate::now()).await? {
         return Err(ApiError::new(StatusCode::CONFLICT, "name_taken", "An instance with this name exists."));
     }
+    tx.commit().await?;
     audit(&st, &principal, "instance_updated", row.id, json!({ "fields": changed })).await?;
     crate::titles::changed();
     crate::filter::instance_changed(row.id);
@@ -838,12 +843,16 @@ pub(crate) async fn audit(
 }
 
 /// Choosing Bazarr for subtitles needs the instance's Bazarr connection.
-async fn require_bazarr(st: &AppState, instance_id: Option<i64>, settings: &InstanceSettings) -> Result<(), ApiError> {
+async fn require_bazarr(
+    db: impl sqlx::SqliteExecutor<'_>,
+    instance_id: Option<i64>,
+    settings: &InstanceSettings,
+) -> Result<(), ApiError> {
     if settings.subtitle_fix != SubtitleFix::Bazarr {
         return Ok(());
     }
     let connected = match instance_id {
-        Some(id) => crate::db::bazarr::get(&st.db, id).await?.is_some(),
+        Some(id) => crate::db::bazarr::get(db, id).await?.is_some(),
         None => false,
     };
     if connected {

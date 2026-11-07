@@ -147,3 +147,27 @@ async fn bad_channels_are_refused_and_a_used_proxy_cannot_go() {
     assert_eq!(del.status, StatusCode::CONFLICT, "a channel still goes through it");
     assert_eq!(app.send(get("/api/v1/notifications")).await.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn saves_at_once_keep_the_channel_cap_and_the_names_apart() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let body = |name: &str| {
+        json!({ "name": name, "events": ["backup_failed"], "allow_http": true,
+                "config": { "kind": "ntfy", "url": "http://127.0.0.1:1/topic" } })
+    };
+    for i in 0..18 {
+        let r = app.send(post("/api/v1/notifications", body(&format!("c{i}"))).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    }
+    // Five at once, two of them with one name: two fit the cap of 20, the name is taken once.
+    let names = ["x", "y", "z", "w", "x"];
+    let all = futures_util::future::join_all(
+        names.iter().map(|n| app.send(post("/api/v1/notifications", body(n)).cookie(&cookie))),
+    )
+    .await;
+    let statuses: Vec<StatusCode> = all.iter().map(|x| x.status).collect();
+    assert!(!statuses.contains(&StatusCode::INTERNAL_SERVER_ERROR), "{statuses:?}");
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notify_channel").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(count, 20, "{statuses:?}");
+}

@@ -116,7 +116,7 @@ pub async fn get(db: impl SqliteExecutor<'_>, id: i64) -> Result<Option<IndexerR
         .await
 }
 
-pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
+pub async fn name_taken(db: impl SqliteExecutor<'_>, name: &str, except: Option<i64>) -> Result<bool, sqlx::Error> {
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM indexer WHERE name = ? AND id != ?")
         .bind(name)
         .bind(except.unwrap_or(0))
@@ -199,15 +199,20 @@ pub async fn update(
     update_in(&mut tx, id, n, api_key_enc, connection_changed, now).await?;
     tx.commit().await?;
     if connection_changed {
-        // The cache goes after the commit, in batches: a busy indexer's cache is too large for one
-        // statement under the write lock. Until it is gone, an old answer may still be served; if
-        // dropping it fails, the update stands and the entries expire on their own.
-        crate::indexers::service::cache_changed();
-        if let Err(e) = cache_purge(db, Some(id), None).await {
-            tracing::warn!(indexer = id, error = %e, "dropping the old connection's cache failed");
-        }
+        connection_changed_after(db, id).await;
     }
     Ok(())
+}
+
+/// After a committed [`update_in`] that changed the connection: drop the old connection's cache.
+pub async fn connection_changed_after(db: &SqlitePool, id: i64) {
+    // The cache goes after the commit, in batches: a busy indexer's cache is too large for one
+    // statement under the write lock. Until it is gone, an old answer may still be served; if
+    // dropping it fails, the update stands and the entries expire on their own.
+    crate::indexers::service::cache_changed();
+    if let Err(e) = cache_purge(db, Some(id), None).await {
+        tracing::warn!(indexer = id, error = %e, "dropping the old connection's cache failed");
+    }
 }
 
 /// [`update`] inside the caller's transaction, without dropping the cache of a changed connection.
@@ -307,7 +312,7 @@ pub async fn record_failure(
 
 /// Store what the limits count over and whether the reported limits apply; `None` keeps a choice.
 pub async fn set_limit_options(
-    db: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     id: i64,
     queries: Option<LimitUnit>,
     grabs: Option<LimitUnit>,
@@ -505,6 +510,39 @@ pub async fn put_link(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Add a link with `l` unless one exists; true when added. Never touches an existing link, which
+/// may have been saved a moment ago with its own settings.
+pub async fn add_link(
+    db: impl SqliteExecutor<'_>,
+    indexer_id: i64,
+    instance_id: i64,
+    l: &LinkSettings<'_>,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "INSERT INTO indexer_link (indexer_id, instance_id, enabled, categories_json, enable_rss, enable_auto,
+            enable_interactive, min_seeders, priority, tags_json, titles_expand, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (indexer_id, instance_id) DO NOTHING",
+    )
+    .bind(indexer_id)
+    .bind(instance_id)
+    .bind(l.enabled)
+    .bind(l.categories_json)
+    .bind(l.enable_rss)
+    .bind(l.enable_auto)
+    .bind(l.enable_interactive)
+    .bind(l.min_seeders)
+    .bind(l.priority)
+    .bind(l.tags_json)
+    .bind(l.titles_expand)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// What sync learned about a link: the *arr's id, the hash it pushed, when, and any error.
@@ -998,7 +1036,7 @@ pub async fn record_sync_run(
 
 // ---- outbound proxy --------------------------------------------------------------------------
 
-pub async fn set_outbound_proxy(db: &SqlitePool, id: i64, proxy: Option<i64>) -> Result<(), sqlx::Error> {
+pub async fn set_outbound_proxy(db: impl SqliteExecutor<'_>, id: i64, proxy: Option<i64>) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE indexer SET proxy_id = ? WHERE id = ?").bind(proxy).bind(id).execute(db).await?;
     Ok(())
 }

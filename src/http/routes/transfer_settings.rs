@@ -329,7 +329,8 @@ impl More {
                             enabled: d.enabled,
                             proxy_id: row.proxy_id,
                         };
-                        crate::db::download_client::update(&st.db, row.id, &keep, None, now).await?;
+                        // The name is the row's own, so it cannot be taken.
+                        let _ = crate::db::download_client::update(&st.db, row.id, &keep, None, now).await?;
                     }
                 }
                 None => out.download_clients_skipped.push(d.name.clone()),
