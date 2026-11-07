@@ -51,6 +51,9 @@ export function WaiverPanel({ detail }: { detail: ItemDetail }) {
     accept === (waiver?.accepted_file ?? false) &&
     oneLine(note) === (waiver?.note ?? "") &&
     [...kinds].sort().join() === [...(waiver?.kinds ?? [])].sort().join();
+  // Without a kind or the file accepted the server stores nothing, a note neither: Save would
+  // look done and keep nothing.
+  const empty = kinds.length === 0 && !accept && !waiver;
   const busy = save.isPending || clear.isPending;
   const noteError = note.length > REASON_MAX ? `At most ${REASON_MAX} characters.` : undefined;
 
@@ -99,7 +102,7 @@ export function WaiverPanel({ detail }: { detail: ItemDetail }) {
         <Button
           size="sm"
           busy={save.isPending}
-          disabled={busy || unchanged || noteError !== undefined}
+          disabled={busy || unchanged || empty || noteError !== undefined}
           onClick={() => save.mutate()}
         >
           Save

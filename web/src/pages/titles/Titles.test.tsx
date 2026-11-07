@@ -165,13 +165,20 @@ describe("language titles page", () => {
       stopped: false,
       ...over,
     });
+    let settings: unknown = yieldBody().settings;
     const api = mockApi(
       base({
-        "GET /titles/yield": {
+        "GET /titles/yield": () => ({
           status: 200,
-          body: yieldBody({ rows: [row("imdb", { stopped: true }), row("library", { grabs: 2 })] }),
+          body: yieldBody({
+            settings,
+            rows: [row("imdb", { stopped: true }), row("library", { grabs: 2 })],
+          }),
+        }),
+        "PUT /titles/yield/settings": (c) => {
+          settings = c.body;
+          return { status: 200, body: c.body };
         },
-        "PUT /titles/yield/settings": (c) => ({ status: 200, body: c.body }),
       }),
     );
     renderPage(<TitlesPage />);
@@ -195,7 +202,9 @@ describe("language titles page", () => {
     fireEvent.change(within(card).getByLabelText(/Searches before stopping/), {
       target: { value: "500" },
     });
-    fireEvent.click(within(card).getByRole("button", { name: "Save switches" }));
+    const saveButton = within(card).getByRole("button", { name: "Save switches" });
+    saveButton.focus();
+    fireEvent.click(saveButton);
     await waitFor(() => expect(api.find("PUT", "/titles/yield/settings")).toHaveLength(1));
     expect(api.find("PUT", "/titles/yield/settings")[0]?.body).toEqual({
       trim: true,
@@ -204,6 +213,15 @@ describe("language titles page", () => {
       window_days: 30,
       off_sources: ["wikidata"],
     });
+    // The refetch with the new settings neither hides the note nor drops the focus.
+    await waitFor(() => expect(api.find("GET", "/titles/yield")).toHaveLength(2));
+    expect(await within(card).findByText("Saved.")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(within(card).getByText("Saved.")).toBeTruthy();
+    expect(document.activeElement).toBe(saveButton);
+    expect(
+      (within(card).getByLabelText(/Searches before stopping/) as HTMLInputElement).value,
+    ).toBe("500");
   });
 
   it("says when a period holds no activity", async () => {
@@ -751,6 +769,78 @@ describe("language titles page", () => {
     expect(api.find("GET", "/titles").at(-1)?.url.searchParams.get("offset")).toBe("49");
     await within(items).findByText("Movie 60");
     expect(within(items).getAllByRole("listitem")).toHaveLength(59);
+  });
+
+  it("loses no title when deleting an alias takes one out of a search", async () => {
+    // Sixty titles match "pate" only through the user's own alias "Pate".
+    const hits = Array.from({ length: 60 }, (_, i) => i + 1);
+    const row = (id: number) =>
+      item({ id, title: `Movie ${id}`, year: null, alias_count: 1, status: "resolved" });
+    const detail = (id: number) => {
+      const aliases = hits.includes(id) ? [alias({ id: 11, title: "Pate", source: "manual" })] : [];
+      return { ...row(id), alias_count: aliases.length, status: "gap", aliases };
+    };
+    const api = mockApi(
+      base({
+        "GET /titles": (call) => {
+          const offset = Number(call.url.searchParams.get("offset") ?? 0);
+          return {
+            status: 200,
+            body: { total: hits.length, items: hits.slice(offset, offset + 50).map(row) },
+          };
+        },
+        "GET /titles/{id}": (_, { id }) => ({ status: 200, body: detail(Number(id)) }),
+        "DELETE /titles/{id}/aliases/{alias_id}": (_, { id }) => {
+          hits.splice(hits.indexOf(Number(id)), 1);
+          return { status: 200, body: detail(Number(id)) };
+        },
+      }),
+    );
+    renderPage(<TitlesPage />, { path: "/?q=pate" });
+    fireEvent.click(await screen.findByRole("button", { name: "Titles of Movie 3" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Delete Pate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await within(dialog).findByText("No language titles yet");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const items = screen.getByRole("list", { name: "Items" });
+    expect(within(items).queryByText("Movie 3")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Load more (49 of 59)" }));
+    expect(await within(items).findByText("Movie 51")).toBeTruthy();
+    expect(api.find("GET", "/titles").at(-1)?.url.searchParams.get("offset")).toBe("49");
+  });
+
+  it("keeps a title in the shared-name list when an alias changes", async () => {
+    // Sharing a title is no status of the detail: an alias says nothing about leaving this list.
+    const rows = [1, 2, 3].map((id) =>
+      item({ id, title: `Movie ${id}`, year: null, alias_count: 0, status: "gap" }),
+    );
+    const detail = (id: number, aliases: ReturnType<typeof alias>[]) => ({
+      ...rows[id - 1],
+      alias_count: aliases.length,
+      status: aliases.length ? "resolved" : "gap",
+      aliases,
+    });
+    mockApi(
+      base({
+        "GET /titles": { status: 200, body: { total: 3, items: rows } },
+        "GET /titles/{id}": (_, { id }) => ({ status: 200, body: detail(Number(id), []) }),
+        "POST /titles/{id}/aliases": (_, { id }) => ({
+          status: 200,
+          body: detail(Number(id), [alias({ id: 11, title: "Pate", source: "manual" })]),
+        }),
+      }),
+    );
+    renderPage(<TitlesPage />, { path: "/?status=ambiguous" });
+    const dialog = await addTitleToMovie3();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const items = screen.getByRole("list", { name: "Items" });
+    expect(within(items).getByText("Movie 3")).toBeTruthy();
+    expect(within(items).getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByText(/3 titles match/)).toBeTruthy();
   });
 
   it("brings a title back when its alias goes again", async () => {

@@ -443,6 +443,12 @@ describe("findings table actions", () => {
     const dialog = await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
     const save = within(dialog).getByRole<HTMLButtonElement>("button", { name: "Save" });
     expect(save.disabled).toBe(true);
+    // A note alone is no waiver: the server would store nothing, so Save stays off.
+    fireEvent.change(within(dialog).getByLabelText("Note (optional)"), {
+      target: { value: "fine" },
+    });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Note (optional)"), { target: { value: "" } });
     fireEvent.click(within(dialog).getByLabelText("Stop hunting subtitles"));
     fireEvent.click(within(dialog).getByLabelText("Accept this file"));
     fireEvent.click(save);
@@ -536,6 +542,34 @@ describe("findings table actions", () => {
     await waitFor(() => expect(api.find("DELETE", "/instances/1/series/9/ignore")).toHaveLength(1));
   });
 
+  it("opens the series ignore fresh each time: no old reason, no old error", async () => {
+    const ep = item(1, { media: "episode", series_arr_id: 9, season: 1, episode: 1 });
+    server({
+      "GET /items/{id}": { status: 200, body: { ...DETAIL, item: ep, series_ignore: null } },
+      "PUT /instances/{id}/series/{series}/ignore": {
+        status: 500,
+        body: apiError("internal", "Something went wrong.", "req-9"),
+      },
+    });
+    renderFindings("/findings?item=1");
+    const drawer = await screen.findByRole("dialog", { name: /Episode|Movie 1/ });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Ignore series…" }));
+    let ask = await screen.findByRole("dialog", { name: "Ignore this series" });
+    fireEvent.change(within(ask).getByLabelText("Reason (optional)"), {
+      target: { value: "Wrong series" },
+    });
+    fireEvent.click(within(ask).getByRole("button", { name: "Ignore" }));
+    expect(await within(ask).findByText(/went wrong/)).toBeTruthy();
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Ignore this series" })).toBeNull(),
+    );
+    fireEvent.click(within(drawer).getByRole("button", { name: "Ignore series…" }));
+    ask = await screen.findByRole("dialog", { name: "Ignore this series" });
+    expect((within(ask).getByLabelText("Reason (optional)") as HTMLInputElement).value).toBe("");
+    expect(within(ask).queryByText(/went wrong/)).toBeNull();
+  });
+
   it("says visibly what a bulk action did, skipped items included, and blocks a second one", async () => {
     server({ "POST /items/actions": { status: 200, body: { affected: 1 } } });
     renderFindings();
@@ -616,6 +650,21 @@ describe("findings table actions", () => {
     fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
     expect(screen.getByText("1 selected")).toBeTruthy();
     await waitFor(() => expect(screen.queryByText("Hunting failed.")).toBeNull());
+  });
+
+  it("does not show a failed release check's error on the next selection", async () => {
+    server({
+      "POST /items/release-checks": { status: 400, body: apiError("invalid", "Checking failed.") },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByLabelText("Select Movie 1 (2020)"));
+    fireEvent.click(screen.getByRole("button", { name: "Check releases" }));
+    await screen.findByText("Checking failed.");
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+    fireEvent.click(screen.getByLabelText("Select Movie 2 (2020)"));
+    expect(screen.getByText("1 selected")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Checking failed.")).toBeNull());
   });
 
   it("drops a failed ignore's error with the drawer's dialog", async () => {

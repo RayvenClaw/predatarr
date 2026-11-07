@@ -6401,6 +6401,8 @@ export interface components {
             /** @description The first 25 items. */
             items: components["schemas"]["HuntItem"][];
             outcome: components["schemas"]["HuntOutcome"];
+            /** @description Of those first items, how many were deleted since and are left out of `items`. */
+            removed: number;
             /** Format: int64 */
             search_units: number;
             /** Format: int64 */

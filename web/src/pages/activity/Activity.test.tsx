@@ -24,6 +24,7 @@ function hunt(id: number, over: Partial<Hunt> = {}): Hunt {
     search_units: 1,
     item_count: 1,
     items: [{ id: 10 + id, title: `Movie ${id}` }],
+    removed: 0,
     created_at: 1_700_000_000,
     dispatched_at: 1_700_000_001,
     finished_at: 1_700_000_100,
@@ -36,6 +37,17 @@ const renderActivity = (path = "/activity") =>
   renderPage(<ActivityPage />, { path, route: "/activity" });
 
 describe("activity page", () => {
+  it("counts items deleted since apart from the ones not shown", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [instance()] },
+      "GET /hunts": { status: 200, body: [hunt(1, { item_count: 3, removed: 2 })] },
+    });
+    renderActivity();
+    const list = await screen.findByRole("list", { name: "Hunts" });
+    expect(within(list).getByText("2 removed from the library since")).toBeTruthy();
+    expect(within(list).queryByText(/more$/)).toBeNull();
+  });
+
   it("lists hunts with state text, command, trigger, items and outcome", async () => {
     mockApi({
       "GET /instances": { status: 200, body: [instance()] },

@@ -75,6 +75,8 @@ pub struct HuntOut {
     pub item_count: usize,
     /// The first 25 items.
     pub items: Vec<HuntItem>,
+    /// Of those first items, how many were deleted since and are left out of `items`.
+    pub removed: usize,
     pub season: Option<i64>,
     pub created_at: i64,
     pub dispatched_at: Option<i64>,
@@ -128,6 +130,7 @@ pub(crate) async fn hunt_out(st: &AppState, rows: Vec<HuntRow>, named: usize) ->
             instance_id: h.instance_id,
             instance_name: names.get(&h.instance_id).cloned().unwrap_or_default(),
             item_count: ids.len(),
+            removed: ids.len().min(named) - items.len(),
             items,
             season: h.season,
             outcome: serde_json::from_str(&h.outcome_json).unwrap_or_default(),

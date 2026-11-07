@@ -497,6 +497,25 @@ describe("the getting started count", () => {
     expect(within(guide).getByText("2 of 4 steps done.", { exact: false })).toBeTruthy();
   });
 
+  it("does not tick the assignments when the overrides only exclude", async () => {
+    mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 3, name: "Movies", last_sync: { at: 100, ok: true } })],
+      },
+      "GET /targets": { status: 200, body: [{ id: 1, name: "German" }] },
+      "GET /instances/3/assignments": {
+        status: 200,
+        body: { ...unassigned, overrides: [{ tag_id: 4, target_id: null }] },
+      },
+      "GET /stats": { status: 200, body: [counts(3, 0)] },
+    });
+    renderPage(<DashboardPage />);
+    const guide = await screen.findByRole("region", { name: "Get started" });
+    const current = within(guide).getByRole("listitem", { current: "step" });
+    expect(within(current).getByText(/Movies has no target yet/)).toBeTruthy();
+  });
+
   it("does not tick the assignments when they could not be read", async () => {
     mockApi({
       "GET /instances": {

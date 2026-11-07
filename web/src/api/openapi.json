@@ -20267,6 +20267,7 @@
           "search_units",
           "item_count",
           "items",
+          "removed",
           "created_at",
           "outcome"
         ],
@@ -20317,6 +20318,11 @@
           },
           "outcome": {
             "$ref": "#/components/schemas/HuntOutcome"
+          },
+          "removed": {
+            "type": "integer",
+            "description": "Of those first items, how many were deleted since and are left out of `items`.",
+            "minimum": 0
           },
           "search_units": {
             "type": "integer",

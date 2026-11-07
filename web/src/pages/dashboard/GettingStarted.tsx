@@ -66,10 +66,11 @@ export function GettingStarted({ onHide }: { onHide: () => void }) {
   if (!instances.data || targets.isPending || assignments.some((a) => a.isPending)) return null;
   const unassigned = list.find((_, n) => {
     const a = assignments[n]?.data;
+    // An override without a target only excludes: it gives nothing a target either.
     return (
       a &&
       a.default_target_id == null &&
-      a.overrides.length === 0 &&
+      a.overrides.every((o) => o.target_id == null) &&
       (a.type_defaults ?? []).every((d) => d.target_id == null)
     );
   });

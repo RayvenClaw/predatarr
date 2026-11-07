@@ -385,9 +385,11 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
   };
   // With the selection went what the error was about: the next one starts clean.
   const { isError, reset } = action;
+  const { isError: checkFailed, reset: resetCheck } = check;
   useEffect(() => {
     if (ids.length === 0 && isError) reset();
-  }, [ids.length, isError, reset]);
+    if (ids.length === 0 && checkFailed) resetCheck();
+  }, [ids.length, isError, reset, checkFailed, resetCheck]);
   return (
     <>
       {ids.length > 0 && (

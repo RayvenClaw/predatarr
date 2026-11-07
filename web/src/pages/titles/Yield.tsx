@@ -32,15 +32,25 @@ const SOURCES = Object.keys(YIELD_SOURCE);
 /** A whole number from the box, or null. */
 const whole = (v: string) => (/^\d{1,6}$/.test(v.trim()) ? Number(v) : null);
 
+const draftOf = (saved: TitleYieldSettings) => ({
+  trim: saved.trim,
+  min_queries: String(saved.min_queries),
+  min_grabs: String(saved.min_grabs),
+  window_days: String(saved.window_days),
+  off: saved.off_sources,
+});
+
 function Settings({ saved }: { saved: TitleYieldSettings }) {
   const qc = useQueryClient();
-  const [draft, setDraft] = useState({
-    trim: saved.trim,
-    min_queries: String(saved.min_queries),
-    min_grabs: String(saved.min_grabs),
-    window_days: String(saved.window_days),
-    off: saved.off_sources,
-  });
+  const [draft, setDraft] = useState(() => draftOf(saved));
+  // New stored settings (this save's refetch, or another tab's) replace the draft in place: a
+  // remount would drop the "Saved." note with the mutation and the focus with the button.
+  const savedKey = JSON.stringify(saved);
+  const [shownKey, setShownKey] = useState(savedKey);
+  if (savedKey !== shownKey) {
+    setShownKey(savedKey);
+    setDraft(draftOf(saved));
+  }
   const queries = whole(draft.min_queries);
   const grabs = whole(draft.min_grabs);
   const window = whole(draft.window_days);
@@ -209,7 +219,7 @@ export function Yield() {
             </tbody>
           </Table>
         )}
-        {y.data && <Settings key={JSON.stringify(y.data.settings)} saved={y.data.settings} />}
+        {y.data && <Settings saved={y.data.settings} />}
       </div>
     </Card>
   );

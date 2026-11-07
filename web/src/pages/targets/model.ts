@@ -210,7 +210,9 @@ export function validate(m: TargetModel): Problems {
   const p: Problems = { alts: [] };
   const name = m.name.trim();
   if (!name) p.name = "Enter a name.";
-  else if (name.length > NAME_MAX) p.name = `At most ${NAME_MAX} characters.`;
+  // Characters, as the server counts them: `length` counts an emoji twice.
+  else if ([...name].length > NAME_MAX) p.name = `At most ${NAME_MAX} characters.`;
+  else if (/\p{Cc}/u.test(name)) p.name = "Use no tabs or line breaks.";
   if (m.minCfScore.trim() && cfScore(m.minCfScore) === null)
     p.cfScore = `A whole number from -${MAX_CF_SCORE} to ${MAX_CF_SCORE}.`;
   if (m.alternatives.length < 1 || m.alternatives.length > MAX_ALTERNATIVES) {

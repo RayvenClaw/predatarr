@@ -18,11 +18,16 @@ const SQL_FILE_KEY: &str = "json_extract(i.file_json, '$.file_id') || ':' || jso
 
 /// The kinds waived for `row` with `file` as its current file.
 pub fn in_force(row: &EvalRow, file: Option<&FileEvidence>) -> u8 {
-    let mut w = row.waiver_kinds as u8;
-    if let (Some(key), Some(f)) = (row.waiver_file_key.as_deref(), file)
+    in_force_of(row.waiver_kinds, row.waiver_file_key.as_deref(), row.waiver_file_kinds, file)
+}
+
+/// `in_force` from the stored columns, for readers other than the evaluation (a target preview).
+pub fn in_force_of(kinds: i64, key: Option<&str>, file_kinds: i64, file: Option<&FileEvidence>) -> u8 {
+    let mut w = kinds as u8;
+    if let (Some(key), Some(f)) = (key, file)
         && key == file_key(f)
     {
-        w |= row.waiver_file_kinds as u8;
+        w |= file_kinds as u8;
     }
     w & WAIVABLE
 }

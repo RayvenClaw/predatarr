@@ -27,6 +27,21 @@ import {
 import s from "./Titles.module.css";
 
 /** One title's language titles: what the sources found, and the user's own and blocks. */
+/**
+ * Whether the server's search (src/db/titles.rs) still finds the item for `text`: in its title,
+ * or in an alias that no block of the same title covers.
+ */
+function searchFinds(d: TitleDetail, text: string): boolean {
+  const t = text.trim().toLowerCase();
+  const blocked = new Set(d.aliases.filter((a) => a.blocked).map((a) => a.title.toLowerCase()));
+  return (
+    d.title.toLowerCase().includes(t) ||
+    d.aliases.some(
+      (a) => !a.blocked && !blocked.has(a.title.toLowerCase()) && a.title.toLowerCase().includes(t),
+    )
+  );
+}
+
 export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () => void }) {
   const qc = useQueryClient();
   const detail = useTitle(item.id);
@@ -43,10 +58,17 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
     })) {
       if (!old) continue;
       const shown = old.pages.some((p) => p.items.some((it) => it.id === d.id));
-      const status = (key[2] as ListFilter).status;
+      const { status, text } = key[2] as ListFilter;
+      // "ambiguous" (sharing a title) is no status of the detail, so the answer cannot tell
+      // whether the item left that list: its row stays, patched, and the list is marked stale.
+      const known = status !== "ambiguous";
       // Left this status filter, as it has on the server: pages go by offset, so the row must go
       // too, or the next page would start one title late and that title would never show.
-      const gone = !!status && status !== d.status;
+      // The same for a search, which matches the title or an alias: a title it no longer finds goes
+      // too. In doubt it goes: a row the server still lists comes once more, which the page drops.
+      const found = !text || searchFinds(d, text);
+      const gone = (known && !!status && status !== d.status) || !found;
+      if (!known) void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: "none" });
       if (shown) {
         qc.setQueryData<InfiniteData<TitleList>>(key, {
           ...old,
@@ -66,7 +88,7 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
                 ),
           })),
         });
-      } else if (status === d.status) {
+      } else if (known && (!!status || !!text) && (!status || status === d.status) && found) {
         // Came (back) into this filter, at a place only the server knows. Refetching a list
         // scrolled deep would ask for every page: it comes back with the next change instead.
         void qc.invalidateQueries({

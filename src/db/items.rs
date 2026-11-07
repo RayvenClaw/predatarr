@@ -558,6 +558,10 @@ pub struct PreviewRow {
     pub file_json: Option<String>,
     pub audio_langs: String,
     pub sub_langs: String,
+    /// The item's waiver (SPEC §4.4), as the evaluation reads it.
+    pub waiver_kinds: i64,
+    pub waiver_file_key: Option<String>,
+    pub waiver_file_kinds: i64,
 }
 
 /// Every item (optionally of one instance) with what a target preview needs, one at a time: their
@@ -567,9 +571,11 @@ pub fn preview_rows(
     instance: Option<i64>,
 ) -> impl futures_util::Stream<Item = Result<PreviewRow, sqlx::Error>> + Send + '_ {
     sqlx::query_as(
-        "SELECT id, instance_id, quality_profile_id, kind, title, season, episode, monitored, available, original_lang, file_json, \
-         audio_langs, sub_langs FROM item WHERE (?1 IS NULL OR instance_id = ?1) \
-         ORDER BY sort_title, season, episode, id",
+        "SELECT i.id, i.instance_id, i.quality_profile_id, i.kind, i.title, i.season, i.episode, i.monitored, i.available, \
+         i.original_lang, i.file_json, i.audio_langs, i.sub_langs, COALESCE(w.kinds, 0) AS waiver_kinds, \
+         w.file_key AS waiver_file_key, COALESCE(w.file_kinds, 0) AS waiver_file_kinds \
+         FROM item i LEFT JOIN item_waiver w ON w.item_id = i.id WHERE (?1 IS NULL OR i.instance_id = ?1) \
+         ORDER BY i.sort_title, i.season, i.episode, i.id",
     )
     .bind(instance)
     .fetch(db)

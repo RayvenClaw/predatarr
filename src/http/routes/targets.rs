@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use super::valid_id;
 use crate::db::items as item_db;
 use crate::db::library::{self as db, TargetRow, Update};
+use crate::db::waivers;
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::lang::Lang;
@@ -285,8 +286,17 @@ impl Tally {
                 file: file.as_ref(),
                 cutoff_score,
             };
-            let f = rules::evaluate(Some(def), &facts, policy);
-            self.subs_unclear += usize::from(f.trace.subtitles_unclear);
+            let mut f = rules::evaluate(Some(def), &facts, policy);
+            // What a person waived counts here as in the evaluation, or the preview of an unchanged
+            // target disagrees with Findings.
+            let waived = waivers::in_force_of(
+                row.waiver_kinds,
+                row.waiver_file_key.as_deref(),
+                row.waiver_file_kinds,
+                file.as_ref(),
+            );
+            rules::waive(&mut f, waived);
+            self.subs_unclear += usize::from(f.trace.subtitles_unclear && f.status != Status::Ok);
             *statuses.entry(f.status.as_str()).or_default() += 1;
             if matches!(f.status, Status::Violation | Status::Missing) {
                 for k in kinds::names(f.kinds) {

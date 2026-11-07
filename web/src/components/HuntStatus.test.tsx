@@ -57,6 +57,7 @@ describe("hunt status block", () => {
           search_units: 1,
           item_count: 1,
           items: [{ id: 2, title: "Heat" }],
+          removed: 0,
           created_at: 1_700_000_000,
           outcome: {},
         },

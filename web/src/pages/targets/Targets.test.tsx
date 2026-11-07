@@ -124,6 +124,17 @@ describe("target model", () => {
     expect(toDef(m).quality).not.toHaveProperty("min_cf_score");
   });
 
+  it("counts the name in characters and refuses control characters, as the server does", () => {
+    const m = fromDef(ENGLISH_HOUSEHOLD);
+    // 40 emoji are 80 UTF-16 units but 40 characters: the server takes them.
+    m.name = "🎬".repeat(40);
+    expect(validate(m).name).toBeUndefined();
+    m.name = "a".repeat(65);
+    expect(validate(m).name).toBe("At most 64 characters.");
+    m.name = "a\tb";
+    expect(validate(m).name).toBe("Use no tabs or line breaks.");
+  });
+
   it("keeps the hunt policy of a target as set, and stores nothing when none is", () => {
     const m = fromDef(ENGLISH_HOUSEHOLD);
     expect([m.huntMissing, m.huntQuality, m.huntAudio, m.subtitleFix]).toEqual(["", "", "", ""]);

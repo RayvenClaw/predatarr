@@ -66,15 +66,22 @@ export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detai
           Ignore series…
         </Button>
       )}
-      <IgnoreDialog
-        count={1}
-        series
-        open={open}
-        onOpenChange={setOpen}
-        onConfirm={(o) => ignore.mutate(o)}
-        busy={ignore.isPending}
-        error={ignore.error}
-      />
+      {/* Mounted only while open, like the drawer's and the bulk bar's: each opening starts
+          with no reason, no date and no error from the last try. */}
+      {open && (
+        <IgnoreDialog
+          count={1}
+          series
+          open
+          onOpenChange={(o) => {
+            setOpen(o);
+            if (!o) ignore.reset();
+          }}
+          onConfirm={(o) => ignore.mutate(o)}
+          busy={ignore.isPending}
+          error={ignore.error}
+        />
+      )}
       <ErrorText error={undo.error} />
     </div>
   );

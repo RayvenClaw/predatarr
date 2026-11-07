@@ -30,7 +30,6 @@ import {
   ENGLISH_HOUSEHOLD,
   hasProblems,
   MAX_ALTERNATIVES,
-  NAME_MAX,
   RESOLUTIONS,
   toDef,
   validate,
@@ -253,7 +252,6 @@ function Editor({ target }: { target?: Target }) {
                   {...p}
                   ref={nameInput}
                   className={ui.input}
-                  maxLength={NAME_MAX}
                   value={model.name}
                   onChange={(e) => update((m) => ({ ...m, name: e.target.value }))}
                 />

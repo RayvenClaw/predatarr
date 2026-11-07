@@ -87,8 +87,13 @@ function HuntRow({ h }: { h: Hunt }) {
             <Link to={`/findings?item=${i.id}`}>{itemLabel(i)}</Link>
           </li>
         ))}
-        {h.item_count > h.items.length && (
-          <li className={ui.hint}>+{formatCount(h.item_count - h.items.length)} more</li>
+        {h.removed > 0 && (
+          <li className={ui.hint}>{formatCount(h.removed)} removed from the library since</li>
+        )}
+        {h.item_count > h.items.length + h.removed && (
+          <li className={ui.hint}>
+            +{formatCount(h.item_count - h.items.length - h.removed)} more
+          </li>
         )}
       </ul>
       <dl className={s.facts}>

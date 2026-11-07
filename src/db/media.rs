@@ -370,7 +370,10 @@ fn push_where(q: &mut QueryBuilder<Sqlite>, f: &Filter) {
         q.push(
             " OR EXISTS (SELECT 1 FROM media_title m JOIN title_alias a ON a.media_id = m.id
                WHERE m.instance_id = t.instance_id AND m.kind = t.kind AND m.arr_id = t.arr_id
-                 AND a.blocked = 0 AND a.title LIKE ",
+                 AND a.blocked = 0
+                 AND NOT EXISTS (SELECT 1 FROM title_alias b
+                   WHERE b.media_id = a.media_id AND b.blocked = 1 AND lower(b.title) = lower(a.title))
+                 AND a.title LIKE ",
         )
         .push_bind(pattern)
         .push(" ESCAPE '\\'))");

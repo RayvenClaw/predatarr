@@ -479,3 +479,47 @@ async fn the_languages_titles_can_be_kept_in_are_listed_by_name() {
     let names: Vec<&str> = list.iter().map(|l| l["name"].as_str().unwrap()).collect();
     assert!(names.is_sorted(), "{names:?}");
 }
+
+#[tokio::test]
+async fn a_blocked_title_no_longer_finds_its_item() {
+    let f = fx(true).await;
+    assert_eq!(f.get("/api/v1/titles?q=Pate").await.body["total"], 1);
+    let d = f.get(&format!("/api/v1/titles/{}", f.godfather)).await;
+    let alias_id = d.body["aliases"][0]["id"].as_i64().unwrap();
+    let r = f
+        .app
+        .send(req(Method::DELETE, &format!("/api/v1/titles/{}/aliases/{alias_id}", f.godfather)).cookie(&f.cookie))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    // The source's own row stays unblocked; the user's block row covers it.
+    let found = f.get("/api/v1/titles?q=Pate").await;
+    assert_eq!(found.body["total"], 0, "{}", found.raw);
+}
+
+#[tokio::test]
+async fn blocking_a_title_the_user_already_has_needs_no_room() {
+    let f = fx(true).await;
+    let url = format!("/api/v1/titles/{}/aliases", f.godfather);
+    assert_eq!(f.post(&url, json!({ "title": "Der Pate" })).await.status, StatusCode::OK);
+    for i in 0..63 {
+        assert_eq!(f.post(&url, json!({ "title": format!("Eigener Titel {i}") })).await.status, StatusCode::OK);
+    }
+    let d = f.get(&format!("/api/v1/titles/{}", f.godfather)).await;
+    let fetched = d.body["aliases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["source"] != "manual" && a["title"] == "Der Pate")
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    // Blocking it only marks the user's own row: no row is added.
+    let r = f
+        .app
+        .send(req(Method::DELETE, &format!("/api/v1/titles/{}/aliases/{fetched}", f.godfather)).cookie(&f.cookie))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let own =
+        r.body["aliases"].as_array().unwrap().iter().find(|a| a["source"] == "manual" && a["title"] == "Der Pate");
+    assert_eq!(own.unwrap()["blocked"], true, "{}", r.raw);
+}

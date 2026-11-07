@@ -669,6 +669,34 @@ async fn a_waiver_takes_kinds_off_and_an_accepted_file_clears_when_it_changes() 
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }
 
+/// The editor's live preview of an unchanged target counts what Findings shows: waivers included.
+#[tokio::test]
+async fn a_preview_counts_waivers_as_the_evaluation_does() {
+    let c = Ctx::new().await;
+    let server = arr::radarr().await;
+    let target = c.create_target(arr::spec_target()).await;
+    let id = c.radarr(&server.uri(), target).await;
+    let page = c.get("/api/v1/items?q=French%20Frozen").await.body;
+    let fr = page["items"][0]["id"].as_i64().unwrap();
+    let put = c.send(Method::PUT, &format!("/api/v1/items/{fr}/waiver"), json!({ "accept_file": true })).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    let page = c.get("/api/v1/items?q=Eng%20Only").await.body;
+    let eng = page["items"][0]["id"].as_i64().unwrap();
+    let put = c.send(Method::PUT, &format!("/api/v1/items/{eng}/waiver"), json!({ "kinds": ["subtitle"] })).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+
+    let facets = c.get("/api/v1/items/facets").await.body;
+    let preview =
+        c.post("/api/v1/targets/preview", json!({ "definition": arr::spec_target(), "instance_id": id })).await.body;
+    // Tag exclusions are the assignment's, which a preview of one target leaves out; violations agree.
+    let violations = preview["statuses"].as_array().unwrap().iter().find(|s| s["key"] == "violation").unwrap();
+    assert_eq!(violations["count"], facets["status"]["violation"], "{preview}");
+    let sample = |item: i64| preview["samples"].as_array().unwrap().iter().find(|s| s["item_id"] == item).cloned();
+    for item in [fr, eng] {
+        assert_eq!(sample(item).map(|s| s["status"].clone()), Some(json!("ok")), "{preview}");
+    }
+}
+
 /// SPEC §4.1: a new target rejects camera sources unless it says otherwise, an old one keeps
 /// accepting them, and a score floor makes a low-scored file a quality violation.
 #[tokio::test]
@@ -1190,9 +1218,29 @@ async fn ignoring_a_series_covers_episodes_added_later_and_can_be_undone() {
     assert_eq!(ignored_until(&c, ep_id(&c, id, 3).await).await, None);
     assert_eq!(ignored_until(&c, ep_id(&c, id, 4).await).await, Some(soon));
 
+    // A person ignores episode 3 again, and episode 1 (the series' so far), each on their own:
+    // from then on those ignores are theirs, and neither a new date for the series nor its undo
+    // takes them.
+    let mine = predatarr::now() + 90 * 86_400;
+    for n in [1, 3] {
+        let r = c
+            .post(
+                "/api/v1/items/actions",
+                json!({ "action": "ignore", "item_ids": [ep_id(&c, id, n).await], "until": mine, "reason": "mine" }),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    }
+    let later = soon + 86_400;
+    let put = c.send(Method::PUT, &path, json!({ "until": later })).await;
+    assert_eq!(put.status, StatusCode::OK, "{}", put.raw);
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 1).await).await, Some(mine), "a new series date leaves it");
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 4).await).await, Some(later));
+
     // Undo: the series' ignore goes, the episode's own stays.
     assert_eq!(c.send(Method::DELETE, &path, json!({})).await.status, StatusCode::NO_CONTENT);
-    assert_eq!(ignored_until(&c, ep_id(&c, id, 1).await).await, None);
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 1).await).await, Some(mine));
+    assert_eq!(ignored_until(&c, ep_id(&c, id, 3).await).await, Some(mine));
     assert_eq!(ignored_until(&c, ep_id(&c, id, 4).await).await, None);
     assert_eq!(ignored_until(&c, ep_id(&c, id, 2).await).await, Some(own));
     assert_eq!(c.send(Method::DELETE, &path, json!({})).await.status, StatusCode::NOT_FOUND);

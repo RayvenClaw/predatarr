@@ -468,8 +468,11 @@ pub fn summarize(aliases: &[AliasRow]) -> (i64, Option<String>) {
 }
 
 /// Which items of the Titles page a list shows: `?1` the instance, `?2` a title or alias pattern.
+/// A blocked title finds nothing: a block is the user's own row beside the source's, which stays
+/// unblocked (see [`remove_alias`]).
 const SHOWN: &str = "(?1 IS NULL OR m.instance_id = ?1)
-    AND (?2 IS NULL OR m.title LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM title_alias x WHERE x.media_id = m.id AND x.blocked = 0 AND x.title LIKE ?2 ESCAPE '\\'))";
+    AND (?2 IS NULL OR m.title LIKE ?2 ESCAPE '\\' OR EXISTS (SELECT 1 FROM title_alias x WHERE x.media_id = m.id AND x.blocked = 0 AND x.title LIKE ?2 ESCAPE '\\'
+        AND NOT EXISTS (SELECT 1 FROM title_alias b WHERE b.media_id = x.media_id AND b.blocked = 1 AND lower(b.title) = lower(x.title))))";
 
 /// The items of the Titles page, each with its counts in the languages its instance asks for
 /// (`langs`; an instance missing there asks for all), so the list counts what an item's dialog
@@ -724,11 +727,16 @@ pub async fn remove_alias(db: &SqlitePool, media_id: i64, alias_id: i64, now: i6
         sqlx::query("DELETE FROM title_alias WHERE id = ?").bind(alias_id).execute(&mut *tx).await?;
         Removed::Deleted
     } else {
-        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM title_alias WHERE media_id = ? AND source = 'manual'")
-            .bind(media_id)
-            .fetch_one(&mut *tx)
-            .await?;
-        if n >= MAX_MANUAL {
+        // A title the user already has as their own only gets that row marked: it takes no room.
+        let (n, own): (i64, bool) = sqlx::query_as(
+            "SELECT COUNT(*), COALESCE(MAX(lower(title) = lower(?)), 0) FROM title_alias
+             WHERE media_id = ? AND source = 'manual'",
+        )
+        .bind(&title)
+        .bind(media_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if n >= MAX_MANUAL && !own {
             return Ok(Removed::TooMany);
         }
         sqlx::query(

@@ -281,3 +281,26 @@ async fn files_are_counted_per_video_codec_hdr_resolution_audio_and_container() 
     assert_eq!(get_formats("?instance=9999").await.status, StatusCode::NOT_FOUND);
     assert_eq!(app.send(get("/api/v1/library/formats")).await.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_blocked_alternate_title_no_longer_finds_the_title() {
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let sonarr = arr::sonarr(false).await;
+    synced(&app, "sonarr", &sonarr.uri()).await;
+    let list = |q: &str| app.send(get(&format!("/api/v1/library{q}")).cookie(&cookie));
+    assert_eq!(titles(&list("?q=die%20show").await.body), ["The Show"]);
+    let (media, alias): (i64, i64) = sqlx::query_as(
+        "SELECT a.media_id, a.id FROM title_alias a WHERE lower(a.title) = 'die show' AND a.source != 'manual'",
+    )
+    .fetch_one(&app.state.db)
+    .await
+    .unwrap();
+    let r = app
+        .send(
+            common::req(axum::http::Method::DELETE, &format!("/api/v1/titles/{media}/aliases/{alias}")).cookie(&cookie),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(list("?q=die%20show").await.body["total"], 0);
+}

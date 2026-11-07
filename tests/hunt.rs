@@ -850,6 +850,22 @@ async fn manual_hunts_go_through_the_worker_and_the_api() {
     assert!(!by_item.as_array().unwrap().is_empty());
     assert_eq!(manual["items"][0]["title"], "French Frozen");
     assert_eq!(manual["command"], "MoviesSearch");
+    assert_eq!((manual["removed"].as_u64(), bare[0]["removed"].as_u64()), (Some(0), Some(0)));
+    // An item deleted since is left out of the names and counted apart, not as "more".
+    let gone: i64 = sqlx::query_scalar(
+        "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, search_units, state, created_at)
+         VALUES (?, 'MoviesSearch', 'manual', ?, 1, 'finished', ?) RETURNING id",
+    )
+    .bind(h.id)
+    .bind(json!([frozen, 987_654]).to_string())
+    .bind(predatarr::now() + 60)
+    .fetch_one(&h.app.state.db)
+    .await
+    .unwrap();
+    let listed = h.app.send(common::get("/api/v1/hunts").cookie(&cookie)).await.body;
+    let row = listed.as_array().unwrap().iter().find(|x| x["id"] == gone).expect("the hunt is listed");
+    assert_eq!((row["item_count"].as_u64(), row["removed"].as_u64()), (Some(2), Some(1)), "{row}");
+    assert_eq!(row["items"].as_array().unwrap().len(), 1, "{row}");
     let inst = h.app.send(common::get(&format!("/api/v1/instances/{}", h.id)).cookie(&cookie)).await.body;
     assert!(inst["hunt"]["units_last_hour"].as_i64().unwrap() >= 1);
 
