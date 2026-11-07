@@ -27,13 +27,15 @@ pub async fn original(
 
 /// Set (`Some`) or clear (`None`) a title's original language, and give its items the language
 /// in force at once: the override, or again what the *arr reports. Returns whether the title has
-/// items.
+/// items, or is `known` to exist without any (a series Sonarr has listed no episodes of yet): its
+/// override then waits for the items a later sync brings.
 pub async fn set_original(
     db: &SqlitePool,
     instance_id: i64,
     kind: &str,
     arr_id: i64,
     lang: Option<Lang>,
+    known: bool,
     now: i64,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
@@ -48,7 +50,11 @@ pub async fn set_original(
     .bind(arr_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(raw) = raw else { return Ok(false) };
+    let raw = match raw {
+        Some(raw) => raw,
+        None if known => None,
+        None => return Ok(false),
+    };
     let effective = match lang {
         Some(l) => {
             sqlx::query(

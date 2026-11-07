@@ -2402,6 +2402,12 @@ pub async fn purge_cache(
     {
         return Err(ApiError::invalid("The kind must be caps, rss or search."));
     }
+    // An indexer deleted meanwhile (the purge form's choice outlives it) is no "removed 0".
+    if let Some(id) = req.indexer_id
+        && (id < 1 || db::get(&st.db, id).await?.is_none())
+    {
+        return Err(ApiError::invalid("That indexer does not exist (any more)."));
+    }
     let removed = db::cache_purge(&st.db, req.indexer_id, req.kind.as_deref()).await?;
     crate::db::auth::audit(
         &st.db,

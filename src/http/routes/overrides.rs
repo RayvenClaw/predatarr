@@ -49,7 +49,7 @@ pub async fn put_original_language(
     let row = item_db::get(&st.db, valid_id(id)?, crate::now()).await?.ok_or(ApiError::NOT_FOUND)?;
     let kind = title_kind(&row.kind);
     let arr_id = if kind == "movie" { row.arr_id } else { row.series_arr_id.ok_or(ApiError::NOT_FOUND)? };
-    set_original(&st, &principal, row.instance_id, kind, arr_id, lang).await
+    set_original(&st, &principal, row.instance_id, kind, arr_id, lang, false).await
 }
 
 /// The same for a movie or series of the library browser.
@@ -67,7 +67,8 @@ pub async fn put_title_original_language(
     let lang = parse_language(req.language.as_deref())?;
     let full = crate::db::media::get(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
     let kind = title_kind(&full.row.kind);
-    set_original(&st, &principal, full.row.instance_id, kind, full.row.arr_id, lang).await
+    // The library holds the title, episodes or not.
+    set_original(&st, &principal, full.row.instance_id, kind, full.row.arr_id, lang, true).await
 }
 
 fn parse_language(raw: Option<&str>) -> Result<Option<Lang>, ApiError> {
@@ -85,9 +86,10 @@ async fn set_original(
     kind: &'static str,
     arr_id: i64,
     lang: Option<Lang>,
+    known: bool,
 ) -> Result<Json<OriginalLanguageOut>, ApiError> {
     let now = crate::now();
-    if !overrides::set_original(&st.db, instance_id, kind, arr_id, lang, now).await? {
+    if !overrides::set_original(&st.db, instance_id, kind, arr_id, lang, known, now).await? {
         return Err(ApiError::NOT_FOUND);
     }
     let language = lang.map(|l| l.to_string());

@@ -937,6 +937,16 @@ pub async fn actions(
                 }
             };
             let c = load_candidate(&st, *id).await?;
+            // Being added or already in Sonarr or Radarr: a new mapping would change nothing there
+            // and the show is never planned again, so say so instead of storing it.
+            let state = db::get_decision(&st.db, *id).await?.map(|d| d.state);
+            if state.as_deref().is_some_and(|s| matches!(s, "adding" | "added" | "season_monitored")) {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "already_added",
+                    "This title is already in Sonarr or Radarr. Reset it first to map it again.",
+                ));
+            }
             match (target, c.format == Format::Movie) {
                 (MapTo::Tvdb(tvdb), false) => {
                     db::set_manual_mapping(&st.db, *id, tvdb, req.tvdb_season, &actor, now).await?

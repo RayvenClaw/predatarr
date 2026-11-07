@@ -434,6 +434,7 @@ export function DownloadsPage() {
       {anyOn && entries.data && proposed.data && (
         <Summary
           proposals={proposed.data.length}
+          moreProposals={proposed.data.length >= PROPOSED_CAP}
           entries={entries.data}
           updatedAt={entries.dataUpdatedAt}
           live={poll === false}

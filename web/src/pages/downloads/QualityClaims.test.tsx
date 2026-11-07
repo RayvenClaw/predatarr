@@ -98,6 +98,14 @@ describe("quality claims page", () => {
     expect(list?.get("days")).toBe("90");
   });
 
+  it("does not take an object's built-in names for verdicts", async () => {
+    const api = server();
+    page("/downloads/claims?verdict=constructor");
+    await screen.findByRole("table", { name: "Downloaded files" });
+    const list = api.find("GET", "/queue/quality-claims")[0]?.url.searchParams;
+    expect(list?.has("verdict")).toBe(false);
+  });
+
   it("pages older files by id", async () => {
     const full = Array.from({ length: 50 }, (_, i) => claim(100 - i));
     const api = server({

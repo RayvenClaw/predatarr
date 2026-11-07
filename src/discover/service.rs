@@ -150,7 +150,7 @@ pub struct Discovery {
     data_dir: PathBuf,
     endpoints: RwLock<Endpoints>,
     lists: RwLock<HashMap<ListName, Arc<IdList>>>,
-    tx: Mutex<Option<mpsc::Sender<Control>>>,
+    tx: Mutex<Option<mpsc::UnboundedSender<Control>>>,
     run_lock: tokio::sync::Mutex<()>,
     running: AtomicBool,
     health: Mutex<SourcesHealth>,
@@ -474,12 +474,15 @@ impl Discovery {
     /// Hand `c` to the worker, or run it as a one-off task if no worker runs.
     pub fn trigger(self: &Arc<Self>, c: Control) {
         let tx = lock(&self.tx).clone().filter(|tx| !tx.is_closed());
-        if let Some(tx) = tx {
-            if tx.try_send(c).is_err() {
-                tracing::debug!("discovery worker busy; request dropped");
-            }
-            return;
-        }
+        // Unbounded, so an Approve or a Run asked for during a long run is never dropped; the
+        // worker merges what piled up (see `Wanted`).
+        let c = match tx {
+            Some(tx) => match tx.send(c) {
+                Ok(()) => return,
+                Err(back) => back.0,
+            },
+            None => c,
+        };
         let me = self.clone();
         tokio::spawn(async move {
             let r = match c {
@@ -507,12 +510,12 @@ impl Discovery {
         if tx_slot.as_ref().is_some_and(|tx| !tx.is_closed()) {
             return;
         }
-        let (tx, rx) = mpsc::channel(8);
+        let (tx, rx) = mpsc::unbounded_channel();
         *tx_slot = Some(tx);
         tokio::spawn(self.clone().worker(rx));
     }
 
-    async fn worker(self: Arc<Self>, mut rx: mpsc::Receiver<Control>) {
+    async fn worker(self: Arc<Self>, mut rx: mpsc::UnboundedReceiver<Control>) {
         let me = self.clone();
         let loaded = tokio::task::spawn_blocking(move || {
             for name in ListName::ALL {
@@ -556,13 +559,22 @@ impl Discovery {
             let wait = if s.discovery_enabled { (next - now).clamp(1, 3600) } else { 3600 };
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(wait as u64)) => {}
-                msg = rx.recv() => match msg {
-                    Some(Control::Run) => self.log_outcome(self.run_once().await),
-                    Some(Control::Reevaluate) => self.log_outcome(self.reevaluate().await),
-                    Some(Control::Act) => self.log_outcome(self.act().await),
-                    Some(Control::Wake) => {}
-                    None => break,
-                },
+                msg = rx.recv() => {
+                    let Some(first) = msg else { break };
+                    // Everything asked for since the last turn, done once.
+                    let mut wanted = Wanted::default();
+                    wanted.add(first);
+                    while let Ok(c) = rx.try_recv() {
+                        wanted.add(c);
+                    }
+                    if wanted.run {
+                        self.log_outcome(self.run_once().await);
+                    } else if wanted.reevaluate {
+                        self.log_outcome(self.reevaluate().await);
+                    } else if wanted.act {
+                        self.log_outcome(self.act().await);
+                    }
+                }
             }
         }
     }
@@ -1353,6 +1365,8 @@ impl Discovery {
                     .await?;
                     self.settle(&mut d, state, reason.as_deref(), now, report).await?;
                 }
+                // Rejected or reset by a human while the lookups ran: nothing was written.
+                Err(ActError::Precondition(WITHDRAWN)) => {}
                 Err(e) => {
                     tracing::warn!(anilist_id = d.anilist_id, error = %e, "discovery write failed");
                     audit(
@@ -1393,13 +1407,16 @@ impl Discovery {
         now: i64,
         report: &mut RunReport,
     ) -> Result<(), BoxError> {
-        if state == State::Failed {
-            report.failed += 1;
-        }
         d.state = state.as_str().into();
         d.reason = reason.map(str::to_owned);
         d.updated_at = now;
-        db::put_decision(&self.deps.db, d).await?;
+        // Only the states this phase owns: a reject or reset made meanwhile stays.
+        if !db::put_decision_from(&self.deps.db, d, &[State::Approved.as_str(), State::Adding.as_str()]).await? {
+            return Ok(());
+        }
+        if state == State::Failed {
+            report.failed += 1;
+        }
         // Each Sonarr write shows up as it happens (the GUI coalesces bursts).
         self.emit("decisions", None);
         Ok(())
@@ -1437,7 +1454,7 @@ impl Discovery {
                 d.state = State::Adding.as_str().into();
                 d.acted_at = Some(now);
                 d.updated_at = now;
-                db::put_decision(&self.deps.db, d).await.map_err(|_| ActError::Precondition("storage_failed"))?;
+                claim(&self.deps.db, d).await?;
                 match sonarr::add(&target.client, &body, *tvdb_id).await? {
                     AddOutcome::Added(id) => {
                         d.sonarr_series_id = Some(id);
@@ -1452,6 +1469,10 @@ impl Discovery {
             }
             Plan::MonitorSeason { series_id, .. } | Plan::EnsureNewItems { series_id, .. } => {
                 d.acted_at = Some(now);
+                // No `adding` step for a modify: a last check, right before the PUT, that nobody
+                // rejected or reset it during the lookups above.
+                d.updated_at = now;
+                claim(&self.deps.db, d).await?;
                 sonarr::modify(&target.client, plan).await?;
                 d.sonarr_series_id = Some(*series_id);
                 target.refresh().await;
@@ -1478,7 +1499,7 @@ impl Discovery {
                 d.state = State::Adding.as_str().into();
                 d.acted_at = Some(now);
                 d.updated_at = now;
-                db::put_decision(&self.deps.db, d).await.map_err(|_| ActError::Precondition("storage_failed"))?;
+                claim(&self.deps.db, d).await?;
                 match radarr::add(&target.client, &body, *tmdb_id).await? {
                     radarr::AddOutcome::Added(id) => {
                         d.sonarr_series_id = Some(id);
@@ -1492,6 +1513,39 @@ impl Discovery {
                 }
             }
         }
+    }
+}
+
+/// The requests the worker found queued, merged: a run decides and acts too, and a reevaluation
+/// acts, so each turn does the widest one once. A `Wake` only makes it look at the schedule again.
+#[derive(Default)]
+struct Wanted {
+    run: bool,
+    reevaluate: bool,
+    act: bool,
+}
+
+impl Wanted {
+    fn add(&mut self, c: Control) {
+        match c {
+            Control::Run => self.run = true,
+            Control::Reevaluate => self.reevaluate = true,
+            Control::Act => self.act = true,
+            Control::Wake => {}
+        }
+    }
+}
+
+/// The act phase's code for a decision a human rejected or reset while it ran.
+const WITHDRAWN: &str = "withdrawn";
+
+/// Writes the act phase's next step only while the decision is still approved, so the *arr is
+/// never written for one a human withdrew during the lookups.
+async fn claim(pool: &sqlx::SqlitePool, d: &DecisionRow) -> Result<(), ActError> {
+    match db::put_decision_from(pool, d, &[State::Approved.as_str()]).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(ActError::Precondition(WITHDRAWN)),
+        Err(_) => Err(ActError::Precondition("storage_failed")),
     }
 }
 

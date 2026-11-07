@@ -60,13 +60,15 @@ export function readFilters(p: URLSearchParams): Filters {
   const profile = Number(p.get("profile"));
   const inst = Number.isSafeInteger(instance) && instance > 0 ? instance : null;
   return {
-    q: (p.get("q") ?? "").slice(0, 200),
+    // A pasted address may hold what the server refuses (a control character in q, a comma in
+    // genre): dropped here, or every grid request would fail.
+    q: (p.get("q") ?? "").replace(/\p{Cc}/gu, "").slice(0, 200),
     media: pick(p.get("media"), ["", "movie", "series"] as const, ""),
     instance: inst,
     profile: inst && Number.isSafeInteger(profile) && profile > 0 ? profile : null,
     files: pick(p.get("files"), ["", "complete", "missing", "none"] as const, ""),
     status: pick(p.get("status"), ["", ...Object.keys(STATUS_LABEL)], ""),
-    genre: (p.get("genre") ?? "").slice(0, 64),
+    genre: (p.get("genre") ?? "").replace(/[\p{Cc},]/gu, "").slice(0, 64),
     monitored: pick(p.get("monitored"), ["", "true", "false"] as const, ""),
     sort: pick(
       p.get("sort"),

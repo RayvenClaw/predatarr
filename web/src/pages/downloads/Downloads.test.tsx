@@ -1463,6 +1463,37 @@ describe("downloads page", () => {
     expect(screen.getAllByRole("button", { name: "Leave it" })).toHaveLength(1);
   });
 
+  it("keeps keys and clicks inside an open row's actions and dialogs for them", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": { status: 200, body: [] },
+      "GET /queue/entries": { status: 200, body: [entry(1, { title: "Quiet" })] },
+      "POST /queue/entries/{instance}/{queue_id}/decide": { status: 200, body: null },
+    });
+    renderDownloads();
+    const rows = await queueRows();
+    const row = rows[0] as HTMLElement;
+    fireEvent.click(within(row).getByText("Quiet"));
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    // Enter on a button in the details is the button's, not the row's.
+    const leave = await screen.findByRole("button", { name: "Leave it" });
+    expect(fireEvent.keyDown(leave, { key: "Enter" })).toBe(true);
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    // A click or a key in the confirm dialog leaves the row (and so the dialog) open.
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove this download?" });
+    fireEvent.click(within(dialog).getByText(/Library files are not touched/));
+    fireEvent.keyDown(within(dialog).getByRole("button", { name: "Remove" }), { key: "Enter" });
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("alertdialog", { name: "Remove this download?" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(api.find("POST", "/queue/entries/1/1/decide")).toHaveLength(1));
+    expect(api.find("POST", "/queue/entries/1/1/decide")[0]?.body).toEqual({ decision: "remove" });
+    // Keys on the row itself still open and close it.
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("offers import and remove only while the instance can run them", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [{ ...on(), paused_reason: "manual" }] },
@@ -1671,6 +1702,25 @@ describe("downloads page", () => {
       "1 waiting for import",
     );
     expect(within(summary).getByText(/Refreshing every minute|Live/)).toBeTruthy();
+  });
+
+  it("says when there are more proposals than the page loaded", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body:
+          c.url.searchParams.get("state") === "proposed"
+            ? Array.from({ length: 200 }, (_, i) => action(i + 1, { title: `T${i}` }))
+            : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [entry(1)] },
+    });
+    renderDownloads();
+    const summary = await screen.findByRole("group", { name: "Queue summary" });
+    expect(within(summary).getByText("to review", { exact: false }).textContent).toBe(
+      "200+ to review",
+    );
   });
 
   it("numbers the phone cards from 1, as they have no header row", async () => {

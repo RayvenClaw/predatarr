@@ -911,6 +911,18 @@ async fn two_indexers_created_at_once_under_one_name_get_name_taken() {
 }
 
 #[tokio::test]
+async fn purging_the_cache_of_an_indexer_that_does_not_exist_is_refused() {
+    let s = setup().await;
+    for bad in [json!(999), json!(-1), json!(0)] {
+        let r = s.app.send(post("/api/v1/cache/purge", json!({ "indexer_id": bad })).cookie(&s.cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    assert!(!s.app.audit_actions().await.contains(&"cache_purged".to_owned()), "nothing purged, nothing logged");
+    let ok = s.app.send(post("/api/v1/cache/purge", json!({ "indexer_id": s.indexer })).cookie(&s.cookie)).await;
+    assert_eq!(ok.status, StatusCode::OK, "{}", ok.raw);
+}
+
+#[tokio::test]
 async fn linking_to_all_instances_keeps_a_link_saved_at_the_same_time() {
     let dir = predatarr::testutil::tempdir().unwrap();
     let s = setup_on_disk(dir.path()).await;

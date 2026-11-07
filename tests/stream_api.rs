@@ -1880,6 +1880,21 @@ async fn a_saved_nzb_is_checked_against_the_providers_and_says_ok_partly_or_expi
     let beyond: Vec<_> =
         list.body.as_array().unwrap().iter().map(|e| e["beyond_retention"].as_bool().unwrap()).collect();
     assert_eq!(beyond.iter().filter(|b| **b).count(), 1, "only the 4000-day-old entry is past 3000 days: {beyond:?}");
+    // Every answer that hands back the entry carries the same hint as the list.
+    let old_entry = saved.body["id"].as_i64().unwrap();
+    let again = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!((again.status, again.body["beyond_retention"].clone()), (StatusCode::OK, json!(true)), "{}", again.raw);
+    let renamed = r
+        .app
+        .send(patch(&format!("/api/v1/nzb-library/{old_entry}"), json!({ "name": "Renamed" })).cookie(&r.cookie))
+        .await;
+    assert_eq!(
+        (renamed.status, renamed.body["beyond_retention"].clone()),
+        (StatusCode::OK, json!(true)),
+        "{}",
+        renamed.raw
+    );
+    assert_eq!(renamed.body["age_days"], 4000);
 
     assert_eq!(
         r.app.send(post("/api/v1/nzb-library/999/check", json!({})).cookie(&r.cookie)).await.status,

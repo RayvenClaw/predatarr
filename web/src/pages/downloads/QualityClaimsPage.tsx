@@ -63,7 +63,8 @@ function readFilters(p: URLSearchParams) {
   return {
     instance: Number.isSafeInteger(instance) && instance > 0 ? instance : null,
     days: RANGES.some((r) => r.value === days) ? days : 90,
-    verdict: verdict in VERDICTS ? verdict : "",
+    // Own keys only: `in` would also take "constructor" or "toString", which the server refuses.
+    verdict: Object.hasOwn(VERDICTS, verdict) ? verdict : "",
     q: (p.get("q") ?? "").replace(/\p{Cc}/gu, "").slice(0, SEARCH_MAX),
   };
 }

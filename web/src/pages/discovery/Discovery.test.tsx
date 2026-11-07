@@ -28,6 +28,7 @@ import {
   useSuggestions,
 } from "./queries";
 import { DiscoveryPage } from "./DiscoveryPage";
+import { ruleErrors } from "./RuleEditor";
 import { UpcomingPage } from "./UpcomingPage";
 import discovery from "./Discovery.module.css";
 
@@ -207,6 +208,19 @@ describe("model", () => {
     expect(
       mappingText({ tvdb_id: null, season: null, tmdb_id: 7, via: "arm", confidence: "confirmed" }),
     ).toBe("TMDB 7");
+  });
+
+  it("counts rule names and list entries in characters, as the server does", () => {
+    const d = toDraft({
+      name: "x",
+      sonarr: { instance_id: 2, root_folder: "/tv", quality_profile_id: 4 },
+    });
+    // 40 emoji are 80 UTF-16 units but 40 characters: the server takes them.
+    const emoji = "📺".repeat(40);
+    expect(ruleErrors({ ...d, name: emoji }).name).toBeUndefined();
+    expect(ruleErrors({ ...d, name: "a".repeat(65) }).name).toBe("Use 1–64 characters.");
+    const titles = ruleErrors({ ...d, match: { ...d.match, title_exclude: [emoji] } });
+    expect(Object.values(titles)).not.toContain("Entries are at most 64 characters.");
   });
 });
 
@@ -415,6 +429,9 @@ describe("upcoming page", () => {
     expect(within(bar).queryByRole("button", { name: /^Add to/ })).toBeNull();
     fireEvent.click(screen.getByLabelText("Select Delta Show"));
     expect(within(bar).getByRole("button", { name: "Add to Sonarr" })).toBeTruthy();
+    // The question counts only what can still be added, not every ticked show.
+    fireEvent.click(within(bar).getByRole("button", { name: "Add to Sonarr" }));
+    expect(await screen.findByRole("alertdialog", { name: "Add 1 title to Sonarr?" })).toBeTruthy();
   });
 
   it("lists proposals and approves the selected ones in one call", async () => {
@@ -945,6 +962,22 @@ describe("upcoming page", () => {
     expect(await within(sheet).findByText("TVDB 430010 · 1 season")).toBeTruthy();
   });
 
+  it("offers no mapping for a show already in Sonarr", async () => {
+    const added = { ...conflict, decision: { ...conflict.decision, state: "added", reason: null } };
+    conflictServer({
+      "GET /discovery/candidates": { status: 200, body: { items: [added], next_cursor: null } },
+      "GET /discovery/candidates/{id}": {
+        status: 200,
+        body: { ...added, synonyms: [], prequels: [], trace: [], evidence: {} },
+      },
+    });
+    renderApp("/upcoming");
+    fireEvent.click(await screen.findByRole("button", { name: "Conflicted Show" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(await within(sheet).findByRole("button", { name: "Reset" })).toBeTruthy();
+    expect(within(sheet).queryByLabelText("TVDB id")).toBeNull();
+  });
+
   it("moves between views with the arrow keys", async () => {
     const api = server();
     renderApp("/upcoming");
@@ -970,6 +1003,12 @@ describe("upcoming page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Conflicted Show" }));
     const sheet = await screen.findByRole("dialog");
     expect(await within(sheet).findByText(/Sources disagree/)).toBeTruthy();
+    // An id past the server's range (`i32::MAX`) is not offered.
+    fireEvent.change(within(sheet).getByLabelText("TVDB id"), { target: { value: "3000000000" } });
+    expect(within(sheet).getByRole("button", { name: "Use this mapping" })).toHaveProperty(
+      "disabled",
+      true,
+    );
     expect(within(sheet).queryByRole("button", { name: "Add to Sonarr" })).toBeNull();
     fireEvent.click(within(sheet).getByRole("button", { name: "Find on TVDB by title" }));
     fireEvent.click(await within(sheet).findByRole("button", { name: "Conflicted Show (2027)" }));

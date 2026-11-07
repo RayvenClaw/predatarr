@@ -351,7 +351,7 @@ async fn importing_or_removing_by_hand_makes_an_approved_manual_action() {
     let r = app
         .send(post(&format!("/api/v1/queue/entries/{inst}/11/decide"), json!({ "decision": "bogus" })).cookie(&cookie))
         .await;
-    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "invalid_request"));
     assert_eq!(app.send(decide(11, "remove")).await.status, StatusCode::UNAUTHORIZED);
     set_mode(&app, inst, "off").await;
     let r = app.send(decide(11, "remove").cookie(&cookie)).await;
@@ -406,4 +406,92 @@ async fn a_download_without_progress_is_counted_and_flagged_by_the_warning_time(
     set(0).await.unwrap();
     let r = app.send(get("/api/v1/queue/pending").cookie(&cookie)).await;
     assert_eq!(r.body["no_progress"], 0);
+}
+
+#[tokio::test]
+async fn the_badge_counts_only_what_predatarr_still_watches() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    let now = predatarr::now();
+    let idle = |id: i64, key: &str| {
+        let mut r = seen_row(id, key, "healthy");
+        (r.status, r.last_progress_at, r.sizeleft, r.blocked_since) =
+            ("downloading".into(), now - 7 * 3600, Some(500), None);
+        r
+    };
+    qdb::replace_seen(&app.state.db, inst, &[idle(7, "d:X"), idle(8, "d:Y")]).await.unwrap();
+    propose(&app, inst, "d:Z", "remove", "stalled").await;
+    let pending = || async {
+        let r = app.send(get("/api/v1/queue/pending").cookie(&cookie)).await;
+        (r.body["proposed"].as_i64().unwrap(), r.body["no_progress"].as_i64().unwrap())
+    };
+    assert_eq!(pending().await, (1, 2));
+
+    // A download left alone needs no attention, as Downloads already says.
+    let r = app
+        .send(post(&format!("/api/v1/queue/entries/{inst}/8/decide"), json!({ "decision": "leave" })).cookie(&cookie))
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(pending().await, (1, 1));
+
+    // A paused instance is not scanned: its last scan's rows are not "no progress", however old.
+    sqlx::query("UPDATE instance SET paused_reason = 'manual' WHERE id = ?")
+        .bind(inst)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(pending().await, (1, 0));
+    let r = app.send(get("/api/v1/queue/entries").cookie(&cookie)).await;
+    assert!(r.body.as_array().unwrap().iter().all(|e| e["no_progress"] == false), "{}", r.body);
+
+    // With the download manager off nothing is scanned, and its proposals cannot be approved.
+    sqlx::query("UPDATE instance SET paused_reason = NULL WHERE id = ?")
+        .bind(inst)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    set_mode(&app, inst, "off").await;
+    assert_eq!(pending().await, (0, 0));
+}
+
+#[tokio::test]
+async fn past_actions_list_the_latest_change_first_and_page_through_all() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    let a1 = propose(&app, inst, "d:A", "remove", "stalled").await;
+    let a2 = propose(&app, inst, "d:B", "remove", "stalled").await;
+    let a3 = propose(&app, inst, "d:C", "remove", "stalled").await;
+    // Proposed long ago; the oldest one is approved now.
+    sqlx::query("UPDATE queue_action SET created_at = 1000, updated_at = 1000 + id")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let r = app.send(post(&format!("/api/v1/queue/actions/{a1}/approve"), json!({})).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+
+    let page = |before: Option<i64>| {
+        let at = match before {
+            Some(b) => format!("/api/v1/queue/actions?limit=1&before={b}"),
+            None => "/api/v1/queue/actions?limit=1".to_owned(),
+        };
+        let cookie = cookie.clone();
+        let app = &app;
+        async move {
+            let r = app.send(get(&at).cookie(&cookie)).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+            r.body.as_array().unwrap().iter().map(|a| a["id"].as_i64().unwrap()).collect::<Vec<_>>()
+        }
+    };
+    // The approved one leads, as "Past actions" says; the rest by their last change.
+    let mut seen = Vec::new();
+    let mut before = None;
+    loop {
+        let ids = page(before).await;
+        let Some(&last) = ids.last() else { break };
+        seen.extend(ids);
+        before = Some(last);
+    }
+    assert_eq!(seen, [a1, a3, a2]);
 }

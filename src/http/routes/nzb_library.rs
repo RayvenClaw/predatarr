@@ -449,8 +449,7 @@ pub async fn save_nzb(
 }
 
 async fn existing(st: &AppState, id: i64) -> Result<(StatusCode, Json<NzbEntry>), ApiError> {
-    let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
-    Ok((StatusCode::OK, Json(row.into())))
+    Ok((StatusCode::OK, Json(entry_of(st, id).await?)))
 }
 
 #[utoipa::path(
@@ -469,7 +468,7 @@ pub async fn rename_saved_nzb(
         return Err(ApiError::NOT_FOUND);
     }
     audit(&st.db, crate::now(), &p.actor(), "nzb_library.rename", Some(&id.to_string()), json!({})).await?;
-    Ok(Json(db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?.into()))
+    Ok(Json(entry_of(&st, id).await?))
 }
 
 #[utoipa::path(
@@ -523,7 +522,7 @@ pub async fn move_saved_nzb(
     let id = valid_id(id)?;
     db::move_entry(&st.db, id, valid_id(req.folder_id)?).await?;
     audit(&st.db, crate::now(), &p.actor(), "nzb_library.move", Some(&id.to_string()), json!({})).await?;
-    Ok(Json(db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?.into()))
+    Ok(Json(entry_of(&st, id).await?))
 }
 
 #[utoipa::path(get, path = "/api/v1/nzb-library/folders", tag = "nzb-library", responses((status = 200, body = [NzbFolder])))]
@@ -728,7 +727,7 @@ pub async fn set_nzb_poster(
         return Err(ApiError::NOT_FOUND);
     }
     audit(&st.db, crate::now(), &p.actor(), "nzb_library.poster", Some(&id.to_string()), json!({})).await?;
-    Ok(Json(db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?.into()))
+    Ok(Json(entry_of(&st, id).await?))
 }
 
 /// Takes an entry's poster away.
@@ -744,9 +743,9 @@ pub async fn clear_nzb_poster(
 ) -> Result<Json<NzbEntry>, ApiError> {
     let id = valid_id(id)?;
     db::clear_poster(&st.db, id).await?;
-    let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
+    let entry = entry_of(&st, id).await?;
     audit(&st.db, crate::now(), &p.actor(), "nzb_library.poster", Some(&id.to_string()), json!({})).await?;
-    Ok(Json(row.into()))
+    Ok(Json(entry))
 }
 
 /// The poster of an entry.

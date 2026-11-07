@@ -1,10 +1,12 @@
 /** Where a release can be sent now (docs/specs/nzb-library.md, "Sending a release on"). */
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
+import { keys } from "../../api/queries";
 
 export type SendTargets = Schemas["SendTargets"];
 
-export const SEND_TARGETS = ["send-targets"] as const;
+// Under the instances key: whatever changes an instance can change which *arr take a push.
+export const SEND_TARGETS = [...keys.instances, "send-targets"] as const;
 
 /**
  * The enabled download clients and the instances that allow a push. The Send buttons show only when

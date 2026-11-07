@@ -88,6 +88,10 @@ impl LibraryQuery {
         if self.instance.is_some_and(|i| i <= 0) || self.profile.is_some_and(|p| p <= 0) {
             return Err(ApiError::invalid("Ids must be positive."));
         }
+        // Profile ids are numbered per *arr instance: without one, profile 1 mixes them all.
+        if self.profile.is_some() && self.instance.is_none() {
+            return Err(ApiError::invalid("profile needs instance."));
+        }
         Ok(Filter {
             instance: self.instance,
             kind,

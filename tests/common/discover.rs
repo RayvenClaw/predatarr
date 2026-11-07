@@ -224,6 +224,8 @@ pub struct FakeSonarr {
     pub posts: Vec<Value>,
     pub puts: Vec<(i64, Value)>,
     pub post_mode: PostMode,
+    /// How long a series lookup by TVDB id takes to answer.
+    pub lookup_delay: std::time::Duration,
     /// How long the root folder list (asked when a rule is checked) takes to answer.
     pub options_delay: std::time::Duration,
     next_id: i64,
@@ -239,6 +241,7 @@ impl Default for FakeSonarr {
             posts: vec![],
             puts: vec![],
             post_mode: PostMode::Ok,
+            lookup_delay: std::time::Duration::ZERO,
             options_delay: std::time::Duration::ZERO,
             next_id: 100,
         }
@@ -312,7 +315,9 @@ impl Respond for SonarrResponder {
             ("GET", "/api/v3/series/lookup") => {
                 let term = q.get("term").cloned().unwrap_or_default();
                 match term.strip_prefix("tvdb:").and_then(|t| t.parse::<i64>().ok()) {
-                    Some(tvdb) => ok(json!(s.lookup_resource(tvdb).into_iter().collect::<Vec<_>>())),
+                    Some(tvdb) => {
+                        ok(json!(s.lookup_resource(tvdb).into_iter().collect::<Vec<_>>())).set_delay(s.lookup_delay)
+                    }
                     None => {
                         let found: Vec<Value> = s
                             .known

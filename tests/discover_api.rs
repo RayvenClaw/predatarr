@@ -277,6 +277,12 @@ async fn manual_mapping_resolves_conflicts() {
     assert_eq!(r.body["affected"], json!([3010]));
     c.app.state.discover.act().await.unwrap();
     assert_eq!(c.state_of(3010).await, "added");
+
+    // Added, it is never planned again: a new mapping is refused, not stored as if it mattered.
+    let r = c.post("/api/v1/discovery/actions", json!({ "action": "map", "ids": [3010], "tvdb_id": 430099 })).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "already_added"), "{}", r.raw);
+    let r = c.get("/api/v1/discovery/candidates/3010").await;
+    assert_eq!(r.body["mapping"]["tvdb_id"], 430010, "the mapping it was added with stays");
 }
 
 #[tokio::test]

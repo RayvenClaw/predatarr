@@ -206,6 +206,15 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
   function onKeyDown(ev: KeyboardEvent<HTMLDivElement>) {
     const e = entries[activeIndex];
     if (!e) return;
+    // A dialog (a portal, but its events bubble through the React tree) and the buttons and
+    // links in an open row's details act on their own keys: Enter there is not the row's.
+    const target = ev.target as HTMLElement;
+    if (target.closest("dialog")) return;
+    if (
+      (ev.key === "Enter" || ev.key === " ") &&
+      target.closest("a, button, input, select, textarea")
+    )
+      return;
     const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 480) / 48) - 1);
     switch (ev.key) {
       case "ArrowDown":
@@ -290,7 +299,7 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
               className={cx(s.qRow, expanded && s.qOpen)}
               onClick={(ev) => {
                 activate(vi.index);
-                if ((ev.target as HTMLElement).closest("a, button")) return;
+                if ((ev.target as HTMLElement).closest("a, button, dialog")) return;
                 toggle(key);
               }}
             >

@@ -26,8 +26,11 @@ export function FormatsCard() {
     staleTime: 60_000,
   });
   const data = formats.data;
-  const shown =
-    instance === null ? data?.total : data?.instances.find((i) => i.instance_id === instance);
+  // An instance deleted since it was chosen falls back to all of them, not to an empty card.
+  const one =
+    instance === null ? undefined : data?.instances.find((i) => i.instance_id === instance);
+  const chosen = one ? instance : null;
+  const shown = one ?? data?.total;
 
   return (
     <details className={s.formats} onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -43,7 +46,7 @@ export function FormatsCard() {
               <label className={ui.inline}>
                 <span>Instance</span>
                 <Select
-                  value={instance ?? ""}
+                  value={chosen ?? ""}
                   onChange={(e) => setInstance(e.target.value ? Number(e.target.value) : null)}
                 >
                   <option value="">All instances</option>

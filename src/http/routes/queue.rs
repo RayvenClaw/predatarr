@@ -14,7 +14,7 @@ use super::valid_id;
 use crate::db::library as lib;
 use crate::db::queue::{self as qdb, ActionRow, SeenRow, state};
 use crate::http::auth::Principal;
-use crate::http::{ApiError, AppState, ErrorBody};
+use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::{Control, Event};
 use crate::queue::engine::reason;
 use crate::settings::{InstanceSettings, QueueMode};
@@ -31,7 +31,8 @@ pub struct ActionQuery {
     /// Comma-separated reasons: better_download, failed, stalled, unimportable, not_upgrade,
     /// pending_not_upgrade, arr_upgrade, manual_import, manual_remove, no_progress.
     pub reason: Option<String>,
-    /// Return actions older than this id.
+    /// The id of the last action of the previous page: actions come latest change first, and the
+    /// page goes on after this one.
     pub before: Option<i64>,
     /// 1–200, default 50.
     pub limit: Option<i64>,
@@ -105,11 +106,18 @@ pub struct PendingOut {
     responses((status = 200, body = PendingOut)),
 )]
 pub async fn pending(State(st): State<AppState>, _: Principal) -> Result<Json<PendingOut>, ApiError> {
-    let proposed = qdb::pending_counts(&st.db).await?.into_iter().map(|(_, n)| n).sum();
+    let counts: HashMap<i64, i64> = qdb::pending_counts(&st.db).await?.into_iter().collect();
     let now = crate::now();
-    let mut no_progress = 0;
+    let (mut proposed, mut no_progress) = (0, 0);
     for inst in lib::list_instances(&st.db).await? {
-        let after = i64::from(InstanceSettings::from_db(&inst.settings_json).queue_no_progress_after);
+        let settings = InstanceSettings::from_db(&inst.settings_json);
+        // With the download manager off its proposals cannot be approved (409 queue_off) and
+        // nothing expires them, so they would count for good.
+        if settings.queue_mode == QueueMode::Off {
+            continue;
+        }
+        proposed += counts.get(&inst.id).copied().unwrap_or(0);
+        let after = no_progress_after(&inst, &settings);
         if after > 0 {
             no_progress += qdb::no_progress_groups(&st.db, inst.id, now - after).await?;
         }
@@ -117,7 +125,15 @@ pub async fn pending(State(st): State<AppState>, _: Principal) -> Result<Json<Pe
     Ok(Json(PendingOut { proposed, no_progress }))
 }
 
-/// Imports and removals, newest first.
+/// The instance's no-progress warning time, or 0 while its queue is not scanned (download manager
+/// off, instance paused or disabled): the last scan's rows stand still then, and would all turn
+/// into "no progress" once the warning time passed.
+fn no_progress_after(inst: &lib::InstanceRow, settings: &InstanceSettings) -> i64 {
+    let scanned = settings.queue_mode != QueueMode::Off && inst.enabled && inst.paused_reason.is_none();
+    if scanned { i64::from(settings.queue_no_progress_after) } else { 0 }
+}
+
+/// Imports and removals, latest change first.
 #[utoipa::path(
     get, path = "/api/v1/queue/actions", tag = "queue", params(ActionQuery),
     responses((status = 200, body = [ActionOut]), (status = 400, body = ErrorBody)),
@@ -309,7 +325,7 @@ pub async fn list_entries(
         if q.instance.is_some_and(|i| i != inst.id) {
             continue;
         }
-        let after = i64::from(InstanceSettings::from_db(&inst.settings_json).queue_no_progress_after);
+        let after = no_progress_after(&inst, &InstanceSettings::from_db(&inst.settings_json));
         let now = crate::now();
         let left = qdb::left(&st.db, inst.id).await?;
         let open: HashMap<String, String> =
@@ -394,7 +410,7 @@ pub async fn decide_entry(
     State(st): State<AppState>,
     principal: Principal,
     Path((instance, queue_id)): Path<(i64, i64)>,
-    Json(body): Json<DecideBody>,
+    ApiJson(body): ApiJson<DecideBody>,
 ) -> Result<Json<Option<ActionOut>>, ApiError> {
     use crate::queue::engine::{action_for, reason};
     let inst = lib::get_instance(&st.db, valid_id(instance)?).await?.ok_or(ApiError::NOT_FOUND)?;

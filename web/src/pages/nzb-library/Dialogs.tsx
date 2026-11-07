@@ -40,11 +40,19 @@ export function NameDialog({
 }) {
   const [name, setName] = useState(initial);
   const text = name.trim();
+  // Characters as the server counts them (code points): an emoji is two UTF-16 units, so
+  // `maxLength` and `.length` would refuse names the server takes.
+  const tooLong = [...text].length > NAME_MAX;
+  const error = !text
+    ? "Enter a name."
+    : tooLong
+      ? `Use at most ${NAME_MAX} characters.`
+      : undefined;
   const formId = useId();
   const run = useMutation({ mutationFn: () => save(text), onSuccess: onClose });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (text && !run.isPending) run.mutate();
+    if (!error && !run.isPending) run.mutate();
   };
   return (
     <Modal
@@ -63,7 +71,7 @@ export function NameDialog({
             form={formId}
             variant="primary"
             busy={run.isPending}
-            disabled={!text}
+            disabled={error !== undefined}
           >
             {action}
           </Button>
@@ -71,13 +79,12 @@ export function NameDialog({
       }
     >
       <form id={formId} onSubmit={submit}>
-        <Field label={label} error={text ? undefined : "Enter a name."}>
+        <Field label={label} error={error}>
           {(props) => (
             <input
               {...props}
               className={ui.input}
               value={name}
-              maxLength={NAME_MAX}
               onChange={(e) => setName(e.target.value)}
             />
           )}

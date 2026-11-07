@@ -233,7 +233,12 @@ export function LibraryPage() {
   const instances = useInstances();
   const facets = useLibraryFacets();
   const list = useLibrary(f);
-  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  // A sync between two pages can shift a title into the next one; show it once (two cards with
+  // one key would also share a virtual row).
+  const seen = new Set<number>();
+  const items =
+    list.data?.pages.flatMap((p) => p.items).filter((e) => !seen.has(e.id) && !!seen.add(e.id)) ??
+    [];
   const total = list.data?.pages[0]?.total;
 
   const set = (key: keyof Filters, value: string) => {

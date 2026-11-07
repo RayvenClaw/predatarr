@@ -68,7 +68,7 @@ const EPISODES_MAX = 10_000;
 
 function listError(list: string[]): string | undefined {
   if (list.length > LIST_MAX) return `Use at most ${LIST_MAX} entries.`;
-  if (list.some((t) => t.length > 64)) return "Entries are at most 64 characters.";
+  if (list.some((t) => [...t].length > 64)) return "Entries are at most 64 characters.";
   return undefined;
 }
 
@@ -98,7 +98,8 @@ const POPULARITY_HINT: Record<Catalog, string> = {
 export function ruleErrors(def: RuleDraft): Record<string, string> {
   const e: Record<string, string> = {};
   const name = def.name.trim();
-  if (name === "" || name.length > 64) e.name = "Use 1–64 characters.";
+  // Characters, as the server counts them: `length` counts an emoji twice.
+  if (name === "" || [...name].length > 64) e.name = "Use 1–64 characters.";
   if (def.catalog === "anime" && def.kind === "sonarr" && def.match.formats.length === 0)
     e.formats = "Pick at least one format.";
   if (!wholeIn(def.match.min_popularity, 0, POPULARITY_MAX))
@@ -331,7 +332,6 @@ export function RuleEditor({
                 {...p}
                 data-autofocus
                 className={ui.input}
-                maxLength={64}
                 value={def.name}
                 onChange={(e) => set({ name: e.target.value })}
               />

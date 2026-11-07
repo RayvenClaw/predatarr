@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 use super::nzb_library::{NzbEntry, entry_of, open};
 use super::stream::load_providers;
@@ -28,11 +28,23 @@ const MAX_SAMPLE: usize = 60;
 const SPACING: Duration = Duration::from_millis(60);
 /// Between two entries of the periodic check.
 const EVERY: Duration = Duration::from_secs(300);
+/// How long a check asked for from the page waits for the one before it. A check takes several
+/// seconds; waiting for many of them ran into the request's 30 s limit, which answered a bare 504
+/// and dropped the check half-way. Past this the page hears at once that it should try again.
+const TURN_WAIT: Duration = Duration::from_secs(10);
 
 /// One check at a time, whoever asks.
 fn gate() -> &'static Mutex<()> {
     static GATE: OnceLock<Mutex<()>> = OnceLock::new();
     GATE.get_or_init(|| Mutex::new(()))
+}
+
+/// The gate, waiting at most `wait` for it (`None`: as long as it takes). `None` when the wait ran out.
+async fn take_turn(gate: &Mutex<()>, wait: Option<Duration>) -> Option<MutexGuard<'_, ()>> {
+    match wait {
+        Some(w) => tokio::time::timeout(w, gate.lock()).await.ok(),
+        None => Some(gate.lock().await),
+    }
 }
 
 /// What to ask about: both ends of every file, then every fiftieth of what is left, up to the cap.
@@ -69,8 +81,9 @@ pub fn verdict(sampled: usize, missing: usize) -> &'static str {
 }
 
 /// Checks entry `id` and stores the answer. `None`: the providers could not be asked (too many
-/// questions went unanswered), which says nothing about the NZB.
-pub async fn check_entry(st: &AppState, id: i64) -> Result<Option<&'static str>, ApiError> {
+/// questions went unanswered), which says nothing about the NZB. `wait` bounds the wait for another
+/// check to finish; past it the answer is 409 `check_busy`.
+pub async fn check_entry(st: &AppState, id: i64, wait: Option<Duration>) -> Result<Option<&'static str>, ApiError> {
     let row = db::sealed(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     let before = db::get(&st.db, id).await?.and_then(|e| e.avail_state);
     let (bytes, _) = open(st, id, row).await.ok_or(ApiError::INTERNAL)?;
@@ -89,7 +102,13 @@ pub async fn check_entry(st: &AppState, id: i64) -> Result<Option<&'static str>,
         .fetcher(&providers)
         .await
         .map_err(|_| ApiError::invalid("Set up a Usenet provider in the settings first."))?;
-    let _one_at_a_time = gate().lock().await;
+    let _one_at_a_time = take_turn(gate(), wait).await.ok_or_else(|| {
+        ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "check_busy",
+            "Other checks are still running. Try again in a minute.",
+        )
+    })?;
     let ids = sample(&parsed);
     let (mut asked, mut missing, mut unknown) = (0usize, 0usize, 0usize);
     for message_id in &ids {
@@ -131,6 +150,7 @@ pub async fn check_entry(st: &AppState, id: i64) -> Result<Option<&'static str>,
         (status = 200, body = NzbEntry),
         (status = 400, body = ErrorBody, description = "No Usenet provider is set up"),
         (status = 404, body = ErrorBody),
+        (status = 409, body = ErrorBody, description = "Other checks are still running"),
         (status = 502, body = ErrorBody, description = "The providers could not be asked"),
     ),
 )]
@@ -140,7 +160,7 @@ pub async fn check_saved_nzb(
     Path(id): Path<i64>,
 ) -> Result<Json<NzbEntry>, ApiError> {
     let id = valid_id(id)?;
-    if check_entry(&st, id).await?.is_none() {
+    if check_entry(&st, id, Some(TURN_WAIT)).await?.is_none() {
         return Err(ApiError::new(
             axum::http::StatusCode::BAD_GATEWAY,
             "providers_unreachable",
@@ -161,7 +181,7 @@ pub fn spawn_checker(st: AppState) {
             }
             let before = crate::now().saturating_sub(limits.library_check_days.saturating_mul(86_400));
             let Ok(Some(id)) = db::next_to_check(&st.db, before).await else { continue };
-            if let Err(e) = check_entry(&st, id).await {
+            if let Err(e) = check_entry(&st, id, None).await {
                 tracing::debug!(error = %e.code, "a library check did not finish");
             }
         }
@@ -195,6 +215,29 @@ mod tests {
         assert!(ids.len() > 5, "some from between: {}", ids.len());
         let huge = Nzb::new((0..100).map(|_| file(300)).collect());
         assert_eq!(sample(&huge).len(), MAX_SAMPLE);
+    }
+
+    #[tokio::test]
+    async fn a_check_from_the_page_waits_its_turn_only_so_long() {
+        let gate = std::sync::Arc::new(Mutex::new(()));
+        let held = gate.lock().await;
+        let wait = Duration::from_millis(50);
+        let started = std::time::Instant::now();
+        assert!(take_turn(&gate, Some(wait)).await.is_none(), "busy: it gives up");
+        assert!(started.elapsed() >= wait && started.elapsed() < Duration::from_secs(5));
+        assert!(TURN_WAIT < Duration::from_secs(30), "inside the request's time limit");
+        drop(held);
+        assert!(take_turn(&gate, Some(wait)).await.is_some(), "free: it runs");
+        // The periodic check waits as long as it takes.
+        let held = gate.lock().await;
+        let waiting = tokio::spawn({
+            let gate = std::sync::Arc::clone(&gate);
+            async move { take_turn(&gate, None).await.is_some() }
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!waiting.is_finished());
+        drop(held);
+        assert!(waiting.await.unwrap());
     }
 
     #[test]

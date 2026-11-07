@@ -304,3 +304,38 @@ async fn a_blocked_alternate_title_no_longer_finds_the_title() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(list("?q=die%20show").await.body["total"], 0);
 }
+
+#[tokio::test]
+async fn a_quality_profile_filter_needs_its_instance() {
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let radarr = arr::radarr().await;
+    let rid = synced(&app, "radarr", &radarr.uri()).await;
+    // Profile ids are per *arr instance: alone, profile 1 would mix every instance's profile 1.
+    let alone = app.send(get("/api/v1/library?profile=1").cookie(&cookie)).await;
+    assert_eq!(alone.status, StatusCode::BAD_REQUEST, "{}", alone.raw);
+    let with = app.send(get(&format!("/api/v1/library?instance={rid}&profile=1")).cookie(&cookie)).await;
+    assert_eq!(with.status, StatusCode::OK, "{}", with.raw);
+}
+
+#[tokio::test]
+async fn a_series_without_episodes_takes_an_original_language() {
+    let app = common::app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let sonarr = arr::sonarr(false).await;
+    synced(&app, "sonarr", &sonarr.uri()).await;
+    let show = app.send(get("/api/v1/library?q=the%20show").cookie(&cookie)).await.body["items"][0].clone();
+    // Sonarr has listed no episodes for it yet.
+    sqlx::query("DELETE FROM item WHERE kind = 'episode'").execute(&app.state.db).await.unwrap();
+    let r = app
+        .send(
+            common::req(axum::http::Method::PUT, &format!("/api/v1/library/{}/original-language", show["id"]))
+                .body(serde_json::json!({ "language": "ja" }).to_string())
+                .cookie(&cookie),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let kept: String =
+        sqlx::query_scalar("SELECT original_lang FROM title_original").fetch_one(&app.state.db).await.unwrap();
+    assert_eq!(kept, "jpn", "kept for the episodes a later sync brings");
+}

@@ -90,6 +90,67 @@ async fn new_show_is_proposed_then_added_on_approval() {
     assert!(e.app.audit_actions().await.contains(&"discovery_series_added".to_owned()));
 }
 
+/// Settings saves and bulk actions queue requests while a long run holds the worker; a "Run now"
+/// asked for after them must still happen, not be dropped because the queue was full.
+#[tokio::test]
+async fn a_run_asked_for_during_a_long_run_is_not_dropped() {
+    use predatarr::discover::Control;
+    let e = env().await;
+    e.page(vec![media(1001, "Brand New Show")]);
+    e.rule("propose").await;
+    // The first run waits two seconds on AniList.
+    e.sources.lock().unwrap().anilist_first.push_back(
+        ResponseTemplate::new(200)
+            .set_body_json(json!({ "data": { "Page": { "pageInfo": { "hasNextPage": false }, "media": [] } } }))
+            .set_delay(std::time::Duration::from_secs(2)),
+    );
+    let discover = &e.app.state.discover;
+    discover.start();
+    discover.trigger(Control::Run);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    for _ in 0..10 {
+        discover.trigger(Control::Wake);
+    }
+    discover.trigger(Control::Run);
+
+    let runs = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM discovery_run WHERE finished_at IS NOT NULL")
+            .fetch_one(&e.app.state.db)
+            .await
+            .unwrap()
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while runs().await < 2 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(runs().await, 2, "the second Run ran once, the Wakes merged into it");
+}
+
+#[tokio::test]
+async fn a_reject_during_the_act_phase_stops_the_add() {
+    let e = env().await;
+    e.page(vec![media(1001, "Brand New Show")]);
+    e.map(1001, Some(400001), Some(1));
+    e.known(400001, &[1]);
+    e.rule("propose").await;
+    e.run().await;
+    ddb::transition(&e.app.state.db, &[1001], &["proposed"], "approved", "user:admin", 5).await.unwrap();
+
+    // The human cancels the approval while the act phase waits on Sonarr's lookup.
+    e.sonarr.lock().unwrap().lookup_delay = std::time::Duration::from_millis(1500);
+    let discover = e.app.state.discover.clone();
+    let act = tokio::spawn(async move { discover.act().await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let moved = ddb::transition(&e.app.state.db, &[1001], &["approved"], "rejected", "user:admin", 6).await.unwrap();
+    assert_eq!(moved, [1001], "the act phase had not claimed it yet");
+    let r = act.await.unwrap();
+
+    assert!(e.posts().is_empty(), "nothing is added after a reject");
+    assert_eq!((r.added, r.failed), (0, 0), "{r:?}");
+    assert_eq!(e.decision(1001).await.0, "rejected", "the reject stays");
+    assert!(!e.app.audit_actions().await.iter().any(|a| a.starts_with("discovery_write")));
+}
+
 #[tokio::test]
 async fn auto_add_posts_the_spec_body() {
     let e = env().await;

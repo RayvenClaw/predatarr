@@ -465,6 +465,34 @@ async fn upsert_decision(db: &SqlitePool, d: &DecisionRow, only_open: bool) -> R
     Ok(res.rows_affected() > 0)
 }
 
+/// Like `put_decision`, but only while the stored row is still in one of `from`. The act phase
+/// writes through this: a reject or reset made during its Sonarr round trips must win, not be
+/// overwritten. Returns false if the stored row was left alone.
+pub async fn put_decision_from(db: &SqlitePool, d: &DecisionRow, from: &[&str]) -> Result<bool, sqlx::Error> {
+    if from.is_empty() {
+        return Ok(false);
+    }
+    let mut q = QueryBuilder::<Sqlite>::new("UPDATE discovery_decision SET rule_id = ");
+    q.push_bind(d.rule_id);
+    q.push(", instance_id = ").push_bind(d.instance_id);
+    q.push(", state = ").push_bind(&d.state);
+    q.push(", reason = ").push_bind(&d.reason);
+    q.push(", plan_json = ").push_bind(&d.plan_json);
+    q.push(", sonarr_series_id = ").push_bind(d.sonarr_series_id);
+    q.push(", warnings_json = ").push_bind(&d.warnings_json);
+    q.push(", trace_json = ").push_bind(&d.trace_json);
+    q.push(", decided_by = ").push_bind(&d.decided_by);
+    q.push(", acted_at = ").push_bind(d.acted_at);
+    q.push(", updated_at = ").push_bind(d.updated_at);
+    q.push(" WHERE anilist_id = ").push_bind(d.anilist_id).push(" AND state IN (");
+    let mut sep = q.separated(", ");
+    for s in from {
+        sep.push_bind(*s);
+    }
+    q.push(")");
+    Ok(q.build().execute(db).await?.rows_affected() > 0)
+}
+
 /// Move `ids` that are currently in one of `from` to `to`. Returns the ids moved.
 pub async fn transition(
     db: &SqlitePool,

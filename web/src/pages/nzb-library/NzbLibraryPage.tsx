@@ -231,15 +231,25 @@ function Row({
             title="Delete this NZB?"
             description={`${entry.name} leaves the library. You would have to find it on an indexer again.`}
             confirmLabel="Delete"
-            onConfirm={async () => {
-              await unwrap(api.DELETE("/api/v1/nzb-library/{id}", params));
-              await queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
-            }}
+            onConfirm={() =>
+              settled(unwrap(api.DELETE("/api/v1/nzb-library/{id}", params)), () =>
+                queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
+              )
+            }
           />
         </div>
       </td>
     </tr>
   );
+}
+
+/** Runs `write`, then `after` (a refetch) whether or not it worked; the write's error stays. */
+async function settled(write: Promise<unknown>, after: () => Promise<unknown>): Promise<void> {
+  try {
+    await write;
+  } finally {
+    await after();
+  }
 }
 
 function useMoves() {
@@ -303,6 +313,8 @@ export function NzbLibraryPage() {
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
   const { move, run, refresh } = useMoves();
+  /** A write, then the list again whatever came of it: a 404 means another tab removed it. */
+  const write = (p: Promise<unknown>) => settled(p, refresh);
   const sendTargets = useSendTargets();
   const { mutate } = move;
   const onDrop = useCallback(
@@ -519,13 +531,14 @@ export function NzbLibraryPage() {
                       }`}
                       confirmLabel="Delete"
                       onConfirm={async () => {
-                        await unwrap(
-                          api.DELETE("/api/v1/nzb-library/folders/{id}", {
-                            params: { path: { id: folder.id } },
-                          }),
+                        await write(
+                          unwrap(
+                            api.DELETE("/api/v1/nzb-library/folders/{id}", {
+                              params: { path: { id: folder.id } },
+                            }),
+                          ),
                         );
                         setParams(address(folder.parent_id ?? null));
-                        await refresh();
                       }}
                     />
                   </>
@@ -562,13 +575,14 @@ export function NzbLibraryPage() {
           initial={open.entry.name}
           onClose={close}
           save={async (name) => {
-            await unwrap(
-              api.PATCH("/api/v1/nzb-library/{id}", {
-                params: { path: { id: open.entry.id } },
-                body: { name },
-              }),
+            await write(
+              unwrap(
+                api.PATCH("/api/v1/nzb-library/{id}", {
+                  params: { path: { id: open.entry.id } },
+                  body: { name },
+                }),
+              ),
             );
-            await refresh();
           }}
         />
       )}
@@ -601,12 +615,13 @@ export function NzbLibraryPage() {
           action="Create folder"
           onClose={close}
           save={async (name) => {
-            await unwrap(
-              api.POST("/api/v1/nzb-library/folders", {
-                body: { name, parent_id: open.parent },
-              }),
+            await write(
+              unwrap(
+                api.POST("/api/v1/nzb-library/folders", {
+                  body: { name, parent_id: open.parent },
+                }),
+              ),
             );
-            await refresh();
           }}
         />
       )}
@@ -616,13 +631,14 @@ export function NzbLibraryPage() {
           initial={open.folder.name}
           onClose={close}
           save={async (name) => {
-            await unwrap(
-              api.PATCH("/api/v1/nzb-library/folders/{id}", {
-                params: { path: { id: open.folder.id } },
-                body: { name },
-              }),
+            await write(
+              unwrap(
+                api.PATCH("/api/v1/nzb-library/folders/{id}", {
+                  params: { path: { id: open.folder.id } },
+                  body: { name },
+                }),
+              ),
             );
-            await refresh();
           }}
         />
       )}
@@ -635,8 +651,9 @@ export function NzbLibraryPage() {
           }
           onClose={close}
           move={async (target) => {
-            await run({ kind: "entry", id: open.entry.id, folder: open.entry.folder_id }, target);
-            await refresh();
+            await write(
+              run({ kind: "entry", id: open.entry.id, folder: open.entry.folder_id }, target),
+            );
           }}
         />
       )}
@@ -648,8 +665,7 @@ export function NzbLibraryPage() {
           allowTop={open.folder.parent_id !== null}
           onClose={close}
           move={async (target) => {
-            await run({ kind: "folder", id: open.folder.id }, target);
-            await refresh();
+            await write(run({ kind: "folder", id: open.folder.id }, target));
           }}
         />
       )}

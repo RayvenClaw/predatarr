@@ -76,6 +76,9 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+/** The largest TVDB or TMDB id the server takes (`i32::MAX`). */
+const ID_MAX = 2_147_483_647;
+
 const SOURCE_NAMES: [keyof CandidateDetail["evidence"], string][] = [
   ["manual", "Picked by hand"],
   ["arm", "ARM"],
@@ -105,6 +108,7 @@ function MapPicker({ detail }: { detail: CandidateDetail }) {
   const valid =
     Number.isInteger(tvdbId) &&
     tvdbId > 0 &&
+    tvdbId <= ID_MAX &&
     (seasonNo === null || (Number.isInteger(seasonNo) && seasonNo >= 0 && seasonNo <= 1000));
 
   return (
@@ -219,7 +223,7 @@ function MovieMapPicker({ detail }: { detail: CandidateDetail }) {
   const [tmdb, setTmdb] = useState("");
   const action = useDiscoveryAction();
   const tmdbId = Number(tmdb);
-  const valid = Number.isInteger(tmdbId) && tmdbId > 0;
+  const valid = Number.isInteger(tmdbId) && tmdbId > 0 && tmdbId <= ID_MAX;
 
   return (
     <div className={s.mapPicker}>
@@ -314,7 +318,10 @@ function Body({ detail }: { detail: CandidateDetail }) {
   const m = detail.mapping;
   const movie = detail.format === "MOVIE";
   const mapped = movie ? m?.tmdb_id : m?.tvdb_id;
-  const needsPick = !m || mapped == null || m.confidence !== "confirmed";
+  // Once it is being added or is in the *arr, a new mapping changes nothing there (the server
+  // refuses it): Reset comes first.
+  const inArr = ["adding", "added", "season_monitored"].includes(d?.state ?? "");
+  const needsPick = !inArr && (!m || mapped == null || m.confidence !== "confirmed");
   // The *arr approving writes to: the plan's, or for a film without a plan Radarr.
   const arr = d?.plan ? planArr(d.plan) : movie ? "Radarr" : "Sonarr";
 

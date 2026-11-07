@@ -353,7 +353,7 @@ export function UpcomingPage() {
                   Add to {target}
                 </Button>
               }
-              title={`Add ${plural(picked.length, "title")} to ${target}?`}
+              title={`Add ${plural(addable.length, "title")} to ${target}?`}
               description="Each one is added as its rule says. Titles that wait for a TVDB or TMDB pick stay here."
               confirmLabel={`Add to ${target}`}
               confirmVariant="primary"

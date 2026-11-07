@@ -556,6 +556,69 @@ describe("the NZB Library page", () => {
     expect(api.find("DELETE", "/nzb-library/1")).toHaveLength(1);
   });
 
+  it("drops an entry another tab deleted when deleting it here fails", async () => {
+    const user = userEvent.setup();
+    let body = [entry()];
+    page({
+      "GET /nzb-library": () => ({ status: 200, body }),
+      "DELETE /nzb-library/{id}": { status: 404, body: apiError("not_found", "Not found.") },
+    });
+    await user.click(await screen.findByRole("button", { name: `Delete ${entry().name}` }));
+    body = [];
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }),
+    );
+    expect(await screen.findByText("Nothing saved yet")).toBeTruthy();
+  });
+
+  it("counts a name in characters, as the server does", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry()] },
+      "PATCH /nzb-library/{id}": { status: 200, body: entry() },
+    });
+    await user.click(await screen.findByRole("button", { name: `Rename ${entry().name}` }));
+    const dialog = screen.getByRole("dialog");
+    const input = within(dialog).getByRole("textbox", { name: "Name" });
+    // 200 emoji are 400 UTF-16 units but 200 characters, which the server takes.
+    const emoji = "🎬".repeat(200);
+    fireEvent.change(input, { target: { value: emoji } });
+    expect(input.getAttribute("maxlength")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Save name" }));
+    await waitFor(() => expect(api.find("PATCH", "/nzb-library/1")).toHaveLength(1));
+    expect(api.find("PATCH", "/nzb-library/1")[0]?.body).toEqual({ name: emoji });
+  });
+
+  it("says when a name is too long", async () => {
+    const user = userEvent.setup();
+    const api = page({ "GET /nzb-library": { status: 200, body: [entry()] } });
+    await user.click(await screen.findByRole("button", { name: `Rename ${entry().name}` }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), {
+      target: { value: "a".repeat(256) },
+    });
+    expect(within(dialog).getByText("Use at most 255 characters.")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Save name" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+    expect(api.find("PATCH", "/nzb-library/1")).toHaveLength(0);
+  });
+
+  it("refreshes the list when a rename fails because the entry is gone", async () => {
+    const user = userEvent.setup();
+    let body = [entry()];
+    page({
+      "GET /nzb-library": () => ({ status: 200, body }),
+      "PATCH /nzb-library/{id}": { status: 404, body: apiError("not_found", "Not found.") },
+    });
+    await user.click(await screen.findByRole("button", { name: `Rename ${entry().name}` }));
+    body = [];
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "x");
+    await user.click(within(dialog).getByRole("button", { name: "Save name" }));
+    expect(await screen.findByText("Nothing saved yet")).toBeTruthy();
+  });
+
   it("filters, and says so when nothing is left", async () => {
     const user = userEvent.setup();
     page({
@@ -756,6 +819,26 @@ describe("suggested names", () => {
     // Reloading the library after the apply does not work the preview out again.
     await waitFor(() => expect(api.find("GET", "/nzb-library").length).toBeGreaterThan(1));
     expect(api.find("POST", "/nzb-library/suggest")).toHaveLength(1);
+  });
+
+  it("reloads the library after an apply that failed part way", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": { status: 200, body: [entry({ id: 1, name: proposal.name })] },
+      "POST /nzb-library/suggest": {
+        status: 200,
+        body: { items: [proposal], recognised: 1, new_folders: 1 },
+      },
+      "POST /nzb-library/suggest/apply": {
+        status: 504,
+        body: apiError("timeout", "The server took too long."),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Suggest names" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Apply to 1 entry" }));
+    await waitFor(() => expect(api.find("POST", "/nzb-library/suggest/apply")).toHaveLength(1));
+    await waitFor(() => expect(api.find("GET", "/nzb-library").length).toBeGreaterThan(1));
   });
 
   it("asks about one entry from its row", async () => {

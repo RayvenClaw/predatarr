@@ -75,3 +75,27 @@ fn schema_type_names_are_unique() {
     assert!(seen.len() > 30, "the scan found too few schemas: {}", seen.len());
     assert!(dupes.is_empty(), "duplicate ToSchema type names:\n{}", dupes.join("\n"));
 }
+
+/// Request bodies go through `ApiJson`: plain axum `Json` answers a bad body with a
+/// text/plain 422 that names serde's view of the schema instead of the JSON error envelope.
+#[test]
+fn request_bodies_use_api_json() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/http/routes");
+    let mut bad = Vec::new();
+    let mut scanned = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let p = entry.unwrap().path();
+        if p.extension().is_none_or(|e| e != "rs") {
+            continue;
+        }
+        scanned += 1;
+        for (n, line) in std::fs::read_to_string(&p).unwrap().lines().enumerate() {
+            let t = line.trim_start();
+            if t.starts_with("Json(") && t.contains("): Json<") {
+                bad.push(format!("{}:{}: {}", p.display(), n + 1, t));
+            }
+        }
+    }
+    assert!(scanned > 30, "the scan found too few route files: {scanned}");
+    assert!(bad.is_empty(), "use ApiJson for request bodies:\n{}", bad.join("\n"));
+}

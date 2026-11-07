@@ -8314,6 +8314,16 @@
               }
             }
           },
+          "409": {
+            "description": "Other checks are still running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "502": {
             "description": "The providers could not be asked",
             "content": {
@@ -9099,7 +9109,7 @@
         "tags": [
           "queue"
         ],
-        "summary": "Imports and removals, newest first.",
+        "summary": "Imports and removals, latest change first.",
         "operationId": "list_actions",
         "parameters": [
           {
@@ -9141,7 +9151,7 @@
           {
             "name": "before",
             "in": "query",
-            "description": "Return actions older than this id.",
+            "description": "The id of the last action of the previous page: actions come latest change first, and the\npage goes on after this one.",
             "required": false,
             "schema": {
               "type": "integer",

@@ -190,6 +190,23 @@ describe("library grid", () => {
     ).toHaveLength(1);
   });
 
+  it("shows a title once when a sync shifted it into the next page", async () => {
+    mockApi({
+      "GET /library/facets": { status: 200, body: FACETS },
+      "GET /library": (c) =>
+        c.url.searchParams.get("offset") === "0"
+          ? { status: 200, body: { items: [entry(), SHOW], total: 3, offset: 0 } }
+          : {
+              status: 200,
+              body: { items: [SHOW, entry({ id: 3, title: "Third" })], total: 3, offset: 2 },
+            },
+    });
+    renderGrid();
+    // The grid asks for the next page by itself once its end is in view.
+    expect(await screen.findByRole("link", { name: /^Third/ })).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /^The Show/ })).toHaveLength(1);
+  });
+
   it("says when the filter choices could not be loaded", async () => {
     mockApi({
       "GET /library": { status: 200, body: { items: [SHOW], total: 1, offset: 0 } },
@@ -452,6 +469,13 @@ describe("library model", () => {
       status: "released",
       q: "a",
     });
+  });
+
+  it("drops what the server refuses from a pasted address instead of failing the grid", () => {
+    // The server answers 400 to a control character in q and to a comma in genre.
+    const f = readFilters(new URLSearchParams("q=Ma%07tr%09ix&genre=Action,Drama"));
+    expect(f.q).toBe("Matrix");
+    expect(f.genre).toBe("ActionDrama");
   });
 
   it("colours progress by how much of what is wanted is on disk", () => {

@@ -152,7 +152,6 @@ pub async fn open_actions(db: &SqlitePool, instance_id: i64) -> Result<Vec<Actio
     .await
 }
 
-/// Newest first; `before` is an exclusive id cursor.
 /// Which actions [`list_actions`] returns; an empty list or `None` is no filter.
 #[derive(Default)]
 pub struct ActionFilter<'a> {
@@ -162,14 +161,24 @@ pub struct ActionFilter<'a> {
     pub reasons: &'a [&'a str],
 }
 
+/// Latest change first (an old proposal approved now leads, not its proposal date); `before` is the
+/// id of the last action of the previous page, and the page goes on after it. A cursor that no
+/// longer exists (retention removed it) ends the list rather than starting it over.
 pub async fn list_actions(
     db: &SqlitePool,
     f: &ActionFilter<'_>,
     before: Option<i64>,
     limit: i64,
 ) -> Result<Vec<ActionRow>, sqlx::Error> {
-    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {ACTION_COLS} FROM queue_action WHERE id < "));
-    q.push_bind(before.unwrap_or(i64::MAX));
+    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {ACTION_COLS} FROM queue_action WHERE "));
+    match before {
+        Some(b) => {
+            q.push("(updated_at, id) < (SELECT updated_at, id FROM queue_action WHERE id = ").push_bind(b).push(")");
+        }
+        None => {
+            q.push("1");
+        }
+    }
     if let Some(i) = f.instance {
         q.push(" AND instance_id = ").push_bind(i);
     }
@@ -187,7 +196,7 @@ pub async fn list_actions(
         }
         sep.push_unseparated(")");
     }
-    q.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
+    q.push(" ORDER BY updated_at DESC, id DESC LIMIT ").push_bind(limit);
     q.build_query_as().fetch_all(db).await
 }
 
@@ -630,9 +639,11 @@ pub async fn left_entries(db: &SqlitePool, instance_id: i64) -> Result<i64, sqlx
 /// (`queue::classify::no_progress`, spec §5.8).
 pub async fn no_progress_groups(db: &SqlitePool, instance_id: i64, cutoff: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT COUNT(DISTINCT group_key) FROM queue_seen
+        "SELECT COUNT(DISTINCT group_key) FROM queue_seen s
          WHERE instance_id = ? AND class = 'healthy' AND status IN ('downloading', 'warning', 'queued')
-           AND sizeleft > 0 AND last_progress_at <= ?",
+           AND sizeleft > 0 AND last_progress_at <= ?
+           AND NOT EXISTS
+           (SELECT 1 FROM queue_left l WHERE l.instance_id = s.instance_id AND l.group_key = s.group_key)",
     )
     .bind(instance_id)
     .bind(cutoff)

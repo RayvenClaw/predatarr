@@ -2523,7 +2523,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Imports and removals, newest first. */
+        /** Imports and removals, latest change first. */
         get: operations["list_actions"];
         put?: never;
         post?: never;
@@ -17308,6 +17308,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Other checks are still running */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
             /** @description The providers could not be asked */
             502: {
                 headers: {
@@ -17922,7 +17931,10 @@ export interface operations {
                  *     pending_not_upgrade, arr_upgrade, manual_import, manual_remove, no_progress.
                  */
                 reason?: string;
-                /** @description Return actions older than this id. */
+                /**
+                 * @description The id of the last action of the previous page: actions come latest change first, and the
+                 *     page goes on after this one.
+                 */
                 before?: number;
                 /** @description 1–200, default 50. */
                 limit?: number;

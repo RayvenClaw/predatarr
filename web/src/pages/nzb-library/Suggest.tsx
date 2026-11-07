@@ -61,7 +61,9 @@ export function SuggestDialog({ ids, onClose }: { ids?: number[]; onClose: () =>
           body: { ids: chosen, movie_folders: movies, rename, folders, posters },
         }),
       ),
-    onSuccess: async () => {
+    // Also after a failure: the server may have applied part of it (one change at a time) before
+    // the request timed out.
+    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
       await queryClient.invalidateQueries({ queryKey: NZB_FOLDERS_KEY });
     },

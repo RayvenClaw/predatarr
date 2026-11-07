@@ -389,7 +389,7 @@ impl More {
                 }
             }
             for (kind, arr_id, lang) in &extra.originals {
-                if dry_run || overrides::set_original(&st.db, inst.id, kind, *arr_id, Some(*lang), now).await? {
+                if dry_run || overrides::set_original(&st.db, inst.id, kind, *arr_id, Some(*lang), false, now).await? {
                     out.originals_restored += 1;
                 } else {
                     out.originals_skipped += 1;
