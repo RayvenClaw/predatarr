@@ -129,4 +129,23 @@ describe("quality claims page", () => {
     page();
     expect(await screen.findByText("Could not load the claims")).toBeTruthy();
   });
+
+  it("tells a search that matches nothing from no claims at all, and clears it", async () => {
+    const api = server({
+      "GET /queue/quality-claims": ((c: { url: URL }) =>
+        c.url.searchParams.get("q") || c.url.searchParams.get("verdict")
+          ? { status: 200, body: [] }
+          : { status: 200, body: [claim(1)] }) as never,
+    });
+    page("/downloads/claims?q=nothing&verdict=higher&days=30");
+    expect(await screen.findByText("Nothing matches")).toBeTruthy();
+    expect(screen.queryByText("No claims here")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await screen.findByRole("table", { name: "Downloaded files" });
+    const last = api.find("GET", "/queue/quality-claims").at(-1)?.url.searchParams;
+    expect(last?.has("q")).toBe(false);
+    expect(last?.has("verdict")).toBe(false);
+    // The period is the whole page's, summary included: it stays.
+    expect(last?.get("days")).toBe("30");
+  });
 });

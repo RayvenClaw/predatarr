@@ -34,6 +34,10 @@ pub struct ActionQuery {
     /// The id of the last action of the previous page: actions come latest change first, and the
     /// page goes on after this one.
     pub before: Option<i64>,
+    /// That action's `updated_at` as the previous page showed it (needs `before`). The page then
+    /// goes on from there even if the action changed or was removed since; without it a cursor
+    /// that changed since starts the list over.
+    pub before_at: Option<i64>,
     /// 1–200, default 50.
     pub limit: Option<i64>,
 }
@@ -155,7 +159,14 @@ pub async fn list_actions(
     let reasons = one_of_list(q.reason.as_deref(), reason::ALL, "Unknown action reason.")?;
     let filter =
         qdb::ActionFilter { instance: q.instance, states: &states, action: action.first().copied(), reasons: &reasons };
-    let rows = qdb::list_actions(&st.db, &filter, q.before, limit).await?;
+    let before = match (q.before, q.before_at) {
+        (Some(id), _) if id < 1 => return Err(ApiError::invalid("before must be an action id.")),
+        (Some(_), Some(at)) if at < 0 => return Err(ApiError::invalid("before_at must be a time.")),
+        (Some(id), updated_at) => Some(qdb::ActionCursor { id, updated_at }),
+        (None, Some(_)) => return Err(ApiError::invalid("before_at needs before.")),
+        (None, None) => None,
+    };
+    let rows = qdb::list_actions(&st.db, &filter, before, limit).await?;
     let names = names(&st).await?;
     Ok(Json(rows.into_iter().map(|a| action_out(&names, a)).collect()))
 }

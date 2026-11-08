@@ -852,7 +852,8 @@ export interface paths {
         put?: never;
         /**
          * Enable, disable, delete, edit or link several indexers at once (spec §10): one request, one
-         *     transaction for the writes, one audit entry per indexer.
+         *     audit entry per indexer changed. Enable, disable and edit are one statement; deletes and links go
+         *     one indexer at a time, so a failure part-way still logs and syncs the ones done.
          */
         post: operations["bulk_indexers"];
         delete?: never;
@@ -17939,6 +17940,12 @@ export interface operations {
                  *     page goes on after this one.
                  */
                 before?: number;
+                /**
+                 * @description That action's `updated_at` as the previous page showed it (needs `before`). The page then
+                 *     goes on from there even if the action changed or was removed since; without it a cursor
+                 *     that changed since starts the list over.
+                 */
+                before_at?: number;
                 /** @description 1–200, default 50. */
                 limit?: number;
             };

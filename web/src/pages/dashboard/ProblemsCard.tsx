@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 import { api, unwrap, type Schemas } from "../../api/client";
+import { keys } from "../../api/queries";
 import { Card, Chip, ErrorState, ui } from "../../components/ui";
 import { SYNC_ERROR_LABEL } from "../../lib/format";
 import { INDEXER_ERROR } from "../indexers/queries";
@@ -50,7 +51,7 @@ function describe(p: Problem): string {
 /** Everything that is wrong now, from the pages that used to show it separately. */
 export function ProblemsCard() {
   const q = useQuery({
-    queryKey: ["system", "problems"],
+    queryKey: keys.problems,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/system/problems", { signal })),
     refetchInterval: 60_000,
   });

@@ -47,10 +47,11 @@
   line-height: 1.4;
 }
 
+/* Padded like the cards around it, less the wider left border, so fields line up between them. */
 .alt {
   display: grid;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
+  padding: var(--sp-4) var(--sp-5) var(--sp-4) calc(var(--sp-5) - 2px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
@@ -139,9 +140,11 @@
   margin: 0;
 }
 
+/* Three across in a laptop's card, one under another on a phone: a 9rem minimum put two on a
+   phone's row and left SDH alone at half width under them. */
 .subOptions {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
   gap: var(--sp-2) var(--sp-3);
 }
 
@@ -292,8 +295,10 @@
   align-items: center;
 }
 
+/* Wraps between codes rather than squeezing each one onto two lines. */
 .langs {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 0.2rem;
   align-items: center;
 }

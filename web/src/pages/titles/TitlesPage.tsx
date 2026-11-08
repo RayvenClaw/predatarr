@@ -444,7 +444,8 @@ function Activity() {
   return (
     <Card aria-label="Title activity">
       <div className={s.stack}>
-        <div className={ui.cardHeader}>
+        {/* Flush: the stack's gap already spaces the header from the hint below it. */}
+        <div className={cx(ui.cardHeader, ui.flush)}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>Title activity</h2>
           <Segmented label="Period" options={STAT_RANGES} value={days} onChange={setDays} />
         </div>

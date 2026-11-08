@@ -100,77 +100,80 @@ function Providers({ status }: { status: Status }) {
                 uses the new ones.
               </p>
             )}
-            <Table aria-label="Provider connections">
-              <thead>
-                <tr>
-                  <th scope="col">Provider</th>
-                  <th scope="col">State</th>
-                  <th scope="col" className={ui.num}>
-                    In use
-                  </th>
-                  <th scope="col" className={ui.num}>
-                    Idle
-                  </th>
-                  <th scope="col" className={ui.num}>
-                    Asked to try later
-                  </th>
-                  <th scope="col" className={ui.num}>
-                    Connections opened
-                  </th>
-                  <th scope="col" className={ui.num}>
-                    Failed to open
-                  </th>
-                  <th
-                    scope="col"
-                    className={ui.num}
-                    title="Connections that broke while a read used them, and were closed."
-                  >
-                    Broke in use
-                  </th>
-                  <th scope="col">Data this period</th>
-                  <th scope="col">Last problem</th>
-                </tr>
-              </thead>
-              <tbody>
-                {status.providers.map((p) => (
-                  <tr key={p.name}>
-                    <td>
-                      {p.name}{" "}
-                      {p.backup && (
-                        <Chip tone="info" title="Asked only when the others lack an article.">
-                          Backup
-                        </Chip>
-                      )}
-                    </td>
-                    <td>
-                      <ProviderState p={p} />
-                    </td>
-                    <td className={ui.num}>
-                      {p.in_use} of {p.max_connections}
-                    </td>
-                    <td className={ui.num}>{formatCount(p.idle)}</td>
-                    <td className={ui.num}>{formatCount(p.throttled)}</td>
-                    <td className={ui.num}>{formatCount(p.dials_ok)}</td>
-                    <td className={ui.num}>{formatCount(p.dials_failed)}</td>
-                    <td className={ui.num}>{formatCount(p.broken_returns)}</td>
-                    <td>
-                      {p.quota ? (
-                        <>
-                          {formatBytes(p.quota.used_bytes)} of {formatBytes(p.quota.limit_bytes)}{" "}
-                          {p.quota.standing === "near" && <Chip tone="warn">Last resort</Chip>}
-                          {p.quota.standing === "spent" && <Chip tone="warn">Used up</Chip>}
-                        </>
-                      ) : (
-                        "No quota"
-                      )}
-                    </td>
-                    <td>
-                      <RelTime at={p.last_error_at} empty="None" />
-                    </td>
+            {/* Ten columns are wider than the card on a laptop: the table scrolls inside it. */}
+            <div className={ui.tableWrap}>
+              <Table aria-label="Provider connections">
+                <thead>
+                  <tr>
+                    <th scope="col">Provider</th>
+                    <th scope="col">State</th>
+                    <th scope="col" className={ui.num}>
+                      In use
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Idle
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Asked to try later
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Connections opened
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Failed to open
+                    </th>
+                    <th
+                      scope="col"
+                      className={ui.num}
+                      title="Connections that broke while a read used them, and were closed."
+                    >
+                      Broke in use
+                    </th>
+                    <th scope="col">Data this period</th>
+                    <th scope="col">Last problem</th>
                   </tr>
-                ))}
-              </tbody>
-            </Table>
+                </thead>
+                <tbody>
+                  {status.providers.map((p) => (
+                    <tr key={p.name}>
+                      <td>
+                        {p.name}{" "}
+                        {p.backup && (
+                          <Chip tone="info" title="Asked only when the others lack an article.">
+                            Backup
+                          </Chip>
+                        )}
+                      </td>
+                      <td className={s.state}>
+                        <ProviderState p={p} />
+                      </td>
+                      <td className={ui.num}>
+                        {p.in_use} of {p.max_connections}
+                      </td>
+                      <td className={ui.num}>{formatCount(p.idle)}</td>
+                      <td className={ui.num}>{formatCount(p.throttled)}</td>
+                      <td className={ui.num}>{formatCount(p.dials_ok)}</td>
+                      <td className={ui.num}>{formatCount(p.dials_failed)}</td>
+                      <td className={ui.num}>{formatCount(p.broken_returns)}</td>
+                      <td>
+                        {p.quota ? (
+                          <>
+                            {formatBytes(p.quota.used_bytes)} of {formatBytes(p.quota.limit_bytes)}{" "}
+                            {p.quota.standing === "near" && <Chip tone="warn">Last resort</Chip>}
+                            {p.quota.standing === "spent" && <Chip tone="warn">Used up</Chip>}
+                          </>
+                        ) : (
+                          "No quota"
+                        )}
+                      </td>
+                      <td>
+                        <RelTime at={p.last_error_at} empty="None" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </div>
             {status.fetch && <Fetch f={status.fetch} />}
           </>
         )}
@@ -236,7 +239,9 @@ function Running({ rows }: { rows: Row[] }) {
               <tr>
                 <th scope="col">State</th>
                 <th scope="col">Started</th>
-                <th scope="col">Posted as</th>
+                <th scope="col" className={s.nowrap}>
+                  Posted as
+                </th>
                 <th scope="col">Articles</th>
                 <th scope="col" className={ui.num}>
                   Read
@@ -254,7 +259,7 @@ function Running({ rows }: { rows: Row[] }) {
                       (PHASE[r.phase] ?? r.phase)
                     )}
                   </td>
-                  <td>
+                  <td className={s.nowrap}>
                     <RelTime at={r.created_at} />
                   </td>
                   <Common r={r} />
@@ -285,7 +290,9 @@ function Ended({ rows }: { rows: Row[] }) {
               <tr>
                 <th scope="col">Ended</th>
                 <th scope="col">How</th>
-                <th scope="col">Posted as</th>
+                <th scope="col" className={s.nowrap}>
+                  Posted as
+                </th>
                 <th scope="col">Articles</th>
                 <th scope="col" className={ui.num}>
                   Read
@@ -295,7 +302,7 @@ function Ended({ rows }: { rows: Row[] }) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id}>
-                  <td>
+                  <td className={s.nowrap}>
                     <RelTime at={r.ended_at} />
                   </td>
                   <td className={ui.cellLong}>

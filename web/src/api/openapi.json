@@ -2586,7 +2586,7 @@
         "tags": [
           "indexers"
         ],
-        "summary": "Enable, disable, delete, edit or link several indexers at once (spec §10): one request, one\ntransaction for the writes, one audit entry per indexer.",
+        "summary": "Enable, disable, delete, edit or link several indexers at once (spec §10): one request, one\naudit entry per indexer changed. Enable, disable and edit are one statement; deletes and links go\none indexer at a time, so a failure part-way still logs and syncs the ones done.",
         "operationId": "bulk_indexers",
         "requestBody": {
           "content": {
@@ -9152,6 +9152,16 @@
             "name": "before",
             "in": "query",
             "description": "The id of the last action of the previous page: actions come latest change first, and the\npage goes on after this one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "before_at",
+            "in": "query",
+            "description": "That action's `updated_at` as the previous page showed it (needs `before`). The page then\ngoes on from there even if the action changed or was removed since; without it a cursor\nthat changed since starts the list over.",
             "required": false,
             "schema": {
               "type": "integer",

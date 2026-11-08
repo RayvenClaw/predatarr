@@ -1,9 +1,49 @@
-/* A release name is one long word: let it break anywhere rather than widen the table. */
 .name {
+  min-width: 10rem;
+}
+
+/* A release name is one long word: let it break anywhere rather than widen the table. Mono for
+   the name only: the chips below it keep the page's font. */
+.release {
+  display: block;
   font-family: var(--mono);
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
-  min-width: 10rem;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+}
+
+.badges:empty {
+  display: none;
+}
+
+/* Indexer and dates under the name, shown only where their columns are hidden. */
+.meta {
+  display: none;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+/* The table's own width counts, not the window's: beside the folder list on a 1280 px laptop
+   the seven columns need more than it has and pushed the action buttons out of sight. */
+.listWrap {
+  container-type: inline-size;
+}
+
+@container (max-width: 52rem) {
+  .list .wide {
+    display: none;
+  }
+
+  .meta {
+    display: block;
+  }
 }
 
 /* Two lines beside the poster: on one, a laptop's table pushes all but Watch out of sight. */

@@ -495,3 +495,42 @@ async fn past_actions_list_the_latest_change_first_and_page_through_all() {
     }
     assert_eq!(seen, [a1, a3, a2]);
 }
+
+#[tokio::test]
+async fn a_page_goes_on_where_the_last_one_ended_though_its_cursor_changed() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let inst = instance(&app, "propose").await;
+    let a1 = propose(&app, inst, "d:A", "remove", "stalled").await;
+    let a2 = propose(&app, inst, "d:B", "remove", "stalled").await;
+    let a3 = propose(&app, inst, "d:C", "remove", "stalled").await;
+    sqlx::query("UPDATE queue_action SET created_at = 1000, updated_at = 1000 + id")
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let ids = |r: &Resp| r.body.as_array().unwrap().iter().map(|a| a["id"].as_i64().unwrap()).collect::<Vec<_>>();
+    let r = app.send(get("/api/v1/queue/actions?limit=2").cookie(&cookie)).await;
+    assert_eq!(ids(&r), [a3, a2]);
+    let at = r.body[1]["updated_at"].as_i64().unwrap();
+
+    // The last action shown changes (a scan ran it after a bulk approval) before Load more.
+    sqlx::query("UPDATE queue_action SET updated_at = 5000 WHERE id = ?")
+        .bind(a2)
+        .execute(&app.state.db)
+        .await
+        .unwrap();
+    let next = format!("/api/v1/queue/actions?limit=2&before={a2}&before_at={at}");
+    let r = app.send(get(&next).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(ids(&r), [a1], "the next page repeats nothing");
+
+    // Retention removed it: the list still goes on.
+    sqlx::query("DELETE FROM queue_action WHERE id = ?").bind(a2).execute(&app.state.db).await.unwrap();
+    let r = app.send(get(&next).cookie(&cookie)).await;
+    assert_eq!(ids(&r), [a1]);
+
+    for bad in [format!("before_at={at}"), "before=0".to_owned(), format!("before={a2}&before_at=-1")] {
+        let r = app.send(get(&format!("/api/v1/queue/actions?{bad}")).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+}

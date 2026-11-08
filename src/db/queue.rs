@@ -161,19 +161,31 @@ pub struct ActionFilter<'a> {
     pub reasons: &'a [&'a str],
 }
 
+/// Where a page of [`list_actions`] goes on: after the action `id`, as the previous page showed it.
+#[derive(Debug, Clone, Copy)]
+pub struct ActionCursor {
+    pub id: i64,
+    /// Its `updated_at` on the previous page. Without it the action's current one is read, so a
+    /// cursor that changed since (approved, then done) starts the list over, and one that
+    /// retention removed ends it.
+    pub updated_at: Option<i64>,
+}
+
 /// Latest change first (an old proposal approved now leads, not its proposal date); `before` is the
-/// id of the last action of the previous page, and the page goes on after it. A cursor that no
-/// longer exists (retention removed it) ends the list rather than starting it over.
+/// last action of the previous page, and the page goes on after it.
 pub async fn list_actions(
     db: &SqlitePool,
     f: &ActionFilter<'_>,
-    before: Option<i64>,
+    before: Option<ActionCursor>,
     limit: i64,
 ) -> Result<Vec<ActionRow>, sqlx::Error> {
     let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(format!("SELECT {ACTION_COLS} FROM queue_action WHERE "));
     match before {
-        Some(b) => {
-            q.push("(updated_at, id) < (SELECT updated_at, id FROM queue_action WHERE id = ").push_bind(b).push(")");
+        Some(ActionCursor { id, updated_at: Some(at) }) => {
+            q.push("(updated_at, id) < (").push_bind(at).push(", ").push_bind(id).push(")");
+        }
+        Some(ActionCursor { id, updated_at: None }) => {
+            q.push("(updated_at, id) < (SELECT updated_at, id FROM queue_action WHERE id = ").push_bind(id).push(")");
         }
         None => {
             q.push("1");

@@ -3,3 +3,16 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-4);
 }
+
+/* A time or a two-word heading on one line: the long "How" sentence is the column that wraps. */
+.nowrap {
+  white-space: nowrap;
+}
+
+/* A phone's card is narrower than the longest state ("Not answering, next try in 30 s"): there the
+   chip wraps; in the table it stays on one line, which scrolls instead. */
+@media (max-width: 639px) {
+  .state > * {
+    white-space: normal;
+  }
+}

@@ -254,6 +254,41 @@ describe("dashboard", () => {
     const card = await screen.findByRole("region", { name: "Movies" });
     expect(within(card).getByRole("button", { name: /Hunt now/ })).toHaveProperty("disabled", true);
   });
+
+  it("drops a paused instance from Needs attention once it is resumed here", async () => {
+    let paused = true;
+    const api = mockApi({
+      "GET /instances": {
+        status: 200,
+        body: [instance({ id: 1, name: "Movies", paused_reason: "user" })],
+      },
+      "GET /stats": { status: 200, body: [] },
+      "GET /system/problems": () => ({
+        status: 200,
+        body: paused
+          ? [
+              {
+                severity: "warn",
+                kind: "instance_paused",
+                subject: "Movies",
+                detail: "user",
+                page: "/instances/1",
+              },
+            ]
+          : [],
+      }),
+      "POST /instances/1/resume": () => {
+        paused = false;
+        return { status: 204 };
+      },
+    });
+    renderPage(<DashboardPage />);
+    await screen.findByText("Movies is paused");
+    const card = await screen.findByRole("region", { name: "Movies" });
+    fireEvent.click(within(card).getByRole("button", { name: /Resume/ }));
+    await waitFor(() => expect(screen.queryByText("Movies is paused")).toBeNull());
+    expect(api.find("GET", "/system/problems")).toHaveLength(2);
+  });
 });
 
 describe("dashboard layout", () => {

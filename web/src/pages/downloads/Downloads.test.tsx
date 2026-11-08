@@ -1387,6 +1387,33 @@ describe("downloads page", () => {
     expect(screen.getByRole("list", { name: "Past actions" })).toBeTruthy();
   });
 
+  it("loads more past actions from the last one as it was shown", async () => {
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => {
+        const q = c.url.searchParams;
+        if (q.get("state") === "proposed") return { status: 200, body: [] };
+        if (q.get("before")) return { status: 200, body: [action(1, { state: "done" })] };
+        return {
+          status: 200,
+          body: Array.from({ length: 50 }, (_, i) =>
+            action(100 - i, { state: "done", updated_at: 1_700_000_100 - i }),
+          ),
+        };
+      },
+      "GET /queue/entries": { status: 200, body: [] },
+    });
+    renderDownloads();
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() =>
+      expect(api.calls.some((c) => c.url.searchParams.get("before") === "51")).toBe(true),
+    );
+    const more = api.calls.find((c) => c.url.searchParams.get("before") === "51");
+    // Its time on this page: had a scan run it since, the server would place it at the top
+    // and the next page would repeat this one.
+    expect(more?.url.searchParams.get("before_at")).toBe(String(1_700_000_100 - 49));
+  });
+
   it("decides on several ticked proposals at once and tells what failed", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [on()] },

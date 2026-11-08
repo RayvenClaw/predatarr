@@ -3,7 +3,7 @@
  * the indexer (docs/specs/nzb-library.md).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
@@ -141,6 +141,8 @@ function Row({
   const back = search ? `?back=${encodeURIComponent(`${pathname}${search}`)}` : "";
   const watch = `/watch/library/${entry.id}${back}`;
   const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
+  // The row is named by the release alone; the chips and the line under it are its content.
+  const nameId = useId();
   return (
     <tr className={s.row} {...source}>
       <td className={s.posterCell}>
@@ -153,10 +155,24 @@ function Row({
           <PosterThumb src={posterUrl(entry)} />
         </button>
       </td>
-      <th scope="row" className={s.name}>
-        {entry.name}
-        {progress?.watched && <Chip tone="ok">Watched</Chip>}
-        <Availability entry={entry} />
+      <th scope="row" className={s.name} aria-labelledby={nameId}>
+        <span className={s.release} id={nameId}>
+          {entry.name}
+        </span>
+        <span className={s.badges}>
+          {progress?.watched && <Chip tone="ok">Watched</Chip>}
+          <Availability entry={entry} />
+        </span>
+        {/* The columns this replaces are hidden where the table is too narrow for them. */}
+        <span className={s.meta}>
+          {entry.indexer ?? NO_VALUE} · saved <RelTime at={entry.saved_at} empty={NO_VALUE} />
+          {entry.last_played_at != null && (
+            <>
+              {" "}
+              · watched <RelTime at={entry.last_played_at} />
+            </>
+          )}
+        </span>
         {progress && !progress.watched && progress.seconds > 0 && (
           <span className={s.where}>{where(progress)}</span>
         )}
@@ -428,7 +444,7 @@ export function NzbLibraryPage() {
               )}
             </Card>
           ) : (
-            <div className={ui.tableWrap}>
+            <div className={cx(ui.tableWrap, s.listWrap)}>
               <table className={cx(ui.table, s.list)} aria-label="Saved NZB files">
                 <thead>
                   <tr>
@@ -436,10 +452,16 @@ export function NzbLibraryPage() {
                       <span className="visually-hidden">Poster</span>
                     </th>
                     <th scope="col">Name</th>
-                    <th scope="col">Indexer</th>
+                    <th scope="col" className={s.wide}>
+                      Indexer
+                    </th>
                     <th scope="col">Size</th>
-                    <th scope="col">Saved</th>
-                    <th scope="col">Last watched</th>
+                    <th scope="col" className={s.wide}>
+                      Saved
+                    </th>
+                    <th scope="col" className={s.wide}>
+                      Last watched
+                    </th>
                     <th scope="col">
                       <span className="visually-hidden">Actions</span>
                     </th>

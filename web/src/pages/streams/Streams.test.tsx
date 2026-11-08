@@ -116,6 +116,8 @@ describe("streams page", () => {
     expect(within(card).getByText("Working")).toBeTruthy();
     expect(within(card).getAllByText("3 of 20")).toHaveLength(3);
     const table = within(card).getByRole("table", { name: "Provider connections" });
+    // Ten columns are wider than the card on a 1280 px screen: they scroll inside it.
+    expect(table.parentElement?.className).toMatch(/tableWrap/);
     const head = within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);

@@ -175,6 +175,8 @@ describe("instance buttons", () => {
     expect(button.disabled).toBe(false);
     expect(button.getAttribute("aria-busy")).toBe("true");
     expect(document.activeElement).toBe(button);
+    // One busy sign: the spinner replaces the ↻ icon instead of spinning beside it.
+    expect(button.textContent).not.toContain("↻");
   });
 
   it("hands focus to Resume when a refusal shows the instance paused", async () => {

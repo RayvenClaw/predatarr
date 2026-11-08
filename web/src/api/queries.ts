@@ -41,6 +41,7 @@ export const keys = {
   history: ["history"] as const,
   outcomes: ["outcomes"] as const,
   forecast: ["forecast"] as const,
+  problems: ["system", "problems"] as const,
   preflight: (id: number) => ["preflight", id] as const,
   assignments: (id: number) => ["assignments", id] as const,
   indexerSync: (id: number) => ["indexer-sync", id] as const,

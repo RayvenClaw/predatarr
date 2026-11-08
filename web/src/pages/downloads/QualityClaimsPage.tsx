@@ -12,6 +12,7 @@ import {
   EmptyState,
   ErrorState,
   Loading,
+  NoMatches,
   PageHeader,
   RelTime,
   Select,
@@ -191,7 +192,13 @@ function Row({ c }: { c: Claim }) {
   );
 }
 
-function Claims({ filters }: { filters: ReturnType<typeof readFilters> }) {
+function Claims({
+  filters,
+  onClear,
+}: {
+  filters: ReturnType<typeof readFilters>;
+  onClear: () => void;
+}) {
   const { instance, days, verdict } = filters;
   const q = useDebounced(filters.q.trim(), 250);
   const list = useInfiniteQuery({
@@ -229,6 +236,10 @@ function Claims({ filters }: { filters: ReturnType<typeof readFilters> }) {
     );
   }
   if (rows.length === 0) {
+    // A search or result that matches nothing is not "none yet": say so, and offer the way back.
+    if (q || verdict) {
+      return <NoMatches onClear={onClear}>Try another search or result, or clear them.</NoMatches>;
+    }
     return (
       <EmptyState title="No claims here">
         predatarr compares a download once the *arr holds it back and a scan lists its files.
@@ -322,7 +333,17 @@ export function QualityClaimsPage() {
               </Select>
             </label>
           </div>
-          <Claims filters={filters} />
+          <Claims
+            filters={filters}
+            onClear={() =>
+              setParams((p) => {
+                const next = new URLSearchParams(p);
+                next.delete("q");
+                next.delete("verdict");
+                return next;
+              })
+            }
+          />
         </div>
       </Card>
     </>

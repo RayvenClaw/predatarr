@@ -59,23 +59,30 @@ export function OriginalLanguage({
             Set here: {languageName(langs.data, override)}, for {scope}.
           </span>
         )}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            // Start from what is set now: a choice left by Cancel, or set before a change made
-            // elsewhere, would be stale.
-            setPick(override ?? "");
-            setEditing(true);
-          }}
-        >
-          {override ? "Change" : "Correct it"}
-        </Button>
-        {override && (
-          <Button size="sm" variant="ghost" busy={save.isPending} onClick={() => save.mutate(null)}>
-            Use the *arr&apos;s
+        <span className={ui.ghostRow}>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              // Start from what is set now: a choice left by Cancel, or set before a change made
+              // elsewhere, would be stale.
+              setPick(override ?? "");
+              setEditing(true);
+            }}
+          >
+            {override ? "Change" : "Correct it"}
           </Button>
-        )}
+          {override && (
+            <Button
+              size="sm"
+              variant="ghost"
+              busy={save.isPending}
+              onClick={() => save.mutate(null)}
+            >
+              Use the *arr&apos;s
+            </Button>
+          )}
+        </span>
         {save.isError && <ErrorText error={save.error} />}
       </span>
     );

@@ -238,7 +238,10 @@ mod tests {
     /// what holds on any machine: the time grows linearly with the items. Linear is ~4x for 4x the
     /// items; a per-item cost that grows with the library (a quadratic slip) would be ~16x. Runs
     /// alternate between the sizes so load hits both alike, and the fastest of each counts, as load
-    /// only ever adds time.
+    /// only ever adds time. Rounds go on until the fastest times fit, up to ten: a release build
+    /// beside the test (CI builds the image while the gates run) slowed all three 20k runs of the
+    /// old fixed three rounds to 9.6x, while an idle host measures 4.0x in one round. No number of
+    /// rounds gets a quadratic slip under 8x.
     #[test]
     fn evaluates_200k_items_within_budget() {
         if !cfg!(debug_assertions) {
@@ -248,12 +251,14 @@ mod tests {
             return;
         }
         let (small, large) = (bench_rows(5_000), bench_rows(20_000));
-        let (mut s, mut l) = (std::time::Duration::MAX, std::time::Duration::MAX);
-        for _ in 0..3 {
+        let (mut s, mut l) = (time_compute(&small), time_compute(&large));
+        let mut rounds = 1;
+        while rounds < 10 && l >= s * 8 {
             s = s.min(time_compute(&small));
             l = l.min(time_compute(&large));
+            rounds += 1;
         }
-        eprintln!("evaluate: 5k items {s:?}, 20k items {l:?} (fastest of 3)");
+        eprintln!("evaluate: 5k items {s:?}, 20k items {l:?} (fastest of {rounds})");
         assert!(l < s * 8, "4x the items took {:.1}x the time ({s:?} → {l:?})", l.as_secs_f64() / s.as_secs_f64());
     }
 }

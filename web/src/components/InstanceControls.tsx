@@ -199,7 +199,12 @@ export function InstanceButtons({ inst, quiet = false }: { inst: Instance; quiet
   // change the live region announces again.
   const [note, setNote] = useState("");
   const [error, setError] = useState<unknown>(null);
-  const refresh = () => qc.invalidateQueries({ queryKey: keys.instances });
+  // The Dashboard's "Needs attention" names paused instances and failed syncs: it follows too.
+  const refresh = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: keys.instances }),
+      qc.invalidateQueries({ queryKey: keys.problems }),
+    ]);
   const show = (text: string, err: unknown = null) => {
     setNote(text);
     setError(err);
@@ -276,7 +281,9 @@ export function InstanceButtons({ inst, quiet = false }: { inst: Instance; quiet
           disabled={off}
           onClick={() => sync.mutate()}
         >
-          <span aria-hidden="true">↻</span> Sync now
+          {/* The busy spinner takes the icon's place rather than sitting beside it. */}
+          {!(sync.isPending || inst.run.syncing) && <span aria-hidden="true">↻ </span>}
+          Sync now
         </Button>
         <Button
           size="sm"
@@ -284,7 +291,8 @@ export function InstanceButtons({ inst, quiet = false }: { inst: Instance; quiet
           disabled={off || noHunting}
           onClick={() => hunt.mutate()}
         >
-          <span aria-hidden="true">⌖</span> Hunt now
+          {!hunt.isPending && <span aria-hidden="true">⌖ </span>}
+          Hunt now
         </Button>
         <Button size="sm" ref={toggle} busy={pause.isPending} onClick={() => pause.mutate(paused)}>
           {paused ? "Resume" : "Pause"}

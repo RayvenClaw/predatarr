@@ -689,9 +689,11 @@ textarea.input {
     margin-left: 0;
   }
 
-  /* Values start at one edge in a card; a column of digits is gone. */
-  .tableCards td.num,
-  .tableCards th.num {
+  /* Values start at one edge in a card; a column of digits is gone. Two classes, so this
+     outranks the right-aligned `.table td.num` further down, which would otherwise push both the
+     label and the value of a number to the card's far edge. */
+  .table.tableCards td.num,
+  .table.tableCards th.num {
     text-align: left;
   }
 }
@@ -899,6 +901,15 @@ textarea.input {
 }
 
 /* The same row for text and buttons that must wrap on a phone: .inline never wraps. */
+/* Ghost buttons after a line of text: pulled back by their own padding, so their words start where
+   the text above them does instead of a few pixels in. */
+.ghostRow {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--sp-2);
+  margin-inline-start: calc(-1 * var(--sp-2));
+}
+
 .inlineWrap {
   display: flex;
   flex-wrap: wrap;

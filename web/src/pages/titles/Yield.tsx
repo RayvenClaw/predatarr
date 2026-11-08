@@ -90,7 +90,7 @@ function Settings({ saved }: { saved: TitleYieldSettings }) {
       }}
     >
       <h3 className={cx(ui.cardTitle, ui.flush)}>Switches</h3>
-      <fieldset className={s.stack}>
+      <fieldset className={ui.fieldset}>
         <legend className={ui.hint}>Search by titles from</legend>
         {SOURCES.map((source) => (
           <Checkbox
@@ -160,7 +160,8 @@ export function Yield() {
   return (
     <Card aria-label="What the extra searches bring">
       <div className={s.stack}>
-        <div className={ui.cardHeader}>
+        {/* Flush: the stack's gap already spaces the header from the hint below it. */}
+        <div className={cx(ui.cardHeader, ui.flush)}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>What the extra searches bring</h2>
           <Segmented label="Yield period" options={RANGES} value={days} onChange={setDays} />
         </div>

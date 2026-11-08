@@ -302,14 +302,19 @@ export function DownloadsPage() {
               ...scope,
               state: HISTORY,
               limit: PAGE,
-              ...(pageParam ? { before: pageParam } : {}),
+              ...(pageParam ? { before: pageParam.id, before_at: pageParam.at } : {}),
             },
           },
           signal,
         }),
       ),
-    initialPageParam: 0,
-    getNextPageParam: (last) => (last.length === PAGE ? last[last.length - 1]?.id : undefined),
+    initialPageParam: null as { id: number; at: number } | null,
+    // The last action as this page showed it: one that changes before "Load more" (a scan ran it)
+    // would otherwise move to the top and the next page would repeat this one.
+    getNextPageParam: (last) => {
+      const end = last.length === PAGE ? last[last.length - 1] : undefined;
+      return end ? { id: end.id, at: end.updated_at } : undefined;
+    },
     placeholderData: keepPreviousData,
     refetchInterval: (q) => (deepList(q) ? false : poll),
   });
