@@ -365,6 +365,9 @@ export function LogsPage() {
 /** The warnings and errors the database keeps across restarts, newest last, older on request. */
 function StoredLogs() {
   const { level, q, setParam } = useLogParams();
+  const clearSearch = q ? (
+    <Button onClick={() => setParam("q", "", "")}>Clear search</Button>
+  ) : undefined;
   const min = storedLevel(level);
   const listRef = useRef<HTMLDivElement>(null);
   const list = useInfiniteQuery({
@@ -428,8 +431,12 @@ function StoredLogs() {
           <ErrorState stale={!!list.data} error={list.error} onRetry={() => void list.refetch()} />
         )}
         {list.data && lines.length === 0 && (
-          <EmptyState title="No log lines">
-            {q ? "Nothing matches this search." : "No warning or error is kept."}
+          <EmptyState title="No log lines" action={clearSearch}>
+            {q
+              ? "Nothing matches this search."
+              : min === "error"
+                ? "No error is kept."
+                : "No warning or error is kept."}
           </EmptyState>
         )}
         {lines.length > 0 && (
@@ -463,6 +470,9 @@ function StoredLogs() {
 
 function LiveLogs() {
   const { params, level, q, setParam } = useLogParams();
+  const clearSearch = q ? (
+    <Button onClick={() => setParam("q", "", "")}>Clear search</Button>
+  ) : undefined;
   const live = useLiveStatus();
   const [t, dispatch] = useReducer(tail, EMPTY_TAIL);
   const listRef = useRef<HTMLDivElement>(null);
@@ -502,17 +512,26 @@ function LiveLogs() {
   /** A catch-up after an outage is in flight (see below). */
   const catching = useRef(false);
 
+  /** The snapshot of the filter on screen is in the tail: live lines may join it. */
+  const seededNow = useRef(false);
+  useEffect(() => {
+    seededNow.current = !!initial.data;
+  }, [initial.data]);
+
   // Live lines from the shared SSE stream (it carries info and above). While polling, the poll
   // is the only source: an SSE line would move `after` past debug lines not fetched yet.
   // A burst is added once per frame, not line by line. A hidden tab gets no frames: it collects
-  // its lines, at most the newest 2 × LOG_CAP, until it is shown again.
+  // its lines, at most the newest 2 × LOG_CAP, until it is shown again. It listens from the
+  // moment the filter's snapshot is asked for: a line written while that answer travels is in
+  // neither, and nothing would tell it was missing. Such lines wait for the snapshot, and the
+  // tail keeps only what is newer than it.
   useEffect(() => {
-    if (!initial.data || poll) return;
+    if (poll) return;
     let queue: LogEntry[] = [];
     let frame = 0;
     const flush = () => {
-      // Newer than what the catch-up fetches: they wait for it.
-      if (catching.current) {
+      // Newer than what the snapshot or the catch-up fetches: they wait for it.
+      if (!seededNow.current || catching.current) {
         frame = requestAnimationFrame(flush);
         return;
       }
@@ -531,7 +550,7 @@ function LiveLogs() {
       off();
       cancelAnimationFrame(frame);
     };
-  }, [initial.data, level, q, poll]);
+  }, [level, q, poll]);
 
   // Lines written while the stream was down may have come after the last poll, and a restarted
   // server numbers its lines from 1 again, below anything the poll would ask for. When the
@@ -694,7 +713,7 @@ function LiveLogs() {
           <ErrorState error={initial.error} onRetry={() => void initial.refetch()} />
         )}
         {initial.data && buffer.length === 0 && (
-          <EmptyState title="No log lines">
+          <EmptyState title="No log lines" action={clearSearch}>
             {q ? "Nothing matches this search." : "New lines appear here as they are written."}
           </EmptyState>
         )}

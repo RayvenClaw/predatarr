@@ -137,12 +137,18 @@ export function bulkCheckText(
   return parts.join(" ");
 }
 
-/** Local midnight at the start of `yyyy-mm-dd`, as Unix seconds. */
-export function dateToUnix(date: string): number | null {
+/**
+ * The local midnight that ends `yyyy-mm-dd`, as Unix seconds: an ignore "until" a date covers that
+ * whole day, so the earliest one (tomorrow) never lasts only the minutes left of today. A date that
+ * does not exist (February 30) is none.
+ */
+export function endOfDay(date: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m) return null;
-  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  return Number.isNaN(d.getTime()) ? null : Math.floor(d.getTime() / 1000);
+  const [y, mo, day] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])];
+  const start = new Date(y, mo, day);
+  if (start.getFullYear() !== y || start.getMonth() !== mo || start.getDate() !== day) return null;
+  return Math.floor(new Date(y, mo, day + 1).getTime() / 1000);
 }
 
 export function tomorrow(): string {

@@ -1,5 +1,14 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import {
@@ -70,9 +79,13 @@ import { FindingsTable, type FindingsTableHandle } from "./FindingsTable";
 import { CheckMenu } from "../../components/CheckMenu";
 import { SearchBox } from "../../components/SearchBox";
 import { IgnoreDialog } from "./IgnoreDialog";
-import { ItemDrawer } from "./ItemDrawer";
+
 import s from "./Findings.module.css";
 import { HELP } from "../../app/help";
+
+// Only an opened item needs it (its waiver, release check, ignores and hunt history): its own chunk,
+// fetched at idle with the other pages (scripts/prefetch-pages.ts), keeps the list's first load small.
+const ItemDrawer = lazy(() => import("./ItemDrawer").then((m) => ({ default: m.ItemDrawer })));
 
 const PAGE = 100;
 
@@ -623,7 +636,18 @@ export function FindingsPage() {
     staleTime: liveStaleTime,
   });
 
-  const rows = useMemo(() => items.data?.pages.flatMap((p) => p.items) ?? [], [items.data]);
+  // Each item once: by "Recently searched", one searched again while paging comes back at the end
+  // of the list (src/db/items.rs, Cursor::t), and the place it was shown in first stays.
+  const rows = useMemo(() => {
+    const seen = new Set<number>();
+    return (items.data?.pages ?? [])
+      .flatMap((p) => p.items)
+      .filter((i) => {
+        if (seen.has(i.id)) return false;
+        seen.add(i.id);
+        return true;
+      });
+  }, [items.data]);
 
   // Selection belongs to one filter: a new filter starts empty, a new sort of it keeps it.
   const selectionKey = JSON.stringify(facetQuery);
@@ -739,7 +763,12 @@ export function FindingsPage() {
   const anyChecked = Object.values(facets.data?.status ?? {}).some((n) => n > 0);
 
   let content: ReactNode;
-  if (items.isPending || (needsFixing && rows.length === 0 && facets.isPending)) {
+  // An empty list kept from the last filter says nothing of the new one: no empty state for it yet.
+  if (
+    items.isPending ||
+    (items.isPlaceholderData && rows.length === 0) ||
+    (needsFixing && rows.length === 0 && facets.isPending)
+  ) {
     content = (
       <Skeletons className={s.skeletons} label="Loading findings…">
         {Array.from({ length: 8 }, (_, i) => (
@@ -936,7 +965,11 @@ export function FindingsPage() {
         · <kbd className={ui.kbd}>Enter</kbd> details · <kbd className={ui.kbd}>/</kbd> search
       </p>
 
-      <ItemDrawer id={openItem} onClose={closeDrawer} />
+      {openItem !== null && (
+        <Suspense fallback={null}>
+          <ItemDrawer id={openItem} onClose={closeDrawer} />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -237,6 +237,37 @@ describe("logs page", () => {
     stop();
   });
 
+  it("keeps the live lines written while its first answer travels", async () => {
+    installEventSource();
+    let answer = () => {};
+    const gate = new Promise<void>((r) => {
+      answer = r;
+    });
+    const api = mockApi({
+      "GET /logs": async () => {
+        await gate;
+        return { status: 200, body: [line(1)] };
+      },
+    });
+    const stop = connectEvents(new QueryClient(), { batchMs: 1 });
+    onTestFinished(stop);
+    const es = MockEventSource.latest();
+    act(() => es.open());
+    renderLogs();
+    await waitFor(() => expect(api.find("GET", "/logs")).toHaveLength(1));
+    // The server took its snapshot at line 1; line 2 comes over the stream before the answer.
+    act(() => {
+      es.emit("log", line(1));
+      es.emit("log", line(2));
+    });
+    answer();
+    expect(await screen.findByText("line 2")).toBeTruthy();
+    expect(screen.getByText("line 1")).toBeTruthy();
+    act(() => es.emit("log", line(3)));
+    expect(await screen.findByText("line 3")).toBeTruthy();
+    expect(screen.getByRole("log", { name: "Log lines" }).querySelectorAll("li")).toHaveLength(3);
+  });
+
   it("trims the URL's search as the server does before matching live lines", async () => {
     installEventSource();
     const api = mockApi({
@@ -966,7 +997,30 @@ describe("kept log lines", () => {
   it("asks for errors alone and says when nothing is kept", async () => {
     const api = mockApi({ "GET /logs/stored": { status: 200, body: [] } });
     renderLogs("/logs?source=stored&level=error");
-    expect(await screen.findByText("No warning or error is kept.")).toBeTruthy();
+    // Warnings may well be kept: only errors were asked for.
+    expect(await screen.findByText("No error is kept.")).toBeTruthy();
     expect(api.find("GET", "/logs/stored")[0]?.url.searchParams.get("level")).toBe("error");
+  });
+
+  it("offers to clear a search that matches nothing, live or stored", async () => {
+    mockApi({
+      "GET /logs": (c) => ({ status: 200, body: c.url.searchParams.has("q") ? [] : [line(1)] }),
+      "GET /logs/stored": (c) => ({
+        status: 200,
+        body: c.url.searchParams.has("q") ? [] : [line(7, { level: "warn" })],
+      }),
+    });
+    const { unmount } = renderLogs("/logs?q=nothing");
+    expect(await screen.findByText("Nothing matches this search.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(currentLocation()).toBe("/logs"));
+    expect(await screen.findByText("line 1")).toBeTruthy();
+    unmount();
+
+    renderLogs("/logs?source=stored&q=nothing");
+    expect(await screen.findByText("Nothing matches this search.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(currentLocation()).toBe("/logs?source=stored"));
+    expect(await screen.findByText("line 7")).toBeTruthy();
   });
 });

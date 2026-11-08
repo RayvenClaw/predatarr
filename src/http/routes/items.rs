@@ -180,7 +180,9 @@ fn langs(tracks: impl Iterator<Item = Option<Lang>>) -> Vec<String> {
     v
 }
 
-fn summary(row: &ItemRow, file: Option<&FileEvidence>) -> ItemSummary {
+/// `valid_for` is the instance's `release_check_valid_for`: an older check is not current, as the hunt and
+/// the item's own release check see it.
+fn summary(row: &ItemRow, file: Option<&FileEvidence>, valid_for: i64, now: i64) -> ItemSummary {
     ItemSummary {
         id: row.id,
         instance_id: row.instance_id,
@@ -211,7 +213,7 @@ fn summary(row: &ItemRow, file: Option<&FileEvidence>) -> ItemSummary {
         release_check: row.check_verdict.clone().zip(row.check_at).map(|(verdict, checked_at)| RowCheck {
             verdict,
             checked_at,
-            current: row.check_current,
+            current: row.check_current && now - checked_at < valid_for,
         }),
     }
 }
@@ -242,8 +244,18 @@ pub async fn list_items(
     if !(1..=MAX_LIMIT).contains(&limit) {
         return Err(ApiError::invalid("limit must be 1–500."));
     }
-    let page = item_db::list(&st.db, &filter, sort, cursor.as_ref(), limit, crate::now()).await?;
-    let items = page.rows.iter().map(|r| summary(r, parse_file(r).as_ref())).collect();
+    let now = crate::now();
+    let page = item_db::list(&st.db, &filter, sort, cursor.as_ref(), limit, now).await?;
+    let valid_for: std::collections::HashMap<i64, i64> = db::list_instances(&st.db)
+        .await?
+        .into_iter()
+        .map(|i| (i.id, i64::from(InstanceSettings::from_db(&i.settings_json).release_check_valid_for)))
+        .collect();
+    let items = page
+        .rows
+        .iter()
+        .map(|r| summary(r, parse_file(r).as_ref(), valid_for.get(&r.instance_id).copied().unwrap_or(0), now))
+        .collect();
     Ok(Json(ItemPage { items, next_cursor: page.next.map(|c| c.encode()) }))
 }
 
@@ -460,7 +472,7 @@ pub async fn get_item(
     let warnings: Vec<String> =
         row.warnings_json.as_deref().and_then(|w| serde_json::from_str(w).ok()).unwrap_or_default();
     Ok(Json(ItemDetail {
-        item: summary(&row, file.as_ref()),
+        item: summary(&row, file.as_ref(), i64::from(settings.release_check_valid_for), crate::now()),
         original_language: LanguageInfo {
             code: original.map(|l| l.to_string()),
             name: original.map(|l| l.name().to_owned()),

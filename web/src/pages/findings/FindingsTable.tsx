@@ -545,21 +545,27 @@ export function FindingsTable({
     }
   });
 
-  // Over every loaded row, so not on each scroll frame: only when the rows or the selection change.
+  // The rows on screen, as a Shift range takes them: never an episode inside a collapsed series or
+  // season, which a bulk action would otherwise reach unseen. Over every loaded row, so not on each
+  // scroll frame: only when the rows, the groups or the selection change.
+  const shown = useMemo(
+    () => entries.flatMap((e) => (e.type === "item" ? [e.item.id] : [])),
+    [entries],
+  );
   const [allSelected, someSelected] = useMemo(() => {
-    const all = items.length > 0 && items.every((i) => selected.has(i.id));
+    const all = shown.length > 0 && shown.every((id) => selected.has(id));
     return [all, !all && items.some((i) => selected.has(i.id))];
-  }, [items, selected]);
+  }, [shown, items, selected]);
   // In the header row, or above the cards on a phone, where no header is shown.
   const selectAll = (
     <input
       type="checkbox"
-      aria-label="Select all loaded items"
+      aria-label="Select all shown items"
       checked={allSelected}
       ref={(el) => {
         if (el) el.indeterminate = someSelected;
       }}
-      onChange={() => onSelectedChange(allSelected ? new Set() : new Set(items.map((i) => i.id)))}
+      onChange={() => onSelectedChange(allSelected ? new Set() : new Set([...selected, ...shown]))}
     />
   );
 

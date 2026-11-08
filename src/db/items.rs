@@ -72,6 +72,11 @@ pub struct Cursor {
     pub a: i64,
     pub b: i64,
     pub id: i64,
+    /// Recently searched only: when the first page was read (0 before this existed). A hunt
+    /// rewrites the sort key, so a row searched after it sorts as never searched: it comes at the
+    /// end of the list rather than above the pages still to come, where it would be skipped.
+    #[serde(default)]
+    pub t: i64,
 }
 
 impl Cursor {
@@ -270,12 +275,29 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, now: i64, skip: S
     }
 }
 
-/// Sort key columns as (text, int a, int b) for the keyset cursor.
-fn key_exprs(sort: Sort) -> (&'static str, &'static str, &'static str) {
+/// Sort key columns as (text, int a, int b) for the keyset cursor. `as_of` is the cursor's
+/// [`Cursor::t`] (see there); 0 reads the keys as they are now.
+fn key_exprs(sort: Sort, as_of: i64) -> (&'static str, String, &'static str) {
     match sort {
-        Sort::Title | Sort::TitleDesc => ("i.sort_title", "COALESCE(i.season, -1)", "COALESCE(i.episode, -1)"),
-        Sort::Added | Sort::AddedDesc => ("''", "i.added_at", "0"),
-        Sort::LastSearched => ("''", "COALESCE(h.last_searched_at, 0)", "0"),
+        Sort::Title | Sort::TitleDesc => ("i.sort_title", "COALESCE(i.season, -1)".into(), "COALESCE(i.episode, -1)"),
+        Sort::Added | Sort::AddedDesc => ("''", "i.added_at".into(), "0"),
+        Sort::LastSearched if as_of > 0 => (
+            "''",
+            // An integer, formatted: nothing from the request reaches the SQL as text.
+            format!(
+                "CASE WHEN COALESCE(h.last_searched_at, 0) > {as_of} THEN 0 ELSE COALESCE(h.last_searched_at, 0) END"
+            ),
+            "0",
+        ),
+        Sort::LastSearched => ("''", "COALESCE(h.last_searched_at, 0)".into(), "0"),
+    }
+}
+
+/// The snapshot time a page reads its keys at: the cursor's, never later than now.
+fn as_of(sort: Sort, cursor: Option<&Cursor>, now: i64) -> i64 {
+    match cursor {
+        Some(c) if sort == Sort::LastSearched && c.t > 0 => c.t.min(now),
+        _ => 0,
     }
 }
 
@@ -290,7 +312,7 @@ pub struct Page {
 
 /// `FROM` to `LIMIT` of one page.
 fn push_page(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, sort: Sort, cursor: Option<&Cursor>, limit: u32, now: i64) {
-    let (s, a, b) = key_exprs(sort);
+    let (s, a, b) = key_exprs(sort, as_of(sort, cursor, now));
     push_from(qb);
     push_filters(qb, f, now, Skip::None);
     let op = if descending(sort) { " < " } else { " > " };
@@ -300,10 +322,10 @@ fn push_page(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, sort: Sort, cursor: 
     let numeric = s == "''";
     if let Some(c) = cursor {
         if numeric {
-            qb.push(" AND (").push(a).push(", i.id)").push(op).push("(");
+            qb.push(" AND (").push(&a).push(", i.id)").push(op).push("(");
             qb.push_bind(c.a).push(", ").push_bind(c.id).push(")");
         } else {
-            qb.push(" AND (").push(s).push(", ").push(a).push(", ").push(b).push(", i.id)").push(op).push("(");
+            qb.push(" AND (").push(s).push(", ").push(&a).push(", ").push(b).push(", i.id)").push(op).push("(");
             qb.push_bind(c.s.clone()).push(", ").push_bind(c.a).push(", ").push_bind(c.b).push(", ").push_bind(c.id);
             qb.push(")");
         }
@@ -331,7 +353,7 @@ fn list_query(
     limit: u32,
     now: i64,
 ) -> QueryBuilder<Sqlite> {
-    let (s, a, b) = key_exprs(sort);
+    let (s, a, b) = key_exprs(sort, as_of(sort, cursor, now));
     let keys = format!("{s} AS k_s, {a} AS k_a, {b} AS k_b");
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(prefix);
     if sort == Sort::LastSearched {
@@ -371,7 +393,13 @@ pub async fn list(
         rows.truncate(limit as usize);
         let last = rows.last().map(|r| r.id).unwrap_or(0);
         let (s, a, b) = keys[limit as usize - 1].clone();
-        Some(Cursor { s, a, b, id: last })
+        // Recently searched: every later page reads the keys as the first one did.
+        let t = match cursor {
+            _ if sort != Sort::LastSearched => 0,
+            Some(c) if c.t > 0 => c.t.min(now),
+            _ => now,
+        };
+        Some(Cursor { s, a, b, id: last, t })
     } else {
         None
     };
@@ -710,7 +738,7 @@ mod tests {
         let db = planned().await;
         let all = ItemFilter::default();
         let one = ItemFilter { instance: Some(2), ..ItemFilter::default() };
-        let cursor = Cursor { s: "t50".to_owned(), a: 1, b: 2, id: 3 };
+        let cursor = Cursor { s: "t50".to_owned(), a: 1, b: 2, id: 3, t: 0 };
         for (f, sort, cursor, index) in [
             (&all, Sort::Title, None, "item_sort"),
             (&all, Sort::TitleDesc, None, "item_sort"),
@@ -755,6 +783,37 @@ mod tests {
         assert_eq!(ids[..3], [6, 7, 5]);
         assert_eq!(ids[3..], (1..40).rev().filter(|i| ![5, 6, 7].contains(i)).collect::<Vec<i64>>()[..]);
         assert_eq!(seen[0], (6, "ok".to_owned(), Some(300)));
+    }
+
+    #[tokio::test]
+    async fn a_row_searched_while_paging_by_last_searched_is_not_skipped() {
+        let db = planned().await;
+        sqlx::query("INSERT INTO item_hunt (item_id, last_searched_at) VALUES (5, 100), (6, 300), (7, 200)")
+            .execute(&db)
+            .await
+            .unwrap();
+        let f = ItemFilter { series: Some(0), ..ItemFilter::default() };
+        let first = list(&db, &f, Sort::LastSearched, None, 4, 1000).await.unwrap();
+        assert_eq!(first.rows.iter().map(|r| r.id).collect::<Vec<_>>(), [6, 7, 5, 39]);
+        // A hunt searches item 10, still on a later page, and item 6, already shown.
+        sqlx::query("INSERT INTO item_hunt (item_id, last_searched_at) VALUES (10, 1500)").execute(&db).await.unwrap();
+        sqlx::query("UPDATE item_hunt SET last_searched_at = 1600 WHERE item_id = 6").execute(&db).await.unwrap();
+        let mut seen = Vec::new();
+        let mut cursor = first.next;
+        while let Some(c) = cursor {
+            assert_eq!(c.t, 1000, "every page reads the keys as the first did");
+            let page = list(&db, &f, Sort::LastSearched, Some(&c), 4, 2000).await.unwrap();
+            seen.extend(page.rows.iter().map(|r| r.id));
+            cursor = page.next;
+        }
+        // Every row not shown yet comes, item 10 in its place among the never searched; the one
+        // shown already may come again (the GUI keeps the first), none goes missing.
+        let mut want: Vec<i64> = (1..39).rev().filter(|i| ![5, 6, 7].contains(i)).collect();
+        want.insert(want.iter().position(|&i| i < 6).unwrap(), 6);
+        assert_eq!(seen, want);
+        // A cursor from before the snapshot existed still pages, at the keys as they are now.
+        let old = Cursor { t: 0, ..list(&db, &f, Sort::LastSearched, None, 1, 2000).await.unwrap().next.unwrap() };
+        assert!(list(&db, &f, Sort::LastSearched, Some(&old), 4, 2000).await.is_ok());
     }
 
     #[tokio::test]

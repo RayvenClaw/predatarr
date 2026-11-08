@@ -68,7 +68,7 @@ describe("bulk hunting actions", () => {
     const many = Array.from({ length: 60 }, (_, i) => item(i + 1));
     const api = server(many);
     renderFindings();
-    fireEvent.click(await screen.findByLabelText("Select all loaded items"));
+    fireEvent.click(await screen.findByLabelText("Select all shown items"));
     fireEvent.click(screen.getByRole("button", { name: "Hunt now" }));
     const dialog = await screen.findByRole("dialog", { name: "Hunt 60 items?" });
     expect(within(dialog).getByText(/still obey the hourly and daily search limits/)).toBeTruthy();
@@ -95,7 +95,7 @@ describe("bulk hunting actions", () => {
       return new Promise<Response>((r) => (answer = () => r(reply(input, init))));
     });
     renderFindings();
-    fireEvent.click(await screen.findByLabelText("Select all loaded items"));
+    fireEvent.click(await screen.findByLabelText("Select all shown items"));
     fireEvent.click(screen.getByRole("button", { name: "Hunt now" }));
     const dialog = await screen.findByRole("dialog", { name: "Hunt 60 items?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Hunt 60 items" }));
@@ -131,7 +131,7 @@ describe("a bulk action over more than one request", () => {
           : { status: 500, body: apiError("internal", "The database is busy.", "req-3") },
     });
     renderFindings();
-    fireEvent.click(await screen.findByLabelText("Select all loaded items"));
+    fireEvent.click(await screen.findByLabelText("Select all shown items"));
     fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
     const bar = screen.getByRole("region", { name: "Bulk actions" });
     const alert = await within(bar).findByRole("alert");

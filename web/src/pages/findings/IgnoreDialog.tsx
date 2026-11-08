@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { Button, ErrorText, Field, Modal, ui } from "../../components/ui";
 import { plural } from "../../lib/format";
-import { dateToUnix, REASON_MAX, tomorrow, type IgnoreOptions } from "./actions";
+import { endOfDay, REASON_MAX, tomorrow, type IgnoreOptions } from "./actions";
 import s from "./Findings.module.css";
 
 /** Ask for an optional reason and end date, then call `onConfirm`. */
@@ -28,7 +28,7 @@ export function IgnoreDialog({
   const [forever, setForever] = useState(true);
   const [date, setDate] = useState(tomorrow());
   const min = tomorrow();
-  const until = forever ? undefined : dateToUnix(date);
+  const until = forever ? undefined : endOfDay(date);
   const dateError =
     !forever && (until === null || until === undefined || date < min)
       ? "Pick a date after today."
@@ -104,7 +104,7 @@ export function IgnoreDialog({
             Until a date
           </label>
           {!forever && (
-            <Field label="End date" error={dateError}>
+            <Field label="Last day" hint="Ignored through the end of this day." error={dateError}>
               {(p) => (
                 <input
                   {...p}

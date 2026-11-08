@@ -202,7 +202,7 @@ describe("findings cards", () => {
     expect(screen.queryByRole("columnheader", { name: "Title" })).toBeNull();
     fireEvent.click(screen.getByText("Select all"));
     expect(screen.getByText("4 selected")).toBeTruthy();
-    expect(screen.getByLabelText<HTMLInputElement>("Select all loaded items").checked).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>("Select all shown items").checked).toBe(true);
   });
 });
 
@@ -608,7 +608,7 @@ describe("findings table actions", () => {
     });
     renderFindings();
     await grid();
-    fireEvent.click(screen.getByLabelText("Select all loaded items"));
+    fireEvent.click(screen.getByLabelText("Select all shown items"));
     expect(screen.getByText("4 selected")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Ignore…" }));
     const dialog = await screen.findByRole("dialog");
@@ -775,7 +775,7 @@ describe("findings keyboard", () => {
     server();
     renderFindings();
     await grid();
-    const all = screen.getByLabelText("Select all loaded items");
+    const all = screen.getByLabelText("Select all shown items");
     all.focus();
     expect(fireEvent.keyDown(all, { key: " " })).toBe(true);
     expect(fireEvent.keyDown(all, { key: "Enter" })).toBe(true);
@@ -1092,6 +1092,26 @@ describe("findings loading", () => {
     release();
     await grid();
     await screen.findByRole("dialog", { name: "Movie 1 (2020)" });
+  });
+});
+
+describe("findings paging", () => {
+  it("lists an item a later page brings again only once, where it came first", async () => {
+    // By "Recently searched" an item searched while paging comes again at the end.
+    server({
+      "GET /items": (call: Call) =>
+        !call.url.searchParams.get("cursor")
+          ? { status: 200, body: { items: ITEMS, next_cursor: "c2" } }
+          : { status: 200, body: { items: [item(2), item(5)], next_cursor: null } },
+    });
+    renderFindings("/findings?sort=last_searched");
+    const g = await grid();
+    expect(await within(g).findByRole("link", { name: "Movie 5 (2020)" })).toBeTruthy();
+    expect(within(g).getAllByRole("link", { name: "Movie 2 (2020)" })).toHaveLength(1);
+    const names = within(g)
+      .getAllByRole("link", { name: /^Movie \d/ })
+      .map((l) => l.textContent);
+    expect(names.indexOf("Movie 2 (2020)")).toBeLessThan(names.indexOf("Movie 3 (2020)"));
   });
 });
 
@@ -1689,6 +1709,28 @@ describe("findings filters", () => {
     await waitFor(() => expect(currentLocation()).toBe("/findings"));
   });
 
+  it("shows no empty state for a filter whose list has not come yet", async () => {
+    server({
+      "GET /items": (c: { url: URL }) => ({
+        status: 200,
+        body: { items: c.url.searchParams.has("status") ? [] : ITEMS, next_cursor: null },
+      }),
+      "GET /items/facets": { status: 200, body: { ...FACETS, status: { ok: 4 } } },
+      "GET /instances": { status: 200, body: [instance()] },
+    });
+    renderFindings("/findings?status=violation,missing");
+    expect(await screen.findByText("Nothing needs fixing")).toBeTruthy();
+    const { release } = holdRequests(isList);
+    fireEvent.click(screen.getByRole("button", { name: "Show everything" }));
+    await waitFor(() => expect(currentLocation()).toBe("/findings"));
+    // Everything is still loading: the last filter's empty list says nothing of it.
+    expect(screen.queryByText("No findings yet")).toBeNull();
+    expect(screen.queryByText("Nothing matches")).toBeNull();
+    expect(screen.queryByText("Nothing needs fixing")).toBeNull();
+    release();
+    await grid();
+  });
+
   it("does not call a library nobody synced yet free of problems", async () => {
     server({
       "GET /items": { status: 200, body: { items: [], next_cursor: null } },
@@ -1779,6 +1821,40 @@ describe("group by series", () => {
     fireEvent.click(screen.getByLabelText(/^Select Show 1/));
     fireEvent.click(screen.getByLabelText(/^Select Show 3/), { shiftKey: true });
     expect(screen.getByText("2 selected")).toBeTruthy();
+  });
+
+  it("selects all shown items, not the episodes of a collapsed series", async () => {
+    const ep = (id: number, series: number) =>
+      item(id, {
+        media: "episode",
+        title: `Show ${series}`,
+        series_arr_id: series,
+        season: 1,
+        episode: id,
+      });
+    mockApi({
+      "GET /items": {
+        status: 200,
+        body: { items: [ep(1, 1), ep(2, 2), ep(3, 2), ep(4, 3)], next_cursor: null },
+      },
+      "GET /items/facets": { status: 200, body: FACETS },
+      "GET /instances": { status: 200, body: [] },
+      "GET /languages": { status: 200, body: [] },
+    });
+    renderFindings("/findings?group=series");
+    const table = await grid();
+    const show2 = within(table)
+      .getAllByRole("row")
+      .find((r) => r.getAttribute("aria-level") === "1" && r.textContent?.includes("Show 2"));
+    if (!show2) throw new Error("no Show 2 header");
+    fireEvent.click(show2);
+    const all = screen.getByLabelText<HTMLInputElement>("Select all shown items");
+    fireEvent.click(all);
+    // Show 2's two episodes are out of sight: a bulk Ignore or Hunt must not reach them.
+    expect(screen.getByText("2 selected")).toBeTruthy();
+    expect(all.checked).toBe(true);
+    fireEvent.click(all);
+    expect(screen.queryByText(/selected$/)).toBeNull();
   });
 
   it("shows each series and season once when the sort interleaves their episodes", () => {

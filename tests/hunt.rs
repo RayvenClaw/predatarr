@@ -2624,3 +2624,27 @@ async fn hunts_filter_by_trigger_command_time_and_grabs() {
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
     }
 }
+
+#[tokio::test]
+async fn a_row_and_its_drawer_agree_that_an_old_check_is_out_of_date() {
+    let h = Hunt::new(json!({ "release_check_valid_for": 3600 })).await;
+    let cookie = h.app.login().await;
+    let french = h.item("French").await;
+    // Older than the instance keeps a check: the hunt ignores it, and so must the row's chip.
+    stored_check(&h, "French", "fixable", 3601, None).await;
+    let row = |list: &Value| {
+        list["items"].as_array().unwrap().iter().find(|i| i["id"] == json!(french)).unwrap()["release_check"].clone()
+    };
+    let list = h.app.send(common::get("/api/v1/items?limit=50").cookie(&cookie)).await.body;
+    assert_eq!(row(&list)["current"], json!(false), "{}", row(&list));
+    let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(d["release_check"]["last"]["current"], json!(false));
+    assert_eq!(d["item"]["release_check"]["current"], json!(false));
+
+    // A recent one is current in both.
+    stored_check(&h, "French", "fixable", 60, None).await;
+    let list = h.app.send(common::get("/api/v1/items?limit=50").cookie(&cookie)).await.body;
+    assert_eq!(row(&list)["current"], json!(true));
+    let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
+    assert_eq!(d["item"]["release_check"]["current"], json!(true));
+}
