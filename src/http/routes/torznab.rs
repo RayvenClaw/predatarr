@@ -247,6 +247,19 @@ struct Ctx<'a> {
     blocked: std::sync::Arc<Vec<std::sync::Arc<crate::titles::service::Blocked>>>,
     /// What this request says about dubs (docs/specs/dub-availability.md).
     heard: Mutex<Heard>,
+    /// The season and episode an anime search's absolute number stands for (language-titles §7.2).
+    episode: Option<(u32, u32)>,
+}
+
+/// The season and episode of the library's episode an anime search names by its absolute number.
+async fn anime_episode(st: &AppState, instance_id: i64, query: &Query) -> Option<(u32, u32)> {
+    let number: i64 = plan::anime_number(query)?.parse().ok()?;
+    let tvdb: i64 = query.tvdbid.as_deref()?.parse().ok()?;
+    let found = crate::db::titles::episode_by_absolute(&st.db, instance_id, tvdb, number)
+        .await
+        .inspect_err(|e| tracing::warn!(error = %e, "reading an anime episode's number failed"))
+        .ok()??;
+    Some((u32::try_from(found.0).ok()?, u32::try_from(found.1).ok()?))
 }
 
 /// (media, season, language, profile, the rule that refuses it, release).
@@ -615,7 +628,8 @@ impl Ctx<'_> {
         let extras = match (local, item) {
             (Some(inst), Some(i)) if inst.expand && link.titles_expand => {
                 let caps = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<xml::Caps>(j).ok());
-                let mut plan = plan::extra_plan(titles.index.item(i), &query, caps.as_ref(), inst.max_extra);
+                let mut plan =
+                    plan::extra_plan(titles.index.item(i), &query, caps.as_ref(), inst.max_extra, self.episode);
                 // Sources switched off, and ones that never paid off on this link (spec §7.3).
                 plan.retain(|e| !st.titles.skips(instance_id, ix.id, &e.source));
                 plan
@@ -812,6 +826,7 @@ async fn api(
         expected,
         blocked: st.titles.blocked(instance_id).await,
         heard: Mutex::default(),
+        episode: anime_episode(&st, instance_id, &query).await,
     };
     let response = match entry {
         Entry::One(_) => {
@@ -837,6 +852,7 @@ pub async fn look_up(st: &AppState, instance_id: i64, query: Query) {
         expected: Expected::of(st, instance_id, &query).await,
         blocked: st.titles.blocked(instance_id).await,
         heard: Mutex::default(),
+        episode: anime_episode(st, instance_id, &query).await,
     };
     for torrent in [true, false] {
         match st.indexers.proxy_auth_combined(instance_id, torrent).await {

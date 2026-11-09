@@ -265,6 +265,19 @@ and `search` has none either (the plan degrades to renaming only).
 | 4 | `q = first title, marks dropped` | `ä ö ü ß å ø` title, and the budget allows more |
 | 5+ | best remaining `official` alias | only when `max_extra_queries` > 4 |
 
+**Anime searches keep their episode number** (built 2026-11-09). Sonarr searches an anime episode by
+id with the absolute number as the text and no season: `t=tvsearch&tvdbid=…&q=04` (unless the
+indexer's "Anime Standard Format Search" is on). Replacing `q` with a title used to drop the number,
+so every extra search asked for the newest releases of the whole series and older German episodes
+were never found. Such a query (id, no season or episode, `q` of 1 to 4 digits) now gets, per
+title, the season/episode form when the library knows which episode the number is (`q = title`,
+`season`/`ep` set, or `title S01E04` on plain search: German releases mostly use it), then the
+absolute form (`q = title 04`). Sonarr's `absoluteEpisodeNumber` is synced into
+`item.absolute_episode` (migration `0112`) for this; with no single episode of that number in the
+series only the absolute form is sent. Both forms count against `max_extra_queries` like any other
+entry, so the budget is unchanged: with the default 3, an anime search sends the first title's two
+forms and the next title's first.
+
 `max_extra_queries` (default 3) cuts the list. Queries whose normalised, indexer-token-equal text duplicates an
 earlier entry are dropped (`Dune` ≡ `dune`). **Budget rule:** expansion is skipped (plan = entry 0 only) when the
 indexer's remaining `queries_per_day` is below 20 % of its limit, or its breaker is open, so renaming-only

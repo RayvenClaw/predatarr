@@ -35,11 +35,32 @@ pub struct Extra {
 /// The text queries for `item`, best first, at most `max_extra`. The search the *arr sent is not
 /// in the list; it always runs first and unchanged.
 pub fn extra_queries(item: &ItemData, base: &Query, caps: Option<&Caps>, max_extra: usize) -> Vec<Query> {
-    extra_plan(item, base, caps, max_extra).into_iter().map(|e| e.query).collect()
+    extra_plan(item, base, caps, max_extra, None).into_iter().map(|e| e.query).collect()
 }
 
-/// [`extra_queries`], each with the source of the title it searches for.
-pub fn extra_plan(item: &ItemData, base: &Query, caps: Option<&Caps>, max_extra: usize) -> Vec<Extra> {
+/// The episode number of an anime search: Sonarr sends the absolute number as the text of an id
+/// search with no season (`t=tvsearch&tvdbid=…&q=04`). Digits only, at most four.
+pub fn anime_number(base: &Query) -> Option<&str> {
+    let q = base.q.as_deref()?;
+    let has_id = base.tvdbid.is_some() || base.tvmazeid.is_some() || base.imdbid.is_some() || base.tmdbid.is_some();
+    (base.mode == Mode::TvSearch
+        && has_id
+        && base.season.is_none()
+        && base.ep.is_none()
+        && (1..=4).contains(&q.len())
+        && q.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(q)
+}
+
+/// [`extra_queries`], each with the source of the title it searches for. `episode` is the season
+/// and episode an anime search's absolute number stands for, when the library knows it.
+pub fn extra_plan(
+    item: &ItemData,
+    base: &Query,
+    caps: Option<&Caps>,
+    max_extra: usize,
+    episode: Option<(u32, u32)>,
+) -> Vec<Extra> {
     if max_extra == 0 || !matches!(base.mode, Mode::Movie | Mode::TvSearch | Mode::Search) {
         return Vec::new();
     }
@@ -79,13 +100,35 @@ pub fn extra_plan(item: &ItemData, base: &Query, caps: Option<&Caps>, max_extra:
             continue;
         }
         seen.push(key);
-        if let Some(query) = text_query(base, mode, &t) {
-            out.push(Extra { query, source });
-        }
-        if out.len() >= max_extra {
-            break;
+        for query in forms(base, mode, &t, episode) {
+            out.push(Extra { query, source: source.clone() });
+            if out.len() >= max_extra {
+                return out;
+            }
         }
     }
+    out
+}
+
+/// The searches for one title. An anime search keeps its episode number, in the form German
+/// releases mostly use (`S01E04`, when the library knows which episode the number is) and in the
+/// absolute one (`<title> 04`): without it the title alone asks for the newest releases of the
+/// whole series, and older episodes are never found.
+fn forms(base: &Query, mode: Mode, title: &str, episode: Option<(u32, u32)>) -> Vec<Query> {
+    let Some(number) = anime_number(base) else {
+        return text_query(base, mode, title).into_iter().collect();
+    };
+    let mut out = Vec::new();
+    if let Some((season, ep)) = episode {
+        let mut standard = base.clone();
+        standard.q = None;
+        standard.season = Some(season.to_string());
+        standard.ep = Some(ep.to_string());
+        out.extend(text_query(&standard, mode, title));
+    }
+    let mut absolute = base.clone();
+    absolute.q = None;
+    out.extend(text_query_in(&absolute, mode, &format!("{title} {number}"), true));
     out
 }
 
@@ -95,6 +138,11 @@ fn clean(title: &str) -> String {
 
 /// `base` as a text search for `title`: ids dropped, season and episode kept.
 fn text_query(base: &Query, mode: Mode, title: &str) -> Option<Query> {
+    text_query_in(base, mode, title, false)
+}
+
+/// [`text_query`]; `bare`: a plain search without a season is fine (the title carries the number).
+fn text_query_in(base: &Query, mode: Mode, title: &str, bare: bool) -> Option<Query> {
     let mut q = base.clone();
     q.mode = mode;
     q.imdbid = None;
@@ -104,9 +152,14 @@ fn text_query(base: &Query, mode: Mode, title: &str) -> Option<Query> {
     q.rid = None;
     q.offset = 0;
     q.owner = Some(base.terms()).filter(|t| !t.is_empty());
+    // The title replaces what the *arr searched for; an anime search's number goes with it
+    // ([`forms`]), and the owner keeps the *arr's own terms.
     q.q = Some(title.to_owned());
     if base.mode == Mode::TvSearch && mode == Mode::Search {
         // Plain search has no season or episode parameter: put them in the text.
+        if bare && base.season.is_none() && base.ep.is_none() {
+            return Some(q);
+        }
         let season: u32 = base.season.as_deref()?.parse().ok()?;
         q.q = Some(match base.ep.as_deref().map(str::parse::<u32>) {
             Some(Ok(ep)) => format!("{title} S{season:02}E{ep:02}"),
@@ -295,5 +348,64 @@ mod tests {
             extra_queries(&it, &base("t=search&q=x"), None, 1)[0].q.as_ref().unwrap().chars().count()
                 <= MAX_QUERY_CHARS
         );
+    }
+
+    #[test]
+    fn an_anime_search_keeps_its_episode_number() {
+        let it = item("Attack on Titan", &["Angriff auf die Titanen"]);
+        let b = base("t=tvsearch&tvdbid=267440&q=04&cat=5070");
+        // Without the library's episode: the absolute number goes with every title.
+        let v = extra_queries(&it, &b, None, 3);
+        assert_eq!(texts(&v), vec!["Angriff auf die Titanen 04", "Attack on Titan 04"]);
+        for q in &v {
+            assert_eq!((q.season.as_deref(), q.ep.as_deref(), q.tvdbid.as_deref()), (None, None, None));
+        }
+        // With it, the SxxEyy form German releases use comes first, within the same budget.
+        let v = extra_plan(&it, &b, None, 3, Some((1, 4)));
+        let got: Vec<(String, Option<String>, Option<String>)> =
+            v.iter().map(|e| (e.query.q.clone().unwrap(), e.query.season.clone(), e.query.ep.clone())).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("Angriff auf die Titanen".to_owned(), Some("1".to_owned()), Some("4".to_owned())),
+                ("Angriff auf die Titanen 04".to_owned(), None, None),
+                ("Attack on Titan".to_owned(), Some("1".to_owned()), Some("4".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_anime_search_on_plain_search_puts_the_number_in_the_text() {
+        let it = item("Attack on Titan", &["Angriff auf die Titanen"]);
+        let b = base("t=tvsearch&tvdbid=267440&q=04&cat=5070");
+        let caps = Caps {
+            modes: vec![
+                CapsMode { name: "search".into(), params: vec!["q".into()] },
+                CapsMode { name: "tv-search".into(), params: vec!["tvdbid".into(), "season".into(), "ep".into()] },
+            ],
+            ..Caps::default()
+        };
+        let v = extra_plan(&it, &b, Some(&caps), 2, Some((1, 4)));
+        assert_eq!(
+            v.iter().map(|e| e.query.q.clone().unwrap()).collect::<Vec<_>>(),
+            vec!["Angriff auf die Titanen S01E04", "Angriff auf die Titanen 04"]
+        );
+        assert!(v.iter().all(|e| e.query.mode == Mode::Search));
+    }
+
+    #[test]
+    fn only_a_number_in_an_id_search_is_an_anime_episode() {
+        for q in ["t=tvsearch&tvdbid=1&q=04", "t=tvsearch&tvdbid=1&q=1234"] {
+            assert!(anime_number(&base(q)).is_some(), "{q}");
+        }
+        for q in [
+            "t=tvsearch&q=04",
+            "t=tvsearch&tvdbid=1&q=12345",
+            "t=tvsearch&tvdbid=1&q=Show",
+            "t=tvsearch&tvdbid=1&season=1&q=04",
+            "t=search&q=04",
+        ] {
+            assert!(anime_number(&base(q)).is_none(), "{q}");
+        }
     }
 }

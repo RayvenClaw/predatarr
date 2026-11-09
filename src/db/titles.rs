@@ -1239,3 +1239,28 @@ pub async fn yield_never_paid(
 pub async fn yield_trim_old(db: &SqlitePool, before_day: i64) -> Result<u64, sqlx::Error> {
     Ok(sqlx::query("DELETE FROM title_yield WHERE day < ?").bind(before_day).execute(db).await?.rows_affected())
 }
+
+/// The season and episode an anime search's absolute number stands for, in the series with this
+/// TVDB id: `None` unless exactly one episode has it.
+pub async fn episode_by_absolute(
+    db: &SqlitePool,
+    instance_id: i64,
+    tvdb: i64,
+    absolute: i64,
+) -> Result<Option<(i64, i64)>, sqlx::Error> {
+    let rows: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT season, episode FROM item
+         WHERE instance_id = ? AND tvdb_id = ? AND kind = 'episode' AND absolute_episode = ?
+           AND season IS NOT NULL AND episode IS NOT NULL
+         LIMIT 2",
+    )
+    .bind(instance_id)
+    .bind(tvdb)
+    .bind(absolute)
+    .fetch_all(db)
+    .await?;
+    Ok(match rows.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    })
+}

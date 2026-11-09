@@ -368,6 +368,8 @@ pub struct ItemRecord {
     pub series_arr_id: Option<i64>,
     pub season: Option<i64>,
     pub episode: Option<i64>,
+    /// An episode's number across the series (anime), when the *arr has one.
+    pub absolute_episode: Option<i64>,
     pub title: String,
     pub episode_title: Option<String>,
     pub year: Option<i64>,
@@ -568,12 +570,12 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
             "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
                                sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
                                tags_json, file_json, poster_path, added_at, air_date, audio_langs, sub_langs,
-                               quality_name, series_type, tmdb_id, tvdb_id, imdb_id, synced_at)
+                               quality_name, series_type, tmdb_id, tvdb_id, imdb_id, absolute_episode, synced_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                      -- A language set here wins over the *arr's (db::overrides).
                      COALESCE((SELECT o.original_lang FROM title_original o
                                WHERE o.instance_id = ? AND o.kind = ? AND o.arr_id = ?), ?),
-                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
                series_arr_id = excluded.series_arr_id, season = excluded.season, episode = excluded.episode,
                title = excluded.title, episode_title = excluded.episode_title, year = excluded.year,
@@ -584,19 +586,19 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
                air_date = excluded.air_date, audio_langs = excluded.audio_langs, sub_langs = excluded.sub_langs,
                quality_name = excluded.quality_name, series_type = excluded.series_type,
                tmdb_id = excluded.tmdb_id, tvdb_id = excluded.tvdb_id, imdb_id = excluded.imdb_id,
-               synced_at = excluded.synced_at
+               absolute_episode = excluded.absolute_episode, synced_at = excluded.synced_at
              WHERE (item.series_arr_id, item.season, item.episode, item.title, item.episode_title, item.year,
                     item.sort_title, item.monitored, item.available, item.quality_profile_id, item.original_lang,
                     item.original_lang_raw, item.tags_json, item.file_json, item.poster_path, item.added_at,
                     item.air_date, item.audio_langs, item.sub_langs, item.quality_name, item.series_type,
-                    item.tmdb_id, item.tvdb_id, item.imdb_id)
+                    item.tmdb_id, item.tvdb_id, item.imdb_id, item.absolute_episode)
                IS NOT (excluded.series_arr_id, excluded.season, excluded.episode, excluded.title,
                     excluded.episode_title, excluded.year, excluded.sort_title, excluded.monitored,
                     excluded.available, excluded.quality_profile_id, excluded.original_lang,
                     excluded.original_lang_raw, excluded.tags_json, excluded.file_json, excluded.poster_path,
                     excluded.added_at, excluded.air_date, excluded.audio_langs, excluded.sub_langs,
                     excluded.quality_name, excluded.series_type, excluded.tmdb_id, excluded.tvdb_id,
-                    excluded.imdb_id)",
+                    excluded.imdb_id, excluded.absolute_episode)",
         )
         .bind(instance_id)
         .bind(it.kind)
@@ -628,6 +630,7 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         .bind(it.ext.tmdb)
         .bind(it.ext.tvdb)
         .bind(&it.ext.imdb)
+        .bind(it.absolute_episode)
         .bind(now)
         .execute(bulk.conn().await?)
         .await?;

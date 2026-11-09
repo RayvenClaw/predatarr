@@ -605,6 +605,7 @@ pub(crate) fn series_records(
                 series_arr_id: Some(s.id),
                 season: Some(ep.season_number),
                 episode: Some(ep.episode_number),
+                absolute_episode: ep.absolute_episode_number.filter(|n| (1..=100_000).contains(n)),
                 title: s.title.clone(),
                 episode_title: ep.title,
                 year: s.year,

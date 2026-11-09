@@ -632,3 +632,88 @@ async fn a_group_left_out_for_a_title_is_dropped_for_that_title_only_until_it_is
     s.app.state.titles.forget_blocks();
     assert_eq!(titles_of(&s.api(RSS).await).len(), 4, "a block that ended is not applied");
 }
+
+/// The upstream searches that carried a `q`, with their season and episode.
+async fn text_searches_with_episode(server: &MockServer) -> Vec<(String, Option<String>, Option<String>)> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/api")
+        .filter_map(|r| {
+            let get = |n: &str| r.url.query_pairs().find(|(k, _)| k == n).map(|(_, v)| v.into_owned());
+            Some((get("q")?, get("season"), get("ep")))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_anime_search_keeps_its_episode_number_in_the_german_searches() {
+    let s = setup().await;
+    let (db, now) = (&s.app.state.db, predatarr::now());
+    sqlx::query("UPDATE instance SET kind = 'sonarr' WHERE id = ?").bind(s.instance).execute(db).await.unwrap();
+    let series = LibraryTitle {
+        kind: MediaKind::Series,
+        arr_id: 7,
+        tvdb_id: Some(267_440),
+        tmdb_id: None,
+        imdb_id: None,
+        title: "Attack on Titan".into(),
+        year: Some(2013),
+        original_lang: Some("Japanese".into()),
+        ..godfather()
+    };
+    tdb::replace_library(db, s.instance, &[series], now).await.unwrap();
+    let id: i64 = sqlx::query_scalar("SELECT id FROM media_title WHERE tvdb_id = 267440").fetch_one(db).await.unwrap();
+    let found = [FoundAlias {
+        media_id: id,
+        title: "Angriff auf die Titanen".into(),
+        role: "official",
+        region: Some("DE".into()),
+        lang: "de",
+    }];
+    tdb::replace_source_aliases(db, "imdb", &[id], &found, now).await.unwrap();
+    // Sonarr's episode 4 of the series is S01E04.
+    sqlx::query(
+        "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, absolute_episode, title,
+                           sort_title, monitored, available, tvdb_id, synced_at)
+         VALUES (?, 'episode', 70, 7, 1, 4, 4, 'Attack on Titan', 'attack on titan', 1, 1, 267440, ?)",
+    )
+    .bind(s.instance)
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into()],
+        ..InstanceSettings::default()
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    s.app.state.titles.rebuild().await.unwrap();
+
+    // Sonarr's anime search: the absolute number as the text, no season.
+    let r = s.api("t=tvsearch&cat=5070&extended=1&offset=0&limit=100&tvdbid=267440&q=04").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let one =
+        |q: &str, se: Option<&str>, ep: Option<&str>| (q.to_owned(), se.map(str::to_owned), ep.map(str::to_owned));
+    // The extra searches run side by side: their order is the indexer's.
+    let mut sent = text_searches_with_episode(&s.upstream).await;
+    sent.sort();
+    assert_eq!(
+        sent,
+        vec![
+            one("04", None, None),
+            one("Angriff auf die Titanen", Some("1"), Some("4")),
+            one("Angriff auf die Titanen 04", None, None),
+            one("Attack on Titan", Some("1"), Some("4")),
+        ],
+        "the German searches keep the episode, within the default budget of three"
+    );
+}

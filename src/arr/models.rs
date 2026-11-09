@@ -489,6 +489,9 @@ pub struct Episode {
     pub season_number: i64,
     #[serde(default)]
     pub episode_number: i64,
+    /// The episode's number across the whole series, which anime searches and releases use.
+    #[serde(default)]
+    pub absolute_episode_number: Option<i64>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
