@@ -5,6 +5,7 @@ import { ShownError } from "../../api/client";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import type { Ready, Supported } from "./codec";
+import { loadOrigin, saveOrigin } from "./origin";
 import { savePosition } from "./resume";
 import { progress } from "./steps.fixture";
 import type { StreamInfo } from "./stream";
@@ -152,6 +153,7 @@ const deletes = (api: ReturnType<typeof mockApi>) => api.find("DELETE", "/stream
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -191,6 +193,53 @@ describe("preparing and failing", () => {
       "/indexers/search",
     );
     expect(document.querySelector("video")).toBeNull();
+  });
+
+  it("tries another copy from the search the stream came from", async () => {
+    const search = "a".repeat(32);
+    saveOrigin("s1", { search, row: 4, tried: [1] });
+    const failed = info("failed", undefined, { code: "incomplete", message: "Gone." });
+    const next = { ...info("probing"), id: "s2" };
+    const api = mockApi({
+      "GET /stream/{id}": (_c, p) => ({ status: 200, body: p.id === "s2" ? next : failed }),
+      "DELETE /stream/{id}": { status: 204 },
+      "POST /stream/{id}/detach": { status: 204 },
+      "POST /stream/{id}/another": { status: 200, body: { stream: next, row: 9 } },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    await userEvent.click(await screen.findByRole("button", { name: "Try another copy" }));
+    await waitFor(() => expect(currentLocation()).toBe("/watch/s2"));
+    expect(api.find("POST", "/stream/s1/another")[0]?.body).toEqual({ search, row: 4, tried: [1] });
+    // The next one remembers both rows as tried.
+    expect(loadOrigin("s2")).toEqual({ search, row: 9, tried: [1, 4] });
+  });
+
+  it("offers no other copy for a stream not started from a search", async () => {
+    setup(info("failed", undefined, { code: "x", message: "No." }));
+    expect(await screen.findByText("This release cannot be streamed")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try another copy" })).toBeNull();
+  });
+
+  it("says when no other copy could be found", async () => {
+    saveOrigin("s1", { search: "b".repeat(32), row: 0, tried: [] });
+    mockApi({
+      "GET /stream/{id}": {
+        status: 200,
+        body: info("failed", undefined, { code: "x", message: "No." }),
+      },
+      "DELETE /stream/{id}": { status: 204 },
+      "POST /stream/{id}/detach": { status: 204 },
+      "POST /stream/{id}/another": {
+        status: 404,
+        body: apiError(
+          "no_other_copy",
+          "No other copy of this film or episode in the search could be streamed.",
+        ),
+      },
+    });
+    renderPage(<WatchPage supported={yes} />, { path: "/watch/s1", route: "/watch/:id" });
+    await userEvent.click(await screen.findByRole("button", { name: "Try another copy" }));
+    expect(await screen.findByText(/No other copy of this film or episode/)).toBeTruthy();
   });
 
   it("shows where a failed stream stopped, what it found and the code", async () => {

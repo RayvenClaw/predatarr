@@ -124,6 +124,17 @@ pub struct Row {
     pub freeleech: bool,
     pub download: Option<String>,
     pub parsed: ParsedRelease,
+    /// A digest of the title's words: rows with the same one (and protocol and size) are one release
+    /// on several indexers (`merge`).
+    pub same: u64,
+}
+
+/// The digest of a title's words (`elsewhere::words`): `Some.Movie.2020` and `Some Movie 2020` agree.
+pub fn same_key(title: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    crate::indexers::elsewhere::words(title).hash(&mut h);
+    h.finish()
 }
 
 /// Title for text search: lower case, `.`, `_`, `-` and every kind of space as one space.
@@ -246,6 +257,7 @@ pub fn to_row(indexer: usize, r: Release, download: Option<String>) -> Row {
         download,
         categories: r.categories,
         parsed,
+        same: same_key(&title),
         title,
     }
 }
@@ -342,6 +354,8 @@ pub struct Params {
     pub offset: usize,
     pub limit: usize,
     pub filters: Filters,
+    /// One row per release: its copies on other indexers go with it (`Outcome::copies`).
+    pub merge: bool,
 }
 
 fn list(v: &Option<String>) -> Result<Option<Vec<String>>, &'static str> {
@@ -425,7 +439,7 @@ impl Params {
             },
             tags: set(&q.tag)?,
         };
-        Ok(Params { text, sort, dir, offset: q.offset.unwrap_or(0), limit, filters })
+        Ok(Params { text, sort, dir, offset: q.offset.unwrap_or(0), limit, filters, merge: q.merge == Some(true) })
     }
 }
 
@@ -561,6 +575,37 @@ pub struct Outcome {
     /// Row positions of the page.
     pub page: Vec<u32>,
     pub facets: SearchFacets,
+    /// With `merge`: per row of the page, the other rows that are the same release.
+    pub copies: HashMap<u32, Vec<u32>>,
+}
+
+/// Folds copies of one release into the first of them: the same title words, the same protocol, a
+/// size within the tolerance of `elsewhere`, each on another indexer. `matched` is in row order,
+/// so the first copy found stays and keeps its place.
+fn merge_copies(rows: &[Row], metas: &[IndexerMeta], matched: Vec<u32>) -> (Vec<u32>, HashMap<u32, Vec<u32>>) {
+    let mut firsts: HashMap<(u64, &str), Vec<u32>> = HashMap::new();
+    let mut copies: HashMap<u32, Vec<u32>> = HashMap::new();
+    let mut kept = Vec::with_capacity(matched.len());
+    for i in matched {
+        let Some(r) = rows.get(i as usize) else { continue };
+        let protocol = metas.get(r.indexer).map_or("", |m| m.protocol.as_str());
+        let firsts = firsts.entry((r.same, protocol)).or_default();
+        let home = firsts.iter().copied().find(|&f| {
+            let Some(first) = rows.get(f as usize) else { return false };
+            let others = copies.get(&f).map_or(&[][..], Vec::as_slice);
+            crate::indexers::elsewhere::sizes_match(first.size, r.size)
+                && first.indexer != r.indexer
+                && others.iter().all(|&o| rows.get(o as usize).is_none_or(|o| o.indexer != r.indexer))
+        });
+        match home {
+            Some(f) => copies.entry(f).or_default().push(i),
+            None => {
+                firsts.push(i);
+                kept.push(i);
+            }
+        }
+    }
+    (kept, copies)
 }
 
 #[derive(Default)]
@@ -736,6 +781,8 @@ pub fn run(rows: &[Row], metas: &[IndexerMeta], p: &Params) -> Outcome {
         }
     }
 
+    let (mut matched, mut copies) =
+        if p.merge { merge_copies(rows, metas, matched) } else { (matched, HashMap::new()) };
     let n = matched.len();
     let (key, dir) = (p.sort, p.dir);
     // Only the rows up to the end of the page need their order: pick them in linear time, sort those.
@@ -771,7 +818,8 @@ pub fn run(rows: &[Row], metas: &[IndexerMeta], p: &Params) -> Outcome {
         ),
         tags: facet(t.tags.iter().map(|(v, c)| ((*v).to_owned(), (*v).to_owned(), *c)), Some(MAX_GROUP_FACETS)),
     };
-    Outcome { matched: n, page, facets }
+    copies.retain(|k, _| page.contains(k));
+    Outcome { matched: n, page, facets, copies }
 }
 
 /// A row as the API shows it.
@@ -803,6 +851,7 @@ pub fn to_release(id: u32, r: &Row, metas: &[IndexerMeta]) -> SearchRelease {
         tags: r.tags.clone(),
         download: r.download.clone(),
         parsed: r.parsed.clone(),
+        copies: Vec::new(),
     }
 }
 
@@ -1492,6 +1541,7 @@ mod tests {
             freeleech: false,
             download: None,
             parsed,
+            same: same_key(title),
         })
     }
 
@@ -1633,6 +1683,47 @@ mod tests {
         assert_eq!(titles(&r, &params(|q| q.q = s("DUNE -2160p"))), ["Dune.1984.720p.BluRay"]);
         assert_eq!(titles(&r, &params(|q| q.q = s("nothing"))).len(), 0);
         assert_eq!(titles(&r, &params(|q| q.q = s("-dune"))), ["Other.2160p"]);
+    }
+
+    // ---- merging copies ----
+
+    #[test]
+    fn copies_of_one_release_on_several_indexers_become_one_row() {
+        let metas = vec![
+            IndexerMeta::new(10, "Alpha", "usenet"),
+            IndexerMeta::new(20, "Beta", "usenet"),
+            IndexerMeta::new(30, "Gamma", "torrent"),
+            IndexerMeta::new(40, "Delta", "usenet"),
+        ];
+        let r = rows(vec![
+            b("Some.Movie.2020.1080p.WEB-GRP").ix(0).size(1_000_000),
+            b("Some Movie 2020 1080p WEB GRP").ix(1).size(1_010_000),
+            b("Some.Movie.2020.1080p.WEB-GRP").ix(2).size(1_000_000),
+            b("Some.Movie.2020.1080p.WEB-GRP").ix(3).size(2_000_000),
+            b("Some.Movie.2020.1080p.WEB-GRP").ix(0).size(1_000_000),
+            b("Other.2020").ix(1),
+        ]);
+        let plain = run(&r, &metas, &params(|_| ()));
+        assert_eq!(plain.matched, 6);
+        assert!(plain.copies.is_empty(), "without merge nothing is folded");
+        let out = run(&r, &metas, &params(|q| q.merge = Some(true)));
+        // Row 1 joins row 0 (another indexer, the same words, 1 % apart). Row 2 is a torrent, row 3
+        // twice the size, and row 4 the same indexer again: each another release.
+        assert_eq!(out.matched, 5);
+        assert_eq!(out.copies.get(&0), Some(&vec![1]));
+        assert!(!out.page.contains(&1));
+        assert_eq!(out.page.len(), 5);
+        // A filter that drops the first copy leaves the other one alone in its place.
+        let only_beta = run(
+            &r,
+            &metas,
+            &params(|q| {
+                q.merge = Some(true);
+                q.indexer = s("20");
+            }),
+        );
+        assert_eq!(only_beta.matched, 2);
+        assert!(only_beta.copies.is_empty());
     }
 
     // ---- filters ----

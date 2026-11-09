@@ -52,6 +52,7 @@ vi.mock("@videojs/react", async () => {
     selectTime: "time",
     selectPlayback: "playback",
     selectControls: "controls",
+    selectError: "error",
     selectPlaybackRate: "rate",
     selectTextTrack: "tracks",
     selectSource: "source",
@@ -964,5 +965,98 @@ describe("the picture shader menu", () => {
     setup();
     await user.click((await open(user)).getByRole("menuitemradio", { name: "Deband" }));
     expect(await screen.findByText("Shader off: it could not start.")).toBeTruthy();
+  });
+});
+
+describe("recovering from errors (§12.8)", () => {
+  // The lock screen tests above leave navigator.mediaSession in place.
+  beforeEach(() => {
+    vi.stubGlobal("MediaMetadata", vi.fn());
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  type Handler = (e: string, data: unknown) => void;
+  /** An adapter as Video.js hands it to `mediaRef`, with an engine the test raises events on. */
+  function adapter() {
+    const handlers = new Map<string, Handler[]>();
+    const engine = {
+      levels: [{ fragmentError: 3 }],
+      url: "u",
+      media: { currentTime: 42 },
+      on: (e: string, fn: Handler) => handlers.set(e, [...(handlers.get(e) ?? []), fn]),
+      off: (e: string, fn: Handler) =>
+        handlers.set(
+          e,
+          (handlers.get(e) ?? []).filter((h) => h !== fn),
+        ),
+      startLoad: vi.fn(),
+      loadSource: vi.fn(),
+      recoverMediaError: vi.fn(),
+      swapAudioCodec: vi.fn(),
+    };
+    const target = Object.assign(new EventTarget(), { engine });
+    const emit = (e: string, data: object) => (handlers.get(e) ?? []).forEach((h) => h(e, data));
+    return { target, engine, emit };
+  }
+  const mediaRef = () =>
+    (player.video.mock.lastCall?.[0] as { mediaRef: (a: unknown) => void } | undefined)?.mediaRef ??
+    (() => {
+      throw new Error("no player");
+    });
+
+  it("gives hls.js Usenet-length segment retries", () => {
+    setup();
+    const policy = given().hls.fragLoadPolicy as { default: { maxTimeToFirstByteMs: number } };
+    expect(policy.default.maxTimeToFirstByteMs).toBeGreaterThanOrEqual(60_000);
+  });
+
+  it("says Reconnecting over a fatal segment error, and loads again where it stopped", () => {
+    vi.useFakeTimers();
+    try {
+      setup();
+      const a = adapter();
+      act(() => mediaRef()(a.target));
+      act(() =>
+        a.emit("hlsError", {
+          type: "networkError",
+          details: "fragLoadError",
+          fatal: true,
+          response: { code: 502 },
+        }),
+      );
+      expect(screen.getByRole("status").textContent).toContain("Reconnecting…");
+      act(() => vi.advanceTimersByTime(2_000));
+      expect(a.engine.startLoad).toHaveBeenCalledWith(42);
+      act(() => a.emit("hlsFragBuffered", { frag: { type: "main" } }));
+      expect(screen.queryByText("Reconnecting…")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("follows the engine a new source makes", () => {
+    setup();
+    const a = adapter();
+    act(() => mediaRef()(a.target));
+    const second = adapter();
+    a.target.engine = second.engine;
+    act(() => {
+      a.target.dispatchEvent(new Event("loadstart"));
+    });
+    act(() =>
+      second.emit("hlsError", { type: "networkError", details: "fragLoadError", fatal: false }),
+    );
+    expect(screen.getByRole("status").textContent).toContain("Reconnecting…");
+  });
+
+  it("closes Video.js's error dialog while it reconnects", () => {
+    const dismissError = vi.fn();
+    player.reset(freshState({ error: { error: { message: "x" }, dismissError } }));
+    setup();
+    const a = adapter();
+    act(() => mediaRef()(a.target));
+    act(() => a.emit("hlsError", { type: "networkError", details: "fragLoadError", fatal: false }));
+    expect(dismissError).toHaveBeenCalled();
   });
 });

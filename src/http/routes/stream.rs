@@ -58,6 +58,46 @@ pub struct StartIn {
     pub indexer: i64,
     /// The release's token from the search result (the same one the download link carries).
     pub token: String,
+    /// Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the
+    /// first one's file cannot be fetched. At most 4.
+    #[serde(default)]
+    pub alternates: Vec<StartCopy>,
+}
+
+/// Another indexer's copy of the release to start.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartCopy {
+    pub indexer: i64,
+    pub token: String,
+}
+
+/// Copies a start may fall back on.
+const MAX_ALTERNATES: usize = 4;
+
+/// A release file to fetch: the indexer, its link and its title.
+pub(super) type Source = (IndexerRow, String, Option<String>);
+
+/// The Usenet indexer and link behind a search token, `None` when either is gone or not Usenet.
+pub(super) async fn usenet_source(st: &AppState, indexer: i64, token: &str) -> Result<Option<Source>, ApiError> {
+    if token.is_empty() || token.len() > MAX_TOKEN {
+        return Err(ApiError::INVALID_REQUEST);
+    }
+    let Some(link) = st.indexers.open_manual_link(indexer, token) else { return Ok(None) };
+    let Some(ix) = indexer_db::get(&st.db, indexer).await? else { return Ok(None) };
+    Ok((ix.protocol == "usenet").then_some((ix, link.url, link.title)))
+}
+
+/// The first of `sources` whose file arrives and reads as an NZB; the last failure otherwise.
+async fn fetch_first(st: AppState, sources: Vec<Source>) -> Result<Fetched, StreamFailure> {
+    let mut last = StreamFailure::new("nzb_unreachable", "The indexer did not deliver the release file.");
+    for (ix, url, title) in sources {
+        match fetch_nzb(st.clone(), ix, url, title).await {
+            Ok(f) => return Ok(f),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -257,7 +297,7 @@ pub async fn start_stream(
     ApiJson(body): ApiJson<StartIn>,
 ) -> Result<Json<StreamInfo>, ApiError> {
     let indexer_id = valid_id(body.indexer)?;
-    if body.token.is_empty() || body.token.len() > MAX_TOKEN {
+    if body.token.is_empty() || body.token.len() > MAX_TOKEN || body.alternates.len() > MAX_ALTERNATES {
         return Err(ApiError::INVALID_REQUEST);
     }
     let link = st.indexers.open_manual_link(indexer_id, &body.token).ok_or(ApiError::NOT_FOUND)?;
@@ -267,12 +307,22 @@ pub async fn start_stream(
         return Err(ApiError::invalid("Only Usenet releases can be streamed."));
     }
     // One stream per release and user: the same release again joins the running one.
-    let key = {
-        let digest = crate::secrets::sha256(url.as_bytes());
-        format!("{indexer_id}:{}", crate::hex::encode(digest))
-    };
-    let session = begin(&st, &p, indexer_id, &key, fetch_nzb(st.clone(), ix, url, title)).await?;
+    let key = session_key(indexer_id, &url);
+    let mut sources = vec![(ix, url, title)];
+    // Copies whose link expired or that are not Usenet are left out, not refused: the first decides.
+    for alt in &body.alternates {
+        if let Some(source) = usenet_source(&st, valid_id(alt.indexer)?, &alt.token).await? {
+            sources.push(source);
+        }
+    }
+    let session = begin(&st, &p, indexer_id, &key, fetch_first(st.clone(), sources)).await?;
     Ok(Json(info_of(&st, &session).await?))
+}
+
+/// The registry key of a stream of the release behind `url` on indexer `indexer_id`.
+pub(super) fn session_key(indexer_id: i64, url: &str) -> String {
+    let digest = crate::secrets::sha256(url.as_bytes());
+    format!("{indexer_id}:{}", crate::hex::encode(digest))
 }
 
 /// The session `id` of this principal, or 404.

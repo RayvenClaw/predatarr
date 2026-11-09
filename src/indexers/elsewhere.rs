@@ -67,14 +67,17 @@ pub fn same(want: &Wanted<'_>, r: &Release) -> bool {
     if words(want.title) != words(attr(r, "predatarr_original_title").unwrap_or(&r.title)) {
         return false;
     }
-    match want.size {
-        Some(size) if size > 0 && r.size > 0 => {
-            let (a, b) = (size as f64, r.size as f64);
-            (a - b).abs() <= a.max(b) * SIZE_TOLERANCE
-        }
-        // Without a size on either side the title alone decides: it names one post.
-        _ => true,
+    want.size.is_none_or(|size| sizes_match(size, r.size))
+}
+
+/// Whether two sizes of a post are the same post's, within [`SIZE_TOLERANCE`]. Without a size on
+/// either side (0) the title alone decides: it names one post.
+pub fn sizes_match(a: u64, b: u64) -> bool {
+    if a == 0 || b == 0 {
+        return true;
     }
+    let (a, b) = (a as f64, b as f64);
+    (a - b).abs() <= a.max(b) * SIZE_TOLERANCE
 }
 
 #[cfg(test)]

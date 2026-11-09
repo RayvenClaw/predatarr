@@ -195,6 +195,20 @@ pub struct SearchRelease {
     pub download: Option<String>,
     /// What the title says.
     pub parsed: ParsedRelease,
+    /// With `merge`: the same release on other indexers (same title words, protocol and size),
+    /// in the order they were found. Empty otherwise.
+    pub copies: Vec<SearchCopy>,
+}
+
+/// Another indexer's copy of a merged release.
+#[derive(Serialize, ToSchema)]
+pub struct SearchCopy {
+    /// The row's number within the search.
+    pub id: u32,
+    pub indexer_id: i64,
+    pub indexer: String,
+    /// Like `SearchRelease::download`.
+    pub download: Option<String>,
 }
 
 /// One choice of a facet and how many releases have it.
@@ -364,6 +378,9 @@ pub struct ReleasesQuery {
     pub max_download_factor: Option<f64>,
     /// The indexer's tags, any of them.
     pub tag: Option<String>,
+    /// `true`: one row per release, its copies on other indexers listed with it (`copies`);
+    /// `matched` then counts releases. Facets still count every copy.
+    pub merge: Option<bool>,
 }
 
 /// The ids a search names, digits only (an IMDb id without its `tt`).
@@ -563,7 +580,7 @@ async fn chosen(st: &AppState, ids: &[i64]) -> Result<Vec<IndexerRow>, ApiError>
 }
 
 /// A search id is 32 lowercase hex digits; anything else is not one.
-fn valid_search_id(id: &str) -> bool {
+pub(super) fn valid_search_id(id: &str) -> bool {
     crate::secrets::is_lower_hex(id, 32)
 }
 
@@ -683,7 +700,28 @@ pub async fn search_releases(
     let releases = out
         .page
         .iter()
-        .filter_map(|&i| rows.get(i as usize).map(|r| search_store::to_release(i, r, &search.metas)))
+        .filter_map(|&i| {
+            let mut release = search_store::to_release(i, rows.get(i as usize)?, &search.metas);
+            release.copies = out
+                .copies
+                .get(&i)
+                .map(|c| {
+                    c.iter()
+                        .filter_map(|&j| {
+                            let r = rows.get(j as usize)?;
+                            let meta = search.metas.get(r.indexer)?;
+                            Some(SearchCopy {
+                                id: j,
+                                indexer_id: meta.id,
+                                indexer: meta.name.clone(),
+                                download: r.download.clone(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(release)
+        })
         .collect();
     Ok(Json(SearchPage {
         total: rows.len(),

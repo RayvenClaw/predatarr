@@ -3038,6 +3038,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/{id}/another": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Swaps the stream for another release of the same film or episode from its search, checked for
+         *     completeness first. The old stream stops only once a new one starts.
+         */
+        post: operations["another_copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/{id}/browse": {
         parameters: {
             query?: never;
@@ -4057,6 +4077,26 @@ export interface components {
         AlternativeTrace: {
             clauses: components["schemas"]["ClauseTrace"][];
             result: components["schemas"]["Tri"];
+        };
+        AnotherIn: {
+            /**
+             * Format: int32
+             * @description The row of that search that is playing or failed.
+             */
+            row: number;
+            /** @description The search the stream was started from (`POST /search`). */
+            search: string;
+            /** @description Rows already tried for this film or episode; their copies are skipped too. */
+            tried?: number[];
+        };
+        AnotherOut: {
+            /**
+             * Format: int32
+             * @description The row of the search it plays.
+             */
+            row: number;
+            /** @description The new stream; the old one is stopped. */
+            stream: components["schemas"]["StreamInfo"];
         };
         /** @description One source's answer: a TVDB series and, if known, the season. */
         Answer: {
@@ -9225,6 +9265,11 @@ export interface components {
             max_download_factor?: number | null;
             /** Format: int64 */
             max_size?: number | null;
+            /**
+             * @description `true`: one row per release, its copies on other indexers listed with it (`copies`);
+             *     `matched` then counts releases. Facets still count every copy.
+             */
+            merge?: boolean | null;
             /** Format: int64 */
             min_grabs?: number | null;
             /** Format: int64 */
@@ -9664,6 +9709,19 @@ export interface components {
         Scheme: "http" | "https" | "socks5" | "socks5h" | "wireguard" | "openvpn";
         /** @enum {string} */
         Sdh: "include" | "exclude";
+        /** @description Another indexer's copy of a merged release. */
+        SearchCopy: {
+            /** @description Like `SearchRelease::download`. */
+            download?: string | null;
+            /**
+             * Format: int32
+             * @description The row's number within the search.
+             */
+            id: number;
+            indexer: string;
+            /** Format: int64 */
+            indexer_id: number;
+        };
         /** @description The facets, each counted over the releases that pass every filter except its own. */
         SearchFacets: {
             audios: components["schemas"]["FacetValue"][];
@@ -9739,6 +9797,11 @@ export interface components {
             categories: number[];
             /** @description `movies`, `tv`, `audio`, `pc`, `console`, `xxx`, `books` or `other`, from the main category. */
             category?: string | null;
+            /**
+             * @description With `merge`: the same release on other indexers (same title words, protocol and size),
+             *     in the order they were found. Empty otherwise.
+             */
+            copies: components["schemas"]["SearchCopy"][];
             /**
              * @description Path of `/api/v1/search/download/{indexer}/{token}` for the release file, valid 24 h;
              *     `null` when no link could be made.
@@ -10128,7 +10191,18 @@ export interface components {
             resolved: number;
             sources: components["schemas"]["SourceOut"][];
         };
+        /** @description Another indexer's copy of the release to start. */
+        StartCopy: {
+            /** Format: int64 */
+            indexer: number;
+            token: string;
+        };
         StartIn: {
+            /**
+             * @description Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the
+             *     first one's file cannot be fetched. At most 4.
+             */
+            alternates?: components["schemas"]["StartCopy"][];
             /**
              * Format: int64
              * @description The indexer the release came from (`/search`).
@@ -18969,6 +19043,58 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    another_copy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnotherIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnotherOut"];
+                };
+            };
+            /** @description The release's name says no film or episode */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The stream or the search is gone, or no other copy could be used */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The stream limit is reached */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -38,6 +38,7 @@ pub mod retention;
 pub mod search;
 pub mod sendto;
 pub mod stream;
+pub mod stream_another;
 pub mod stream_files;
 pub mod stream_own;
 pub mod stream_status;

@@ -36,6 +36,7 @@ import { FileBrowser } from "./Files";
 import { LangSettings } from "./LangSettings";
 import { loadPrefs, preferredAudio } from "./langPrefs";
 import { NextUp } from "./NextUp";
+import { loadOrigin, movedOn, saveOrigin, type Origin } from "./origin";
 import { SubtitleTuner } from "./SubtitleTuner";
 import { loadDelay, loadLook, saveDelay, saveLook, useSubtitleTuning } from "./subtitleTuning";
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
@@ -294,12 +295,58 @@ function PasswordForm({ info }: { info: StreamInfo }) {
   );
 }
 
+/**
+ * "Try another copy" (§42): the next release of the same film or episode in the search this stream
+ * came from, checked for completeness on the server, replaces this one.
+ */
+function AnotherCopy({ info }: { info: StreamInfo }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const from = useMemo(() => loadOrigin(info.id), [info.id]);
+  const another = useMutation({
+    mutationFn: (o: Origin) =>
+      unwrap(
+        api.POST("/api/v1/stream/{id}/another", {
+          params: { path: { id: info.id } },
+          body: { search: o.search, row: o.row, tried: o.tried },
+        }),
+      ),
+    onSuccess: (out, o) => {
+      saveOrigin(out.stream.id, movedOn(o, out.row));
+      queryClient.setQueryData(streamKey(out.stream.id), out.stream);
+      void navigate(`/watch/${encodeURIComponent(out.stream.id)}`, { replace: true });
+    },
+  });
+  if (!from) return null;
+  return (
+    <>
+      <Button variant="primary" busy={another.isPending} onClick={() => another.mutate(from)}>
+        Try another copy
+      </Button>
+      {another.isPending && (
+        <p role="status" className={s.meta}>
+          Looking for another release of it and checking that your providers have it…
+        </p>
+      )}
+      {another.error && <ErrorText error={another.error} />}
+    </>
+  );
+}
+
 /** Why it failed, and the step it stopped in. The way back stays above the list. */
 function Failed({ info }: { info: StreamInfo }) {
   const { library } = useOrigin();
   return (
     <>
-      <EmptyState title="This release cannot be streamed" action={<BackLink />}>
+      <EmptyState
+        title="This release cannot be streamed"
+        action={
+          <div className={s.actions}>
+            {!library && <AnotherCopy info={info} />}
+            <BackLink />
+          </div>
+        }
+      >
         {info.failure?.message ?? "It could not be prepared."}
       </EmptyState>
       <PasswordForm info={info} />

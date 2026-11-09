@@ -10582,6 +10582,76 @@
         }
       }
     },
+    "/api/v1/stream/{id}/another": {
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Swaps the stream for another release of the same film or episode from its search, checked for\ncompleteness first. The old stream stops only once a new one starts.",
+        "operationId": "another_copy",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnotherIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnotherOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The release's name says no film or episode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The stream or the search is gone, or no other copy could be used",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The stream limit is reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/browse": {
       "post": {
         "tags": [
@@ -13705,6 +13775,54 @@
           },
           "result": {
             "$ref": "#/components/schemas/Tri"
+          }
+        }
+      },
+      "AnotherIn": {
+        "type": "object",
+        "required": [
+          "search",
+          "row"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The row of that search that is playing or failed.",
+            "minimum": 0
+          },
+          "search": {
+            "type": "string",
+            "description": "The search the stream was started from (`POST /search`)."
+          },
+          "tried": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Rows already tried for this film or episode; their copies are skipped too."
+          }
+        },
+        "additionalProperties": false
+      },
+      "AnotherOut": {
+        "type": "object",
+        "required": [
+          "stream",
+          "row"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The row of the search it plays.",
+            "minimum": 0
+          },
+          "stream": {
+            "$ref": "#/components/schemas/StreamInfo",
+            "description": "The new stream; the old one is stopped."
           }
         }
       },
@@ -27045,6 +27163,13 @@
             "format": "int64",
             "minimum": 0
           },
+          "merge": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true`: one row per release, its copies on other indexers listed with it (`copies`);\n`matched` then counts releases. Facets still count every copy."
+          },
           "min_grabs": {
             "type": [
               "integer",
@@ -28136,6 +28261,37 @@
           "exclude"
         ]
       },
+      "SearchCopy": {
+        "type": "object",
+        "description": "Another indexer's copy of a merged release.",
+        "required": [
+          "id",
+          "indexer_id",
+          "indexer"
+        ],
+        "properties": {
+          "download": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Like `SearchRelease::download`."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The row's number within the search.",
+            "minimum": 0
+          },
+          "indexer": {
+            "type": "string"
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "SearchFacets": {
         "type": "object",
         "description": "The facets, each counted over the releases that pass every filter except its own.",
@@ -28362,7 +28518,8 @@
           "categories",
           "freeleech",
           "tags",
-          "parsed"
+          "parsed",
+          "copies"
         ],
         "properties": {
           "categories": {
@@ -28379,6 +28536,13 @@
               "null"
             ],
             "description": "`movies`, `tv`, `audio`, `pc`, `console`, `xxx`, `books` or `other`, from the main category."
+          },
+          "copies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchCopy"
+            },
+            "description": "With `merge`: the same release on other indexers (same title words, protocol and size),\nin the order they were found. Empty otherwise."
           },
           "download": {
             "type": [
@@ -29365,6 +29529,24 @@
           }
         }
       },
+      "StartCopy": {
+        "type": "object",
+        "description": "Another indexer's copy of the release to start.",
+        "required": [
+          "indexer",
+          "token"
+        ],
+        "properties": {
+          "indexer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "StartIn": {
         "type": "object",
         "required": [
@@ -29372,6 +29554,13 @@
           "token"
         ],
         "properties": {
+          "alternates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StartCopy"
+            },
+            "description": "Other indexers' copies of the same release (`SearchRelease::copies`), tried in order when the\nfirst one's file cannot be fetched. At most 4."
+          },
           "indexer": {
             "type": "integer",
             "format": "int64",

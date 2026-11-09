@@ -5,6 +5,7 @@
  */
 import {
   selectControls,
+  selectError,
   selectPlayback,
   selectPlaybackRate,
   selectSource,
@@ -24,6 +25,7 @@ import { addedHere } from "./subtitleFiles";
 import { useDismiss } from "./useDismiss";
 import { chooseSubtitle, lang2, loadPrefs, rememberSubtitle, savePrefs } from "./langPrefs";
 import { savePosition, sharePosition, WATCHED_AT } from "./resume";
+import type { Status } from "./recovery";
 import { ShaderMenu } from "./ShaderMenu";
 import { OFF as SHADER_OFF, type Choice } from "./shaders/catalogue";
 import s from "./Watch.module.css";
@@ -151,6 +153,7 @@ export function PlayerExtras({
   shader = SHADER_OFF,
   onShader,
   shaderNote,
+  recovery = "ok",
 }: {
   /** The stream, for its image subtitles. */
   id: string;
@@ -171,6 +174,8 @@ export function PlayerExtras({
   onShader?: (choice: Choice) => void;
   /** Why the shader turned itself off. */
   shaderNote?: string | null;
+  /** Whether the player is getting back on its feet after an error (§12.8), or gave up. */
+  recovery?: Status;
 }) {
   const time = usePlayer(selectTime);
   const playback = usePlayer(selectPlayback);
@@ -178,6 +183,7 @@ export function PlayerExtras({
   const rate = usePlayer(selectPlaybackRate);
   const tracks = usePlayer(selectTextTrack);
   const source = usePlayer(selectSource);
+  const error = usePlayer(selectError);
   const [menuOpen, setMenuOpen] = useState(false);
   const [picturesOpen, setPicturesOpen] = useState(false);
   const [castOpen, setCastOpen] = useState(false);
@@ -272,6 +278,14 @@ export function PlayerExtras({
       return;
     return lock();
   }, [menuOpen, picturesOpen, castOpen, chaptersOpen, filesOpen, shaderOpen, lock]);
+
+  // An error being recovered from is not the viewer's business: no dialog over the film. Only one
+  // that comes before the recovery could take it in hand (a race at the very start) gets here.
+  const failure = error?.error;
+  const dismiss = error?.dismissError;
+  useEffect(() => {
+    if (recovery === "reconnecting" && failure) dismiss?.();
+  }, [recovery, failure, dismiss]);
 
   // After an audio switch: the speed and the caption track come back with the new source.
   const canPlay = source?.canPlay ?? false;
@@ -448,7 +462,23 @@ export function PlayerExtras({
           {shaderNote}
         </p>
       )}
-      {playback?.waiting && !paused && (
+      {recovery === "reconnecting" && (
+        <p role="status" className={s.waiting}>
+          Reconnecting…
+          <span className={s.waitNote}>
+            {waitNote ?? "The film carries on from here once the stream answers again."}
+          </span>
+        </p>
+      )}
+      {recovery === "failed" && (
+        <p role="alert" className={s.waiting}>
+          Playback stopped
+          <span className={s.waitNote}>
+            This browser could not decode this part of the video. Reload the page to try again.
+          </span>
+        </p>
+      )}
+      {recovery === "ok" && playback?.waiting && !paused && (
         <p role="status" className={s.waiting}>
           Waiting for Usenet…
           {waitNote && <span className={s.waitNote}>{waitNote}</span>}

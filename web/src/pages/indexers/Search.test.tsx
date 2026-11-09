@@ -62,6 +62,7 @@ function release(over: Partial<FoundRelease> = {}): FoundRelease {
       languages: ["german"],
       flags: [],
     },
+    copies: [],
     ...over,
   };
 }
@@ -248,6 +249,7 @@ describe("the search model", () => {
       dir: "desc",
       offset: 0,
       limit: 50,
+      merge: true,
     });
     const q = releaseQuery({
       ...DEFAULT_VIEW,
@@ -281,6 +283,7 @@ describe("the search model", () => {
       min_seeders: 3,
       password: "no",
       playable: true,
+      merge: true,
     });
   });
 
@@ -335,7 +338,13 @@ describe("starting a search", () => {
       categories: [],
       indexers: [],
     });
-    expect(lastParams(api)).toEqual({ sort: "published", dir: "desc", offset: "0", limit: "50" });
+    expect(lastParams(api)).toEqual({
+      sort: "published",
+      dir: "desc",
+      offset: "0",
+      limit: "50",
+      merge: "true",
+    });
     expect(screen.getAllByText("1–3 of 125").length).toBeGreaterThan(0);
   });
 
@@ -674,6 +683,7 @@ describe("searching and filtering the results", () => {
       dir: "desc",
       offset: "0",
       limit: "50",
+      merge: "true",
     });
     expect(screen.getByRole("list", { name: "Active filters" }).textContent).toContain(
       'Text: "blu ray" -hdr',
@@ -1133,7 +1143,31 @@ describe("playing a Usenet release", () => {
     expect(within(table).getAllByRole("button", { name: /^Play / })).toHaveLength(1);
     fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
     await waitFor(() => expect(currentLocation()).toBe("/watch/s1"));
-    expect(api.find("POST", "/stream")[0]?.body).toEqual({ indexer: 1, token: "abcd" });
+    expect(api.find("POST", "/stream")[0]?.body).toEqual({
+      indexer: 1,
+      token: "abcd",
+      alternates: [],
+    });
+  });
+
+  it("lists a release on several indexers once, and the stream falls back to its copies", async () => {
+    const merged = release({
+      copies: [
+        { id: 7, indexer_id: 3, indexer: "Other", download: "/api/v1/search/download/3/eeff" },
+        { id: 8, indexer_id: 4, indexer: "Third", download: null },
+      ],
+    });
+    const { api } = serve({ page: () => results({ releases: [merged] }) });
+    const table = await startSearch();
+    const chip = within(table).getByText("on 3 indexers");
+    expect(chip.getAttribute("title")).toContain("Other, Third");
+    fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
+    await waitFor(() => expect(currentLocation()).toBe("/watch/s1"));
+    expect(api.find("POST", "/stream")[0]?.body).toEqual({
+      indexer: 1,
+      token: "abcd",
+      alternates: [{ indexer: 3, token: "eeff" }],
+    });
   });
 
   it("shows why a stream could not start and stays on the search", async () => {

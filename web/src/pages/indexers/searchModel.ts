@@ -159,7 +159,14 @@ function bytesOf(text: string, unit: SizeUnit): number | null {
 /** The body of the releases request for this view. */
 export function releaseQuery(v: View): ReleasesParams {
   const f = v.filters;
-  const q: ReleasesParams = { sort: v.sort, dir: v.dir, offset: v.offset, limit: v.limit };
+  // One row per release: the same one on several indexers is listed once, with its copies.
+  const q: ReleasesParams = {
+    sort: v.sort,
+    dir: v.dir,
+    offset: v.offset,
+    limit: v.limit,
+    merge: true,
+  };
   const text = v.text.trim();
   if (text) q.q = text;
   for (const { key } of LIST_FILTERS) {

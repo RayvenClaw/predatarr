@@ -811,6 +811,13 @@ sorted, filtered and text-searched there, so a few thousand rows cost the browse
 - `POST /api/v1/search/{id}/releases` takes the view as its JSON body and answers one page of the
   releases, with the facet counts (below). A body, because a query string with the filter words
   would land in the access log of any proxy in front.
+- With `merge: true` in that body (the page always sends it, 2026-11-09) the same release on several
+  indexers is one row: the same title words (`elsewhere::words`), the same protocol and a size within
+  2 %, each copy on another indexer. The first copy found keeps the row and its place; the others are
+  listed in its `copies` (row id, indexer, download path), `matched` counts releases, and the facets
+  still count every copy. The page shows "on N indexers" and its Play sends the copies as
+  `alternates` to `POST /stream`, which fetches the next one when a file does not arrive or is not
+  an NZB (streaming.md §42). Download and Send use the first copy only.
 - `POST /api/v1/search/{id}/stop` stops the collecting at once and keeps what came: the releases stay
   readable, the state becomes `cancelled`, the answer is the status (200; a finished search is left
   as it is; 404 when gone). Indexers still working end as `done` with `error: "cancelled"` and

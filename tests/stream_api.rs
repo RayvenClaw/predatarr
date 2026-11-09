@@ -2006,3 +2006,101 @@ async fn subtitle_files_are_uploaded_converted_saved_listed_and_forgotten() {
     let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM nzb_subtitle").fetch_one(&r.app.state.db).await.unwrap();
     assert_eq!(left, 0);
 }
+
+/// A search of the rig's indexer, with its id and the rows of its two releases by title ending.
+async fn search_rows(r: &Rig) -> (String, Vec<(u64, String, String)>) {
+    let start = r.app.send(post("/api/v1/search", json!({ "q": "Some Movie" })).cookie(&r.cookie)).await;
+    assert_eq!(start.status, StatusCode::ACCEPTED, "{}", start.raw);
+    let id = start.body["id"].as_str().unwrap().to_owned();
+    wait_search(&r.app, &r.cookie, &id).await;
+    let page =
+        r.app.send(post(&format!("/api/v1/search/{id}/releases"), json!({ "merge": true })).cookie(&r.cookie)).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.raw);
+    let rows = page.body["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| {
+            assert_eq!(x["copies"], json!([]), "one indexer: nothing to merge");
+            let token = x["download"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+            (x["id"].as_u64().unwrap(), x["title"].as_str().unwrap().to_owned(), token)
+        })
+        .collect();
+    (id, rows)
+}
+
+#[tokio::test]
+async fn try_another_copy_moves_a_failed_stream_to_another_release_of_the_film() {
+    let news = News::new();
+    // The first release's articles were never posted to the provider: it cannot play.
+    let ghost = News::new();
+    let a = post_film(&ghost, "a-", "Film.A.mkv", FILM);
+    let b = post_film(&news, "b-", "Film.B.mkv", FILM);
+    let r = rig_nzbs(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let (search, rows) = search_rows(&r).await;
+    let by = |end: &str| rows.iter().find(|(_, t, _)| t.ends_with(end)).cloned().unwrap();
+    let (row0, _, token0) = by("GRP0");
+    let (row1, _, _) = by("GRP1");
+
+    let started = r.start(&token0).await;
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["phase"], "failed", "{info}");
+
+    let another = |stream: String, row: u64, tried: Vec<u64>| {
+        let body = json!({ "search": search, "row": row, "tried": tried });
+        let cookie = r.cookie.clone();
+        let app = &r.app;
+        async move { app.send(post(&format!("/api/v1/stream/{stream}/another"), body).cookie(&cookie)).await }
+    };
+    let moved = another(id.clone(), row0, vec![]).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.raw);
+    assert_eq!(moved.body["row"].as_u64(), Some(row1));
+    let new_id = moved.body["stream"]["id"].as_str().unwrap().to_owned();
+    assert_ne!(new_id, id);
+    assert_eq!(r.until_done(&new_id).await["phase"], "ready");
+    assert_eq!(r.get(&format!("/api/v1/stream/{id}")).await.status, StatusCode::NOT_FOUND, "the old one stopped");
+
+    // Nothing else is left; the playing stream stays.
+    let none = another(new_id.clone(), row1, vec![row0]).await;
+    assert_eq!((none.status, none.body["error"]["code"].as_str()), (StatusCode::NOT_FOUND, Some("no_other_copy")));
+    assert_eq!(r.get(&format!("/api/v1/stream/{new_id}")).await.status, StatusCode::OK);
+    // A search that is gone, and a body that is not one.
+    let gone = r
+        .app
+        .send(
+            post(&format!("/api/v1/stream/{new_id}/another"), json!({ "search": "0".repeat(32), "row": 0 }))
+                .cookie(&r.cookie),
+        )
+        .await;
+    assert_eq!(gone.body["error"]["code"], "search_gone", "{}", gone.raw);
+    let bad = r
+        .app
+        .send(post(&format!("/api/v1/stream/{new_id}/another"), json!({ "search": "x", "row": 0 })).cookie(&r.cookie))
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_start_falls_back_to_another_indexers_copy_when_the_first_file_is_no_nzb() {
+    let news = News::new();
+    let b = post_film(&news, "b-", "Film.B.mkv", FILM);
+    let r = rig_nzbs(news, ["not an nzb".to_owned(), b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let (_, rows) = search_rows(&r).await;
+    let token = |end: &str| rows.iter().find(|(_, t, _)| t.ends_with(end)).unwrap().2.clone();
+    let alone = r.start(&token("GRP0")).await;
+    let failed = r.until_done(alone.body["id"].as_str().unwrap()).await;
+    assert_eq!(failed["phase"], "failed", "{failed}");
+    r.app
+        .send(req(Method::DELETE, &format!("/api/v1/stream/{}", failed["id"].as_str().unwrap())).cookie(&r.cookie))
+        .await;
+
+    let body = json!({ "indexer": r.indexer, "token": token("GRP0"),
+        "alternates": [{ "indexer": r.indexer, "token": token("GRP1") }] });
+    let started = r.app.send(post("/api/v1/stream", body).cookie(&r.cookie)).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+    assert_eq!(r.until_done(started.body["id"].as_str().unwrap()).await["phase"], "ready");
+    let many =
+        json!({ "indexer": r.indexer, "token": "t", "alternates": vec![json!({ "indexer": 1, "token": "t" }); 5] });
+    assert_eq!(r.app.send(post("/api/v1/stream", many).cookie(&r.cookie)).await.status, StatusCode::BAD_REQUEST);
+}

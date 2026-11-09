@@ -9,6 +9,8 @@ export const MANUAL_SEARCH_KEY = "predatarr.manual-search.v2";
 export const NZB_FILTER_KEY = "predatarr.nzb-library.filter";
 /** Where the library grid was left, for this tab only. */
 export const LIBRARY_SCROLL_KEY = "predatarr.library.scroll";
+/** Which search row each stream of this tab came from (ids and numbers only), for "Try another copy". */
+export const STREAM_ORIGIN_KEY = "predatarr.watch.origin.v1";
 /** Playback positions as older versions kept them, under release names. */
 const OLD_RESUME_KEY = "predatarr.watch.resume";
 
@@ -26,6 +28,7 @@ export function forgetSessionTraces() {
     sessionStorage.removeItem(MANUAL_SEARCH_KEY);
     sessionStorage.removeItem(NZB_FILTER_KEY);
     sessionStorage.removeItem(LIBRARY_SCROLL_KEY);
+    sessionStorage.removeItem(STREAM_ORIGIN_KEY);
     localStorage.removeItem(OLD_RESUME_KEY);
   } catch {
     // Storage blocked: there is nothing to forget.

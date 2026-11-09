@@ -600,8 +600,8 @@ What predatarr adds, as children of the skin so that it also shows in full scree
   resume position is applied as the engine's start position.
 - **No blur over the film.** The skin's `backdrop-filter` is switched off through its variables and
   the bar gets a flat dark tint: a GPU compositor left hard-edged, unblurred stretches in the bar.
-- **Errors.** A fatal media error shows the skin's error dialog; a segment that cannot be built is
-  a 502 (not a 404) and hls.js retries it with back-off before the dialog appears.
+- **Errors.** A segment that cannot be built is a 502 (not a 404). The player recovers from
+  errors by itself (§12.8); the skin's error dialog appears only when it gives up.
 - **Lock-screen metadata.** `navigator.mediaSession.metadata` carries the release name; play,
   pause and seeking come from the media element.
 
@@ -651,6 +651,39 @@ from there ("Resume at 41:12" / "Start over") and applies the choice before play
 Every control has a visible label or an `aria-label`; the seek bar is a `role="slider"` with
 `aria-valuenow/min/max/valuetext`; focus rings use `:focus-visible`; the status banners are
 `role="status"`.
+
+### 12.8 Recovering from errors (2026-11-09)
+
+A Usenet provider can pause for a minute (breaker, "try later" hold), and a segment the server
+cannot build yet answers 502 `segment_failed`. hls.js's default budget (six tries over about half
+a minute, ten seconds to the first byte) ran out long before that; Video.js then showed its error
+dialog and the film stayed stopped until a reload. Now (`web/src/pages/watch/recovery.ts`):
+
+- **Load policy.** Segments wait up to 60 s for the first byte and 180 s in all, and are tried 30
+  times with a pause doubling from 1 s to 8 s (about four minutes). Timeouts, network failures
+  (status 0), 5xx, 409 and 429 are tried again; other 4xx are not. Playlists get 6 tries. hls.js
+  counts subtitle fragment errors into the same budget (§10), which this covers too.
+- **Fatal network error.** The error is taken in hand before Video.js sees it (its `fatal` flag is
+  cleared for the listeners after ours, so no dialog), the player says "Reconnecting…", and after
+  a pause doubling from 2 s to 30 s it loads again at the current time (`startLoad(currentTime)`,
+  error counts reset; the manifest again if it never arrived). This repeats for as long as the
+  stream lives: there is no attempt limit.
+- **404 or 401.** The stream or the login may be gone: the page asks the server about the session
+  at once. If it has ended, the page says "This stream has ended" and the player goes away; that
+  is the only way network trouble ends playback.
+- **Fatal media error.** `recoverMediaError()`, on the second in a row `swapAudioCodec()` first
+  (once per film), then further rebuilds with a growing pause. After six without a film segment
+  buffered in between the player gives up: "Playback stopped: this browser could not decode this
+  part of the video", and the skin's dialog shows.
+- A buffered film segment (not a subtitle one) ends the run: counts reset, the note goes. While
+  hls.js retries a segment by itself the same "Reconnecting…" note shows instead of a bare spinner.
+- An audio switch makes a new hls.js engine; the adapter announces it with `loadstart` before
+  loading, and the recovery follows it from there.
+
+Tests: `recovery.test.ts` (policy, plan, the recovery against a fake engine) and
+`Player.test.tsx` (wiring through `mediaRef`, the note, the dialog closed while reconnecting).
+Not verified in a real browser against a real provider pause: hls.js's behaviour after
+`startLoad` following a fatal error is taken from its source (1.6.19), not watched.
 
 ### 9.4 Content Security Policy
 
@@ -2743,3 +2776,34 @@ desktop GPU and the GAN ones use compute shaders, which WebGL2 does not have.
 Not verified: a real GPU (frame times, phones, Intel/AMD/Apple drivers), Firefox and Safari, a real
 H.264 film from a provider (the browser test plays a canvas stream), HDR sources, and how Anime4K's
 output compares with mpv's on the same frame.
+
+## 42. Another copy when a release fails (2026-11-09)
+
+A release that cannot be streamed (missing articles, an archive that will not open, an indexer that
+does not deliver) used to leave only "Back". Now:
+
+- **Copies of one release.** The manual search lists a release found on several indexers once
+  (indexer-proxy.md §8.7, `merge`). Play sends the other copies as `alternates` (at most 4) with
+  `POST /api/v1/stream`; the session fetches them in turn when a file does not arrive or is not an
+  NZB. A copy whose link expired or that is not Usenet is skipped, not refused.
+- **"Try another copy".** The failed view of a stream started from the search offers it.
+  `POST /api/v1/stream/{id}/another` with `{search, row, tried}` looks in that search for another
+  release of the same film or episode: Usenet, with a link, the same `suggest::item_key` (title
+  letters and digits plus `S01E02` or the year), not a row already tried and not a copy of one
+  (same title words). The same resolution comes first, then the newest. Up to 3 candidates are
+  fetched and checked with the grab completeness check (indexer-proxy §5.8, verdicts remembered as
+  there); the first that is not clearly incomplete starts, and only then is the failed stream
+  stopped. Answers: 200 `{stream, row}`; 404 `no_other_copy`, `search_gone` or a gone stream; 400
+  when the name says no film or episode.
+- **The browser** remembers, for the tab only, which search and row each stream came from and the
+  rows tried since (`predatarr.watch.origin.v1` in sessionStorage: ids and numbers, never a name,
+  cleared with the other session traces at sign-out). Streams from the NZB library or an own NZB
+  have no origin and no button.
+- **Names.** The fetches go through the manual grab path (request log without names), the logs
+  carry counts only ("a stream moved to another copy", fetched/incomplete).
+
+Tests: `search_store` (merging), `stream_another` (candidates), `tests/stream_api.rs`
+(`try_another_copy_moves_a_failed_stream_to_another_release_of_the_film`,
+`a_start_falls_back_to_another_indexers_copy_when_the_first_file_is_no_nzb`), web `origin.test.ts`,
+`WatchPage.test.tsx`, `Search.test.tsx`. Not verified against real indexers listing one post under
+slightly different names, or against a real provider.

@@ -462,6 +462,7 @@ export function SearchPage() {
                   dir={view.dir}
                   onSort={sortBy}
                   busy={search.refreshing}
+                  searchId={search.id}
                 />
                 <Pager
                   offset={view.offset}

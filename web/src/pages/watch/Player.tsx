@@ -4,16 +4,22 @@
  * stall text, the saved position, the lock-screen title) lives in `PlayerExtras`, rendered inside
  * the skin so that it also shows in full screen.
  */
-import { HlsJsVideo } from "@videojs/react/media/hlsjs-video";
+import { useQueryClient } from "@tanstack/react-query";
+import { HlsJsVideo, type HlsJsAdapter } from "@videojs/react/media/hlsjs-video";
 import { VideoPlayer, VideoSkin } from "@videojs/react/video";
 import "@videojs/react/video/skin.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { baseUrl } from "../../api/client";
 import type { Ready } from "./codec";
 import { PlayerExtras, type Resume } from "./PlayerExtras";
+import { Recovery, usenetLoadPolicy, type Engine, type Status } from "./recovery";
 import { loadChoice, OFF, saveChoice, type Choice } from "./shaders/catalogue";
 import { ShaderLayer } from "./shaders/ShaderLayer";
+import { streamKey } from "./stream";
 import s from "./Watch.module.css";
+
+/** Made once: the engine options are compared by value, and a new object each render costs that. */
+const LOAD_POLICY = usenetLoadPolicy();
 
 /** Where the media comes from and where it starts: one value, so the two change together. */
 type Plan = { audio: number | null; startAt: number; autoPlay: boolean };
@@ -73,6 +79,38 @@ export function Player({
     const t = setTimeout(() => setShaderNote(null), 10_000);
     return () => clearTimeout(t);
   }, [shaderNote]);
+  // Errors are recovered from here (§12.8); the page shows "Reconnecting…" meanwhile.
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<Status>("ok");
+  const recovery = useRef<Recovery | null>(null);
+  const checkSession = useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: streamKey(id) }),
+    [queryClient, id],
+  );
+  const watched = useRef<{ adapter: HlsJsAdapter; follow: () => void } | null>(null);
+  // The adapter makes a new hls.js engine for each source (an audio switch is one) and says so
+  // with `loadstart`, before the engine loads anything: the recovery listens to it from there on,
+  // so its error listener runs before Video.js's own.
+  const onMedia = useCallback(
+    (adapter: HlsJsAdapter | null) => {
+      const before = watched.current;
+      if (before?.adapter === adapter) return;
+      before?.adapter.removeEventListener("loadstart", before.follow);
+      watched.current = null;
+      recovery.current ??= new Recovery(setStatus, checkSession);
+      const r = recovery.current;
+      // Gone (the player unmounts): no listener and no pending retry stays behind.
+      if (!adapter) {
+        r.watch(null);
+        return;
+      }
+      const follow = () => r.watch(adapter.engine as unknown as Engine | null);
+      follow();
+      adapter.addEventListener("loadstart", follow);
+      watched.current = { adapter, follow };
+    },
+    [checkSession],
+  );
   const [plan, setPlan] = useState<Plan>({ audio: initialAudio, startAt, autoPlay: true });
   const query = plan.audio === null ? "" : `?audio=${plan.audio}`;
   const src = `${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}/master.m3u8${query}`;
@@ -101,10 +139,12 @@ export function Player({
                   backBufferLength: 30,
                   enableWorker: false,
                   useMediaCapabilities: !trying,
+                  ...LOAD_POLICY,
                 },
               },
             }}
             autoPlay={plan.autoPlay}
+            mediaRef={onMedia}
             playsInline
             aria-label={ready.release_name}
           />
@@ -125,6 +165,7 @@ export function Player({
             shader={shader}
             onShader={pickShader}
             shaderNote={shaderNote}
+            recovery={status}
           />
         </VideoSkin>
       </VideoPlayer>

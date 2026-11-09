@@ -281,6 +281,38 @@ impl Read {
     }
 }
 
+/// Which episode or film a release name is, the same for every release of it: the title's letters
+/// and digits, then the episode (`S01E02`, `S01E02-E04`, a date) for a series or the year for a
+/// film. `None` when the name says neither, or names a whole season (no one episode to be).
+/// The key carries the title, so it is only ever stored as a keyed digest, never as it is.
+pub fn item_key(release: &str) -> Option<String> {
+    let r = read(release)?;
+    let title = key(&r.title);
+    if title.is_empty() {
+        return None;
+    }
+    match r.kind {
+        Kind::Series => Some(format!("tv:{title}:{}", canonical_episode(r.episode.as_deref()?)?)),
+        Kind::Movie => Some(format!("movie:{title}:{}", r.year?)),
+        Kind::Unknown => None,
+    }
+}
+
+/// `S1E2`, `S01E02` and `1x02` the same way: `S01E02`; a range `S01E02E03` or `S01E02-E04` as
+/// `S01E02-E04` (first and last); a date as it is; a season alone is `None`.
+fn canonical_episode(e: &str) -> Option<String> {
+    if e.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return Some(e.to_owned());
+    }
+    let rest = e.strip_prefix('S')?;
+    let mut parts = rest.split(['E', '-']).filter(|p| !p.is_empty());
+    let season: u32 = parts.next()?.parse().ok()?;
+    let eps: Vec<u32> = parts.map(str::parse).collect::<Result<_, _>>().ok()?;
+    let first = *eps.first()?;
+    let last = *eps.last()?;
+    Some(if last == first { format!("S{season:02}E{first:02}") } else { format!("S{season:02}E{first:02}-E{last:02}") })
+}
+
 /// What two folder or title names must share to be the same: letters and digits, lower case.
 pub fn key(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
@@ -289,6 +321,21 @@ pub fn key(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_keys_name_the_episode_or_film_not_the_release() {
+        let a = item_key("The.Show.2019.S01E02.German.DL.1080p.WEB.h264-GRP");
+        assert_eq!(a.as_deref(), Some("tv:theshow:S01E02"));
+        assert_eq!(item_key("The Show S1E2 720p HDTV x264-OTHER"), a);
+        assert_eq!(item_key("The.Show.1x02.HDTV"), a);
+        assert_eq!(item_key("The.Show.S01E02E03.1080p").as_deref(), Some("tv:theshow:S01E02-E03"));
+        assert_eq!(item_key("The.Show.S01.1080p.WEB"), None, "a whole season");
+        assert_eq!(item_key("Some.Movie.2020.1080p.BluRay.x264-GRP").as_deref(), Some("movie:somemovie:2020"));
+        assert_eq!(item_key("Some Movie (2020) 2160p UHD"), item_key("Some.Movie.2020.1080p.BluRay.x264-GRP"));
+        assert_ne!(item_key("Some.Movie.2021.1080p"), item_key("Some.Movie.2020.1080p"));
+        assert_eq!(item_key("Untitled.1080p.WEB"), None);
+        assert_eq!(item_key("The.Daily.Show.2024.05.12.720p").as_deref(), Some("tv:thedailyshow:2024-05-12"));
+    }
 
     fn name(r: &str) -> Option<String> {
         read(r)?.display_name()

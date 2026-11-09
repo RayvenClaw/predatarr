@@ -355,6 +355,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::stream_own::start_own_nzb))
         .routes(routes!(routes::stream::get_stream, routes::stream::stop_stream))
         .routes(routes!(routes::stream::detach_stream))
+        .routes(routes!(routes::stream_another::another_copy))
         .routes(routes!(routes::stream::master_playlist))
         .routes(routes!(routes::stream::media_playlist))
         .routes(routes!(routes::stream::init_segment))

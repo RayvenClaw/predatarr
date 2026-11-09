@@ -7,6 +7,7 @@ import { formatBytes, formatCount, NO_VALUE, formatEpisode } from "../../lib/for
 import { COLUMNS, type Column } from "./searchColumns";
 import type { Dir, FoundRelease, SortKey } from "./searchModel";
 import { useSendTargets } from "../nzb-library/sendTargets";
+import { saveOrigin } from "../watch/origin";
 import s from "./Search.module.css";
 
 // Rarely opened: its own chunk, shared with the NZB library.
@@ -91,13 +92,21 @@ function Title({ r }: { r: FoundRelease }) {
       ) : (
         <Name text={r.title} />
       )}
-      {(r.passworded || tag || flags.length > 0) && (
+      {(r.passworded || tag || flags.length > 0 || r.copies.length > 0) && (
         <>
           {" "}
           <span className={s.badges}>
             {r.passworded && (
               <Chip tone="warn" title="The indexer says this release is password protected.">
                 Password
+              </Chip>
+            )}
+            {r.copies.length > 0 && (
+              <Chip
+                tone="neutral"
+                title={`Also on ${r.copies.map((c) => c.indexer).join(", ")}. Play falls back to them.`}
+              >
+                on {r.copies.length + 1} indexers
               </Chip>
             )}
             {tag && <span className={s.flag}>{tag}</span>}
@@ -139,16 +148,31 @@ function ActionIcon({ name }: { name: keyof typeof ACTION_ICON }) {
 
 const actionLink = cx(ui.button, ui.ghost, ui.sm, ui.iconButton);
 
-function Actions({ r }: { r: FoundRelease }) {
+/** The release token is the last part of its download link. */
+const tokenOf = (download: string | null | undefined) => download?.split("/").pop();
+
+function Actions({ r, searchId }: { r: FoundRelease; searchId?: string | null }) {
   const navigate = useNavigate();
-  // The release token is the last part of its download link.
-  const token = r.download?.split("/").pop();
+  const token = tokenOf(r.download);
+  // The same release on other indexers: the stream falls back to them in this order.
+  const alternates = r.copies.flatMap((c) => {
+    const t = tokenOf(c.download);
+    return t ? [{ indexer: c.indexer_id, token: t }] : [];
+  });
   const sendTargets = useSendTargets();
   const [sending, setSending] = useState(false);
   const play = useMutation({
     mutationFn: () =>
-      unwrap(api.POST("/api/v1/stream", { body: { indexer: r.indexer_id, token: token ?? "" } })),
-    onSuccess: (stream) => void navigate(`/watch/${encodeURIComponent(stream.id)}`),
+      unwrap(
+        api.POST("/api/v1/stream", {
+          body: { indexer: r.indexer_id, token: token ?? "", alternates: alternates.slice(0, 4) },
+        }),
+      ),
+    onSuccess: (stream) => {
+      // For "Try another copy" on the watch page: which search and row this is.
+      if (searchId) saveOrigin(stream.id, { search: searchId, row: r.id, tried: [] });
+      void navigate(`/watch/${encodeURIComponent(stream.id)}`);
+    },
   });
   return (
     <>
@@ -244,7 +268,15 @@ function Actions({ r }: { r: FoundRelease }) {
   );
 }
 
-function Cell({ column, r }: { column: Column; r: FoundRelease }) {
+function Cell({
+  column,
+  r,
+  searchId,
+}: {
+  column: Column;
+  r: FoundRelease;
+  searchId?: string | null;
+}) {
   const p = r.parsed;
   switch (column.key) {
     case "title":
@@ -316,7 +348,7 @@ function Cell({ column, r }: { column: Column; r: FoundRelease }) {
     default:
       return (
         <td className={cx(s.get, s.stickyEnd)}>
-          <Actions r={r} />
+          <Actions r={r} searchId={searchId} />
         </td>
       );
   }
@@ -389,8 +421,11 @@ export function ResultsTable({
   dir,
   onSort,
   busy,
+  searchId,
 }: {
   releases: FoundRelease[];
+  /** The search the rows belong to: a stream started here remembers it (§42 of streaming.md). */
+  searchId?: string | null;
   /** The keys of the columns shown. */
   columns: readonly string[];
   sort: SortKey;
@@ -440,7 +475,7 @@ export function ResultsTable({
           {releases.map((r) => (
             <tr key={r.id}>
               {shown.map((c) => (
-                <Cell key={c.key} column={c} r={r} />
+                <Cell key={c.key} column={c} r={r} searchId={searchId} />
               ))}
             </tr>
           ))}
