@@ -830,6 +830,42 @@ describe("the picture shader menu", () => {
     }
   });
 
+  it("puts adding subtitles and casting in the bar too, in a fixed order", () => {
+    player.bar = true;
+    try {
+      setup();
+      const bar = screen.getByTestId("bar");
+      const names = within(bar)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+      expect(names).toEqual([
+        "Play",
+        "Add subtitles",
+        "Play on another screen",
+        "Picture shader",
+        "Settings",
+      ]);
+      // Each once: nothing is left in the row over the film.
+      for (const name of ["Add subtitles", "Play on another screen"])
+        expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+    } finally {
+      player.bar = false;
+    }
+  });
+
+  it("keeps the bar buttons together above the bar when the skin has no settings button", () => {
+    setup();
+    const add = screen.getByRole("button", { name: "Add subtitles" });
+    const row = add.closest("[data-visible]") as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(row.hidden).toBe(false);
+    expect(
+      within(row)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual(["Add subtitles", "Play on another screen", "Picture shader"]);
+  });
+
   it("says which shader runs, on its button and for a moment over the film", async () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     vi.stubGlobal(

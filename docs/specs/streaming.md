@@ -2042,7 +2042,9 @@ on.
   the `/cast` paths, and nothing else, answer on the shared port's plain http. The film then crosses
   the local network unencrypted, which is the trade the switch names; behind a reverse proxy with a
   public certificate, leave it off.
-- **Page:** a "Cast" menu. *Send to a TV* gives the link to a second, hidden video element and opens
+- **Page:** a "Play on another screen" button in the skin's control bar (a screen with waves, its
+  screen filled while the film is on a TV; see §41.2 for how bar buttons are placed) opens the menu.
+  *Send to a TV* gives the link to a second, hidden video element and opens
   the browser's picker: the Remote Playback API (Chrome on Android and desktop: Chromecast, Android
   TV) or Safari's AirPlay picker. The TV starts at the page's time and the page pauses. *Open in a
   player app* (Android) is an intent link: VLC and others play it, and can cast it themselves. *Copy
@@ -2488,7 +2490,8 @@ player needs nothing new. This also gives an MP4 release subtitles: MP4's own te
 
 ### 38.2 Files from the viewer
 
-On the player, "Add subtitles" takes a file from the viewer's own disk. The browser sends it as hex in
+On the player, "Add subtitles" (a captions box with a plus, in the skin's control bar beside its
+captions button; §41.2) takes a file from the viewer's own disk. The browser sends it as hex in
 JSON, as every upload does (the CSRF rule), `POST /api/v1/stream/{id}/subtitle-file`
 `{ name, data, save }`. The server converts it (the same parser; the name picks the format, a name
 without a known extension is looked at) and answers with the cues as JSON on the playlist's timeline,
@@ -2662,7 +2665,10 @@ desktop GPU and the GAN ones use compute shaders, which WebGL2 does not have.
   over the film do there. A pick shows its name over the film for a moment. The skin has no public
   way to add a control, so the button relies on its settings button's class
   (`video-controls-settings-button`); should a skin release drop it, the button sits above the
-  bar's right end instead, and the browser test below fails.
+  bar's right end instead, and the browser test below fails. "Add subtitles" (§38.2) and "Play on
+  another screen" (§27) are bar buttons the same way (`BarControls.tsx`): one host before the
+  settings button holds the three in a fixed order, adding subtitles, casting, the shader, and
+  their menus share the placement, sheet, keys and look.
 - **Format.** Every shader is an mpv user shader ("hook" file), the format Anime4K and most mpv
   shaders ship in. `hook.ts` reads `//!DESC`, `//!HOOK` (`MAIN` and `PREKERNEL` only), `//!BIND`,
   `//!SAVE`, `//!WIDTH`, `//!HEIGHT`, `//!WHEN` and `//!COMPONENTS`, and refuses anything else

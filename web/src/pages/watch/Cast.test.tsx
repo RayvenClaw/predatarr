@@ -16,7 +16,6 @@ function menu(over: { audio?: number | null } = {}) {
       id="s1"
       audio={over.audio === undefined ? 1 : over.audio}
       at={95}
-      visible
       onRemote={() => {}}
       onOpenChange={() => {}}
     />,
@@ -149,7 +148,7 @@ describe("while on a TV", () => {
       value: true,
     });
     fireEvent(caster, new Event("webkitcurrentplaybacktargetiswirelesschanged"));
-    await waitFor(() => expect(trigger.textContent).toBe("On TV"));
+    await waitFor(() => expect(trigger.getAttribute("aria-description")).toBe("Playing on a TV"));
     fireEvent.click(trigger);
     fireEvent.click(trigger);
     await waitFor(() => expect(api.find("POST", "/stream/s1/cast")).toHaveLength(2));

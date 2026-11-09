@@ -1,6 +1,6 @@
 /**
- * What predatarr adds inside the Video.js skin (docs/specs/streaming.md §12.3): the audio menu,
- * "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
+ * What predatarr adds inside the Video.js skin (docs/specs/streaming.md §12.3): the buttons in its
+ * control bar (adding subtitles, casting, the picture shader), the track menus, "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
  * back after an audio switch. Everything here reads and drives the player through its store.
  */
 import {
@@ -13,6 +13,7 @@ import {
   usePlayer,
 } from "@videojs/react";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { BarProvider } from "./BarControls";
 import { audioLabel, type Ready } from "./codec";
 import { CastMenu } from "./Cast";
 import { ChapterStrip, SkipButton } from "./Chapters";
@@ -382,14 +383,6 @@ export function PlayerExtras({
       )}
       <SkipButton chapters={chapters} at={at} onSeek={goTo} />
       <div className={s.menus}>
-        <CastMenu
-          id={id}
-          audio={audio}
-          at={at}
-          visible={visible}
-          onRemote={onRemote}
-          onOpenChange={setCastOpen}
-        />
         {ready.image_subtitles.length > 0 && (
           <TrackMenu
             label="Picture subtitles"
@@ -401,12 +394,6 @@ export function PlayerExtras({
             onOpenChange={setPicturesOpen}
           />
         )}
-        <SubtitleFiles
-          id={id}
-          libraryId={libraryId}
-          visible={visible}
-          onOpenChange={setFilesOpen}
-        />
         {chapters.length > 1 && (
           <TrackMenu
             label="Chapters"
@@ -443,14 +430,14 @@ export function PlayerExtras({
           />
         )}
       </div>
-      {onShader && (
-        <ShaderMenu
-          shader={shader}
-          onShader={onShader}
-          visible={visible}
-          onOpenChange={setShaderOpen}
-        />
-      )}
+      {/* In the skin's control bar, beside its captions and settings buttons. */}
+      <BarProvider visible={visible}>
+        <SubtitleFiles id={id} libraryId={libraryId} onOpenChange={setFilesOpen} />
+        <CastMenu id={id} audio={audio} at={at} onRemote={onRemote} onOpenChange={setCastOpen} />
+        {onShader && (
+          <ShaderMenu shader={shader} onShader={onShader} onOpenChange={setShaderOpen} />
+        )}
+      </BarProvider>
       {onFrame && paused && at > 0 && (
         <button type="button" className={s.frameBtn} onClick={onFrame}>
           Use this frame as poster

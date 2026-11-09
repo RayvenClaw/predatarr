@@ -35,7 +35,7 @@ describe("saved subtitle files", () => {
     const view = renderPage(
       <div>
         <video />
-        <SubtitleFiles id="s1" libraryId={7} visible onOpenChange={() => {}} />
+        <SubtitleFiles id="s1" libraryId={7} onOpenChange={() => {}} />
       </div>,
     );
     const video = view.container.querySelector("video") as HTMLVideoElement;

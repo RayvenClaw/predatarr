@@ -1,10 +1,12 @@
 /**
- * "Add subtitles" on the player (docs/specs/streaming.md §38): the viewer picks a subtitle file, the
- * server converts it, and it joins the captions menu. For a stream from the NZB library the file can
+ * "Add subtitles" on the player (docs/specs/streaming.md §38): a button in the skin's control bar,
+ * beside its captions button (BarControls). The viewer picks a subtitle file, the server converts
+ * it, and it joins the captions menu. For a stream from the NZB library the file can
  * be kept with the entry: it comes back with every later start. No online search: see §38.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage } from "../../api/client";
+import { BarButton, BarCheck, BarHead, BarIcon, useBarMenu } from "./BarControls";
 import {
   ACCEPT,
   addTrack,
@@ -15,38 +17,27 @@ import {
   videoWithin,
   type SubtitleFile,
 } from "./subtitleFiles";
-import { useDismiss } from "./useDismiss";
 import s from "./Watch.module.css";
 
 export function SubtitleFiles({
   id,
   libraryId,
-  visible,
   onOpenChange,
 }: {
   id: string;
   libraryId: number | null | undefined;
-  visible: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [keep, setKeep] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [saved, setSaved] = useState<SubtitleFile[]>([]);
-  const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const menu = useId();
   // Each saved file's own track: names repeat ("English (added)" for every English file), so
   // switching tracks off by label would hit the others too.
   const tracks = useRef(new Map<number, TextTrack>());
-  const toggle = (next: boolean) => {
-    setOpen(next);
-    onOpenChange(next);
-  };
-
-  useDismiss(open, wrap, () => toggle(false), trigger);
+  const { open, toggle, anchor, trigger, menuProps } = useBarMenu(onOpenChange);
 
   // Files kept with the entry come back as tracks, switched off until the viewer picks one.
   const loaded = useRef(false);
@@ -56,7 +47,7 @@ export function SubtitleFiles({
     let video: HTMLVideoElement | null = null;
     const timer = setInterval(() => {
       // The video element exists once the player has mounted its source.
-      video ??= videoWithin(wrap.current);
+      video ??= videoWithin(anchor.current);
       if (!video || loaded.current) return;
       loaded.current = true;
       clearInterval(timer);
@@ -73,13 +64,13 @@ export function SubtitleFiles({
       clearInterval(timer);
       ctl.abort();
     };
-  }, [id, libraryId]);
+  }, [id, libraryId, anchor]);
 
   const pick = async (file: File | undefined) => {
     if (!file) return;
     const why = refusal(file);
     if (why) return setNote(why);
-    const video = videoWithin(wrap.current);
+    const video = videoWithin(anchor.current);
     if (!video) return setNote("The player is not ready.");
     setBusy(true);
     setNote(null);
@@ -114,53 +105,68 @@ export function SubtitleFiles({
   };
 
   return (
-    <div ref={wrap} className={s.audioWrap} data-visible={visible || open}>
-      <button
-        ref={trigger}
-        type="button"
-        className={s.audioBtn}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={menu}
+    <>
+      <div ref={anchor} hidden />
+      <BarButton
+        slot="subtitles"
+        trigger={trigger}
+        label="Add subtitles"
+        tip="Add subtitles"
+        open={open}
+        controls={menu}
         onClick={() => toggle(!open)}
       >
-        Add subtitles
-      </button>
+        {/* A captions box with a plus at its corner. */}
+        <BarIcon>
+          <path d="M13.5 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19h13a2.5 2.5 0 0 0 2.5-2.5V13" />
+          <path d="M6.5 12.5h3.5M12.5 12.5h2M6.5 15.5h8" />
+          <path d="M18.5 3v6M15.5 6h6" />
+        </BarIcon>
+      </BarButton>
       {open && (
-        <div id={menu} role="menu" aria-label="Add subtitles" className={s.menu}>
+        <div {...menuProps} id={menu} role="menu" aria-label="Add subtitles">
+          <BarHead title="Add subtitles" note=".srt, .vtt, .ass" />
           <button
             type="button"
             role="menuitem"
-            className={s.menuItem}
+            className={s.barItem}
             disabled={busy}
             onClick={() => input.current?.click()}
           >
-            {busy ? "Reading…" : "Choose a file (.srt, .vtt, .ass)…"}
+            {busy ? "Reading…" : "Choose a file…"}
           </button>
           {libraryId != null && (
             <button
               type="button"
               role="menuitemcheckbox"
               aria-checked={keep}
-              className={s.menuItem}
+              className={s.barItem}
               onClick={() => setKeep(!keep)}
             >
-              {keep ? "✓ " : ""}Keep with the library entry
+              <span className={s.barItemName}>Keep with the library entry</span>
+              <BarCheck />
             </button>
           )}
-          {saved.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="menuitem"
-              className={s.menuItem}
-              onClick={() => void forget(f)}
-            >
-              Remove saved: {f.name}
-            </button>
-          ))}
+          {saved.length > 0 && (
+            <div role="group" aria-label="Saved with the entry" className={s.barGroup}>
+              <div className={s.barGroupName} aria-hidden="true">
+                Saved with the entry
+              </div>
+              {saved.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="menuitem"
+                  className={s.barItem}
+                  onClick={() => void forget(f)}
+                >
+                  Remove saved: {f.name}
+                </button>
+              ))}
+            </div>
+          )}
           {note && (
-            <p role="status" className={s.menuNote}>
+            <p role="status" className={s.barNote}>
               {note}
             </p>
           )}
@@ -174,6 +180,6 @@ export function SubtitleFiles({
         aria-label="Subtitle file"
         onChange={(e) => void pick(e.target.files?.[0])}
       />
-    </div>
+    </>
   );
 }

@@ -307,6 +307,12 @@ for (const [size, vp] of [
         ready: size === "phone" ? FULL : READY,
       },
       "GET /positions/{key}": { __status: 404 },
+      // The server's cast links are its own origin, as the page's CSP wants for media.
+      "POST /stream/{id}/cast": {
+        url: "http://app.test/cast/abc/1793000000/ab/master.m3u8",
+        http_url: null,
+        expires_at: 1793000000,
+      },
     });
     await withPolicy(page);
     // The playlist never answers: the picture comes from a canvas stream set on the element below.
@@ -328,28 +334,70 @@ for (const [size, vp] of [
     });
     expect(row.length).toBeGreaterThanOrEqual(size === "phone" ? 6 : 3);
     expect(row.filter((b) => !b.inside)).toEqual([]);
-    // The shader button is one of the skin's controls: in its bar, just before the settings
-    // button, and drawn at the same size.
+    // Adding subtitles, casting and the shader are skin controls: in its bar, in that order just
+    // before the settings button, drawn at the same size and inside the player.
     const fit = await page.evaluate(() => {
-      const button = document.querySelector('button[aria-label="Picture shader"]')!;
       const gear = document.querySelector(".video-controls-settings-button")!;
-      const a = button.getBoundingClientRect();
       const g = gear.getBoundingClientRect();
+      const v = document.querySelector("video[aria-label]")!.getBoundingClientRect();
+      const names = ["Add subtitles", "Play on another screen", "Picture shader"];
+      const buttons = names.map((n) => document.querySelector(`button[aria-label="${n}"]`)!);
+      const host = buttons[0]!.closest("[data-slot]")?.parentElement;
       return {
-        inBar: button.closest(".video-controls") !== null,
-        next: button.parentElement?.parentElement?.nextElementSibling === gear,
-        size: [Math.round(a.width), Math.round(a.height)],
+        next: host?.nextElementSibling === gear,
+        order: [...(host?.querySelectorAll("button[aria-label]") ?? [])].map((b) =>
+          b.getAttribute("aria-label"),
+        ),
+        each: buttons.map((b) => {
+          const a = b.getBoundingClientRect();
+          return {
+            inBar: b.closest(".video-controls") !== null,
+            size: [Math.round(a.width), Math.round(a.height)],
+            level: Math.abs(a.top + a.height / 2 - (g.top + g.height / 2)) < 1,
+            inside: a.left >= v.left && a.right <= v.right,
+          };
+        }),
         gear: [Math.round(g.width), Math.round(g.height)],
-        level: Math.abs(a.top + a.height / 2 - (g.top + g.height / 2)) < 1,
       };
     });
+    const same = { inBar: true, size: fit.gear, level: true, inside: true };
     expect(fit).toEqual({
-      inBar: true,
       next: true,
-      size: fit.gear,
+      order: ["Add subtitles", "Play on another screen", "Picture shader"],
+      each: [same, same, same],
       gear: fit.gear,
-      level: true,
     });
+    // Their menus open over the film like the shader's: inside the player above the bar, or as a
+    // sheet on the screen when the player is too short.
+    for (const name of ["Add subtitles", "Play on another screen"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      const opened = page.getByRole("menu", { name });
+      await expect(async () => {
+        const b = (await button.boundingBox())!;
+        await page.mouse.move(b.x + b.width / 2 - 2, b.y + b.height / 2);
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        await button.click({ timeout: 2000 });
+        await expect(opened).toBeVisible({ timeout: 2000 });
+      }).toPass({ timeout: 60_000 });
+      // Focus moved into the menu, so the arrow keys and Escape work from the keyboard.
+      expect(await opened.evaluate((m) => m.contains(document.activeElement)), name).toBe(true);
+      await page.screenshot({
+        path: `/shots/bar-${name.split(" ")[0]!.toLowerCase()}-${size}.png`,
+        animations: "disabled",
+      });
+      const at = await page.evaluate((n) => {
+        const m = document.querySelector<HTMLElement>(`[role="menu"][aria-label="${n}"]`)!;
+        const v = document.querySelector("video[aria-label]")!.getBoundingClientRect();
+        const bar = document.querySelector(".video-controls")!.getBoundingClientRect();
+        const r = m.getBoundingClientRect();
+        return m.dataset.sheet === "true"
+          ? r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight
+          : r.left >= v.left && r.right <= v.right && r.top >= v.top && r.bottom <= bar.top + 1;
+      }, name);
+      expect(at, name).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(opened).toHaveCount(0);
+    }
 
     // A moving test card as the film, and a subtitle track with one cue.
     await page.evaluate(() => {

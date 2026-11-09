@@ -337,14 +337,6 @@
   pointer-events: none;
 }
 
-.menuNote {
-  margin: 0;
-  padding: var(--sp-2) var(--sp-3);
-  max-width: 18rem;
-  color: rgb(255 255 255 / 0.8);
-  font-size: var(--fs-sm);
-}
-
 .nextUp {
   display: grid;
   gap: var(--space-2, 0.5rem);
@@ -429,13 +421,6 @@
   outline-offset: 2px;
 }
 
-.menuNote {
-  margin: 0;
-  padding: var(--sp-2) var(--sp-3);
-  color: #ddd;
-  font-size: var(--fs-sm);
-}
-
 /* Picture shaders (docs/specs/streaming.md §41): the shaded picture over the video, below every
    overlay of ours; clicks go through to the skin. Hidden until its first frame is drawn. */
 .shaderCanvas {
@@ -497,20 +482,21 @@
   white-space: pre-line;
 }
 
-/* The shader control (ShaderMenu): a button in the skin's control bar beside its settings button,
-   and a menu drawn like the skin's own. The skin's look comes from its custom properties, with its
-   default values where a release drops one. */
-.shaderHost {
+/* Our buttons in the skin's control bar (BarControls: adding subtitles, casting, the picture
+   shader) between its captions and settings buttons, and their menus, drawn like the skin's own.
+   The skin's look comes from its custom properties, with its default values where a release drops
+   one. */
+.barHost {
   display: contents;
 }
 
-.shaderSlot {
+.barSlot {
   position: relative;
   display: grid;
   flex-shrink: 0;
 }
 
-.shaderBtn {
+.barBtn {
   display: grid;
   place-items: center;
   width: var(--media-control-size, 2.25rem);
@@ -531,35 +517,35 @@
 }
 
 @media (hover: hover) {
-  .shaderBtn:hover {
+  .barBtn:hover {
     background: var(--media-accent, var(--accent));
     color: var(--media-accent-foreground, #fff);
   }
 }
 
-.shaderBtn:focus-visible,
-.shaderBtn[aria-expanded="true"] {
+.barBtn:focus-visible,
+.barBtn[aria-expanded="true"] {
   background: var(--media-accent, var(--accent));
   color: var(--media-accent-foreground, #fff);
 }
 
-.shaderBtn:focus-visible {
+.barBtn:focus-visible {
   outline-color: var(--media-ring, #fff);
   outline-offset: 2px;
 }
 
-.shaderBtn:active {
+.barBtn:active {
   scale: 0.97;
 }
 
-.shaderIcon {
+.barIcon {
   width: var(--media-icon-size, 1.125rem);
   height: var(--media-icon-size, 1.125rem);
   filter: drop-shadow(0 1px 0 rgb(0 0 0 / 0.25));
 }
 
 /* The button's name over it on hover, like the skin's tooltips. */
-.shaderTip {
+.barTip {
   position: absolute;
   bottom: calc(100% + 0.75rem);
   left: 50%;
@@ -577,20 +563,21 @@
 }
 
 @media (hover: hover) {
-  .shaderBtn:hover + .shaderTip {
+  .barBtn:hover + .barTip {
     opacity: 1;
     transition-delay: 0.4s;
   }
 }
 
-.shaderBtn:focus-visible + .shaderTip {
+.barBtn:focus-visible + .barTip {
   opacity: 1;
 }
 
-/* Where the button goes when the skin has no settings button to sit beside: over the bar's right
-   end, showing and hiding with the controls. */
-.shaderStandIn {
+/* Where the buttons go when the skin has no settings button to sit beside: a row over the bar's
+   right end, showing and hiding with the controls. */
+.barStandIn {
   position: absolute;
+  display: flex;
   right: var(--sp-3);
   bottom: 4.5rem;
   z-index: 30;
@@ -602,12 +589,16 @@
     visibility 0.2s;
 }
 
-.shaderStandIn[data-visible="false"] {
+.barStandIn[hidden] {
+  display: none;
+}
+
+.barStandIn[data-visible="false"] {
   opacity: 0;
   visibility: hidden;
 }
 
-.shaderMenu {
+.barMenu {
   position: absolute;
   z-index: 40;
   display: grid;
@@ -626,10 +617,15 @@
     var(--media-shadow-surface, 0 1px 3px rgb(0 0 0 / 0.15));
   font-size: 0.8125rem;
   line-height: 1.3;
-  animation: shader-menu-in 0.15s cubic-bezier(0, 0, 0.2, 1);
+  animation: bar-menu-in 0.15s cubic-bezier(0, 0, 0.2, 1);
 }
 
-@keyframes shader-menu-in {
+/* Focus sits on the menu itself only until its items arrive; the items show their own ring. */
+.barMenu:focus {
+  outline: none;
+}
+
+@keyframes bar-menu-in {
   from {
     opacity: 0;
     scale: 0.97;
@@ -637,7 +633,7 @@
 }
 
 /* A small player: a sheet in the middle of the screen, above the page around the player. */
-.shaderMenu[data-sheet="true"] {
+.barMenu[data-sheet="true"] {
   position: fixed;
   top: 50%;
   left: 50%;
@@ -645,18 +641,19 @@
   width: min(24rem, calc(100vw - 1.5rem));
   max-width: none;
   max-height: 70vh;
-  background: rgb(24 24 27 / 0.97);
+  /* Opaque: the light page around the player would show through on a dark menu. */
+  background: rgb(24 24 27);
   /* Dims the page around it. */
   box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.45);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shaderMenu {
+  .barMenu {
     animation: none;
   }
 }
 
-.shaderHead {
+.barHead {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -665,18 +662,18 @@
   font-weight: 600;
 }
 
-.shaderHeadNote,
-.shaderGroupName,
-.shaderItemHint {
+.barHeadNote,
+.barGroupName,
+.barItemHint {
   color: rgb(255 255 255 / 0.65);
   font-weight: 400;
 }
 
-.shaderHeadNote {
+.barHeadNote {
   font-size: 0.75rem;
 }
 
-.shaderGroup {
+.barGroup {
   display: grid;
   gap: 2px;
   margin-top: 0.25rem;
@@ -684,7 +681,7 @@
   border-top: 1px solid rgb(255 255 255 / 0.12);
 }
 
-.shaderGroupName {
+.barGroupName {
   padding: 0.25rem 0.5rem 0.125rem;
   font-size: 0.6875rem;
   font-weight: 600;
@@ -692,7 +689,7 @@
   text-transform: uppercase;
 }
 
-.shaderItem {
+.barItem {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 1rem;
   column-gap: 0.75rem;
@@ -714,20 +711,58 @@
     color 0.1s;
 }
 
-.shaderItemName {
+.barItem:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* A link in a menu (open in a player app) looks like the buttons beside it. */
+a.barItem {
+  text-decoration: none;
+}
+
+/* What a menu says about itself: how long a link lasts, what a file gave. */
+.barNote {
+  max-width: 20rem;
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  color: rgb(255 255 255 / 0.75);
+  font-size: 0.75rem;
+}
+
+.barItemName {
   grid-column: 1;
 }
 
-.shaderItem[aria-checked="true"] .shaderItemName {
+.barItem[aria-checked="true"] .barItem:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* A link in a menu (open in a player app) looks like the buttons beside it. */
+a.barItem {
+  text-decoration: none;
+}
+
+/* What a menu says about itself: how long a link lasts, what a file gave. */
+.barNote {
+  max-width: 20rem;
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  color: rgb(255 255 255 / 0.75);
+  font-size: 0.75rem;
+}
+
+.barItemName {
   font-weight: 600;
 }
 
-.shaderItemHint {
+.barItemHint {
   grid-column: 1;
   font-size: 0.75rem;
 }
 
-.shaderCheck {
+.barCheck {
   grid-column: 2;
   grid-row: 1 / span 2;
   width: 1rem;
@@ -735,23 +770,23 @@
   opacity: 0;
 }
 
-.shaderItem[aria-checked="true"] .shaderCheck {
+.barItem[aria-checked="true"] .barCheck {
   opacity: 1;
 }
 
-.shaderItem:hover,
-.shaderItem:focus-visible {
+.barItem:not(:disabled):hover,
+.barItem:focus-visible {
   background: var(--media-accent, var(--accent));
   color: var(--media-accent-foreground, #fff);
 }
 
-.shaderItem:hover .shaderItemHint,
-.shaderItem:focus-visible .shaderItemHint {
+.barItem:not(:disabled):hover .barItemHint,
+.barItem:focus-visible .barItemHint {
   color: inherit;
   opacity: 0.85;
 }
 
-.shaderItem:focus-visible {
+.barItem:focus-visible {
   outline-color: var(--media-ring, #fff);
 }
 

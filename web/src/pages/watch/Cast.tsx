@@ -13,8 +13,8 @@
 import { useMutation } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, unwrap } from "../../api/client";
+import { BarButton, BarHead, BarIcon, useBarMenu } from "./BarControls";
 import { command, playlistText, vlcLink } from "./players";
-import { useDismiss } from "./useDismiss";
 import s from "./Watch.module.css";
 
 type Link = { url: string; http_url?: string | null; expires_at: number };
@@ -50,7 +50,6 @@ export function CastMenu({
   id,
   audio,
   at,
-  visible,
   onRemote,
   onOpenChange,
 }: {
@@ -58,12 +57,10 @@ export function CastMenu({
   audio: number | null;
   /** The playing time, seconds: where the TV starts. */
   at: number;
-  visible: boolean;
   /** The film went to another screen (true) or came back (false). */
   onRemote: (remote: boolean) => void;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [remoteState, setRemoteState] = useState<"disconnected" | "connecting" | "connected">(
     "disconnected",
@@ -74,8 +71,6 @@ export function CastMenu({
   const [tvSrc, setTvSrc] = useState<string | null>(null);
   const menuId = useId();
   const caster = useRef<AirPlayVideo>(null);
-  const wrap = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const startAt = useRef(at);
   useEffect(() => {
     startAt.current = at;
@@ -90,16 +85,13 @@ export function CastMenu({
         }),
       ) as Promise<Link>,
   });
-  const toggle = (next: boolean) => {
-    setOpen(next);
+  const { open, toggle, anchor, trigger, menuProps } = useBarMenu((next) => {
     onOpenChange(next);
     setCopied(false);
     setNote(null);
     // A fresh link each time the menu opens: the audio may have changed, and links run out.
     if (next) link.mutate();
-  };
-
-  useDismiss(open, wrap, () => toggle(false), trigger);
+  });
 
   // The hidden element follows the TV: once connected it plays there from the page's time.
   useEffect(() => {
@@ -184,24 +176,41 @@ export function CastMenu({
     setTimeout(() => URL.revokeObjectURL(href), 10_000);
   };
 
+  const onTv = remoteState === "connected";
   return (
-    <div
-      ref={wrap}
-      className={s.audioWrap}
-      data-visible={visible || remoteState !== "disconnected"}
-    >
-      <button
-        ref={trigger}
-        type="button"
-        className={s.audioBtn}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={menuId}
-        aria-label="Play on another screen"
+    <>
+      <div ref={anchor} hidden />
+      <BarButton
+        slot="cast"
+        trigger={trigger}
+        label="Play on another screen"
+        description={onTv ? "Playing on a TV" : undefined}
+        tip={onTv ? "Playing on a TV" : "Play on another screen"}
+        open={open}
+        controls={menuId}
+        on={onTv}
         onClick={() => toggle(!open)}
       >
-        {remoteState === "connected" ? "On TV" : "Cast"}
-      </button>
+        {/* A screen with waves from its corner; the screen fills while the film is on a TV. */}
+        <BarIcon>
+          <path d="M3 8.5V6.5A2.5 2.5 0 0 1 5.5 4h13A2.5 2.5 0 0 1 21 6.5v11a2.5 2.5 0 0 1-2.5 2.5H13" />
+          <path d="M3 12a8 8 0 0 1 8 8" />
+          <path d="M3 16a4 4 0 0 1 4 4" />
+          <path d="M3 20h.01" />
+          {remoteState !== "disconnected" && (
+            <rect
+              x="10"
+              y="7.5"
+              width="7.5"
+              height="9"
+              rx="1"
+              fill="currentColor"
+              stroke="none"
+              opacity={onTv ? 1 : 0.5}
+            />
+          )}
+        </BarIcon>
+      </BarButton>
       {/* What the TV is given: never played here, so it loads nothing until a TV asks. */}
       <video
         ref={caster}
@@ -213,38 +222,51 @@ export function CastMenu({
         tabIndex={-1}
       />
       {open && (
-        <div id={menuId} role="menu" aria-label="Play on another screen" className={s.menu}>
-          {link.isPending && <p className={s.menuNote}>Making a link…</p>}
-          {link.isError && <p className={s.menuNote}>No link could be made. Try again.</p>}
+        <div {...menuProps} id={menuId} role="menu" aria-label="Play on another screen">
+          <BarHead
+            title="Play on another screen"
+            note={
+              remoteState === "connected"
+                ? "On a TV now"
+                : remoteState === "connecting"
+                  ? "Connecting…"
+                  : undefined
+            }
+          />
+          {link.isPending && <p className={s.barNote}>Making a link…</p>}
+          {link.isError && <p className={s.barNote}>No link could be made. Try again.</p>}
           {url && (can.remote || can.airplay) && (
-            <button type="button" role="menuitem" className={s.menuItem} onClick={toTv}>
+            <button type="button" role="menuitem" className={s.barItem} onClick={toTv}>
               {can.airplay && !can.remote ? "AirPlay to a TV" : "Send to a TV"}
             </button>
           )}
           {intent && (
-            <a role="menuitem" className={s.menuItem} href={intent}>
+            <a role="menuitem" className={s.barItem} href={intent}>
               Open in a player app
             </a>
           )}
           {playerUrl && (
-            <button type="button" role="menuitem" className={s.menuItem} onClick={copy}>
+            <button type="button" role="menuitem" className={s.barItem} onClick={copy}>
               {copied ? "Link copied" : "Copy link for a player app"}
             </button>
           )}
           {playlist && !can.android && (
-            <>
-              <button type="button" role="menuitem" className={s.menuItem} onClick={download}>
+            <div role="group" aria-label="Desktop players" className={s.barGroup}>
+              <div className={s.barGroupName} aria-hidden="true">
+                Desktop players
+              </div>
+              <button type="button" role="menuitem" className={s.barItem} onClick={download}>
                 Download a playlist (VLC, mpv, Kodi)
               </button>
               {vlc && (
-                <a role="menuitem" className={s.menuItem} href={vlc}>
+                <a role="menuitem" className={s.barItem} href={vlc}>
                   Open in VLC
                 </a>
               )}
               <button
                 type="button"
                 role="menuitem"
-                className={s.menuItem}
+                className={s.barItem}
                 onClick={() => copyText(command("vlc", playerUrl ?? ""), "The VLC command")}
               >
                 Copy the VLC command
@@ -252,23 +274,27 @@ export function CastMenu({
               <button
                 type="button"
                 role="menuitem"
-                className={s.menuItem}
+                className={s.barItem}
                 onClick={() => copyText(command("mpv", playerUrl ?? ""), "The mpv command")}
               >
                 Copy the mpv command
               </button>
-            </>
+            </div>
           )}
           {link.data && (
-            <p className={s.menuNote}>
+            <p className={s.barNote}>
               The link works for 12 hours or until this stream stops.
               {!link.data.http_url &&
                 " A TV accepts it only if it trusts this server's certificate; with predatarr's own, allow casting over http in Settings."}
             </p>
           )}
-          {note && <p className={s.menuNote}>{note}</p>}
+          {note && (
+            <p role="status" className={s.barNote}>
+              {note}
+            </p>
+          )}
         </div>
       )}
-    </div>
+    </>
   );
 }
