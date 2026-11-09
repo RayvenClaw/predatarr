@@ -1153,6 +1153,12 @@ watcher crate and no `unsafe`: polling and tokio's signal handling. `tests/tls_r
 certificate, replaces the files, sees the new one, then writes a mismatched pair and sees the old
 one stay.
 
+**Certificate end.** The watch also reads the end date (`notAfter`) of the certificate served, at start and
+after each reload. From 14 days before it, `/system/problems` lists `certificate_expiring` (`expiring`, a
+warning; `expired`, an error) and the notification `certificate_expiring` goes out, at most once a day while
+it lasts. The generated certificate renews itself at start, so this is mostly for a certificate you supply
+(`tls::tests::a_certificate_end_is_read_and_warned_about_two_weeks_ahead`).
+
 **Secret key rotation.** `PREDATARR_SECRET_KEY_PREVIOUS(_FILE)` gives `SecretKey` a second key it
 tries when the current one does not open a value; every new value is sealed under the current key.
 `predatarr rekey` (predatarr stopped: it takes `predatarr.lock`) writes a copy of the database into

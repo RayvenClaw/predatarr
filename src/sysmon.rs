@@ -232,7 +232,7 @@ pub struct Problem {
     /// `error` needs a hand; `warning` may pass.
     pub severity: &'static str,
     /// Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,
-    /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`.
+    /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`.
     pub kind: &'static str,
     /// The instance, indexer or provider concerned (a name the user gave it).
     pub subject: Option<String>,
@@ -314,6 +314,12 @@ pub async fn problems(
                 "/streams",
             ));
         }
+    }
+
+    // The served certificate needs renewing (tls::watch reads its end).
+    if let Some(state) = crate::tls::served_cert_not_after().and_then(|t| crate::tls::expiry_state(t, crate::now())) {
+        let severity = if state == "expired" { "error" } else { "warning" };
+        out.push(problem(severity, "certificate_expiring", None, Some(state.to_owned()), "/settings/system"));
     }
 
     let size = db_bytes(db).await.unwrap_or(0);

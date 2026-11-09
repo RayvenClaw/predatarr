@@ -290,6 +290,60 @@ impl ServerCertVerifier for AcceptAny {
     }
 }
 
+/// When the certificate served ends (`PREDATARR_TLS_CERT_FILE`, or the generated one), Unix seconds;
+/// 0 while there is none or it cannot be read. Set by [`watch`].
+static SERVED_CERT_NOT_AFTER: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// The served certificate counts as expiring this many days before its end.
+pub const EXPIRY_WARN_DAYS: i64 = 14;
+/// Certificate files larger than this are not read for their end date.
+const MAX_CERT_FILE: u64 = 1024 * 1024;
+
+/// The end of the first certificate in a PEM text.
+pub fn not_after_of(pem: &str) -> Option<i64> {
+    let der = x509::der_of_pem(pem)?;
+    Certificate::parse(&der).map(|c| c.not_after)
+}
+
+/// Note the end of the certificate in `path`, the one now served.
+fn note_cert(path: &Path) {
+    let read = std::fs::metadata(path)
+        .ok()
+        .filter(|m| m.len() <= MAX_CERT_FILE)
+        .and_then(|_| std::fs::read_to_string(path).ok())
+        .and_then(|pem| not_after_of(&pem));
+    SERVED_CERT_NOT_AFTER.store(read.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The end of the certificate in use, if one is served and could be read.
+pub fn served_cert_not_after() -> Option<i64> {
+    Some(SERVED_CERT_NOT_AFTER.load(std::sync::atomic::Ordering::Relaxed)).filter(|&t| t > 0)
+}
+
+/// `expired`, or `expiring` within [`EXPIRY_WARN_DAYS`]; `None` while it has longer.
+pub fn expiry_state(not_after: i64, now: i64) -> Option<&'static str> {
+    if not_after <= now {
+        Some("expired")
+    } else if not_after - now <= EXPIRY_WARN_DAYS * DAY_SECS {
+        Some("expiring")
+    } else {
+        None
+    }
+}
+
+/// Tell the channels once a day while the served certificate is near its end or past it.
+fn tell_expiry(told_at: &mut i64) {
+    let now = date::now();
+    match served_cert_not_after().and_then(|t| expiry_state(t, now).map(|s| (t, s))) {
+        Some((not_after, state)) if now - *told_at >= DAY_SECS => {
+            *told_at = now;
+            tracing::warn!(state, days_left = (not_after - now) / DAY_SECS, "the TLS certificate needs renewing");
+            crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::CertificateExpiring).detail(state));
+        }
+        Some(_) => {}
+        None => *told_at = 0,
+    }
+}
+
 /// How often [`watch`] looks at the certificate files.
 pub const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -317,7 +371,11 @@ pub fn watch(handle: crate::listener::TlsHandle, cert: PathBuf, key: PathBuf, ev
         let mut tick = tokio::time::interval(every);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         tick.tick().await;
+        // Its end date is checked too: a renewal that never came must not go unnoticed.
+        note_cert(&cert);
+        let mut told_at = 0;
         loop {
+            tell_expiry(&mut told_at);
             let signalled = tokio::select! {
                 _ = tick.tick() => false,
                 Some(()) = async {
@@ -335,6 +393,7 @@ pub fn watch(handle: crate::listener::TlsHandle, cert: PathBuf, key: PathBuf, ev
             match load(&cert, &key).await {
                 Ok(config) => {
                     handle.replace(config);
+                    note_cert(&cert);
                     tracing::info!(signalled, "loaded a renewed TLS certificate");
                 }
                 Err(e) => {
@@ -513,6 +572,40 @@ mod tests {
         let old = x509::issue(&params, &Key::generate().unwrap()).unwrap();
         assert!(!server_cert_serves(&x509::pem("CERTIFICATE", &old), &hosts));
         assert!(server_cert_serves(&read(tmp.path(), "cert.pem"), &hosts));
+    }
+
+    #[test]
+    fn a_certificate_end_is_read_and_warned_about_two_weeks_ahead() {
+        let names = parsed_hosts(&hosts(&["localhost"])).unwrap();
+        let end = date::now() + 10 * DAY_SECS;
+        let params =
+            Params { common_name: "localhost", hosts: &names, not_before: 0, not_after: end, role: Role::SelfSigned };
+        let pem = x509::pem("CERTIFICATE", &x509::issue(&params, &Key::generate().unwrap()).unwrap());
+        assert_eq!(not_after_of(&pem), Some(end));
+        assert_eq!(not_after_of("not a certificate"), None);
+
+        let now = 1_000_000;
+        assert_eq!(expiry_state(now + 15 * DAY_SECS, now), None);
+        assert_eq!(expiry_state(now + 14 * DAY_SECS, now), Some("expiring"));
+        assert_eq!(expiry_state(now + 1, now), Some("expiring"));
+        assert_eq!(expiry_state(now, now), Some("expired"));
+
+        // The file served is noted; a told warning is not told again within a day.
+        let tmp = crate::testutil::tempdir().unwrap();
+        let path = tmp.path().join("cert.pem");
+        std::fs::write(&path, &pem).unwrap();
+        note_cert(&path);
+        assert_eq!(served_cert_not_after(), Some(end));
+        let mut told = 0;
+        tell_expiry(&mut told);
+        assert!(told > 0);
+        let first = told;
+        tell_expiry(&mut told);
+        assert_eq!(told, first);
+        note_cert(&tmp.path().join("missing.pem"));
+        assert_eq!(served_cert_not_after(), None);
+        tell_expiry(&mut told);
+        assert_eq!(told, 0, "nothing near any more: the next warning goes out at once");
     }
 
     #[test]

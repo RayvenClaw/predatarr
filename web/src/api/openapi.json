@@ -23023,7 +23023,8 @@
           "instance_back",
           "indexer_disabled",
           "arr_health_gate",
-          "library_held"
+          "library_held",
+          "certificate_expiring"
         ]
       },
       "KindStatsOut": {
@@ -25749,7 +25750,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`."
+            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`."
           },
           "page": {
             "type": "string",

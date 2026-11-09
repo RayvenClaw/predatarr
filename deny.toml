@@ -5,6 +5,14 @@ all-features = false
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # SQLite < 3.54 returns stale page-cache bytes when it opens a database beside a crafted `-wal`
+    # with another page size. sqlx 0.9.0, the newest, caps libsqlite3-sys below 0.38, so the fixed
+    # 0.39 cannot be had yet. predatarr only opens a `-wal` it wrote itself (0600, in its data
+    # directory): restore copies a snapshot alone and deletes `-wal`/`-shm` first, and snapshots
+    # are read `immutable`, which ignores a WAL (src/db/snapshot.rs). Drop this once sqlx takes 0.39.
+    { id = "RUSTSEC-2026-0459", reason = "no upgrade path in sqlx 0.9.0; predatarr opens only its own WAL" },
+]
 
 [licenses]
 version = 2

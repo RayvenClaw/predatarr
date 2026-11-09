@@ -61,10 +61,12 @@ pub enum Kind {
     ArrHealthGate,
     /// A full sync was not applied: far fewer items (`items`) or many files gone at once (`files`).
     LibraryHeld,
+    /// The TLS certificate predatarr serves ends within 14 days (`expiring`) or has ended (`expired`).
+    CertificateExpiring,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 17] = [
         Kind::ItemsExhausted,
         Kind::QueueAction,
         Kind::UsenetPaused,
@@ -81,6 +83,7 @@ impl Kind {
         Kind::IndexerDisabled,
         Kind::ArrHealthGate,
         Kind::LibraryHeld,
+        Kind::CertificateExpiring,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -101,6 +104,7 @@ impl Kind {
             Kind::IndexerDisabled => "indexer_disabled",
             Kind::ArrHealthGate => "arr_health_gate",
             Kind::LibraryHeld => "library_held",
+            Kind::CertificateExpiring => "certificate_expiring",
         }
     }
 
@@ -116,6 +120,7 @@ impl Kind {
                 | Kind::InstancePaused
                 | Kind::IndexerDisabled
                 | Kind::LibraryHeld
+                | Kind::CertificateExpiring
         )
     }
 
@@ -126,7 +131,7 @@ impl Kind {
             Kind::QueueAction | Kind::QueueNoProgress => "/downloads",
             Kind::UsenetPaused | Kind::UsenetBack => "/streams",
             Kind::BackupFailed => "/settings/data",
-            Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow => "/settings/system",
+            Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow | Kind::CertificateExpiring => "/settings/system",
             Kind::DiscoveryProposed => "/discovery",
             Kind::LibraryRotted => "/nzb-library",
             Kind::InstancePaused | Kind::InstanceBack | Kind::ArrHealthGate | Kind::LibraryHeld => "/instances",
@@ -284,6 +289,13 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
                 _ => format!(
                     "{who} returned far fewer items than are stored. The library is not updated until the next sync agrees or you accept it."
                 ),
+            },
+        ),
+        Kind::CertificateExpiring => (
+            "TLS certificate ending".to_owned(),
+            match e.detail {
+                "expired" => "The TLS certificate predatarr serves has expired. Replace the files; predatarr loads them without a restart.".to_owned(),
+                _ => "The TLS certificate predatarr serves ends within 14 days. Renew it; predatarr loads the new files without a restart.".to_owned(),
             },
         ),
     };

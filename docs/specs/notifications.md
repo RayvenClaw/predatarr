@@ -27,6 +27,7 @@ Each channel picks the events it wants. Nothing is on by default.
 | `indexer_disabled` | An indexer refused the credentials and waits for its timed retry (told when it goes off, not at each refused retry) | "1 indexer refused the credentials and is tried again later." |
 | `arr_health_gate` | The *arr's health list starts holding automatic searches back ([arr-health](arr-health.md) §4; `indexers`, `download_client` or `import`) | "Radarr reports that it cannot search: automatic searches wait." |
 | `library_held` | A full sync was not applied: far fewer items (`items`) or many files gone at once (`files`; SPEC §5.1) | "Sonarr reported many files missing at once. The library is not updated until the next sync agrees or you accept it." |
+| `certificate_expiring` | The TLS certificate served ends within 14 days (`expiring`) or has ended (`expired`); at most once a day | "The TLS certificate predatarr serves ends within 14 days. Renew it; …" |
 
 **What a message never holds:** a release, folder, file, movie or series name, a Usenet provider's
 name, a user name, an IP address, or any text a remote server sent. The anonymity rule for manual

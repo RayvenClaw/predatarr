@@ -19,6 +19,7 @@ const TEXT: Record<string, string> = {
   backup_failed: "The last scheduled snapshot failed",
   arr_health_gate: "holds automatic searches back (its health list)",
   library_held: "was not updated: the last sync looked wrong",
+  certificate_expiring: "The TLS certificate needs renewing",
 };
 
 /** The server's fixed reason codes, per kind; one it does not know is shown as it is. */
@@ -37,6 +38,10 @@ const DETAIL: Record<string, Record<string, string>> = {
   backup_failed: {
     disk_full: "The disk is full.",
     failed: "The log says why.",
+  },
+  certificate_expiring: {
+    expiring: "It ends within 14 days.",
+    expired: "It has expired.",
   },
   library_held: {
     files: "Many files were reported missing at once.",

@@ -55,6 +55,7 @@ export const EVENTS: { kind: Kind; label: string }[] = [
   { kind: "indexer_disabled", label: "An indexer refused the credentials" },
   { kind: "arr_health_gate", label: "An *arr's health list holds automatic searches back" },
   { kind: "library_held", label: "A sync was not applied: far fewer items or many files gone" },
+  { kind: "certificate_expiring", label: "The TLS certificate ends within 14 days" },
 ];
 
 const KIND_LABEL: Record<ChannelKind, string> = {
