@@ -54,7 +54,7 @@ struct Candidate {
 }
 
 /// The release token at the end of a row's download path.
-fn token_of(r: &Row) -> Option<&str> {
+pub(super) fn token_of(r: &Row) -> Option<&str> {
     r.download.as_deref()?.rsplit('/').next().filter(|t| !t.is_empty())
 }
 
@@ -66,6 +66,20 @@ pub(crate) fn candidates(rows: &[Row], usenet: impl Fn(usize) -> bool, at: u32, 
     let want = crate::suggest::item_key(&failed.title)?;
     let skipped: HashSet<u32> = tried.iter().copied().chain([at]).collect();
     let same_as_tried: HashSet<u64> = skipped.iter().filter_map(|&i| rows.get(i as usize)).map(|r| r.same).collect();
+    Some(matching(rows, usenet, &want, &skipped, &same_as_tried, failed.parsed.resolution))
+}
+
+/// The rows that are a release of the film or episode `want` (`suggest::item_key`), Usenet with a
+/// link, not in `skipped` and not a copy of one in `skipped_same`: the resolution `prefer` first,
+/// then the newest.
+pub(super) fn matching(
+    rows: &[Row],
+    usenet: impl Fn(usize) -> bool,
+    want: &str,
+    skipped: &HashSet<u32>,
+    same_as_tried: &HashSet<u64>,
+    prefer: Option<u32>,
+) -> Vec<u32> {
     let mut found: Vec<u32> = rows
         .iter()
         .enumerate()
@@ -75,16 +89,15 @@ pub(crate) fn candidates(rows: &[Row], usenet: impl Fn(usize) -> bool, at: u32, 
                 && !same_as_tried.contains(&r.same)
                 && usenet(r.indexer)
                 && token_of(r).is_some()
-                && crate::suggest::item_key(&r.title).as_deref() == Some(want.as_str())
+                && crate::suggest::item_key(&r.title).as_deref() == Some(want)
         })
         .map(|(i, _)| i as u32)
         .collect();
-    let resolution = failed.parsed.resolution;
     found.sort_by_key(|&i| {
         let r = &rows[i as usize];
-        (r.parsed.resolution != resolution, std::cmp::Reverse(r.published.unwrap_or(0)), i)
+        (prefer.is_some() && r.parsed.resolution != prefer, std::cmp::Reverse(r.published.unwrap_or(0)), i)
     });
-    Some(found)
+    found
 }
 
 fn none_left() -> ApiError {
@@ -97,7 +110,7 @@ fn none_left() -> ApiError {
 
 /// Whether the providers have the release's articles, as far as a sample tells. A release that
 /// cannot be checked counts as whole: the stream then finds out.
-async fn whole(st: &AppState, source: &Source, nzb: &crate::usenet::nzb::Nzb) -> bool {
+pub(super) async fn whole(st: &AppState, source: &Source, nzb: &crate::usenet::nzb::Nzb) -> bool {
     let key = super::torznab::file_key(source.0.id, &source.1);
     let now = crate::now();
     if let Some(v) = st.indexers.verdicts.get(&key, now) {

@@ -2413,6 +2413,64 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nzb-library/{id}/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Swaps the entry's NZB for the one of a search row, once the providers are checked to have it.
+         *     The entry keeps its id, name, folder, poster, saved subtitles, place and watched mark; its
+         *     availability is checked afresh and what its last start left is dropped.
+         */
+        post: operations["replace_nzb"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/{id}/replacement-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a manual search of every enabled indexer for the entry's film or episode. */
+        post: operations["replacement_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/{id}/replacements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The releases of the entry's film or episode the search found, Usenet with a link, best first
+         *     (as for "Try another copy": newest first, the entry's own release left out when its name matches).
+         */
+        post: operations["replacements"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nzb-library/{id}/send": {
         parameters: {
             query?: never;
@@ -9504,6 +9562,35 @@ export interface components {
             original: string;
             renamed: string;
         };
+        ReplaceIn: {
+            /**
+             * Format: int32
+             * @description The row of the search to take.
+             */
+            row: number;
+            search: string;
+        };
+        /** @description A release of the entry's film or episode that the search found. */
+        ReplacementCandidate: {
+            indexer: string;
+            /**
+             * Format: int64
+             * @description Unix seconds, when the indexer said.
+             */
+            published?: number | null;
+            /**
+             * Format: int32
+             * @description The row of the search.
+             */
+            row: number;
+            /** Format: int64 */
+            size: number;
+            title: string;
+        };
+        ReplacementsIn: {
+            /** @description The search started by `POST /nzb-library/{id}/replacement-search`. */
+            search: string;
+        };
         /**
          * @description The limits an indexer reports itself (spec §8.1): per day in its caps, and the last rate-limit
          *     headers of an answer.
@@ -10053,6 +10140,11 @@ export interface components {
             title: string;
             /** Format: double */
             upload_factor?: number | null;
+            /**
+             * @description This user marked the film or episode watched (any release of it, streaming.md §43); for a
+             *     name that says neither, this release.
+             */
+            watched: boolean;
         };
         /** @description `202` answer of `POST /search`. */
         SearchStarted: {
@@ -10706,6 +10798,11 @@ export interface components {
         StreamReady: {
             audio: components["schemas"]["StreamAudio"][];
             chapters: components["schemas"]["StreamChapter"][];
+            /**
+             * @description This release's own digest, for what belongs to the release and not the film (subtitle
+             *     timing, the picture shader); also the key places were kept under before §43.
+             */
+            copy_key: string;
             /** Format: int64 */
             duration_ms: number;
             /**
@@ -10727,8 +10824,9 @@ export interface components {
             missing_articles: number;
             release_name: string;
             /**
-             * @description What the browser files this release's playback position under: it says nothing about the
-             *     release, so a release name never stays behind in the browser's storage.
+             * @description What the place and the watched mark are kept under (`PUT /positions/{key}`): one key per
+             *     film or episode when the name says which (§43), so every release of it shares them; per
+             *     release otherwise. A keyed digest: it says nothing about the release.
              */
             resume_key: string;
             segments: number;
@@ -17838,6 +17936,154 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replace_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            /** @description The row is not a release of this entry's film or episode */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The entry, the search or the row is gone */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Incomplete on the providers, or saved as another entry */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The indexer did not deliver a usable NZB */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replacement_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchStarted"];
+                };
+            };
+            /** @description The entry's name says no film or episode */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    replacements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplacementsIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplacementCandidate"][];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {

@@ -762,6 +762,66 @@ describe("whether a saved NZB is still on Usenet", () => {
   });
 });
 
+describe("replacing an entry whose articles are gone", () => {
+  const lost = () => entry({ availability: "expired", checked_articles: 12, missing_articles: 12 });
+  const search = "c".repeat(32);
+  const candidates = [
+    { row: 4, title: "A.Copy", indexer: "NZBs", size: 1_000_000_000, published: 1_700_000_000 },
+    { row: 7, title: "B.Copy", indexer: "Other", size: 2_000_000_000, published: null },
+  ];
+  const routes = (replace: (row: number) => { status: number; body?: unknown }) => ({
+    "GET /nzb-library": { status: 200, body: [lost()] },
+    "POST /nzb-library/{id}/replacement-search": { status: 202, body: { id: search } },
+    "GET /search/{id}": { status: 200, body: { id: search, state: "done", indexers: [] } },
+    "POST /nzb-library/{id}/replacements": { status: 200, body: candidates },
+    "POST /nzb-library/{id}/replace": (c: { body: unknown }) =>
+      replace((c.body as { row: number }).row),
+  });
+
+  it("is offered only for an entry that is gone, and swaps in the copy picked", async () => {
+    const user = userEvent.setup();
+    const api = page(routes(() => ({ status: 200, body: { ...lost(), availability: null } })));
+    await user.click(
+      await screen.findByRole("button", { name: `Find a replacement for ${lost().name}` }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Use B.Copy" }));
+    expect(await within(dialog).findByText(/Replaced/)).toBeTruthy();
+    expect(api.find("POST", "/nzb-library/1/replace")[0]?.body).toEqual({ search, row: 7 });
+    expect(api.find("POST", "/nzb-library/1/replacement-search")).toHaveLength(1);
+  });
+
+  it("takes the best: tries the next copy when one is incomplete too", async () => {
+    const user = userEvent.setup();
+    const api = page(
+      routes((row) =>
+        row === 4
+          ? {
+              status: 409,
+              body: apiError("incomplete", "Your providers miss part of this release too."),
+            }
+          : { status: 200, body: { ...lost(), availability: null } },
+      ),
+    );
+    await user.click(
+      await screen.findByRole("button", { name: `Find a replacement for ${lost().name}` }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Take the best" }));
+    expect(await within(dialog).findByText(/Replaced/)).toBeTruthy();
+    expect(api.find("POST", "/nzb-library/1/replace").map((c) => c.body)).toEqual([
+      { search, row: 4 },
+      { search, row: 7 },
+    ]);
+  });
+
+  it("is not offered while the entry is fine", async () => {
+    page({ "GET /nzb-library": { status: 200, body: [entry({ availability: "ok" })] } });
+    expect(await screen.findByText("Checked: all there")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Find a replacement/ })).toBeNull();
+  });
+});
+
 describe("suggested names", () => {
   const proposal = {
     id: 1,

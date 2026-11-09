@@ -97,6 +97,7 @@ function ready(over: Partial<Ready> = {}): Ready {
   return {
     release_name: release,
     resume_key: "opaque",
+    copy_key: "opaque",
     duration_ms: 7_200_000,
     segments: 1500,
     video_codec: "avc1.640028",
@@ -930,7 +931,7 @@ describe("the picture shader menu", () => {
     const { unmount } = setup();
     expect(canvas()).not.toBeNull();
     unmount();
-    setup(ready({ resume_key: "another" }));
+    setup(ready({ copy_key: "another" }));
     expect(canvas()).toBeNull();
   });
 

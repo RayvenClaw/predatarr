@@ -26,6 +26,7 @@ pub mod logs;
 pub mod notify;
 pub mod nzb_check;
 pub mod nzb_library;
+pub mod nzb_replace;
 pub mod nzb_suggest;
 pub mod outcomes;
 pub mod overrides;

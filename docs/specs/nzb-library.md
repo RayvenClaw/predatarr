@@ -207,6 +207,35 @@ a saved NZB says nothing about that until someone plays it.
   (some providers answer `430` for what they still hold in cold storage), and the periodic loop over
   a real library.
 
+## Replacing an entry (2026-11-09)
+
+The availability check says when a saved NZB is `partial` or `expired`; "Find a replacement" (shown
+on such rows) finds another copy and swaps it in.
+
+- `POST /api/v1/nzb-library/{id}/replacement-search` starts a manual search of every enabled
+  indexer (the same machinery, limits and request log as `/search`, so no name is logged) for the
+  entry's film or episode: the title and `S01E02` (or the year) read from the entry's name with
+  `suggest::read`. 400 when the name says neither (rename it first). 202 `{id}`.
+- `POST /api/v1/nzb-library/{id}/replacements` `{search}` lists (at most 20) the search's Usenet
+  releases with a link whose `suggest::item_key` is the entry's, newest first: row, title, indexer,
+  size, date. The titles go only to the owner's GUI.
+- `POST /api/v1/nzb-library/{id}/replace` `{search, row}` fetches that release's NZB (a manual grab)
+  and runs the grab completeness check (indexer-proxy §5.8); clearly incomplete is 409 `incomplete`,
+  an NZB another entry already holds 409 `already_saved`, an indexer that delivers nothing usable 502.
+  Otherwise the sealed body, its digest, the password from the title, sizes, file count, indexer
+  and post date are swapped in one write; the availability starts over and the recorded start
+  (`nzb_start`) goes, since it describes other files. Kept: id, name, folder, poster, saved
+  subtitles, and so places and watched marks (keyed by the film or episode, streaming.md §43, and by
+  the entry id). Audited as `nzb_library.replace` with the entry id only.
+- The dialog lists the releases with "Use this" each, and "Take the best", which tries the first
+  three in order until one is accepted.
+
+Tests: `tests/stream_api.rs`
+(`a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_the_film`: incomplete
+refused, complete swapped, the entry plays from the new NZB, nothing named in the audit),
+`nzb_replace` unit test (search text), `NzbLibrary.test.tsx`. Not verified against real indexers
+and providers; a release whose name parses differently from the entry's is not listed.
+
 ## Suggestions: names, folders, posters
 
 Entries are named after the release (`The.Show.2019.S01E02.German.DL.1080p.WEB.h264-GRP`) and sit in

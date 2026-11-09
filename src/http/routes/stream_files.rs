@@ -58,6 +58,9 @@ fn view_error(e: ViewError) -> ApiError {
     }
 }
 
+/// Videos of one list whose old per-release place is moved over (§43); the rest only get the new key.
+const MAX_ADOPTED_FILES: usize = 500;
+
 /// The files of the release, or 409 until it has been read.
 #[utoipa::path(
     get, path = "/api/v1/stream/{id}/files", tag = "streaming",
@@ -71,9 +74,15 @@ pub async fn list_files(
 ) -> Result<Json<StreamFiles>, ApiError> {
     let mut files = session_of(&st, &p, &id).await?.files().ok_or_else(not_ready)?;
     // Each video's own position and mark, from one query. The key is a keyed digest of the file's
-    // name (the same the player saves under), so nothing named is stored or sent anywhere else.
-    for e in files.entries.iter_mut().filter(|e| e.kind == "video") {
-        e.resume_key = st.key.tag("stream-resume", e.name.as_bytes());
+    // episode or film, else of its name (the same the player saves under, §43), so nothing named is
+    // stored or sent anywhere else.
+    let actor = p.actor();
+    for (n, e) in files.entries.iter_mut().filter(|e| e.kind == "video").enumerate() {
+        let (item, release) = super::stream::resume_keys(&st, &e.name);
+        if n < MAX_ADOPTED_FILES {
+            super::stream::adopt_once(&st, &actor, &release, &item).await;
+        }
+        e.resume_key = item;
     }
     let keys: Vec<String> =
         files.entries.iter().filter(|e| !e.resume_key.is_empty()).map(|e| e.resume_key.clone()).collect();

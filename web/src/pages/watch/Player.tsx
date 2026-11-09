@@ -63,12 +63,12 @@ export function Player({
     return () => onVideo?.(null);
   }, [onVideo]);
   // The picture shader (§41): off unless picked for this release; a failure turns it off and says why.
-  const [shader, setShader] = useState<Choice>(() => loadChoice(ready.resume_key));
+  const [shader, setShader] = useState<Choice>(() => loadChoice(ready.copy_key));
   const [shaderNote, setShaderNote] = useState<string | null>(null);
   const pickShader = (next: Choice) => {
     setShader(next);
     setShaderNote(null);
-    saveChoice(ready.resume_key, next);
+    saveChoice(ready.copy_key, next);
   };
   const shaderFailed = useCallback((reason: string) => {
     setShader(OFF);

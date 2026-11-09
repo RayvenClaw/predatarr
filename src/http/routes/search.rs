@@ -195,6 +195,9 @@ pub struct SearchRelease {
     pub download: Option<String>,
     /// What the title says.
     pub parsed: ParsedRelease,
+    /// This user marked the film or episode watched (any release of it, streaming.md §43); for a
+    /// name that says neither, this release.
+    pub watched: bool,
     /// With `merge`: the same release on other indexers (same title words, protocol and size),
     /// in the order they were found. Empty otherwise.
     pub copies: Vec<SearchCopy>,
@@ -689,48 +692,74 @@ pub async fn search_status(
 )]
 pub async fn search_releases(
     State(st): State<AppState>,
-    _: Principal,
+    p: Principal,
     Path(id): Path<String>,
     ApiJson(q): ApiJson<ReleasesQuery>,
 ) -> Result<Json<SearchPage>, ApiError> {
     let search = open_search(&st, &id)?;
     let params = Params::from_query(&q, crate::now()).map_err(ApiError::invalid)?;
-    let rows = search.rows();
-    let out = search_store::run(&rows, &search.metas, &params);
-    let releases = out
-        .page
-        .iter()
-        .filter_map(|&i| {
-            let mut release = search_store::to_release(i, rows.get(i as usize)?, &search.metas);
-            release.copies = out
-                .copies
-                .get(&i)
-                .map(|c| {
-                    c.iter()
-                        .filter_map(|&j| {
-                            let r = rows.get(j as usize)?;
-                            let meta = search.metas.get(r.indexer)?;
-                            Some(SearchCopy {
-                                id: j,
-                                indexer_id: meta.id,
-                                indexer: meta.name.clone(),
-                                download: r.download.clone(),
+    // The rows' lock is not held across the watched-mark query below.
+    let (total, out, releases) = {
+        let rows = search.rows();
+        let out = search_store::run(&rows, &search.metas, &params);
+        let releases: Vec<SearchRelease> = out
+            .page
+            .iter()
+            .filter_map(|&i| {
+                let mut release = search_store::to_release(i, rows.get(i as usize)?, &search.metas);
+                release.copies = out
+                    .copies
+                    .get(&i)
+                    .map(|c| {
+                        c.iter()
+                            .filter_map(|&j| {
+                                let r = rows.get(j as usize)?;
+                                let meta = search.metas.get(r.indexer)?;
+                                Some(SearchCopy {
+                                    id: j,
+                                    indexer_id: meta.id,
+                                    indexer: meta.name.clone(),
+                                    download: r.download.clone(),
+                                })
                             })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            Some(release)
-        })
-        .collect();
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                Some(release)
+            })
+            .collect();
+        (rows.len(), out, releases)
+    };
+    let releases = with_watched(&st, &p.actor(), releases).await?;
     Ok(Json(SearchPage {
-        total: rows.len(),
+        total,
         matched: out.matched,
         offset: params.offset,
         limit: params.limit,
         releases,
         facets: out.facets,
     }))
+}
+
+/// Sets `watched` on the releases whose film or episode (or, for an unclear name, the release) this
+/// user marked watched: one query for the page, keyed by digests only.
+async fn with_watched(
+    st: &AppState,
+    actor: &str,
+    mut releases: Vec<SearchRelease>,
+) -> Result<Vec<SearchRelease>, ApiError> {
+    let keys: Vec<String> = releases.iter().map(|r| super::stream::resume_keys(st, &r.title).0).collect();
+    let asked = keys.clone();
+    let marks: HashSet<String> = crate::db::positions::marks(&st.db, actor, &asked)
+        .await?
+        .into_iter()
+        .filter(|(_, m)| m.watched)
+        .map(|(k, _)| k)
+        .collect();
+    for (r, k) in releases.iter_mut().zip(keys) {
+        r.watched = marks.contains(&k);
+    }
+    Ok(releases)
 }
 
 /// Stops a running search and keeps the releases it has collected (state `cancelled`); a search that

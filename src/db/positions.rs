@@ -86,6 +86,26 @@ pub async fn put(
     tx.commit().await
 }
 
+/// Moves what `actor` saved under `from` (a release's key, as places were kept before they were
+/// kept per film or episode) to `to`, unless something is saved under `to` already. True when a row
+/// moved.
+pub async fn adopt(db: &SqlitePool, actor: &str, from: &str, to: &str) -> Result<bool, sqlx::Error> {
+    if from == to {
+        return Ok(false);
+    }
+    let done = sqlx::query(
+        "UPDATE stream_position SET resume_key = ?3
+         WHERE actor = ?1 AND resume_key = ?2
+           AND NOT EXISTS (SELECT 1 FROM stream_position WHERE actor = ?1 AND resume_key = ?3)",
+    )
+    .bind(actor)
+    .bind(from)
+    .bind(to)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// What is saved for each of `keys` (those that have a row), in one query.
 pub async fn marks(db: &SqlitePool, actor: &str, keys: &[String]) -> Result<Vec<(String, Saved)>, sqlx::Error> {
     if keys.is_empty() {

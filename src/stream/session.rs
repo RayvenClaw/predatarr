@@ -386,9 +386,13 @@ pub struct StreamReady {
     pub image_subtitles: Vec<StreamSubtitle>,
     pub chapters: Vec<StreamChapter>,
     pub release_name: String,
-    /// What the browser files this release's playback position under: it says nothing about the
-    /// release, so a release name never stays behind in the browser's storage.
+    /// What the place and the watched mark are kept under (`PUT /positions/{key}`): one key per
+    /// film or episode when the name says which (§43), so every release of it shares them; per
+    /// release otherwise. A keyed digest: it says nothing about the release.
     pub resume_key: String,
+    /// This release's own digest, for what belongs to the release and not the film (subtitle
+    /// timing, the picture shader); also the key places were kept under before §43.
+    pub copy_key: String,
     pub duration_ms: u64,
     pub segments: usize,
     pub video_codec: String,
@@ -411,6 +415,7 @@ impl StreamReady {
     /// For the diagnostics: a track's name is free text from the file and often holds the title.
     fn without_names(mut self) -> Self {
         self.release_name.clear();
+        self.copy_key.clear();
         self.audio.iter_mut().for_each(|a| a.name.clear());
         self.subtitles.iter_mut().for_each(|s| s.name.clear());
         self.chapters.iter_mut().for_each(|c| c.title.clear());
@@ -596,6 +601,11 @@ impl From<EpubError> for ViewError {
 }
 
 impl Session {
+    /// Who started it (the principal's actor).
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
     fn set(&self, p: Phase) {
         self.stamp(&p);
         *lock(&self.phase) = p;
@@ -780,6 +790,7 @@ impl Session {
                     image_subtitles: r.pictures.iter().enumerate().map(|(index, t)| subtitle_info(index, t)).collect(),
                     release_name: r.release_name.clone(),
                     resume_key: String::new(),
+                    copy_key: String::new(),
                     duration_ms: r.stream.duration_ms(),
                     segments: r.stream.segment_count(),
                     video_codec: r.stream.video_entry().codec_string.clone(),

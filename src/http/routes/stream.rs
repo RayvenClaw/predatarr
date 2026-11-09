@@ -247,6 +247,42 @@ pub(super) fn limit_error(e: CreateError) -> ApiError {
     }
 }
 
+/// The keys a video's place is kept under (streaming.md §43): per film or episode when its name says
+/// which (`suggest::item_key`), and the release's own (the only key before). Both are keyed digests.
+pub(super) fn resume_keys(st: &AppState, name: &str) -> (String, String) {
+    let release = st.key.tag("stream-resume", name.as_bytes());
+    let item = crate::suggest::item_key(name).map(|k| st.key.tag("stream-item", k.as_bytes()));
+    (item.unwrap_or_else(|| release.clone()), release)
+}
+
+/// Pairs already looked at by [`adopt_once`], at most this many before the memory starts over.
+const ADOPTED_MAX: usize = 10_000;
+
+/// A place saved under the release's key before places were kept per film or episode moves to the
+/// film's or episode's key, unless one is saved there already. Once per user, key and process: a
+/// polling page writes nothing after the first answer. A failure only leaves the old place behind.
+pub(super) async fn adopt_once(st: &AppState, actor: &str, from: &str, to: &str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static DONE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    if from == to {
+        return;
+    }
+    {
+        let mut done = DONE.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if done.len() >= ADOPTED_MAX {
+            done.clear();
+        }
+        // Digests and the actor only: nothing here names a release.
+        if !done.insert(format!("{actor}:{from}:{to}")) {
+            return;
+        }
+    }
+    if let Err(e) = crate::db::positions::adopt(&st.db, actor, from, to).await {
+        tracing::warn!(error = %e, "a saved place could not move to its film's key");
+    }
+}
+
 /// A session's state and whether its NZB is in the library. The entry can go at any time, so it is
 /// read on each answer rather than kept in the session.
 pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, ApiError> {
@@ -269,7 +305,10 @@ pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, Ap
             .collect();
     }
     if let Some(ready) = &mut info.ready {
-        ready.resume_key = st.key.tag("stream-resume", ready.release_name.as_bytes());
+        let (item, release) = resume_keys(st, &ready.release_name);
+        adopt_once(st, s.owner(), &release, &item).await;
+        ready.resume_key = item;
+        ready.copy_key = release;
     }
     if let Some(source) = s.source()
         && let Some((id, poster)) = crate::db::nzb_library::saved_as(&st.db, &source.digest).await?

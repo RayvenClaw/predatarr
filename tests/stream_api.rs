@@ -2104,3 +2104,108 @@ async fn a_start_falls_back_to_another_indexers_copy_when_the_first_file_is_no_n
         json!({ "indexer": r.indexer, "token": "t", "alternates": vec![json!({ "indexer": 1, "token": "t" }); 5] });
     assert_eq!(r.app.send(post("/api/v1/stream", many).cookie(&r.cookie)).await.status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn the_place_and_the_watched_mark_belong_to_the_film_not_the_release() {
+    // The player names a release by its video file: two releases of one film.
+    let r = rig_for([("Some.Movie.2020.1080p.WEB.x264-GRP0.mkv", FILM), ("Some.Movie.2020.720p.HDTV-GRP1.mkv", FILM)])
+        .await;
+    let (search, rows) = search_rows(&r).await;
+    let token = |end: &str| rows.iter().find(|(_, t, _)| t.ends_with(end)).unwrap().2.clone();
+
+    // A place saved under the release's own key, as before places were kept per film.
+    let legacy = r.app.state.key.tag("stream-resume", b"Some.Movie.2020.1080p.WEB.x264-GRP0.mkv");
+    let put = r
+        .app
+        .send(
+            req(Method::PUT, &format!("/api/v1/positions/{legacy}"))
+                .cookie(&r.cookie)
+                .body(json!({ "seconds": 600, "duration": 7200 }).to_string()),
+        )
+        .await;
+    assert_eq!(put.status, StatusCode::NO_CONTENT, "{}", put.raw);
+
+    // Opening that release again moves the place to the film's key.
+    let first = r.start(&token("GRP0")).await;
+    let id0 = first.body["id"].as_str().unwrap().to_owned();
+    let ready0 = r.until_done(&id0).await["ready"].clone();
+    let (film, own) =
+        (ready0["resume_key"].as_str().unwrap().to_owned(), ready0["copy_key"].as_str().unwrap().to_owned());
+    assert_ne!(film, own, "the name says which film it is");
+    assert_eq!(own, legacy, "the release's own key is the old one");
+    assert_eq!(r.get(&format!("/api/v1/positions/{film}")).await.body["seconds"], 600);
+    assert_eq!(r.get(&format!("/api/v1/positions/{legacy}")).await.body["seconds"], 0, "moved, not copied");
+    r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{id0}")).cookie(&r.cookie)).await;
+
+    // Another release of the same film shares the place and, once marked, the watched mark.
+    let other = r.start(&token("GRP1")).await;
+    let id1 = other.body["id"].as_str().unwrap().to_owned();
+    let ready1 = r.until_done(&id1).await["ready"].clone();
+    assert_eq!(ready1["resume_key"], film);
+    assert_ne!(ready1["copy_key"].as_str().unwrap(), own);
+    let mark = r
+        .app
+        .send(
+            req(Method::PUT, &format!("/api/v1/positions/{film}"))
+                .cookie(&r.cookie)
+                .body(json!({ "watched": true }).to_string()),
+        )
+        .await;
+    assert_eq!(mark.status, StatusCode::NO_CONTENT);
+    let page = r.app.send(post(&format!("/api/v1/search/{search}/releases"), json!({})).cookie(&r.cookie)).await;
+    let watched: Vec<bool> =
+        page.body["releases"].as_array().unwrap().iter().map(|x| x["watched"].as_bool().unwrap()).collect();
+    assert_eq!(watched, [true, true], "{}", page.raw);
+}
+
+#[tokio::test]
+async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_the_film() {
+    let news = News::new();
+    // The saved release's articles are gone from the provider; the other release is there.
+    let ghost = News::new();
+    let a = post_film(&ghost, "a-", "Some.Movie.2020.1080p.WEB.x264-GRP0.mkv", FILM);
+    let b = post_film(&news, "b-", "Some.Movie.2020.720p.HDTV-GRP1.mkv", FILM);
+    let r = rig_nzbs(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let started = r.start(&r.tokens[0]).await;
+    let sid = started.body["id"].as_str().unwrap().to_owned();
+    r.until_done(&sid).await;
+    let saved = r.app.send(post(&format!("/api/v1/stream/{sid}/save"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
+    let entry = saved.body["id"].as_i64().unwrap();
+    let name = saved.body["name"].clone();
+    r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{sid}")).cookie(&r.cookie)).await;
+    let before = r.get(&format!("/api/v1/nzb-library/{entry}/download")).await.bytes;
+
+    let begun =
+        r.app.send(post(&format!("/api/v1/nzb-library/{entry}/replacement-search"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(begun.status, StatusCode::ACCEPTED, "{}", begun.raw);
+    let search = begun.body["id"].as_str().unwrap().to_owned();
+    wait_search(&r.app, &r.cookie, &search).await;
+    let found = r
+        .app
+        .send(post(&format!("/api/v1/nzb-library/{entry}/replacements"), json!({ "search": search })).cookie(&r.cookie))
+        .await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.raw);
+    let list = found.body.as_array().unwrap();
+    assert_eq!(list.len(), 2, "both releases are of the film: {}", found.raw);
+    let row = |end: &str| list.iter().find(|c| c["title"].as_str().unwrap().ends_with(end)).unwrap()["row"].clone();
+
+    let replace = |row: Value| {
+        let body = json!({ "search": search, "row": row });
+        let (app, cookie) = (&r.app, r.cookie.clone());
+        async move { app.send(post(&format!("/api/v1/nzb-library/{entry}/replace"), body).cookie(&cookie)).await }
+    };
+    let same = replace(row("GRP0")).await;
+    assert_eq!((same.status, same.body["error"]["code"].as_str()), (StatusCode::CONFLICT, Some("incomplete")));
+    let done = replace(row("GRP1")).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.raw);
+    assert_eq!((done.body["id"].as_i64(), &done.body["name"]), (Some(entry), &name), "the entry stays itself");
+    assert_ne!(r.get(&format!("/api/v1/nzb-library/{entry}/download")).await.bytes, before, "a new NZB");
+    // It plays from the new NZB.
+    let play = r.app.send(post(&format!("/api/v1/nzb-library/{entry}/stream"), json!({})).cookie(&r.cookie)).await;
+    assert_eq!(play.status, StatusCode::OK, "{}", play.raw);
+    assert_eq!(r.until_done(play.body["id"].as_str().unwrap()).await["phase"], "ready");
+    // Nothing named in the audit or the logs' structured fields.
+    let audit = r.get("/api/v1/audit").await;
+    assert!(!audit.raw.contains("Some.Movie"), "{}", audit.raw);
+}

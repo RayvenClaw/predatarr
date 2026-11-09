@@ -92,13 +92,18 @@ function Title({ r }: { r: FoundRelease }) {
       ) : (
         <Name text={r.title} />
       )}
-      {(r.passworded || tag || flags.length > 0 || r.copies.length > 0) && (
+      {(r.passworded || tag || flags.length > 0 || r.copies.length > 0 || r.watched) && (
         <>
           {" "}
           <span className={s.badges}>
             {r.passworded && (
               <Chip tone="warn" title="The indexer says this release is password protected.">
                 Password
+              </Chip>
+            )}
+            {r.watched && (
+              <Chip tone="ok" title="You marked this film or episode watched.">
+                Watched
               </Chip>
             )}
             {r.copies.length > 0 && (

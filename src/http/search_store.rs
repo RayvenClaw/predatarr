@@ -851,6 +851,7 @@ pub fn to_release(id: u32, r: &Row, metas: &[IndexerMeta]) -> SearchRelease {
         tags: r.tags.clone(),
         download: r.download.clone(),
         parsed: r.parsed.clone(),
+        watched: false,
         copies: Vec::new(),
     }
 }

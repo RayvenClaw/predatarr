@@ -2807,3 +2807,30 @@ Tests: `search_store` (merging), `stream_another` (candidates), `tests/stream_ap
 `a_start_falls_back_to_another_indexers_copy_when_the_first_file_is_no_nzb`), web `origin.test.ts`,
 `WatchPage.test.tsx`, `Search.test.tsx`. Not verified against real indexers listing one post under
 slightly different names, or against a real provider.
+
+## 43. The place and the watched mark per film or episode (2026-11-09)
+
+`resume_key` used to be a keyed digest of the release name, so another release of the same episode
+started at 0 and unwatched. Now:
+
+- `ready.resume_key` (and a file's `resume_key` in a release's list) is
+  `tag("stream-item", suggest::item_key(name))` when the name says which film or episode it is
+  (title letters and digits plus `S01E02`, a range or a date, or the year); otherwise the old
+  per-release digest. A whole season (`S01` alone) has no one episode and keeps the per-release key.
+- `ready.copy_key` is the release's own digest (the old key). Subtitle timing and the picture
+  shader stay per release under it: another release has its own timing.
+- **Old places and marks.** The first time a user opens a release again (or lists a pack's files),
+  what was saved under the release's digest moves to the film's or episode's key, unless something is
+  saved there already (`db::positions::adopt`; once per user, key pair and process, so polling writes
+  nothing). The browser's own copy is read under the old key too while the server knows nothing
+  newer. A mark saved for release A only reaches release B once A has been opened again: the server
+  never stored names, so it cannot work out A's film by itself.
+- The manual search shows "Watched" on rows whose film or episode this user marked watched (one
+  query per page, digests only).
+- Keys stay keyed digests; nothing named is stored or logged.
+
+Tests: `suggest` (`item_keys_…`), `tests/stream_api.rs`
+(`the_place_and_the_watched_mark_belong_to_the_film_not_the_release`), web `WatchPage.test.tsx`.
+Not verified: names of real releases that parse differently between two releases of one episode
+(a film named without its year keeps a per-release key; a title spelled differently gives another
+key).

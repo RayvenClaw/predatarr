@@ -244,6 +244,62 @@ pub async fn insert(db: &SqlitePool, e: &NewEntry<'_>, now: i64) -> Result<Inser
     Ok(Inserted::New(id))
 }
 
+/// A new NZB for an existing entry ("Find a replacement").
+pub struct NewBody<'a> {
+    pub indexer: Option<&'a str>,
+    pub digest: &'a [u8; 32],
+    pub files: i64,
+    pub posted_bytes: i64,
+    pub nzb_bytes: i64,
+    pub password_enc: Option<&'a [u8]>,
+    pub body_enc: &'a [u8],
+    pub posted_at: Option<i64>,
+}
+
+pub enum Replaced {
+    Done,
+    NotFound,
+    /// Another entry holds this NZB already.
+    SavedElsewhere,
+}
+
+/// Swaps an entry's NZB, keeping its id, name, folder, poster and saved subtitles (and so the places
+/// and marks that point at it). The availability starts over and what the old NZB's last start left
+/// goes: it describes other files.
+pub async fn replace_body(db: &SqlitePool, id: i64, b: &NewBody<'_>) -> Result<Replaced, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let holder: Option<i64> = sqlx::query_scalar("SELECT id FROM nzb_library WHERE digest = ?")
+        .bind(b.digest.as_slice())
+        .fetch_optional(&mut *tx)
+        .await?;
+    if holder.is_some_and(|h| h != id) {
+        return Ok(Replaced::SavedElsewhere);
+    }
+    let done = sqlx::query(
+        "UPDATE nzb_library SET indexer = ?, digest = ?, files = ?, posted_bytes = ?, nzb_bytes = ?,
+             password_enc = ?, body_enc = ?, posted_at = ?, avail_state = NULL, avail_checked_at = NULL,
+             avail_sampled = 0, avail_missing = 0
+         WHERE id = ?",
+    )
+    .bind(b.indexer)
+    .bind(b.digest.as_slice())
+    .bind(b.files)
+    .bind(b.posted_bytes)
+    .bind(b.nzb_bytes)
+    .bind(b.password_enc)
+    .bind(b.body_enc)
+    .bind(b.posted_at)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Ok(Replaced::NotFound);
+    }
+    sqlx::query("DELETE FROM nzb_start WHERE entry_id = ?").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Replaced::Done)
+}
+
 /// Remembers when the NZB's oldest file was posted.
 pub async fn set_posted_at(db: &SqlitePool, id: i64, at: i64) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE nzb_library SET posted_at = ? WHERE id = ?").bind(at).bind(id).execute(db).await?;

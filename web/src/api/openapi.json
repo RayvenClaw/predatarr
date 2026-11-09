@@ -8694,6 +8694,208 @@
         }
       }
     },
+    "/api/v1/nzb-library/{id}/replace": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Swaps the entry's NZB for the one of a search row, once the providers are checked to have it.\nThe entry keeps its id, name, folder, poster, saved subtitles, place and watched mark; its\navailability is checked afresh and what its last start left is dropped.",
+        "operationId": "replace_nzb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The row is not a release of this entry's film or episode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The entry, the search or the row is gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Incomplete on the providers, or saved as another entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The indexer did not deliver a usable NZB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/{id}/replacement-search": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Starts a manual search of every enabled indexer for the entry's film or episode.",
+        "operationId": "replacement_search",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchStarted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The entry's name says no film or episode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/{id}/replacements": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "The releases of the entry's film or episode the search found, Usenet with a link, best first\n(as for \"Try another copy\": newest first, the entry's own release left out when its name matches).",
+        "operationId": "replacements",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplacementsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReplacementCandidate"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nzb-library/{id}/send": {
       "post": {
         "tags": [
@@ -27683,6 +27885,75 @@
           }
         }
       },
+      "ReplaceIn": {
+        "type": "object",
+        "required": [
+          "search",
+          "row"
+        ],
+        "properties": {
+          "row": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The row of the search to take.",
+            "minimum": 0
+          },
+          "search": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReplacementCandidate": {
+        "type": "object",
+        "description": "A release of the entry's film or episode that the search found.",
+        "required": [
+          "row",
+          "title",
+          "indexer",
+          "size"
+        ],
+        "properties": {
+          "indexer": {
+            "type": "string"
+          },
+          "published": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Unix seconds, when the indexer said."
+          },
+          "row": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The row of the search.",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "ReplacementsIn": {
+        "type": "object",
+        "required": [
+          "search"
+        ],
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "The search started by `POST /nzb-library/{id}/replacement-search`."
+          }
+        },
+        "additionalProperties": false
+      },
       "ReportedOut": {
         "type": "object",
         "description": "The limits an indexer reports itself (spec §8.1): per day in its caps, and the last rate-limit\nheaders of an answer.",
@@ -28870,6 +29141,7 @@
           "freeleech",
           "tags",
           "parsed",
+          "watched",
           "copies"
         ],
         "properties": {
@@ -29031,6 +29303,10 @@
               "null"
             ],
             "format": "double"
+          },
+          "watched": {
+            "type": "boolean",
+            "description": "This user marked the film or episode watched (any release of it, streaming.md §43); for a\nname that says neither, this release."
           }
         }
       },
@@ -30747,6 +31023,7 @@
           "chapters",
           "release_name",
           "resume_key",
+          "copy_key",
           "duration_ms",
           "segments",
           "video_codec",
@@ -30771,6 +31048,10 @@
             "items": {
               "$ref": "#/components/schemas/StreamChapter"
             }
+          },
+          "copy_key": {
+            "type": "string",
+            "description": "This release's own digest, for what belongs to the release and not the film (subtitle\ntiming, the picture shader); also the key places were kept under before §43."
           },
           "duration_ms": {
             "type": "integer",
@@ -30815,7 +31096,7 @@
           },
           "resume_key": {
             "type": "string",
-            "description": "What the browser files this release's playback position under: it says nothing about the\nrelease, so a release name never stays behind in the browser's storage."
+            "description": "What the place and the watched mark are kept under (`PUT /positions/{key}`): one key per\nfilm or episode when the name says which (§43), so every release of it shares them; per\nrelease otherwise. A keyed digest: it says nothing about the release."
           },
           "segments": {
             "type": "integer",

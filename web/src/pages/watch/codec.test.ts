@@ -15,6 +15,7 @@ function ready(over: Partial<Ready> = {}): Ready {
   return {
     release_name: "Film.2020.1080p",
     resume_key: "opaque",
+    copy_key: "opaque",
     duration_ms: 7_200_000,
     segments: 1500,
     video_codec: "avc1.640028",

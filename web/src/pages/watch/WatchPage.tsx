@@ -434,7 +434,8 @@ function Playable({
 }) {
   const [play, setPlay] = useState<Playability | null>(null);
   const prefs = useMemo(() => loadPrefs(), []);
-  const [delay, setDelay] = useState(() => loadDelay(ready.resume_key));
+  // Subtitle timing belongs to the release (another release of the film has its own timing).
+  const [delay, setDelay] = useState(() => loadDelay(ready.copy_key));
   const [look, setLook] = useState(loadLook);
   useSubtitleTuning(video, delay, look);
   // A file added on the page (§38) is shifted by the tuner too, also for a film without subtitles.
@@ -473,10 +474,13 @@ function Playable({
     staleTime: Infinity,
     retry: false,
   });
-  const saved = useMemo(
-    () => loadPosition(ready.resume_key, shared.data),
-    [ready.resume_key, shared.data],
-  );
+  // The place is kept per film or episode (§43). One this browser kept under the release, before
+  // that, still counts while the server knows nothing newer.
+  const saved = useMemo(() => {
+    const here = loadPosition(ready.resume_key, shared.data);
+    if (here !== null || ready.copy_key === ready.resume_key) return here;
+    return shared.data && shared.data.updated_at > 0 ? null : loadPosition(ready.copy_key);
+  }, [ready.resume_key, ready.copy_key, shared.data]);
   // undefined: not asked yet; null: start over; number: resume there.
   const [choice, setChoice] = useState<number | null | undefined>(undefined);
 
@@ -579,7 +583,7 @@ function Playable({
           look={look}
           onDelay={(seconds) => {
             setDelay(seconds);
-            saveDelay(ready.resume_key, seconds);
+            saveDelay(ready.copy_key, seconds);
           }}
           onLook={(next) => {
             setLook(next);

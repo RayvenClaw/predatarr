@@ -61,6 +61,7 @@ function ready(over: Partial<Ready> = {}): Ready {
   return {
     release_name: "Film.2020.1080p.WEB",
     resume_key: "opaque",
+    copy_key: "opaque",
     duration_ms: 7_200_000,
     segments: 1500,
     video_codec: "avc1.640028",
@@ -790,6 +791,12 @@ describe("leaving and resuming", () => {
     expect(screen.queryByRole("region", { name: "Player" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Resume at 41:12" }));
     expect((await player()).getAttribute("data-start")).toBe("2472");
+  });
+
+  it("finds a place this browser kept under the release before places were kept per film", async () => {
+    savePosition("old-release", 2472, 7200, 1);
+    setup(info("ready", ready({ resume_key: "film", copy_key: "old-release" })));
+    expect(await screen.findByRole("button", { name: "Resume at 41:12" })).toBeTruthy();
   });
 
   it("starts over when asked to", async () => {

@@ -54,6 +54,7 @@ import { useSendTargets } from "./sendTargets";
 // Rarely opened, and drawn from a long list: its own chunk keeps the page light.
 const SuggestDialog = lazy(() => import("./Suggest").then((m) => ({ default: m.SuggestDialog })));
 const SendDialog = lazy(() => import("./Send").then((m) => ({ default: m.SendDialog })));
+const ReplaceDialog = lazy(() => import("./Replace").then((m) => ({ default: m.ReplaceDialog })));
 
 /** Rows shown at first and added by "Load more". */
 const ROWS = 200;
@@ -63,7 +64,7 @@ type Open =
   | { what: "rename-entry" | "move-entry" | "poster"; entry: NzbEntry }
   | { what: "new-folder"; parent: number | null }
   | { what: "suggest"; ids?: number[] }
-  | { what: "send"; entry: NzbEntry }
+  | { what: "send" | "replace"; entry: NzbEntry }
   | { what: "rename-folder" | "move-folder" | "icon"; folder: NzbFolder };
 
 /** What the last availability check found, and the age hint (spec nzb-library.md). */
@@ -101,6 +102,7 @@ function Row({
   onPoster,
   onSuggest,
   onSend,
+  onReplace,
 }: {
   entry: NzbEntry;
   /** Where the viewer is in it, if they started. */
@@ -113,6 +115,8 @@ function Row({
   onSuggest: () => void;
   /** Absent when nothing is set up to send to. */
   onSend?: () => void;
+  /** Finds another copy for an entry whose articles are gone. */
+  onReplace?: () => void;
 }) {
   const queryClient = useQueryClient();
   const { pathname, search } = useLocation();
@@ -224,6 +228,15 @@ function Row({
           >
             {progress?.watched ? "Unwatched" : "Watched"}
           </Button>
+          {onReplace && (entry.availability === "partial" || entry.availability === "expired") && (
+            <Button
+              size="sm"
+              onClick={onReplace}
+              aria-label={`Find a replacement for ${entry.name}`}
+            >
+              Find a replacement
+            </Button>
+          )}
           <Button size="sm" onClick={onMove} aria-label={`Move ${entry.name}`}>
             Move
           </Button>
@@ -478,6 +491,7 @@ export function NzbLibraryPage() {
                       onMove={() => setOpen({ what: "move-entry", entry: e })}
                       onPoster={() => setOpen({ what: "poster", entry: e })}
                       onSuggest={() => setOpen({ what: "suggest", ids: [e.id] })}
+                      onReplace={() => setOpen({ what: "replace", entry: e })}
                       onSend={
                         sendTargets.any ? () => setOpen({ what: "send", entry: e }) : undefined
                       }
@@ -631,6 +645,11 @@ export function NzbLibraryPage() {
         </Suspense>
       )}
       {open?.what === "poster" && <PosterDialog entry={open.entry} onClose={close} />}
+      {open?.what === "replace" && (
+        <Suspense fallback={null}>
+          <ReplaceDialog entry={open.entry} onClose={close} />
+        </Suspense>
+      )}
       {open?.what === "new-folder" && (
         <NameDialog
           title={open.parent === null ? "New folder" : "New subfolder"}

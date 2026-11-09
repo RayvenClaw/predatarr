@@ -63,6 +63,7 @@ function release(over: Partial<FoundRelease> = {}): FoundRelease {
       flags: [],
     },
     copies: [],
+    watched: false,
     ...over,
   };
 }
@@ -1160,6 +1161,7 @@ describe("playing a Usenet release", () => {
     const { api } = serve({ page: () => results({ releases: [merged] }) });
     const table = await startSearch();
     const chip = within(table).getByText("on 3 indexers");
+    expect(within(table).queryByText("Watched")).toBeNull();
     expect(chip.getAttribute("title")).toContain("Other, Third");
     fireEvent.click(within(table).getByRole("button", { name: /^Play Some\.Movie/ }));
     await waitFor(() => expect(currentLocation()).toBe("/watch/s1"));
