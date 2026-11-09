@@ -50,6 +50,8 @@ export const SETTINGS: Instance["settings"] = {
   hunt_quality: true,
   import_timeout: 172_800,
   item_cooldown: 604_800,
+  cooldown_growth: true,
+  cooldown_max: 5_184_000,
   max_attempts: 3,
   max_queue: 10,
   max_queue_gb: 0,

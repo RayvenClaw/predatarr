@@ -389,7 +389,7 @@ to SSE.
 ### 5.4 Track (per item)
 
 ```
-queued → dispatched → searched ─┬─ no grab within the command  → cooldown
+queued → dispatched → searched ─┬─ no grab within the command  → cooldown (longer each time, below)
                                 └─ grabbed → imported → re-evaluate ─┬─ ok          → resolved
                                            │                         ├─ violation   → attempt+1 → cooldown
                                            │                         └─ unknown     → unverified → cooldown
@@ -400,6 +400,33 @@ attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after
                                        setup changes, below)
 loop_imports imports without a fix → looping   (auto-retry after loop_retry_after; manual reset anytime)
 ```
+
+**Searches that find nothing wait longer.** Most searches bring nothing, and an item searched every
+`item_cooldown` forever spends search units on the same empty answer. So each item counts its searches
+in a row that ended without a grab (`item_hunt.empty_searches`), and the wait after such a search is
+`item_cooldown` doubled once per empty search before it, at most `cooldown_max` (4 → 8 → 16 → 32 → 60
+days with a 4-day cooldown and the default cap; a cap at or below `item_cooldown` means no growth).
+`cooldown_growth` off makes every wait `item_cooldown` again; the count is still kept and shown. The
+count goes back to 0 on evidence that something changed:
+
+- a grab or an import of the item in the *arr's history, or its file deleted, whoever caused it;
+- its finding's target or violation kinds changing, or a block (§6.2) going away: a target edit, an
+  assignment, a new file evaluated differently;
+- the *arr's setup changing (the re-arm of §5.1, automatic or by hand), a person's hunt or reset of the
+  item;
+- a release of the title passing the indexer proxy (a search answer or an RSS poll, cache included)
+  that was published after the item was last searched and within the last 30 days. Only a release
+  that surely is the title counts: the searched one by its ids or names, otherwise one the language
+  titles index names as its own (so RSS needs the instance's language titles). A movie's release counts
+  for the movie, a series release for the episode it names, or for its season when it names only that
+  (a pack); one that names no season (an absolute anime number) counts for nothing, as an ongoing show
+  would otherwise keep every old episode from waiting longer. The publication date stands for "first
+  seen": a release cannot be seen before it is published, and a date more than an hour ahead is not
+  believed. Releases the filter removed are not counted; what the *arr would make of the rest is not
+  known.
+
+The item detail (and the AI API's `/items/{id}`) shows `hunt.empty_searches` and `hunt.next_wait_secs`,
+the wait after the next search if that brings nothing too, so it is clear why an item waits.
 
 **Imports that cannot be judged.** A file the *arr imported but has not analysed (no mediaInfo) or
 whose audio stays undetermined leaves the finding `unknown`. That is no fix: the grab is closed as
@@ -451,6 +478,8 @@ before the change are out of date.
 | `max_queue` | 10 | 0 – 1000 (0 disables gate) |
 | `max_queue_gb` | 0 | 0 – 100 000 GiB still to download in the queue (0 disables gate; queue-automation §5.9) |
 | `item_cooldown` | 7 d | 1 h – 365 d |
+| `cooldown_growth` | on | bool; each search in a row without a grab doubles the next wait (§5.4) |
+| `cooldown_max` | 60 d | 1 d – 365 d, the longest a growing wait gets |
 | `max_attempts` | 3 | 1 – 20 |
 | `exhausted_retry_after` | 30 d | 0 (never) – 365 d |
 | `loop_imports` | 3 | 0 (never stop) – 20 imports without a fix (§5.4) |
@@ -920,11 +949,15 @@ Items per search is measured over 30 days: a season search covers several episod
 
 ```text
 searches per fix = items searched / findings hunts fixed, last 30 days (at least 5 fixes, else unknown)
-time for backlog = round + (searches per fix − 1) × max(round, item_cooldown)
+time for backlog = round + Σ (k = 1 … searches per fix − 1) max(round, wait k)
+wait k           = item_cooldown, or with cooldown_growth min(item_cooldown × 2^(k−1), cooldown_max)
 fixes per day    = waiting / time for backlog
 net per day      = fixes per day + fixed some other way − new per day
 clear_days       = waiting / net per day, when net per day > 0
 ```
+
+With growing waits this is the longest the backlog takes at that rate: a new release that sets an item's
+count back (§5.4) only shortens it. `cooldown_max_secs` reports the cap (`null` without growth).
 
 New findings per day is the median of the observed days, so a first sync or a target edit that
 opens thousands at once does not count as a daily rate. `trend` is `clear` (nothing waits),

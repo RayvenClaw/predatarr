@@ -934,6 +934,14 @@ impl StoredFinding {
             && self.subs_unclear == f.subs_unclear
             && self.waived == i64::from(f.waived)
     }
+
+    /// What the item needs, or the target judging it, changed (or a block went away): searches that
+    /// found nothing before say little about the new need (SPEC §5.4).
+    fn need_changed(&self, f: &FindingRecord) -> bool {
+        self.target_id != f.target_id
+            || self.kinds != i64::from(f.kinds)
+            || (self.blocked_reason.is_some() && f.blocked_reason.is_none())
+    }
 }
 
 /// Make the findings of an instance's items match `findings`; items left out
@@ -996,9 +1004,12 @@ async fn write_findings_in(
     };
     let mut stored: HashMap<i64, StoredFinding> = stored.into_iter().map(|s| (s.item_id, s)).collect();
     let mut bulk = Bulk::new(db);
+    let mut renewed: Vec<i64> = Vec::new();
     for f in findings {
-        if stored.remove(&f.item_id).is_some_and(|s| s.same(f)) {
-            continue;
+        match stored.remove(&f.item_id) {
+            Some(s) if s.same(f) => continue,
+            Some(s) if s.need_changed(f) => renewed.push(f.item_id),
+            _ => {}
         }
         sqlx::query(
             "INSERT INTO finding (item_id, target_id, status, kinds, inferred, blocked_reason, warnings_json, evaluated_at,
@@ -1027,6 +1038,15 @@ async fn write_findings_in(
     }
     for item_id in stored.into_keys() {
         sqlx::query("DELETE FROM finding WHERE item_id = ?").bind(item_id).execute(bulk.conn().await?).await?;
+    }
+    for chunk in renewed.chunks(ID_CHUNK) {
+        sqlx::query(
+            "UPDATE item_hunt SET empty_searches = 0
+             WHERE empty_searches > 0 AND item_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(serde_json::to_string(chunk).unwrap_or_else(|_| "[]".into()))
+        .execute(bulk.conn().await?)
+        .await?;
     }
     bulk.commit().await?;
     let mut tx = super::begin_write(db).await?;

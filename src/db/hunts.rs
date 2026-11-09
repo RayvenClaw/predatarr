@@ -485,12 +485,14 @@ pub struct Tracked {
     pub dispatched_at: Option<i64>,
     pub grabbed_at: Option<i64>,
     pub attempts: i64,
+    /// Searches in a row that brought nothing before this one.
+    pub empty_searches: i64,
 }
 
 pub async fn tracked(db: &SqlitePool, instance_id: i64) -> Result<Vec<Tracked>, sqlx::Error> {
     sqlx::query_as(
         "SELECT h.item_id, i.kind, i.arr_id, i.series_arr_id, h.state, h.hunt_id, h.dispatched_at, h.grabbed_at,
-                h.attempts
+                h.attempts, h.empty_searches
          FROM item_hunt h JOIN item i ON i.id = h.item_id
          WHERE i.instance_id = ? AND h.state IN ('dispatched', 'searched', 'grabbed')",
     )
@@ -500,12 +502,14 @@ pub async fn tracked(db: &SqlitePool, instance_id: i64) -> Result<Vec<Tracked>, 
 }
 
 pub async fn set_grabbed(db: &SqlitePool, item_id: i64, at: i64, now: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE item_hunt SET state = 'grabbed', grabbed_at = ?, updated_at = ? WHERE item_id = ?")
-        .bind(at)
-        .bind(now)
-        .bind(item_id)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "UPDATE item_hunt SET state = 'grabbed', grabbed_at = ?, empty_searches = 0, updated_at = ? WHERE item_id = ?",
+    )
+    .bind(at)
+    .bind(now)
+    .bind(item_id)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -561,6 +565,76 @@ pub async fn end_attempt(
         crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::ItemsExhausted).instance(instance));
     }
     Ok(())
+}
+
+/// One more search in a row that brought nothing for the item: the next one waits longer (SPEC §5.4).
+pub async fn count_empty_search(db: &SqlitePool, item_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE item_hunt SET empty_searches = empty_searches + 1 WHERE item_id = ?")
+        .bind(item_id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Something changed for these items (a grab, an import, a file or target change, a person's hunt,
+/// a new release): searches that brought nothing count afresh, so the next wait is the base one.
+pub async fn reset_empty_searches(db: &SqlitePool, item_ids: &[i64]) -> Result<u64, sqlx::Error> {
+    let mut n = 0;
+    for chunk in item_ids.chunks(500) {
+        n += sqlx::query(
+            "UPDATE item_hunt SET empty_searches = 0
+             WHERE empty_searches > 0 AND item_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(serde_json::to_string(chunk).unwrap_or_else(|_| "[]".into()))
+        .execute(db)
+        .await?
+        .rows_affected();
+    }
+    Ok(n)
+}
+
+/// Releases of library titles published lately, as the indexer proxy passed them: (media id, season,
+/// episode) → the newest publication time. Each sets the empty searches of the items it is for back
+/// to 0, if it came out after the item was last searched (SPEC §5.4): a movie's release counts for
+/// the movie, a series release for the episode it names, or its whole season (a pack). A series
+/// release that names no season (an absolute anime number, a series pack) counts for nothing: it
+/// cannot be placed, and an ongoing show would keep every old episode from waiting longer.
+pub async fn fresh_releases(
+    db: &SqlitePool,
+    fresh: &std::collections::HashMap<(i64, i64, i64), i64>,
+) -> Result<u64, sqlx::Error> {
+    let mut bulk = super::Bulk::new(db);
+    let mut n = 0;
+    for (&(media_id, season, episode), &published) in fresh {
+        n += sqlx::query(
+            "UPDATE item_hunt SET empty_searches = 0
+             WHERE empty_searches > 0 AND COALESCE(last_searched_at, 0) < ?1
+               AND item_id IN (
+                 SELECT i.id FROM media_title m JOIN item i ON i.instance_id = m.instance_id
+                 WHERE m.id = ?2
+                   AND ((m.kind = 'movie' AND i.kind = 'movie' AND i.arr_id = m.arr_id)
+                     OR (m.kind = 'series' AND ?3 >= 0 AND i.kind = 'episode' AND i.series_arr_id = m.arr_id
+                         AND i.season = ?3 AND (?4 < 0 OR i.episode = ?4))))",
+        )
+        .bind(published)
+        .bind(media_id)
+        .bind(season)
+        .bind(episode)
+        .execute(bulk.conn().await?)
+        .await?
+        .rows_affected();
+    }
+    bulk.commit().await?;
+    Ok(n)
+}
+
+/// The item's searches in a row that brought nothing (0 without a hunt row).
+pub async fn empty_searches(db: &SqlitePool, item_id: i64) -> Result<i64, sqlx::Error> {
+    Ok(sqlx::query_scalar("SELECT empty_searches FROM item_hunt WHERE item_id = ?")
+        .bind(item_id)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(0))
 }
 
 /// Exhausted items get another chance after `retry_after` seconds (0 = never).
@@ -626,6 +700,14 @@ pub async fn reset_exhausted(db: &SqlitePool, instance_id: i64, now: i64) -> Res
             break;
         }
     }
+    // The setup changed: what searches could not find before may be found now (SPEC §5.4).
+    sqlx::query(
+        "UPDATE item_hunt SET empty_searches = 0
+         WHERE empty_searches > 0 AND item_id IN (SELECT id FROM item WHERE instance_id = ?)",
+    )
+    .bind(instance_id)
+    .execute(bulk.conn().await?)
+    .await?;
     bulk.commit().await?;
     Ok(n)
 }
@@ -695,7 +777,7 @@ pub async fn queue_items_scoped(
             "INSERT INTO item_hunt (item_id, state, updated_at, queued_scope)
              SELECT ?, 'queued', ?, ? WHERE EXISTS (SELECT 1 FROM item WHERE id = ?)
              ON CONFLICT (item_id) DO UPDATE SET state = 'queued', looped_at = NULL, updated_at = excluded.updated_at,
-                                                 queued_scope = ?
+                                                 queued_scope = ?, empty_searches = 0
              WHERE item_hunt.state NOT IN ('dispatched', 'searched', 'grabbed')
                AND (item_hunt.ignored_until IS NULL OR item_hunt.ignored_until <= ?)",
         )
@@ -762,12 +844,13 @@ pub async fn with_file_mates(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<i6
     Ok(all.into_iter().collect())
 }
 
-/// Clear attempts, cooldown, exhaustion and an upgrade loop (imports count afresh).
+/// Clear attempts, cooldown, exhaustion, an upgrade loop (imports count afresh) and the empty searches.
 pub async fn reset_items(db: &SqlitePool, item_ids: &[i64], now: i64) -> Result<u64, sqlx::Error> {
     if item_ids.is_empty() {
         return Ok(0);
     }
-    let mut q: QueryBuilder<Sqlite> = QueryBuilder::new("UPDATE item_hunt SET state = 'idle', attempts = 0, ");
+    let mut q: QueryBuilder<Sqlite> =
+        QueryBuilder::new("UPDATE item_hunt SET state = 'idle', attempts = 0, empty_searches = 0, ");
     q.push("cooldown_until = NULL, exhausted_at = NULL, grabbed_at = NULL, looped_at = NULL, loop_since = ")
         .push_bind(now);
     q.push(", updated_at = ").push_bind(now);

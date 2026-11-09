@@ -346,6 +346,12 @@ pub struct HuntInfo {
     pub attempts: i64,
     pub last_searched_at: Option<i64>,
     pub cooldown_until: Option<i64>,
+    /// Searches in a row that brought nothing (no grab). Each makes the wait after the next one
+    /// longer (SPEC §5.4); a grab, an import, a file or target change, a person's hunt or a new
+    /// release of the title sets it back to 0.
+    pub empty_searches: i64,
+    /// Seconds the item will wait after its next search if that brings nothing too.
+    pub next_wait_secs: i64,
     pub ignored_until: Option<i64>,
     pub ignore_reason: Option<String>,
     /// Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`).
@@ -471,6 +477,7 @@ pub async fn get_item(
         .collect();
     let warnings: Vec<String> =
         row.warnings_json.as_deref().and_then(|w| serde_json::from_str(w).ok()).unwrap_or_default();
+    let empty_searches = crate::db::hunts::empty_searches(&st.db, row.id).await?;
     Ok(Json(ItemDetail {
         item: summary(&row, file.as_ref(), i64::from(settings.release_check_valid_for), crate::now()),
         original_language: LanguageInfo {
@@ -495,6 +502,8 @@ pub async fn get_item(
             attempts: row.attempts.unwrap_or(0),
             last_searched_at: row.last_searched_at,
             cooldown_until: row.cooldown_until,
+            empty_searches,
+            next_wait_secs: settings.empty_search_wait(empty_searches),
             ignored_until: row.ignored_until,
             ignore_reason: row.ignore_reason.clone(),
             note: row.hunt_note.clone(),

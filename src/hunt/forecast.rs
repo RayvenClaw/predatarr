@@ -83,6 +83,8 @@ pub struct Knobs {
     pub daily_search_cap: u32,
     pub daily_upgrade_cap: u32,
     pub item_cooldown: u32,
+    /// The longest a growing wait gets (`cooldown_max`); `None` while waits do not grow.
+    pub cooldown_max: Option<u32>,
     /// Share of the week hunting is allowed, 0 – 1.
     pub active_share: f64,
 }
@@ -97,12 +99,35 @@ impl Knobs {
             daily_search_cap: s.daily_search_cap,
             daily_upgrade_cap: s.daily_upgrade_cap,
             item_cooldown: s.item_cooldown,
+            cooldown_max: s.cooldown_growth.then_some(s.cooldown_max),
             active_share: s.hunting_share(),
         }
     }
 
     fn cooldown_days(&self) -> f64 {
         f64::from(self.item_cooldown) / DAY
+    }
+
+    /// Days the searches after an item's first one take, when each comes a round or its wait after
+    /// the one before, whichever is longer: `searches` more of them (fractional). Without growth
+    /// every wait is `item_cooldown`; with it the n-th wait is that doubled n−1 times, at most
+    /// `cooldown_max` (SPEC §5.4). It assumes no new release sets the growth back, so with growth
+    /// it is the longest the backlog may take at that rate.
+    fn later_searches_days(&self, searches: f64, round: f64) -> f64 {
+        if searches <= 0.0 {
+            return 0.0;
+        }
+        let base = self.cooldown_days();
+        let cap = self.cooldown_max.map_or(base, |m| (f64::from(m) / DAY).max(base));
+        let (mut total, mut left, mut wait) = (0.0, searches, base);
+        // The wait doubles until it reaches the cap; after that every search costs the same.
+        while left > 0.0 && wait < cap {
+            let step = left.min(1.0);
+            total += step * round.max(wait);
+            left -= step;
+            wait = (wait * 2.0).min(cap);
+        }
+        total + left * round.max(cap)
     }
 }
 
@@ -336,7 +361,7 @@ fn project(k: &Knobs, b: &Backlog, m: &Measured, pace: f64) -> Projection {
     let (fixes_per_day, clear_days, trend) = match m.searches_per_fix() {
         None => (None, None, Trend::Unknown),
         Some(per_fix) => {
-            let backlog_days = round + (per_fix - 1.0) * round.max(cooldown);
+            let backlog_days = round + k.later_searches_days(per_fix - 1.0, round);
             let fixes = waiting / backlog_days;
             let net = fixes + m.other_fixes_per_day - m.new_per_day;
             if net > 0.0 {
@@ -435,6 +460,7 @@ mod tests {
         daily_search_cap: 200,
         daily_upgrade_cap: 50,
         item_cooldown: 7 * 86_400,
+        cooldown_max: None,
         active_share: 1.0,
     };
     const UPGRADES: Backlog = Backlog { missing: 0, upgrades: 8000 };
@@ -574,6 +600,23 @@ mod tests {
     }
 
     #[test]
+    fn growing_waits_lengthen_the_backlog_up_to_the_cap() {
+        let m = Measured { units: 1000, items: 1000, hunt_fixes: 100, ..no_upgrade_limit() };
+        // A 1-day round, 10 searches per fix: 9 more searches after the first.
+        let k = Knobs { daily_search_cap: 480, item_cooldown: 4 * 86_400, cooldown_max: Some(60 * 86_400), ..KNOBS };
+        let f = forecast(&k, &Backlog { missing: 0, upgrades: 480 }, &m);
+        close(f.now.round_days, 1.0);
+        // Waits 4, 8, 16, 32, then 60 for the five left.
+        close(f.now.clear_days, 1.0 + 4.0 + 8.0 + 16.0 + 32.0 + 5.0 * 60.0);
+        // Without growth: 9 × 4 days.
+        let flat = forecast(&Knobs { cooldown_max: None, ..k }, &Backlog { missing: 0, upgrades: 480 }, &m);
+        close(flat.now.clear_days, 1.0 + 9.0 * 4.0);
+        // A fraction of a search costs its share of the next wait.
+        close(Some(k.later_searches_days(1.5, 1.0)), 4.0 + 0.5 * 8.0);
+        assert_eq!(k.later_searches_days(0.0, 1.0), 0.0);
+    }
+
+    #[test]
     fn halving_the_cooldown_helps_once_rounds_are_shorter_than_it() {
         let m = Measured { units: 1000, items: 1000, hunt_fixes: 100, ..no_upgrade_limit() };
         let k = Knobs { daily_search_cap: 480, ..KNOBS };
@@ -633,6 +676,7 @@ mod tests {
             daily_search_cap: 9000,
             daily_upgrade_cap: 50,
             item_cooldown: 3600,
+            cooldown_max: None,
             active_share: 1.0,
         };
         let names: Vec<_> = levers(&k, &UPGRADES).into_iter().map(|(n, from, to, _)| (n, from, to)).collect();

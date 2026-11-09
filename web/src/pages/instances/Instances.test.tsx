@@ -1353,8 +1353,10 @@ describe("settings spec", () => {
     expect(rangeError(spec("loop_imports"), 0)).toBeNull();
     expect(rangeError(spec("loop_imports"), 21)).toBe("Use 0 – 20.");
     expect(rangeError(spec("loop_retry_after"), 366 * 86_400)).toBe("Use 0 – 365 days.");
-    // 60 fields plus the title languages (the features' master switches have no field of their own).
-    expect(all).toHaveLength(86);
+    // 62 fields plus the title languages (the features' master switches have no field of their own).
+    expect(all).toHaveLength(88);
+    expect(rangeError(spec("cooldown_max"), 86_399)).not.toBeNull();
+    expect(rangeError(spec("cooldown_max"), 60 * 86_400)).toBeNull();
     expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
     expect(rangeError(spec("titles_languages"), ["fr"])).toBeNull();
     expect(bestUnit(604_800)).toBe("days");

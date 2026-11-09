@@ -282,6 +282,13 @@ impl Heard {
     }
 }
 
+/// How far in the future a release's publication date may lie and still be believed (clock skew).
+const FRESH_SKEW: i64 = 3600;
+/// Releases published longer ago than this are no news to the hunt.
+const FRESH_MAX_AGE: i64 = 30 * 86_400;
+/// Episodes of one multi-episode release noted at most.
+const FRESH_EPISODES_MAX: usize = 50;
+
 /// The item an *arr id search names: its ids and every name it is known by.
 struct Expected {
     /// Its `media_title` id.
@@ -537,6 +544,40 @@ impl Ctx<'_> {
         }
     }
 
+    /// Tell the hunt about the releases on `page` (what the *arr is sent) that belong to a library
+    /// title and came out lately (SPEC §5.4): a search of that title may find something now. Only
+    /// a release that surely is the title counts: the searched one by its ids or names, else one
+    /// the title index names as its own (`by_index`, the instance has language titles).
+    fn notice_fresh(&self, page: &Page, by_index: bool, pick: &dyn Fn(&str, &mut Scratch) -> Option<i64>) {
+        let now = crate::now();
+        let mut sc = Scratch::default();
+        for r in &page.releases {
+            let Some(published) = r.pub_date.as_deref().and_then(crate::date::parse_rfc2822) else { continue };
+            // A date in the future is not believed, an old one says nothing new.
+            if published > now + FRESH_SKEW || published < now - FRESH_MAX_AGE {
+                continue;
+            }
+            let media = match &self.expected {
+                Some(e) if e.id_matches(r) || e.names.judge(&r.title, &mut sc) == Belongs::Yes => Some(e.media_id),
+                Some(_) => None,
+                None if by_index => pick(&r.title, &mut sc),
+                None => None,
+            };
+            let Some(media) = media else { continue };
+            let episodes = crate::filter::facts::episodes(&r.title);
+            match episodes.as_ref().and_then(|e| e.season.map(|s| (i64::from(s), &e.numbers))) {
+                Some((season, numbers)) if !numbers.is_empty() => {
+                    for &n in numbers.iter().take(FRESH_EPISODES_MAX) {
+                        self.st.dubs.note_fresh(media, season, i64::from(n), published);
+                    }
+                }
+                Some((season, _)) => self.st.dubs.note_fresh(media, season, -1, published),
+                // A movie, or a series release that names no season (counts for nothing there).
+                None => self.st.dubs.note_fresh(media, WHOLE_TITLE, -1, published),
+            }
+        }
+    }
+
     fn base(&self, indexer_id: i64) -> String {
         format!("{}/torznab/{}/{indexer_id}", self.origin, self.instance_id)
     }
@@ -706,6 +747,18 @@ impl Ctx<'_> {
                 }
             }
         });
+        if local.is_some() || self.expected.is_some() {
+            let pick = |title: &str, sc: &mut Scratch| match titles.index.find(
+                instance_id,
+                title,
+                TitleCtx { searched: item },
+                sc,
+            ) {
+                TitleVerdict::Own { item } => Some(titles.index.item(item).media_id),
+                _ => None,
+            };
+            self.notice_fresh(&page, local.is_some(), &pick);
+        }
         for (source, [queries, fresh, sent]) in yields {
             st.titles.note_yield(instance_id, ix.id, &source, queries, fresh, sent, 0);
         }

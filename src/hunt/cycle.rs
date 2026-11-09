@@ -269,6 +269,7 @@ pub async fn track(
     let mut touching: HashSet<i64> = HashSet::new();
     let mut imported: HashSet<i64> = HashSet::new();
     let mut failed: HashSet<i64> = HashSet::new();
+    let mut changed_items: Vec<i64> = Vec::new();
     for ev in &events {
         let key = match (ev.movie_id, ev.episode_id) {
             (Some(m), _) if m > 0 => ("movie".to_owned(), m),
@@ -291,6 +292,11 @@ pub async fn track(
             }
         }
         let Some(&item_id) = by_arr.get(&key) else { continue };
+        // A grab, an import or a deleted file, whoever caused it: the item is not where its empty
+        // searches left it (SPEC §5.4).
+        if ev.is_grab() || ev.is_import() || ev.event_type.ends_with("FileDeleted") {
+            changed_items.push(item_id);
+        }
         let Some(t) = tracked.get(&item_id) else { continue };
         let at = parse_time(ev.date.as_deref()).unwrap_or(now);
         // Only events after this hunt's dispatch belong to it (SPEC §5.4).
@@ -332,6 +338,7 @@ pub async fn track(
             failed.insert(item_id);
         }
     }
+    hdb::reset_empty_searches(&deps.db, &changed_items).await?;
     for item in &failed {
         if !imported.contains(item) {
             hdb::end_attempt(&deps.db, *item, true, false, now + cooldown, max_attempts, now).await?;
@@ -400,7 +407,8 @@ pub async fn track(
         }
     }
 
-    // 5. Searched without a grab → cooldown; grabbed without an import in time → stalled.
+    // 5. Searched without a grab → cooldown, longer after each such search in a row (SPEC §5.4);
+    //    grabbed without an import in time → stalled.
     let import_timeout = i64::from(settings.import_timeout);
     let mut live_queue: Option<HashSet<String>> = None;
     for t in hdb::tracked(&deps.db, inst.id).await? {
@@ -409,7 +417,9 @@ pub async fn track(
             None => true,
         };
         if t.state == "searched" && hunt_done {
-            hdb::end_attempt(&deps.db, t.item_id, false, false, now + cooldown, max_attempts, now).await?;
+            let wait = settings.empty_search_wait(t.empty_searches);
+            hdb::end_attempt(&deps.db, t.item_id, false, false, now + wait, max_attempts, now).await?;
+            hdb::count_empty_search(&deps.db, t.item_id).await?;
         } else if t.state == "grabbed" && t.grabbed_at.is_some_and(|g| now - g > import_timeout) {
             // A big download can outlast the timeout: while the *arr still has it in its queue it
             // is on its way, not stalled. Whether it ever gets imported, the queue engine's job

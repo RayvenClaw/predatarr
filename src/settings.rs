@@ -152,6 +152,12 @@ pub struct InstanceSettings {
     pub max_queue_gb: u32,
     /// Seconds an item waits after a search (3 600 – 31 536 000).
     pub item_cooldown: u32,
+    /// Each search in a row that brought nothing doubles the wait after the next one, up to
+    /// `cooldown_max` (SPEC §5.4). Off: every search waits `item_cooldown`.
+    pub cooldown_growth: bool,
+    /// The longest a growing wait gets, in seconds (1 d – 365 d). At or below `item_cooldown` the
+    /// wait does not grow.
+    pub cooldown_max: u32,
     pub max_attempts: u32,
     /// Seconds before an exhausted item is retried (0 = never).
     pub exhausted_retry_after: u32,
@@ -340,6 +346,8 @@ impl Default for InstanceSettings {
             max_queue: 10,
             max_queue_gb: 0,
             item_cooldown: 7 * DAY,
+            cooldown_growth: true,
+            cooldown_max: 60 * DAY,
             max_attempts: 3,
             exhausted_retry_after: 30 * DAY,
             loop_imports: 3,
@@ -437,6 +445,7 @@ impl InstanceSettings {
         range(self.max_queue, 0, 1000, "max_queue must be 0 – 1000.")?;
         range(self.max_queue_gb, 0, 100_000, "max_queue_gb must be 0 – 100 000.")?;
         range(self.item_cooldown, HOUR, 365 * DAY, "item_cooldown must be 1 h – 365 d.")?;
+        range(self.cooldown_max, DAY, 365 * DAY, "cooldown_max must be 1 – 365 d.")?;
         range(self.max_attempts, 1, 20, "max_attempts must be 1 – 20.")?;
         range(self.exhausted_retry_after, 0, 365 * DAY, "exhausted_retry_after must be 0 – 365 d.")?;
         range(self.loop_imports, 0, 20, "loop_imports must be 0 – 20.")?;
@@ -522,6 +531,18 @@ impl InstanceSettings {
         } else {
             (on(weekday) && minute >= self.window_start) || (on((weekday + 6) % 7) && minute < self.window_end)
         }
+    }
+
+    /// Seconds an item waits after a search that brought nothing, when `empty` searches in a row
+    /// brought nothing before it: `item_cooldown` doubled `empty` times, at most `cooldown_max`
+    /// (never less than `item_cooldown`). Without `cooldown_growth`, `item_cooldown`.
+    pub fn empty_search_wait(&self, empty: i64) -> i64 {
+        let base = i64::from(self.item_cooldown);
+        if !self.cooldown_growth || empty <= 0 {
+            return base;
+        }
+        let grown = base.saturating_mul(1_i64 << empty.min(32));
+        grown.min(i64::from(self.cooldown_max)).max(base)
     }
 
     /// May the hunt send commands at `now`? Manual hunts ignore the schedule window, not the
@@ -648,6 +669,9 @@ mod tests {
             json!({ "max_queue": 1001 }),
             json!({ "max_queue_gb": 100_001 }),
             json!({ "item_cooldown": 3599 }),
+            json!({ "cooldown_max": 86_399 }),
+            json!({ "cooldown_max": 365 * 86_400 + 1 }),
+            json!({ "cooldown_growth": 1 }),
             json!({ "max_attempts": 0 }),
             json!({ "max_attempts": 21 }),
             json!({ "exhausted_retry_after": 365 * 86_400 + 1 }),
@@ -684,6 +708,19 @@ mod tests {
             .unwrap();
         assert_eq!((good.batch_missing, good.order, good.subtitle_fix), (0, Order::Random, SubtitleFix::Search));
         assert_eq!(good.batch_upgrade, 5, "untouched fields keep their value");
+    }
+
+    #[test]
+    fn empty_searches_wait_longer_each_time_up_to_the_cap() {
+        let s = InstanceSettings { item_cooldown: 4 * DAY, ..InstanceSettings::default() };
+        let days: Vec<i64> = (0..7).map(|n| s.empty_search_wait(n) / i64::from(DAY)).collect();
+        assert_eq!(days, [4, 8, 16, 32, 60, 60, 60]);
+        assert_eq!(s.empty_search_wait(10_000), 60 * i64::from(DAY), "no overflow");
+        let off = InstanceSettings { cooldown_growth: false, ..s.clone() };
+        assert_eq!(off.empty_search_wait(5), 4 * i64::from(DAY));
+        // A cap below the base wait means no growth, never a shorter wait.
+        let low = InstanceSettings { item_cooldown: 90 * DAY, ..s };
+        assert_eq!(low.empty_search_wait(3), 90 * i64::from(DAY));
     }
 
     /// 2026-10-19 00:00 UTC, a Monday.

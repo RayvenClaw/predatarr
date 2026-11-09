@@ -6411,11 +6411,23 @@ export interface components {
             attempts: number;
             /** Format: int64 */
             cooldown_until?: number | null;
+            /**
+             * Format: int64
+             * @description Searches in a row that brought nothing (no grab). Each makes the wait after the next one
+             *     longer (SPEC §5.4); a grab, an import, a file or target change, a person's hunt or a new
+             *     release of the title sets it back to 0.
+             */
+            empty_searches: number;
             ignore_reason?: string | null;
             /** Format: int64 */
             ignored_until?: number | null;
             /** Format: int64 */
             last_searched_at?: number | null;
+            /**
+             * Format: int64
+             * @description Seconds the item will wait after its next search if that brings nothing too.
+             */
+            next_wait_secs: number;
             /** @description Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`). */
             note?: string | null;
             state: string;
@@ -6959,6 +6971,12 @@ export interface components {
         InstanceForecast: {
             /**
              * Format: int32
+             * @description The longest wait after searches in a row that brought nothing (`cooldown_max`); `null` while
+             *     waits do not grow (SPEC §5.4).
+             */
+            cooldown_max_secs?: number | null;
+            /**
+             * Format: int32
              * @description Seconds an item waits after a search.
              */
             cooldown_secs: number;
@@ -7104,6 +7122,19 @@ export interface components {
              * @default 600
              */
             bazarr_wait: number;
+            /**
+             * @description Each search in a row that brought nothing doubles the wait after the next one, up to
+             *     `cooldown_max` (SPEC §5.4). Off: every search waits `item_cooldown`.
+             * @default true
+             */
+            cooldown_growth: boolean;
+            /**
+             * Format: int32
+             * @description The longest a growing wait gets, in seconds (1 d – 365 d). At or below `item_cooldown` the
+             *     wait does not grow.
+             * @default 5184000
+             */
+            cooldown_max: number;
             /**
              * Format: int32
              * @description Seconds between hunt cycles (300 – 86 400).

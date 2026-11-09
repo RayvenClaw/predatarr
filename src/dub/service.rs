@@ -1,6 +1,9 @@
 //! What the proxy noticed about dubs, on its way to the database: held in memory, written every
 //! few seconds in one transaction, as the other counters are. An observation already known costs
 //! a hash probe, so a feed polled all day writes nothing.
+//!
+//! The same flush carries the releases of library titles published lately, which tell the hunt
+//! that its searches that brought nothing may pay again (SPEC §5.4).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -29,11 +32,13 @@ struct Pending {
     seen: HashMap<(i64, i64, Lang), (i64, String)>,
     searched: HashMap<(i64, i64), i64>,
     verdicts: HashMap<(i64, i64, Lang), db::Verdict>,
+    /// (media id, season, episode) → the newest publication time seen (`crate::db::hunts::fresh_releases`).
+    fresh: HashMap<(i64, i64, i64), i64>,
 }
 
 impl Pending {
     fn len(&self) -> usize {
-        self.seen.len() + self.searched.len() + self.verdicts.len()
+        self.seen.len() + self.searched.len() + self.verdicts.len() + self.fresh.len()
     }
 }
 
@@ -45,7 +50,13 @@ struct Known {
     /// The profile that judged a scope's releases in a language, whether it refused all of them,
     /// and when that was last written.
     verdicts: HashMap<(i64, i64, Lang), (i64, bool, i64)>,
+    /// The newest publication time already handed on, per scope.
+    fresh: HashMap<(i64, i64, i64), i64>,
 }
+
+/// Scopes whose newest release time is remembered at most; past this nothing new is noted until a
+/// restart, so a hostile feed cannot grow memory.
+const FRESH_KNOWN_MAX: usize = 200_000;
 
 pub struct Dubs {
     db: SqlitePool,
@@ -116,9 +127,44 @@ impl Dubs {
         p.verdicts.insert(key, db::Verdict { profile, rule, release, at: now });
     }
 
+    /// A release of the library title `media_id` (`season` and `episode` -1 when it names none)
+    /// published at `published` passed the proxy. Only a time later than any noted for the scope
+    /// is kept: a feed repeats its releases all day.
+    pub fn note_fresh(&self, media_id: i64, season: i64, episode: i64, published: i64) {
+        let key = (media_id, season, episode);
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        match known.fresh.get(&key) {
+            Some(&at) if at >= published => return,
+            None if known.fresh.len() >= FRESH_KNOWN_MAX => return,
+            _ => {}
+        }
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if p.len() >= PENDING_MAX {
+            return;
+        }
+        known.fresh.insert(key, published);
+        p.fresh.insert(key, published);
+    }
+
+    /// Hand the releases published lately on to the hunt; kept for the next time on failure.
+    async fn flush_fresh(&self) {
+        let fresh = std::mem::take(&mut self.pending.lock().unwrap_or_else(|e| e.into_inner()).fresh);
+        if fresh.is_empty() {
+            return;
+        }
+        if let Err(e) = crate::db::hunts::fresh_releases(&self.db, &fresh).await {
+            tracing::warn!(error = %e, "noting new releases for the hunt failed; they are kept for the next try");
+            let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            for (k, v) in fresh {
+                p.fresh.entry(k).or_insert(v);
+            }
+        }
+    }
+
     /// Write out what is pending, keeping it for the next time on failure. Returns the titles
     /// whose evidence changed.
     pub async fn flush(&self) -> Vec<db::TitleRef> {
+        self.flush_fresh().await;
         let (seen, searched, verdicts) = {
             let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             (std::mem::take(&mut p.seen), std::mem::take(&mut p.searched), std::mem::take(&mut p.verdicts))

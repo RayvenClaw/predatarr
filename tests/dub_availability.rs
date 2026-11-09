@@ -680,3 +680,101 @@ async fn unmonitored_titles_are_looked_up_first() {
     dubs_db::checked(db, first.media_id, 3, now).await.unwrap();
     assert_eq!(dubs_db::next_check(db, s.instance, 3, 0, now).await.unwrap().unwrap().tmdb_id, Some(100));
 }
+
+// --- New releases set the hunt's empty searches back (SPEC §5.4) -------------------------------
+
+/// `title` published `ago` seconds before now, as an indexer lists it.
+fn rel_at(host: &str, guid: &str, title: &str, ago: i64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let t = predatarr::date::DateTime::from_unix(predatarr::now() - ago).unwrap();
+    let date = format!(
+        "{:02} {} {} {:02}:{:02}:{:02} +0000",
+        t.date.day(),
+        MONTHS[usize::from(t.date.month() - 1)],
+        t.date.year(),
+        t.hour,
+        t.minute,
+        t.second
+    );
+    rel(host, guid, title).replace("Mon, 19 Oct 2026 10:00:00 +0000", &date)
+}
+
+async fn answer_at(server: &MockServer, mode: &str, releases: &[(&str, i64)]) {
+    let h = server.uri();
+    let items: Vec<String> =
+        releases.iter().enumerate().map(|(i, (t, ago))| rel_at(&h, &format!("f{i}{t}"), t, *ago)).collect();
+    server.reset().await;
+    mount_ok(server).await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", mode))
+        .respond_with(feed(&items))
+        .with_priority(1)
+        .mount(server)
+        .await;
+}
+
+/// Give every item a hunt row: `empty` searches in a row found nothing, the last `searched_ago` ago.
+async fn searched_before(s: &Setup, empty: i64, searched_ago: i64) {
+    sqlx::query(
+        "INSERT INTO item_hunt (item_id, state, empty_searches, last_searched_at, updated_at)
+         SELECT id, 'cooldown', ?, ?, 0 FROM item WHERE true
+         ON CONFLICT (item_id) DO UPDATE SET empty_searches = excluded.empty_searches,
+           last_searched_at = excluded.last_searched_at",
+    )
+    .bind(empty)
+    .bind(predatarr::now() - searched_ago)
+    .execute(&s.app.state.db)
+    .await
+    .unwrap();
+}
+
+/// `(season, empty searches)` per item, after the pending notes are written.
+async fn empty_searches(s: &Setup) -> Vec<(Option<i64>, i64)> {
+    s.app.state.dubs.flush().await;
+    sqlx::query_as(
+        "SELECT i.season, h.empty_searches FROM item_hunt h JOIN item i ON i.id = h.item_id ORDER BY i.season",
+    )
+    .fetch_all(&s.app.state.db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_release_published_after_the_last_search_lets_the_wait_start_over() {
+    let s = setup().await;
+    movie(&s, AUDIO_ONLY(), false).await;
+    searched_before(&s, 3, 2 * 86_400).await;
+
+    // Published before the last search: the searches already had their chance at it.
+    answer_at(&s.upstream, "movie", &[(ENGLISH, 3 * 86_400)]).await;
+    assert_eq!(s.api(RSS).await.status, StatusCode::OK);
+    assert_eq!(empty_searches(&s).await, [(None, 3)]);
+
+    // Too far in the future to believe, or long ago: nothing either.
+    answer_at(&s.upstream, "movie", &[(ENGLISH, -2 * 86_400), ("The.Godfather.1972.720p.WEB.x264-GRP", 60 * 86_400)])
+        .await;
+    s.api(&fresh(RSS, 61)).await;
+    assert_eq!(empty_searches(&s).await, [(None, 3)]);
+
+    // An RSS poll with a release that came out since: the next empty search waits the base time.
+    answer_at(&s.upstream, "movie", &[(ENGLISH, 3600)]).await;
+    s.api(&fresh(RSS, 62)).await;
+    assert_eq!(empty_searches(&s).await, [(None, 0)]);
+}
+
+#[tokio::test]
+async fn a_new_episode_release_counts_for_its_episode_only() {
+    let s = setup().await;
+    series(&s).await;
+    searched_before(&s, 2, 2 * 86_400).await;
+    // Another title's release, and one of the series that names no season: neither places anything.
+    answer_at(&s.upstream, "tvsearch", &[("Other.Show.S02E01.1080p.WEB.x264-GRP", 60), ("Dark.101.1080p.WEB-GRP", 60)])
+        .await;
+    s.api(SEASON_2).await;
+    assert_eq!(empty_searches(&s).await, [(Some(1), 2), (Some(2), 2)]);
+
+    answer_at(&s.upstream, "tvsearch", &[("Dark.S02E01.1080p.WEB.x264-GRP", 60)]).await;
+    s.api(&fresh(SEASON_2, 63)).await;
+    assert_eq!(empty_searches(&s).await, [(Some(1), 2), (Some(2), 0)]);
+}

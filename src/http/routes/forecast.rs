@@ -112,6 +112,9 @@ pub struct InstanceForecast {
     pub held: ForecastHeld,
     /// Seconds an item waits after a search.
     pub cooldown_secs: u32,
+    /// The longest wait after searches in a row that brought nothing (`cooldown_max`); `null` while
+    /// waits do not grow (SPEC §5.4).
+    pub cooldown_max_secs: Option<u32>,
     /// Items one search covers, measured.
     pub items_per_search: f64,
     /// Items searched per finding a hunt fixed. `null` on too few fixes.
@@ -253,6 +256,7 @@ async fn instance_forecast(st: &AppState, inst: &lib::InstanceRow, now: i64) -> 
         never_searched: sorted.never_searched,
         held: sorted.held,
         cooldown_secs: s.item_cooldown,
+        cooldown_max_secs: s.cooldown_growth.then_some(s.cooldown_max),
         items_per_search: measured.items_per_search(),
         searches_per_fix: measured.searches_per_fix(),
         new_per_day: measured.new_per_day,

@@ -249,6 +249,84 @@ async fn a_cycle_searches_eligible_items_and_cools_them_down() {
     assert_eq!(h.arr.posts().len(), 1);
 }
 
+async fn empty_searches(h: &Hunt, title: &str) -> i64 {
+    sqlx::query_scalar("SELECT empty_searches FROM item_hunt WHERE item_id = ?")
+        .bind(h.item(title).await)
+        .fetch_one(&h.app.state.db)
+        .await
+        .unwrap()
+}
+
+/// Let the cooldown of every item pass, search, and finish the search without a grab.
+async fn search_finding_nothing(h: &mut Hunt) {
+    sqlx::query("UPDATE item_hunt SET cooldown_until = NULL").execute(&h.app.state.db).await.unwrap();
+    h.arr.set(|s| {
+        s.status = "started";
+        s.history.clear();
+    });
+    let before = h.arr.posts().len();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), before + 1, "searched again");
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+}
+
+#[tokio::test]
+async fn searches_that_find_nothing_wait_longer_each_time() {
+    let mut h = Hunt::new(json!({ "item_cooldown": 4 * 86_400, "cooldown_max": 10 * 86_400 })).await;
+    let wait = |h: &Hunt| {
+        let db = h.app.state.db.clone();
+        async move {
+            let (until, at): (i64, i64) = sqlx::query_as(
+                "SELECT h.cooldown_until, h.updated_at FROM item_hunt h JOIN item i ON i.id = h.item_id
+                 WHERE i.title = 'French'",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            (until - at) / 86_400
+        }
+    };
+    let mut seen = vec![];
+    for _ in 0..3 {
+        search_finding_nothing(&mut h).await;
+        seen.push((wait(&h).await, empty_searches(&h, "French").await));
+    }
+    assert_eq!(seen, [(4, 1), (8, 2), (10, 3)], "doubled each time, up to the longest wait");
+    let cookie = h.app.login().await;
+    let d = h.app.send(common::get(&format!("/api/v1/items/{}", h.item("French").await)).cookie(&cookie)).await.body;
+    assert_eq!(
+        (d["hunt"]["empty_searches"].clone(), d["hunt"]["next_wait_secs"].clone()),
+        (json!(3), json!(10 * 86_400))
+    );
+
+    // A person's hunt starts over.
+    hdb::queue_items(&h.app.state.db, &[h.item("French").await], predatarr::now()).await.unwrap();
+    assert_eq!(empty_searches(&h, "French").await, 0);
+
+    // So does a grab, whoever made it.
+    search_finding_nothing(&mut h).await;
+    assert_eq!(empty_searches(&h, "French").await, 1);
+    let at = rfc3339(predatarr::now() + 1);
+    h.arr.set(|s| {
+        s.history = vec![json!({ "eventType": "grabbed", "date": at, "movieId": 8, "data": { "indexer": "X" } })]
+    });
+    plain_french(&h).await;
+    h.tick(false).await;
+    assert_eq!(empty_searches(&h, "French").await, 0);
+}
+
+#[tokio::test]
+async fn without_growth_every_search_waits_the_same() {
+    let mut h = Hunt::new(json!({ "item_cooldown": 4 * 86_400, "cooldown_growth": false })).await;
+    for _ in 0..3 {
+        search_finding_nothing(&mut h).await;
+    }
+    let (_, _, until) = h.hunt_state("French").await;
+    assert!(until.unwrap() <= predatarr::now() + 4 * 86_400 + 5);
+    assert_eq!(empty_searches(&h, "French").await, 3, "still counted, for the item's page");
+}
+
 #[tokio::test]
 async fn turning_hunting_off_stops_every_search_even_a_manual_hunt() {
     let mut h = Hunt::new(json!({ "hunting_enabled": false })).await;

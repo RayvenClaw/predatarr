@@ -25,6 +25,7 @@ import {
   KIND_LABEL,
   formatBytes,
   formatDateTime,
+  formatDuration,
   isForever,
   itemTitle,
   label,
@@ -599,6 +600,15 @@ function Body({ detail }: { detail: ItemDetail }) {
           <dd>
             <RelTime at={hunt.last_searched_at} />
           </dd>
+          {hunt.empty_searches > 0 && (
+            <>
+              <dt>Found nothing</dt>
+              <dd>
+                {plural(hunt.empty_searches, "search", "searches")} in a row, next wait{" "}
+                {formatDuration(hunt.next_wait_secs)}
+              </dd>
+            </>
+          )}
           {hunt.note && (
             <>
               <dt>Last attempt</dt>

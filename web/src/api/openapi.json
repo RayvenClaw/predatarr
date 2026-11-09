@@ -20322,7 +20322,9 @@
         "type": "object",
         "required": [
           "state",
-          "attempts"
+          "attempts",
+          "empty_searches",
+          "next_wait_secs"
         ],
         "properties": {
           "attempts": {
@@ -20335,6 +20337,11 @@
               "null"
             ],
             "format": "int64"
+          },
+          "empty_searches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Searches in a row that brought nothing (no grab). Each makes the wait after the next one\nlonger (SPEC §5.4); a grab, an import, a file or target change, a person's hunt or a new\nrelease of the title sets it back to 0."
           },
           "ignore_reason": {
             "type": [
@@ -20355,6 +20362,11 @@
               "null"
             ],
             "format": "int64"
+          },
+          "next_wait_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds the item will wait after its next search if that brings nothing too."
           },
           "note": {
             "type": [
@@ -21626,6 +21638,15 @@
           "scenarios"
         ],
         "properties": {
+          "cooldown_max_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The longest wait after searches in a row that brought nothing (`cooldown_max`); `null` while\nwaits do not grow (SPEC §5.4).",
+            "minimum": 0
+          },
           "cooldown_secs": {
             "type": "integer",
             "format": "int32",
@@ -21904,6 +21925,18 @@
             "format": "int32",
             "description": "Seconds to wait for Bazarr to fetch a subtitle before giving up (60 – 3 600).",
             "default": 600,
+            "minimum": 0
+          },
+          "cooldown_growth": {
+            "type": "boolean",
+            "description": "Each search in a row that brought nothing doubles the wait after the next one, up to\n`cooldown_max` (SPEC §5.4). Off: every search waits `item_cooldown`.",
+            "default": true
+          },
+          "cooldown_max": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The longest a growing wait gets, in seconds (1 d – 365 d). At or below `item_cooldown` the\nwait does not grow.",
+            "default": 5184000,
             "minimum": 0
           },
           "cycle_interval": {

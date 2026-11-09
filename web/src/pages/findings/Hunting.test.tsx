@@ -201,6 +201,8 @@ describe("item drawer hunting", () => {
             attempts: 2,
             cooldown_until: 1_800_000_000,
             last_searched_at: 1_700_000_000,
+            empty_searches: 3,
+            next_wait_secs: 32 * 86_400,
           },
           release_check: { running: false, error: null, last: null },
           file: null,
@@ -235,6 +237,7 @@ describe("item drawer hunting", () => {
     expect(within(timeline).getByText("3 items checked · 1 still needs fixing")).toBeTruthy();
     expect(api.find("GET", "/hunts")[0]?.url.searchParams.get("item")).toBe("1");
     expect(within(dialog).getByText(/Cooldown until \w/)).toBeTruthy();
+    expect(within(dialog).getByText("3 searches in a row, next wait 32 days")).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Hunt now" }));
     await waitFor(() => expect(api.find("POST", "/items/actions")).toHaveLength(1));
