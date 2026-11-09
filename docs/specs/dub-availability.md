@@ -157,6 +157,13 @@ two, unmonitored ones first; raise it to go faster.
 
 - A release in any feed clears the state on the next flush: RSS flows through the proxy, so a new
   dub ends the block with no search spent on it. This is what makes the negative safe.
+- The first release seen in a language for a scope also puts that scope's parked items back into the
+  hunt at once: items exhausted, in an upgrade loop, cooling down or stalled, whose finding is missing
+  or an audio violation and whose file lacks the language, are reset as by a person's reset (attempts,
+  wait and empty searches of SPEC §5.4 counted afresh), so they join the normal hunt order instead of
+  waiting for `exhausted_retry_after` or `loop_retry_after`. A later sighting of the same language
+  changes nothing, nor does one of a language the file already has; a queued or running hunt is never
+  touched.
 - `none found` lasts `dub_retry_after` (default 60 days) after the last search that counted. Past
   that the scope is unknown again at the next evaluation, one search renews it, and the
   re-evaluation after it takes the rest of the season out again.

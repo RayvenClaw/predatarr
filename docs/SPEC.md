@@ -413,7 +413,8 @@ count goes back to 0 on evidence that something changed:
 - its finding's target or violation kinds changing, or a block (§6.2) going away: a target edit, an
   assignment, a new file evaluated differently;
 - the *arr's setup changing (the re-arm of §5.1, automatic or by hand), a person's hunt or reset of the
-  item;
+  item, and a dub seen for its scope for the first time (dub-availability §4, which also re-arms the
+  item);
 - a release of the title passing the indexer proxy (a search answer or an RSS poll, cache included)
   that was published after the item was last searched and within the last 30 days. Only a release
   that surely is the title counts: the searched one by its ids or names, otherwise one the language

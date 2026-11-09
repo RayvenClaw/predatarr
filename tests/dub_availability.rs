@@ -744,6 +744,8 @@ async fn empty_searches(s: &Setup) -> Vec<(Option<i64>, i64)> {
 async fn a_release_published_after_the_last_search_lets_the_wait_start_over() {
     let s = setup().await;
     movie(&s, AUDIO_ONLY(), false).await;
+    // The file has English: a first English release is no dub news for it.
+    sqlx::query("UPDATE item SET audio_langs = ',eng,'").execute(&s.app.state.db).await.unwrap();
     searched_before(&s, 3, 2 * 86_400).await;
 
     // Published before the last search: the searches already had their chance at it.
@@ -777,4 +779,66 @@ async fn a_new_episode_release_counts_for_its_episode_only() {
     answer_at(&s.upstream, "tvsearch", &[("Dark.S02E01.1080p.WEB.x264-GRP", 60)]).await;
     s.api(&fresh(SEASON_2, 63)).await;
     assert_eq!(empty_searches(&s).await, [(Some(1), 2), (Some(2), 0)]);
+}
+
+// --- A dub seen for the first time re-arms parked items (spec §4, "Coming back") ---------------
+
+async fn hunt_row(s: &Setup) -> (String, i64, i64) {
+    sqlx::query_as("SELECT state, attempts, empty_searches FROM item_hunt").fetch_one(&s.app.state.db).await.unwrap()
+}
+
+#[tokio::test]
+async fn the_first_release_in_a_wanted_language_puts_a_given_up_item_back() {
+    let s = setup().await;
+    movie(&s, AUDIO_ONLY(), false).await;
+    let db = &s.app.state.db;
+    sqlx::query("UPDATE item SET audio_langs = ',eng,'").execute(db).await.unwrap();
+    s.app.state.hunt.evaluate(s.instance).await.unwrap();
+    sqlx::query(
+        "INSERT INTO item_hunt (item_id, state, attempts, empty_searches, exhausted_at, last_searched_at, updated_at)
+         SELECT id, 'exhausted', 3, 2, 1, ?, 0 FROM item",
+    )
+    // Searched after every release below was published: only the dub news can count.
+    .bind(predatarr::now())
+    .execute(db)
+    .await
+    .unwrap();
+
+    // English, which the file has already: nothing new for this item.
+    answer(&s.upstream, "movie", &[ENGLISH]).await;
+    s.api(RSS).await;
+    assert_eq!(seen(&s).await, [(-1, "eng".to_owned())]);
+    assert_eq!(hunt_row(&s).await, ("exhausted".to_owned(), 3, 2));
+
+    // The first German release: back into the hunt, everything counted afresh.
+    answer(&s.upstream, "movie", &[GERMAN]).await;
+    s.api(&fresh(RSS, 64)).await;
+    assert_eq!(seen(&s).await, [(-1, "deu".to_owned()), (-1, "eng".to_owned())]);
+    assert_eq!(hunt_row(&s).await, ("idle".to_owned(), 0, 0));
+
+    // Seen before: a later sighting re-arms nothing.
+    sqlx::query("UPDATE item_hunt SET state = 'exhausted', attempts = 3").execute(db).await.unwrap();
+    answer(&s.upstream, "movie", &["The.Godfather.1972.German.720p.WEB.x264-GRP"]).await;
+    s.api(&fresh(RSS, 65)).await;
+    s.app.state.dubs.flush().await;
+    assert_eq!(hunt_row(&s).await.0, "exhausted");
+
+    // A person's request is never undone by it either.
+    let n = predatarr::db::dubs::rearm_first_seen(
+        db,
+        &[(media_id(&s).await, -1, predatarr::lang::Lang::parse("fra").unwrap())],
+        predatarr::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(n, 1, "a parked item and a language its file lacks");
+    sqlx::query("UPDATE item_hunt SET state = 'queued'").execute(db).await.unwrap();
+    let n = predatarr::db::dubs::rearm_first_seen(
+        db,
+        &[(media_id(&s).await, -1, predatarr::lang::Lang::parse("ita").unwrap())],
+        predatarr::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!((n, hunt_row(&s).await.0.as_str()), (0, "queued"));
 }

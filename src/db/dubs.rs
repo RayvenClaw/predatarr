@@ -27,7 +27,8 @@ pub struct Verdict {
 }
 
 /// Write what the proxy noticed, in one transaction. Returns the titles it changed something for:
-/// a language seen for the first time, a day of searches, or a new verdict.
+/// a language seen for the first time, a day of searches, or a new verdict. A language seen for the
+/// first time also puts the scope's parked items back into the hunt ([`rearm_first_seen`]).
 pub async fn write(
     db: &SqlitePool,
     seen: &HashMap<(i64, i64, Lang), (i64, String)>,
@@ -36,6 +37,7 @@ pub async fn write(
 ) -> Result<Vec<TitleRef>, sqlx::Error> {
     let mut tx = begin_write(db).await?;
     let mut media: Vec<i64> = Vec::new();
+    let mut first_seen: Vec<(i64, i64, Lang)> = Vec::new();
     for (&(media_id, season, lang), (at, release)) in seen {
         let done = sqlx::query(
             "INSERT OR IGNORE INTO dub_seen (media_id, season, lang, first_at, release)
@@ -50,6 +52,7 @@ pub async fn write(
         .await?;
         if done.rows_affected() > 0 {
             media.push(media_id);
+            first_seen.push((media_id, season, lang));
         }
     }
     for (&(media_id, season), &at) in searched {
@@ -109,7 +112,44 @@ pub async fn write(
         out.extend(q.build_query_as::<TitleRef>().fetch_all(&mut *tx).await?);
     }
     tx.commit().await?;
+    rearm_first_seen(db, &first_seen, crate::now()).await?;
     Ok(out)
+}
+
+/// A dub turned up for a scope for the first time (dub-availability spec §4, "Coming back"): the
+/// items of that scope the hunt had parked (exhausted, an upgrade loop, cooling down or stalled)
+/// whose finding is missing or an audio violation, and whose file lacks the language, go back into
+/// the normal hunt order at once, attempts, waits and empty searches counted afresh
+/// ([`super::hunts::reset_items`]). Without this they waited for `exhausted_retry_after`. Returns
+/// how many items were re-armed.
+pub async fn rearm_first_seen(db: &SqlitePool, first_seen: &[(i64, i64, Lang)], now: i64) -> Result<u64, sqlx::Error> {
+    let mut n = 0;
+    for &(media_id, season, lang) in first_seen {
+        let items: Vec<i64> = sqlx::query_scalar(
+            "SELECT i.id FROM media_title m
+             JOIN item i ON i.instance_id = m.instance_id
+             JOIN finding f ON f.item_id = i.id
+             JOIN item_hunt h ON h.item_id = i.id
+             WHERE m.id = ?1
+               AND ((m.kind = 'movie' AND i.kind = 'movie' AND i.arr_id = m.arr_id)
+                 OR (m.kind = 'series' AND i.kind = 'episode' AND i.series_arr_id = m.arr_id
+                     AND (?2 < 0 OR i.season = ?2)))
+               AND h.state IN ('exhausted', 'looping', 'cooldown', 'stalled')
+               AND (f.status = 'missing' OR (f.status = 'violation' AND (f.kinds & ?3) <> 0))
+               AND instr(i.audio_langs, ',' || ?4 || ',') = 0",
+        )
+        .bind(media_id)
+        .bind(season)
+        .bind(i64::from(crate::rules::kinds::AUDIO))
+        .bind(lang.as_str())
+        .fetch_all(db)
+        .await?;
+        n += super::hunts::reset_items(db, &items, now).await?;
+    }
+    if n > 0 {
+        tracing::info!(items = n, "a dub seen for the first time put parked items back into the hunt");
+    }
+    Ok(n)
 }
 
 /// What is known already, so that repeating it costs no write.
