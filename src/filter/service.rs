@@ -571,6 +571,41 @@ impl Inst {
         Some(DubReading { season, langs })
     }
 
+    /// How the item's own quality profile judges this release, by the rules of §4: the profile,
+    /// with the rule that surely rejects the release, or `None` when the *arr may take it or it
+    /// cannot be told. `None` without a profile or item (docs/specs/dub-availability.md §4.1). A movie's file decides the upgrade rule; a series'
+    /// season has no one file, so only the profile's own rules count there.
+    pub fn dub_refusal(
+        &self,
+        media_id: i64,
+        indexer_id: i64,
+        torrent: bool,
+        release: (&str, u64),
+        attrs: &[(String, String)],
+    ) -> Option<(i64, Option<Rule>)> {
+        let (title, size) = release;
+        let &at = self.by_media.get(&media_id)?;
+        let (profile, file, item) = match self.kind {
+            ArrKind::Radarr => {
+                let m = self.movies.get(at)?;
+                (m.profile?, m.file.as_ref(), Item { media: &m.media, titles: None })
+            }
+            ArrKind::Sonarr => {
+                let s = self.series.get(at)?;
+                (s.profile?, None, Item { media: &s.media, titles: Some(&s.titles) })
+            }
+        };
+        let id = profile;
+        let profile = self.profiles.get(&profile)?;
+        let (parsed, facts) = self.read(Some(item), self.multi_of(indexer_id, torrent), torrent, title, attrs);
+        let release = Release { title, size, parsed: &parsed, facts: &facts };
+        let subject = Subject { kind: self.kind, profiles: vec![profile], file };
+        match judge::judge(&subject, &self.formats, &release) {
+            Verdict::Remove { rule, .. } => Some((id, Some(rule))),
+            Verdict::Keep { .. } => Some((id, None)),
+        }
+    }
+
     /// Whether the library has this season of the item: a feed cannot invent scopes.
     pub fn has_season(&self, media_id: i64, season: i64) -> bool {
         let Some(&at) = self.by_media.get(&media_id) else { return false };

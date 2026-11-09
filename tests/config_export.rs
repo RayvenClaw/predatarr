@@ -368,6 +368,7 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("title_stat", "history, statistics and logs"),
     ("title_yield", "history, statistics and logs"),
     ("dub_check", "history, statistics and logs"),
+    ("dub_refusal", "history, statistics and logs"),
     ("dub_search", "history, statistics and logs"),
     ("dub_seen", "history, statistics and logs"),
     ("discovery_run", "history, statistics and logs"),

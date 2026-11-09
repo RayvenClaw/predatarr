@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 
 use super::begin_write;
-use crate::dub::{Knowledge, Searched, WHOLE_TITLE};
+use crate::dub::{Knowledge, Refusal, Searched, WHOLE_TITLE};
 use crate::lang::Lang;
 
 /// A title whose evidence changed.
@@ -16,12 +16,23 @@ pub struct TitleRef {
     pub arr_id: i64,
 }
 
+/// How the item's profile judged the releases of a scope in a language (spec §4.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+    pub profile: i64,
+    /// The rule that refused it; `None`: the *arr may take it.
+    pub rule: Option<&'static str>,
+    pub release: String,
+    pub at: i64,
+}
+
 /// Write what the proxy noticed, in one transaction. Returns the titles it changed something for:
-/// a language seen for the first time, or a day of searches.
+/// a language seen for the first time, a day of searches, or a new verdict.
 pub async fn write(
     db: &SqlitePool,
     seen: &HashMap<(i64, i64, Lang), (i64, String)>,
     searched: &HashMap<(i64, i64), i64>,
+    verdicts: &HashMap<(i64, i64, Lang), Verdict>,
 ) -> Result<Vec<TitleRef>, sqlx::Error> {
     let mut tx = begin_write(db).await?;
     let mut media: Vec<i64> = Vec::new();
@@ -60,6 +71,30 @@ pub async fn write(
             media.push(media_id);
         }
     }
+    for (&(media_id, season, lang), v) in verdicts {
+        // A refusal never replaces what the same profile already said; a release it may take
+        // replaces a refusal. Another profile judges afresh.
+        let done = sqlx::query(
+            "INSERT INTO dub_refusal (media_id, season, lang, profile_id, rule, release, at)
+             SELECT id, ?, ?, ?, ?, ?, ? FROM media_title WHERE id = ?
+             ON CONFLICT (media_id, season, lang) DO UPDATE SET
+                profile_id = excluded.profile_id, rule = excluded.rule, release = excluded.release, at = excluded.at
+             WHERE dub_refusal.profile_id <> excluded.profile_id
+                OR (dub_refusal.rule IS NOT NULL AND excluded.rule IS NULL)",
+        )
+        .bind(season)
+        .bind(lang.as_str())
+        .bind(v.profile)
+        .bind(v.rule)
+        .bind(&v.release)
+        .bind(v.at)
+        .bind(media_id)
+        .execute(&mut *tx)
+        .await?;
+        if done.rows_affected() > 0 {
+            media.push(media_id);
+        }
+    }
     media.sort_unstable();
     media.dedup();
     let mut out = Vec::with_capacity(media.len());
@@ -78,16 +113,21 @@ pub async fn write(
 }
 
 /// What is known already, so that repeating it costs no write.
-pub type Known = (Vec<(i64, i64, Lang)>, Vec<((i64, i64), i64)>);
+pub type Known = (Vec<(i64, i64, Lang)>, Vec<((i64, i64), i64)>, Vec<((i64, i64, Lang), (i64, bool))>);
 
 pub async fn known(db: &SqlitePool) -> Result<Known, sqlx::Error> {
     let seen: Vec<(i64, i64, String)> =
         sqlx::query_as("SELECT media_id, season, lang FROM dub_seen").fetch_all(db).await?;
     let searched: Vec<(i64, i64, i64)> =
         sqlx::query_as("SELECT media_id, season, last_day FROM dub_search").fetch_all(db).await?;
+    let verdicts: Vec<(i64, i64, String, i64, bool)> =
+        sqlx::query_as("SELECT media_id, season, lang, profile_id, rule IS NOT NULL FROM dub_refusal")
+            .fetch_all(db)
+            .await?;
     Ok((
         seen.into_iter().filter_map(|(m, s, l)| Some((m, s, Lang::parse(&l)?))).collect(),
         searched.into_iter().map(|(m, s, d)| ((m, s), d)).collect(),
+        verdicts.into_iter().filter_map(|(m, s, l, p, r)| Some(((m, s, Lang::parse(&l)?), (p, r)))).collect(),
     ))
 }
 
@@ -149,6 +189,22 @@ pub async fn knowledge(db: &SqlitePool, instance_id: i64, titles: Option<&[i64]>
         for (arr, season, lang, available) in q.build_query_as::<(i64, i64, String, bool)>().fetch_all(db).await? {
             if let Some(l) = Lang::parse(&lang) {
                 k.marks.insert((arr, season, l), available);
+            }
+        }
+
+        let mut q: QueryBuilder<Sqlite> = QueryBuilder::new(
+            "SELECT m.arr_id, e.season, e.lang, e.profile_id, e.rule, e.release, e.at
+             FROM dub_refusal e JOIN media_title m ON m.id = e.media_id
+             WHERE e.rule IS NOT NULL AND m.instance_id = ",
+        );
+        q.push_bind(instance_id);
+        if let Some(c) = chunk {
+            in_titles(&mut q, "m.arr_id", c);
+        }
+        type Row = (i64, i64, String, i64, String, String, i64);
+        for (arr, season, lang, profile, rule, release, at) in q.build_query_as::<Row>().fetch_all(db).await? {
+            if let Some(l) = Lang::parse(&lang) {
+                k.refused.insert((arr, season, l), Refusal { profile, rule, release, at });
             }
         }
 

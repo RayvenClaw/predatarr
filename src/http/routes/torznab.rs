@@ -249,18 +249,37 @@ struct Ctx<'a> {
     heard: Mutex<Heard>,
 }
 
+/// (media, season, language, profile, the rule that refuses it, release).
+type Judged = (i64, i64, crate::lang::Lang, i64, Option<&'static str>, String);
+
 /// What the answers to one *arr request said about dubs.
 #[derive(Default)]
 struct Heard {
     /// (media, season, language, release) seen.
     seen: Vec<(i64, i64, crate::lang::Lang, String)>,
+    /// How the item's profile judged each release seen: (media, season, language, profile, the
+    /// rule that refuses it, release). Only for releases it could judge.
+    judged: Vec<Judged>,
     /// A release of the searched scope whose languages could be told: the search works.
     worked: bool,
     /// A release of the searched scope may hold any language.
     unsure: bool,
-    /// An indexer failed or answered from an old copy, not every page was read, or a link leaves
-    /// language titles out.
+    /// Not every page was read, or a link leaves language titles out.
     partial: bool,
+    /// Indexers asked, and those of them that failed or answered from an old copy.
+    asked: u32,
+    failed: u32,
+}
+
+impl Heard {
+    /// Whether the search says something about what it did not bring (docs/specs/dub-availability.md
+    /// §3). An indexer that failed proves nothing either way, so it is left out rather than voiding
+    /// the search: one indexer that is rate limited most of the day would otherwise stop every
+    /// search from ever counting. At least as many indexers must have answered as failed.
+    fn counts(&self, expands: bool) -> bool {
+        let answered = self.asked.saturating_sub(self.failed);
+        self.worked && !self.unsure && !self.partial && expands && answered > 0 && answered >= self.failed
+    }
 }
 
 /// The item an *arr id search names: its ids and every name it is known by.
@@ -482,6 +501,15 @@ impl Ctx<'_> {
             match reading.langs {
                 Ok(langs) => {
                     heard.worked |= in_scope;
+                    // Whether the *arr could take it at all (§4.1): a dub its own profile refuses
+                    // is no upgrade either.
+                    if !langs.is_empty()
+                        && let Some((profile, rule)) =
+                            f.dub_refusal(media, indexer_id, torrent, (&r.title, r.size), &r.attrs)
+                    {
+                        let rule = rule.map(crate::filter::judge::Rule::as_str);
+                        heard.judged.extend(langs.iter().map(|&l| (media, season, l, profile, rule, r.title.clone())));
+                    }
                     heard.seen.extend(langs.into_iter().map(|l| (media, season, l, r.title.clone())));
                 }
                 // The *arr cannot place this release either.
@@ -499,9 +527,12 @@ impl Ctx<'_> {
         for (media, season, lang, release) in &heard.seen {
             self.st.dubs.note_seen(*media, *season, *lang, release, now);
         }
+        for (media, season, lang, profile, rule, release) in &heard.judged {
+            self.st.dubs.note_verdict((*media, *season, *lang), *profile, *rule, release, now);
+        }
         let Some(e) = &self.expected else { return };
         let expands = self.titles.instances.get(&self.instance_id).is_some_and(|i| i.expand && i.max_extra > 0);
-        if heard.worked && !heard.unsure && !heard.partial && expands {
+        if heard.counts(expands) {
             self.st.dubs.note_search(e.media_id, e.season.unwrap_or(WHOLE_TITLE), now);
         }
     }
@@ -520,6 +551,7 @@ impl Ctx<'_> {
         let allowed: Vec<u32> = serde_json::from_str(&link.categories_json).unwrap_or_default();
         // Only categories this instance was not given: nothing to ask, nothing to cache.
         query.restrict_categories(&allowed)?;
+        self.heard().asked += 1;
         let torrent = ix.protocol == "torrent";
         let kind = query.kind();
         let answered = |origin: Option<Origin>, releases: usize, filtered: usize, extras: usize| Answered {
@@ -566,7 +598,7 @@ impl Ctx<'_> {
             Ok(p) => p,
             Err(e) => {
                 tracing::debug!(indexer = ix.id, error = ?e, "the indexer could not answer; it adds an empty page");
-                self.heard().partial = true;
+                self.heard().failed += 1;
                 let leg = finish(&answered(None, 0, 0, 0), &query, Some(&e));
                 return Some(OneAnswer { page: Page::default(), origin: None, leg, releases: Vec::new() });
             }
@@ -575,7 +607,7 @@ impl Ctx<'_> {
             walk_pages(st, ix, &query, base_len, &mut page).await;
         }
         if origin == Origin::Stale {
-            self.heard().partial = true;
+            self.heard().failed += 1;
         }
         // What the extra searches brought that the *arr's own did not, by the source of their title
         // (spec §7.3): the searches run, the new releases, and below the ones sent on.

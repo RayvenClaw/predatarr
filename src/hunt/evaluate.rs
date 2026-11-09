@@ -1,6 +1,6 @@
 //! Re-evaluate every item of an instance and store the findings (SPEC §4.2, §6.2).
 
-use super::preflight::{NO_DUB, Preflight};
+use super::preflight::{NO_DUB, Preflight, dub_refused};
 use super::sync::Meta;
 use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::BoxError;
@@ -155,6 +155,25 @@ pub fn compute(
                 blocked = Some(NO_DUB);
             } else {
                 warnings.push(NO_DUB);
+            }
+        }
+        // The wanted language is out there, but the item's own profile refuses every release of it
+        // seen: searching again brings the same refusal (spec §4.1).
+        if let (Some(t), Some(dub_rules), Some(profile)) = (target, &dubs.rules, row.quality_profile_id)
+            && finding.status == rules::Status::Violation
+            && finding.kinds == rules::kinds::AUDIO
+            && blocked.is_none()
+            && !warnings.contains(&NO_DUB)
+            && let Some(reason) = dubs
+                .knowledge
+                .refused_by_profile(t, original, file.as_ref(), dub_scope(row), profile, dub_rules)
+                .as_deref()
+                .and_then(dub_refused)
+        {
+            if dub_rules.mode == DubMode::On {
+                blocked = Some(reason);
+            } else {
+                warnings.push(reason);
             }
         }
         out.push(FindingRecord {

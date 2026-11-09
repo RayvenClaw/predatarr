@@ -18,6 +18,21 @@ pub const CUTOFF_BELOW_TARGET: &str = "cutoff_below_target";
 pub const EXTRAS_NOT_IMPORTED: &str = "extras_not_imported";
 pub const PROFILE_LANGUAGE_REJECTS: &str = "profile_language_rejects";
 pub const NO_DUB: &str = "no_dub";
+/// A release in the wanted language was seen, but the item's own profile refuses every one
+/// (docs/specs/dub-availability.md §4.1), by the release filter's rule.
+pub const DUB_REFUSED_QUALITY: &str = "dub_refused_quality";
+pub const DUB_REFUSED_SCORE: &str = "dub_refused_score";
+pub const DUB_REFUSED_UPGRADE: &str = "dub_refused_upgrade";
+
+/// The blocked reason for a dub the profile refuses, by the release filter's rule.
+pub fn dub_refused(rule: &str) -> Option<&'static str> {
+    match rule {
+        "quality_not_allowed" => Some(DUB_REFUSED_QUALITY),
+        "below_min_format_score" => Some(DUB_REFUSED_SCORE),
+        "not_an_upgrade" => Some(DUB_REFUSED_UPGRADE),
+        _ => None,
+    }
+}
 
 /// What to change in the *arr so a blocked finding becomes fixable.
 pub fn fix_text(reason: &str) -> &'static str {
@@ -34,6 +49,21 @@ pub fn fix_text(reason: &str) -> &'static str {
         NO_DUB => {
             "No release in a language the target wants has turned up for this. A release in any feed ends this at \
              once, and predatarr looks again later. If you know better, say so on the title's page."
+        }
+        DUB_REFUSED_QUALITY => {
+            "A release in the wanted language exists, but your quality profile rejects it: its quality is not \
+             allowed. Allow that quality in the item's profile to have it grabbed; predatarr hunts the item again \
+             as soon as a release the profile can take turns up."
+        }
+        DUB_REFUSED_SCORE => {
+            "A release in the wanted language exists, but your quality profile rejects it: its custom-format score \
+             stays below the profile's minimum. Lower \"Minimum Custom Format Score\" or score its formats higher; \
+             predatarr hunts the item again as soon as a release the profile can take turns up."
+        }
+        DUB_REFUSED_UPGRADE => {
+            "A release in the wanted language exists, but your quality profile does not count it as an upgrade over \
+             the file (quality or custom-format score). Score the language's custom format higher; predatarr hunts \
+             the item again as soon as a release the profile can take turns up."
         }
         EXTRAS_NOT_IMPORTED => {
             "Turn on \"Import Extra Files\" in Media Management and list your subtitle extensions (e.g. srt)."

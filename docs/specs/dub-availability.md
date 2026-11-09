@@ -79,7 +79,10 @@ an item in the hunt.
 something:
 
 - it was an id search through the proxy (the item is certain),
-- every indexer asked answered live or from cache: a failure or a stale answer proves nothing,
+- at least as many of the indexers asked answered live or from cache as failed or answered from an
+  old copy. A failure proves nothing about that indexer, so it is left out; it does not void what
+  the others said. (Until 2026-11-09 one failure voided the search, and one indexer that was rate
+  limited most of the day kept the days of a whole library at 0 or 1.)
 - the instance has language titles with expansion on, or a release under its German name could not
   have been found,
 - it brought at least one release that belongs to the item and that scope, so the search works
@@ -108,6 +111,35 @@ searches can say it does not.
   person can still queue the item by hand, and that search counts like any other.
 
 Because the first three days of searching have to happen, nothing is blocked right after an upgrade.
+
+### 4.1 Seen, but the *arr refused it (built 2026-11-09)
+
+A dub can be out there and still never be grabbed, because the item's own quality profile rejects
+every release of it: a quality the profile does not allow, a custom-format score below its
+minimum, or no upgrade over the file by the profile's rules. Searching again brings the same
+refusal. So each release in a language that comes through the proxy is also judged against the
+item's own profile by the release filter's rules (release-filter §4: R1 `quality_not_allowed`, R2
+`below_min_format_score`, R3 `not_an_upgrade`; a movie's file decides R3, a season has no one file
+so only R1 and R2 count there). Only a sure *no* is a refusal; a release the filter cannot judge
+(unknown quality, unknown custom format, size, which v1 does not judge) counts as one the *arr may
+take.
+
+`dub_refusal` keeps, per scope and language, the profile that judged and the rule of the first
+refused release, until a release that profile may take is seen (then `rule` is NULL for good).
+An audio-only violation whose wanted languages are all either out of reach or seen-but-refused
+gets one of three blocked reasons, under `dub_mode` `on` (a warning under `log`):
+
+| Blocked reason | The profile's rule |
+|---|---|
+| `dub_refused_quality` | R1: the quality is not allowed |
+| `dub_refused_score` | R2: the custom-format score is below `minFormatScore` |
+| `dub_refused_upgrade` | R3: not an upgrade over the file |
+
+The item drawer, Findings, `/items` and the AI API show it with what to change in the *arr. It
+ends when something changes: a release the profile may take (any feed, RSS included), another
+profile on the item, `dub_retry_after` after the refusal, or any change to the instance's profiles
+or custom formats (a trigger on `arr_cache` drops the stored refusals). predatarr writes nothing
+to the *arr; it only stops spending searches the profile would refuse anyway.
 
 **Titles no hunt searches.** Evidence comes from searches, and an unmonitored title (or one whose
 file already meets its target, or that sits on a cooldown) is never searched. So predatarr looks
@@ -142,6 +174,7 @@ what took one attempt cycle per episode, for every episode, for ever.
 | `dub_search` | `media_id`, `season`, `days`, `last_day`, `last_at` |
 | `dub_check` | `media_id`, `checks`, `at`: predatarr's own lookups |
 | `dub_override` | `media_id`, `season`, `lang`, `available`, `set_at` |
+| `dub_refusal` (0111) | `media_id`, `season`, `lang`, `profile_id`, `rule` (NULL: a release the profile may take was seen), `release`, `at` |
 
 All hang off `media_title`, and go with it. Observations are held in memory and written every 30
 seconds in one transaction, as the other counters are. An observation already known costs a hash

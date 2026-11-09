@@ -74,6 +74,16 @@ pub struct Searched {
     pub last_at: i64,
 }
 
+/// Every release in a language seen for a scope was refused by the item's own profile (spec §4.1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub profile: i64,
+    /// The release filter's rule: `quality_not_allowed`, `below_min_format_score`, `not_an_upgrade`.
+    pub rule: String,
+    pub release: String,
+    pub at: i64,
+}
+
 /// The evidence on an instance's titles, keyed by the title's *arr id: the movie's, or the series'.
 #[derive(Debug, Default)]
 pub struct Knowledge {
@@ -81,6 +91,7 @@ pub struct Knowledge {
     pub searched: HashMap<(i64, i64), Searched>,
     pub marks: HashMap<(i64, i64, Lang), bool>,
     pub disk: HashSet<(i64, i64, Lang)>,
+    pub refused: HashMap<(i64, i64, Lang), Refusal>,
 }
 
 impl Knowledge {
@@ -104,6 +115,62 @@ impl Knowledge {
             })
         };
         if settled(season) || settled(WHOLE_TITLE) { DubState::NoneFound } else { DubState::Unknown }
+    }
+
+    /// Why `lang`, seen for this scope, is no use to an item on `profile`: the rule its profile
+    /// refused every release in it with, while that still holds. Every scope it was seen under
+    /// (the season's, the whole title's) must have been refused; a refusal runs out with
+    /// `retry_after`, as a search does, and means nothing under another profile.
+    pub fn refusal(&self, title: i64, season: i64, lang: Lang, profile: i64, rules: &Rules) -> Option<&str> {
+        let scopes: &[i64] = if season == WHOLE_TITLE { &[WHOLE_TITLE] } else { &[season, WHOLE_TITLE] };
+        let mut rule = None;
+        for &s in scopes {
+            if !self.seen.contains(&(title, s, lang)) {
+                continue;
+            }
+            let r = self
+                .refused
+                .get(&(title, s, lang))
+                .filter(|r| r.profile == profile && (rules.retry_after == 0 || rules.now < r.at + rules.retry_after))?;
+            rule.get_or_insert(r.rule.as_str());
+        }
+        rule
+    }
+
+    /// Why no preferred alternative of `target` can be met for this scope although a language it
+    /// asks for was seen: every such language was refused by the item's profile (spec §4.1). The
+    /// first refusal's rule, or `None` when something is still within reach or nothing was
+    /// refused (then [`Self::out_of_reach`] decides).
+    pub fn refused_by_profile(
+        &self,
+        target: &TargetDef,
+        original: Option<Lang>,
+        file: Option<&FileEvidence>,
+        scope: (i64, i64),
+        profile: i64,
+        rules: &Rules,
+    ) -> Option<String> {
+        if self.refused.is_empty() {
+            return None;
+        }
+        let has = file.map(FileEvidence::audio_langs).unwrap_or_default();
+        let reason: std::cell::RefCell<Option<String>> = std::cell::RefCell::default();
+        let reachable = target.reachable(original, |l| {
+            if has.contains(&l) {
+                return true;
+            }
+            match self.state(scope.0, scope.1, l, rules) {
+                DubState::Seen => match self.refusal(scope.0, scope.1, l, profile, rules) {
+                    Some(r) => {
+                        reason.borrow_mut().get_or_insert_with(|| r.to_owned());
+                        false
+                    }
+                    None => true,
+                },
+                s => !s.out_of_reach(),
+            }
+        });
+        if reachable { None } else { reason.into_inner() }
     }
 
     /// Whether no preferred alternative of `target` can be met for this scope. Languages the file

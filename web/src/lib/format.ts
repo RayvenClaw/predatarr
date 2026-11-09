@@ -316,6 +316,13 @@ export function cycleErrorText(code: string | null | undefined): string {
   return SYNC_ERROR_LABEL[code] ?? `The last hunt cycle failed (${code}).`;
 }
 
+/** A release in the wanted language exists, but the item's profile refuses it (dub-availability §4.1). */
+const DUB_REFUSED: Record<string, string> = {
+  dub_refused_quality: "Wanted language exists, but the profile does not allow its quality",
+  dub_refused_score: "Wanted language exists, but its format score is below the profile's minimum",
+  dub_refused_upgrade: "Wanted language exists, but the profile does not count it as an upgrade",
+};
+
 export const BLOCKED_LABEL: Record<string, string> = {
   upgrades_disabled: "Upgrades disabled in the profile",
   profile_ignores_language: "Profile does not score the language",
@@ -323,10 +330,12 @@ export const BLOCKED_LABEL: Record<string, string> = {
   extras_not_imported: "Extra files are not imported",
   profile_language_rejects: "Profile language rejects the wanted one",
   no_dub: "No release in the wanted language exists",
+  ...DUB_REFUSED,
 };
 
 export const WARNING_LABEL: Record<string, string> = {
   no_dub: "No release in the wanted language exists; hunted anyway",
+  ...Object.fromEntries(Object.entries(DUB_REFUSED).map(([k, v]) => [k, `${v}; hunted anyway`])),
   extras_not_imported:
     'External subtitles are invisible: turn on "Import Extra Files" in Media Management and list your subtitle extensions (e.g. srt).',
   media_info_missing: "The file has no media info yet; a rescan in the *arr may fill it in.",

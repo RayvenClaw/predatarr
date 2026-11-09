@@ -277,6 +277,56 @@ async fn a_search_that_cannot_tell_does_not_count() {
     assert_eq!(days(&s, -1).await, 0, "a failed indexer");
 }
 
+/// The combined entry's URL for `query`.
+fn combined(s: &Setup, query: &str) -> String {
+    format!("/torznab/{}/torrent/api?{query}&apikey={}", s.instance, s.proxy_key)
+}
+
+/// A torrent indexer linked to the instance beside the first, answering `t=movie` with `status`.
+async fn failing_indexer(s: &Setup, status: u16) -> MockServer {
+    let up = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(ResponseTemplate::new(status))
+        .with_priority(1)
+        .mount(&up)
+        .await;
+    mount_ok(&up).await;
+    let body = json!({ "name": format!("failing-{status}"), "protocol": "torrent", "base_url": up.uri(),
+                       "allow_http": true, "api_key": UPSTREAM_KEY });
+    let created = s.app.send(post("/api/v1/indexers", body).cookie(&s.cookie)).await;
+    assert_eq!(created.status, StatusCode::CREATED, "{}", created.raw);
+    let id = created.body["id"].as_i64().unwrap();
+    let path = format!("/api/v1/instances/{}/indexers/{id}", s.instance);
+    let linked = s.app.send(req(Method::PUT, &path).body("{}".to_owned()).cookie(&s.cookie)).await;
+    assert_eq!(linked.status, StatusCode::OK, "{}", linked.raw);
+    up
+}
+
+#[tokio::test]
+async fn an_indexer_that_keeps_failing_does_not_stop_searches_from_counting() {
+    // One indexer rate limited most of the day voided nearly every search through the combined
+    // entry, so the days never added up.
+    let s = setup().await;
+    movie(&s, AUDIO_ONLY(), false).await;
+    answer(&s.upstream, "movie", &[ENGLISH]).await;
+    let _limited = failing_indexer(&s, 429).await;
+    let r = s.app.send(get(&combined(&s, SEARCH))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(days(&s, -1).await, 1, "one indexer answered, one failed: the search counts");
+
+    // More indexers failed than answered: it proves too little.
+    let s = setup().await;
+    movie(&s, AUDIO_ONLY(), false).await;
+    answer(&s.upstream, "movie", &[ENGLISH]).await;
+    let _limited = failing_indexer(&s, 429).await;
+    let _down = failing_indexer(&s, 500).await;
+    let r = s.app.send(get(&combined(&s, SEARCH))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert_eq!(days(&s, -1).await, 0, "two of three failed");
+}
+
 #[tokio::test]
 async fn searches_only_count_when_german_titles_were_searched_too() {
     let s = setup().await;
@@ -299,6 +349,63 @@ async fn searches_only_count_when_german_titles_were_searched_too() {
     s.api(SEARCH).await;
     assert_eq!(days(&s, -1).await, 0);
     assert_eq!(seen(&s).await.len(), 1, "what was seen still counts");
+}
+
+/// The test profile with HDTV-720p listed and not allowed, or with it allowed.
+async fn hdtv(s: &Setup, allowed: bool) {
+    let mut c = cache(predatarr::now());
+    let mut profiles: Value = serde_json::from_str(&c.profiles_json).unwrap();
+    let hd = json!({ "quality": { "id": 4, "name": "HDTV-720p", "resolution": 720 }, "allowed": allowed, "items": [] });
+    profiles[0]["items"].as_array_mut().unwrap().insert(0, hd);
+    c.profiles_json = profiles.to_string();
+    lib_db::put_cache(&s.app.state.db, s.instance, &c).await.unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dub_the_profile_refuses_parks_the_item_with_the_reason() {
+    let s = setup().await;
+    movie(&s, AUDIO_ONLY(), false).await;
+    hdtv(&s, false).await;
+    // German is out there, but only in a quality the profile does not allow.
+    answer(&s.upstream, "movie", &[ENGLISH, "The.Godfather.1972.German.720p.HDTV.x264-GRP"]).await;
+    let r = s.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    s.app.state.dubs.flush().await;
+    let rule: Option<String> =
+        sqlx::query_scalar("SELECT rule FROM dub_refusal WHERE lang = 'deu'").fetch_one(&s.app.state.db).await.unwrap();
+    assert_eq!(rule.as_deref(), Some("quality_not_allowed"));
+    assert_eq!(evaluated(&s).await.0.as_deref(), Some("dub_refused_quality"));
+    assert_eq!(candidates(&s).await, 0, "no search is spent on it");
+
+    // The reason reaches the API with what to change.
+    let items = s.app.send(get("/api/v1/items?status=violation").cookie(&s.cookie)).await;
+    assert_eq!(items.status, StatusCode::OK, "{}", items.raw);
+    assert!(items.raw.contains("dub_refused_quality"), "{}", items.raw);
+
+    // A release the profile can take ends it.
+    answer(&s.upstream, "movie", &[GERMAN]).await;
+    s.api(RSS).await;
+    s.app.state.dubs.flush().await;
+    assert_eq!(evaluated(&s).await.0, None, "the profile can take this one");
+    assert_eq!(candidates(&s).await, 1);
+    // A refusal after that changes nothing.
+    answer(&s.upstream, "movie", &[ENGLISH, "The.Godfather.1972.German.720p.HDTV.x264-OTHER"]).await;
+    s.api(&fresh(SEARCH, 54)).await;
+    s.app.state.dubs.flush().await;
+    assert_eq!(evaluated(&s).await.0, None);
+
+    // A change to the profile forgets what it judged: hunted again.
+    let s = setup().await;
+    movie(&s, AUDIO_ONLY(), false).await;
+    hdtv(&s, false).await;
+    answer(&s.upstream, "movie", &[ENGLISH, "The.Godfather.1972.German.720p.HDTV.x264-GRP"]).await;
+    s.api(SEARCH).await;
+    s.app.state.dubs.flush().await;
+    assert_eq!(evaluated(&s).await.0.as_deref(), Some("dub_refused_quality"));
+    hdtv(&s, true).await;
+    assert_eq!(evaluated(&s).await.0, None);
+    assert_eq!(candidates(&s).await, 1);
 }
 
 #[tokio::test]
