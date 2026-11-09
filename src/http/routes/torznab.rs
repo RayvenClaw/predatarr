@@ -1392,7 +1392,22 @@ async fn client_api(
     }
     let canon = query.canonical();
     let kind = query.kind().as_str();
-    match st.indexers.search(&ix, &query).await {
+    // Its own daily searches (spec §5.11): over them, it waits for the next UTC day.
+    let now = crate::now();
+    match crate::db::clients::take_query(&st.db, client.id, db::day_of(now), client.queries_per_day).await {
+        Ok(true) => {}
+        Ok(false) => {
+            log(kind, canon, "error", Some("client_queries_used"), 0);
+            let wait = (86_400 - now.rem_euclid(86_400)).unsigned_abs();
+            return retry_error(StatusCode::TOO_MANY_REQUESTS, "Too many requests", wait);
+        }
+        Err(e) => {
+            tracing::warn!(client = client.id, error = %e, "counting a client's search failed");
+            return empty_page(torrent);
+        }
+    }
+    // Never into the share of the indexer's own limit kept for the *arr's work.
+    match st.indexers.search_keeping_reserve(&ix, &query).await {
         Ok((mut page, served)) => {
             if torrent {
                 combine::enforce_seeders(&mut page, client.min_seeders);

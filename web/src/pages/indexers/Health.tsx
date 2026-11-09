@@ -2,7 +2,7 @@
  * An indexer's health, worded and coloured the same on the indexer list, the cache page and the
  * statistics page.
  */
-import { Chip, RelTime, ui } from "../../components/ui";
+import { Button, Chip, RelTime, ui } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import { useClock } from "../../lib/clock";
 import { INDEXER_ERROR, indexerStatus, retryAt, type Indexer } from "./queries";
@@ -41,6 +41,52 @@ export function HealthProblem({
         </>
       ) : (
         showRetry && ix.state === "degraded" && " Retries with the next request."
+      )}
+    </span>
+  );
+}
+
+const LIMITED: Record<string, string> = {
+  limit_reached: "Out of searches for today: only cached answers until midnight UTC.",
+  learned_limit_reached:
+    "Out of searches for today by the limit learned from its rate limiting: only cached answers until midnight UTC.",
+};
+
+/**
+ * A healthy indexer can still be out of searches (`limited`); and the daily limit predatarr learned
+ * from its rate limiting, which `onForget` drops.
+ */
+export function LimitNote({
+  ix,
+  onForget,
+  forgetting,
+}: {
+  ix: Pick<Indexer, "name" | "limited" | "learned_queries_per_day">;
+  onForget?: () => void;
+  forgetting?: boolean;
+}) {
+  const text = ix.limited ? LIMITED[ix.limited] : undefined;
+  if (!text && ix.learned_queries_per_day == null) return null;
+  return (
+    <span className={ui.hint}>
+      {text}
+      {text && ix.learned_queries_per_day != null && " "}
+      {ix.learned_queries_per_day != null && (
+        <>
+          Learned limit: {formatCount(ix.learned_queries_per_day)} searches a day (it rate limited
+          below the one set).{" "}
+          {onForget && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onForget}
+              busy={forgetting}
+              aria-label={`Forget the learned limit of ${ix.name}`}
+            >
+              Forget
+            </Button>
+          )}
+        </>
       )}
     </span>
   );

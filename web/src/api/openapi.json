@@ -3026,6 +3026,46 @@
         }
       }
     },
+    "/api/v1/indexers/{id}/learned-limit": {
+      "delete": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Forget the daily query limit learned from the indexer's rate limiting (spec §8.2).",
+        "operationId": "reset_learned_limit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndexerOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/indexers/{id}/usage": {
       "get": {
         "tags": [
@@ -14533,6 +14573,14 @@
             "type": "string",
             "description": "Restore matches an existing client by this name (case-insensitive)."
           },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Searches per UTC day; absent in backups made before it existed."
+          },
           "requests_per_minute": {
             "type": "integer",
             "format": "int64"
@@ -16339,6 +16387,14 @@
             "type": "string",
             "description": "1–64 characters, no control characters, unique."
           },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "1–1000000 searches per UTC day; omit for none."
+          },
           "requests_per_minute": {
             "type": "integer",
             "format": "int64",
@@ -16359,6 +16415,7 @@
           "min_seeders",
           "requests_per_minute",
           "grabs_today",
+          "queries_today",
           "created_at",
           "path"
         ],
@@ -16422,6 +16479,19 @@
           "path": {
             "type": "string",
             "description": "Path of its URL for indexer `<id>`: `/torznab/client/<this id>/<id>`."
+          },
+          "queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Searches per UTC day; `null`: no limit of its own. Either way its searches leave the share\nof an indexer's own daily limit that predatarr keeps for Radarr and Sonarr."
+          },
+          "queries_today": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Searches it made today (UTC)."
           },
           "requests_per_minute": {
             "type": "integer",
@@ -21295,6 +21365,28 @@
             ],
             "format": "int64"
           },
+          "learned_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "learned_queries_per_day": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The daily query limit learned from the indexer's own rate limiting (spec §8.2); `null` when\nnone. It applies beside a per-day unit, when lower than `queries_per_day`."
+          },
+          "limited": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it answers nothing new now although `state` may be `ok`: `limit_reached` (the day's\nqueries are spent), `learned_limit_reached` (the learned limit is), `rate_limited` (the\nindexer said so and predatarr waits); `null` otherwise."
+          },
           "links": {
             "type": "array",
             "items": {
@@ -25946,7 +26038,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`."
+            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`."
           },
           "page": {
             "type": "string",

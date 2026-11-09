@@ -80,11 +80,15 @@ function ClientForm({
   const [grabs, setGrabs] = useState(
     client?.grabs_per_day != null ? String(client.grabs_per_day) : "",
   );
+  const [queries, setQueries] = useState(
+    client?.queries_per_day != null ? String(client.queries_per_day) : "",
+  );
   const [touched, setTouched] = useState(false);
   const ids = categoryIds(cats);
   const sd = whole(seeders);
   const pm = whole(perMinute);
   const gp = grabs.trim() === "" ? undefined : whole(grabs);
+  const qp = queries.trim() === "" ? undefined : whole(queries);
   const errors = {
     name: name.trim() === "" || name.trim().length > 64 ? "1–64 characters." : undefined,
     cats: ids ? undefined : "Category ids separated by commas, e.g. 2000, 5000.",
@@ -92,6 +96,10 @@ function ClientForm({
     perMinute: pm !== null && pm >= 1 && pm <= 600 ? undefined : "1–600.",
     grabs:
       gp === undefined || (gp !== null && gp >= 1 && gp <= 1_000_000)
+        ? undefined
+        : "1–1,000,000, or empty.",
+    queries:
+      qp === undefined || (qp !== null && qp >= 1 && qp <= 1_000_000)
         ? undefined
         : "1–1,000,000, or empty.",
   };
@@ -104,6 +112,7 @@ function ClientForm({
     min_seeders: sd ?? 0,
     requests_per_minute: pm ?? 60,
     ...(typeof gp === "number" ? { grabs_per_day: gp } : {}),
+    ...(typeof qp === "number" ? { queries_per_day: qp } : {}),
   });
   const save = useMutation({
     mutationFn: () =>
@@ -214,6 +223,21 @@ function ClientForm({
               />
             )}
           </Field>
+          <Field
+            label="Searches per day"
+            hint="Empty: no limit. Its searches never use the last fifth of an indexer's own daily limit, which stays for Radarr and Sonarr."
+            error={show(errors.queries)}
+          >
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                inputMode="numeric"
+                value={queries}
+                onChange={(e) => setQueries(e.target.value)}
+              />
+            )}
+          </Field>
           <Field label="Downloads per day" hint="Empty: no limit." error={show(errors.grabs)}>
             {(p) => (
               <input
@@ -319,6 +343,9 @@ function ClientRow({
               {" · "}
               {formatCount(c.grabs_today)}
               {c.grabs_per_day ? ` of ${formatCount(c.grabs_per_day)}` : ""} downloads today
+              {" · "}
+              {formatCount(c.queries_today)}
+              {c.queries_per_day ? ` of ${formatCount(c.queries_per_day)}` : ""} searches today
             </span>
             <span className={ui.hint}>
               {c.last_used_at ? (

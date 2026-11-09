@@ -16,6 +16,8 @@ pub struct ClientRow {
     pub min_seeders: i64,
     pub requests_per_minute: i64,
     pub grabs_per_day: Option<i64>,
+    /// Searches per UTC day; `None`: no limit of its own.
+    pub queries_per_day: Option<i64>,
     pub created_at: i64,
     pub rotated_at: Option<i64>,
     pub last_used_at: Option<i64>,
@@ -57,10 +59,11 @@ pub struct ClientSettings<'a> {
     pub min_seeders: i64,
     pub requests_per_minute: i64,
     pub grabs_per_day: Option<i64>,
+    pub queries_per_day: Option<i64>,
 }
 
 const COLS: &str = "id, name, key_enc, enabled, indexer_ids, categories, min_seeders, requests_per_minute,
-    grabs_per_day, created_at, rotated_at, last_used_at";
+    grabs_per_day, queries_per_day, created_at, rotated_at, last_used_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<ClientRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM client_key ORDER BY name"))).fetch_all(db).await
@@ -92,8 +95,8 @@ pub async fn insert(
     let mut tx = super::begin_write(db).await?;
     let id: i64 = sqlx::query_scalar(
         "INSERT INTO client_key (name, key_enc, enabled, indexer_ids, categories, min_seeders,
-            requests_per_minute, grabs_per_day, created_at)
-         VALUES (?, x'', ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            requests_per_minute, grabs_per_day, queries_per_day, created_at)
+         VALUES (?, x'', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(s.name)
     .bind(s.enabled)
@@ -102,6 +105,7 @@ pub async fn insert(
     .bind(s.min_seeders)
     .bind(s.requests_per_minute)
     .bind(s.grabs_per_day)
+    .bind(s.queries_per_day)
     .bind(now)
     .fetch_one(&mut *tx)
     .await?;
@@ -117,7 +121,7 @@ pub async fn insert(
 pub async fn update(db: &SqlitePool, id: i64, s: &ClientSettings<'_>) -> Result<bool, sqlx::Error> {
     Ok(sqlx::query(
         "UPDATE client_key SET name = ?, enabled = ?, indexer_ids = ?, categories = ?, min_seeders = ?,
-           requests_per_minute = ?, grabs_per_day = ? WHERE id = ?",
+           requests_per_minute = ?, grabs_per_day = ?, queries_per_day = ? WHERE id = ?",
     )
     .bind(s.name)
     .bind(s.enabled)
@@ -126,6 +130,7 @@ pub async fn update(db: &SqlitePool, id: i64, s: &ClientSettings<'_>) -> Result<
     .bind(s.min_seeders)
     .bind(s.requests_per_minute)
     .bind(s.grabs_per_day)
+    .bind(s.queries_per_day)
     .bind(id)
     .execute(db)
     .await?
@@ -195,6 +200,31 @@ pub async fn take_grab(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) -
     .execute(db)
     .await?;
     Ok(r.rows_affected() > 0)
+}
+
+/// Count one search of a client on `day` if it is below `limit` (`None`: no limit). False when
+/// the day's searches are used up.
+pub async fn take_query(db: &SqlitePool, id: i64, day: i64, limit: Option<i64>) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query(
+        "INSERT INTO client_usage (client_id, day, queries) SELECT ?1, ?2, 1 WHERE ?3 IS NULL OR ?3 > 0
+         ON CONFLICT (client_id, day) DO UPDATE SET queries = queries + 1 WHERE ?3 IS NULL OR queries < ?3",
+    )
+    .bind(id)
+    .bind(day)
+    .bind(limit)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Searches a client made on a day.
+pub async fn queries_on(db: &SqlitePool, id: i64, day: i64) -> Result<i64, sqlx::Error> {
+    Ok(sqlx::query_scalar("SELECT queries FROM client_usage WHERE client_id = ? AND day = ?")
+        .bind(id)
+        .bind(day)
+        .fetch_optional(db)
+        .await?
+        .unwrap_or(0))
 }
 
 /// Grabs a client took on a day.

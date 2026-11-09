@@ -334,6 +334,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
             routes::indexers::delete_indexer
         ))
         .routes(routes!(routes::indexers::test_indexer))
+        .routes(routes!(routes::indexers::reset_learned_limit))
         .routes(routes!(routes::indexers::bulk_indexers))
         .routes(routes!(routes::clients::list_clients, routes::clients::create_client))
         .routes(routes!(routes::clients::update_client, routes::clients::delete_client))

@@ -231,7 +231,7 @@ pub fn start(db: SqlitePool, data_dir: std::path::PathBuf) {
 pub struct Problem {
     /// `error` needs a hand; `warning` may pass.
     pub severity: &'static str,
-    /// Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,
+    /// Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
     /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`.
     pub kind: &'static str,
     /// The instance, indexer or provider concerned (a name the user gave it).
@@ -302,6 +302,24 @@ pub async fn problems(
         let (severity, kind) =
             if state == "disabled" { ("error", "indexer_disabled") } else { ("warning", "indexer_failing") };
         out.push(problem(severity, kind, Some(name), error.or(Some(state)), "/indexers"));
+    }
+    // Healthy, but the day's queries are spent: searches get only cached answers until midnight UTC.
+    let day = crate::db::indexers::day_of(crate::now());
+    let spent: Vec<(String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT i.name, i.queries_per_day, i.learned_queries_per_day, u.queries
+         FROM indexer i JOIN indexer_usage u ON u.indexer_id = i.id AND u.day = ?
+         WHERE i.enabled = 1 AND i.state = 'ok' AND i.queries_unit = 'day'
+           AND (i.queries_per_day IS NOT NULL OR i.learned_queries_per_day IS NOT NULL) ORDER BY i.id",
+    )
+    .bind(day)
+    .fetch_all(db)
+    .await?;
+    for (name, own, learned, used) in spent {
+        let limit = own.into_iter().chain(learned).min();
+        if limit.is_some_and(|l| used >= l) {
+            let detail = if learned.is_some() && limit == learned { "learned_limit_reached" } else { "limit_reached" };
+            out.push(problem("warning", "indexer_limited", Some(name), Some(detail.to_owned()), "/indexers"));
+        }
     }
 
     for p in providers.into_iter().flatten() {

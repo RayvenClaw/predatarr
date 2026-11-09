@@ -77,6 +77,8 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
             ("id", "key"),
             ("api_key_enc", "secret"),
             ("legacy_proxy_url_enc", "secret"),
+            ("learned_queries_per_day", "state: learned from the indexer again"),
+            ("learned_at", "state"),
             ("proxy_id", "outbound proxies are not exported"),
             ("caps_json", "state"),
             ("caps_fetched_at", "state"),
@@ -218,6 +220,7 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
             ("min_seeders", "BackupClient.min_seeders"),
             ("requests_per_minute", "BackupClient.requests_per_minute"),
             ("grabs_per_day", "BackupClient.grabs_per_day"),
+            ("queries_per_day", "BackupClient.queries_per_day"),
         ],
         &[
             ("id", "key"),

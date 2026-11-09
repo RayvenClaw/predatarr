@@ -34,6 +34,8 @@ const MANUAL_LINK_TTL_SECS: i64 = 24 * 3600;
 const JANITOR_SECS: u64 = 300;
 /// Most releases in an answer merged from several searches (the parser's page limit).
 const MAX_MERGED: usize = 500;
+/// Fewest queries in a day before a rate limit is read as the indexer's daily limit (spec §8.2).
+const LEARN_MIN: i64 = 20;
 
 /// Bumped whenever cached answers are removed on purpose (a hunt purge, a user purge, a changed
 /// connection), so the in-memory copies below stop being served at once.
@@ -593,6 +595,26 @@ impl Indexers {
     }
 
     pub async fn search(self: &Arc<Self>, ix: &IndexerRow, query: &Query) -> Result<(Page, Origin), ProxyError> {
+        self.search_in(ix, query, false).await
+    }
+
+    /// [`Self::search`] for a client key (spec §5.11): a cached answer as always, but no upstream
+    /// call once less than a fifth of the indexer's own query limit is left, the share kept for
+    /// Radarr's and Sonarr's searches and RSS (the same reserve as language-title expansion).
+    pub async fn search_keeping_reserve(
+        self: &Arc<Self>,
+        ix: &IndexerRow,
+        query: &Query,
+    ) -> Result<(Page, Origin), ProxyError> {
+        self.search_in(ix, query, true).await
+    }
+
+    async fn search_in(
+        self: &Arc<Self>,
+        ix: &IndexerRow,
+        query: &Query,
+        reserve: bool,
+    ) -> Result<(Page, Origin), ProxyError> {
         if let Some(caps) = ix.caps_json.as_deref().and_then(|j| serde_json::from_str::<Caps>(j).ok()) {
             let wanted = match query.mode {
                 QueryMode::Movie => "movie-search",
@@ -603,7 +625,7 @@ impl Indexers {
                 return Err(ProxyError::NotSupported);
             }
         }
-        let (stored, origin) = self.cached(ix, query.clone(), query.kind()).await?;
+        let (stored, origin) = self.cached_in(ix, query.clone(), query.kind(), reserve).await?;
         match &*stored {
             Stored::Page(p) => Ok((p.clone(), origin)),
             Stored::Caps(_) => Err(ProxyError::Internal),
@@ -708,6 +730,18 @@ impl Indexers {
         query: Query,
         kind: Kind,
     ) -> Result<(Arc<Stored>, Origin), ProxyError> {
+        self.cached_in(ix, query, kind, false).await
+    }
+
+    /// [`Self::cached`]; `reserve`: no upstream call into the share of the query limit kept for
+    /// the *arr (an older copy is served instead, if there is one).
+    async fn cached_in(
+        self: &Arc<Self>,
+        ix: &IndexerRow,
+        query: Query,
+        kind: Kind,
+        reserve: bool,
+    ) -> Result<(Arc<Stored>, Origin), ProxyError> {
         let key = query.cache_key(ix.id);
         let now = crate::now();
         if let Some(stored) = self.l1_get(&key, now) {
@@ -737,6 +771,14 @@ impl Indexers {
                 self.count(ix.id, "cache_hits");
                 return Ok((Arc::new(stored.clone()), Origin::Hit));
             }
+        }
+        if reserve && !self.has_room_for_extras(ix).await {
+            if let Some(stored) = decoded {
+                self.count(ix.id, "stale_served");
+                return Ok((Arc::new(stored), Origin::Stale));
+            }
+            let (_, unit) = ix.query_limit();
+            return Err(ProxyError::Backoff { retry_after: unit.retry_secs(now), rate_limited: true });
         }
         let job = Job { ix: ix.clone(), query, kind };
         let (result, coalesced) = self.flight(key, &job).await;
@@ -1295,7 +1337,38 @@ impl Indexers {
             }
             return db::record_auth_failure(&self.db, ix.id, e.code(), now).await;
         }
+
+        // A wait of an hour or more, or none given: a daily quota, not a burst limit.
+        if let FetchError::RateLimited(after) = e
+            && after.is_none_or(|a| a >= 3_600)
+        {
+            self.learn_limit(ix, now).await?;
+        }
         db::record_failure(&self.db, ix.id, e.code(), state, until).await
+    }
+
+    /// The indexer refused for its rate limit below the daily limit predatarr keeps to: what it let
+    /// through today is its real limit, kept to from now on (spec §8.2). Only for a per-day unit,
+    /// and only after enough calls that a burst limit cannot pass for a daily one.
+    async fn learn_limit(&self, ix: &IndexerRow, now: i64) -> Result<(), sqlx::Error> {
+        let (limit, unit) = ix.query_limit();
+        if unit != db::LimitUnit::Day {
+            return Ok(());
+        }
+        // The refused call was counted already.
+        let allowed = db::used_in(&self.db, ix.id, now, "queries", unit).await? - 1;
+        if allowed < LEARN_MIN || limit.is_some_and(|l| allowed >= l) {
+            return Ok(());
+        }
+        if db::learn_query_limit(&self.db, ix.id, allowed, now).await? {
+            tracing::info!(
+                indexer = ix.id,
+                learned = allowed,
+                "the indexer rate limits below its daily limit; predatarr keeps to what it allowed"
+            );
+            self.invalidate_auth();
+        }
+        Ok(())
     }
 
     /// The backoff a failure of indexer `id` set and that still runs at `now`. A success does not
@@ -1764,6 +1837,8 @@ mod tests {
             rss_prefetch_minutes: None,
             cache_max_age_minutes: None,
             ignores_ids: false,
+            learned_queries_per_day: None,
+            learned_at: None,
             created_at: 0,
             updated_at: 0,
         }

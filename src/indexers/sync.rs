@@ -637,6 +637,8 @@ mod tests {
             rss_prefetch_minutes: None,
             cache_max_age_minutes: None,
             ignores_ids: false,
+            learned_queries_per_day: None,
+            learned_at: None,
             created_at: 0,
             updated_at: 0,
         };

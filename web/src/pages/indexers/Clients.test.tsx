@@ -15,6 +15,8 @@ const client = (over: Record<string, unknown> = {}) => ({
   requests_per_minute: 60,
   grabs_per_day: 20,
   grabs_today: 2,
+  queries_per_day: 500,
+  queries_today: 12,
   created_at: 1,
   rotated_at: null,
   last_used_at: null,
@@ -45,7 +47,9 @@ describe("client keys page", () => {
     const list = await screen.findByRole("list", { name: "Client list" });
     expect(within(list).getByText("cross-seed")).toBeTruthy();
     expect(within(list).getByText(/1 indexer · categories 2000/)).toBeTruthy();
-    expect(within(list).getByText(/2 of 20 downloads today/)).toBeTruthy();
+    expect(
+      within(list).getByText(/2 of 20 downloads today · 12 of 500 searches today/),
+    ).toBeTruthy();
     expect(within(list).getByText("Off")).toBeTruthy();
     expect(within(list).getByText("All indexers")).toBeTruthy();
     expect(within(list).getAllByText("Never used")).toHaveLength(2);
@@ -74,6 +78,15 @@ describe("client keys page", () => {
     fireEvent.change(within(dialog).getByLabelText("Requests per minute"), {
       target: { value: "30" },
     });
+    fireEvent.change(within(dialog).getByLabelText(/^Searches per day/), {
+      target: { value: "0" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    expect(await within(dialog).findByText("1–1,000,000, or empty.")).toBeTruthy();
+    expect(api.find("POST", "/client-keys")).toHaveLength(0);
+    fireEvent.change(within(dialog).getByLabelText(/^Searches per day/), {
+      target: { value: "400" },
+    });
     fireEvent.change(within(dialog).getByLabelText(/^Categories/), {
       target: { value: "2000, 5000" },
     });
@@ -87,6 +100,7 @@ describe("client keys page", () => {
       categories: [2000, 5000],
       min_seeders: 0,
       requests_per_minute: 30,
+      queries_per_day: 400,
     });
     const key = await screen.findByText("KEY-SHOWN-ONCE");
     expect(key.closest("dialog")?.textContent ?? "").toContain("/torznab/client/4/");

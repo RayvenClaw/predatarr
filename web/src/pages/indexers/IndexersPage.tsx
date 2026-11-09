@@ -20,7 +20,7 @@ import { formatCount, plural } from "../../lib/format";
 import { IndexerForm } from "./IndexerForm";
 import { BulkBar, bulkText, inTurns, testStored, TestResult, type TestState } from "./bulk";
 import { LinkDialog } from "./LinkDialog";
-import { HealthChip, HealthProblem, usageText } from "./Health";
+import { HealthChip, HealthProblem, LimitNote, usageText } from "./Health";
 import {
   indexerKeys,
   useIndexers,
@@ -74,6 +74,13 @@ function IndexerRow({
   onLinks: () => void;
 }) {
   const qc = useQueryClient();
+  const forget = useMutation({
+    mutationFn: () =>
+      unwrap(
+        api.DELETE("/api/v1/indexers/{id}/learned-limit", { params: { path: { id: ix.id } } }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: indexerKeys.all }),
+  });
   const remove = useMutation({
     mutationFn: () =>
       unwrap(api.DELETE("/api/v1/indexers/{id}", { params: { path: { id: ix.id } } })),
@@ -103,6 +110,7 @@ function IndexerRow({
             {/* Not a live region: the page polls, and every minute "Retrying in 5 minutes" turns
                 into "in 4 minutes", which would be read out again for each backed-off indexer. */}
             <HealthProblem ix={ix} />
+            <LimitNote ix={ix} onForget={() => forget.mutate()} forgetting={forget.isPending} />
             <span className={ui.hint}>
               {usageText(ix)}
               {ix.proxy_id != null ? " · through a proxy" : ""}

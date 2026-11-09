@@ -264,3 +264,54 @@ async fn two_client_keys_made_at_once_under_one_name_get_name_taken() {
         assert_eq!(got, [StatusCode::CREATED, StatusCode::CONFLICT], "round {round}: {} {}", a.raw, b.raw);
     }
 }
+
+#[tokio::test]
+async fn a_client_has_a_daily_search_limit_and_leaves_the_arrs_reserve_alone() {
+    let s = setup().await;
+    let bad =
+        s.app.send(post("/api/v1/client-keys", json!({ "name": "x", "queries_per_day": 0 })).cookie(&s.cookie)).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.raw);
+    let (c, key) = create(&s, json!({ "name": "cross-seed", "indexer_ids": [s.indexer], "queries_per_day": 2 })).await;
+
+    // Two searches a day; the third waits for the next UTC day. Caps cost nothing.
+    let mut codes = Vec::new();
+    for limit in [10, 11, 12] {
+        let r =
+            s.app.send(get(&url(c, s.indexer, &SEARCH.replace("limit=100", &format!("limit={limit}")), &key))).await;
+        codes.push((r.status, r.headers.contains_key("retry-after")));
+    }
+    assert_eq!(codes, vec![(StatusCode::OK, false), (StatusCode::OK, false), (StatusCode::TOO_MANY_REQUESTS, true)]);
+    assert_eq!(s.app.send(get(&url(c, s.indexer, "t=caps", &key))).await.status, StatusCode::OK);
+    let listed = s.app.send(get("/api/v1/client-keys").cookie(&s.cookie)).await;
+    let mine = listed.body.as_array().unwrap().iter().find(|x| x["id"] == c).unwrap();
+    assert_eq!(
+        (mine["queries_today"].clone(), mine["queries_per_day"].clone()),
+        (json!(2), json!(2)),
+        "{}",
+        listed.raw
+    );
+
+    // The indexer's own limit is down to its last fifth: a client asks it nothing more, the *arr does.
+    let db = &s.app.state.db;
+    let day = predatarr::now().div_euclid(86_400);
+    sqlx::query("UPDATE indexer SET queries_per_day = 10 WHERE id = ?").bind(s.indexer).execute(db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO indexer_usage (indexer_id, day, queries) VALUES (?, ?, 9)
+         ON CONFLICT (indexer_id, day) DO UPDATE SET queries = 9",
+    )
+    .bind(s.indexer)
+    .bind(day)
+    .execute(db)
+    .await
+    .unwrap();
+    s.app.state.indexers.invalidate_auth();
+    let (free, free_key) = create(&s, json!({ "name": "autobrr", "indexer_ids": [s.indexer] })).await;
+    let before = searches(&s.upstream).await;
+    let r = s.app.send(get(&url(free, s.indexer, &SEARCH.replace("limit=100", "limit=20"), &free_key))).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    assert!(!r.raw.contains("<item>"), "{}", r.raw);
+    assert_eq!(searches(&s.upstream).await, before, "the reserve is the *arr's");
+    let arr = s.api(&SEARCH.replace("limit=100", "limit=21")).await;
+    assert!(arr.raw.contains("<item>"), "{}", arr.raw);
+    assert_eq!(searches(&s.upstream).await, before + 1);
+}

@@ -375,3 +375,95 @@ async fn each_counter_is_one_upsert_that_honours_its_limit() {
     let next = idx::usage_day(db, s.indexer, today + 2).await.unwrap();
     assert_eq!((next.queries, next.stale_served), (0, 1));
 }
+
+#[tokio::test]
+async fn a_spent_daily_limit_is_shown_as_limited_and_listed_as_a_problem() {
+    let s = setup().await;
+    edit(&s, json!({ "queries_per_day": 1 })).await;
+    s.api(&q(1)).await;
+    s.api(&q(2)).await;
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!((ix.body["state"].clone(), ix.body["limited"].clone()), (json!("ok"), json!("limit_reached")));
+    let problems = s.app.send(get("/api/v1/system/problems").cookie(&s.cookie)).await;
+    assert!(problems.raw.contains("indexer_limited") && problems.raw.contains("limit_reached"), "{}", problems.raw);
+}
+
+#[tokio::test]
+async fn an_indexer_that_rate_limits_below_the_limit_teaches_predatarr_its_real_one() {
+    let s = setup().await;
+    edit(&s, json!({ "queries_per_day": 1000 })).await;
+    // It lets 25 searches through, then refuses for two hours.
+    s.upstream.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "7200"))
+        .with_priority(5)
+        .mount(&s.upstream)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(xml(results(&s.upstream.uri(), 1)))
+        .up_to_n_times(25)
+        .with_priority(1)
+        .mount(&s.upstream)
+        .await;
+    mount_ok(&s.upstream).await;
+    for n in 1..=26 {
+        s.api(&q(n)).await;
+    }
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(ix.body["learned_queries_per_day"], json!(25), "{}", ix.raw);
+    assert_eq!(ix.body["limited"], json!("rate_limited"), "{}", ix.raw);
+
+    // Once the wait is over it keeps to what it learned: no call past 25 today.
+    sqlx::query("UPDATE indexer SET backoff_until = NULL, state = 'ok', last_error = NULL WHERE id = ?")
+        .bind(s.indexer)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    s.app.state.indexers.forget_backoff(s.indexer);
+    s.app.state.indexers.invalidate_auth();
+    let before = searches(&s.upstream).await;
+    s.api(&q(40)).await;
+    assert_eq!(searches(&s.upstream).await, before, "the learned limit holds");
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(ix.body["limited"], json!("learned_limit_reached"), "{}", ix.raw);
+
+    // A person can forget it; it is audit-logged.
+    let path = format!("/api/v1/indexers/{}/learned-limit", s.indexer);
+    let reset = s.app.send(req(Method::DELETE, &path).cookie(&s.cookie)).await;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.raw);
+    assert_eq!(reset.body["learned_queries_per_day"], json!(null));
+    assert_eq!(reset.body["limited"], json!(null));
+    let audit = s.app.send(get("/api/v1/audit?action=indexer_learned_limit_reset").cookie(&s.cookie)).await;
+    assert!(audit.raw.contains("indexer_learned_limit_reset"), "{}", audit.raw);
+}
+
+#[tokio::test]
+async fn a_short_rate_limit_is_a_burst_and_teaches_nothing() {
+    let s = setup().await;
+    s.upstream.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "60"))
+        .with_priority(5)
+        .mount(&s.upstream)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(xml(results(&s.upstream.uri(), 1)))
+        .up_to_n_times(25)
+        .with_priority(1)
+        .mount(&s.upstream)
+        .await;
+    mount_ok(&s.upstream).await;
+    for n in 1..=26 {
+        s.api(&q(n)).await;
+    }
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(ix.body["learned_queries_per_day"], json!(null), "{}", ix.raw);
+}

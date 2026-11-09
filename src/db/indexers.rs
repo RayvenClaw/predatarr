@@ -46,6 +46,9 @@ pub struct IndexerRow {
     pub cache_max_age_minutes: Option<i64>,
     /// The indexer announces id search but answers it with anything: it is searched by title.
     pub ignores_ids: bool,
+    /// The daily query limit learned from the indexer's own rate limiting (spec §8.2), and when.
+    pub learned_queries_per_day: Option<i64>,
+    pub learned_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -54,8 +57,19 @@ impl IndexerRow {
     /// The search limit to enforce and what it counts over (spec §8.1): the one set here, and with
     /// `use_reported_limits` the daily figure the indexer reports in its caps (`apimax`) when that is
     /// stricter or nothing is set. A reported figure is per day, so it only joins a per-day limit.
+    /// A limit learned from the indexer's rate limiting applies beside a per-day unit (spec §8.2).
     pub fn query_limit(&self) -> (Option<i64>, LimitUnit) {
-        self.limit_of(self.queries_per_day, &self.queries_unit, |c| c.api_max)
+        let (limit, unit) = self.limit_of(self.queries_per_day, &self.queries_unit, |c| c.api_max);
+        match self.learned_queries_per_day.filter(|_| unit == LimitUnit::Day) {
+            Some(l) => (Some(limit.map_or(l, |x| x.min(l))), unit),
+            None => (limit, unit),
+        }
+    }
+
+    /// Whether the learned limit is the one that binds today.
+    pub fn learned_binds(&self) -> bool {
+        let (limit, unit) = self.query_limit();
+        unit == LimitUnit::Day && self.learned_queries_per_day.is_some() && limit == self.learned_queries_per_day
     }
 
     /// The download limit, as [`Self::query_limit`] (`grabmax`).
@@ -98,7 +112,7 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, auth_retries, backoff_until, last_error, last_ok_at, queries_per_day,
     grabs_per_day, queries_unit, grabs_unit, use_reported_limits, min_interval_ms, max_concurrent, proxy_id,
-    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, created_at, updated_at";
+    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, learned_queries_per_day, learned_at, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer ORDER BY name"))).fetch_all(db).await
@@ -297,6 +311,33 @@ pub async fn record_ok(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::E
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Lower the learned daily query limit to `limit` (spec §8.2). False when it is that low already.
+pub async fn learn_query_limit(db: &SqlitePool, id: i64, limit: i64, now: i64) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query(
+        "UPDATE indexer SET learned_queries_per_day = ?, learned_at = ?
+         WHERE id = ? AND (learned_queries_per_day IS NULL OR learned_queries_per_day > ?)",
+    )
+    .bind(limit)
+    .bind(now)
+    .bind(id)
+    .bind(limit)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
+}
+
+/// Forget the learned daily query limit.
+pub async fn reset_learned_limit(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let r = sqlx::query(
+        "UPDATE indexer SET learned_queries_per_day = NULL, learned_at = NULL
+         WHERE id = ? AND learned_queries_per_day IS NOT NULL",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(r.rows_affected() > 0)
 }
 
 /// A transient failure: back off until `backoff_until`, or (credentials refused) disable.

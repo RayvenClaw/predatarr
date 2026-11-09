@@ -198,6 +198,14 @@ pub struct IndexerOut {
     pub use_reported_limits: bool,
     /// What the indexer says about its own limits, when it does.
     pub reported: ReportedOut,
+    /// The daily query limit learned from the indexer's own rate limiting (spec §8.2); `null` when
+    /// none. It applies beside a per-day unit, when lower than `queries_per_day`.
+    pub learned_queries_per_day: Option<i64>,
+    pub learned_at: Option<i64>,
+    /// Why it answers nothing new now although `state` may be `ok`: `limit_reached` (the day's
+    /// queries are spent), `learned_limit_reached` (the learned limit is), `rate_limited` (the
+    /// indexer said so and predatarr waits); `null` otherwise.
+    pub limited: Option<String>,
     /// `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key).
     pub state: String,
     pub failures: i64,
@@ -233,7 +241,11 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         rate_at: rated.map(|x| x.at),
     };
     let rss_feeds = db::feeds_count(&st.db, r.id, now - FEED_ACTIVE_SECS).await?;
+    let limited = limited(&r, queries_used, now).map(str::to_owned);
     Ok(IndexerOut {
+        learned_queries_per_day: r.learned_queries_per_day,
+        learned_at: r.learned_at,
+        limited,
         id: r.id,
         name: r.name,
         protocol: Protocol::parse(&r.protocol),
@@ -272,6 +284,37 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         created_at: r.created_at,
         updated_at: r.updated_at,
     })
+}
+
+/// Why an indexer answers nothing new now (`IndexerOut::limited`).
+fn limited(r: &IndexerRow, queries_used: i64, now: i64) -> Option<&'static str> {
+    if r.last_error.as_deref() == Some(crate::indexers::stats::LIMITED) && r.backoff_until.is_some_and(|u| u > now) {
+        return Some("rate_limited");
+    }
+    let (limit, _) = r.query_limit();
+    match limit {
+        Some(l) if queries_used >= l => Some(if r.learned_binds() { "learned_limit_reached" } else { "limit_reached" }),
+        _ => None,
+    }
+}
+
+/// Forget the daily query limit learned from the indexer's rate limiting (spec §8.2).
+#[utoipa::path(
+    delete, path = "/api/v1/indexers/{id}/learned-limit", tag = "indexers", params(("id" = i64, Path)),
+    responses((status = 200, body = IndexerOut), (status = 404, body = ErrorBody)),
+)]
+pub async fn reset_learned_limit(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<IndexerOut>, ApiError> {
+    let row = load_ix(&st, id).await?;
+    if db::reset_learned_limit(&st.db, row.id).await? {
+        audit_ix(&st, &principal, "indexer_learned_limit_reset", row.id, json!({ "was": row.learned_queries_per_day }))
+            .await?;
+        st.indexers.invalidate_auth();
+    }
+    Ok(Json(to_out(&st, load_ix(&st, row.id).await?).await?))
 }
 
 fn default_api_path() -> String {

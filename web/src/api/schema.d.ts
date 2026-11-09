@@ -953,6 +953,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/{id}/learned-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget the daily query limit learned from the indexer's rate limiting (spec §8.2). */
+        delete: operations["reset_learned_limit"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/indexers/{id}/usage": {
         parameters: {
             query?: never;
@@ -4347,6 +4364,11 @@ export interface components {
             min_seeders: number;
             /** @description Restore matches an existing client by this name (case-insensitive). */
             name: string;
+            /**
+             * Format: int64
+             * @description Searches per UTC day; absent in backups made before it existed.
+             */
+            queries_per_day?: number | null;
             /** Format: int64 */
             requests_per_minute: number;
         };
@@ -4945,6 +4967,11 @@ export interface components {
             name: string;
             /**
              * Format: int64
+             * @description 1–1000000 searches per UTC day; omit for none.
+             */
+            queries_per_day?: number | null;
+            /**
+             * Format: int64
              * @description 1–600, default 60.
              */
             requests_per_minute?: number;
@@ -4981,6 +5008,17 @@ export interface components {
             name: string;
             /** @description Path of its URL for indexer `<id>`: `/torznab/client/<this id>/<id>`. */
             path: string;
+            /**
+             * Format: int64
+             * @description Searches per UTC day; `null`: no limit of its own. Either way its searches leave the share
+             *     of an indexer's own daily limit that predatarr keeps for Radarr and Sonarr.
+             */
+            queries_per_day?: number | null;
+            /**
+             * Format: int64
+             * @description Searches it made today (UTC).
+             */
+            queries_today: number;
             /** Format: int64 */
             requests_per_minute: number;
             /** Format: int64 */
@@ -6803,6 +6841,20 @@ export interface components {
             last_error?: string | null;
             /** Format: int64 */
             last_ok_at?: number | null;
+            /** Format: int64 */
+            learned_at?: number | null;
+            /**
+             * Format: int64
+             * @description The daily query limit learned from the indexer's own rate limiting (spec §8.2); `null` when
+             *     none. It applies beside a per-day unit, when lower than `queries_per_day`.
+             */
+            learned_queries_per_day?: number | null;
+            /**
+             * @description Why it answers nothing new now although `state` may be `ok`: `limit_reached` (the day's
+             *     queries are spent), `learned_limit_reached` (the learned limit is), `rate_limited` (the
+             *     indexer said so and predatarr waits); `null` otherwise.
+             */
+            limited?: string | null;
             links: components["schemas"]["LinkOut"][];
             /**
              * Format: int64
@@ -8815,7 +8867,7 @@ export interface components {
             /** @description A fixed code or short reason, never an upstream error text. */
             detail?: string | null;
             /**
-             * @description Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,
+             * @description Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
              *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`.
              */
             kind: string;
@@ -13846,6 +13898,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reset_learned_limit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndexerOut"];
+                };
             };
             404: {
                 headers: {

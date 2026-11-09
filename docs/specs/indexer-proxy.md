@@ -387,7 +387,14 @@ not, and a client key opens nothing else. Deny by default, in this order:
   `401` of §5.1, so ids cannot be probed; failures count in the per-IP lockout like the instance key's.
 - **Limits.** `requests_per_minute` (1–600, default 60, a sliding minute in memory): over it answers `429` with
   `Retry-After`. `grabs_per_day` (1–1 000 000, empty = none): a release download past it is the `404` of §5.4.
-  Both come on top of the indexer's own budgets, which every call spends as any other.
+  `queries_per_day` (1–1 000 000, empty = none; migration `0114`, built 2026-11-09): searches per UTC day,
+  counted per client in `client_usage.queries` whether answered from the cache or not; past it a search answers
+  `429` with `Retry-After` until the next UTC midnight (caps are free). All come on top of the indexer's own
+  budgets, which every call spends as any other.
+- **The *arr's reserve.** A client search never makes an upstream call into the last fifth of an indexer's own
+  query limit, the share language-title expansion also leaves alone (language-titles §7.2): it gets a cached
+  answer (an older copy too), else the empty page of §5.5. So a first cross-seed run cannot spend a private
+  tracker's whole daily API limit and leave Sonarr's and Radarr's RSS and hunts without searches.
 - **Filter.** The client has its own: `categories` (a search can only ask for these; empty = all) and
   `min_seeders` (torrent releases below it are dropped). The *arr release filter, language titles, the other-title
   drop and group blocks do not apply: nothing here knows an item.
@@ -636,6 +643,23 @@ itself any more, since it never sees an indexer fail (§5.5).
 | first success | `failures = 0`, `state = ok` |
 
 During backoff no upstream call is made; requests are served stale or with an empty page (§5.5).
+
+**Learned limits and "limited"** (built 2026-11-09, migration `0115`). Two things kept a starved indexer
+looking healthy: a spent `queries_per_day` refuses calls locally (code `indexer_rate_limited`) without touching
+`state`, and an indexer whose real daily quota is below the one set here kept being asked into its 429s.
+
+- **Learning.** A 429 (or Newznab "request limit reached") with `Retry-After` of an hour or more, or none, is a
+  daily quota, not a burst. When it comes beside a per-day unit, after at least 20 queries that day and below
+  the limit in force, what the indexer let through that day becomes `learned_queries_per_day` (`learned_at`),
+  and only ever goes down. `query_limit()` then enforces the lower of it and the limit set here (and a reported
+  `apimax`), so the next day predatarr stops before the indexer refuses. `Retry-After` itself was already
+  honoured (table above). A shorter wait teaches nothing.
+- **Seeing it.** The indexer carries `limited`: `rate_limited` (the indexer said so and predatarr waits),
+  `limit_reached` or `learned_limit_reached` (today's queries are spent, `state` may still be `ok`). The
+  indexer list shows it with the learned figure and a Forget button (`DELETE /api/v1/indexers/{id}/learned-limit`,
+  audit-logged as `indexer_learned_limit_reset`); `/system/problems` lists a healthy indexer whose daily queries
+  are spent as `indexer_limited` (warning) with that detail; the AI API's indexer answers carry the same fields.
+- The learned figure is state, not configuration: config export leaves it out.
 
 A release download that brings a Newznab `<error>` document instead of the file (a spent download
 limit is `501` with HTTP 200) is counted with the error it names and answered `404` (§5.4), without

@@ -35,6 +35,11 @@ pub struct ClientOut {
     pub grabs_per_day: Option<i64>,
     /// Release files it took today (UTC).
     pub grabs_today: i64,
+    /// Searches per UTC day; `null`: no limit of its own. Either way its searches leave the share
+    /// of an indexer's own daily limit that predatarr keeps for Radarr and Sonarr.
+    pub queries_per_day: Option<i64>,
+    /// Searches it made today (UTC).
+    pub queries_today: i64,
     pub created_at: i64,
     pub rotated_at: Option<i64>,
     pub last_used_at: Option<i64>,
@@ -71,6 +76,9 @@ pub struct ClientIn {
     pub requests_per_minute: i64,
     /// 1–1000000 release downloads per UTC day; omit for none.
     pub grabs_per_day: Option<i64>,
+    /// 1–1000000 searches per UTC day; omit for none.
+    #[serde(default)]
+    pub queries_per_day: Option<i64>,
 }
 
 fn yes() -> bool {
@@ -118,6 +126,9 @@ async fn check(st: &AppState, r: &ClientIn) -> Result<Checked, ApiError> {
     if r.grabs_per_day.is_some_and(|g| !(1..=1_000_000).contains(&g)) {
         return Err(ApiError::invalid("Downloads per day is 1–1000000, or empty for no limit."));
     }
+    if r.queries_per_day.is_some_and(|q| !(1..=1_000_000).contains(&q)) {
+        return Err(ApiError::invalid("Searches per day is 1–1000000, or empty for no limit."));
+    }
     Ok(Checked {
         name,
         indexers: serde_json::to_string(&ids).map_err(ApiError::internal)?,
@@ -137,6 +148,8 @@ async fn out(st: &AppState, known: &[i64], r: db::ClientRow) -> Result<ClientOut
     let enabled = usable && (named.is_empty() || !indexer_ids.is_empty());
     Ok(ClientOut {
         grabs_today: db::grabs_on(&st.db, r.id, today).await?,
+        queries_today: db::queries_on(&st.db, r.id, today).await?,
+        queries_per_day: r.queries_per_day,
         indexer_ids,
         categories: r.allowed_categories().unwrap_or_default(),
         path: format!("/torznab/client/{}", r.id),
@@ -194,6 +207,7 @@ pub async fn create_client(
         min_seeders: req.min_seeders,
         requests_per_minute: req.requests_per_minute,
         grabs_per_day: req.grabs_per_day,
+        queries_per_day: req.queries_per_day,
     };
     let id = super::name_clash(
         db::insert(&st.db, &settings, |id| st.key.encrypt(key.as_bytes(), &db::key_aad(id)), crate::now()).await,
@@ -229,6 +243,7 @@ pub async fn update_client(
         min_seeders: req.min_seeders,
         requests_per_minute: req.requests_per_minute,
         grabs_per_day: req.grabs_per_day,
+        queries_per_day: req.queries_per_day,
     };
     super::name_clash(db::update(&st.db, id, &settings).await, name_taken)?;
     audit(&st, &principal, "client_key_updated", id, json!({ "enabled": req.enabled })).await?;

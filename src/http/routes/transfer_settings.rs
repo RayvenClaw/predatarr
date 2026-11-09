@@ -42,6 +42,9 @@ pub struct BackupClient {
     pub min_seeders: i64,
     pub requests_per_minute: i64,
     pub grabs_per_day: Option<i64>,
+    /// Searches per UTC day; absent in backups made before it existed.
+    #[serde(default)]
+    pub queries_per_day: Option<i64>,
 }
 
 /// A download client without its address and key (docs/specs/nzb-library.md, "Sending a release on").
@@ -156,7 +159,8 @@ impl More {
                 && c.categories.iter().all(|c| (1..=999_999).contains(c))
                 && (0..=1000).contains(&c.min_seeders)
                 && (1..=600).contains(&c.requests_per_minute)
-                && c.grabs_per_day.is_none_or(|g| (1..=1_000_000).contains(&g));
+                && c.grabs_per_day.is_none_or(|g| (1..=1_000_000).contains(&g))
+                && c.queries_per_day.is_none_or(|q| (1..=1_000_000).contains(&q));
             if !ok {
                 return bad("A client key in the backup has a setting out of range.");
             }
@@ -307,6 +311,7 @@ impl More {
                     min_seeders: c.min_seeders,
                     requests_per_minute: c.requests_per_minute,
                     grabs_per_day: c.grabs_per_day,
+                    queries_per_day: c.queries_per_day,
                 };
                 cdb::update(&st.db, row.id, &s).await?;
             }
@@ -454,6 +459,7 @@ pub async fn export_clients(st: &AppState) -> Result<Vec<BackupClient>, ApiError
                 min_seeders: r.min_seeders,
                 requests_per_minute: r.requests_per_minute,
                 grabs_per_day: r.grabs_per_day,
+                queries_per_day: r.queries_per_day,
             }
         })
         .collect())
