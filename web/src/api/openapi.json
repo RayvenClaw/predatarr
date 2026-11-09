@@ -20209,6 +20209,11 @@
           "stored"
         ],
         "properties": {
+          "lost_files": {
+            "type": "integer",
+            "description": "Items that had a file and came back without one, when that is what held the answer\n(0: it was held for having far fewer items).",
+            "minimum": 0
+          },
           "returned": {
             "type": "integer",
             "description": "Items the *arr returned.",
@@ -21191,6 +21196,7 @@
           "grabs",
           "fixed",
           "no_fix",
+          "unverified",
           "failed",
           "stalled",
           "pending"
@@ -21206,7 +21212,7 @@
               "null"
             ],
             "format": "double",
-            "description": "`fixed` over grabs that ended; `null` while none ended."
+            "description": "`fixed` over grabs that ended and were judged (`unverified` ones left out); `null` while none."
           },
           "fixed": {
             "type": "integer",
@@ -21234,6 +21240,11 @@
             "type": "integer",
             "format": "int64",
             "description": "Never imported within the import timeout."
+          },
+          "unverified": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Imported, but the file could not be judged yet (e.g. the *arr has not analysed it): neither a\nfix nor a failure until a later read can tell."
           }
         }
       },
@@ -21728,6 +21739,14 @@
             "type": "boolean",
             "description": "The API key itself is never returned."
           },
+          "auth_retry_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "With `paused_reason` `auth_failed`: when predatarr tries the key again (Unix seconds; 1 h,\n6 h, then 24 h after each refusal in a row). `null`: at the worker's next pass."
+          },
           "base_url": {
             "type": "string"
           },
@@ -22039,6 +22058,11 @@
             "type": "boolean",
             "description": "Master switch for hunting: off, predatarr sends no searches, rescans or subtitle fetches\nfor this instance, automatic or manual. Syncing and the queue are unaffected.",
             "default": true
+          },
+          "import_gate": {
+            "type": "boolean",
+            "description": "Also hold them back while the *arr says it cannot import (a root folder or mount missing, a\nremote path mapping that does not fit, completed download handling off; §4). Off: one\nmissing root folder of several would stop all hunting.",
+            "default": false
           },
           "import_timeout": {
             "type": "integer",
@@ -22961,7 +22985,12 @@
           "queue_no_progress",
           "integrity_failed",
           "disk_low",
-          "library_rotted"
+          "library_rotted",
+          "instance_paused",
+          "instance_back",
+          "indexer_disabled",
+          "arr_health_gate",
+          "library_held"
         ]
       },
       "KindStatsOut": {
@@ -25687,7 +25716,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`."
+            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`."
           },
           "page": {
             "type": "string",

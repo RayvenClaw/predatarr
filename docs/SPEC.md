@@ -81,7 +81,7 @@ to log. Redirects are not followed.
 | Dimension | Source field | Format | Notes |
 |---|---|---|---|
 | Audio (primary) | `mediaInfo.audioLanguages` | `/`-joined stream `language` tags, e.g. `ger/eng`; empty tags dropped | The *arr does not normalize these. They can be 639-1, 639-2/B, 639-2/T, `und`, or garbage. |
-| Audio (fallback) | file `languages[]` (`{id,name}`) | Parsed from the release name (`German.DL` → German, English) | Used only when every audio tag is undetermined. The finding is marked `inferred`. |
+| Audio (fallback) | file `languages[]` (`{id,name}`) | Parsed from the release name (`German.DL` → German, English) | Used only when every audio tag is undetermined, and never under `undetermined_audio: fail` (a name is a claim, not evidence from the file). The finding is marked `inferred`. |
 | Subtitles, embedded | `mediaInfo.subtitles` | `/`-joined, same as audio | No forced/SDH/default flag is exposed. Embedded tracks count as full, non-SDH. |
 | Subtitles, external | extrafile `type=subtitle`: `relativePath`, `languageTags[]` | The resource has **no language field**. Language is parsed from the filename (§3.2). `languageTags` carries `forced`, `sdh`, … | Visible only if `importExtraFiles` is on and the extension is listed. Preflight warns otherwise. |
 | Subtitles, external (Sonarr) | folder listing of each episode file's directory: file `name` | Names starting with the video file's stem plus `.` belong to it; language and flags are parsed from the name (§3.2). Names are parsed as strings; files are never opened. | Sees what is on disk, whether or not Sonarr imported it, so `extras_not_imported` applies to Radarr only. |
@@ -164,7 +164,8 @@ accept      = OR of alternatives   (Pass if any Pass, else Unknown if any Unknow
 - **Audio clause:**
   - Pass if a determined track matches.
   - Otherwise, if undetermined tracks exist (or mediaInfo is absent):
-    1. Try the release-parsed fallback.
+    1. Try the release-parsed fallback (not under `fail`: there only determined tracks count, so a
+       release name cannot pass what the target says to fail).
     2. If that fails, apply `undetermined_audio`. `assume_original` treats `und` as the original
        language, `fail` gives Fail, `unknown` gives Unknown.
   - Otherwise Fail.
@@ -296,6 +297,14 @@ to SSE.
   the instance page and the AI API's problems show it, and the answer is applied when the next sync
   returns the same count, or when a person accepts it (`POST /instances/{id}/accept-library`, "Apply
   it now"). A library that is smaller by less, or small to begin with, changes freely.
+- **File-loss guard.** The same hold covers an answer in which many items that had a file come back
+  without one: at least 20, and at least 5 % of the items with a file, or 500 or more (one disk of a pool
+  or a mount missing). Without it every such item would turn into a `missing` hunt at once and the *arr
+  would download the lot again. The answer is held like a shrunk one, the report's `held` carries
+  `lost_files`, and it is applied when the next sync agrees (the same item count and the same number of
+  lost files) or a person accepts it. While an answer is held, `/system/problems` lists `library_held`
+  (`files` or `items`) and the notification `library_held` goes out once per held answer. A few files gone
+  (a person deleted them, an upgrade in progress) change freely.
 - **Setup fingerprint.** Each full sync also hashes what a search depends on: the quality profiles and
   custom formats as read, and the *arr's indexers and download clients (id, enabled flags, priority,
   protocol; names do not count). A read that fails leaves the fingerprint alone. When it differs from
@@ -374,7 +383,7 @@ to SSE.
     it becomes `dispatch_unknown` and its items enter cooldown, never a blind resend.
 - Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. A
   rescan costs no indexer hits but still counts as the outstanding command.
-- The *arr's health list can hold automatic searches back (`health_gate`, `download_client_gate`;
+- The *arr's health list can hold automatic searches back (`health_gate`, `download_client_gate`, `import_gate`;
   [arr-health](specs/arr-health.md) §4): no indexer that can search, or no download client that works.
 
 ### 5.4 Track (per item)
@@ -382,7 +391,8 @@ to SSE.
 ```
 queued → dispatched → searched ─┬─ no grab within the command  → cooldown
                                 └─ grabbed → imported → re-evaluate ─┬─ ok          → resolved
-                                           │                         └─ violation   → attempt+1 → cooldown
+                                           │                         ├─ violation   → attempt+1 → cooldown
+                                           │                         └─ unknown     → unverified → cooldown
                                            ├─ downloadFailed           → attempt+1 → cooldown
                                            └─ no import in import_timeout → stalled → cooldown
 attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after; manual reset anytime,
@@ -390,6 +400,15 @@ attempt ≥ max_attempts → exhausted   (auto-retry after exhausted_retry_after
                                        setup changes, below)
 loop_imports imports without a fix → looping   (auto-retry after loop_retry_after; manual reset anytime)
 ```
+
+**Imports that cannot be judged.** A file the *arr imported but has not analysed (no mediaInfo) or
+whose audio stays undetermined leaves the finding `unknown`. That is no fix: the grab is closed as
+`unverified`, no attempt is counted, the outcome stays open and the item cools down as after a search.
+Without mediaInfo the item's automatic rescan (§5.3) is due at once. Every tracking pass looks for
+`unverified` imports whose finding a later read (the rescan, a history event, the next sync) can judge:
+`ok` makes the grab `fixed`, credits the outcome that evaluation closed to the hunt and resolves the item;
+`violation` or `missing` makes it `no_fix`, with the file's kinds and audio, and, while the item is still in
+the cooldown the import left it in, a failed attempt that counts towards an upgrade loop like any other.
 
 **Upgrade loops.** An import that leaves the item violating is kept with what it brought: the release
 name and group from the grab event, and the violation kinds and audio languages after the import.
@@ -447,6 +466,7 @@ before the change are out of date.
 | `http_concurrency` | 4 | 1 – 16 |
 | `series_stragglers_first` | on | bool; Sonarr only (§5.2) |
 | `download_client_gate` | on | bool; hold automatic searches while the *arr says no download client works ([arr-health](specs/arr-health.md) §4). On because a grab with nowhere to go only burns an attempt |
+| `import_gate` | off | bool; hold automatic searches while the *arr says it cannot import ([arr-health](specs/arr-health.md) §4: a root folder or mount missing or read-only, a remote path mapping that does not fit, completed download handling off). Off by default: one missing root folder of several would stop all hunting |
 | `rearm_on_config_change` | on (off for instances that existed) | bool; re-arm given-up items when the *arr's setup changes (§5.4) |
 | `window_mode` | `always` | `always`, `only_within`, `never_within` (§5.6) |
 | `window_start` / `window_end` | 18:00 / 23:00 | minutes after local midnight, 0 – 1439, not equal |
@@ -614,7 +634,7 @@ Dockerfile  compose.yaml  compose.test.yaml
 | `user` | `id`, `username` UNIQUE, `password_hash`, `created_at` |
 | `session` | `token_sha256` PK, `user_id`, `created_at`, `last_seen_at`, `expires_at` |
 | `api_key` | `id`, `name`, `key_sha256`, `created_at`, `last_used_at` |
-| `instance` | `id`, `kind`, `name`, `base_url`, `api_key_enc`, `allow_http`, `enabled`, `settings_json`, `paused_reason` |
+| `instance` | `id`, `kind`, `name`, `base_url`, `api_key_enc`, `allow_http`, `enabled`, `settings_json`, `paused_reason`, `auth_retries`, `auth_retry_at` |
 | `target` | `id`, `name`, `definition_json`, `updated_at` |
 | `assignment` | `instance_id`, `position`, `arr_tag_id` (NULL = default), `series_type` (NULL = every type), `target_id` (NULL = exclude) |
 | `item` | `id`, `instance_id`, `kind`, `arr_id`, `series_arr_id`, `season`, `episode`, `title`, `monitored`, `available`, `quality_profile_id`, `original_lang`, `tags_json`, `series_type`, `file_json`, `synced_at`; UNIQUE(`instance_id`,`kind`,`arr_id`) |
@@ -744,7 +764,8 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | Timeouts | connect 5 s; request 30 s; library lists 300 s |
 | Body caps | 512 MiB for library lists, 4 MiB otherwise. Over the cap → the request fails. |
 | Retries | GET only: 3×, jittered 250 ms → 2 s, on connect error, timeout, 502/503/504. Never POST. |
-| Auth failure | 401/403 → instance paused with `paused_reason=auth_failed`, plus a UI alert |
+| Auth failure | 401/403 → instance paused with `paused_reason=auth_failed`, plus a UI alert and the notification `instance_paused`. The key is tried again with a cheap `system/status` read 1 h after the first refusal in a row, 6 h after the second, 24 h after every later one (`auth_retries`, `auth_retry_at`, migration 0109), as indexers are (indexer-proxy §8.2). A good answer lifts the pause (`instance_back`) and a sync follows; no answer at all tries again in 1 h without taking a step. A new key or Resume clears it at once. A pause by hand (`user`) is never retried and never overwritten by a refusal |
+| Unreachable | 3 hunt cycles in a row without an answer (unreachable or timeout) → the notification `instance_paused` (`unreachable`); the first good cycle after it → `instance_back`. Nothing is paused: the cycle keeps trying |
 | Backoff | 5 consecutive failures → cycles slow to every 5 min until success |
 | Versions | `system/status` must report Radarr ≥ 5 or Sonarr ≥ 4. Otherwise `test` fails with `unsupported_version`. |
 
@@ -799,7 +820,8 @@ What hunts achieved cannot be read from current state, so it is recorded as it h
   was recorded start at the first evaluation after the upgrade.
 - `grab`: a release the *arr grabbed for an item during a hunt, with the indexer from the *arr's
   history event, closed as `fixed` (imported and the item then met its target), `no_fix`
-  (imported, still violating), `failed` or `stalled`. One pending grab per item.
+  (imported, still violating), `unverified` (imported, the file could not be judged yet; settled as
+  `fixed` or `no_fix` once a later read can, §5.4), `failed` or `stalled`. One pending grab per item.
 
 Closed outcomes and finished grabs older than the retention (§7.3, 730 days by default) are dropped.
 
@@ -810,7 +832,7 @@ Closed outcomes and finished grabs older than the retention (§7.3, 730 days by 
 | `summary` | findings opened and fixed in the range, fixed by hunt / queue / elsewhere, open now, search units in the range and per hunt fix |
 | `time_to_fix` | fixes in the range: median and 90th percentile (nearest rank), and the median per kind (an item with several problems counts under each) |
 | `targets` | per target, worst first by searches spent on findings still open: open, fixed, searches, searches on open findings, items the hunt gave up on. Counts the findings that were open at some point in the range; searches are over each finding's whole life |
-| `indexers` | per indexer, grabs in the range by result and the share that fixed the item. A search goes to every indexer, so a per-indexer *search* success rate does not exist; only grabs can be attributed |
+| `indexers` | per indexer, grabs in the range by result and the share that fixed the item (of the grabs that ended and were judged; `unverified` ones are left out). A search goes to every indexer, so a per-indexer *search* success rate does not exist; only grabs can be attributed |
 
 The History page shows these under the charts: four tiles, the time per kind, the targets table
 and the indexers table.

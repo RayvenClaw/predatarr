@@ -74,12 +74,15 @@ pub struct IndexerOutcome {
     pub fixed: i64,
     /// Imported, but the item still violates its target.
     pub no_fix: i64,
+    /// Imported, but the file could not be judged yet (e.g. the *arr has not analysed it): neither a
+    /// fix nor a failure until a later read can tell.
+    pub unverified: i64,
     pub failed: i64,
     /// Never imported within the import timeout.
     pub stalled: i64,
     /// Still downloading or waiting for import.
     pub pending: i64,
-    /// `fixed` over grabs that ended; `null` while none ended.
+    /// `fixed` over grabs that ended and were judged (`unverified` ones left out); `null` while none.
     pub fix_rate: Option<f64>,
 }
 
@@ -179,6 +182,7 @@ pub async fn outcomes(
                     grabs: i.grabs,
                     fixed: i.fixed,
                     no_fix: i.no_fix,
+                    unverified: i.unverified,
                     failed: i.failed,
                     stalled: i.stalled,
                     pending: i.pending,

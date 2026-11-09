@@ -101,6 +101,10 @@ pub struct HeldLibrary {
     pub returned: usize,
     /// Items stored before.
     pub stored: usize,
+    /// Items that had a file and came back without one, when that is what held the answer
+    /// (0: it was held for having far fewer items).
+    #[serde(default)]
+    pub lost_files: usize,
 }
 
 /// A library answer is held back when it has fewer than half of the stored items and at least
@@ -111,6 +115,18 @@ pub(crate) const SHRINK_MIN_LOST: usize = 20;
 /// than a cleaned-up library.
 pub fn shrunk(stored: usize, returned: usize) -> bool {
     stored.saturating_sub(returned) >= SHRINK_MIN_LOST && returned * 2 < stored
+}
+
+/// An answer is also held back when at least this many items lost their file in it...
+pub(crate) const FILE_LOSS_MIN: usize = 20;
+/// ...and that is 1 in this many of the items with a file, or [`FILE_LOSS_MANY`] or more.
+const FILE_LOSS_SHARE: usize = 20;
+const FILE_LOSS_MANY: usize = 500;
+
+/// Whether `lost` of `with_files` items losing their file in one answer looks like a missing disk
+/// or mount rather than files a person deleted.
+pub fn files_lost_many(with_files: usize, lost: usize) -> bool {
+    lost >= FILE_LOSS_MIN && (lost.saturating_mul(FILE_LOSS_SHARE) >= with_files || lost >= FILE_LOSS_MANY)
 }
 
 /// Build a client for a stored instance.
@@ -353,14 +369,27 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     db::put_cache(&deps.db, inst.id, &meta).await?;
     // A library that shrank by more than half is more likely a failed read than a clean-up: keep
     // what is stored until the same answer comes twice or a person accepts it.
+    // So is an answer in which many files are gone at once (one disk of a pool, a mount): applied,
+    // every such item would turn into a `missing` hunt and the *arr would download it all again.
     let stored = usize::try_from(db::item_count(&deps.db, inst.id).await?).unwrap_or(0);
-    if shrunk(stored, items.len()) {
+    let (lost, with_files) = db::files_lost(&deps.db, inst.id, &items).await?;
+    let lost_many = files_lost_many(with_files, lost);
+    if shrunk(stored, items.len()) || lost_many {
         let held = db::get_held(&deps.db, inst.id).await?;
         let returned = i64::try_from(items.len()).unwrap_or(i64::MAX);
-        if held.held_items != Some(returned) && !held.held_confirmed {
-            db::set_held(&deps.db, inst.id, Some((returned, i64::try_from(stored).unwrap_or(i64::MAX)))).await?;
-            tracing::warn!(instance = inst.id, returned = items.len(), stored, "library answer held back");
-            report.held = Some(HeldLibrary { returned: items.len(), stored });
+        let lost_key = lost_many.then(|| i64::try_from(lost).unwrap_or(i64::MAX));
+        // The next sync agrees: the same count, and as many files lost.
+        let agrees = held.held_items == Some(returned) && held.held_lost == lost_key;
+        if !agrees && !held.held_confirmed {
+            let stored_key = i64::try_from(stored).unwrap_or(i64::MAX);
+            db::set_held(&deps.db, inst.id, Some((returned, stored_key, lost_key))).await?;
+            tracing::warn!(instance = inst.id, returned = items.len(), stored, lost, "library answer held back");
+            let what = if lost_many { "files" } else { "items" };
+            crate::notify::raise(
+                crate::notify::Event::new(crate::notify::Kind::LibraryHeld).instance(inst.id).detail(what),
+            );
+            let lost_files = if lost_many { lost } else { 0 };
+            report.held = Some(HeldLibrary { returned: items.len(), stored, lost_files });
             report.duration_ms = started.elapsed().as_millis() as u64;
             return Ok(report);
         }

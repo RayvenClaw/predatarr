@@ -30,6 +30,8 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
             ("allow_http", "connection detail, a restore changes no URL"),
             ("enabled", "a restore never starts or stops an instance"),
             ("paused_reason", "state"),
+            ("auth_retries", "state"),
+            ("auth_retry_at", "state"),
             ("version", "state"),
             ("created_at", "state"),
             ("updated_at", "state"),

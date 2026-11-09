@@ -816,6 +816,20 @@ pub async fn request_rescan(db: &SqlitePool, item_ids: &[i64], now: i64) -> Resu
     Ok(n)
 }
 
+/// Make the item's automatic rescan (SPEC §5.3) due now, if it lacks mediaInfo: a file just
+/// imported is judged as soon as the *arr has analysed it, not a week later.
+pub async fn rescan_due(db: &SqlitePool, item_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE item_hunt SET last_rescan_at = NULL
+         WHERE item_id = ? AND EXISTS (SELECT 1 FROM finding f WHERE f.item_id = ? AND f.media_info_missing = 1)",
+    )
+    .bind(item_id)
+    .bind(item_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// `(item id, status)` of the given items' findings.
 pub async fn statuses(db: &SqlitePool, item_ids: &[i64]) -> Result<Vec<(i64, String)>, sqlx::Error> {
     if item_ids.is_empty() {

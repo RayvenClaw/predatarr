@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { mockApi } from "../../test/mockApi";
 import { renderPage } from "../../test/render";
-import { NotificationsCard } from "./NotificationsCard";
+import { EVENTS, NotificationsCard } from "./NotificationsCard";
 import { ProxiesCard } from "./ProxiesCard";
 
 const CHANNEL = {
@@ -68,7 +68,7 @@ describe("Notifications card", () => {
     });
     renderPage(<NotificationsCard />);
     expect(await screen.findByText("Failed: timeout")).toBeTruthy();
-    expect(screen.getByText("2 of 11")).toBeTruthy();
+    expect(screen.getByText(`2 of ${EVENTS.length}`)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/never shown again/)).toBeTruthy();

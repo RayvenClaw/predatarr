@@ -46,7 +46,9 @@ export function HealthCard({ inst }: { inst: Instance }) {
             Automatic searches are held back:{" "}
             {d.gate_reason === "download_client"
               ? `${app} says no download client works, so a grab would have nowhere to go.`
-              : `${app} says it cannot search.`}{" "}
+              : d.gate_reason === "import"
+                ? `${app} says it cannot import, so grabs would pile up in the queue.`
+                : `${app} says it cannot search.`}{" "}
             Hunts you start still go out.
           </p>
         )}

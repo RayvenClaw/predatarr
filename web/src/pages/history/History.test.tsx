@@ -87,6 +87,7 @@ const OUTCOMES: Outcomes = {
       grabs: 4,
       fixed: 2,
       no_fix: 1,
+      unverified: 0,
       failed: 1,
       stalled: 0,
       pending: 0,
@@ -97,6 +98,7 @@ const OUTCOMES: Outcomes = {
       grabs: 1,
       fixed: 0,
       no_fix: 0,
+      unverified: 0,
       failed: 0,
       stalled: 0,
       pending: 1,
@@ -664,6 +666,7 @@ describe("outcomes", () => {
     expect(one(ix, 1).textContent).toContain("50%");
     expect(one(ix, 2).textContent).toContain("Drone");
     expect(one(ix, 2).textContent).toContain("—");
+    expect(within(indexers).getByRole("columnheader", { name: "Not judged yet" })).toBeTruthy();
   });
 
   it("loads beside the history, and shows even when the history fails", async () => {

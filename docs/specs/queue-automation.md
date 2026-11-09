@@ -207,7 +207,11 @@ demand (approval, "scan now").
    (still in the queue, same class, setting still on, for `not_upgrade` the *arr still says so). An *import* is judged against the stored
    library, the touched items are refetched, it is judged again, `ManualImport` (mode `auto`,
    quality/languages/flags exactly as the *arr listed them) is sent, the command is polled
-   (≤ 120 s), items are refetched, and every item's file id must have changed. A *remove* of
+   (≤ 120 s), items are refetched, and every item's file id must have changed. The action's
+   detail then records what the import did for the targets (`import_result`: items now `fixed`,
+   `not_fixed`, or `unverified` when the file cannot be judged yet, e.g. no mediaInfo); only a
+   fixed item's outcome is credited to the queue. When the download was a hunt's grab, the hunt's
+   history read settles it as well, loop counting included (SPEC §5.4). A *remove* of
    an "unimportable" or "not_upgrade" download re-lists it first. Removal deletes every entry of the group
    (404 = already gone).
 6. Rows whose download left the queue, or no longer fits, become `expired`. A dismissed

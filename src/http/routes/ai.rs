@@ -112,7 +112,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/system/problems",
         "",
-        "Everything wrong now in one list: paused instances, failing or disabled indexers, paused Usenet providers, low disk, a failed integrity check or snapshot.",
+        "Everything wrong now in one list: paused instances, searches held back by an *arr's health list, failing or disabled indexers, paused Usenet providers, low disk, a failed integrity check or snapshot.",
     ),
     ("/users", "", "Who can sign in: username, last sign-in, two-factor on or off, open sessions. No hashes."),
     (
@@ -709,7 +709,8 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
         let scope = format!("instance {} ({})", i.name, i.id);
         let see = format!("{BASE}/instances/{}", i.id);
         if let Some(reason) = &i.paused_reason {
-            problems.push(problem("warn", scope.clone(), format!("Paused: {reason}"), see.clone()));
+            let retry = i.auth_retry_at.map(|t| format!("; the key is tried again at {t}")).unwrap_or_default();
+            problems.push(problem("warn", scope.clone(), format!("Paused: {reason}{retry}"), see.clone()));
         }
         if i.enabled && i.last_sync.ok == Some(false) {
             let why = i.last_sync.error.as_deref().unwrap_or("unknown error");
@@ -722,10 +723,17 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             problems.push(problem(
                 "warn",
                 scope.clone(),
-                format!(
-                    "The *arr returned {} items, was {}; not applied until it repeats or is accepted.",
-                    h.returned, h.stored
-                ),
+                if h.lost_files > 0 {
+                    format!(
+                        "{} items that had a file came back without one in the last full sync (a disk or mount missing?); not applied until it repeats or is accepted.",
+                        h.lost_files
+                    )
+                } else {
+                    format!(
+                        "The *arr returned {} items, was {}; not applied until it repeats or is accepted.",
+                        h.returned, h.stored
+                    )
+                },
                 see.clone(),
             ));
         }
@@ -812,7 +820,11 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             ));
         }
         if let Some(reason) = &i.health.gate_reason {
-            let why = if reason == "download_client" { "no download client works" } else { "no indexer can search" };
+            let why = match reason.as_str() {
+                "download_client" => "no download client works",
+                "import" => "it cannot import (a root folder, mount or path mapping)",
+                _ => "no indexer can search",
+            };
             problems.push(problem(
                 "warn",
                 scope.clone(),

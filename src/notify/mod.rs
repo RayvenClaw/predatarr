@@ -49,10 +49,22 @@ pub enum Kind {
     DiskLow,
     /// A saved NZB in the library is partly or wholly gone from Usenet.
     LibraryRotted,
+    /// An instance stopped: paused because the *arr refused the key (`auth`), or not answering
+    /// several cycles in a row (`unreachable`).
+    InstancePaused,
+    /// An instance works again: a timed key retry was answered (`retry`), or it answers again
+    /// (`reachable`).
+    InstanceBack,
+    /// An indexer refused the credentials and waits for a timed retry.
+    IndexerDisabled,
+    /// The *arr's health list holds automatic searches back (`indexers`, `download_client`).
+    ArrHealthGate,
+    /// A full sync was not applied: far fewer items (`items`) or many files gone at once (`files`).
+    LibraryHeld,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 16] = [
         Kind::ItemsExhausted,
         Kind::QueueAction,
         Kind::UsenetPaused,
@@ -64,6 +76,11 @@ impl Kind {
         Kind::IntegrityFailed,
         Kind::DiskLow,
         Kind::LibraryRotted,
+        Kind::InstancePaused,
+        Kind::InstanceBack,
+        Kind::IndexerDisabled,
+        Kind::ArrHealthGate,
+        Kind::LibraryHeld,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -79,6 +96,11 @@ impl Kind {
             Kind::IntegrityFailed => "integrity_failed",
             Kind::DiskLow => "disk_low",
             Kind::LibraryRotted => "library_rotted",
+            Kind::InstancePaused => "instance_paused",
+            Kind::InstanceBack => "instance_back",
+            Kind::IndexerDisabled => "indexer_disabled",
+            Kind::ArrHealthGate => "arr_health_gate",
+            Kind::LibraryHeld => "library_held",
         }
     }
 
@@ -86,7 +108,14 @@ impl Kind {
     pub fn urgent(self) -> bool {
         matches!(
             self,
-            Kind::UsenetPaused | Kind::BackupFailed | Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow
+            Kind::UsenetPaused
+                | Kind::BackupFailed
+                | Kind::LoginLocked
+                | Kind::IntegrityFailed
+                | Kind::DiskLow
+                | Kind::InstancePaused
+                | Kind::IndexerDisabled
+                | Kind::LibraryHeld
         )
     }
 
@@ -100,6 +129,8 @@ impl Kind {
             Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow => "/settings/system",
             Kind::DiscoveryProposed => "/discovery",
             Kind::LibraryRotted => "/nzb-library",
+            Kind::InstancePaused | Kind::InstanceBack | Kind::ArrHealthGate | Kind::LibraryHeld => "/instances",
+            Kind::IndexerDisabled => "/indexers",
         }
     }
 }
@@ -150,6 +181,7 @@ fn plural(n: u32, one: &str, many: &str) -> String {
 /// instance's name: nothing a release, a person or the network supplied.
 pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&str>, at: i64) -> Message {
     let on = instance.map(|n| format!(" on {n}")).unwrap_or_default();
+    let who = instance.unwrap_or("An instance");
     let (title, body) = match e.kind {
         Kind::ItemsExhausted => (
             "Items out of search attempts".to_owned(),
@@ -207,6 +239,52 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
         Kind::QueueNoProgress => (
             "Downloads without progress".to_owned(),
             format!("{} in the queue made no progress for a while.", plural(count, "download", "downloads")),
+        ),
+        Kind::InstancePaused => match e.detail {
+            "unreachable" => (
+                "Instance not answering".to_owned(),
+                format!("{who} does not answer. Hunting waits until it does."),
+            ),
+            _ => (
+                "Instance paused".to_owned(),
+                format!(
+                    "{who} refused the API key and is paused. predatarr tries the key again after 1 h, 6 h, then daily."
+                ),
+            ),
+        },
+        Kind::InstanceBack => (
+            "Instance back".to_owned(),
+            match e.detail {
+                "retry" => format!("{who} accepted the API key again and is no longer paused."),
+                _ => format!("{who} answers again."),
+            },
+        ),
+        Kind::IndexerDisabled => (
+            "Indexer refused the credentials".to_owned(),
+            format!(
+                "{} refused the credentials and {} tried again later.",
+                plural(count, "indexer", "indexers"),
+                if count == 1 { "is" } else { "are" }
+            ),
+        ),
+        Kind::ArrHealthGate => (
+            "Searches held back".to_owned(),
+            match e.detail {
+                "download_client" => format!("{who} reports no working download client: automatic searches wait."),
+                "import" => format!("{who} reports that it cannot import: automatic searches wait."),
+                _ => format!("{who} reports that it cannot search: automatic searches wait."),
+            },
+        ),
+        Kind::LibraryHeld => (
+            "Library not updated".to_owned(),
+            match e.detail {
+                "files" => format!(
+                    "{who} reported many files missing at once. The library is not updated until the next sync agrees or you accept it."
+                ),
+                _ => format!(
+                    "{who} returned far fewer items than are stored. The library is not updated until the next sync agrees or you accept it."
+                ),
+            },
         ),
     };
     Message {

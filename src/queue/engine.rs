@@ -1256,17 +1256,9 @@ async fn import(
             before.insert(it.arr_id, file_id);
         }
     }
-    qdb::set_detail(
-        &deps.db,
-        action.id,
-        &{
-            let mut d: Value = serde_json::from_str(&action.detail_json).unwrap_or(Value::Null);
-            d["files"] = Value::Array(eval.detail());
-            d
-        },
-        &eval.item_ids(),
-    )
-    .await?;
+    let mut detail: Value = serde_json::from_str(&action.detail_json).unwrap_or(Value::Null);
+    detail["files"] = Value::Array(eval.detail());
+    qdb::set_detail(&deps.db, action.id, &detail, &eval.item_ids()).await?;
 
     let body = import_body(client.kind, &plan, &download);
     let cmd: Command = client.post("/api/v3/command", &body).await?;
@@ -1295,7 +1287,30 @@ async fn import(
             }
         }
     }
+    // What the import did for the targets, judged on the files as the *arr now reports them. An
+    // import that left an item violating counts towards its upgrade loop through the hunt's own
+    // history read when the hunt grabbed the download (SPEC §5.4); one whose file cannot be judged
+    // yet is no fix and no failure.
+    let statuses = crate::db::hunts::statuses(&deps.db, &eval.item_ids()).await?;
+    detail["import_result"] = import_result(statuses.iter().map(|(_, s)| s.as_str()));
+    qdb::set_detail(&deps.db, action.id, &detail, &eval.item_ids()).await?;
     Ok(Outcome::Done)
+}
+
+/// Counts of the imported items by what their findings say now: `fixed` (ok), `not_fixed`
+/// (violation or missing) and `unverified` (unknown: the file cannot be judged, e.g. no mediaInfo).
+fn import_result<'a>(statuses: impl Iterator<Item = &'a str>) -> Value {
+    let (mut fixed, mut not_fixed, mut unverified) = (0, 0, 0);
+    for s in statuses {
+        match s {
+            "ok" => fixed += 1,
+            "violation" | "missing" => not_fixed += 1,
+            "unknown" => unverified += 1,
+            // Excluded or ignored now: nothing to judge.
+            _ => {}
+        }
+    }
+    serde_json::json!({ "fixed": fixed, "not_fixed": not_fixed, "unverified": unverified })
 }
 
 #[cfg(test)]
@@ -1318,6 +1333,12 @@ mod tests {
             ..QueueRecord::default()
         };
         assert_eq!(evidence_messages(&[rec.clone(), rec]), [cf, warning]);
+    }
+
+    #[test]
+    fn an_import_result_tells_fixed_from_unjudged() {
+        let got = import_result(["ok", "violation", "unknown", "missing", "ok", "excluded"].into_iter());
+        assert_eq!(got, serde_json::json!({ "fixed": 2, "not_fixed": 2, "unverified": 1 }));
     }
 
     #[test]

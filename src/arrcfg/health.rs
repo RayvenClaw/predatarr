@@ -90,6 +90,17 @@ pub fn cannot_download(items: &[HealthItem]) -> bool {
     })
 }
 
+/// Does the list say the *arr cannot import what it grabs? A root folder, mount or remote path
+/// mapping check of type `error`, or any `ImportMechanismCheck` (completed download handling off,
+/// or a download folder the *arr cannot see).
+pub fn cannot_import(items: &[HealthItem]) -> bool {
+    items.iter().any(|i| match i.source.as_str() {
+        "RootFolderCheck" | "MountCheck" | "RemotePathMappingCheck" => i.kind == "error",
+        "ImportMechanismCheck" => true,
+        _ => false,
+    })
+}
+
 /// Why the hunt sends no automatic search.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateReason {
@@ -97,6 +108,8 @@ pub enum GateReason {
     Indexers,
     /// The *arr says no download client works.
     DownloadClient,
+    /// The *arr says it cannot import.
+    Import,
 }
 
 impl GateReason {
@@ -104,6 +117,7 @@ impl GateReason {
         match self {
             Self::Indexers => "indexers",
             Self::DownloadClient => "download_client",
+            Self::Import => "import",
         }
     }
 }
@@ -114,6 +128,8 @@ pub fn gate(items: &[HealthItem], settings: &crate::settings::InstanceSettings) 
         Some(GateReason::Indexers)
     } else if settings.download_client_gate && cannot_download(items) {
         Some(GateReason::DownloadClient)
+    } else if settings.import_gate && cannot_import(items) {
+        Some(GateReason::Import)
     } else {
         None
     }
@@ -178,6 +194,32 @@ mod tests {
         assert_eq!(gate(&down, &off), None);
         // Indexers come first when both apply.
         let both = [item(SEARCH_CHECK, "warning", "x"), down[0].clone()];
+        assert_eq!(gate(&both, &on), Some(GateReason::Indexers));
+    }
+
+    #[test]
+    fn only_an_import_failure_gates_and_only_when_switched_on() {
+        let item = |source: &str, kind: &str| HealthItem {
+            source: source.into(),
+            kind: kind.into(),
+            message: "m".into(),
+            wiki_url: None,
+        };
+        assert!(cannot_import(&[item("RootFolderCheck", "error")]));
+        assert!(cannot_import(&[item("MountCheck", "error")]));
+        assert!(cannot_import(&[item("RemotePathMappingCheck", "error")]));
+        assert!(cannot_import(&[item("ImportMechanismCheck", "warning")]));
+        assert!(!cannot_import(&[item("RootFolderCheck", "warning")]), "a warning is not a failure");
+        assert!(!cannot_import(&[item("UpdateCheck", "error")]));
+
+        let root = [item("RootFolderCheck", "error")];
+        let default = crate::settings::InstanceSettings::default();
+        assert_eq!(gate(&root, &default), None, "off by default");
+        let on = default.patched(&serde_json::json!({ "import_gate": true })).unwrap();
+        assert_eq!(gate(&root, &on), Some(GateReason::Import));
+        assert_eq!(GateReason::Import.as_str(), "import");
+        // The other gates come first.
+        let both = [item(SEARCH_CHECK, "warning"), root[0].clone()];
         assert_eq!(gate(&both, &on), Some(GateReason::Indexers));
     }
 

@@ -119,6 +119,7 @@ export const ADVANCED_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   "max_queue_gb",
   "health_gate",
   "download_client_gate",
+  "import_gate",
   "rearm_on_config_change",
   "order",
   "series_stragglers_first",
@@ -386,6 +387,12 @@ export const SETTING_GROUPS: {
         kind: "bool",
         label: "Pause while no download client works",
         hint: "Its health checks “No download client is available” and “All download clients are unavailable” hold automatic searches back, so no attempt is spent on a grab that has nowhere to go; your own hunts still go out.",
+      },
+      {
+        key: "import_gate",
+        kind: "bool",
+        label: "Pause while the *arr cannot import",
+        hint: "A missing root folder or mount, a wrong remote path mapping or import handling off hold automatic searches back. Off by default: one missing folder of several would stop all hunting.",
       },
       {
         key: "order",

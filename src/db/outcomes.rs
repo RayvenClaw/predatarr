@@ -159,10 +159,12 @@ pub async fn pending_downloads(
 
 /// How many of a hunt's grabs there were, and how many of those were imported.
 pub async fn hunt_grabs(db: &SqlitePool, hunt_id: i64) -> Result<(i64, i64), sqlx::Error> {
-    sqlx::query_as("SELECT COUNT(*), COALESCE(SUM(result IN ('fixed', 'no_fix')), 0) FROM grab WHERE hunt_id = ?")
-        .bind(hunt_id)
-        .fetch_one(db)
-        .await
+    sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(SUM(result IN ('fixed', 'no_fix', 'unverified')), 0) FROM grab WHERE hunt_id = ?",
+    )
+    .bind(hunt_id)
+    .fetch_one(db)
+    .await
 }
 
 /// The cycle's upgrades in a sliding window (SPEC §5.2, `daily_upgrade_cap`).
@@ -192,7 +194,7 @@ impl Upgrades {
 /// searches, a join over the running items that `GET /instances` would pay on every read.
 pub async fn upgrade_grabs(db: &SqlitePool, instance_id: i64, since: i64) -> Result<(i64, i64), sqlx::Error> {
     sqlx::query_as(
-        "SELECT COALESCE(SUM(result IN ('fixed', 'no_fix')), 0), COALESCE(SUM(result IS NULL), 0)
+        "SELECT COALESCE(SUM(result IN ('fixed', 'no_fix', 'unverified')), 0), COALESCE(SUM(result IS NULL), 0)
          FROM grab WHERE instance_id = ? AND upgrade = 1 AND grabbed_at > ?",
     )
     .bind(instance_id)
@@ -233,26 +235,81 @@ pub async fn finish_grab(db: &SqlitePool, item_id: i64, result: &str, now: i64) 
     Ok(hunt.flatten())
 }
 
+/// `grab.result` of an import whose file could not be judged (finding `unknown`, e.g. no mediaInfo
+/// yet): neither a fix nor a failure. A later evaluation that can judge it settles it as `fixed`
+/// or `no_fix` ([`judged_unverified`]).
+pub const UNVERIFIED: &str = "unverified";
+
 /// Close the item's pending grab as imported without a fix, keeping what the import left: the
 /// finding's violation kinds and the audio languages of the file (`None` without mediaInfo).
 pub async fn finish_no_fix(db: &SqlitePool, item_id: i64, now: i64) -> Result<Option<i64>, sqlx::Error> {
+    close_no_fix(db, item_id, None, now).await
+}
+
+/// `finish_no_fix` of the grab in state `from` (`None`: the pending one).
+async fn close_no_fix(db: &SqlitePool, item_id: i64, from: Option<&str>, now: i64) -> Result<Option<i64>, sqlx::Error> {
     let file: Option<Option<String>> =
         sqlx::query_scalar("SELECT file_json FROM item WHERE id = ?").bind(item_id).fetch_optional(db).await?;
     let file: Option<FileEvidence> = file.flatten().and_then(|f| serde_json::from_str(&f).ok());
     let audio = file
         .filter(|f| f.audio.is_some())
         .map(|f| f.audio_langs().iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
-    let hunt: Option<Option<i64>> = sqlx::query_scalar(
-        "UPDATE grab SET result = 'no_fix', finished_at = ?, audio = ?,
+    let hunts: Vec<Option<i64>> = sqlx::query_scalar(
+        "UPDATE grab SET result = 'no_fix', finished_at = ?1, audio = ?2,
            kinds = (SELECT kinds FROM finding WHERE item_id = grab.item_id)
-         WHERE item_id = ? AND result IS NULL RETURNING hunt_id",
+         WHERE item_id = ?3 AND result IS ?4 RETURNING hunt_id",
     )
     .bind(now)
     .bind(audio)
     .bind(item_id)
-    .fetch_optional(db)
+    .bind(from)
+    .fetch_all(db)
     .await?;
-    Ok(hunt.flatten())
+    Ok(hunts.into_iter().flatten().max())
+}
+
+/// Items of the instance with an `unverified` import whose finding can be judged now:
+/// `(item id, finding status, hunt state)`, status `ok`, `violation` or `missing`.
+pub async fn judged_unverified(db: &SqlitePool, instance_id: i64) -> Result<Vec<(i64, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT DISTINCT g.item_id, f.status, COALESCE(h.state, 'idle')
+         FROM grab g JOIN finding f ON f.item_id = g.item_id LEFT JOIN item_hunt h ON h.item_id = g.item_id
+         WHERE g.instance_id = ? AND g.result = 'unverified' AND f.status IN ('ok', 'violation', 'missing')",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The item's `unverified` import turned out to fix it: the grab counts as `fixed` and the outcome
+/// the evaluation closed is credited to the hunt (unless a rule change closed it, or it was credited
+/// already). Returns the hunt the grab belonged to.
+pub async fn settle_unverified_fix(db: &SqlitePool, item_id: i64, now: i64) -> Result<Option<i64>, sqlx::Error> {
+    let hunts: Vec<(Option<i64>, i64)> = sqlx::query_as(
+        "UPDATE grab SET result = 'fixed' WHERE item_id = ? AND result = 'unverified'
+         RETURNING hunt_id, finished_at",
+    )
+    .bind(item_id)
+    .fetch_all(db)
+    .await?;
+    if let Some(since) = hunts.iter().map(|(_, at)| *at).min() {
+        sqlx::query(
+            "UPDATE item_outcome SET fixed_by = 'hunt'
+             WHERE item_id = ? AND fixed_by IS NULL AND closed_at IS NOT NULL AND closed_at >= ? AND closed_at <= ?",
+        )
+        .bind(item_id)
+        .bind(since)
+        .bind(now)
+        .execute(db)
+        .await?;
+    }
+    Ok(hunts.into_iter().filter_map(|(h, _)| h).max())
+}
+
+/// The item's `unverified` import turned out to leave it violating: the grab counts as `no_fix`,
+/// with what the file has now, and towards an upgrade loop like any other import without a fix.
+pub async fn settle_unverified_no_fix(db: &SqlitePool, item_id: i64, now: i64) -> Result<Option<i64>, sqlx::Error> {
+    close_no_fix(db, item_id, Some(UNVERIFIED), now).await
 }
 
 /// A hunt's grab that was imported and left the item still violating its target.
@@ -451,6 +508,7 @@ pub struct IndexerRow {
     pub grabs: i64,
     pub fixed: i64,
     pub no_fix: i64,
+    pub unverified: i64,
     pub failed: i64,
     pub stalled: i64,
     pub pending: i64,
@@ -467,6 +525,7 @@ pub async fn indexers(
         "SELECT indexer, COUNT(*) AS grabs,
                 COALESCE(SUM(result = 'fixed'), 0) AS fixed,
                 COALESCE(SUM(result = 'no_fix'), 0) AS no_fix,
+                COALESCE(SUM(result = 'unverified'), 0) AS unverified,
                 COALESCE(SUM(result = 'failed'), 0) AS failed,
                 COALESCE(SUM(result = 'stalled'), 0) AS stalled,
                 COALESCE(SUM(result IS NULL), 0) AS pending

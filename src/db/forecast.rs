@@ -100,7 +100,7 @@ pub async fn search_days(db: &SqlitePool, instance_id: i64, since: i64) -> Resul
 pub async fn upgrade_grabs(db: &SqlitePool, instance_id: i64, since: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT COUNT(*) FROM grab WHERE instance_id = ? AND upgrade = 1 AND grabbed_at >= ?
-           AND (result IS NULL OR result IN ('fixed', 'no_fix'))",
+           AND (result IS NULL OR result IN ('fixed', 'no_fix', 'unverified'))",
     )
     .bind(instance_id)
     .bind(since)

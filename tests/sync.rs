@@ -451,3 +451,112 @@ async fn a_changed_setup_makes_old_release_checks_stale_and_rearms_given_up_item
     assert_eq!(reset.body["affected"], 1);
     assert!(!lib::get_config(db, id).await.unwrap().rearm_pending);
 }
+
+#[test]
+fn only_many_files_gone_at_once_count_as_a_loss() {
+    use predatarr::hunt::sync::files_lost_many;
+    assert!(!files_lost_many(1000, 19), "a few deleted files change freely");
+    assert!(files_lost_many(400, 20), "1 in 20 of the files");
+    assert!(!files_lost_many(1000, 49));
+    assert!(files_lost_many(1000, 50));
+    assert!(files_lost_many(100_000, 500), "a large absolute number counts in a large library");
+    assert!(!files_lost_many(100_000, 499));
+    assert!(!files_lost_many(0, 0));
+}
+
+/// A Radarr whose movie list is `n` copies of the fixture's movie 1; ids up to `no_file` have no file.
+async fn radarr_with_files(server: &wiremock::MockServer, n: i64, no_file: i64) {
+    use wiremock::matchers::{method, path};
+    server.reset().await;
+    arr::meta(server, "radarr").await;
+    let base = arr::fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 1).unwrap().clone();
+    let movies: Vec<serde_json::Value> = (1..=n)
+        .map(|id| {
+            let mut m = base.clone();
+            m["id"] = id.into();
+            m["title"] = format!("Film {id}").into();
+            m["sortTitle"] = format!("film {id}").into();
+            let with_file = id > no_file;
+            m["hasFile"] = with_file.into();
+            if with_file {
+                m["movieFile"]["id"] = (1000 + id).into();
+                m["movieFile"]["movieId"] = id.into();
+            } else {
+                m.as_object_mut().unwrap().remove("movieFile");
+            }
+            m
+        })
+        .collect();
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v3/movie"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(movies))
+        .mount(server)
+        .await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/api/v3/extrafile"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+        .mount(server)
+        .await;
+}
+
+async fn with_file(db: &sqlx::SqlitePool, instance: i64) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM item WHERE instance_id = ? AND file_json IS NOT NULL")
+        .bind(instance)
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn many_files_gone_at_once_are_held_until_the_next_sync_agrees_or_it_is_accepted() {
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = wiremock::MockServer::start().await;
+    radarr_with_files(&server, 30, 0).await;
+    let id = arr::add_instance(&app.state, "radarr", &server.uri()).await;
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    assert_eq!(with_file(db, id).await, 30);
+
+    // The disk with every file is gone: the same 30 movies, none with a file. Held.
+    radarr_with_files(&server, 30, 30).await;
+    let report = app.state.hunt.sync_now(&inst).await.unwrap();
+    let held = report.held.expect("held");
+    assert_eq!((held.returned, held.stored, held.lost_files), (30, 30, 30));
+    assert_eq!(with_file(db, id).await, 30, "nothing turned into a missing item");
+    let problems = predatarr::sysmon::problems(db, std::path::Path::new("."), None).await.unwrap();
+    let p = problems.iter().find(|p| p.kind == "library_held").expect("listed");
+    assert_eq!(p.detail.as_deref(), Some("files"));
+
+    // The next sync agrees: applied.
+    let report = app.state.hunt.sync_now(&inst).await.unwrap();
+    assert!(report.held.is_none());
+    assert_eq!(with_file(db, id).await, 0);
+    assert!(lib::get_held(db, id).await.unwrap().held_items.is_none());
+
+    // Back, and gone again: a person accepts it at once.
+    radarr_with_files(&server, 30, 0).await;
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    assert_eq!(with_file(db, id).await, 30);
+    radarr_with_files(&server, 30, 30).await;
+    assert!(app.state.hunt.sync_now(&inst).await.unwrap().held.is_some());
+    assert!(lib::confirm_held(db, id).await.unwrap());
+    assert!(app.state.hunt.sync_now(&inst).await.unwrap().held.is_none());
+    assert_eq!(with_file(db, id).await, 0);
+}
+
+#[tokio::test]
+async fn a_few_files_gone_change_freely() {
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = wiremock::MockServer::start().await;
+    radarr_with_files(&server, 30, 0).await;
+    let id = arr::add_instance(&app.state, "radarr", &server.uri()).await;
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    // 19 files gone: below the floor, applied at once.
+    radarr_with_files(&server, 30, 19).await;
+    let report = app.state.hunt.sync_now(&inst).await.unwrap();
+    assert!(report.held.is_none());
+    assert_eq!(with_file(db, id).await, 11);
+}

@@ -247,3 +247,49 @@ describe("instance buttons", () => {
     expect(api.find("POST", "/instances/1/sync")).toHaveLength(2);
   });
 });
+
+describe("an instance paused for a refused key", () => {
+  it("says when the stored key is tried again", () => {
+    const at = Math.floor(Date.now() / 1000) + 2 * 3600;
+    render(
+      <MemoryRouter>
+        <InstanceAlerts inst={instance({ paused_reason: "auth_failed", auth_retry_at: at })} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("alert").textContent).toMatch(/The stored key is tried again in 2/);
+    expect(screen.getByRole("alert").textContent).toContain(formatDateTime(at));
+  });
+
+  it("says soon before the first try is set", () => {
+    render(
+      <MemoryRouter>
+        <InstanceAlerts inst={instance({ paused_reason: "auth_failed" })} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("alert").textContent).toContain("The stored key is tried again soon");
+  });
+});
+
+describe("a library answer held for lost files", () => {
+  it("says files went missing at once, not that items are fewer", () => {
+    const base = instance();
+    const inst = instance({
+      last_sync: {
+        ...base.last_sync,
+        report: {
+          items: 30,
+          skipped: 0,
+          extras_fetched: 0,
+          extras_failed: 0,
+          failed_series: 0,
+          duration_ms: 5,
+          version: "5.0",
+          held: { returned: 30, stored: 30, lost_files: 30 },
+        },
+      },
+    });
+    renderPage(<InstanceAlerts inst={inst} />);
+    expect(screen.getByText(/reported 30 files missing at once/)).toBeTruthy();
+    expect(screen.queryByText(/returned 30 items/)).toBeNull();
+  });
+});

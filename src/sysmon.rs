@@ -232,7 +232,7 @@ pub struct Problem {
     /// `error` needs a hand; `warning` may pass.
     pub severity: &'static str,
     /// Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,
-    /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`.
+    /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`.
     pub kind: &'static str,
     /// The instance, indexer or provider concerned (a name the user gave it).
     pub subject: Option<String>,
@@ -260,17 +260,36 @@ pub async fn problems(
 ) -> Result<Vec<Problem>, sqlx::Error> {
     let mut out = Vec::new();
 
-    let instances: Vec<(String, Option<String>, bool, Option<String>)> = sqlx::query_as(
-        "SELECT i.name, i.paused_reason, COALESCE(c.last_sync_ok, 1), c.last_sync_error
-         FROM instance i LEFT JOIN checkpoint c ON c.instance_id = i.id WHERE i.enabled = 1 ORDER BY i.id",
+    type InstanceProblemRow =
+        (String, Option<String>, bool, Option<String>, String, Option<String>, Option<i64>, Option<i64>);
+    let instances: Vec<InstanceProblemRow> = sqlx::query_as(
+        "SELECT i.name, i.paused_reason, COALESCE(c.last_sync_ok, 1), c.last_sync_error, i.settings_json, h.items_json,
+                c.held_items, c.held_lost
+         FROM instance i LEFT JOIN checkpoint c ON c.instance_id = i.id
+         LEFT JOIN arr_health h ON h.instance_id = i.id
+         WHERE i.enabled = 1 ORDER BY i.id",
     )
     .fetch_all(db)
     .await?;
-    for (name, paused, sync_ok, sync_error) in instances {
+    for (name, paused, sync_ok, sync_error, settings_json, health, held, held_lost) in instances {
         if let Some(reason) = paused {
             out.push(problem("error", "instance_paused", Some(name), Some(reason), "/instances"));
-        } else if !sync_ok {
-            out.push(problem("warning", "instance_sync_failed", Some(name), sync_error, "/instances"));
+            continue;
+        }
+        if !sync_ok {
+            out.push(problem("warning", "instance_sync_failed", Some(name.clone()), sync_error, "/instances"));
+        }
+        // A full sync held back by the shrink or file-loss guard (SPEC §5.1).
+        if held.is_some() {
+            let what = if held_lost.is_some() { "files" } else { "items" };
+            out.push(problem("warning", "library_held", Some(name.clone()), Some(what.to_owned()), "/instances"));
+        }
+        // The *arr's own health list holds automatic searches back (docs/specs/arr-health.md §4).
+        let items: Vec<crate::arrcfg::health::HealthItem> =
+            health.and_then(|h| serde_json::from_str(&h).ok()).unwrap_or_default();
+        let settings = crate::settings::InstanceSettings::from_db(&settings_json);
+        if let Some(reason) = crate::arrcfg::health::gate(&items, &settings) {
+            out.push(problem("warning", "arr_health_gate", Some(name), Some(reason.as_str().to_owned()), "/instances"));
         }
     }
 

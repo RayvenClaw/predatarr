@@ -1,5 +1,3 @@
-| `integrity_failed` | The database integrity check (weekly, or run by hand in Settings → System) found damage | "The database integrity check found damage. …" |
-| `disk_low` | Free space on the data volume fell under 512 MiB or under the database size (at most once a day while it stays low) | "The data volume is nearly full. …" |
 # Notifications
 
 Status: built 2026-11-03 (draft 0.1). Companion to [SPEC.md](../SPEC.md) §1 (Ops, "Later": notifications).
@@ -21,6 +19,14 @@ Each channel picks the events it wants. Nothing is on by default.
 | `backup_failed` | A scheduled database snapshot fails | "… failed: the disk is full." or "… The log says why." |
 | `login_locked` | Sign-in, or an account's two-factor codes, locked after repeated failures | "Sign-in was locked after repeated failures (1 time)." |
 | `discovery_proposed` | A discovery run leaves more titles waiting for approval than before | "Discovery found 3 titles waiting for approval." |
+| `integrity_failed` | The database integrity check (weekly, or run by hand in Settings → System) found damage | "The database integrity check found damage. …" |
+| `disk_low` | Free space on the data volume fell under 512 MiB or under the database size (at most once a day while it stays low) | "The data volume is nearly full. …" |
+| `library_rotted` | A saved NZB in the library is found partly or wholly gone from Usenet ([nzb-library](nzb-library.md)) | "1 saved NZB in the NZB library can no longer be fully downloaded from Usenet." |
+| `instance_paused` | The *arr refused the API key and the instance was paused (`auth`), or 3 hunt cycles in a row got no answer (`unreachable`) | "Sonarr refused the API key and is paused. predatarr tries the key again after 1 h, 6 h, then daily." |
+| `instance_back` | A timed key retry was accepted and the pause lifted (`retry`), or the instance answers again after `unreachable` (`reachable`) | "Sonarr accepted the API key again and is no longer paused." |
+| `indexer_disabled` | An indexer refused the credentials and waits for its timed retry (told when it goes off, not at each refused retry) | "1 indexer refused the credentials and is tried again later." |
+| `arr_health_gate` | The *arr's health list starts holding automatic searches back ([arr-health](arr-health.md) §4; `indexers`, `download_client` or `import`) | "Radarr reports that it cannot search: automatic searches wait." |
+| `library_held` | A full sync was not applied: far fewer items (`items`) or many files gone at once (`files`; SPEC §5.1) | "Sonarr reported many files missing at once. The library is not updated until the next sync agrees or you accept it." |
 
 **What a message never holds:** a release, folder, file, movie or series name, a Usenet provider's
 name, a user name, an IP address, or any text a remote server sent. The anonymity rule for manual

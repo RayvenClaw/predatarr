@@ -32,7 +32,7 @@ async fn get_q(server: &MockServer, p: &str, key: &str, value: &str, body: serde
         .await;
 }
 
-async fn meta(server: &MockServer, kind: &str) {
+pub async fn meta(server: &MockServer, kind: &str) {
     // Hunting endpoints: an empty queue and history, commands accepted.
     get(server, "/api/v3/queue/status", serde_json::json!({ "totalCount": 0 })).await;
     get(server, "/api/v3/history/since", serde_json::json!([])).await;

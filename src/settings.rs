@@ -313,6 +313,10 @@ pub struct InstanceSettings {
     /// Also hold them back while the *arr says no download client works (the same list, §4): a grab
     /// would have nowhere to go, and the item would be charged an attempt for it.
     pub download_client_gate: bool,
+    /// Also hold them back while the *arr says it cannot import (a root folder or mount missing, a
+    /// remote path mapping that does not fit, completed download handling off; §4). Off: one
+    /// missing root folder of several would stop all hunting.
+    pub import_gate: bool,
     /// When the *arr's setup changes (a quality profile, custom format, indexer or download
     /// client), give the exhausted and looping items another chance at once. Off for instances that
     /// existed when it came; on for new ones.
@@ -410,6 +414,7 @@ impl Default for InstanceSettings {
             delay_default_profile: false,
             health_gate: true,
             download_client_gate: true,
+            import_gate: false,
             rearm_on_config_change: true,
             allow_release_push: false,
         }

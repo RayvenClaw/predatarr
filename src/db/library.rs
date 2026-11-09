@@ -22,6 +22,8 @@ pub struct InstanceRow {
     pub version: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// With `paused_reason = auth_failed`: when the key is tried again (`None`: at once).
+    pub auth_retry_at: Option<i64>,
 }
 
 pub fn api_key_aad(instance_id: i64) -> Vec<u8> {
@@ -29,7 +31,7 @@ pub fn api_key_aad(instance_id: i64) -> Vec<u8> {
 }
 
 const INSTANCE_COLS: &str = "id, kind, name, base_url, api_key_enc, allow_http, enabled, settings_json, \
-                             paused_reason, version, created_at, updated_at";
+                             paused_reason, version, created_at, updated_at, auth_retry_at";
 
 pub async fn list_instances(db: &SqlitePool) -> Result<Vec<InstanceRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {INSTANCE_COLS} FROM instance ORDER BY name")))
@@ -107,7 +109,9 @@ pub async fn insert_instance(
 pub async fn update_instance(db: impl SqliteExecutor<'_>, row: &InstanceRow, now: i64) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(
         "UPDATE instance SET name = ?, base_url = ?, api_key_enc = ?, allow_http = ?, enabled = ?,
-                settings_json = ?, paused_reason = ?, updated_at = ?
+                settings_json = ?, paused_reason = ?, updated_at = ?,
+                auth_retries = CASE WHEN ? = 'auth_failed' THEN auth_retries ELSE 0 END,
+                auth_retry_at = CASE WHEN ? = 'auth_failed' THEN auth_retry_at ELSE NULL END
          WHERE id = ? AND NOT EXISTS (SELECT 1 FROM instance WHERE name = ? AND id <> ?)",
     )
     .bind(&row.name)
@@ -118,6 +122,8 @@ pub async fn update_instance(db: impl SqliteExecutor<'_>, row: &InstanceRow, now
     .bind(&row.settings_json)
     .bind(&row.paused_reason)
     .bind(now)
+    .bind(&row.paused_reason)
+    .bind(&row.paused_reason)
     .bind(row.id)
     .bind(&row.name)
     .bind(row.id)
@@ -126,9 +132,75 @@ pub async fn update_instance(db: impl SqliteExecutor<'_>, row: &InstanceRow, now
     Ok(res.rows_affected() == 1)
 }
 
+/// Pause or resume by hand. Any change clears the key retry: a pause by hand is never retried, and
+/// a resume starts the count again.
 pub async fn set_paused(db: &SqlitePool, id: i64, reason: Option<&str>) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE instance SET paused_reason = ? WHERE id = ?").bind(reason).bind(id).execute(db).await?;
+    sqlx::query("UPDATE instance SET paused_reason = ?, auth_retries = 0, auth_retry_at = NULL WHERE id = ?")
+        .bind(reason)
+        .bind(id)
+        .execute(db)
+        .await?;
     Ok(())
+}
+
+/// The next key retry after `retries` refusals in a row: 1 h, 6 h, then 24 h.
+pub fn auth_retry_step(retries: i64) -> i64 {
+    match retries {
+        ..=1 => 3600,
+        2 => 21_600,
+        _ => 86_400,
+    }
+}
+
+/// The *arr refused the key: pause with `auth_failed` and set the next retry. A pause by hand is
+/// left as it is. True when this paused a running instance (not one paused for the key already).
+pub async fn pause_for_auth(db: &SqlitePool, id: i64, now: i64) -> Result<bool, sqlx::Error> {
+    let before: Option<Option<String>> =
+        sqlx::query_scalar("SELECT paused_reason FROM instance WHERE id = ?").bind(id).fetch_optional(db).await?;
+    let Some(before) = before else { return Ok(false) };
+    if before.as_deref() == Some("user") {
+        return Ok(false);
+    }
+    let retries: i64 = sqlx::query_scalar(
+        "UPDATE instance SET paused_reason = 'auth_failed', auth_retries = auth_retries + 1
+         WHERE id = ? AND (paused_reason IS NULL OR paused_reason = 'auth_failed') RETURNING auth_retries",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .unwrap_or(0);
+    if retries == 0 {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE instance SET auth_retry_at = ? WHERE id = ? AND paused_reason = 'auth_failed'")
+        .bind(now + auth_retry_step(retries))
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(before.is_none())
+}
+
+/// A key retry did not get an answer that says anything about the key (unreachable, a timeout):
+/// try again in an hour, without taking the next step.
+pub async fn auth_retry_later(db: &SqlitePool, id: i64, now: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE instance SET auth_retry_at = ? WHERE id = ? AND paused_reason = 'auth_failed'")
+        .bind(now + 3600)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// A key retry was answered: lift the `auth_failed` pause (never a pause by hand). True if it did.
+pub async fn resume_after_auth_retry(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE instance SET paused_reason = NULL, auth_retries = 0, auth_retry_at = NULL
+         WHERE id = ? AND paused_reason = 'auth_failed'",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() == 1)
 }
 
 pub async fn set_version(db: &SqlitePool, id: i64, version: &str) -> Result<(), sqlx::Error> {
@@ -1130,36 +1202,68 @@ pub async fn title_tags(
     .await
 }
 
-/// A sync held back because the *arr answered with far fewer items than are stored.
+/// A sync held back because the *arr answered with far fewer items than are stored, or with many
+/// files gone at once (`held_lost`).
 #[derive(Debug, Clone, Copy, Default, sqlx::FromRow)]
 pub struct HeldRow {
     pub held_items: Option<i64>,
     pub held_stored: Option<i64>,
+    pub held_lost: Option<i64>,
     pub held_confirmed: bool,
 }
 
 pub async fn get_held(db: &SqlitePool, instance_id: i64) -> Result<HeldRow, sqlx::Error> {
-    let row = sqlx::query_as("SELECT held_items, held_stored, held_confirmed FROM checkpoint WHERE instance_id = ?")
-        .bind(instance_id)
-        .fetch_optional(db)
-        .await?;
+    let row = sqlx::query_as(
+        "SELECT held_items, held_stored, held_lost, held_confirmed FROM checkpoint WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_optional(db)
+    .await?;
     Ok(row.unwrap_or_default())
 }
 
-/// Remember the held answer (`None` clears it, and the confirmation with it).
-pub async fn set_held(db: &SqlitePool, instance_id: i64, held: Option<(i64, i64)>) -> Result<(), sqlx::Error> {
-    let (items, stored) = held.unzip();
+/// Remember the held answer: items returned, items stored, and files lost (`None` for a shrunk
+/// library). `None` clears it, and the confirmation with it.
+pub async fn set_held(
+    db: &SqlitePool,
+    instance_id: i64,
+    held: Option<(i64, i64, Option<i64>)>,
+) -> Result<(), sqlx::Error> {
+    let (items, stored, lost) = match held {
+        Some((items, stored, lost)) => (Some(items), Some(stored), lost),
+        None => (None, None, None),
+    };
     sqlx::query(
-        "INSERT INTO checkpoint (instance_id, held_items, held_stored, held_confirmed) VALUES (?, ?, ?, 0)
+        "INSERT INTO checkpoint (instance_id, held_items, held_stored, held_lost, held_confirmed) VALUES (?, ?, ?, ?, 0)
          ON CONFLICT (instance_id) DO UPDATE SET held_items = excluded.held_items,
-           held_stored = excluded.held_stored, held_confirmed = 0",
+           held_stored = excluded.held_stored, held_lost = excluded.held_lost, held_confirmed = 0",
     )
     .bind(instance_id)
     .bind(items)
     .bind(stored)
+    .bind(lost)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Of the instance's stored items that have a file, how many come back without one in `items`
+/// (an item missing from the answer altogether is the shrink guard's business); and how many have
+/// a file.
+pub async fn files_lost(
+    db: &SqlitePool,
+    instance_id: i64,
+    items: &[ItemRecord],
+) -> Result<(usize, usize), sqlx::Error> {
+    let with: Vec<(String, i64)> =
+        sqlx::query_as("SELECT kind, arr_id FROM item WHERE instance_id = ? AND file_json IS NOT NULL")
+            .bind(instance_id)
+            .fetch_all(db)
+            .await?;
+    let without: HashSet<(&str, i64)> =
+        items.iter().filter(|i| i.file_json.is_none()).map(|i| (i.kind, i.arr_id)).collect();
+    let lost = with.iter().filter(|(kind, arr_id)| without.contains(&(kind.as_str(), *arr_id))).count();
+    Ok((lost, with.len()))
 }
 
 /// A person accepted the held answer: the next sync applies it. False when nothing is held.

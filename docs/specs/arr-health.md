@@ -60,6 +60,17 @@ default: with no client a grab goes nowhere and the item would be charged an att
 the *arr's code as remembered, not probed against a real Radarr or Sonarr. The instance page, `/instances`
 (`health.gate_reason`: `indexers` or `download_client`) and the AI API's problems say which gate holds and why.
 
+**Imports.** A third gate, `import_gate` (default off), holds automatic searches back while the list says the
+*arr cannot import what it grabs: any `RootFolderCheck`, `MountCheck` or `RemotePathMappingCheck` item of type
+`error`, or any `ImportMechanismCheck` item (completed download handling off, or a download folder the *arr cannot
+see). Grabs would only pile up in the queue. Off by default because one missing root folder of several stops all
+hunting; `gate_reason` is then `import`. The gates are checked in this order: indexers, download client, import.
+
+**Told and listed.** When a re-read list starts holding searches back (or for another reason than before),
+the notification `arr_health_gate` goes out with the reason (`indexers`, `download_client` or `import`; notifications.md); a list that keeps holding is
+not told again. While a gate holds, `/system/problems` lists `arr_health_gate` (warning) with the instance's name
+and the reason, so the Dashboard's "Needs attention" card and the AI API show it beside paused instances.
+
 ## 5. Data model (migration, STRICT)
 
 | Table | Columns |
@@ -82,6 +93,7 @@ the *arr's code as remembered, not probed against a real Radarr or Sonarr. The i
 | Where | What |
 |---|---|
 | unit | validation (bad source, unknown type, long message, control characters, non-servarr wiki link, 60 items); the `affects` map; the gate decision |
+| `tests/instance_retry.rs` | `/system/problems` lists `arr_health_gate` while `IndexerSearchCheck` is stored and not with `health_gate` off; the notification words |
 | `tests/health_api.rs` (mock *arr) | a sync stores the list; the API answers it with `affects`; the instance list carries the counts; the gate holds a cycle's searches while `IndexerSearchCheck` is listed, does not charge attempts, lets a manual hunt through, and lifts when the item is gone; `health_gate: false` disables it; the AI overview lists the problems |
 | e2e (real Radarr and Sonarr, no indexer configured) | after the first sync predatarr shows `IndexerSearchCheck` and `IndexerRssCheck` with their wiki links, and the gate holds |
 

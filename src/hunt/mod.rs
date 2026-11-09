@@ -16,6 +16,7 @@ use crate::BoxError;
 use crate::arr::{ArrError, HttpClient};
 use crate::db::hunts;
 use crate::db::library as db;
+use crate::notify;
 use crate::rules::TargetDef;
 use crate::secrets::SecretKey;
 use crate::settings::{InstanceSettings, QueueMode};
@@ -556,7 +557,7 @@ impl Supervisor {
             self.emit(Event::ItemsUpdated { instance_id: inst.id });
         }
         if hint.health {
-            if let Err(e) = crate::arrcfg::refresh_health(&self.deps, inst.id, &client).await {
+            if let Err(e) = refresh_health(&self.deps, inst, &client).await {
                 tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed");
             }
             self.emit(Event::InstanceStatus { instance_id: inst.id });
@@ -672,7 +673,7 @@ impl Supervisor {
                 // The *arr's own health checks (read-only).
                 match sync::client_for(&self.deps, inst) {
                     Ok(client) => {
-                        if let Err(e) = crate::arrcfg::refresh_health(&self.deps, inst.id, &client).await {
+                        if let Err(e) = refresh_health(&self.deps, inst, &client).await {
                             tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed");
                         }
                     }
@@ -714,7 +715,7 @@ impl Supervisor {
             Err(e) => {
                 tracing::warn!(instance = inst.id, error = %e, code = e.code(), "sync failed");
                 if matches!(e, SyncError::Arr(ArrError::Auth(_))) {
-                    db::set_paused(&self.deps.db, inst.id, Some("auth_failed")).await?;
+                    self.pause_for_auth(inst.id).await?;
                 }
                 db::record_sync(&self.deps.db, inst.id, None, None, false, Some(e.code()), "{}").await?;
                 Err(e)
@@ -749,7 +750,7 @@ impl Supervisor {
         }
         if cycle_due {
             // Before planning: the search gate reads it (docs/specs/arr-health.md §4).
-            match crate::arrcfg::refresh_health(&self.deps, inst.id, &client).await {
+            match refresh_health(&self.deps, inst, &client).await {
                 Ok(true) => self.emit(Event::InstanceStatus { instance_id: inst.id }),
                 Ok(false) => {}
                 Err(e) => tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed"),
@@ -791,6 +792,53 @@ impl Supervisor {
         Ok(report)
     }
 
+    /// The *arr refused the key: pause the instance (not one paused by hand) with its next retry,
+    /// and tell the channels once.
+    async fn pause_for_auth(&self, id: i64) -> Result<(), sqlx::Error> {
+        if db::pause_for_auth(&self.deps.db, id, crate::now()).await? {
+            tracing::warn!(instance = id, "the instance refused the API key; paused until a retry or a new key");
+            notify::raise(notify::Event::new(notify::Kind::InstancePaused).instance(id).detail("auth"));
+        }
+        self.emit(Event::InstanceStatus { instance_id: id });
+        Ok(())
+    }
+
+    /// One timed try of a refused key with a cheap read (`system/status`). True when it lifted the
+    /// pause. A refusal takes the next step (6 h, then 24 h); no answer at all tries again in 1 h.
+    pub async fn retry_auth(&self, inst: &db::InstanceRow, now: i64) -> bool {
+        let result = match sync::client_for(&self.deps, inst) {
+            Ok(client) => client.get::<serde_json::Value>("/api/v3/system/status", &[]).await.map(|_| ()),
+            Err(SyncError::Arr(e)) => Err(e),
+            Err(e) => {
+                tracing::warn!(instance = inst.id, code = e.code(), "no client for the key retry");
+                let _ = db::auth_retry_later(&self.deps.db, inst.id, now).await;
+                return false;
+            }
+        };
+        let resumed = match result {
+            Ok(()) => db::resume_after_auth_retry(&self.deps.db, inst.id).await.unwrap_or_else(|e| {
+                tracing::warn!(instance = inst.id, error = %e, "lifting the key pause failed");
+                false
+            }),
+            Err(ArrError::Auth(_)) => {
+                tracing::info!(instance = inst.id, "the instance still refuses the API key");
+                let _ = db::pause_for_auth(&self.deps.db, inst.id, now).await;
+                false
+            }
+            Err(e) => {
+                tracing::info!(instance = inst.id, code = e.code(), "the key retry got no answer; trying again later");
+                let _ = db::auth_retry_later(&self.deps.db, inst.id, now).await;
+                false
+            }
+        };
+        if resumed {
+            tracing::info!(instance = inst.id, "the instance accepted the API key again; resumed");
+            notify::raise(notify::Event::new(notify::Kind::InstanceBack).instance(inst.id).detail("retry"));
+        }
+        self.emit(Event::InstanceStatus { instance_id: inst.id });
+        resumed
+    }
+
     async fn run(self: Arc<Self>, id: i64, mut rx: mpsc::Receiver<Control>, shared: Arc<Shared>) {
         let mut forced_sync = false;
         let mut forced_cycle = false;
@@ -806,6 +854,10 @@ impl Supervisor {
         let mut forced_nudge = false;
         let mut last_nudge: Option<tokio::time::Instant> = None;
         let mut beat = StatusBeat::default();
+        // The instance stopped answering and that was told (`instance_paused`, `unreachable`).
+        let mut down_told = false;
+        // When the key was last tried, so a retry whose time could not be stored does not spin.
+        let mut last_auth_try = 0i64;
         'run: loop {
             let now = crate::now();
             let inst = match db::get_instance(&self.deps.db, id).await {
@@ -824,6 +876,19 @@ impl Supervisor {
             let sync_due = last_full.map_or(0, |t| t + i64::from(settings.full_sync_interval)).max(retry_at);
             let cp = hunts::hunt_checkpoint(&self.deps.db, id).await.unwrap_or_default();
             let cycle_due_at = cp.last_cycle_at.map_or(0, |t| t + cycle_secs).max(retry_at);
+
+            // Paused because the key was refused: try it again on its timer (1 h, 6 h, 24 h).
+            if inst.enabled
+                && inst.paused_reason.as_deref() == Some("auth_failed")
+                && inst.auth_retry_at.is_none_or(|t| t <= now)
+                && now - last_auth_try >= 60
+            {
+                last_auth_try = now;
+                if self.retry_auth(&inst, now).await {
+                    forced_sync = true;
+                }
+                continue;
+            }
 
             if active && (forced_sync || now >= sync_due) {
                 forced_sync = false;
@@ -856,13 +921,31 @@ impl Supervisor {
                 let cycle_due = forced_cycle || now >= cycle_due_at;
                 forced_cycle = false;
                 match self.tick(&inst, &settings, &mut plan, cycle_due).await {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        if std::mem::take(&mut down_told) {
+                            notify::raise(
+                                notify::Event::new(notify::Kind::InstanceBack).instance(id).detail("reachable"),
+                            );
+                        }
+                    }
                     Err(e) => {
                         tracing::warn!(instance = id, error = %e, code = e.code(), "hunt cycle failed");
                         if matches!(e, SyncError::Arr(ArrError::Auth(_))) {
-                            let _ = db::set_paused(&self.deps.db, id, Some("auth_failed")).await;
+                            let _ = self.pause_for_auth(id).await;
                         }
                         let _ = hunts::record_cycle(&self.deps.db, id, crate::now(), Some(e.code())).await;
+                        if matches!(e, SyncError::Arr(ArrError::Unreachable(_) | ArrError::Timeout)) && !down_told {
+                            let failures = hunts::hunt_checkpoint(&self.deps.db, id)
+                                .await
+                                .map(|c| c.consecutive_failures)
+                                .unwrap_or(0);
+                            if failures >= DOWN_AFTER_FAILURES {
+                                down_told = true;
+                                notify::raise(
+                                    notify::Event::new(notify::Kind::InstancePaused).instance(id).detail("unreachable"),
+                                );
+                            }
+                        }
                         plan.clear();
                         retry_at = crate::now() + cycle_secs.min(300);
                     }
@@ -873,7 +956,7 @@ impl Supervisor {
                 {
                     tracing::warn!(instance = id, error = %e, code = e.code(), "queue scan failed");
                     if matches!(e, SyncError::Arr(ArrError::Auth(_))) {
-                        let _ = db::set_paused(&self.deps.db, id, Some("auth_failed")).await;
+                        let _ = self.pause_for_auth(id).await;
                     }
                 }
                 forced_queue = false;
@@ -906,7 +989,12 @@ impl Supervisor {
             self.announce_library(id);
 
             let wait = if !active {
-                3600
+                match inst.auth_retry_at {
+                    Some(t) if inst.enabled && inst.paused_reason.as_deref() == Some("auth_failed") => {
+                        (t - now).clamp(1, 3600)
+                    }
+                    _ => 3600,
+                }
             } else if busy {
                 POLL_SECS
             } else {
@@ -958,6 +1046,8 @@ impl Supervisor {
     }
 }
 
+/// Hunt cycles failing in a row because the *arr does not answer before that is told.
+const DOWN_AFTER_FAILURES: i64 = 3;
 /// How often a busy worker (command outstanding or planned) checks back.
 const POLL_SECS: i64 = 5;
 /// `instance.status` at least this often while ticks change nothing: `/instances` also shows when
@@ -994,6 +1084,28 @@ impl StatusBeat {
         self.last = Some(status);
         due
     }
+}
+
+/// Read the *arr's health list again; when it starts holding automatic searches back (or for
+/// another reason than before), tell the channels (`arr_health_gate`). True if the list changed.
+async fn refresh_health(
+    deps: &Deps,
+    inst: &db::InstanceRow,
+    client: &crate::arr::ArrClient,
+) -> Result<bool, crate::arrcfg::Error> {
+    let settings = InstanceSettings::from_db(&inst.settings_json);
+    let before = cycle::health_holds(deps, inst.id, &settings).await.ok().flatten();
+    let changed = crate::arrcfg::refresh_health(deps, inst.id, client).await?;
+    if changed {
+        let after = cycle::health_holds(deps, inst.id, &settings).await.ok().flatten();
+        if let Some(reason) = after
+            && after != before
+        {
+            tracing::warn!(instance = inst.id, reason = reason.as_str(), "the *arr's health list holds searches back");
+            notify::raise(notify::Event::new(notify::Kind::ArrHealthGate).instance(inst.id).detail(reason.as_str()));
+        }
+    }
+    Ok(changed)
 }
 
 /// No indexer linked to the instance can search now (the same test the hunt's dispatch makes).

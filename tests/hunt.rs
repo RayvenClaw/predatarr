@@ -350,6 +350,125 @@ async fn grab_and_import_of_a_fixed_file_resolves_the_item() {
     assert_eq!(h.hunt_state("Missing").await.0, "cooldown");
 }
 
+/// `GET /api/v3/movie/{id}` answering whatever the test put in last.
+struct MovieNow(Arc<Mutex<Value>>);
+impl Respond for MovieNow {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(self.0.lock().unwrap().clone())
+    }
+}
+
+#[tokio::test]
+async fn an_import_that_cannot_be_judged_is_no_fix_until_a_later_read_can_tell() {
+    let mut h = Hunt::new(json!({})).await;
+    h.tick(true).await;
+    let french = h.item("French").await;
+    // Radarr imported a new file for "French" but has not analysed it: no mediaInfo.
+    let mut movie = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 8).unwrap().clone();
+    movie["movieFile"]["id"] = json!(208);
+    movie["movieFile"].as_object_mut().unwrap().remove("mediaInfo");
+    let shown = Arc::new(Mutex::new(movie.clone()));
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/8"))
+        .respond_with(MovieNow(shown.clone()))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    let at = rfc3339(predatarr::now() + 1);
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history = vec![
+            json!({ "eventType": "grabbed", "date": at, "movieId": 8, "downloadId": "AAA", "data": { "indexer": "NZBdemo" } }),
+            json!({ "eventType": "downloadFolderImported", "date": at, "movieId": 8, "downloadId": "AAA" }),
+        ];
+    });
+    h.tick(false).await;
+    let status = |db: sqlx::SqlitePool| async move {
+        sqlx::query_scalar::<_, String>("SELECT status FROM finding WHERE item_id = ?")
+            .bind(french)
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(status(h.app.state.db.clone()).await, "unknown");
+    let (state, attempts, until) = h.hunt_state("French").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 0), "neither resolved nor a failed attempt");
+    assert!(until.is_some());
+    let grabs: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT indexer, result FROM grab").fetch_all(&h.app.state.db).await.unwrap();
+    assert_eq!(grabs, [("NZBdemo".to_owned(), Some("unverified".to_owned()))]);
+    let open: Option<i64> = sqlx::query_scalar("SELECT closed_at FROM item_outcome WHERE item_id = ?")
+        .bind(french)
+        .fetch_one(&h.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(open, None, "no fix is counted");
+    let cookie = h.app.login().await;
+    let o = h.app.send(common::get("/api/v1/stats/outcomes").cookie(&cookie)).await.body;
+    assert_eq!((o["indexers"][0]["unverified"].clone(), o["indexers"][0]["fixed"].clone()), (json!(1), json!(0)));
+    assert_eq!(o["indexers"][0]["fix_rate"], Value::Null, "an unjudged import is not in the rate");
+
+    // Radarr analyses the file (a rescan, a rename): German audio. The next read settles the import.
+    movie["movieFile"]["mediaInfo"] =
+        fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 8).unwrap()["movieFile"]["mediaInfo"]
+            .clone();
+    movie["movieFile"]["mediaInfo"]["audioLanguages"] = json!("ger");
+    *shown.lock().unwrap() = movie;
+    let later = rfc3339(predatarr::now() + 2);
+    h.arr.set(|s| s.history = vec![json!({ "eventType": "movieFileRenamed", "date": later, "movieId": 8 })]);
+    h.tick(false).await;
+    assert_eq!(status(h.app.state.db.clone()).await, "ok");
+    assert_eq!(h.hunt_state("French").await.0, "resolved");
+    let grabs: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT result FROM grab").fetch_all(&h.app.state.db).await.unwrap();
+    assert_eq!(grabs, [Some("fixed".to_owned())]);
+    let by: Option<String> = sqlx::query_scalar("SELECT fixed_by FROM item_outcome WHERE item_id = ?")
+        .bind(french)
+        .fetch_one(&h.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(by.as_deref(), Some("hunt"), "the fix is the hunt's after all");
+}
+
+#[tokio::test]
+async fn an_unjudged_import_that_turns_out_violating_counts_towards_a_loop() {
+    let mut h = Hunt::new(json!({ "max_attempts": 10 })).await;
+    h.tick(true).await;
+    let mut movie = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 8).unwrap().clone();
+    let info = movie["movieFile"]["mediaInfo"].clone();
+    movie["movieFile"]["id"] = json!(208);
+    movie["movieFile"].as_object_mut().unwrap().remove("mediaInfo");
+    let shown = Arc::new(Mutex::new(movie.clone()));
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/8"))
+        .respond_with(MovieNow(shown.clone()))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    let at = rfc3339(predatarr::now() + 1);
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history = vec![
+            json!({ "eventType": "grabbed", "date": at, "movieId": 8, "downloadId": "AAA", "data": { "indexer": "NZBdemo" } }),
+            json!({ "eventType": "downloadFolderImported", "date": at, "movieId": 8, "downloadId": "AAA" }),
+        ];
+    });
+    h.tick(false).await;
+    assert_eq!(h.hunt_state("French").await.1, 0);
+    // The analysis shows French audio, as before: the import fixed nothing.
+    movie["movieFile"]["mediaInfo"] = info;
+    *shown.lock().unwrap() = movie;
+    let later = rfc3339(predatarr::now() + 2);
+    h.arr.set(|s| s.history = vec![json!({ "eventType": "movieFileRenamed", "date": later, "movieId": 8 })]);
+    h.tick(false).await;
+    let (state, attempts, _) = h.hunt_state("French").await;
+    assert_eq!((state.as_str(), attempts), ("cooldown", 1));
+    let (result, audio): (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT result, audio FROM grab").fetch_one(&h.app.state.db).await.unwrap();
+    assert_eq!((result.as_deref(), audio.as_deref()), (Some("no_fix"), Some("fra")));
+    assert_eq!(outcomes::loop_imports(&h.app.state.db, h.item("French").await).await.unwrap(), 1);
+}
+
 /// Movie 8 as the library fixture has it, for a refetch that finds nothing changed.
 async fn plain_french(h: &Hunt) {
     let movie = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 8).unwrap().clone();

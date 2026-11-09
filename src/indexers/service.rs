@@ -1289,6 +1289,10 @@ impl Indexers {
         // `error` names the HTTP status or Newznab error code; it never holds the URL (it carries the key).
         tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "indexer request failed");
         if matches!(e, FetchError::Auth) {
+            // Told once when it goes off, not at every timed retry that is refused again.
+            if ix.auth_retries == 0 {
+                crate::notify::raise(crate::notify::Event::new(crate::notify::Kind::IndexerDisabled));
+            }
             return db::record_auth_failure(&self.db, ix.id, e.code(), now).await;
         }
         db::record_failure(&self.db, ix.id, e.code(), state, until).await

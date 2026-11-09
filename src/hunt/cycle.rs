@@ -159,6 +159,8 @@ pub struct TrackReport {
     pub grabbed: usize,
     pub imported: usize,
     pub resolved: usize,
+    /// Imports whose file could not be judged (no fix counted, no attempt used).
+    pub unverified: usize,
     pub failed: usize,
     /// Items taken out of the hunt as upgrade loops.
     pub looped: usize,
@@ -354,36 +356,48 @@ pub async fn track(
 
     // 4. Imports: resolved if the new file meets the target, else a failed attempt, and after
     //    `loop_imports` of those an upgrade loop the hunt leaves alone for `loop_retry_after`.
-    let loop_imports = i64::from(settings.loop_imports);
+    //    A file that cannot be judged (`unknown`, e.g. no mediaInfo yet) is neither: its grab is
+    //    `unverified` until a later evaluation can tell (below), and the item cools down without
+    //    an attempt counted.
     let imported: Vec<i64> = imported.into_iter().collect();
     for (item, status) in hdb::statuses(&deps.db, &imported).await? {
-        if status == "violation" || status == "missing" {
-            hdb::end_attempt(&deps.db, item, true, false, now + cooldown, max_attempts, now).await?;
-            touched_hunts.extend(outcomes::finish_no_fix(&deps.db, item, now).await?);
-            report.failed += 1;
-            if loop_imports > 0 {
-                let n = outcomes::loop_imports(&deps.db, item).await?;
-                if n >= loop_imports {
-                    hdb::set_looping(&deps.db, item, now).await?;
-                    if settings.loop_block_group {
-                        block_group(deps, item, n, i64::from(settings.loop_block_days), now).await?;
-                    }
-                    tracing::info!(
-                        instance = inst.id,
-                        item,
-                        imports = n,
-                        "imported again without a fix: an upgrade loop, no longer hunted"
-                    );
-                    report.looped += 1;
-                }
+        match status.as_str() {
+            "violation" | "missing" => {
+                touched_hunts.extend(outcomes::finish_no_fix(&deps.db, item, now).await?);
+                not_fixed(deps, inst, settings, item, now, &mut report).await?;
             }
-        } else {
-            hdb::set_resolved(&deps.db, item, now).await?;
-            touched_hunts.extend(outcomes::finish_grab(&deps.db, item, "fixed", now).await?);
-            outcomes::label_fix(&deps.db, &[item], "hunt", now).await?;
-            report.resolved += 1;
+            "ok" => {
+                hdb::set_resolved(&deps.db, item, now).await?;
+                touched_hunts.extend(outcomes::finish_grab(&deps.db, item, "fixed", now).await?);
+                outcomes::label_fix(&deps.db, &[item], "hunt", now).await?;
+                report.resolved += 1;
+            }
+            _ => {
+                touched_hunts.extend(outcomes::finish_grab(&deps.db, item, outcomes::UNVERIFIED, now).await?);
+                hdb::end_attempt(&deps.db, item, false, false, now + cooldown, max_attempts, now).await?;
+                // Without mediaInfo the automatic rescan (§5.3) is due at once, not in a week.
+                hdb::rescan_due(&deps.db, item).await?;
+                report.unverified += 1;
+            }
         }
         report.imported += 1;
+    }
+    // Earlier imports nobody could judge, that a later read of the library now can.
+    for (item, status, hunt_state) in outcomes::judged_unverified(&deps.db, inst.id).await? {
+        if status == "ok" {
+            touched_hunts.extend(outcomes::settle_unverified_fix(&deps.db, item, now).await?);
+            if hunt_state == hdb::state::COOLDOWN {
+                hdb::set_resolved(&deps.db, item, now).await?;
+            }
+            report.resolved += 1;
+        } else {
+            touched_hunts.extend(outcomes::settle_unverified_no_fix(&deps.db, item, now).await?);
+            // Only while the item still waits where the import left it: a newer search or a
+            // person's request is not undone by an old import.
+            if hunt_state == hdb::state::COOLDOWN {
+                not_fixed(deps, inst, settings, item, now, &mut report).await?;
+            }
+        }
     }
 
     // 5. Searched without a grab → cooldown; grabbed without an import in time → stalled.
@@ -1110,7 +1124,9 @@ pub async fn dispatch_next(
         if let Some(reason) = health_holds(deps, inst.id, settings).await? {
             queue.retain(|p| !p.spec.is_search() || p.trigger == "manual");
             return Ok(Some(Err(match reason {
-                crate::arrcfg::health::GateReason::Indexers => Gate::ArrHealth,
+                crate::arrcfg::health::GateReason::Indexers | crate::arrcfg::health::GateReason::Import => {
+                    Gate::ArrHealth
+                }
                 crate::arrcfg::health::GateReason::DownloadClient => Gate::DownloadClient,
             })));
         }
@@ -1252,6 +1268,39 @@ fn trim(p: &mut Planned, left: i64) -> bool {
         }
         _ => false,
     }
+}
+
+/// An import left the item violating: a failed attempt, and after `loop_imports` of those an
+/// upgrade loop the hunt leaves alone for `loop_retry_after`.
+async fn not_fixed(
+    deps: &Deps,
+    inst: &InstanceRow,
+    settings: &InstanceSettings,
+    item: i64,
+    now: i64,
+    report: &mut TrackReport,
+) -> Result<(), sqlx::Error> {
+    let cooldown = i64::from(settings.item_cooldown);
+    hdb::end_attempt(&deps.db, item, true, false, now + cooldown, i64::from(settings.max_attempts), now).await?;
+    report.failed += 1;
+    let loop_imports = i64::from(settings.loop_imports);
+    if loop_imports > 0 {
+        let n = outcomes::loop_imports(&deps.db, item).await?;
+        if n >= loop_imports {
+            hdb::set_looping(&deps.db, item, now).await?;
+            if settings.loop_block_group {
+                block_group(deps, item, n, i64::from(settings.loop_block_days), now).await?;
+            }
+            tracing::info!(
+                instance = inst.id,
+                item,
+                imports = n,
+                "imported again without a fix: an upgrade loop, no longer hunted"
+            );
+            report.looped += 1;
+        }
+    }
+    Ok(())
 }
 
 /// Leave the release group behind an upgrade loop out for the title (indexer-proxy spec §5.10).

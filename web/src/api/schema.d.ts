@@ -6344,6 +6344,11 @@ export interface components {
         };
         /** @description A library answer held back by the shrink guard. */
         HeldLibrary: {
+            /**
+             * @description Items that had a file and came back without one, when that is what held the answer
+             *     (0: it was held for having far fewer items).
+             */
+            lost_files?: number;
             /** @description Items the *arr returned. */
             returned: number;
             /** @description Items stored before. */
@@ -6776,7 +6781,7 @@ export interface components {
             failed: number;
             /**
              * Format: double
-             * @description `fixed` over grabs that ended; `null` while none ended.
+             * @description `fixed` over grabs that ended and were judged (`unverified` ones left out); `null` while none.
              */
             fix_rate?: number | null;
             /**
@@ -6802,6 +6807,12 @@ export interface components {
              * @description Never imported within the import timeout.
              */
             stalled: number;
+            /**
+             * Format: int64
+             * @description Imported, but the file could not be judged yet (e.g. the *arr has not analysed it): neither a
+             *     fix nor a failure until a later read can tell.
+             */
+            unverified: number;
         };
         IndexerProgress: {
             /**
@@ -7017,6 +7028,12 @@ export interface components {
             allow_http: boolean;
             /** @description The API key itself is never returned. */
             api_key_set: boolean;
+            /**
+             * Format: int64
+             * @description With `paused_reason` `auth_failed`: when predatarr tries the key again (Unix seconds; 1 h,
+             *     6 h, then 24 h after each refusal in a row). `null`: at the worker's next pass.
+             */
+            auth_retry_at?: number | null;
             base_url: string;
             /** @description The Bazarr connection used for subtitles, if any. */
             bazarr: components["schemas"]["BazarrOut"];
@@ -7231,6 +7248,13 @@ export interface components {
              * @default true
              */
             hunting_enabled: boolean;
+            /**
+             * @description Also hold them back while the *arr says it cannot import (a root folder or mount missing, a
+             *     remote path mapping that does not fit, completed download handling off; §4). Off: one
+             *     missing root folder of several would stop all hunting.
+             * @default false
+             */
+            import_gate: boolean;
             /**
              * Format: int32
              * @description Seconds a grab may take to import before the hunt counts as stalled.
@@ -7689,7 +7713,7 @@ export interface components {
          * @description What can be notified about. Each channel picks its own.
          * @enum {string}
          */
-        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted";
+        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted" | "instance_paused" | "instance_back" | "indexer_disabled" | "arr_health_gate" | "library_held";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -8684,7 +8708,7 @@ export interface components {
             detail?: string | null;
             /**
              * @description Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`,
-             *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`.
+             *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`.
              */
             kind: string;
             /** @description The GUI page that deals with it, relative to the base path. */

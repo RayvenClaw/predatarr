@@ -17,6 +17,8 @@ const TEXT: Record<string, string> = {
   disk_low: "Free disk space on the data volume is low",
   integrity_failed: "The database check found damage",
   backup_failed: "The last scheduled snapshot failed",
+  arr_health_gate: "holds automatic searches back (its health list)",
+  library_held: "was not updated: the last sync looked wrong",
 };
 
 /** The server's fixed reason codes, per kind; one it does not know is shown as it is. */
@@ -35,6 +37,15 @@ const DETAIL: Record<string, Record<string, string>> = {
   backup_failed: {
     disk_full: "The disk is full.",
     failed: "The log says why.",
+  },
+  library_held: {
+    files: "Many files were reported missing at once.",
+    items: "Far fewer items were returned than are stored.",
+  },
+  arr_health_gate: {
+    indexers: "It reports that no indexer can search.",
+    download_client: "It reports that no download client works.",
+    import: "It reports that it cannot import.",
   },
 };
 

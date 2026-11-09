@@ -41,7 +41,7 @@ for or streamed, and keys and passwords are removed. Read it before you share it
 | Everyone is locked out after a few wrong passwords | Five failures per user and address lock for 15 minutes. Behind a proxy, set `PREDATARR_TRUSTED_PROXIES` so users are told apart. |
 | Lost the two-factor codes | `docker compose exec predatarr /predatarr user reset-2fa NAME` |
 | No password at all | `docker compose exec -i predatarr /predatarr user passwd NAME` (reads the new password from standard input). |
-| An instance is paused with `auth_failed` | The *arr refused the API key. Fix the key under Instances, then resume. |
+| An instance is paused with `auth_failed` | The *arr refused the API key. Fix the key under Instances (that resumes it). predatarr also tries the stored key again by itself after 1 h, 6 h, then daily, and resumes when it is accepted. |
 | An *arr cannot use the indexer proxy | It must reach predatarr's address and trust its certificate (or use plain http on a private network). See the indexer proxy page under Indexers. |
 | A Usenet provider is paused | Repeated failures opened its breaker. The Streams page shows the reason (a wrong password, a connection limit); it retries by itself. |
 | The disk is nearly full | Settings, Data, Data retention shortens how long logs and statistics are kept; delete old files in `/data/backups` and `/data/migration-snapshots`. |

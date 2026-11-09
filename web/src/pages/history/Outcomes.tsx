@@ -182,6 +182,13 @@ function Indexers({ o }: { o: Outcomes }) {
             <th scope="col" className={ui.num}>
               Still below target
             </th>
+            <th
+              scope="col"
+              className={ui.num}
+              title="Imported, but the file could not be judged yet"
+            >
+              Not judged yet
+            </th>
             <th scope="col" className={ui.num}>
               Failed
             </th>
@@ -203,6 +210,7 @@ function Indexers({ o }: { o: Outcomes }) {
               <td className={ui.num}>{n(i.grabs)}</td>
               <td className={ui.num}>{n(i.fixed)}</td>
               <td className={ui.num}>{n(i.no_fix)}</td>
+              <td className={ui.num}>{n(i.unverified)}</td>
               <td className={ui.num}>{n(i.failed)}</td>
               <td className={ui.num}>{n(i.stalled)}</td>
               <td className={ui.num}>{n(i.pending)}</td>

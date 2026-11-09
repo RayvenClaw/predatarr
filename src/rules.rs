@@ -855,7 +855,12 @@ fn audio_clause(
             if let Some(t) = tracks.iter().find(|t| t.lang == Some(lang)) {
                 return LangTrace { want, result: Tri::Pass, via: Some(format!("track {}", t.raw)) };
             }
-            if all_undetermined && file.release_langs.iter().any(|t| t.lang == Some(lang)) {
+            // Under `fail` only determined tracks count: a release name is a claim about the file,
+            // not evidence from it, and must not pass what the target says to fail.
+            if all_undetermined
+                && policy != UndeterminedAudio::Fail
+                && file.release_langs.iter().any(|t| t.lang == Some(lang))
+            {
                 used_release = true;
                 return LangTrace { want, result: Tri::Pass, via: Some("release name".into()) };
             }
@@ -1139,6 +1144,21 @@ mod tests {
         let mut t = spec_target();
         t.undetermined_audio = UndeterminedAudio::Fail;
         assert_eq!(summary(&eval(&t, Some(&file("und")), "eng", true)).0, Status::Violation);
+    }
+
+    #[test]
+    fn fail_policy_is_not_overridden_by_the_release_name() {
+        let mut t = spec_target();
+        let mut f = file("und");
+        f.release_langs = parse_track_list("German");
+        // Under the default policy the release name stands in for the undetermined track.
+        assert_eq!(summary(&eval(&t, Some(&f), "eng", true)), (Status::Ok, vec![], true));
+        t.undetermined_audio = UndeterminedAudio::Fail;
+        assert_eq!(summary(&eval(&t, Some(&f), "eng", true)).0, Status::Violation);
+        assert!(!eval(&t, Some(&f), "eng", true).inferred);
+        // No mediaInfo at all: the same.
+        f.audio = None;
+        assert_eq!(summary(&eval(&t, Some(&f), "eng", true)).0, Status::Violation);
     }
 
     #[test]

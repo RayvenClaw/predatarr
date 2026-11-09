@@ -116,6 +116,9 @@ pub struct InstanceOut {
     /// The API key itself is never returned.
     pub api_key_set: bool,
     pub paused_reason: Option<String>,
+    /// With `paused_reason` `auth_failed`: when predatarr tries the key again (Unix seconds; 1 h,
+    /// 6 h, then 24 h after each refusal in a row). `null`: at the worker's next pass.
+    pub auth_retry_at: Option<i64>,
     pub version: Option<String>,
     pub settings: InstanceSettings,
     pub items: i64,
@@ -293,6 +296,7 @@ async fn to_out(st: &AppState, row: InstanceRow) -> Result<InstanceOut, ApiError
         allow_http: row.allow_http,
         enabled: row.enabled,
         api_key_set: !row.api_key_enc.is_empty(),
+        auth_retry_at: if row.paused_reason.as_deref() == Some("auth_failed") { row.auth_retry_at } else { None },
         paused_reason: row.paused_reason,
         version: row.version,
         settings,

@@ -56,7 +56,13 @@ function HeldLibrary({ inst }: { inst: Instance }) {
   return held ? <HeldAlert inst={inst} held={held} /> : null;
 }
 
-function HeldAlert({ inst, held }: { inst: Instance; held: { returned: number; stored: number } }) {
+function HeldAlert({
+  inst,
+  held,
+}: {
+  inst: Instance;
+  held: { returned: number; stored: number; lost_files?: number };
+}) {
   const qc = useQueryClient();
   const accept = useMutation({
     mutationFn: () =>
@@ -69,10 +75,17 @@ function HeldAlert({ inst, held }: { inst: Instance; held: { returned: number; s
   return (
     <Alert tone="warn" icon="!">
       <strong>The library was not updated</strong>
-      <span>
-        {app} returned {plural(held.returned, "item")}, was {formatCount(held.stored)}; not applied.
-        If the next sync returns the same, it is applied then.
-      </span>
+      {held.lost_files ? (
+        <span>
+          {app} reported {plural(held.lost_files, "file")} missing at once (a disk or mount gone?);
+          not applied. If the next sync returns the same, it is applied then.
+        </span>
+      ) : (
+        <span>
+          {app} returned {plural(held.returned, "item")}, was {formatCount(held.stored)}; not
+          applied. If the next sync returns the same, it is applied then.
+        </span>
+      )}
       <div className={ui.actions}>
         <Button size="sm" busy={accept.isPending} onClick={() => accept.mutate()}>
           Apply it now
@@ -96,6 +109,11 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
             ) : (
               "Edit the connection and enter the current key."
             )}
+          </span>
+          <span>
+            The stored key is tried again{" "}
+            {inst.auth_retry_at ? <RelTime at={inst.auth_retry_at} upcoming /> : "soon"}; the
+            instance resumes when it is accepted.
           </span>
         </Alert>
       )}
@@ -137,7 +155,9 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
             <span>
               {inst.health.gate_reason === "download_client"
                 ? "Automatic searches are held back until a download client works again."
-                : "Automatic searches are held back until it can search again."}
+                : inst.health.gate_reason === "import"
+                  ? "Automatic searches are held back until it can import again."
+                  : "Automatic searches are held back until it can search again."}
             </span>
           )}
         </Alert>

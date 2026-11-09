@@ -50,6 +50,11 @@ export const EVENTS: { kind: Kind; label: string }[] = [
   { kind: "integrity_failed", label: "The database integrity check found damage" },
   { kind: "disk_low", label: "Free disk space on the data volume is low" },
   { kind: "library_rotted", label: "A saved NZB is partly or wholly gone from Usenet" },
+  { kind: "instance_paused", label: "An instance refused the API key or stopped answering" },
+  { kind: "instance_back", label: "An instance accepted its key again or answers again" },
+  { kind: "indexer_disabled", label: "An indexer refused the credentials" },
+  { kind: "arr_health_gate", label: "An *arr's health list holds automatic searches back" },
+  { kind: "library_held", label: "A sync was not applied: far fewer items or many files gone" },
 ];
 
 const KIND_LABEL: Record<ChannelKind, string> = {
