@@ -158,7 +158,10 @@ function Providers({ status }: { status: Status }) {
                       <td>
                         {p.quota ? (
                           <>
-                            {formatBytes(p.quota.used_bytes)} of {formatBytes(p.quota.limit_bytes)}{" "}
+                            <span className={s.nowrap}>
+                              {formatBytes(p.quota.used_bytes)} of{" "}
+                              {formatBytes(p.quota.limit_bytes)}
+                            </span>{" "}
                             {p.quota.standing === "near" && <Chip tone="warn">Last resort</Chip>}
                             {p.quota.standing === "spent" && <Chip tone="warn">Used up</Chip>}
                           </>
@@ -166,7 +169,7 @@ function Providers({ status }: { status: Status }) {
                           "No quota"
                         )}
                       </td>
-                      <td>
+                      <td className={s.nowrap}>
                         <RelTime at={p.last_error_at} empty="None" />
                       </td>
                     </tr>

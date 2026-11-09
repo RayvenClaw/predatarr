@@ -1,9 +1,9 @@
 {
   "initialJs": 133000,
-  "initialCss": 8700,
+  "initialCss": 8900,
   "player": 260000,
   "iconLibrary": 175000,
   "largestPage": 30000,
   "totalJs": 1014000,
-  "totalCss": 46000
+  "totalCss": 47000
 }

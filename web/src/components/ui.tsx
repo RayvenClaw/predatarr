@@ -227,6 +227,31 @@ export function Table({ className, ...rest }: TableHTMLAttributes<HTMLTableEleme
 }
 
 /**
+ * Ref for a row that scrolls sideways (a tab strip): keeps `data-more` on it at `start`, `end` or
+ * `both`, the sides with more out of view, which fade there (styles.css), so a strip cut at the
+ * edge reads as "scroll" instead of a label cut in half.
+ */
+export function trackScrollCue(row: HTMLElement | null) {
+  if (!row) return;
+  const update = () => {
+    const start = row.scrollLeft > 1;
+    const end = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+    const more = start && end ? "both" : start ? "start" : end ? "end" : "";
+    if (more) row.dataset.more = more;
+    else delete row.dataset.more;
+  };
+  update();
+  const observer = new ResizeObserver(update);
+  observer.observe(row);
+  row.addEventListener("scroll", update, { passive: true });
+  return () => {
+    observer.disconnect();
+    row.removeEventListener("scroll", update);
+    delete row.dataset.more;
+  };
+}
+
+/**
  * Ref for a save bar that sticks to the bottom of the screen: keeps `--save-bar-h` on the bar's
  * parent at the bar's height, which the parent's other controls keep clear when focus scrolls
  * them into view (scroll-margin-bottom in the page's stylesheet). The bar wraps to two rows on a
@@ -409,11 +434,21 @@ export function useLateText(text: string) {
   return shown;
 }
 
-export function Loading({ label = "Loading…" }: { label?: string }) {
+/**
+ * A spinner and its words. `inline` is for one inside a card after other content: small and
+ * at the content's start edge, where the page-sized centred one left a wide empty block.
+ */
+export function Loading({
+  label = "Loading…",
+  inline = false,
+}: {
+  label?: string;
+  inline?: boolean;
+}) {
   const said = useLateText(label);
   return (
-    <div className={s.center}>
-      <Spinner large />
+    <div className={inline ? s.loadingInline : s.center}>
+      <Spinner large={!inline} />
       {/* Seen at once; heard from the status beside it once that is in place. */}
       <span aria-hidden="true">{label}</span>
       <span className="visually-hidden" role="status">

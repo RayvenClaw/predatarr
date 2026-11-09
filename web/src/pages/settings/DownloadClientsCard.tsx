@@ -315,7 +315,9 @@ function ClientRow({ c, onEdit }: { c: Client; onEdit: (c: Client) => void }) {
   });
   const last =
     c.last_error && (c.last_error_at ?? 0) >= (c.last_sent_at ?? 0) ? (
-      <Chip tone="danger">Failed: {c.last_error}</Chip>
+      <Chip tone="danger" wrap>
+        Failed: {c.last_error}
+      </Chip>
     ) : c.last_sent_at ? (
       <span>
         <Chip tone="ok">Sent</Chip> <RelTime at={c.last_sent_at} />
@@ -335,7 +337,7 @@ function ClientRow({ c, onEdit }: { c: Client; onEdit: (c: Client) => void }) {
         )}
       </td>
       <td>{KIND_LABEL[c.kind as ClientKind] ?? c.kind}</td>
-      <td>
+      <td className={s.address}>
         <code>{c.base_url}</code>
       </td>
       <td>{c.category ?? <span className={ui.hint}>Default</span>}</td>
@@ -347,7 +349,9 @@ function ClientRow({ c, onEdit }: { c: Client; onEdit: (c: Client) => void }) {
                 <Chip tone="ok">Works</Chip> {test.data.message}
               </span>
             ) : (
-              <Chip tone="danger">{test.data.message}</Chip>
+              <Chip tone="danger" wrap>
+                {test.data.message}
+              </Chip>
             )
           ) : (
             last

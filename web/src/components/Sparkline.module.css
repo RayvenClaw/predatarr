@@ -21,9 +21,10 @@
   --viz-3: #199e70;
 }
 
+/* 2px: at 1.5 the dashed and dotted series all but vanished on the dark card. */
 .spark polyline {
   fill: none;
-  stroke-width: 1.5;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;

@@ -16,6 +16,7 @@ import {
   Modal,
   Select,
   ui,
+  cx,
   Table,
 } from "../../components/ui";
 import { plural } from "../../lib/format";
@@ -676,7 +677,7 @@ function ConvertSetting() {
     );
   if (!q.data) return null;
   return (
-    <div>
+    <div className={s.section}>
       <Checkbox
         label="Convert XviD and DivX video to H.264"
         hint="Browsers cannot play these old files, so the server converts them while you watch. It uses about one CPU core per stream. Off: such releases are refused."
@@ -802,6 +803,7 @@ function LimitsSetting() {
   return (
     <form
       aria-label="Stream limits"
+      className={s.section}
       onSubmit={(e) => {
         e.preventDefault();
         if (!changed || !valid || save.isPending) return;
@@ -812,23 +814,25 @@ function LimitsSetting() {
         );
       }}
     >
-      <h3 className={ui.cardTitle}>Stream limits and caps</h3>
-      {parsed.map(({ l, error }) => (
-        <Field key={l.key} label={l.label} hint={l.hint} error={error}>
-          {(p) => (
-            <input
-              {...p}
-              className={ui.input}
-              type="number"
-              inputMode="numeric"
-              min={l.min}
-              max={l.max}
-              value={valueOf(l.key)}
-              onChange={(e) => setDraft({ ...draft, [l.key]: e.target.value })}
-            />
-          )}
-        </Field>
-      ))}
+      <h3 className={cx(ui.cardTitle, ui.flush)}>Stream limits and caps</h3>
+      <div className={s.limitFields}>
+        {parsed.map(({ l, error }) => (
+          <Field key={l.key} label={l.label} hint={l.hint} error={error}>
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                type="number"
+                inputMode="numeric"
+                min={l.min}
+                max={l.max}
+                value={valueOf(l.key)}
+                onChange={(e) => setDraft({ ...draft, [l.key]: e.target.value })}
+              />
+            )}
+          </Field>
+        ))}
+      </div>
       <div className={ui.actions}>
         <Button type="submit" variant="primary" busy={save.isPending} disabled={!changed || !valid}>
           Save limits

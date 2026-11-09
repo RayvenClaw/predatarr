@@ -230,9 +230,13 @@ export function CachePage() {
           {!!indexers.data?.length && (
             <ul className={cx(ui.list, ui.divided)}>
               {indexers.data.map((i) => (
-                <li key={i.id} className={ui.row}>
+                <li key={i.id}>
                   <span className={ui.rowMain}>
-                    <span className={ui.rowTitle}>{i.name}</span>
+                    {/* The state beside the name it belongs to, not at the far edge of the row. */}
+                    <span className={s.healthHead}>
+                      <span className={ui.rowTitle}>{i.name}</span>
+                      <HealthChip ix={i} />
+                    </span>
                     {i.queries_per_day ? (
                       <Progress
                         value={i.queries_unit === "day" ? i.queries_today : i.queries_used}
@@ -243,7 +247,6 @@ export function CachePage() {
                     <span>{usageText(i)}</span>
                     <HealthProblem ix={i} />
                   </span>
-                  <HealthChip ix={i} />
                 </li>
               ))}
             </ul>

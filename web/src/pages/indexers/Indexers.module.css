@@ -99,11 +99,16 @@
   overflow-wrap: anywhere;
 }
 
+/* The chart beside its words at every width: wrapping dropped it onto a line of its own on a phone,
+   a tall empty band above the text. The text wraps beside it instead. */
 .week {
   display: flex;
   gap: var(--sp-2);
-  flex-wrap: wrap;
   align-items: center;
+}
+
+.week > :last-child {
+  min-width: 0;
 }
 
 /* A part of a card set off from the one above it. */
@@ -157,4 +162,12 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+}
+
+/* Cache and health: an indexer's name with its state chip right after it. */
+.healthHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
 }

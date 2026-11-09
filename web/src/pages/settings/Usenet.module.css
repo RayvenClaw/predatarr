@@ -34,8 +34,16 @@
   gap: var(--sp-1);
 }
 
+/* As wide as one column of the stream limits above, so its hint fits on a line or two instead of
+   wrapping in a 14rem strip beside empty space. */
 .speed {
-  max-width: 14rem;
+  max-width: calc((100% - var(--sp-4)) / 2);
+}
+
+@media (max-width: 639px) {
+  .speed {
+    max-width: none;
+  }
 }
 
 .num {
@@ -47,4 +55,40 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
+}
+
+/* In a table a row's buttons stay on one line: wrapping stacked Test, Edit and Delete one per
+   line while the address and "used by" columns had room to wrap instead. A phone's row card
+   has the width to wrap them. */
+@media (min-width: 640px) {
+  td > .rowActions {
+    flex-wrap: nowrap;
+  }
+}
+
+/* The conversion switches and the stream limits under the providers table: parted from it and
+   from each other, their fields spaced like the retention fields on the Data page. */
+.section {
+  display: grid;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+}
+
+.limitFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--sp-3) var(--sp-4);
+  align-items: start;
+}
+
+/* An address or server is one long word: it breaks anywhere rather than push the row's buttons
+   out of a 1280 px window (download clients, notifications). Doubled to outrank the shared
+   table's `overflow-wrap: break-word`, which lets a column shrink no narrower than the word. */
+td.address.address {
+  overflow-wrap: anywhere;
+  min-width: 8rem;
+}
+
+.nowrap {
+  white-space: nowrap;
 }

@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ShownError } from "../../api/client";
@@ -8,6 +8,7 @@ import type { Ready, Supported } from "./codec";
 import { savePosition } from "./resume";
 import { progress } from "./steps.fixture";
 import type { StreamInfo } from "./stream";
+import { StreamDetails } from "./StreamSteps";
 import { LibraryWatchPage, WatchPage } from "./WatchPage";
 
 // The page hands the playing part to the player (Player.test.tsx covers that one); here it is a
@@ -966,5 +967,26 @@ describe("the subtitle tuner", () => {
     setup();
     await player();
     expect(tuner()).not.toBeNull();
+  });
+});
+
+describe("about this stream", () => {
+  it("says None for audio when the only tracks listed are conversions", () => {
+    const converted = {
+      index: 2,
+      codec: "flac",
+      language: "eng",
+      name: "",
+      channels: 2,
+      sample_rate: 48_000,
+      default: false,
+      converted_from: 1,
+    };
+    const shown = info("ready", ready({ audio: [converted] }));
+    // The details show once the NZB is read.
+    shown.progress = progress({ nzb: { files: 1, articles: 10 } as StreamInfo["progress"]["nzb"] });
+    render(<StreamDetails info={shown} />);
+    const audio = screen.getByText("Audio", { selector: "dt" });
+    expect(audio.nextElementSibling?.textContent).toBe("None");
   });
 });

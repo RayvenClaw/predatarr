@@ -70,7 +70,9 @@ export function usageText(
     | "grabs_used"
   >,
 ): string {
-  const of = (limit: number | null | undefined) => (limit ? ` of ${formatCount(limit)}` : "");
+  // "12 of 100" holds together (no-break spaces): a narrow line left the 100 alone below.
+  const of = (limit: number | null | undefined) =>
+    limit ? `\u00a0of\u00a0${formatCount(limit)}` : "";
   const searches = ix.queries_unit === "day" ? ix.queries_today : ix.queries_used;
   const downloads = ix.grabs_unit === "day" ? ix.grabs_today : ix.grabs_used;
   if (ix.queries_unit === "day" && ix.grabs_unit === "day") {

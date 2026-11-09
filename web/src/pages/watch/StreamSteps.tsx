@@ -69,6 +69,8 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
   const r = info.ready;
   if (!p.nzb && !p.file && p.providers.length === 0) return null;
   const gaps = r ? r.missing_articles + r.unavailable_articles : 0;
+  // The file's own tracks: one the server converted lists under the track it came from.
+  const sources = r?.audio.filter((a) => a.converted_from == null) ?? [];
   return (
     <details className={s.panel} open>
       <summary>About this stream</summary>
@@ -98,16 +100,14 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
             <Fact label="Length">{formatDuration(r.duration_ms / 1000)}</Fact>
             <Fact label="Bitrate">{(r.health.bitrate_mbps * 8).toFixed(1)} Mbit/s on average</Fact>
             <Fact label="Audio">
-              {r.audio.length === 0
+              {sources.length === 0
                 ? "None"
-                : r.audio
-                    .filter((a) => a.converted_from == null)
-                    .map((a) => (
-                      <span key={a.index} className={s.factLine}>
-                        {audioLabel(a)}
-                        {a.sample_rate > 0 && ` · ${(a.sample_rate / 1000).toFixed(1)} kHz`}
-                      </span>
-                    ))}
+                : sources.map((a) => (
+                    <span key={a.index} className={s.factLine}>
+                      {audioLabel(a)}
+                      {a.sample_rate > 0 && ` · ${(a.sample_rate / 1000).toFixed(1)} kHz`}
+                    </span>
+                  ))}
             </Fact>
             <Fact label="Subtitles">
               {r.subtitles.length === 0

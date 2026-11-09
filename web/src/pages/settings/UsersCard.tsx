@@ -180,8 +180,12 @@ export function UsersCard() {
             <thead>
               <tr>
                 <th scope="col">User</th>
-                <th scope="col">Last sign-in</th>
-                <th scope="col">Two-factor</th>
+                <th scope="col" className={s.nowrap}>
+                  Last sign-in
+                </th>
+                <th scope="col" className={s.nowrap}>
+                  Two-factor
+                </th>
                 <th scope="col">Sessions</th>
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>

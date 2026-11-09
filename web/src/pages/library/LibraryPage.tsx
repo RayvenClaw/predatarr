@@ -290,7 +290,7 @@ export function LibraryPage() {
       .map((p): [string, string] => [String(p.id), `${p.name} (${formatCount(p.count)})`]),
   ];
   const statusOptions: [string, string][] = [
-    ["", "Any release status"],
+    ["", "Any status"],
     ...(fc?.statuses ?? []).map((st): [string, string] => [
       st.value,
       `${statusLabel(st.value)} (${formatCount(st.count)})`,
@@ -344,7 +344,7 @@ export function LibraryPage() {
             value={f.media}
             onChange={(v) => set("media", v)}
             options={[
-              ["", "Movies and series"],
+              ["", "Any type"],
               ["movie", `Movies${fc ? ` (${formatCount(fc.movies)})` : ""}`],
               ["series", `Series${fc ? ` (${formatCount(fc.series)})` : ""}`],
             ]}

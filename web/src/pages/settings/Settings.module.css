@@ -166,11 +166,26 @@ dialog .form {
   margin-top: var(--sp-4);
 }
 
+/* One label width for every list of facts: a card holds several in a row (status, system, log
+   level), and each sized to its own longest label put the values at three different edges.
+   Baseline, so a label lines up with the text of a value that holds a button. */
 .facts {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: 12rem minmax(0, 1fr);
   gap: var(--sp-1) var(--sp-4);
+  align-items: baseline;
   margin: 0;
+}
+
+.facts + .facts {
+  margin-top: var(--sp-1);
+}
+
+@media (max-width: 639px) {
+  .facts {
+    grid-template-columns: 8.5rem minmax(0, 1fr);
+    gap: var(--sp-1) var(--sp-3);
+  }
 }
 
 .facts dt {
@@ -292,12 +307,14 @@ dialog .form {
     gap: var(--sp-3);
   }
 
+  /* Room above and below for a link's focus ring, which the scrolling row would clip. */
   .nav {
     position: static;
     display: flex;
     gap: var(--sp-1);
     max-height: none;
     overflow-x: auto;
+    padding-block: 3px;
   }
 
   .navGroup {
@@ -312,4 +329,8 @@ dialog .form {
 .subTitle {
   margin: var(--sp-4) 0 var(--sp-2);
   font-size: 1rem;
+}
+
+.snapshotList {
+  margin-top: var(--sp-3);
 }

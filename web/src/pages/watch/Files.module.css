@@ -96,13 +96,6 @@
   text-align: center;
 }
 
-.pictureNav {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  margin-top: var(--sp-2);
-}
-
 /* A book: plain text in the reader's own typography, whatever the publisher wrote. */
 .book {
   display: grid;

@@ -9,10 +9,19 @@
   white-space: nowrap;
 }
 
-/* A phone's card is narrower than the longest state ("Not answering, next try in 30 s"): there the
-   chip wraps; in the table it stays on one line, which scrolls instead. */
+/* The longest state ("Not answering, next try in 30 s") wraps onto a second line rather than push
+   the table past its card; the floor keeps it from squeezing to a word per line. A provider's
+   data ("1.4 GB of 1.4 GB") and last problem stay whole. */
+.state {
+  min-width: 11rem;
+}
+
+.state > * {
+  white-space: normal;
+}
+
 @media (max-width: 639px) {
-  .state > * {
-    white-space: normal;
+  .state {
+    min-width: 0;
   }
 }

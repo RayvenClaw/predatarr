@@ -276,7 +276,8 @@ function SourcesCard() {
                   </td>
                   <td>
                     {h.last_error ? (
-                      <Chip tone={failing ? "danger" : "neutral"}>
+                      // Wraps: the side column has no room for a sideways scroll.
+                      <Chip tone={failing ? "danger" : "neutral"} wrap>
                         {label(SOURCE_ERROR_LABEL, h.last_error)} · <RelTime at={h.last_error_at} />
                       </Chip>
                     ) : (
@@ -346,20 +347,23 @@ function RuleRow({
               {d.action === "add" ? "Adds automatically" : "Proposes"}
             </Chip>
             {!d.enabled && <Chip tone="neutral">Disabled</Chip>}
-            <Button size="sm" onClick={onEdit} aria-label={`Edit ${d.name}`}>
-              Edit
-            </Button>
-            <Confirm
-              trigger={
-                <Button size="sm" variant="danger" aria-label={`Delete ${d.name}`}>
-                  Delete
-                </Button>
-              }
-              title={`Delete “${d.name}”?`}
-              description={`What it matched stays as it is; nothing in ${d.kind === "radarr" ? "Radarr" : "Sonarr"} changes.`}
-              confirmLabel="Delete rule"
-              onConfirm={() => del.mutateAsync(rule.id)}
-            />
+            {/* Edit and Delete wrap together: one by one, Delete ended alone on a phone's line. */}
+            <span className={s.ruleButtons}>
+              <Button size="sm" onClick={onEdit} aria-label={`Edit ${d.name}`}>
+                Edit
+              </Button>
+              <Confirm
+                trigger={
+                  <Button size="sm" variant="danger" aria-label={`Delete ${d.name}`}>
+                    Delete
+                  </Button>
+                }
+                title={`Delete “${d.name}”?`}
+                description={`What it matched stays as it is; nothing in ${d.kind === "radarr" ? "Radarr" : "Sonarr"} changes.`}
+                confirmLabel="Delete rule"
+                onConfirm={() => del.mutateAsync(rule.id)}
+              />
+            </span>
           </div>
         </div>
       </Card>

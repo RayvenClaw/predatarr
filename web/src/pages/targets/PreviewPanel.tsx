@@ -80,7 +80,8 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
         {(p) => <InstanceSelect {...p} value={instanceId} onChange={setInstanceId} />}
       </Field>
 
-      <div className={s.previewBody}>
+      {/* A scrolling region takes focus, so the keyboard can scroll it too. */}
+      <div className={s.previewBody} tabIndex={0} role="region" aria-label="Preview results">
         {!valid && <p className={ui.muted}>Fix the highlighted problems to see the preview.</p>}
         {valid && preview.isError && (
           <p className={ui.errorText}>

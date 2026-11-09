@@ -32,6 +32,7 @@ import {
   ui,
   useDiscardQuestion,
   Table,
+  trackScrollCue,
 } from "../../components/ui";
 import { formatDateTime, NO_VALUE, plural } from "../../lib/format";
 import { useDirtyGuard } from "../../lib/hooks";
@@ -280,8 +281,12 @@ function SessionsCard() {
               <tr>
                 <th scope="col">User</th>
                 <th scope="col">Device</th>
-                <th scope="col">Signed in</th>
-                <th scope="col">Last seen</th>
+                <th scope="col" className={s.nowrap}>
+                  Signed in
+                </th>
+                <th scope="col" className={s.nowrap}>
+                  Last seen
+                </th>
                 <th scope="col">Expires</th>
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
@@ -654,7 +659,9 @@ function KeysCard({ kind }: { kind: KeyKind }) {
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Created</th>
-                <th scope="col">Last used</th>
+                <th scope="col" className={s.nowrap}>
+                  Last used
+                </th>
                 {kind.options && <th scope="col">Expires</th>}
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
@@ -668,12 +675,13 @@ function KeysCard({ kind }: { kind: KeyKind }) {
                     {k.name}
                     {k.scope === "read" && kind.options && " (read-only)"}
                   </td>
-                  <td>{formatDateTime(k.created_at)}</td>
+                  {/* A date and its time on one line: the name column wraps instead. */}
+                  <td className={s.nowrap}>{formatDateTime(k.created_at)}</td>
                   <td>
                     <RelTime at={k.last_used_at} />
                   </td>
                   {kind.options && (
-                    <td>
+                    <td className={s.nowrap}>
                       {k.expires_at
                         ? k.expired
                           ? "Expired"
@@ -884,13 +892,30 @@ function SettingsGroupPage({ group }: { group: SettingsGroup }) {
   const { hash } = useLocation();
   const kind = me.data?.kind;
   const shown = (section: Section) => !section.localOnly || kind === "user";
+  // On a phone the groups are one row that scrolls sideways: bring the open one into it.
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const row = nav.current;
+    const at = row?.querySelector<HTMLElement>("[aria-current=page]");
+    if (!row || !at || row.scrollWidth <= row.clientWidth) return;
+    const left = at.offsetLeft - row.offsetLeft;
+    if (left < row.scrollLeft || left + at.offsetWidth > row.scrollLeft + row.clientWidth)
+      row.scrollLeft = left - (row.clientWidth - at.offsetWidth) / 2;
+  }, [group.id]);
 
   return (
     <>
       <PageHeader title="Settings" description={group.description} />
       <div className={s.frame}>
         <div className={s.layout}>
-          <nav aria-label="Settings sections" className={s.nav}>
+          <nav
+            aria-label="Settings sections"
+            className={s.nav}
+            ref={(el) => {
+              nav.current = el;
+              return trackScrollCue(el);
+            }}
+          >
             {SETTINGS_GROUPS.map((g) => (
               <div key={g.id} className={s.navGroup}>
                 <Link

@@ -2642,7 +2642,10 @@ describe("limit units", () => {
       grabs_unit: "day",
       grabs_used: 3,
     };
-    expect(usageText(base)).toBe("Today: 12 of 100 searches · 3 of 5 downloads");
+    // No-break spaces keep a count and its limit on one line.
+    expect(usageText(base)).toBe(
+      "Today: 12\u00a0of\u00a0100 searches · 3\u00a0of\u00a05 downloads",
+    );
     expect(
       usageText({
         ...base,
@@ -2651,7 +2654,9 @@ describe("limit units", () => {
         grabs_unit: "rolling",
         grabs_used: 4,
       }),
-    ).toBe("Searches this hour: 7 of 100 · downloads in the last 24 hours: 4 of 5");
+    ).toBe(
+      "Searches this hour: 7\u00a0of\u00a0100 · downloads in the last 24 hours: 4\u00a0of\u00a05",
+    );
   });
 
   it("sends the units and the choice to keep to the reported limits", async () => {

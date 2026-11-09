@@ -26,9 +26,11 @@ function BlockRow({ block, instanceId }: { block: Block; instanceId: number }) {
   });
   const title = block.title ?? `${block.kind === "movie" ? "Movie" : "Series"} ${block.arr_id}`;
   return (
-    <li>
-      <strong>{block.release_group}</strong> for {title}: left out after{" "}
-      {plural(block.imports, "import")}, until <RelTime at={block.expires_at} upcoming />.{" "}
+    <li className={s.holdRow}>
+      <span>
+        <strong>{block.release_group}</strong> for {title}: left out after{" "}
+        {plural(block.imports, "import")}, until <RelTime at={block.expires_at} upcoming />.
+      </span>
       <Button
         size="sm"
         aria-label={`Allow ${block.release_group} again for ${title}`}
@@ -94,16 +96,18 @@ function IgnoreRow({ ignore }: { ignore: SeriesIgnore }) {
   });
   const title = ignore.title ?? `Series ${ignore.series_arr_id}`;
   return (
-    <li>
-      <strong>{title}</strong>: {plural(ignore.episodes, "episode")} now, later ones too,{" "}
-      {ignore.until ? (
-        <>
-          until <RelTime at={ignore.until} upcoming />
-        </>
-      ) : (
-        "for good"
-      )}
-      {ignore.reason ? ` · ${ignore.reason}` : ""}.{" "}
+    <li className={s.holdRow}>
+      <span>
+        <strong>{title}</strong>: {plural(ignore.episodes, "episode")} now, later ones too,{" "}
+        {ignore.until ? (
+          <>
+            until <RelTime at={ignore.until} upcoming />
+          </>
+        ) : (
+          "for good"
+        )}
+        {ignore.reason ? ` · ${ignore.reason}` : ""}.
+      </span>
       <Button
         size="sm"
         aria-label={`Unignore ${title}`}

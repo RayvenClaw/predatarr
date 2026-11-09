@@ -81,9 +81,13 @@ export function SystemDetails({ status }: { status: Status }) {
           <thead>
             <tr>
               <th scope="col">Job</th>
-              <th scope="col">Last run</th>
+              <th scope="col" className={s.nowrap}>
+                Last run
+              </th>
               <th scope="col">Result</th>
-              <th scope="col">Next run</th>
+              <th scope="col" className={s.nowrap}>
+                Next run
+              </th>
               <th scope="col">
                 <span className="visually-hidden">Run now</span>
               </th>
@@ -104,6 +108,7 @@ export function SystemDetails({ status }: { status: Status }) {
                 <td>
                   {j.can_run && (
                     <Button
+                      size="sm"
                       onClick={() => run.mutate(j.id)}
                       disabled={run.isPending || j.running}
                       aria-label={`Run ${j.title}${j.subject ? ` for ${j.subject}` : ""} now`}

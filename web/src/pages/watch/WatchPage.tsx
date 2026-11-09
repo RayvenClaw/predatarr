@@ -225,7 +225,7 @@ function Preparing({ info }: { info: StreamInfo }) {
     <>
       <Card>
         <StreamSteps info={info} library={library} browser={NO_BROWSER} />
-        <Loading label="Preparing the stream…" />
+        <Loading label="Preparing the stream…" inline />
       </Card>
       <StreamDetails info={info} />
     </>

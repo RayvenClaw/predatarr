@@ -18,6 +18,18 @@
   font-size: var(--fs-lg);
 }
 
+/* A phone: the box keeps the whole row, so its hint is not cut to "Title, release name,", and
+   the button goes under it at the same width. */
+@media (max-width: 639px) {
+  .queryRow {
+    flex-wrap: wrap;
+  }
+
+  .queryRow > button {
+    flex: 1 1 100%;
+  }
+}
+
 .short {
   width: 4.5rem;
 }

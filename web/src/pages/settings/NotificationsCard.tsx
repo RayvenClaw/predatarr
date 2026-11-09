@@ -189,7 +189,9 @@ function Outcome({ result }: { result: TestResult }) {
       <Chip tone="ok">Sent</Chip> {result.message}
     </span>
   ) : (
-    <Chip tone="danger">{result.message}</Chip>
+    <Chip tone="danger" wrap>
+      {result.message}
+    </Chip>
   );
 }
 
@@ -456,7 +458,9 @@ function ChannelRow({ c, onEdit }: { c: Channel; onEdit: (c: Channel) => void })
   });
   const last =
     c.last_error && (c.last_error_at ?? 0) >= (c.last_sent_at ?? 0) ? (
-      <Chip tone="danger">Failed: {c.last_error}</Chip>
+      <Chip tone="danger" wrap>
+        Failed: {c.last_error}
+      </Chip>
     ) : c.last_sent_at ? (
       <span>
         <Chip tone="ok">Sent</Chip> <RelTime at={c.last_sent_at} />
@@ -476,10 +480,10 @@ function ChannelRow({ c, onEdit }: { c: Channel; onEdit: (c: Channel) => void })
         )}
       </td>
       <td>{KIND_LABEL[c.kind as ChannelKind] ?? c.kind}</td>
-      <td>
+      <td className={s.address}>
         <code>{c.summary}</code>
       </td>
-      <td>
+      <td className={s.nowrap}>
         {c.events.length} of {EVENTS.length}
       </td>
       <td>

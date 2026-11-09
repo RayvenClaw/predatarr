@@ -348,9 +348,8 @@ describe("starting a search", () => {
     fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "show" } });
     const button = within(form()).getByRole("button", { name: "Search" });
     expect((button as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.change(within(form()).getByRole("combobox", { name: "Search as" }), {
-      target: { value: "tv" },
-    });
+    fireEvent.click(within(form()).getByRole("button", { name: /^Search as: Anything/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "TV" }));
     fireEvent.change(within(form()).getByRole("textbox", { name: "Season" }), {
       target: { value: "2x" },
     });

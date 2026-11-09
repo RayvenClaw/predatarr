@@ -11,7 +11,6 @@ import {
   ErrorState,
   ErrorText,
   PageHeader,
-  Select,
   Skeleton,
   Skeletons,
   ui,
@@ -263,16 +262,31 @@ export function SearchPage() {
             </Button>
           </div>
           <div className={ui.toolbar}>
-            <label className={ui.inline}>
-              <span>Search as</span>
-              <Select value={kind} onChange={(e) => setKind(e.target.value as SearchIn["kind"])}>
-                {KINDS.map((k) => (
-                  <option key={k.value} value={k.value}>
-                    {k.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
+            {/* A menu like the indexer and category ones beside it, not a native select with its
+                own size, font and arrow on every platform. */}
+            <Menu
+              button={{
+                size: "sm",
+                className: kind !== "search" ? ui.activeFilter : undefined,
+                children: (
+                  <>
+                    Search as: {KINDS.find((k) => k.value === kind)?.label}
+                    <span aria-hidden="true">▾</span>
+                  </>
+                ),
+              }}
+            >
+              {KINDS.map((k) => (
+                <MenuItem
+                  key={k.value}
+                  type="radio"
+                  checked={kind === k.value}
+                  onSelect={() => setKind(k.value)}
+                >
+                  {k.label}
+                </MenuItem>
+              ))}
+            </Menu>
             {tv && (
               <>
                 <label className={ui.inline}>

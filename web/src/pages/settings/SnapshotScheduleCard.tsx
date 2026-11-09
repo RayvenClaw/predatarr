@@ -16,6 +16,7 @@ import {
   RelTime,
   ui,
   Table,
+  cx,
 } from "../../components/ui";
 import { useClock } from "../../lib/clock";
 import { formatBytes, formatDateTime } from "../../lib/format";
@@ -327,7 +328,8 @@ function Snapshots({ data }: { data: Out }) {
       {data.snapshots.length === 0 ? (
         <p className={ui.hint}>No snapshot has been written yet.</p>
       ) : (
-        <div className={ui.tableWrap}>
+        // Parted from the button row above, which otherwise touched its header.
+        <div className={cx(ui.tableWrap, s.snapshotList)}>
           <Table aria-label="Snapshots">
             <thead>
               <tr>

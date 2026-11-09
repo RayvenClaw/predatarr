@@ -222,22 +222,36 @@
   );
 }
 
+/* Sticky beside the editor: the heading and the instance stay put and only the results scroll,
+   so the card never ends in the middle of a sample with nothing to say there is more. */
 .preview {
   position: sticky;
   top: var(--sp-4);
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-3);
   max-height: calc(100dvh - 2rem);
-  overflow-y: auto;
 }
 
 .previewTitle {
   font-size: var(--fs-lg);
 }
 
+/* A shade at the edge with more out of view, as on wide tables: the covers scroll with the
+   content and hide the shade at each end. */
 .previewBody {
   display: grid;
   gap: var(--sp-3);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background:
+    linear-gradient(var(--surface) 30%, transparent) center top / 100% 2rem no-repeat local,
+    linear-gradient(transparent, var(--surface) 70%) center bottom / 100% 2rem no-repeat local,
+    linear-gradient(color-mix(in srgb, var(--text) 14%, transparent), transparent) center top / 100%
+      0.75rem no-repeat scroll,
+    linear-gradient(transparent, color-mix(in srgb, var(--text) 14%, transparent)) center bottom /
+      100% 0.75rem no-repeat scroll;
 }
 
 .showAll {
@@ -311,6 +325,10 @@
   .preview {
     position: static;
     max-height: none;
+  }
+
+  .previewBody {
+    overflow-y: visible;
   }
 }
 

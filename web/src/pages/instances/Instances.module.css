@@ -273,3 +273,22 @@
   border: 1px dashed var(--border-strong);
   border-radius: var(--radius);
 }
+
+/* A held group or ignored series: its sentence, and the button that undoes it at the row's end
+   rather than inside the text, where it made its line taller than the others. */
+.holdRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.holdRow > span {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+.holdRow > :last-child:not(button) {
+  flex-basis: 100%;
+}

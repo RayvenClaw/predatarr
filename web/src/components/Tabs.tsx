@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { cx, ui as s } from "./ui";
+import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { cx, trackScrollCue, ui as s } from "./ui";
 
 export interface TabItem<T extends string> {
   value: T;
@@ -30,7 +30,11 @@ export function Tabs<T extends string>({
   panelClassName?: string;
 }) {
   const id = useId();
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement | null>(null);
+  const listRef = useCallback((el: HTMLDivElement | null) => {
+    list.current = el;
+    return trackScrollCue(el);
+  }, []);
   // Tabs shown so far: a kept-mounted panel mounts on its first visit, not with the page.
   const [seen, setSeen] = useState<ReadonlySet<T>>(() => new Set([value]));
   if (!seen.has(value)) setSeen(new Set(seen).add(value));
@@ -50,7 +54,7 @@ export function Tabs<T extends string>({
 
   return (
     <>
-      <div className={s.tabs} role="tablist" aria-label={label} ref={list} onKeyDown={onKeyDown}>
+      <div className={s.tabs} role="tablist" aria-label={label} ref={listRef} onKeyDown={onKeyDown}>
         {tabs.map((t) => (
           <button
             key={t.value}

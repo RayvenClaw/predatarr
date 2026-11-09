@@ -69,6 +69,18 @@
   background: var(--danger-bg);
 }
 
+/* A disabled main or danger action drops its colour instead of fading it: the faded accent left
+   its label near 2.5:1 on its own fill, unreadable in the dark theme. Muted text on the sunken
+   fill reads as "not now" in both themes and stays legible. */
+.primary:is(:disabled, [aria-disabled="true"]),
+.danger:is(:disabled, [aria-disabled="true"]) {
+  opacity: 1;
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
 .ghost {
   background: transparent;
   border-color: transparent;
@@ -324,6 +336,14 @@ textarea.input {
   to {
     transform: rotate(360deg);
   }
+}
+
+.loadingInline {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
 }
 
 .center {
@@ -732,9 +752,13 @@ textarea.input {
   gap: var(--sp-3);
 }
 
+/* Label, figure and note each take one row shared by the tiles beside them, so a label that
+   wraps onto two lines does not push its figure below its neighbours'. */
 .tile {
   min-width: 0;
   display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
   align-content: start;
   gap: var(--sp-1);
   padding: var(--sp-4);
@@ -879,9 +903,10 @@ textarea.input {
   min-width: 0;
 }
 
-/* A visible label needs a wider column than a select alone. */
+/* A visible label needs a wider column than a select alone. 11rem, not 12: the request log's five
+   filters then fill one row of a laptop's page, where 12 left "Asked by" alone on a second. */
 .filterGridLabelled {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
 }
 
 .toolbarEnd {
@@ -1426,4 +1451,10 @@ textarea.input {
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* A number column's heading may wrap: kept on one line, "Results per search" over a one-digit
+   column pushed an eleven-column table past its card. The numbers themselves stay whole. */
+.table thead th.num {
+  white-space: normal;
 }
