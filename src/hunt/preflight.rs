@@ -16,6 +16,14 @@ pub const UPGRADES_DISABLED: &str = "upgrades_disabled";
 pub const PROFILE_IGNORES_LANGUAGE: &str = "profile_ignores_language";
 pub const CUTOFF_BELOW_TARGET: &str = "cutoff_below_target";
 pub const EXTRAS_NOT_IMPORTED: &str = "extras_not_imported";
+/// "Analyse video files" is off in the *arr: files never get mediaInfo, so their languages stay
+/// unknown and a rescan cannot help (warning only).
+pub const MEDIA_INFO_OFF: &str = "media_info_off";
+
+/// Whether the *arr's media management says it does not analyse video files.
+pub fn media_info_off(media: Option<&crate::arr::models::MediaManagement>) -> bool {
+    media.and_then(|m| m.enable_media_info) == Some(false)
+}
 pub const PROFILE_LANGUAGE_REJECTS: &str = "profile_language_rejects";
 pub const NO_DUB: &str = "no_dub";
 /// A release in the wanted language was seen, but the item's own profile refuses every one
@@ -68,6 +76,11 @@ pub fn fix_text(reason: &str) -> &'static str {
         EXTRAS_NOT_IMPORTED => {
             "Turn on \"Import Extra Files\" in Media Management and list your subtitle extensions (e.g. srt)."
         }
+        MEDIA_INFO_OFF => {
+            "Turn on \"Analyse video files\" in Settings → Media Management (shown with Show Advanced), then rescan \
+             the library: without it the *arr reads no audio or subtitle languages, so files stay unknown and \
+             rescans cannot help."
+        }
         _ => "See the instance's preflight matrix.",
     }
 }
@@ -83,6 +96,8 @@ pub struct Preflight {
     /// *arr language id → predatarr language.
     arr_langs: HashMap<i64, Lang>,
     extras_ok: bool,
+    /// The *arr does not analyse video files ([`MEDIA_INFO_OFF`]).
+    media_info_off: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -137,6 +152,7 @@ impl Preflight {
             lang_ids,
             arr_langs,
             extras_ok,
+            media_info_off: media_info_off(meta.media.as_ref()),
         }
     }
 
@@ -241,6 +257,11 @@ impl Preflight {
         if fixable { None } else { first_reason }
     }
 
+    /// Whether the *arr does not analyse video files.
+    pub fn media_info_off(&self) -> bool {
+        self.media_info_off
+    }
+
     pub fn warnings(&self, target: &TargetDef, finding_kinds: u8) -> Vec<&'static str> {
         if self.loaded && !self.extras_ok && finding_kinds & kinds::SUBTITLE != 0 && target.wants_external_subs() {
             vec![EXTRAS_NOT_IMPORTED]
@@ -331,6 +352,9 @@ impl Preflight {
         if self.loaded && wants_external && !self.extras_ok {
             warnings.push(EXTRAS_NOT_IMPORTED.to_owned());
         }
+        if self.loaded && self.media_info_off {
+            warnings.push(MEDIA_INFO_OFF.to_owned());
+        }
         PreflightReport { loaded: self.loaded, rows, warnings }
     }
 }
@@ -362,7 +386,12 @@ mod tests {
             profiles: vec![profile],
             custom_formats: vec![cf],
             tags: vec![],
-            media: Some(MediaManagement { import_extra_files: import_extras, extra_file_extensions: "srt,nfo".into() }),
+            media: Some(MediaManagement {
+                import_extra_files: import_extras,
+                extra_file_extensions: "srt,nfo".into(),
+                enable_media_info: None,
+                rescan_after_refresh: None,
+            }),
         }
     }
 
@@ -472,5 +501,27 @@ mod tests {
         assert_eq!(report.warnings, [EXTRAS_NOT_IMPORTED]);
         // Profiles with no items are left out.
         assert!(p.report(&[Lang::parse("deu").unwrap()], &HashMap::new(), false).rows.is_empty());
+    }
+
+    #[test]
+    fn analysis_off_in_the_arr_is_reported_with_its_fix() {
+        // As Radarr and Sonarr answer `GET /api/v3/config/mediamanagement` (fields trimmed).
+        let read = |json: serde_json::Value| serde_json::from_value::<MediaManagement>(json).unwrap();
+        let off = read(serde_json::json!({ "importExtraFiles": true, "extraFileExtensions": "srt",
+                                           "enableMediaInfo": false, "rescanAfterRefresh": "always" }));
+        let on = read(serde_json::json!({ "enableMediaInfo": true }));
+        let unsaid = read(serde_json::json!({}));
+        assert!(media_info_off(Some(&off)));
+        assert!(!media_info_off(Some(&on)) && !media_info_off(Some(&unsaid)) && !media_info_off(None));
+
+        let mut m = meta(true, 100, 200, true);
+        m.media = Some(off);
+        let p = Preflight::new(&m);
+        assert!(p.media_info_off());
+        let report = p.report(&[Lang::parse("deu").unwrap()], &HashMap::from([(1, 1)]), false);
+        assert_eq!(report.warnings, [MEDIA_INFO_OFF]);
+        assert!(fix_text(MEDIA_INFO_OFF).contains("Analyse video files"));
+        let report = Preflight::new(&meta(true, 100, 200, true)).report(&[], &HashMap::new(), false);
+        assert!(report.warnings.is_empty());
     }
 }

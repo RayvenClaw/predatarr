@@ -2593,6 +2593,25 @@ describe("Fix extra files", () => {
   });
 });
 
+describe("preflight warnings", () => {
+  it("says when the *arr does not analyse video files, and how to fix it", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: ["media_info_off"], rows: [] },
+      },
+      "GET /instances/{id}/formats": { status: 404, body: apiError("not_found") },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    expect(await screen.findByText("The *arr does not analyse video files")).toBeTruthy();
+    expect(screen.getByText(/turn on "Analyse video files" in Media Management/)).toBeTruthy();
+  });
+});
+
 describe("extra files fix", () => {
   it("asks before undoing the fix in Radarr", async () => {
     const api = mockApi({

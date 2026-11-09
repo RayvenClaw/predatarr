@@ -898,12 +898,17 @@ pub async fn plan(
     // Outside the schedule window only what a person asked for goes out (SPEC §5.6).
     let open = settings.hunting_allowed(now);
 
-    // Rescans for items without mediaInfo.
+    // Rescans for items without mediaInfo. While the *arr does not analyse video files a rescan
+    // brings none, so only the ones a person asked for go out (SPEC §6.2, `media_info_off`).
+    let analysis_off = db::get_cache(&deps.db, inst.id)
+        .await?
+        .and_then(|c| serde_json::from_str::<crate::arr::models::MediaManagement>(&c.media_mgmt_json).ok())
+        .is_some_and(|m| super::preflight::media_info_off(Some(&m)));
     let mut seen_series = HashSet::new();
     for r in
         hdb::rescan_candidates(&deps.db, inst.id, now, RESCAN_INTERVAL).await?.into_iter().take(RESCANS_PER_CYCLE * 20)
     {
-        if !open && !r.requested {
+        if (!open || analysis_off) && !r.requested {
             continue;
         }
         let spec = match (kind, r.series_arr_id) {

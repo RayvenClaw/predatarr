@@ -1431,6 +1431,42 @@ async fn requested_rescans_are_manual_and_cost_no_units() {
     assert_eq!(hdb::units_since(&h.app.state.db, h.id, 0).await.unwrap(), 0);
 }
 
+#[tokio::test]
+async fn no_automatic_rescan_while_the_arr_does_not_analyse_files() {
+    let mut h = Hunt::new(json!({ "batch_missing": 0, "batch_upgrade": 0 })).await;
+    let db = h.app.state.db.clone();
+    let french = h.item("French").await;
+    sqlx::query("UPDATE finding SET media_info_missing = 1 WHERE item_id = ?").bind(french).execute(&db).await.unwrap();
+    let analysis = |on: bool| {
+        let db = db.clone();
+        async move {
+            sqlx::query("UPDATE arr_cache SET media_mgmt_json = ?")
+                .bind(json!({ "importExtraFiles": false, "enableMediaInfo": on }).to_string())
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+    };
+    analysis(false).await;
+    h.tick(true).await;
+    assert!(h.arr.posts().is_empty(), "a rescan cannot bring mediaInfo: {:?}", h.arr.posts());
+
+    // A person's rescan still goes out.
+    hdb::request_rescan(&db, &[french], predatarr::now()).await.unwrap();
+    h.tick(true).await;
+    assert_eq!(h.arr.posts(), [json!({ "name": "RescanMovie", "movieId": 8 })]);
+
+    // Analysis on: the weekly rescans are back (after the one just made is old enough).
+    plain_french(&h).await;
+    h.arr.set(|s| s.status = "completed");
+    h.tick(false).await;
+    sqlx::query("UPDATE item_hunt SET last_rescan_at = NULL").execute(&db).await.unwrap();
+    sqlx::query("UPDATE finding SET media_info_missing = 1 WHERE item_id = ?").bind(french).execute(&db).await.unwrap();
+    analysis(true).await;
+    h.tick(true).await;
+    assert_eq!(h.arr.posts().len(), 2);
+}
+
 /// A rescan changes what the *arr knows about the file; the movie is read back as soon as the
 /// command is done, not at the next full sync.
 #[tokio::test]

@@ -328,6 +328,7 @@ export const BLOCKED_LABEL: Record<string, string> = {
   profile_ignores_language: "Profile does not score the language",
   cutoff_below_target: "Profile cutoff below the target",
   extras_not_imported: "Extra files are not imported",
+  media_info_off: "The *arr does not analyse video files",
   profile_language_rejects: "Profile language rejects the wanted one",
   no_dub: "No release in the wanted language exists",
   ...DUB_REFUSED,
@@ -339,6 +340,8 @@ export const WARNING_LABEL: Record<string, string> = {
   extras_not_imported:
     'External subtitles are invisible: turn on "Import Extra Files" in Media Management and list your subtitle extensions (e.g. srt).',
   media_info_missing: "The file has no media info yet; a rescan in the *arr may fill it in.",
+  media_info_off:
+    'The *arr does not analyse video files, so no file gets media info and a rescan cannot help: turn on "Analyse video files" in Media Management (Show Advanced), then rescan the library.',
   subtitles_unclear:
     "Only unclear subtitle data decides this: a subtitle track without a language label, or external files not read yet. The target's Unclear subtitles setting says how it counts.",
 };

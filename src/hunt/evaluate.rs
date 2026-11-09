@@ -176,6 +176,11 @@ pub fn compute(
                 warnings.push(reason);
             }
         }
+        let media_info_missing = finding.status == rules::Status::Unknown && finding.trace.media_info_missing;
+        // Without mediaInfo because the *arr never analyses files: say so, a rescan cannot help.
+        if media_info_missing && preflight.media_info_off() {
+            warnings.push(super::preflight::MEDIA_INFO_OFF);
+        }
         out.push(FindingRecord {
             item_id: row.id,
             target_id,
@@ -184,7 +189,7 @@ pub fn compute(
             inferred: finding.inferred,
             blocked_reason: blocked,
             warnings_json: serde_json::to_string(&warnings).unwrap_or_else(|_| "[]".into()),
-            media_info_missing: finding.status == rules::Status::Unknown && finding.trace.media_info_missing,
+            media_info_missing,
             subs_unclear: finding.trace.subtitles_unclear && finding.status != rules::Status::Ok,
             waived,
         });

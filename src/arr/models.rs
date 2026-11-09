@@ -766,6 +766,14 @@ pub struct MediaManagement {
     pub import_extra_files: bool,
     #[serde(default)]
     pub extra_file_extensions: String,
+    /// "Analyse video files": off, the *arr reads no mediaInfo (no audio or subtitle languages).
+    /// `None` when the answer does not say.
+    #[serde(default)]
+    pub enable_media_info: Option<bool>,
+    /// When a refresh rescans the disk (`always`, `afterManual`, `never`); read for the AI API's
+    /// view of the stored settings only.
+    #[serde(default)]
+    pub rescan_after_refresh: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

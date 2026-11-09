@@ -70,7 +70,7 @@ to log. Redirects are not followed.
 | Languages (id ↔ name) | `GET /api/v3/language` | same |
 | Quality profiles, custom formats | `GET /api/v3/qualityprofile`, `GET /api/v3/customformat` | same |
 | Tags | `GET /api/v3/tag` | same |
-| Extra-file import setting | `GET /api/v3/config/mediamanagement` (`importExtraFiles`, `extraFileExtensions`) | same |
+| Extra-file import and analysis settings | `GET /api/v3/config/mediamanagement` (`importExtraFiles`, `extraFileExtensions`, `enableMediaInfo`, `rescanAfterRefresh`) | same |
 | Queue gate | `GET /api/v3/queue/status` (`totalCount`) | same |
 | Search | `POST /api/v3/command` `{"name":"MoviesSearch","movieIds":[…]}` | `{"name":"EpisodeSearch","episodeIds":[…]}`, `{"name":"SeasonSearch","seriesId":…,"seasonNumber":…}` |
 | Rescan (refresh mediaInfo) | `{"name":"RescanMovie","movieId":…}` | `{"name":"RescanSeries","seriesId":…}` |
@@ -382,7 +382,9 @@ to SSE.
   - On restart, a `dispatching` row is matched against `GET /api/v3/command`. If no match is found,
     it becomes `dispatch_unknown` and its items enter cooldown, never a blind resend.
 - Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. A
-  rescan costs no indexer hits but still counts as the outstanding command.
+  rescan costs no indexer hits but still counts as the outstanding command. While the *arr's
+  "Analyse video files" is off (`enableMediaInfo: false`, §6.2 `media_info_off`) a rescan cannot bring
+  mediaInfo, so no automatic one is sent; one a person asks for still is.
 - The *arr's health list can hold automatic searches back (`health_gate`, `download_client_gate`, `import_gate`;
   [arr-health](specs/arr-health.md) §4): no indexer that can search, or no download client that works.
 
@@ -563,6 +565,7 @@ of spending indexer hits:
 | `profile_ignores_language` | audio/subtitle finding, and no custom format in the profile has a Language condition for the required language with score > 0 and a reachable `cutoffFormatScore` |
 | `cutoff_below_target` | `quality.min_resolution` above the profile's cutoff quality |
 | `extras_not_imported` | subtitle clause with `source ≠ embedded` while `importExtraFiles` is off or the extension isn't listed (warning only; doesn't block) |
+| `media_info_off` | the *arr's "Analyse video files" is off (`enableMediaInfo: false`): no file gets mediaInfo, so languages stay unknown and the weekly rescan (§5.3) cannot help. A warning on the instance's preflight and on every finding left `unknown` for lack of mediaInfo; fix: turn it on in Media Management (Show Advanced) and rescan. `rescanAfterRefresh` is read too but needs no warning: predatarr's rescans are `Rescan*` commands, which read the disk whatever it says |
 
 A `min_cf_score` or `meets_cutoff_score` the profile's custom formats cannot reach is not blocked here:
 the hunt tries until `max_attempts`, then gives up like any other item.
