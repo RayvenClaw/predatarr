@@ -188,9 +188,12 @@ html {
 }
 
 /* Modal dialogs: each one's class frames and places it, so drop the browser's frame and
-   centring. The page behind an open one doesn't scroll. */
+   centring. The page behind an open one doesn't scroll. The browser's `height: fit-content` goes
+   too: with it a drawer pinned to top and bottom grew to its content's height, past a phone's
+   screen, and its list never scrolled. */
 dialog {
   inset: auto;
+  height: auto;
   max-width: none;
   max-height: none;
   margin: 0;

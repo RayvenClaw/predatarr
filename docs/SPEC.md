@@ -986,6 +986,18 @@ of magnitude. The estimate shares nothing between instances, though they may sha
 
 The History page shows it under the charts, and the AI API serves it at `/stats/forecast`.
 
+**Check against the counts.** The estimate rests on rates (fixes per search, a usual day's new
+findings) that can lag what really happens: fixes are written when downloads import, so a day whose
+grabs are stuck or vanished shows few fixes long after. Each instance's forecast therefore carries
+`check`: the open findings (violations plus missing) per day from the daily snapshots over the same
+window, the measured change per day, and what the estimate expects per day (new findings minus all
+fixes). A step of more than 5 % and more than 200 findings at once is a jump (a target edit, a first
+sync) and is left out. `verdict` is `disagrees` when one says shrinking and the other growing (beyond
+1 a day), `slower` when both shrink but the counts at under a quarter of the expected pace, `agrees`
+otherwise, and `unknown` with under 7 day-steps or no estimate. The GUI shows "The counts say
+otherwise" (or "Slower than estimated") with both rates under the instance's tiles; the AI API has the
+same `check` (`routes::forecast::tests::the_estimate_is_held_against_the_measured_counts`).
+
 ### 7.13 System status, readiness and problems (`src/sysmon.rs`)
 
 - **`GET /health`** stays a static `ok`, public and cheap: the container's liveness probe.

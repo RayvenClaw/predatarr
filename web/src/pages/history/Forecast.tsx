@@ -9,6 +9,7 @@ import {
   type InstanceForecast,
 } from "../../api/queries";
 import {
+  Alert,
   Card,
   cx,
   EmptyState,
@@ -50,6 +51,33 @@ function backlogTile(f: InstanceForecast) {
     value: e.clear_days == null ? NO_VALUE : formatDays(e.clear_days),
     note: `About ${n(Math.round(fixes + f.other_fixes_per_day))} fixed a day, ${n(Math.round(f.new_per_day))} new.`,
   };
+}
+
+/** "grew by about 13 a day" / "shrank by about 80 a day". */
+function pace(perDay: number) {
+  const v = n(Math.round(Math.abs(perDay)));
+  return perDay >= 0 ? `grew by about ${v} a day` : `shrank by about ${v} a day`;
+}
+
+/** The estimate against the measured counts, when they do not agree. */
+function CheckNote({ f }: { f: InstanceForecast }) {
+  const c = f.check;
+  if (!c || c.predicted_per_day == null) return null;
+  if (c.verdict !== "disagrees" && c.verdict !== "slower") return null;
+  const expected = pace(c.predicted_per_day).replace("grew", "grows").replace("shrank", "shrinks");
+  return (
+    <Alert tone="warn" icon="!">
+      <strong>
+        {c.verdict === "disagrees" ? "The counts say otherwise" : "Slower than estimated"}
+      </strong>
+      <span>
+        The estimate expects the backlog {expected}, but over the last {plural(c.days, "day")} it{" "}
+        {pace(c.measured_per_day)} ({n(c.from_open)} → {n(c.to_open)}
+        {c.jumps > 0 ? `, ${plural(c.jumps, "jump")} from rule changes left out` : ""}). Fixes may
+        be lagging behind grabs, or new findings come faster than a usual day shows.
+      </span>
+    </Alert>
+  );
 }
 
 /** Why `limited_by` holds the round, in the terms of this instance. */
@@ -177,6 +205,7 @@ function InstanceCard({ f }: { f: InstanceForecast }) {
           note={limitNote(f)}
         />
       </Tiles>
+      <CheckNote f={f} />
       {comesBack && (
         <p className={ui.hint}>
           The first items come back after {formatDuration(f.cooldown_secs)}, before the round ends,

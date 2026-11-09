@@ -820,6 +820,42 @@ describe("Backlog forecast", () => {
     expect(await screen.findByText(/The first items come back after 3 days/)).toBeTruthy();
   });
 
+  it("says plainly when the counts contradict the estimate", async () => {
+    const check = {
+      days: 13,
+      from_open: 10_400,
+      to_open: 10_569,
+      jumps: 1,
+      measured_per_day: 13,
+      predicted_per_day: -86,
+      verdict: "disagrees",
+    };
+    renderForecast(forecastFor({ check }));
+    expect(await screen.findByText("The counts say otherwise")).toBeTruthy();
+    expect(
+      screen.getByText(
+        /expects the backlog shrinks by about 86 a day, but over the last 13 days it grew by about 13 a day/,
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText(/1 jump from rule changes left out/)).toBeTruthy();
+  });
+
+  it("stays quiet when the counts agree", async () => {
+    const check = {
+      days: 13,
+      from_open: 9000,
+      to_open: 8000,
+      jumps: 0,
+      measured_per_day: -77,
+      predicted_per_day: -86,
+      verdict: "agrees",
+    };
+    renderForecast(forecastFor({ check }));
+    expect((await screen.findAllByText("One round")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("The counts say otherwise")).toBeNull();
+    expect(screen.queryByText("Slower than estimated")).toBeNull();
+  });
+
   it("does not guess without enough fixes, nor when findings outrun them", async () => {
     renderForecast(
       forecastFor(

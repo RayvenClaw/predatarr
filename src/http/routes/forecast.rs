@@ -95,6 +95,78 @@ pub struct ForecastScenario {
     pub estimate: ForecastEstimate,
 }
 
+/// The estimate held against what the daily counts measured over the same window.
+#[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
+pub struct ForecastCheck {
+    /// Day-to-day steps the measured change covers (jumps left out).
+    pub days: i64,
+    /// Open findings (below target or without a file) at the window's first snapshot and now.
+    pub from_open: i64,
+    pub to_open: i64,
+    /// Days left out because the count jumped by more than 5 % at once (a target edit, a first
+    /// sync): not something hunting did.
+    pub jumps: i64,
+    /// The measured change per day; positive grows.
+    pub measured_per_day: f64,
+    /// What the estimate expects per day: new findings minus fixes; `null` without an estimate.
+    pub predicted_per_day: Option<f64>,
+    /// `agrees`; `disagrees` (one says shrinking, the other growing); `slower` (both shrink, but
+    /// the counts at under a quarter of the pace expected); `unknown` (under a week of counts, or no
+    /// estimate).
+    pub verdict: String,
+}
+
+/// A step bigger than this share of the count (and [`JUMP_FLOOR`]) is a jump, not a day's work.
+const JUMP_SHARE: f64 = 0.05;
+const JUMP_FLOOR: i64 = 200;
+/// Fewer steps than this say nothing.
+const CHECK_MIN_DAYS: i64 = 7;
+/// Changes under this many findings a day count as flat.
+const CHECK_NOISE: f64 = 1.0;
+
+/// The measured change of `open` (one count per day, oldest first), held against `predicted`.
+pub fn check(open: &[i64], predicted: Option<f64>) -> Option<ForecastCheck> {
+    let (&from_open, &to_open) = (open.first()?, open.last()?);
+    let (mut sum, mut days, mut jumps) = (0i64, 0i64, 0i64);
+    for w in open.windows(2) {
+        let step = w[1] - w[0];
+        if step.abs() > JUMP_FLOOR && (step.abs() as f64) > JUMP_SHARE * w[0].max(1) as f64 {
+            jumps += 1;
+        } else {
+            sum += step;
+            days += 1;
+        }
+    }
+    let measured = if days > 0 { sum as f64 / days as f64 } else { 0.0 };
+    let verdict = match predicted {
+        _ if days < CHECK_MIN_DAYS => "unknown",
+        None => "unknown",
+        Some(p) if p < -CHECK_NOISE && measured > CHECK_NOISE => "disagrees",
+        Some(p) if p > CHECK_NOISE && measured < -CHECK_NOISE => "disagrees",
+        Some(p) if p < -CHECK_NOISE && measured > p * 0.25 => "slower",
+        Some(_) => "agrees",
+    };
+    Some(ForecastCheck {
+        days,
+        from_open,
+        to_open,
+        jumps,
+        measured_per_day: measured,
+        predicted_per_day: predicted,
+        verdict: verdict.to_owned(),
+    })
+}
+
+/// What the estimate expects the open count to do per day.
+fn predicted_per_day(p: &Projection, m: &Measured) -> Option<f64> {
+    match p.trend {
+        model::Trend::Shrinking | model::Trend::Growing => {
+            p.fixes_per_day.map(|f| m.new_per_day - f - m.other_fixes_per_day)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct InstanceForecast {
     pub instance_id: i64,
@@ -129,6 +201,8 @@ pub struct InstanceForecast {
     pub peak_per_day: i64,
     pub estimate: ForecastEstimate,
     pub scenarios: Vec<ForecastScenario>,
+    /// The estimate against the measured counts of the same window: says plainly when they disagree.
+    pub check: Option<ForecastCheck>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -245,6 +319,8 @@ async fn instance_forecast(st: &AppState, inst: &lib::InstanceRow, now: i64) -> 
         knobs.active_share = 0.0;
     }
     let forecast = model::forecast(&knobs, &sorted.backlog, &measured);
+    let open_days = fdb::open_by_day(db, inst.id, window, now).await?;
+    let checked = check(&open_days, predicted_per_day(&forecast.now, &measured));
 
     Ok(InstanceForecast {
         instance_id: inst.id,
@@ -263,6 +339,7 @@ async fn instance_forecast(st: &AppState, inst: &lib::InstanceRow, now: i64) -> 
         other_fixes_per_day: measured.other_fixes_per_day,
         recent_per_day: recent.units as f64 / model::RECENT_DAYS as f64,
         peak_per_day: measured.peak_per_day,
+        check: checked,
         estimate: forecast.now.into(),
         scenarios: forecast
             .scenarios
@@ -329,6 +406,32 @@ mod tests {
             downloading: false,
             target_id: None,
         }
+    }
+
+    #[test]
+    fn the_estimate_is_held_against_the_measured_counts() {
+        // A backlog said to shrink 86 a day that grew 13 a day, with a target edit in the middle.
+        let mut open = vec![10_400];
+        for i in 0..14 {
+            let last = *open.last().unwrap();
+            open.push(if i == 5 { last - 9000 } else { last + 13 });
+        }
+        let c = check(&open, Some(-86.0)).unwrap();
+        assert_eq!((c.days, c.jumps, c.verdict.as_str()), (13, 1, "disagrees"));
+        assert!((c.measured_per_day - 13.0).abs() < 1e-9);
+        assert_eq!((c.from_open, c.to_open), (10_400, open[14]));
+
+        let falling: Vec<i64> = (0..10).map(|d| 5000 - 80 * d).collect();
+        assert_eq!(check(&falling, Some(-86.0)).unwrap().verdict, "agrees");
+        let crawling: Vec<i64> = (0..10).map(|d| 5000 - 10 * d).collect();
+        assert_eq!(check(&crawling, Some(-86.0)).unwrap().verdict, "slower");
+        assert_eq!(check(&falling, Some(40.0)).unwrap().verdict, "disagrees", "said to grow, shrank");
+        assert_eq!(check(&falling[..5], Some(-86.0)).unwrap().verdict, "unknown", "under a week");
+        assert_eq!(check(&falling, None).unwrap().verdict, "unknown");
+        assert!(check(&[], Some(-1.0)).is_none());
+        // Small counts move freely: 30 of 100 is under the jump floor.
+        let small = [100, 130, 130, 130, 130, 130, 130, 130];
+        assert_eq!(check(&small, Some(-5.0)).unwrap().jumps, 0);
     }
 
     #[test]

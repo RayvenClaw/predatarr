@@ -264,7 +264,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/stats", "", "Findings per instance."),
     ("/stats/history", "days=1-365 | hours=1-168, instance", "Findings, hunts and imports over time."),
     ("/stats/outcomes", "days=1-365, instance", "What hunts achieved."),
-    ("/stats/forecast", "instance", "How long the backlog takes, what holds it, what a change would do."),
+    (
+        "/stats/forecast",
+        "instance",
+        "How long the backlog takes, what holds it, what a change would do; `check` holds the estimate against the measured daily counts (verdict agrees, disagrees, slower, unknown).",
+    ),
     (
         "/hunts",
         "instance, item, state, trigger=auto|manual, command=MoviesSearch,SeasonSearch,…, since=<unix s>, grabbed=true|false, before, limit=1-200",

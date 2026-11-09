@@ -185,3 +185,11 @@ pub async fn target_budget(
     .fetch_all(db)
     .await
 }
+
+/// Open findings (below target or without a file) per UTC day from `since` to `now`, oldest first,
+/// from the daily snapshots; days before the first snapshot are left out.
+pub async fn open_by_day(db: &SqlitePool, instance_id: i64, since: i64, now: i64) -> Result<Vec<i64>, sqlx::Error> {
+    let day = super::history::DAY_SECS;
+    let counts = super::history::daily_counts(db, since / day, now / day, Some(instance_id)).await?;
+    Ok(counts.values().map(|c| c.violation + c.missing).collect())
+}

@@ -45,6 +45,8 @@
   gap: var(--sp-3);
   min-height: 0;
   overflow-y: auto;
+  /* A swipe that reaches the list's end stops there, not on the page behind the drawer. */
+  overscroll-behavior: contain;
   /* Room for the active marker and focus rings, which sit outside the links. */
   margin: 0 calc(var(--sp-1) * -1);
   padding: 0 var(--sp-1);

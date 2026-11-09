@@ -6018,6 +6018,43 @@ export interface components {
         };
         /** @enum {string} */
         Forced: "exclude" | "include" | "only";
+        /** @description The estimate held against what the daily counts measured over the same window. */
+        ForecastCheck: {
+            /**
+             * Format: int64
+             * @description Day-to-day steps the measured change covers (jumps left out).
+             */
+            days: number;
+            /**
+             * Format: int64
+             * @description Open findings (below target or without a file) at the window's first snapshot and now.
+             */
+            from_open: number;
+            /**
+             * Format: int64
+             * @description Days left out because the count jumped by more than 5 % at once (a target edit, a first
+             *     sync): not something hunting did.
+             */
+            jumps: number;
+            /**
+             * Format: double
+             * @description The measured change per day; positive grows.
+             */
+            measured_per_day: number;
+            /**
+             * Format: double
+             * @description What the estimate expects per day: new findings minus fixes; `null` without an estimate.
+             */
+            predicted_per_day?: number | null;
+            /** Format: int64 */
+            to_open: number;
+            /**
+             * @description `agrees`; `disagrees` (one says shrinking, the other growing); `slower` (both shrink, but
+             *     the counts at under a quarter of the pace expected); `unknown` (under a week of counts, or no
+             *     estimate).
+             */
+            verdict: string;
+        };
         /** @description One forecast's figures. */
         ForecastEstimate: {
             /**
@@ -7008,6 +7045,7 @@ export interface components {
             name: string;
         };
         InstanceForecast: {
+            check?: components["schemas"]["ForecastCheck"] | null;
             /**
              * Format: int32
              * @description The longest wait after searches in a row that brought nothing (`cooldown_max`); `null` while

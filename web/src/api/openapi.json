@@ -19489,6 +19489,56 @@
           "only"
         ]
       },
+      "ForecastCheck": {
+        "type": "object",
+        "description": "The estimate held against what the daily counts measured over the same window.",
+        "required": [
+          "days",
+          "from_open",
+          "to_open",
+          "jumps",
+          "measured_per_day",
+          "verdict"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Day-to-day steps the measured change covers (jumps left out)."
+          },
+          "from_open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open findings (below target or without a file) at the window's first snapshot and now."
+          },
+          "jumps": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Days left out because the count jumped by more than 5 % at once (a target edit, a first\nsync): not something hunting did."
+          },
+          "measured_per_day": {
+            "type": "number",
+            "format": "double",
+            "description": "The measured change per day; positive grows."
+          },
+          "predicted_per_day": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "What the estimate expects per day: new findings minus fixes; `null` without an estimate."
+          },
+          "to_open": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "verdict": {
+            "type": "string",
+            "description": "`agrees`; `disagrees` (one says shrinking, the other growing); `slower` (both shrink, but\nthe counts at under a quarter of the pace expected); `unknown` (under a week of counts, or no\nestimate)."
+          }
+        }
+      },
       "ForecastEstimate": {
         "type": "object",
         "description": "One forecast's figures.",
@@ -21773,6 +21823,17 @@
           "scenarios"
         ],
         "properties": {
+          "check": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ForecastCheck",
+                "description": "The estimate against the measured counts of the same window: says plainly when they disagree."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cooldown_max_secs": {
             "type": [
               "integer",
