@@ -42,6 +42,9 @@ Commands:
   user delete <NAME>  Delete a user and their sessions (never the last one).
   rekey               Move every sealed value from PREDATARR_SECRET_KEY_PREVIOUS(_FILE) to PREDATARR_SECRET_KEY(_FILE).
                       Stop predatarr first; a copy of the database is written beside it before anything changes.
+  detach <INSTANCE> [--yes]
+                      Show what predatarr wrote into that Radarr/Sonarr (name or id); with --yes, take it back
+                      and pause the instance. For when the GUI is gone. Stop predatarr first.
   restore <SNAPSHOT>  Replace the database with a snapshot (a file from <data>/migration-snapshots or <data>/backups).
                       Stop predatarr first; the replaced database stays as predatarr.db.before-restore.
   gen-key             Print a new secret key (64 hex chars) for PREDATARR_SECRET_KEY (or a file for PREDATARR_SECRET_KEY_FILE).
@@ -61,6 +64,7 @@ Usage: predatarr serve | healthcheck | gen-key | openapi
        predatarr user list | rename <NAME> <NEW-NAME>
        predatarr restore <SNAPSHOT>
        predatarr rekey
+       predatarr detach <INSTANCE> [--yes]
        predatarr gen-cert --out <DIR> <HOST>...
 Try `predatarr --help` for more information.";
 
@@ -76,6 +80,7 @@ enum Command {
     Openapi,
     Restore { snapshot: PathBuf },
     Rekey,
+    Detach { instance: String, apply: bool },
 }
 
 #[derive(Debug, PartialEq)]
@@ -105,6 +110,15 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
         Some("gen-key") => Command::GenKey,
         Some("openapi") => Command::Openapi,
         Some("rekey") => Command::Rekey,
+        Some("detach") => {
+            let instance = positional(args.next(), "<INSTANCE>")?;
+            let apply = match args.next() {
+                None => false,
+                Some(flag) if flag == "--yes" => true,
+                Some(extra) => return Err(format!("unexpected argument {extra:?}")),
+            };
+            Command::Detach { instance, apply }
+        }
         Some("restore") => {
             let snapshot = args
                 .next()
@@ -204,6 +218,7 @@ fn main() -> ExitCode {
         }
         Command::Healthcheck => healthcheck(),
         Command::Rekey => runtime().and_then(|rt| rt.block_on(rekey())),
+        Command::Detach { instance, apply } => runtime().and_then(|rt| rt.block_on(detach(&instance, apply))),
         Command::Restore { snapshot } => runtime().and_then(|rt| rt.block_on(restore(&snapshot))),
         Command::User(command) => runtime().and_then(|rt| rt.block_on(user_command(command))),
         Command::Serve => runtime().and_then(|rt| rt.block_on(serve())),
@@ -491,6 +506,51 @@ async fn rekey() -> Result<()> {
     Ok(())
 }
 
+/// `predatarr detach <instance> [--yes]`: what predatarr wrote into the *arr, and with `--yes` take it
+/// back (SPEC §7.15), without the server and its GUI.
+async fn detach(instance: &str, apply: bool) -> Result<()> {
+    let cfg = Config::from_env()?;
+    cfg.check_data_dir()?;
+    let key = load_key(&cfg.secret_key, "PREDATARR_SECRET_KEY")?;
+    let key = match &cfg.previous_secret_key {
+        Some(previous) => key.with_previous(load_key(previous, "PREDATARR_SECRET_KEY_PREVIOUS")?),
+        None => key,
+    };
+    let _lock = db::snapshot::DataLock::try_take(&cfg.data_dir)
+        .context("locking the data directory")?
+        .context("predatarr is running on this data directory; stop it first, or use Detach in the GUI")?;
+    let extra_ca = match &cfg.extra_ca_file {
+        Some(path) => Some(read_small_file(path, 4 * 1024 * 1024).context("PREDATARR_EXTRA_CA_FILE")?),
+        None => None,
+    };
+    let http_client = HttpClient::new(extra_ca.as_deref())?;
+    let pool = db::open_keeping(&cfg.data_dir, cfg.migration_snapshots).await.context("opening the database")?;
+    let instances = db::library::list_instances(&pool).await?;
+    let inst = instances
+        .into_iter()
+        .find(|i| i.name == instance || i.id.to_string() == instance)
+        .context(format!("no instance is named {instance:?}"))?;
+    let state = AppState::new(pool.clone(), cfg, key, http_client);
+    let report = predatarr::detach::detach(&state, &inst, apply, "cli").await;
+    for p in &report.parts {
+        match &p.error {
+            Some(code) => eprintln!("{}: could not be {} ({code})", p.part, if apply { "taken back" } else { "read" }),
+            None if p.items.is_empty() => eprintln!("{}: nothing of predatarr's", p.part),
+            None => p.items.iter().for_each(|i| eprintln!("{}: {i}", p.part)),
+        }
+    }
+    if !apply {
+        eprintln!("Nothing changed. Run again with --yes to take this back and pause the instance.");
+    } else {
+        eprintln!("Done; {} is paused (detached). Resume it in the GUI to use it again, or delete it.", inst.name);
+    }
+    pool.close().await;
+    if report.parts.iter().any(|p| p.error.is_some()) {
+        return Err("some parts could not be done; see above".into());
+    }
+    Ok(())
+}
+
 /// `predatarr restore <snapshot>`: nothing but files; the database is not opened for writing.
 async fn restore(snapshot: &Path) -> Result<()> {
     let data_dir = config::data_dir_from_env()?;
@@ -716,6 +776,8 @@ mod tests {
         for args in [&["-h"][..], &["--help"], &["help"], &["gen-cert", "--help"], &["user", "add", "-h"]] {
             assert_eq!(parse_str(args), Ok(Command::Help), "{args:?}");
         }
+        assert_eq!(parse_str(&["detach", "Sonarr"]), Ok(Command::Detach { instance: "Sonarr".into(), apply: false }));
+        assert_eq!(parse_str(&["detach", "2", "--yes"]), Ok(Command::Detach { instance: "2".into(), apply: true }));
         assert_eq!(parse_str(&["-V"]), Ok(Command::Version));
         assert_eq!(parse_str(&["--version"]), Ok(Command::Version));
     }
@@ -735,6 +797,10 @@ mod tests {
             &["user", "add"],
             &["user", "add", "-x"],
             &["user", "add", "admin", "other"],
+            &["detach"],
+            &["detach", "--yes"],
+            &["detach", "Sonarr", "--force"],
+            &["detach", "Sonarr", "--yes", "x"],
             &["gen-cert"],
             &["gen-cert", "a.lan"],
             &["gen-cert", "--out", "/tls"],

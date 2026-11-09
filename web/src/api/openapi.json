@@ -3796,6 +3796,84 @@
         }
       }
     },
+    "/api/v1/instances/{id}/detach": {
+      "get": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "What a detach would take back from the *arr (SPEC §7.15). Reads only.",
+        "operationId": "detach_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetachReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "instances"
+        ],
+        "summary": "Take back what predatarr wrote to the *arr, in one step, and pause the instance (`detached`).\nA part that fails is reported with its code; the others still run.",
+        "operationId": "detach_instance",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DetachReport"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/extra-files": {
       "get": {
         "tags": [
@@ -17000,6 +17078,63 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "DetachPart": {
+        "type": "object",
+        "description": "One kind of thing predatarr writes to the *arr.",
+        "required": [
+          "part",
+          "items"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A fixed code when this part could not be read or taken back; the other parts still run."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is (or was) removed or put back, in fixed words with counts, entry or field names."
+          },
+          "part": {
+            "type": "string",
+            "description": "`indexers`, `webhook`, `formats`, `delay` or `extra_files` (Radarr only)."
+          }
+        }
+      },
+      "DetachReport": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "applied",
+          "nothing",
+          "parts"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "False for a preview."
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nothing": {
+            "type": "boolean",
+            "description": "Nothing predatarr wrote was found (parts that failed to read are not counted)."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DetachPart"
+            }
           }
         }
       },

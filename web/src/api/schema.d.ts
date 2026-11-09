@@ -1135,6 +1135,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/detach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What a detach would take back from the *arr (SPEC §7.15). Reads only. */
+        get: operations["detach_preview"];
+        put?: never;
+        /**
+         * Take back what predatarr wrote to the *arr, in one step, and pause the instance (`detached`).
+         *     A part that fails is reported with its code; the others still run.
+         */
+        post: operations["detach_instance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/extra-files": {
         parameters: {
             query?: never;
@@ -5145,6 +5166,24 @@ export interface components {
             /** @description The target the tag selects. */
             target: string;
             why_not?: string | null;
+        };
+        /** @description One kind of thing predatarr writes to the *arr. */
+        DetachPart: {
+            /** @description A fixed code when this part could not be read or taken back; the other parts still run. */
+            error?: string | null;
+            /** @description What is (or was) removed or put back, in fixed words with counts, entry or field names. */
+            items: string[];
+            /** @description `indexers`, `webhook`, `formats`, `delay` or `extra_files` (Radarr only). */
+            part: string;
+        };
+        DetachReport: {
+            /** @description False for a preview. */
+            applied: boolean;
+            /** Format: int64 */
+            instance_id: number;
+            /** @description Nothing predatarr wrote was found (parts that failed to read are not counted). */
+            nothing: boolean;
+            parts: components["schemas"]["DetachPart"][];
         };
         DeviceCertificate: {
             /**
@@ -14363,6 +14402,64 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detach_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetachReport"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    detach_instance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DetachReport"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

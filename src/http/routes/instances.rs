@@ -694,6 +694,37 @@ pub async fn resume_instance(
     Ok(Json(to_out(&st, load(&st, id).await?).await?))
 }
 
+/// What a detach would take back from the *arr (SPEC §7.15). Reads only.
+#[utoipa::path(
+    get, path = "/api/v1/instances/{id}/detach", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = crate::detach::DetachReport), (status = 404, body = ErrorBody)),
+)]
+pub async fn detach_preview(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<crate::detach::DetachReport>, ApiError> {
+    let row = load(&st, id).await?;
+    Ok(Json(crate::detach::detach(&st, &row, false, "preview").await))
+}
+
+/// Take back what predatarr wrote to the *arr, in one step, and pause the instance (`detached`).
+/// A part that fails is reported with its code; the others still run.
+#[utoipa::path(
+    post, path = "/api/v1/instances/{id}/detach", tag = "instances", params(("id" = i64, Path)),
+    responses((status = 200, body = crate::detach::DetachReport), (status = 404, body = ErrorBody)),
+)]
+pub async fn detach_instance(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<Json<crate::detach::DetachReport>, ApiError> {
+    let row = load(&st, id).await?;
+    let report = crate::detach::detach(&st, &row, true, &principal.actor()).await;
+    let _ = st.hunt.events.send(Event::InstanceStatus { instance_id: row.id });
+    Ok(Json(report))
+}
+
 async fn meta(st: &AppState, id: i64) -> Result<Meta, ApiError> {
     Ok(Meta::from_cache(db::get_cache(&st.db, id).await?.as_ref()))
 }

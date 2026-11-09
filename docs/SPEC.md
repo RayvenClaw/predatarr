@@ -1040,6 +1040,31 @@ The History page shows it under the charts, and the AI API serves it at `/stats/
   cannot outlive one. Every signed-in principal is an admin in v1 (§8.1). Settings → System has a
   level select.
 
+### 7.15 Detach from an *arr (`src/detach.rs`)
+
+Deleting an instance writes nothing to the *arr, so what predatarr put there stays and fails with a
+dead key. **Detach** takes it back in one step, offered on the instance page before Delete
+(`GET /api/v1/instances/{id}/detach` previews, `POST` runs) and as `predatarr detach <INSTANCE> [--yes]`
+for when the GUI is gone (name or id; without `--yes` it only shows; it takes the data-directory lock,
+so the server must be stopped). Only what predatarr made and recorded is touched, through the existing
+removals:
+
+| Part | Taken back |
+|---|---|
+| `indexers` | index sync's entries (identified by their `/torznab/<instance>/` address under the saved proxy address); index sync goes `off` first so the drift check does not make them again |
+| `webhook` | predatarr's connection (`is_managed`); the webhook goes `off` |
+| `formats` | language formats' Remove: its formats deleted, recorded profile changes put back where nobody changed them since |
+| `delay` | delay profiles' Remove: its profile deleted, the default profile put back |
+| `extra_files` | Radarr only: the recorded extra-file settings that still hold what predatarr set |
+
+Tags index sync made stay (harmless and possibly used by others). Each part runs on its own: one
+that fails (the *arr unreachable for it) is reported with its code and the others still run. After
+a run language formats and delay profiles are `off` in the instance's settings, the instance is
+paused with `paused_reason = detached`, and `instance_detached` is audited. Resume uses it again;
+Delete removes it. Texts carry counts, field names and predatarr's own entry names only.
+`tests/detach.rs` (mock *arr indexer API: only predatarr's entry goes, a foreign one stays, paused,
+index sync off, preview writes nothing); `src/main.rs` parses the command.
+
 ## 8. Security
 
 ### 8.1 Authentication and sessions

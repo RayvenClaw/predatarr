@@ -177,6 +177,11 @@ impl Existing {
     }
 }
 
+/// Did predatarr's index sync make this entry (combined or per indexer) under `prefix`?
+pub(crate) fn is_ours(e: &Existing, prefix: &str) -> bool {
+    e.managed(prefix).is_some()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Managed {
     Combined(String),

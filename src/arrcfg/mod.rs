@@ -102,6 +102,8 @@ pub enum Run<'a> {
     },
     /// Delete predatarr's formats and put back what it changed.
     Remove,
+    /// What `Remove` would do, writing nothing.
+    RemovePreview,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -180,7 +182,7 @@ fn options(s: &InstanceSettings) -> formats::Options {
 pub async fn language_formats(deps: &Deps, inst: &InstanceRow, run: Run<'_>, actor: &str) -> Result<Report, Error> {
     let result = language_formats_inner(deps, inst, run, actor).await;
     if let Err(e) = &result
-        && run != Run::Preview
+        && !matches!(run, Run::Preview | Run::RemovePreview)
         && *e != Error::PlanChanged
     {
         let msg = match e {
@@ -198,7 +200,7 @@ async fn language_formats_inner(deps: &Deps, inst: &InstanceRow, run: Run<'_>, a
     let client = crate::hunt::sync::client_for(deps, inst)?;
     let (wanted, preferred) = wanted(deps, inst.id).await?;
     let recorded = recorded(db::changes(&deps.db, inst.id, formats::FEATURE).await?);
-    let remove = run == Run::Remove;
+    let remove = matches!(run, Run::Remove | Run::RemovePreview);
     let mut r = read(&client).await?;
     let plan_of = |r: &Read| {
         formats::plan(&formats::Inputs {
@@ -216,7 +218,7 @@ async fn language_formats_inner(deps: &Deps, inst: &InstanceRow, run: Run<'_>, a
     let first = plan_of(&r);
     let hash = first.hash();
     match run {
-        Run::Preview => return Ok(Report { plan: first, hash, applied: false }),
+        Run::Preview | Run::RemovePreview => return Ok(Report { plan: first, hash, applied: false }),
         Run::Apply { expected: Some(h) } if h != hash => return Err(Error::PlanChanged),
         _ => {}
     }
@@ -364,6 +366,12 @@ pub async fn extra_files_fix(
     extra_state(deps, inst, &media(&client).await?).await
 }
 
+/// The extra-file settings predatarr changed and has recorded, which an undo would put back
+/// (those someone changed since are left as they are).
+pub async fn extra_files_recorded(deps: &Deps, instance_id: i64) -> Result<Vec<String>, Error> {
+    Ok(db::changes(&deps.db, instance_id, extra_files::FEATURE).await?.into_iter().map(|c| c.field).collect())
+}
+
 /// Put back each field predatarr changed that still holds what it set; the names of those left.
 pub async fn extra_files_undo(
     deps: &Deps,
@@ -466,7 +474,7 @@ fn bypass_score(r: &Read, langs: &BTreeSet<Lang>) -> Option<i64> {
 pub async fn delay_profiles(deps: &Deps, inst: &InstanceRow, run: Run<'_>, actor: &str) -> Result<DelayReport, Error> {
     let result = delay_profiles_inner(deps, inst, run, actor).await;
     match &result {
-        _ if run == Run::Preview => {}
+        _ if matches!(run, Run::Preview | Run::RemovePreview) => {}
         Ok(r) => db::delay_applied(&deps.db, inst.id, !r.plan.is_empty(), crate::now()).await?,
         Err(Error::PlanChanged) => {}
         Err(e) => {
@@ -509,7 +517,7 @@ async fn delay_profiles_inner(
         .collect();
     let options =
         delay::Options { minutes: i64::from(settings.delay_minutes), default_profile: settings.delay_default_profile };
-    let remove = run == Run::Remove;
+    let remove = matches!(run, Run::Remove | Run::RemovePreview);
     let plan_of = |r: &Read, tags: &[Value], profiles: &[Value]| {
         let score = bypass_score(r, &langs);
         let p = delay::plan(&delay::Inputs {
@@ -528,7 +536,9 @@ async fn delay_profiles_inner(
     let (first, score) = plan_of(&r, &tags, &profiles);
     let hash = first.hash();
     match run {
-        Run::Preview => return Ok(DelayReport { plan: first, hash, bypass_score: score, applied: false }),
+        Run::Preview | Run::RemovePreview => {
+            return Ok(DelayReport { plan: first, hash, bypass_score: score, applied: false });
+        }
         Run::Apply { expected: Some(h) } if h != hash => return Err(Error::PlanChanged),
         _ => {}
     }

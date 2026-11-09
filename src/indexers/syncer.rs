@@ -352,6 +352,34 @@ impl Indexers {
         EntryResult { name: spec.name.clone(), action, ok: false, error: Some(error.to_owned()) }
     }
 
+    /// The entries index sync made in the instance's *arr, by name. With `apply`, index sync for it
+    /// goes off (so the drift check does not make them again) and they are deleted. Without a
+    /// proxy address predatarr never made any.
+    pub async fn detach(&self, instance_id: i64, apply: bool) -> Result<Vec<String>, SyncError> {
+        let lock = {
+            let mut locks = self.sync_locks.lock().unwrap_or_else(|e| e.into_inner());
+            locks.entry(instance_id).or_default().clone()
+        };
+        let _guard = lock.lock().await;
+        let g = match self.gather(instance_id, "").await {
+            Err(SyncError::ProxyUrl) => return Ok(Vec::new()),
+            other => other?,
+        };
+        let ours: Vec<&Existing> = g.actual.iter().filter(|e| sync::is_ours(e, &g.prefix)).collect();
+        if apply {
+            if let Some(s) = db::get_sync(&self.db, instance_id).await? {
+                let url = s.proxy_url.as_deref();
+                db::put_sync(&self.db, instance_id, "off", url, s.drift_check_hours, s.purge_before_hunt, crate::now())
+                    .await?;
+            }
+            for e in &ours {
+                g.client.delete_indexer(e.id).await?;
+            }
+            tracing::info!(instance = instance_id, deleted = ours.len(), "index sync entries removed for a detach");
+        }
+        Ok(ours.into_iter().map(|e| e.name.clone()).collect())
+    }
+
     /// The stored proxy key's version; empty while there is none.
     async fn proxy_key_version(&self, instance_id: i64) -> Result<String, SyncError> {
         let row = db::get_proxy_key(&self.db, instance_id).await?;

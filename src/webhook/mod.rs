@@ -218,6 +218,21 @@ impl Webhooks {
         Ok(Preview { on, plan, hook_url })
     }
 
+    /// How many connections predatarr made in the instance's *arr. With `apply`, the webhook goes
+    /// off and they are deleted.
+    pub async fn detach(&self, instance_id: i64, apply: bool, actor: &str) -> Result<usize, WebhookError> {
+        let inst = lib::get_instance(&self.db, instance_id).await?.ok_or(WebhookError::NotFound)?;
+        let existing: Vec<Value> = self.client(&inst)?.get("/api/v3/notification", &[]).await?;
+        let ours = existing.iter().filter(|e| plan::is_managed(e, instance_id)).count();
+        if apply {
+            db::set_level(&self.db, instance_id, "off", crate::now()).await?;
+            if ours > 0 {
+                self.sync(instance_id, actor).await?;
+            }
+        }
+        Ok(ours)
+    }
+
     /// Make the *arr's entry match the level: create, repair or delete it. `actor` is audited.
     pub async fn sync(&self, instance_id: i64, actor: &str) -> Result<Outcome, WebhookError> {
         let lock = self.lock_for(instance_id);

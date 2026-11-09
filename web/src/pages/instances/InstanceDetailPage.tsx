@@ -31,6 +31,7 @@ import { HuntStatusBlock } from "../../components/HuntStatus";
 import { Tabs } from "../../components/Tabs";
 import { AssignmentsTab } from "./AssignmentsTab";
 import { BazarrCard } from "./BazarrCard";
+import { DetachButton } from "./DetachButton";
 import { HealthCard } from "./HealthCard";
 import { GroupBlocksCard, SeriesIgnoresCard } from "./HoldsCard";
 import { WebhookCard } from "./WebhookCard";
@@ -263,10 +264,11 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             <Button busy={enable.isPending} onClick={() => enable.mutate(!inst.enabled)}>
               {inst.enabled ? "Disable instance" : "Enable instance"}
             </Button>
+            <DetachButton inst={inst} />
             <Confirm
               trigger={<Button variant="danger">Delete instance</Button>}
               title={`Delete “${inst.name}”?`}
-              description="This removes the instance, its findings and its assignments from predatarr. What predatarr wrote into the *arr stays there: its webhook, language formats, delay profile and indexer entries. Remove them first if you don't want them."
+              description="This removes the instance, its findings and its assignments from predatarr. What predatarr wrote into the *arr stays there: its webhook, language formats, delay profile and indexer entries. Detach first to take them back."
               confirmLabel="Delete instance"
               onConfirm={async () => {
                 await unwrap(

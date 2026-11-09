@@ -55,6 +55,7 @@ Run them with `docker compose exec predatarr /predatarr COMMAND`, or
 | `user reset-2fa NAME` | Turn two-factor sign-in off for someone who lost their codes. |
 | `restore SNAPSHOT` | Put a snapshot in place of the database. predatarr must be stopped. See [Backups](backups.md). |
 | `rekey` | Move every stored secret from the previous key to the new one. predatarr must be stopped. |
+| `detach INSTANCE [--yes]` | Show what predatarr wrote into that Radarr or Sonarr (indexer entries, webhook, language formats, delay profile, extra-file settings); with `--yes` take it back and pause the instance. predatarr must be stopped. In the GUI: the instance page, Detach. |
 | `openapi` | Print the API description. |
 | `--version` | Print the version. |
 
