@@ -86,11 +86,13 @@ pub async fn create_user(
     users::validate_password(&req.password).map_err(ApiError::invalid)?;
     let hash = hash(req.password).await?;
     let now = crate::now();
-    let id = db::insert_user(&st.db, &req.username, &hash, now).await?.ok_or(ApiError::new(
-        StatusCode::CONFLICT,
-        "username_taken",
-        "That username is already taken.",
-    ))?;
+    let Some(id) = db::insert_user(&st.db, &req.username, &hash, now).await? else {
+        // A taken name says so first; otherwise the install is full.
+        if db::find_user(&st.db, &req.username).await?.is_none() && db::count_users(&st.db).await? >= db::MAX_USERS {
+            return Err(ApiError::invalid("predatarr holds at most 100 users: delete one first."));
+        }
+        return Err(ApiError::new(StatusCode::CONFLICT, "username_taken", "That username is already taken."));
+    };
     db::audit(&st.db, now, &principal.actor(), "user_created", Some(&format!("user:{}", req.username)), json!({}))
         .await?;
     let info = UserInfo {

@@ -257,3 +257,56 @@ async fn sessions_that_ran_out_are_not_listed_or_counted() {
     let users = app.send(get("/api/v1/users").cookie(&me)).await.body;
     assert_eq!(users[0]["sessions"], 1, "{users}");
 }
+
+/// Seeds rows straight into `table` until it holds `n`: hashing 100 passwords would take minutes.
+async fn fill(app: &TestApp, table: &str, n: i64) {
+    let rows = match table {
+        "user" => r#""user" (username, password_hash, created_at) SELECT 'seed' || n, 'x', 1"#,
+        "api_key" => "api_key (name, key_sha256, created_at, scope) SELECT 'seed', randomblob(32), 1, 'full'",
+        _ => "ai_key (name, key_sha256, created_at) SELECT 'seed', randomblob(32), 1",
+    };
+    let sql = format!(
+        "WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < ?) INSERT INTO {rows} FROM s"
+    );
+    let have: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(r#"SELECT COUNT(*) FROM "{table}""#)))
+        .fetch_one(&app.state.db)
+        .await
+        .unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(n - have).execute(&app.state.db).await.unwrap();
+}
+
+#[tokio::test]
+async fn users_and_keys_stop_where_their_lists_end() {
+    // The lists show 1000 rows: a key past them would work while nobody could see or revoke it.
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let add_user = |name: &str| send_json(Method::POST, "/api/v1/users", json!({ "username": name, "password": PW2 }));
+
+    fill(&app, "user", 99).await;
+    let r = app.send(add_user("last").cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{}", r.raw);
+    let r = app.send(add_user("one-more").cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::BAD_REQUEST, "invalid_request"), "{}", r.raw);
+    assert!(r.raw.contains("at most 100 users"), "{}", r.raw);
+    // A taken name still says so, full or not.
+    let r = app.send(add_user("LAST").cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "username_taken"), "{}", r.raw);
+    assert_eq!(users(&app, &cookie).await.as_array().unwrap().len(), 100);
+
+    for (path, table, max) in [("/api/v1/api-keys", "api_key", 500), ("/api/v1/ai-keys", "ai_key", 100)] {
+        fill(&app, table, max - 1).await;
+        let r = app.send(post(path, json!({ "name": "last" })).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{path}: {}", r.raw);
+        let id = r.body["id"].as_i64().unwrap();
+        let r = app.send(post(path, json!({ "name": "one more" })).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{path}: {}", r.raw);
+        assert!(r.raw.contains(&format!("at most {max}")), "{}", r.raw);
+        let list = app.send(get(path).cookie(&cookie)).await;
+        assert_eq!(list.body.as_array().unwrap().len(), max as usize, "{path}");
+        // Revoking one makes room again.
+        let r = app.send(req(Method::DELETE, &format!("{path}/{id}")).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::NO_CONTENT, "{path}: {}", r.raw);
+        let r = app.send(post(path, json!({ "name": "again" })).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::CREATED, "{path}: {}", r.raw);
+    }
+}

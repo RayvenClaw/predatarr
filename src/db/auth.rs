@@ -50,7 +50,14 @@ pub async fn user_by_id(db: &SqlitePool, id: i64) -> Result<Option<UserRow>, sql
     Ok(row.map(|(id, username, password_hash)| UserRow { id, username, password_hash }))
 }
 
-/// Insert a user. Returns `None` if the username (case-insensitively) exists.
+/// At most this many users, API keys and AI keys: their lists show 1000 rows, and a key or user
+/// past the list would work while nobody could see, revoke or delete it.
+pub const MAX_USERS: i64 = 100;
+pub const MAX_API_KEYS: i64 = 500;
+pub const MAX_AI_KEYS: i64 = 100;
+
+/// Insert a user. Returns `None` if the username (case-insensitively) exists or `MAX_USERS`
+/// users do (`count_users` tells which).
 pub async fn insert_user(
     db: &SqlitePool,
     username: &str,
@@ -58,12 +65,14 @@ pub async fn insert_user(
     now: i64,
 ) -> Result<Option<i64>, sqlx::Error> {
     let res = sqlx::query(
-        r#"INSERT INTO "user" (username, password_hash, created_at) VALUES (?, ?, ?)
+        r#"INSERT INTO "user" (username, password_hash, created_at)
+           SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM "user") < ?
            ON CONFLICT (username) DO NOTHING"#,
     )
     .bind(username)
     .bind(password_hash)
     .bind(now)
+    .bind(MAX_USERS)
     .execute(db)
     .await?;
     Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
@@ -206,6 +215,7 @@ pub async fn purge_sessions(db: &SqlitePool, now: i64, idle_secs: i64) -> Result
     Ok(res.rows_affected())
 }
 
+/// Insert an API key; `None` once `MAX_API_KEYS` exist.
 pub async fn insert_api_key(
     db: &SqlitePool,
     name: &str,
@@ -213,17 +223,20 @@ pub async fn insert_api_key(
     now: i64,
     expires_at: Option<i64>,
     scope: &str,
-) -> Result<i64, sqlx::Error> {
-    let res =
-        sqlx::query("INSERT INTO api_key (name, key_sha256, created_at, expires_at, scope) VALUES (?, ?, ?, ?, ?)")
-            .bind(name)
-            .bind(&key_sha256[..])
-            .bind(now)
-            .bind(expires_at)
-            .bind(scope)
-            .execute(db)
-            .await?;
-    Ok(res.last_insert_rowid())
+) -> Result<Option<i64>, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO api_key (name, key_sha256, created_at, expires_at, scope)
+         SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM api_key) < ?",
+    )
+    .bind(name)
+    .bind(&key_sha256[..])
+    .bind(now)
+    .bind(expires_at)
+    .bind(scope)
+    .bind(MAX_API_KEYS)
+    .execute(db)
+    .await?;
+    Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
 }
 
 /// The name, stored secret hash, expiry and scope of API key `id`.
@@ -271,14 +284,23 @@ pub async fn delete_api_key(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Erro
     Ok(res.rows_affected() > 0)
 }
 
-pub async fn insert_ai_key(db: &SqlitePool, name: &str, key_sha256: &[u8; 32], now: i64) -> Result<i64, sqlx::Error> {
-    let res = sqlx::query("INSERT INTO ai_key (name, key_sha256, created_at) VALUES (?, ?, ?)")
-        .bind(name)
-        .bind(&key_sha256[..])
-        .bind(now)
-        .execute(db)
-        .await?;
-    Ok(res.last_insert_rowid())
+/// Insert an AI key; `None` once `MAX_AI_KEYS` exist.
+pub async fn insert_ai_key(
+    db: &SqlitePool,
+    name: &str,
+    key_sha256: &[u8; 32],
+    now: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    let res = sqlx::query(
+        "INSERT INTO ai_key (name, key_sha256, created_at) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM ai_key) < ?",
+    )
+    .bind(name)
+    .bind(&key_sha256[..])
+    .bind(now)
+    .bind(MAX_AI_KEYS)
+    .execute(db)
+    .await?;
+    Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
 }
 
 /// The stored secret hash and name for AI key `id`.

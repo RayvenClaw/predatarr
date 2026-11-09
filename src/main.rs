@@ -443,6 +443,9 @@ async fn create_user(pool: &sqlx::SqlitePool, name: &str, password: Zeroizing<St
     let hash = tokio::task::spawn_blocking(move || users::hash_password(&password)).await?;
     let now = predatarr::now();
     if db_auth::insert_user(pool, name, &hash, now).await?.is_none() {
+        if db_auth::count_users(pool).await? >= db_auth::MAX_USERS {
+            return Err(format!("at most {} users can exist: delete one first", db_auth::MAX_USERS).into());
+        }
         return Err(format!("user `{name}` already exists").into());
     }
     db_auth::audit(pool, now, actor, "user_created", Some(&format!("user:{name}")), json!({})).await?;

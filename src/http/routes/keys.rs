@@ -97,7 +97,9 @@ pub async fn create_api_key(
     let secret = random_token();
     let now = crate::now();
     let expires_at = req.expires_in_days.map(|d| now + i64::from(d) * 86_400);
-    let id = db::insert_api_key(&st.db, name, &sha256(secret.as_bytes()), now, expires_at, scope).await?;
+    let id = db::insert_api_key(&st.db, name, &sha256(secret.as_bytes()), now, expires_at, scope)
+        .await?
+        .ok_or(ApiError::invalid("predatarr holds at most 500 API keys: revoke one first."))?;
     db::audit(
         &st.db,
         now,
@@ -163,7 +165,9 @@ pub async fn create_ai_key(
     }
     let secret = random_token();
     let now = crate::now();
-    let id = db::insert_ai_key(&st.db, name, &sha256(secret.as_bytes()), now).await?;
+    let id = db::insert_ai_key(&st.db, name, &sha256(secret.as_bytes()), now)
+        .await?
+        .ok_or(ApiError::invalid("predatarr holds at most 100 AI keys: revoke one first."))?;
     db::audit(
         &st.db,
         now,
