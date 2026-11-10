@@ -756,6 +756,10 @@ impl Supervisor {
                 Err(e) => tracing::warn!(instance = inst.id, code = e.code(), "reading the *arr's health failed"),
             }
             cycle::read_downloading(&self.deps, inst, &client, now).await;
+            // The linked download client's own queue: the dispatch gate and the queue view read it.
+            if let Err(e) = crate::sendto::queue::refresh(&self.deps, inst.id, now).await {
+                tracing::warn!(instance = inst.id, error = %e, "loading the linked download client failed");
+            }
             *plan = cycle::plan(&self.deps, inst, settings, now).await?.into();
             hunts::record_cycle(&self.deps.db, inst.id, now, None).await?;
             // Hunts and imports change findings between syncs; keep today's counts current.

@@ -295,6 +295,10 @@ pub struct InstanceSettings {
     /// Also drop releases that are surely no upgrade of the item's file (hides them from
     /// interactive searches too).
     pub filter_upgrades: bool,
+    /// Refuse a grab that surely cannot improve its item before any bytes are fetched (opt-in;
+    /// docs/specs/queue-automation.md §11). Off: the *arr gets every release it asks for.
+    #[serde(default)]
+    pub refuse_no_upgrade_grabs: bool,
     /// Language custom formats (docs/specs/arr-language-formats.md). A restore keeps the local mode.
     pub formats_mode: ArrWriteMode,
     /// The score of the most wanted language's format in the profiles that want it (1 – 100 000);
@@ -323,6 +327,10 @@ pub struct InstanceSettings {
     /// remote path mapping that does not fit, completed download handling off; §4). Off: one
     /// missing root folder of several would stop all hunting.
     pub import_gate: bool,
+    /// Hold automatic searches back while the download client linked to the instance (its queue is
+    /// read, queue-automation §5.10) is paused or out of disk space. Without a linked client it does
+    /// nothing; linking one is the opt-in.
+    pub client_gate: bool,
     /// When the *arr's setup changes (a quality profile, custom format, indexer or download
     /// client), give the exhausted and looping items another chance at once. Off for instances that
     /// existed when it came; on for new ones.
@@ -412,6 +420,7 @@ impl Default for InstanceSettings {
             titles_languages: vec!["en".into()],
             filter_mode: FilterMode::Off,
             filter_upgrades: true,
+            refuse_no_upgrade_grabs: false,
             formats_mode: ArrWriteMode::Off,
             formats_score: 1000,
             formats_raise_cutoff: true,
@@ -423,6 +432,7 @@ impl Default for InstanceSettings {
             health_gate: true,
             download_client_gate: true,
             import_gate: false,
+            client_gate: true,
             rearm_on_config_change: true,
             allow_release_push: false,
         }

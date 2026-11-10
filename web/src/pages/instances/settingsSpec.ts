@@ -120,6 +120,7 @@ export const ADVANCED_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   "health_gate",
   "download_client_gate",
   "import_gate",
+  "client_gate",
   "rearm_on_config_change",
   "order",
   "series_stragglers_first",
@@ -395,6 +396,12 @@ export const SETTING_GROUPS: {
         kind: "bool",
         label: "Pause while the *arr cannot import",
         hint: "A missing root folder or mount, a wrong remote path mapping or import handling off hold automatic searches back. Off by default: one missing folder of several would stop all hunting.",
+      },
+      {
+        key: "client_gate",
+        kind: "bool",
+        label: "Pause while the download client is paused or full",
+        hint: "Needs a download client linked under Download client queue.",
       },
       {
         key: "order",
@@ -919,6 +926,12 @@ export const SETTING_GROUPS: {
         kind: "bool",
         label: "Also remove releases that are no upgrade",
         hint: "Judged against the item's file. Interactive searches in the *arr then no longer list them either.",
+      },
+      {
+        key: "refuse_no_upgrade_grabs",
+        kind: "bool",
+        label: "Refuse grabs that cannot improve the item",
+        hint: "Before anything is downloaded: only when predatarr is sure the release is no better than the file (the same verdict that removes such downloads from the queue). The *arr skips it as gone. Off by default.",
       },
     ],
   },

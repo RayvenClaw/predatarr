@@ -32,6 +32,7 @@ import { Tabs } from "../../components/Tabs";
 import { AssignmentsTab } from "./AssignmentsTab";
 import { BazarrCard } from "./BazarrCard";
 import { DetachButton } from "./DetachButton";
+import { QueueClientCard } from "./QueueClientCard";
 import { HealthCard } from "./HealthCard";
 import { GroupBlocksCard, SeriesIgnoresCard } from "./HoldsCard";
 import { WebhookCard } from "./WebhookCard";
@@ -244,6 +245,8 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       <BazarrCard inst={inst} />
 
       <WebhookCard inst={inst} />
+
+      <QueueClientCard inst={inst} />
 
       <HealthCard inst={inst} />
 

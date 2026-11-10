@@ -1122,6 +1122,22 @@ async fn walk_pages(st: &AppState, ix: &IndexerRow, query: &Query, base_len: usi
     page.total = page.total.max(page.releases.len() as u64);
 }
 
+/// Whether the instance refuses grabs that cannot improve their item, and this one is such a grab
+/// (docs/specs/queue-automation.md §11). Any doubt or failure lets it through.
+async fn refused_grab(st: &AppState, instance_id: i64, title: Option<&str>) -> Option<&'static str> {
+    let title = title?;
+    let inst = crate::db::library::get_instance(&st.db, instance_id).await.ok()??;
+    if !crate::settings::InstanceSettings::from_db(&inst.settings_json).refuse_no_upgrade_grabs {
+        return None;
+    }
+    let kind = if inst.kind == "radarr" { crate::arr::ArrKind::Radarr } else { crate::arr::ArrKind::Sonarr };
+    let titles = st.titles.snapshot();
+    crate::queue::grab_gate::refuse(&st.db, &titles.index, instance_id, kind, title)
+        .await
+        .inspect_err(|e| tracing::warn!(instance = instance_id, error = %e, "judging a grab failed; it goes through"))
+        .ok()?
+}
+
 async fn download(
     State(st): State<AppState>,
     Path((instance_id, indexer_id, token)): Path<(i64, i64, String)>,
@@ -1176,6 +1192,12 @@ async fn download(
     if check && st.indexers.verdicts.get(&key, crate::now()) == Some(complete::Verdict::Incomplete) {
         st.indexers.count(ix.id, "grab_incomplete");
         log("error", Some("release_incomplete"));
+        return gone();
+    }
+    // Opt-in: a grab that surely cannot improve its item is refused before a byte is fetched,
+    // with the same 404 as a release that is gone, which costs the indexer nothing in the *arr.
+    if let Some(code) = refused_grab(&st, instance_id, link.title.as_deref()).await {
+        log("error", Some(code));
         return gone();
     }
     match grab(&st, &ix, &link.url, link.magnet.as_deref()).await {

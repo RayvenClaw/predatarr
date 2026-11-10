@@ -1142,8 +1142,16 @@ pub async fn dispatch_next(
                 crate::arrcfg::health::GateReason::Indexers | crate::arrcfg::health::GateReason::Import => {
                     Gate::ArrHealth
                 }
-                crate::arrcfg::health::GateReason::DownloadClient => Gate::DownloadClient,
+                crate::arrcfg::health::GateReason::DownloadClient
+                | crate::arrcfg::health::GateReason::ClientPaused
+                | crate::arrcfg::health::GateReason::ClientDiskFull => Gate::DownloadClient,
             })));
+        }
+        // The linked download client is paused or out of space (queue-automation §5.10).
+        if let Some(reason) = crate::arrcfg::health::client_holds(inst.id, settings, now) {
+            queue.retain(|p| !p.spec.is_search() || p.trigger == "manual");
+            tracing::debug!(instance = inst.id, reason = reason.as_str(), "the download client holds searches back");
+            return Ok(Some(Err(Gate::DownloadClient)));
         }
     }
     if planned.spec.is_search() {

@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use url::Url;
 
 pub mod arr;
+pub mod queue;
 
 /// How long a client gets to answer: it parses the NZB before it does.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -106,11 +107,15 @@ fn status_code(status: reqwest::StatusCode) -> &'static str {
     }
 }
 
-async fn read_answer(mut resp: reqwest::Response) -> Result<Vec<u8>, &'static str> {
+async fn read_answer(resp: reqwest::Response) -> Result<Vec<u8>, &'static str> {
+    read_answer_capped(resp, ANSWER_CAP).await
+}
+
+async fn read_answer_capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, &'static str> {
     ok_status(&resp)?;
     let mut body = Vec::new();
     while let Some(chunk) = resp.chunk().await.map_err(|e| transport(&e))? {
-        if body.len() + chunk.len() > ANSWER_CAP {
+        if body.len() + chunk.len() > cap {
             return Err("protocol");
         }
         body.extend_from_slice(&chunk);
@@ -205,6 +210,16 @@ fn sab_verdict(answer: &Value) -> Result<(), &'static str> {
 }
 
 async fn nzbget_call(http: &reqwest::Client, t: &Target, method: &str, params: Value) -> Result<Value, &'static str> {
+    nzbget_call_capped(http, t, method, params, ANSWER_CAP).await
+}
+
+async fn nzbget_call_capped(
+    http: &reqwest::Client,
+    t: &Target,
+    method: &str,
+    params: Value,
+    cap: usize,
+) -> Result<Value, &'static str> {
     let mut auth = HeaderValue::from_str(&format!(
         "Basic {}",
         STANDARD.encode(format!("{}:{}", t.username.as_deref().unwrap_or(""), t.secret.expose_secret()))
@@ -219,7 +234,7 @@ async fn nzbget_call(http: &reqwest::Client, t: &Target, method: &str, params: V
         .send()
         .await
         .map_err(|e| transport(&e))?;
-    let answer = json_of(&read_answer(resp).await?)?;
+    let answer = json_of(&read_answer_capped(resp, cap).await?)?;
     if answer.get("error").is_some_and(|e| !e.is_null()) {
         return Err("rejected");
     }

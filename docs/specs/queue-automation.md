@@ -274,6 +274,35 @@ gates apply when both are set. The instance's `hunt.queue_bytes` is the whole qu
 of the last check (a scan or the gate, migration 0082), shown beside the entry count on the instance
 page and in the AI API's instances.
 
+### 5.10 The download client's own queue
+
+The *arr's queue says "downloading" both for a download that moves and for one stuck in a paused
+client, a full disk, or behind a 300 GB pack. A saved download client (Settings, Download clients;
+the same ones used for sending, [nzb-library](nzb-library.md#sending-a-release-on)) can be linked
+to an instance (`PUT /api/v1/instances/{id}/queue-client {client_id}`, `instance.queue_client_id`,
+migration 0116; deleting the client unlinks it). The instance page offers the saved client whose
+host and port match one of the *arr's own download clients (`suggested_client_id`). SABnzbd
+(`mode=queue`) and NZBGet (`status`, `listgroups`) are read; qBittorrent is not, since the sending
+layer has no client for it.
+
+The queue is read **read-only** at each hunt cycle and on `GET …/queue-client`: paused, speed, free
+space in the download folder, bytes left and the slots in order. The last reading is kept in memory
+per instance and counts for 2 h. It is used for:
+
+- **the queue view and AI API:** each `/queue/entries` row carries `client`: `paused`, `disk_full`,
+  `slot_paused`, `queued` (with its place and the bytes ahead of it), `downloading` (first in line),
+  `not_in_client` or `unreachable`, matched by the *arr's download id (SABnzbd's nzo_id, NZBGet's
+  NZBID);
+- **a gate:** with `client_gate` (default on; without a linked client it does nothing) a paused
+  client or one with under 1 GiB free while it has bytes left holds automatic searches back
+  (`Gate::DownloadClient`); hunts a person starts still go out;
+- **a problem and a notification:** `/system/problems` lists `download_client_held` (`paused`,
+  `disk_full`), and `download_client_held` is notified when a reading starts holding.
+
+Nothing is changed on the client; answers are capped at 4 MiB and 2000 slots, the key never shown.
+Tested against a mock SABnzbd and recorded answers shaped as the clients' API documentation shows
+(`src/sendto/queue.rs` tests, `tests/queue_client.rs`); not yet against a real SABnzbd or NZBGet.
+
 ## 6. Storage (migration 0007)
 
 - `queue_seen(instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
@@ -376,3 +405,39 @@ when its `lower` files are many, from several downloads and groups, and its `agr
 none or nearly none; `parser_disagrees` shows where predatarr's own parser reads the title
 differently from the *arr, which a filter rule would have to account for.
 
+
+## 11. Refusing a grab that cannot improve the item (opt-in, built 2026-11-09)
+
+The queue engine removes downloads that are surely no better than the item's file, but only once the
+*arr has fetched and started them: bandwidth, disk and indexer grabs are spent first, a season pack
+of hundreds of gigabytes included. Every grab passes predatarr's `/dl` link (indexer-proxy §5.4),
+so the same verdict can be given there, before a byte is fetched.
+
+`refuse_no_upgrade_grabs` (per instance, **off** by default). The release filter's rule is that
+predatarr never drops what the *arr would accept (release-filter §1); this setting is the separate,
+explicit choice to let predatarr refuse such grabs. With it on, a grab is refused only when every
+step below is sure; any doubt lets it through:
+
+- the link's release name is one library title's own name (the title index's `Own`, so language
+  titles must be on);
+- a movie, or for a series the episodes the name gives (`S01E04`, `S01E04E05`, or a whole season,
+  at most 500 episodes), each of them in the library;
+- predatarr's parser reads a quality that the item's profile lists, the file's quality is listed
+  too, and the name carries no `PROPER`/`REPACK`/`v2` (the *arr's revision upgrade);
+- every item has a file and a target, and `verify` (§4) says `not_better` and not `arr_upgrade`,
+  reading the release's custom-format score as high as it can be (predatarr cannot score it as the
+  *arr does, so the score never makes a release look worse) and its audio as unknown.
+
+In practice that refuses a release when the item's file already meets its target and the *arr's
+own rules (upgrades allowed, cutoff, quality order) would not call the release an upgrade even at
+the best score, or when the release ranks below the file in the profile.
+
+**The answer to the *arr is `404`**, the one a release that is gone gets (indexer-proxy §5.4, §5.5):
+the *arr logs it as no longer available and tries its next release; it neither blocklists the
+release nor records an indexer failure, where any other status would back the indexer off in the
+*arr (§12.4 of the probe notes). Each refusal is a request-log row (`kind = grab`, `error =
+grab_not_an_upgrade`), so `/indexers/requests?error=grab_not_an_upgrade` in the API and the AI API
+counts and lists them; no log line names the release.
+
+Not done: Outcomes does not count refusals separately, and the 404 has not been replayed against a
+real Radarr/Sonarr for this path (it is the same answer every refused grab has given since the proxy was built).

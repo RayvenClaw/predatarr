@@ -110,6 +110,10 @@ pub enum GateReason {
     DownloadClient,
     /// The *arr says it cannot import.
     Import,
+    /// The linked download client is paused.
+    ClientPaused,
+    /// The linked download client is out of disk space.
+    ClientDiskFull,
 }
 
 impl GateReason {
@@ -118,7 +122,21 @@ impl GateReason {
             Self::Indexers => "indexers",
             Self::DownloadClient => "download_client",
             Self::Import => "import",
+            Self::ClientPaused => "client_paused",
+            Self::ClientDiskFull => "client_disk_full",
         }
+    }
+}
+
+/// The linked download client's last fresh reading holds automatic searches back (with
+/// `client_gate`): it is paused or out of disk space (queue-automation §5.10).
+pub fn client_holds(instance_id: i64, settings: &crate::settings::InstanceSettings, now: i64) -> Option<GateReason> {
+    if !settings.client_gate {
+        return None;
+    }
+    match crate::sendto::queue::holding(instance_id, now)? {
+        "paused" => Some(GateReason::ClientPaused),
+        _ => Some(GateReason::ClientDiskFull),
     }
 }
 

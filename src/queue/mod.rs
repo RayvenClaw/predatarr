@@ -5,4 +5,5 @@
 pub mod claims;
 pub mod classify;
 pub mod engine;
+pub mod grab_gate;
 pub mod verify;

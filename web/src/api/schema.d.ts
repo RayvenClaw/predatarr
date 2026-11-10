@@ -1454,6 +1454,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/instances/{id}/queue-client": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The linked client and its queue, read now. */
+        get: operations["get_queue_client"];
+        /** Link a saved download client to the instance (or unlink it), then read its queue. */
+        put: operations["put_queue_client"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/instances/{id}/queue/scan": {
         parameters: {
             query?: never;
@@ -5034,6 +5052,22 @@ export interface components {
              */
             requests_per_minute?: number;
         };
+        /** @description What the client says about one download of the *arr's queue (`d:<id>` group key). */
+        ClientNote: {
+            /**
+             * Format: int64
+             * @description Bytes still to download before it.
+             */
+            bytes_ahead?: number | null;
+            /** @description 1 = next. */
+            position?: number | null;
+            /**
+             * @description `paused` (the client), `disk_full`, `slot_paused` (this download), `queued` (behind
+             *     others), `downloading` (first in line), `not_in_client` (the client does not list it), or
+             *     `unreachable` (the last reading failed).
+             */
+            state: string;
+        };
         /** @description What a client may do. The key itself is never listed. */
         ClientOut: {
             /** @description Categories it may search; empty = all. */
@@ -5551,6 +5585,7 @@ export interface components {
             bytes_left?: number | null;
             /** @description healthy, failed, stalled or import_wait. */
             class: string;
+            client?: components["schemas"]["ClientNote"] | null;
             /** Format: int64 */
             first_seen_at: number;
             /** Format: int64 */
@@ -7310,6 +7345,13 @@ export interface components {
              */
             bazarr_wait: number;
             /**
+             * @description Hold automatic searches back while the download client linked to the instance (its queue is
+             *     read, queue-automation §5.10) is paused or out of disk space. Without a linked client it does
+             *     nothing; linking one is the opt-in.
+             * @default true
+             */
+            client_gate: boolean;
+            /**
              * @description Each search in a row that brought nothing doubles the wait after the next one, up to
              *     `cooldown_max` (SPEC §5.4). Off: every search waits `item_cooldown`.
              * @default true
@@ -7672,6 +7714,12 @@ export interface components {
              */
             rearm_on_config_change: boolean;
             /**
+             * @description Refuse a grab that surely cannot improve its item before any bytes are fetched (opt-in;
+             *     docs/specs/queue-automation.md §11). Off: the *arr gets every release it asks for.
+             * @default false
+             */
+            refuse_no_upgrade_grabs: boolean;
+            /**
              * Format: int32
              * @description Seconds a release check stays valid (3 600 – 2 592 000).
              * @default 259200
@@ -7931,7 +7979,7 @@ export interface components {
          * @description What can be notified about. Each channel picks its own.
          * @enum {string}
          */
-        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted" | "instance_paused" | "instance_back" | "indexer_disabled" | "arr_health_gate" | "library_held" | "certificate_expiring";
+        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted" | "instance_paused" | "instance_back" | "indexer_disabled" | "arr_health_gate" | "library_held" | "certificate_expiring" | "download_client_held";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -8926,7 +8974,8 @@ export interface components {
             detail?: string | null;
             /**
              * @description Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
-             *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`.
+             *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,
+             *     `certificate_expiring`, `download_client_held`.
              */
             kind: string;
             /** @description The GUI page that deals with it, relative to the base path. */
@@ -9291,6 +9340,48 @@ export interface components {
             resolution: number;
             result: components["schemas"]["Tri"];
             use_arr_cutoff: boolean;
+        };
+        QueueClientIn: {
+            /**
+             * Format: int64
+             * @description A saved download client's id; `null` unlinks.
+             */
+            client_id?: number | null;
+        };
+        QueueClientOut: {
+            /**
+             * Format: int64
+             * @description The linked saved download client; `null` when none is.
+             */
+            client_id?: number | null;
+            client_name?: string | null;
+            /** @description Why the last read failed: `unreachable`, `timeout`, `auth_failed`, `protocol`… */
+            error?: string | null;
+            /** Format: int64 */
+            free_bytes?: number | null;
+            /** @description `paused` or `disk_full` when the client holds downloads back as a whole. */
+            held?: string | null;
+            /**
+             * Format: int64
+             * @description Downloads in its queue.
+             */
+            items?: number | null;
+            /** Format: int64 */
+            left_bytes?: number | null;
+            paused?: boolean | null;
+            /**
+             * Format: int64
+             * @description When the queue was read (Unix seconds).
+             */
+            read_at?: number | null;
+            /** Format: int64 */
+            speed_bps?: number | null;
+            /**
+             * Format: int64
+             * @description A saved client at the address of one of the *arr's own download clients (same host and
+             *     port), to link with one click; `null` when none matches or the *arr could not be read.
+             */
+            suggested_client_id?: number | null;
         };
         /**
          * @description What queue automation does (docs/specs/queue-automation.md).
@@ -15423,6 +15514,76 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_queue_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueClientOut"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_queue_client: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QueueClientIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QueueClientOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

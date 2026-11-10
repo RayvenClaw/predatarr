@@ -34,6 +34,7 @@ pub mod positions;
 pub mod prowlarr;
 pub mod proxies;
 pub mod queue;
+pub mod queue_client;
 pub mod reference;
 pub mod retention;
 pub mod search;

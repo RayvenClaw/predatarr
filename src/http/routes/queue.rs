@@ -311,6 +311,9 @@ pub struct EntryOut {
     /// It should be moving but made no progress for the instance's warning time
     /// (`queue_no_progress_after`).
     pub no_progress: bool,
+    /// What the linked download client says about it (queue-automation §5.10): paused, out of
+    /// space, its place and the bytes ahead of it. `null` without a linked client or a fresh reading.
+    pub client: Option<crate::sendto::queue::ClientNote>,
 }
 
 const CLASSES: &[&str] = &["healthy", "failed", "stalled", "import_wait"];
@@ -384,6 +387,7 @@ pub async fn list_entries(
                 open_action: open.get(&group_key).cloned(),
                 left: is_left,
                 no_progress,
+                client: group_key.strip_prefix("d:").and_then(|d| crate::sendto::queue::note(inst.id, d, now)),
             });
         }
     }

@@ -23,11 +23,33 @@ export const CLASS_TONE: Record<string, Tone> = {
 
 export const entryKey = (e: QueueEntry) => `${e.instance_id}-${e.queue_id}`;
 
+/** What the linked download client says about it, in words. */
+export function clientText(e: QueueEntry): string | null {
+  const c = e.client;
+  if (!c) return null;
+  switch (c.state) {
+    case "paused":
+      return "The download client is paused";
+    case "disk_full":
+      return "The download client is out of disk space";
+    case "slot_paused":
+      return "Paused in the download client";
+    case "queued":
+      return `Number ${c.position ?? "?"} in the download client, ${formatBytes(c.bytes_ahead ?? 0)} ahead of it`;
+    case "downloading":
+      return "First in the download client's queue";
+    case "not_in_client":
+      return "Not in the download client's queue";
+    default:
+      return "The download client could not be read";
+  }
+}
+
 /** The one-line reason a download waits: the *arr's block first, then predatarr's note. */
 function why(e: QueueEntry) {
   if (e.arr_block) return label(QUEUE_ARR_BLOCK_LABEL, e.arr_block);
   if (e.note) return label(QUEUE_NOTE_LABEL, e.note);
-  if (e.no_progress) return "Made no progress for a while";
+  if (e.no_progress) return clientText(e) ?? "Made no progress for a while";
   return e.status;
 }
 
@@ -55,6 +77,7 @@ function Details({ e }: { e: QueueEntry }) {
         </ul>
       )}
       {e.note && <span className={ui.muted}>{label(QUEUE_NOTE_LABEL, e.note)}</span>}
+      {e.client && <span className={ui.muted}>{clientText(e)}</span>}
       <span className={ui.muted}>
         The *arr reports “{e.status}”{e.bytes_left ? ` · ${formatBytes(e.bytes_left)} left` : ""}
         {e.blocked_since ? ` · waiting since ${formatDateTime(e.blocked_since)}` : ""}

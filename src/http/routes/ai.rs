@@ -134,6 +134,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/instances/{id}/indexers", "", "Indexer links of the instance: sync state and errors."),
     ("/instances/{id}/indexer-sync", "", "Indexer sync settings and the last sync result."),
     ("/instances/{id}/webhook", "", "The *arr webhook: level, entry state, last call (never the secret)."),
+    (
+        "/instances/{id}/queue-client",
+        "",
+        "The download client linked to the instance and its last queue reading: paused, held (paused, disk_full), speed, free space, bytes left, items. Read only; it is read live each hunt cycle.",
+    ),
     ("/instances/{id}/formats", "", "Language custom formats: the plan, read live from the *arr; nothing is written."),
     (
         "/instances/{id}/health",
@@ -395,6 +400,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/indexers"), get(indexers::list_links))
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync"), get(indexers::get_sync_settings))
         .route(&format!("{BASE}/instances/{{id}}/webhook"), get(super::webhook::get_webhook))
+        .route(&format!("{BASE}/instances/{{id}}/queue-client"), get(super::queue_client::ai_queue_client))
         .route(&format!("{BASE}/instances/{{id}}/formats"), get(super::formats::get_formats))
         .route(&format!("{BASE}/instances/{{id}}/health"), get(super::health::instance_health))
         .route(&format!("{BASE}/instances/{{id}}/proxy-key"), get(indexers::proxy_key_status))

@@ -1347,3 +1347,27 @@ pub async fn clear_rearm_pending(db: &SqlitePool, instance_id: i64) -> Result<()
         .await?;
     Ok(())
 }
+
+/// The download client whose queue is read for the instance (queue-automation §5.10).
+pub async fn queue_client(db: &SqlitePool, instance_id: i64) -> Result<Option<i64>, sqlx::Error> {
+    Ok(sqlx::query_scalar("SELECT queue_client_id FROM instance WHERE id = ?")
+        .bind(instance_id)
+        .fetch_optional(db)
+        .await?
+        .flatten())
+}
+
+/// Link a download client to the instance (`None` unlinks). False when the client does not exist.
+pub async fn set_queue_client(db: &SqlitePool, instance_id: i64, client_id: Option<i64>) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query(
+        "UPDATE instance SET queue_client_id = ? WHERE id = ?
+           AND (? IS NULL OR EXISTS (SELECT 1 FROM download_client WHERE id = ?))",
+    )
+    .bind(client_id)
+    .bind(instance_id)
+    .bind(client_id)
+    .bind(client_id)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}

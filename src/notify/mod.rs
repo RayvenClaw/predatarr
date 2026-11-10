@@ -63,10 +63,12 @@ pub enum Kind {
     LibraryHeld,
     /// The TLS certificate predatarr serves ends within 14 days (`expiring`) or has ended (`expired`).
     CertificateExpiring,
+    /// The download client linked to an instance is paused (`paused`) or out of disk space (`disk_full`).
+    DownloadClientHeld,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::ItemsExhausted,
         Kind::QueueAction,
         Kind::UsenetPaused,
@@ -84,6 +86,7 @@ impl Kind {
         Kind::ArrHealthGate,
         Kind::LibraryHeld,
         Kind::CertificateExpiring,
+        Kind::DownloadClientHeld,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -105,6 +108,7 @@ impl Kind {
             Kind::ArrHealthGate => "arr_health_gate",
             Kind::LibraryHeld => "library_held",
             Kind::CertificateExpiring => "certificate_expiring",
+            Kind::DownloadClientHeld => "download_client_held",
         }
     }
 
@@ -121,6 +125,7 @@ impl Kind {
                 | Kind::IndexerDisabled
                 | Kind::LibraryHeld
                 | Kind::CertificateExpiring
+                | Kind::DownloadClientHeld
         )
     }
 
@@ -128,7 +133,7 @@ impl Kind {
     fn page(self) -> &'static str {
         match self {
             Kind::ItemsExhausted => "/findings",
-            Kind::QueueAction | Kind::QueueNoProgress => "/downloads",
+            Kind::QueueAction | Kind::QueueNoProgress | Kind::DownloadClientHeld => "/downloads",
             Kind::UsenetPaused | Kind::UsenetBack => "/streams",
             Kind::BackupFailed => "/settings/data",
             Kind::LoginLocked | Kind::IntegrityFailed | Kind::DiskLow | Kind::CertificateExpiring => "/settings/system",
@@ -289,6 +294,13 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
                 _ => format!(
                     "{who} returned far fewer items than are stored. The library is not updated until the next sync agrees or you accept it."
                 ),
+            },
+        ),
+        Kind::DownloadClientHeld => (
+            "Download client holds downloads".to_owned(),
+            match e.detail {
+                "disk_full" => format!("The download client of {who} is out of disk space: downloads wait, and so do automatic searches."),
+                _ => format!("The download client of {who} is paused: downloads wait, and so do automatic searches."),
             },
         ),
         Kind::CertificateExpiring => (

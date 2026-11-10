@@ -4927,6 +4927,103 @@
         }
       }
     },
+    "/api/v1/instances/{id}/queue-client": {
+      "get": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "The linked client and its queue, read now.",
+        "operationId": "get_queue_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueClientOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "queue"
+        ],
+        "summary": "Link a saved download client to the instance (or unlink it), then read its queue.",
+        "operationId": "put_queue_client",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueueClientIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueClientOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/queue/scan": {
       "post": {
         "tags": [
@@ -16605,6 +16702,35 @@
         },
         "additionalProperties": false
       },
+      "ClientNote": {
+        "type": "object",
+        "description": "What the client says about one download of the *arr's queue (`d:<id>` group key).",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "bytes_ahead": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes still to download before it."
+          },
+          "position": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "1 = next.",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "description": "`paused` (the client), `disk_full`, `slot_paused` (this download), `queued` (behind\nothers), `downloading` (first in line), `not_in_client` (the client does not list it), or\n`unreachable` (the last reading failed)."
+          }
+        }
+      },
       "ClientOut": {
         "type": "object",
         "description": "What a client may do. The key itself is never listed.",
@@ -18058,6 +18184,17 @@
           "class": {
             "type": "string",
             "description": "healthy, failed, stalled or import_wait."
+          },
+          "client": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ClientNote",
+                "description": "What the linked download client says about it (queue-automation §5.10): paused, out of\nspace, its place and the bytes ahead of it. `null` without a linked client or a fresh reading."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "first_seen_at": {
             "type": "integer",
@@ -22417,6 +22554,11 @@
             "default": 600,
             "minimum": 0
           },
+          "client_gate": {
+            "type": "boolean",
+            "description": "Hold automatic searches back while the download client linked to the instance (its queue is\nread, queue-automation §5.10) is paused or out of disk space. Without a linked client it does\nnothing; linking one is the opt-in.",
+            "default": true
+          },
           "cooldown_growth": {
             "type": "boolean",
             "description": "Each search in a row that brought nothing doubles the wait after the next one, up to\n`cooldown_max` (SPEC §5.4). Off: every search waits `item_cooldown`.",
@@ -22790,6 +22932,11 @@
             "type": "boolean",
             "description": "When the *arr's setup changes (a quality profile, custom format, indexer or download\nclient), give the exhausted and looping items another chance at once. Off for instances that\nexisted when it came; on for new ones.",
             "default": true
+          },
+          "refuse_no_upgrade_grabs": {
+            "type": "boolean",
+            "description": "Refuse a grab that surely cannot improve its item before any bytes are fetched (opt-in;\ndocs/specs/queue-automation.md §11). Off: the *arr gets every release it asks for.",
+            "default": false
           },
           "release_check_valid_for": {
             "type": "integer",
@@ -23514,7 +23661,8 @@
           "indexer_disabled",
           "arr_health_gate",
           "library_held",
-          "certificate_expiring"
+          "certificate_expiring",
+          "download_client_held"
         ]
       },
       "KindStatsOut": {
@@ -26240,7 +26388,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`."
+            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,\n`certificate_expiring`, `download_client_held`."
           },
           "page": {
             "type": "string",
@@ -27172,6 +27320,104 @@
           },
           "use_arr_cutoff": {
             "type": "boolean"
+          }
+        }
+      },
+      "QueueClientIn": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A saved download client's id; `null` unlinks."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QueueClientOut": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The linked saved download client; `null` when none is."
+          },
+          "client_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last read failed: `unreachable`, `timeout`, `auth_failed`, `protocol`…"
+          },
+          "free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "held": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`paused` or `disk_full` when the client holds downloads back as a whole."
+          },
+          "items": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Downloads in its queue."
+          },
+          "left_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "paused": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "read_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the queue was read (Unix seconds)."
+          },
+          "speed_bps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "suggested_client_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A saved client at the address of one of the *arr's own download clients (same host and\nport), to link with one click; `null` when none matches or the *arr could not be read."
           }
         }
       },

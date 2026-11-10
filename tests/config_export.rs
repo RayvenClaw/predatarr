@@ -32,6 +32,7 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
             ("paused_reason", "state"),
             ("auth_retries", "state"),
             ("auth_retry_at", "state"),
+            ("queue_client_id", "connection detail: client ids are local to this install"),
             ("version", "state"),
             ("created_at", "state"),
             ("updated_at", "state"),

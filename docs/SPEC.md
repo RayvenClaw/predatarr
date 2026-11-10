@@ -499,6 +499,7 @@ before the change are out of date.
 | `series_stragglers_first` | on | bool; Sonarr only (§5.2) |
 | `download_client_gate` | on | bool; hold automatic searches while the *arr says no download client works ([arr-health](specs/arr-health.md) §4). On because a grab with nowhere to go only burns an attempt |
 | `import_gate` | off | bool; hold automatic searches while the *arr says it cannot import ([arr-health](specs/arr-health.md) §4: a root folder or mount missing or read-only, a remote path mapping that does not fit, completed download handling off). Off by default: one missing root folder of several would stop all hunting |
+| `client_gate` | on | bool; hold automatic searches while the download client linked to the instance is paused or has under 1 GiB free ([queue-automation](specs/queue-automation.md) §5.10). Does nothing without a linked client: linking one is the opt-in |
 | `rearm_on_config_change` | on (off for instances that existed) | bool; re-arm given-up items when the *arr's setup changes (§5.4) |
 | `window_mode` | `always` | `always`, `only_within`, `never_within` (§5.6) |
 | `window_start` / `window_end` | 18:00 / 23:00 | minutes after local midnight, 0 – 1439, not equal |

@@ -232,7 +232,8 @@ pub struct Problem {
     /// `error` needs a hand; `warning` may pass.
     pub severity: &'static str,
     /// Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
-    /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`, `certificate_expiring`.
+    /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,
+    /// `certificate_expiring`, `download_client_held`.
     pub kind: &'static str,
     /// The instance, indexer or provider concerned (a name the user gave it).
     pub subject: Option<String>,
@@ -290,6 +291,18 @@ pub async fn problems(
         let settings = crate::settings::InstanceSettings::from_db(&settings_json);
         if let Some(reason) = crate::arrcfg::health::gate(&items, &settings) {
             out.push(problem("warning", "arr_health_gate", Some(name), Some(reason.as_str().to_owned()), "/instances"));
+        }
+    }
+
+    // The download client linked to an instance is paused or out of space (its last fresh reading).
+    let now = crate::now();
+    let linked: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, name FROM instance WHERE enabled = 1 AND queue_client_id IS NOT NULL ORDER BY id")
+            .fetch_all(db)
+            .await?;
+    for (id, name) in linked {
+        if let Some(why) = crate::sendto::queue::holding(id, now) {
+            out.push(problem("warning", "download_client_held", Some(name), Some(why.to_owned()), "/downloads"));
         }
     }
 

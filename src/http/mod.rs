@@ -312,6 +312,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::instances::pause_instance))
         .routes(routes!(routes::instances::resume_instance))
         .routes(routes!(routes::instances::detach_preview, routes::instances::detach_instance))
+        .routes(routes!(routes::queue_client::get_queue_client, routes::queue_client::put_queue_client))
         .routes(routes!(routes::instances::instance_tags))
         .routes(routes!(routes::instances::instance_preflight))
         .routes(routes!(routes::health::instance_health))
