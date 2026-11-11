@@ -209,7 +209,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ),
     (
         "/indexers/requests",
-        "indexer, instance, kind, source, origin, error=<codes>, skip_error=<codes, e.g. indexer_rate_limited>, since=<unix s>, release=<title text>, before, limit=1-500",
+        "indexer, instance, kind, source, origin, error=<codes>, skip_error=<codes, e.g. query_limit_reached>, since=<unix s>, release=<title text>, before, limit=1-500",
         "The request log: each query, grab and RSS prefetch, newest first, with its answer's origin and time; arr_request_id links to what the *arr got.",
     ),
     (

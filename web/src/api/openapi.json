@@ -2705,7 +2705,7 @@
           {
             "name": "skip_error",
             "in": "query",
-            "description": "Leaves out failed requests with one of these error codes, comma-separated (at most 8), e.g.\n`indexer_rate_limited`: one indexer out of budget otherwise fills `origin=error`.",
+            "description": "Leaves out failed requests with one of these error codes, comma-separated (at most 8), e.g.\n`query_limit_reached`: one indexer out of budget otherwise fills `origin=error`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -28296,7 +28296,7 @@
               "string",
               "null"
             ],
-            "description": "Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited`,\n`indexer_backing_off`, `grab_limit_reached`, …"
+            "description": "Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited` (the indexer\nrefused, or is waited for after it did), `query_limit_reached` (the limit set here is spent, the\nindexer was not asked), `indexer_backing_off`, `grab_limit_reached`, …"
           },
           "extras": {
             "type": "integer",

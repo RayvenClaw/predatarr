@@ -111,6 +111,11 @@ pub enum ProxyError {
         retry_after: u64,
         rate_limited: bool,
     },
+    /// The request limit set here for the indexer (or learned for it) is spent; no upstream call is
+    /// made until `retry_after` seconds have passed. Not the indexer's word: it was never asked.
+    Spent {
+        retry_after: u64,
+    },
     Fetch(FetchError),
     /// The upstream's capabilities do not offer this search function.
     NotSupported,
@@ -124,6 +129,7 @@ impl ProxyError {
             Self::Disabled => "indexer_disabled",
             Self::Backoff { rate_limited: true, .. } => "indexer_rate_limited",
             Self::Backoff { rate_limited: false, .. } => "indexer_backing_off",
+            Self::Spent { .. } => "query_limit_reached",
             Self::Fetch(e) => e.code(),
             Self::NotSupported => "not_supported",
             Self::Internal => "internal_error",
@@ -184,6 +190,8 @@ pub struct Indexers {
     /// with several title variants or pages, and the searches beside it, kept asking an indexer
     /// that had just said "rate limited" (nearly half of such answers).
     backoffs: Mutex<HashMap<i64, (i64, bool)>>,
+    /// Each indexer's run of short rate-limit refusals (spec §8.2).
+    throttles: Mutex<HashMap<i64, Throttle>>,
     /// What a `/torznab` request needs to know to be let in, kept a few seconds (spec §13: a hit
     /// must stay cheap). Any change made through predatarr clears it.
     auth: Mutex<AuthCache>,
@@ -286,6 +294,40 @@ struct Limiter {
 /// The longest a request waits for its turn before the *arr is told to back off instead.
 const MAX_WAIT: Duration = Duration::from_secs(5);
 
+/// A rate-limit refusal that asks for a shorter wait than this is a burst limit (too many calls in
+/// a short time), not a spent quota (spec §8.2).
+const BURST_BELOW_SECS: u64 = 3_600;
+/// A short refusal this soon after the last one's wait ended belongs to the same run.
+const THROTTLE_RUN_SECS: i64 = 600;
+/// How long calls stay spaced out after the last short refusal.
+const PACE_KEEP_SECS: i64 = 3_600;
+
+/// A run of short rate-limit refusals from one indexer: how many, when the last one came and when
+/// its wait ends.
+#[derive(Clone, Copy)]
+struct Throttle {
+    strikes: u32,
+    at: i64,
+    until: i64,
+}
+
+impl Throttle {
+    /// The least a refusal of this run waits, whatever the indexer advertised: nothing extra for
+    /// the first, then one minute doubling up to fifteen. An indexer whose quota is spent often
+    /// advertises a few seconds for hours on end.
+    fn floor_secs(strikes: u32) -> u64 {
+        match strikes {
+            0 | 1 => 1,
+            n => (60u64 << (n - 2).min(4)).min(900),
+        }
+    }
+
+    /// How far apart the indexer's calls are kept after this many refusals.
+    fn pace(strikes: u32) -> Duration {
+        Duration::from_millis(if strikes <= 1 { 500 } else { 1_000 })
+    }
+}
+
 struct Job {
     ix: IndexerRow,
     query: Query,
@@ -359,6 +401,7 @@ impl Indexers {
             key_touched: Mutex::new(HashMap::new()),
             ok_noted: Mutex::new(HashMap::new()),
             backoffs: Mutex::new(HashMap::new()),
+            throttles: Mutex::new(HashMap::new()),
             auth: Mutex::new(HashMap::new()),
             l1: std::sync::RwLock::default(),
             feed_noted: Mutex::new(HashMap::new()),
@@ -777,8 +820,12 @@ impl Indexers {
                 self.count(ix.id, "stale_served");
                 return Ok((Arc::new(stored), Origin::Stale));
             }
+            // No room for these: the indexer is not answering, or the limit's reserve is all that is left.
+            if let Some(e) = self.backing_off(ix.id, now) {
+                return Err(e);
+            }
             let (_, unit) = ix.query_limit();
-            return Err(ProxyError::Backoff { retry_after: unit.retry_secs(now), rate_limited: true });
+            return Err(ProxyError::Spent { retry_after: unit.retry_secs(now) });
         }
         let job = Job { ix: ix.clone(), query, kind };
         let (result, coalesced) = self.flight(key, &job).await;
@@ -890,11 +937,36 @@ impl Indexers {
         }
         let (limit, unit) = ix.query_limit();
         if !db::take_in(&self.db, ix.id, now, "queries", limit, unit).await? {
-            return Err(ProxyError::Backoff { retry_after: unit.retry_secs(now), rate_limited: true });
+            return Err(ProxyError::Spent { retry_after: unit.retry_secs(now) });
         }
-        let started = Instant::now();
-        let fetched = self.fetch(&target, job).await;
-        let elapsed = started.elapsed();
+        let mut started = Instant::now();
+        let mut fetched = self.fetch(&target, job).await;
+        let mut elapsed = started.elapsed();
+        // A burst limit that asks for a few seconds: wait them out and ask once more, in this call's
+        // turn, so one refusal does not cost the search. Only for the first of a run (spec §8.2).
+        if let Err(FetchError::RateLimited(Some(after))) = &fetched
+            && Duration::from_secs(*after) <= MAX_WAIT
+            && !self.in_throttle_run(ix.id, now)
+        {
+            let wait = self.strike(ix.id, *after, now);
+            // The calls beside this one keep away from it meanwhile.
+            self.backoffs.lock().unwrap_or_else(|e| e.into_inner()).insert(ix.id, (now + wait as i64, true));
+            self.record_call(ix.id, job.kind.as_str(), stats::LIMITED, elapsed, None);
+            self.count(ix.id, "errors");
+            tracing::info!(
+                indexer = ix.id,
+                retry_after = *after,
+                "the indexer asked for a short wait; asking once more"
+            );
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            if !db::take_in(&self.db, ix.id, crate::now(), "queries", limit, unit).await? {
+                return Err(ProxyError::Spent { retry_after: unit.retry_secs(now) });
+            }
+            started = Instant::now();
+            fetched = self.fetch(&target, job).await;
+            elapsed = started.elapsed();
+        }
+        let now = crate::now();
         match &fetched {
             Ok(Stored::Page(p)) => self.record_call(ix.id, job.kind.as_str(), "ok", elapsed, Some(p.releases.len())),
             Ok(Stored::Caps(_)) => self.record_call(ix.id, job.kind.as_str(), "ok", elapsed, None),
@@ -1288,7 +1360,8 @@ impl Indexers {
             }
             limiters[&ix.id].clone()
         };
-        if ix.min_interval_ms > 0 {
+        let interval = Duration::from_millis(ix.min_interval_ms.max(0) as u64).max(self.pace(ix.id, crate::now()));
+        if !interval.is_zero() {
             let at = {
                 let mut next = limiter.next.lock().await;
                 let now = Instant::now();
@@ -1296,7 +1369,7 @@ impl Indexers {
                 if at - now > MAX_WAIT {
                     return Err(ProxyError::Backoff { retry_after: (at - now).as_secs() + 1, rate_limited: false });
                 }
-                *next = Some(at + Duration::from_millis(ix.min_interval_ms as u64));
+                *next = Some(at + interval);
                 at
             };
             tokio::time::sleep_until(at).await;
@@ -1318,6 +1391,10 @@ impl Indexers {
                 };
                 ("disabled", Some(now + step))
             }
+            // A short wait is a burst limit: kept as advertised the first time, longer when it repeats.
+            FetchError::RateLimited(Some(after)) if *after < BURST_BELOW_SECS => {
+                ("degraded", Some(now + self.strike(ix.id, *after, now) as i64))
+            }
             FetchError::RateLimited(after) => ("degraded", Some(now + after.unwrap_or(900).clamp(60, 86_400) as i64)),
             _ => {
                 let n = (ix.failures + 1).clamp(1, 7) as u32;
@@ -1329,7 +1406,10 @@ impl Indexers {
             self.backoffs.lock().unwrap_or_else(|e| e.into_inner()).insert(ix.id, (until, rate_limited));
         }
         // `error` names the HTTP status or Newznab error code; it never holds the URL (it carries the key).
-        tracing::warn!(indexer = ix.id, error = %e, code = e.code(), "indexer request failed");
+        // `retry_after` is what the indexer advertised, `wait` what predatarr keeps to.
+        let retry_after = if let FetchError::RateLimited(after) = e { *after } else { None };
+        let wait = until.map(|u| u - now);
+        tracing::warn!(indexer = ix.id, error = %e, code = e.code(), retry_after, wait, "indexer request failed");
         if matches!(e, FetchError::Auth) {
             // Told once when it goes off, not at every timed retry that is refused again.
             if ix.auth_retries == 0 {
@@ -1371,6 +1451,41 @@ impl Indexers {
         Ok(())
     }
 
+    /// Count a rate-limit refusal that asked for a short wait of `after` seconds, and return how long
+    /// the indexer is held back: the advertised time, or the run's floor when that is longer.
+    fn strike(&self, id: i64, after: u64, now: i64) -> u64 {
+        let mut throttles = self.throttles.lock().unwrap_or_else(|e| e.into_inner());
+        let strikes = match throttles.get(&id) {
+            Some(t) if now <= t.until + THROTTLE_RUN_SECS => t.strikes.saturating_add(1),
+            _ => 1,
+        };
+        let wait = after.max(Throttle::floor_secs(strikes));
+        if throttles.len() < 1024 || throttles.contains_key(&id) {
+            throttles.insert(id, Throttle { strikes, at: now, until: now + wait as i64 });
+        }
+        wait
+    }
+
+    /// Whether indexer `id` is in a run of short refusals at `now`.
+    fn in_throttle_run(&self, id: i64, now: i64) -> bool {
+        let throttles = self.throttles.lock().unwrap_or_else(|e| e.into_inner());
+        throttles.get(&id).is_some_and(|t| now <= t.until + THROTTLE_RUN_SECS)
+    }
+
+    /// How far apart indexer `id`'s calls are kept because it refused bursts lately; zero when it
+    /// did not.
+    fn pace(&self, id: i64, now: i64) -> Duration {
+        let mut throttles = self.throttles.lock().unwrap_or_else(|e| e.into_inner());
+        match throttles.get(&id).copied() {
+            Some(t) if now - t.at < PACE_KEEP_SECS => Throttle::pace(t.strikes),
+            Some(_) => {
+                throttles.remove(&id);
+                Duration::ZERO
+            }
+            None => Duration::ZERO,
+        }
+    }
+
     /// The backoff a failure of indexer `id` set and that still runs at `now`. A success does not
     /// end it: that call started before the failure. It ends with its time, or [`Self::forget_backoff`].
     fn backing_off(&self, id: i64, now: i64) -> Option<ProxyError> {
@@ -1389,6 +1504,7 @@ impl Indexers {
 
     /// End indexer `id`'s backoff now: its connection changed, or a test of it was answered.
     pub fn forget_backoff(&self, id: i64) {
+        self.throttles.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.backoffs.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     }
 

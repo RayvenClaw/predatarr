@@ -88,7 +88,9 @@ describe("Problems card", () => {
     expect(within(items[1] as HTMLElement).getByText("Warning")).toBeTruthy();
     expect(within(items[1] as HTMLElement).getByText("The disk is full.")).toBeTruthy();
     expect(
-      within(items[2] as HTMLElement).getByText("The indexer says its request limit is reached."),
+      within(items[2] as HTMLElement).getByText(
+        "The indexer refused the request: too many in a short time, or its limit is reached.",
+      ),
     ).toBeTruthy();
     expect(within(items[3] as HTMLElement).getByText("something_new")).toBeTruthy();
   });

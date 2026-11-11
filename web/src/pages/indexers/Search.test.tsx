@@ -320,7 +320,7 @@ describe("the search model", () => {
     expect(indexerError("not_supported")).toBe("Cannot search this way");
     expect(indexerError("timeout")).toBe("Did not answer in time");
     expect(indexerError("indexer_rate_limited")).toBe(
-      "The indexer says its request limit is reached.",
+      "The indexer refused the request: too many in a short time, or its limit is reached.",
     );
     expect(indexerError("something_new")).toBe("something_new");
   });
@@ -528,7 +528,7 @@ describe("while the search runs", () => {
     const asked = await screen.findByRole("list", { name: "Indexers asked" });
     expect(
       within(asked).getByText(
-        /Limited: stopped: The indexer says its request limit is reached\. · 80 releases so far/,
+        /Limited: stopped: The indexer refused the request: too many in a short time, or its limit is reached\. · 80 releases so far/,
       ),
     ).toBeTruthy();
     expect(within(asked).getByText(/Plain: Cannot search this way/)).toBeTruthy();

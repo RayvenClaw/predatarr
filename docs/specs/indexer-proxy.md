@@ -638,14 +638,31 @@ itself any more, since it never sees an indexer fail (§5.5).
 | Event | Reaction |
 |---|---|
 | timeout, 5xx, malformed body, connection error | `failures += 1`; backoff `min(2^failures × 30 s, 1 h)`; `state = degraded` |
-| 429 / `Retry-After` / Newznab 500 "request limit reached" / 501 "download limit reached" | backoff for exactly the advertised time (cap 24 h) |
+| 429 / `Retry-After` / Newznab 500 "request limit reached" / 501 "download limit reached" | backoff for the advertised time (cap 24 h; 15 min when none is given); a wait under an hour is a burst limit, see below |
 | auth failure (`100`–`102`, HTTP 401/403) | `state = disabled` until a timed retry: 1 h after the first refusal in a row, 6 h after the second, 24 h after each later one (`auth_retries`, migration `0077`, in `backoff_until`). The next request after that time is let through; a good answer makes it `ok` and resets the count, another refusal takes the next step. Editing the connection or a good Test clears it at once. A short firewall 403 no longer removes an indexer for good. Indexers disabled before the change are tried at their next request. The GUI shows the reason and "Retrying in …" |
 | first success | `failures = 0`, `state = ok` |
 
 During backoff no upstream call is made; requests are served stale or with an empty page (§5.5).
 
+**Burst limits** (built 2026-11-11). A 429 whose `Retry-After` is under an hour means too many calls in a
+short time, not a spent quota: an indexer may refuse after some six calls in ten seconds, far below its daily
+limit. Every such refusal used to hold the indexer back for at least a minute, its searches answered empty,
+and read as "request limit reached".
+
+- The first refusal of a run waits what the indexer asked, no longer. When that is 5 s or less the call waits
+  it out and asks once more in its own turn (both calls count against the budget), so the search still gets
+  its answer; the calls beside it are turned away for those seconds.
+- A refusal within 10 minutes of the last one's wait ending belongs to the same run and waits at least
+  1 min, then 2, 4, 8, 15 min, whatever the indexer advertised: an indexer whose quota is spent may ask for
+  seconds at a time for hours.
+- For an hour after a short refusal the indexer's calls are kept 500 ms apart (1 s from the second of a run),
+  or `min_interval_ms` when that is more. This is kept in memory; a restart, an edit of the connection or a
+  good Test forgets it.
+- The failure's log line carries `retry_after` (what the indexer advertised, absent when it gave none) and
+  `wait` (what predatarr keeps to).
+
 **Learned limits and "limited"** (built 2026-11-09, migration `0115`). Two things kept a starved indexer
-looking healthy: a spent `queries_per_day` refuses calls locally (code `indexer_rate_limited`) without touching
+looking healthy: a spent `queries_per_day` refuses calls locally (code `query_limit_reached`; `indexer_rate_limited` until 2026-11-11, which read as the indexer's word in the request log) without touching
 `state`, and an indexer whose real daily quota is below the one set here kept being asked into its 429s.
 
 - **Learning.** A 429 (or Newznab "request limit reached") with `Retry-After` of an hour or more, or none, is a
@@ -728,7 +745,7 @@ genuine link is a row of `indexer_request`: when, the instance, the indexer, the
 `rss`, `search`, `grab`), the canonical request (§7.1: validated fields only, so never a key), a
 grab's release title, the origin (`hit`, `miss`, `coalesced`, `stale`, `error`; a grab served from
 the 10-minute file copy is `hit`), on error a stable code (`indexer_unreachable`,
-`indexer_rate_limited`, `indexer_backing_off`, `indexer_disabled`, `grab_limit_reached`, …),
+`indexer_rate_limited`, `query_limit_reached`, `indexer_backing_off`, `indexer_disabled`, `grab_limit_reached`, …),
 predatarr's answer time, and the releases sent, filtered out and extra title searches made. Each
 RSS prefetch (§7.6) is a row too, with `source = prefetch` and no instance, and so is each indexer a
 manual search (§8.7) asked and each file it downloaded, with `source = manual`. Those rows are
@@ -860,7 +877,7 @@ fitted to the indexer's caps (§5.6 `combine::fit`) and sent through the cache a
 advances by what came back. It stops when a page comes back short, when the indexer's reported
 `total` is reached, on an error (the releases so far stay, the error is recorded), at 40 pages or
 20 000 releases (then `more` is true and the status says so), or after 5 minutes. A page that the
-budget refuses (`indexer_rate_limited`, `indexer_backing_off`) ends that indexer with that error.
+budget refuses (`indexer_rate_limited`, `query_limit_reached`, `indexer_backing_off`) ends that indexer with that error.
 Each page is a request log row with `source = manual` (§8.5); an indexer that cannot search this
 way was not asked and is not logged. A search holds at most 100 000 releases; the server keeps at
 most 6 searches and drops one after 30 minutes without a call.

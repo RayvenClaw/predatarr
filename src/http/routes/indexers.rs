@@ -884,7 +884,9 @@ pub struct IndexerTestResult {
 fn fetch_message(e: &FetchError) -> &'static str {
     match e {
         FetchError::Unreachable | FetchError::Timeout => "predatarr could not reach the indexer.",
-        FetchError::RateLimited(_) => "The indexer says its request limit is reached.",
+        FetchError::RateLimited(_) => {
+            "The indexer refused the request: too many in a short time, or its limit is reached."
+        }
         FetchError::Auth => "The indexer refused the API key.",
         FetchError::Status(_) | FetchError::Api(_) => "The indexer answered with an error.",
         FetchError::TooLarge => "The indexer's answer is too large.",
@@ -2048,7 +2050,7 @@ pub struct RequestsQuery {
     /// `indexer_error,indexer_timeout`.
     pub error: Option<String>,
     /// Leaves out failed requests with one of these error codes, comma-separated (at most 8), e.g.
-    /// `indexer_rate_limited`: one indexer out of budget otherwise fills `origin=error`.
+    /// `query_limit_reached`: one indexer out of budget otherwise fills `origin=error`.
     pub skip_error: Option<String>,
     /// Only requests from this Unix second on.
     pub since: Option<i64>,
@@ -2083,8 +2085,9 @@ pub struct RequestOut {
     /// `hit` (the cache, or for a grab the copy of the last few minutes), `miss` (the indexer),
     /// `coalesced`, `stale` or `error`.
     pub origin: String,
-    /// Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited`,
-    /// `indexer_backing_off`, `grab_limit_reached`, …
+    /// Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited` (the indexer
+    /// refused, or is waited for after it did), `query_limit_reached` (the limit set here is spent, the
+    /// indexer was not asked), `indexer_backing_off`, `grab_limit_reached`, …
     pub error: Option<String>,
     /// predatarr's time from the request arriving to the answer leaving.
     pub ms: i64,

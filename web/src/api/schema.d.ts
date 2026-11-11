@@ -9728,8 +9728,9 @@ export interface components {
             /** @description The client key that asked, for source `client`. */
             client?: string | null;
             /**
-             * @description Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited`,
-             *     `indexer_backing_off`, `grab_limit_reached`, …
+             * @description Why, when `origin` is `error`: `indexer_unreachable`, `indexer_rate_limited` (the indexer
+             *     refused, or is waited for after it did), `query_limit_reached` (the limit set here is spent, the
+             *     indexer was not asked), `indexer_backing_off`, `grab_limit_reached`, …
              */
             error?: string | null;
             /** Format: int64 */
@@ -13864,7 +13865,7 @@ export interface operations {
                 error?: string;
                 /**
                  * @description Leaves out failed requests with one of these error codes, comma-separated (at most 8), e.g.
-                 *     `indexer_rate_limited`: one indexer out of budget otherwise fills `origin=error`.
+                 *     `query_limit_reached`: one indexer out of budget otherwise fills `origin=error`.
                  */
                 skip_error?: string;
                 /** @description Only requests from this Unix second on. */

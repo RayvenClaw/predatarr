@@ -50,6 +50,10 @@ async fn the_daily_query_limit_stops_upstream_calls_and_serves_what_is_cached() 
     assert_eq!(third.headers["x-predatarr-cache"], "error");
     assert!(!third.headers.contains_key("retry-after") && !third.raw.contains("<item>"), "{}", third.raw);
     assert_eq!(searches(&s.upstream).await, 2, "nothing more reached the indexer");
+    // The request log says whose limit it was: the one set here, not the indexer's word.
+    let log = s.app.send(get("/api/v1/indexers/requests?origin=error").cookie(&s.cookie)).await;
+    let errors: Vec<_> = log.body["requests"].as_array().unwrap().iter().map(|r| r["error"].clone()).collect();
+    assert_eq!(errors, vec![json!("query_limit_reached")], "{}", log.raw);
     // What is cached is still served, and an expired answer stands in for a refused one.
     assert_eq!(s.api(&q(1)).await.headers["x-predatarr-cache"], "hit");
     sqlx::query("UPDATE cache_entry SET fresh_until = fresh_until - 7200 WHERE kind = 'search'")
@@ -466,4 +470,74 @@ async fn a_short_rate_limit_is_a_burst_and_teaches_nothing() {
     }
     let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
     assert_eq!(ix.body["learned_queries_per_day"], json!(null), "{}", ix.raw);
+}
+
+/// Refuse the next `times` movie searches with a 429 that asks for `after` seconds, then answer.
+async fn refuse_bursts(s: &Setup, after: &str, times: u64) {
+    s.upstream.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", after))
+        .up_to_n_times(times)
+        .with_priority(1)
+        .mount(&s.upstream)
+        .await;
+    mount_ok(&s.upstream).await;
+}
+
+/// A burst limit ("too many requests, retry in a second") used to cost the search and block the
+/// indexer for a minute, shown as a spent request limit.
+#[tokio::test]
+async fn a_burst_refusal_that_asks_for_seconds_is_waited_out_and_asked_again() {
+    let s = setup().await;
+    refuse_bursts(&s, "1", 1).await;
+    let started = Instant::now();
+    let r = s.api(&q(1)).await;
+    assert!(r.raw.contains("<item>"), "the search got its answer: {}", r.raw);
+    assert_eq!(r.headers["x-predatarr-cache"], "miss");
+    assert!(started.elapsed() >= Duration::from_millis(950), "it waited what the indexer asked");
+    assert_eq!(searches(&s.upstream).await, 2, "refused once, then answered");
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!((ix.body["state"].clone(), ix.body["limited"].clone()), (json!("ok"), json!(null)), "{}", ix.raw);
+    assert_eq!(ix.body["queries_today"], json!(2), "both calls count: {}", ix.raw);
+
+    // Its calls are kept apart from then on, so the burst does not come again.
+    let started = Instant::now();
+    let (q2, q3, q4) = (q(2), q(3), q(4));
+    let (a, b, c) = tokio::join!(s.api(&q2), s.api(&q3), s.api(&q4));
+    assert!([&a, &b, &c].iter().all(|r| r.raw.contains("<item>")));
+    assert!(
+        started.elapsed() >= Duration::from_millis(950),
+        "three calls, half a second apart: {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_short_rate_limit_waits_what_the_indexer_asked_not_a_minute() {
+    let s = setup().await;
+    refuse_bursts(&s, "20", 100).await;
+    assert_eq!(s.api(&q(1)).await.headers["x-predatarr-cache"], "error");
+    assert_eq!(s.api(&q(2)).await.headers["x-predatarr-cache"], "error");
+    assert_eq!(searches(&s.upstream).await, 1, "too long to wait out, and not asked again meanwhile");
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    let wait = ix.body["backoff_until"].as_i64().unwrap() - predatarr::now();
+    assert!((15..=20).contains(&wait), "the indexer's own 20 seconds: {}", ix.raw);
+    assert_eq!(ix.body["limited"], json!("rate_limited"));
+}
+
+/// An indexer whose quota is spent may ask for a second at a time for hours: the second refusal of
+/// a run is not waited out again, and holds the indexer back for a minute.
+#[tokio::test]
+async fn short_refusals_that_repeat_hold_the_indexer_back_longer() {
+    let s = setup().await;
+    refuse_bursts(&s, "1", 100).await;
+    assert_eq!(s.api(&q(1)).await.headers["x-predatarr-cache"], "error");
+    assert_eq!(searches(&s.upstream).await, 2, "asked once more after the second it asked for, and no more");
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    let wait = ix.body["backoff_until"].as_i64().unwrap() - predatarr::now();
+    assert!((55..=60).contains(&wait), "a minute after the second refusal: {}", ix.raw);
+    assert_eq!(s.api(&q(2)).await.headers["x-predatarr-cache"], "error");
+    assert_eq!(searches(&s.upstream).await, 2);
 }

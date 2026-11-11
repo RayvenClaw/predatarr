@@ -190,7 +190,9 @@ export function indexerStatus(ix: Pick<Indexer, "enabled" | "state">): {
 
 export const INDEXER_ERROR: Record<string, string> = {
   indexer_unreachable: "predatarr could not reach the indexer.",
-  indexer_rate_limited: "The indexer says its request limit is reached.",
+  indexer_rate_limited:
+    "The indexer refused the request: too many in a short time, or its limit is reached.",
+  query_limit_reached: "The request limit set here for the indexer was spent, so it was not asked.",
   indexer_auth_failed:
     "The indexer refused the API key. It is tried again later; if it stays refused, replace the key and test it.",
   indexer_error: "The indexer answered with an error.",
