@@ -58,6 +58,7 @@ fn godfather() -> LibraryTitle {
         year: Some(1972),
         original_title: None,
         original_lang: Some("English".into()),
+        season_alternates: vec![],
         alternates: vec![],
     }
 }

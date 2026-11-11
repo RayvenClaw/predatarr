@@ -209,6 +209,15 @@ pub fn drop_dots(s: &str) -> String {
     o
 }
 
+/// The letters of [`has_two_spellings`] deleted: some indexers strip everything outside ASCII from
+/// a name, and `Märchen Mädchen` arrives as `Mrchen Mdchen`. `None` where that leaves too little to
+/// tell a title by: a word gone whole (`Öl`), or under six letters in all (`Über` → `ber`).
+pub fn drop_letters(s: &str) -> Option<String> {
+    let o: String = s.chars().filter(|c| !matches!(c, 'ä' | 'ö' | 'ü' | 'ß' | 'å' | 'ø')).collect();
+    let whole = !o.is_empty() && o.split(' ').all(|t| !t.is_empty());
+    (whole && o.chars().filter(|c| *c != ' ').count() >= 6).then_some(o)
+}
+
 /// Whether `s` has a letter releases spell in two ways: `Ärzte` is `Aerzte` or `Arzte`, `Søren` is
 /// `Soeren` or `Soren`. An `é` or `ñ` only ever loses its accent.
 pub fn has_two_spellings(s: &str) -> bool {
@@ -327,6 +336,7 @@ pub fn variants(norm: &str, expected_year: Option<&str>) -> Vec<String> {
         if has_two_spellings(&b) {
             out.push(transliterate(&b));
             out.push(drop_dots(&b));
+            out.extend(drop_letters(&b));
         }
     }
     out.retain(|k| !k.is_empty() && k.split(' ').count() <= MAX_TOKENS);
@@ -567,6 +577,20 @@ mod tests {
         ] {
             assert_eq!(norm(accented), plain, "{accented}");
         }
+    }
+
+    #[test]
+    fn a_name_an_indexer_stripped_of_its_umlauts_is_a_variant() {
+        let v = variants("märchen mädchen", None);
+        assert!(v.contains(&"mrchen mdchen".to_owned()), "{v:?}");
+        assert!(variants("die schöne straße", None).contains(&"die schne strae".to_owned()));
+        // Too little is left to tell a title by.
+        assert_eq!(drop_letters("über"), None);
+        assert_eq!(drop_letters("öl ä"), None);
+        assert_eq!(drop_letters("für ü"), None);
+        assert!(!variants("über", None).contains(&"ber".to_owned()));
+        // Nothing to drop: no variant is added.
+        assert_eq!(variants("dark", None), vec!["dark".to_owned()]);
     }
 
     #[test]

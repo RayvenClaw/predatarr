@@ -48,6 +48,9 @@ pub struct AliasInput {
     /// [`super::lang::alias_rank`]: lower is better.
     pub rank: u32,
     pub blocked: bool,
+    /// Sonarr ties the title to one season of the series ("Title III"): it is searched for, and
+    /// no release is renamed from it.
+    pub season_bound: bool,
 }
 
 /// A library item with its aliases.
@@ -105,8 +108,9 @@ pub enum Verdict {
     NoMatch,
     /// The release already carries the title the *arr expects.
     Own { item: u32 },
-    /// Rename the first `orig_end` bytes of the release to the item's expected title.
-    Rename { item: u32, orig_end: usize, key: String },
+    /// Rename the bytes `orig_start..orig_end` of the release to the item's expected title.
+    /// `orig_start` is 0 unless the release leads with `[group]` tags.
+    Rename { item: u32, orig_start: usize, orig_end: usize, key: String },
     /// A match was found and refused.
     Skip { item: Option<u32>, why: Why },
 }
@@ -199,13 +203,20 @@ impl TitleIndex {
                 put(k, is_own);
             }
         }
+        // A title of one season ("Title III", "Title Go") is no key, whichever source lists it: the
+        // series' own title in its place would lose the season, and `Title.III.E12` would read as
+        // episode 12 of the series. Sonarr knows these titles itself and maps the season.
+        let of_a_season: Vec<String> =
+            aliases.iter().filter(|a| a.season_bound).filter_map(|a| normalize::normalize(&a.title)).collect();
         for a in aliases {
             let Some(n) = normalize::normalize(&a.title).filter(|n| normalize::usable(n)) else {
                 continue;
             };
-            for k in normalize::variants(&n, year_suffix.as_deref()) {
-                if normalize::usable(&k) {
-                    put(k, false);
+            if !of_a_season.contains(&n) {
+                for k in normalize::variants(&n, year_suffix.as_deref()) {
+                    if normalize::usable(&k) {
+                        put(k, false);
+                    }
                 }
             }
             if a.role != "original" && !seen.contains(&n) {
@@ -282,27 +293,76 @@ impl TitleIndex {
             .collect()
     }
 
-    /// Match the start of a release name against the library of `instance`.
+    /// Match the start of a release name against the library of `instance`. A release no title
+    /// starts is tried again without its leading `[group]` tags (`[Group] Title - 05 [1080p]`).
     pub fn find(&self, instance: i64, release: &str, ctx: Ctx, sc: &mut Scratch) -> Verdict {
         let Some(keys) = self.by_key.get(&instance) else {
             return Verdict::NoMatch;
         };
-        normalize::tokenize(release, sc);
+        let whole = self.probe(keys, release, 0, ctx, sc);
+        let start = after_group_tags(release);
+        if whole != Verdict::NoMatch || start == 0 {
+            return whole;
+        }
+        self.probe(keys, release, start, ctx, sc)
+    }
+
+    /// [`Self::find`] for the release from byte `start` on.
+    fn probe(&self, keys: &KeyMap, release: &str, start: usize, ctx: Ctx, sc: &mut Scratch) -> Verdict {
+        let text = &release[start..];
+        normalize::tokenize(text, sc);
         let n = sc.len();
         for k in (1..=self.max_tokens.min(n)).rev() {
             let Some(cands) = keys.get(sc.prefix(k)) else {
                 continue;
             };
-            if k < n && !ends_title(sc.token(k), (k + 1 < n).then(|| sc.token(k + 1))) {
+            if k < n
+                && !ends_title(sc.token(k), (k + 1 < n).then(|| sc.token(k + 1)))
+                && !self.episode_follows(cands, ctx, &text[sc.orig_end(k - 1)..], sc.token(k))
+            {
                 continue;
             }
             let year = if k < n { release_year(sc.token(k)) } else { None };
-            return self.decide(cands, year, ctx, sc.orig_end(k - 1), sc.prefix(k));
+            let late_year = if year.is_none() { year_after_tags(sc, k) } else { None };
+            return self.decide(cands, year, late_year, ctx, (start, start + sc.orig_end(k - 1)), sc.prefix(k));
         }
         Verdict::NoMatch
     }
 
-    fn decide(&self, cands: &[(u32, bool)], year: Option<i32>, ctx: Ctx, orig_end: usize, key: &str) -> Verdict {
+    /// Whether the token `t` after a title is an anime episode number: `Title - 05`, `Title - 12v2`.
+    /// `rest` is the release from the end of the title on. Only a series has episodes; the dash
+    /// must be there (`Title - 05`, not `Catch-22` or `Title 99`), except in an id search for one
+    /// of `cands`, where the indexer already says whose release it is (`[Group]_Title_05_[720p]`).
+    fn episode_follows(&self, cands: &[(u32, bool)], ctx: Ctx, rest: &str, t: &str) -> bool {
+        let (number, version) = match t.split_once('v') {
+            Some((n, v)) => (n, Some(v)),
+            None => (t, None),
+        };
+        let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+        if !(2..=4).contains(&number.len()) || !digits(number) || version.is_some_and(|v| v.len() != 1 || !digits(v)) {
+            return false;
+        }
+        let series = |i: u32| self.items[i as usize].kind == MediaKind::Series;
+        if ctx.searched.is_some_and(|s| series(s) && cands.iter().any(|c| c.0 == s)) {
+            return true;
+        }
+        let between = &rest[..rest.find(char::is_alphanumeric).unwrap_or(rest.len())];
+        cands.iter().any(|c| series(c.0)) && between.find(['-', '–']).is_some_and(|dash| dash > 0)
+    }
+
+    /// `year` is the year right after the title; `late_year` one that only follows tags
+    /// (`Title.German.AC3.1995.DVDRip`). That one counts for a film alone: a series' release may
+    /// carry the year of a season there.
+    fn decide(
+        &self,
+        cands: &[(u32, bool)],
+        year: Option<i32>,
+        late_year: Option<i32>,
+        ctx: Ctx,
+        (orig_start, orig_end): (usize, usize),
+        key: &str,
+    ) -> Verdict {
+        let year_for = |i: u32| year.or_else(|| late_year.filter(|_| self.items[i as usize].kind == MediaKind::Movie));
         let chosen = if let Some(s) = ctx.searched {
             match cands.iter().find(|(i, _)| *i == s) {
                 Some(c) => *c,
@@ -314,7 +374,9 @@ impl TitleIndex {
             let fits: Vec<(u32, bool)> = cands
                 .iter()
                 .copied()
-                .filter(|(i, _)| year.zip(self.items[*i as usize].year).is_some_and(|(y, iy)| (y - iy).abs() <= 1))
+                .filter(|(i, _)| {
+                    year_for(*i).zip(self.items[*i as usize].year).is_some_and(|(y, iy)| (y - iy).abs() <= 1)
+                })
                 .collect();
             match fits.as_slice() {
                 [one] => *one,
@@ -322,6 +384,7 @@ impl TitleIndex {
             }
         };
         let (item, own) = chosen;
+        let year = year_for(item);
         if let Some((y, iy)) = year.zip(self.items[item as usize].year)
             && (y - iy).abs() > 1
         {
@@ -339,14 +402,15 @@ impl TitleIndex {
         {
             return Verdict::Skip { item: Some(item), why: Why::YearMissing };
         }
-        if own { Verdict::Own { item } } else { Verdict::Rename { item, orig_end, key: key.to_owned() } }
+        if own { Verdict::Own { item } } else { Verdict::Rename { item, orig_start, orig_end, key: key.to_owned() } }
     }
 
     /// The renamed release for a [`Verdict::Rename`]: the *arr's title, the release's separator,
-    /// the rest of the name untouched.
-    pub fn renamed(&self, release: &str, item: u32, orig_end: usize) -> String {
-        let sep = release.chars().find(|c| matches!(c, '.' | '_' | ' ')).unwrap_or('.');
-        let mut out = normalize::release_form(&self.items[item as usize].expected, sep);
+    /// the rest of the name untouched, leading `[group]` tags included.
+    pub fn renamed(&self, release: &str, item: u32, orig_start: usize, orig_end: usize) -> String {
+        let sep = release[orig_start..].chars().find(|c| matches!(c, '.' | '_' | ' ')).unwrap_or('.');
+        let mut out = release[..orig_start].to_owned();
+        out.push_str(&normalize::release_form(&self.items[item as usize].expected, sep));
         out.push_str(&release[orig_end..]);
         out
     }
@@ -380,6 +444,24 @@ impl TitleIndex {
         }
         None
     }
+}
+
+/// How many tags [`year_after_tags`] reads past.
+const MAX_TAGS_BEFORE_YEAR: usize = 4;
+
+/// The year a release gives only after tags: `Title.German.AC3.1995.DVDRip`. `k` is the first
+/// token after the title; nothing but quality and language tags may stand before the year.
+fn year_after_tags(sc: &Scratch, k: usize) -> Option<i32> {
+    for i in k..sc.len().min(k + MAX_TAGS_BEFORE_YEAR + 1) {
+        let t = sc.token(i);
+        if let Some(y) = release_year(t) {
+            return Some(y);
+        }
+        if !TAGS.contains(&t) && !LANGUAGE_WORDS.contains(&t) {
+            break;
+        }
+    }
+    None
 }
 
 fn release_year(t: &str) -> Option<i32> {
@@ -595,13 +677,9 @@ pub(crate) fn is_boundary(t: &str) -> bool {
     false
 }
 
-/// Whether a release or file name is about the item called `names` (its titles and aliases): it
-/// starts with one of them, after any leading `[group]` tags. The check for a download the *arr
-/// matched by id only, from its grab history. A one-word title must be followed by what
-/// [`is_boundary`] accepts, a bare number (`Show - 05`) or nothing, so "Dark" does not pass
-/// `Dark.Matter.S01E01`; longer titles may run on (`Die Alte Stadt Second - 06`). A title ending in
-/// a year also passes without it.
-pub fn release_names(release: &str, names: &[String]) -> bool {
+/// Where a release's name starts: behind its leading `[group]`, `(…)`, `{…}` and `【…】` tags and the
+/// separators around them. 0 for a release without any.
+fn after_group_tags(release: &str) -> usize {
     let mut rest = release;
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-'));
@@ -617,6 +695,17 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
             None => break,
         }
     }
+    release.len() - rest.len()
+}
+
+/// Whether a release or file name is about the item called `names` (its titles and aliases): it
+/// starts with one of them, after any leading `[group]` tags. The check for a download the *arr
+/// matched by id only, from its grab history. A one-word title must be followed by what
+/// [`is_boundary`] accepts, a bare number (`Show - 05`) or nothing, so "Dark" does not pass
+/// `Dark.Matter.S01E01`; longer titles may run on (`Die Alte Stadt Second - 06`). A title ending in
+/// a year also passes without it.
+pub fn release_names(release: &str, names: &[String]) -> bool {
+    let rest = &release[after_group_tags(release)..];
     let mut sc = Scratch::default();
     normalize::tokenize(rest, &mut sc);
     let n = sc.len();
@@ -682,6 +771,7 @@ mod tests {
             role: role.into(),
             rank: lang::alias_rank(&["de"], "de", region),
             blocked: false,
+            season_bound: false,
         }
     }
 
@@ -749,7 +839,9 @@ mod tests {
 
     fn renamed(idx: &TitleIndex, release: &str) -> Option<String> {
         match find(idx, release) {
-            Verdict::Rename { item, orig_end, .. } => Some(idx.renamed(release, item, orig_end)),
+            Verdict::Rename { item, orig_start, orig_end, .. } => {
+                Some(idx.renamed(release, item, orig_start, orig_end))
+            }
             _ => None,
         }
     }
@@ -967,6 +1059,122 @@ mod tests {
     }
 
     #[test]
+    fn a_films_year_is_read_after_tags_too() {
+        let idx = lib();
+        // Another film of the same name, from another year: the year only follows the tags.
+        for release in [
+            "Der.Pate.German.AC3.1995.DVDRip.x264-GROUP",
+            "Der.Pate.German.1995.DVDRip",
+            "Der.Pate.UNCUT.German.DL.2001",
+        ] {
+            assert_eq!(find(&idx, release), Verdict::Skip { item: Some(0), why: Why::YearMismatch }, "{release}");
+        }
+        assert_eq!(
+            renamed(&idx, "Der.Pate.German.AC3.1972.DVDRip.x264-GROUP").as_deref(),
+            Some("The.Godfather.German.AC3.1972.DVDRip.x264-GROUP")
+        );
+        // The year decides between two films of one title there as well.
+        assert_eq!(find(&idx, "Dune.German.DL.1984.BluRay"), Verdict::Own { item: 4 });
+        // Past a word that is no tag, a year is not the film's.
+        assert!(renamed(&idx, "Der.Pate.German.1080p.Restored.2019.BluRay").is_some());
+        // A series' release carries the year of a season there: not held against it.
+        assert_eq!(
+            renamed(&idx, "Raumschiff.Enterprise.COMPLETE.German.1969.DVDRip").as_deref(),
+            Some("Star.Trek.COMPLETE.German.1969.DVDRip")
+        );
+    }
+
+    #[test]
+    fn a_release_is_matched_behind_its_group_tags() {
+        let idx = lib();
+        for (release, want) in [
+            ("[Group] Raumschiff Enterprise S01E05 [1080p]", "[Group] Star Trek S01E05 [1080p]"),
+            ("[Group]_Raumschiff_Enterprise_S01E05_[720p]", "[Group]_Star_Trek_S01E05_[720p]"),
+            ("[Group] [Dual] Raumschiff.Enterprise.S01E05.1080p", "[Group] [Dual] Star.Trek.S01E05.1080p"),
+            ("【Group】(BD) Frieren - 05 [1080p]", "【Group】(BD) Frieren Beyond Journeys End - 05 [1080p]"),
+            ("[Group] Der Pate (1972) [BD 1080p]", "[Group] The Godfather (1972) [BD 1080p]"),
+        ] {
+            assert_eq!(renamed(&idx, release).as_deref(), Some(want), "{release}");
+        }
+        // The title the *arr expects needs no rename there either, and the rules stay the same.
+        assert_eq!(find(&idx, "[Group] Star Trek - 05 [1080p]"), Verdict::Own { item: 1 });
+        assert_eq!(
+            find(&idx, "[Group] Der Pate (1995) [BD 1080p]"),
+            Verdict::Skip { item: Some(0), why: Why::YearMismatch }
+        );
+        assert_eq!(find(&idx, "[Group] Raumschiff Enterprise Returns S01E05"), Verdict::NoMatch);
+        assert_eq!(find(&idx, "[Group]"), Verdict::NoMatch);
+    }
+
+    #[test]
+    fn an_anime_episode_number_ends_a_series_title() {
+        let idx = lib();
+        for (release, want) in [
+            ("Frieren - 05 [1080p][HEVC]", "Frieren Beyond Journeys End - 05 [1080p][HEVC]"),
+            (
+                "[Group] Frieren - 12v2 (1080p) [ABCD1234]",
+                "[Group] Frieren Beyond Journeys End - 12v2 (1080p) [ABCD1234]",
+            ),
+            ("[Group]_Frieren_-_05_[720p]", "[Group]_Frieren_Beyond_Journeys_End_-_05_[720p]"),
+            ("Frieren!! - 105", "Frieren Beyond Journeys End!! - 105"),
+            ("Frieren – 05", "Frieren Beyond Journeys End – 05"),
+        ] {
+            assert_eq!(renamed(&idx, release).as_deref(), Some(want), "{release}");
+        }
+        // No dash, a dash that joins the number to the name, one digit, more than a number.
+        for release in
+            ["Frieren 05 [1080p]", "Frieren-05", "Frieren - 5", "Frieren - 05th Anniversary", "Frieren - 12345"]
+        {
+            assert_eq!(find(&idx, release), Verdict::NoMatch, "{release}");
+        }
+        // A film has no episodes.
+        assert_eq!(find(&idx, "Der Pate - 02 [1080p]"), Verdict::NoMatch);
+        // In a search for the series the indexer says whose release it is: the number alone does.
+        let frieren = idx.by_media_id(8).unwrap();
+        let searched =
+            |release: &str, item| idx.find(1, release, Ctx { searched: Some(item) }, &mut Scratch::default());
+        assert!(matches!(searched("[Group]_Frieren_05_[720p]", frieren), Verdict::Rename { .. }));
+        assert!(matches!(searched("Frieren 05v2 [1080p]", frieren), Verdict::Rename { .. }));
+        assert_eq!(searched("Frieren 2 - 05 [1080p]", frieren), Verdict::NoMatch, "a sequel's number is no episode");
+        let trek = idx.by_media_id(2).unwrap();
+        assert_eq!(searched("Frieren 05 [1080p]", trek), Verdict::NoMatch);
+        assert_eq!(searched("Frieren - 05 [1080p]", trek), Verdict::Skip { item: Some(frieren), why: Why::OtherItem });
+    }
+
+    #[test]
+    fn a_title_of_one_season_is_searched_but_never_renamed_from() {
+        let mut third = alias("Sternenfahrt III", "arr", "alternative", None);
+        third.season_bound = true;
+        let idx = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Series,
+            "Star Voyage",
+            Some(2015),
+            vec![
+                alias("Sternenfahrt", "imdb", "official", Some("DE")),
+                third,
+                // Another source lists the season's title too: still the season's.
+                alias("Sternenfahrt III", "wikidata", "alternative", None),
+            ],
+        )])
+        .finish();
+        assert_eq!(
+            renamed(&idx, "Sternenfahrt.S03E12.German.1080p").as_deref(),
+            Some("Star.Voyage.S03E12.German.1080p")
+        );
+        for release in [
+            "Sternenfahrt.III.E12.German.1080p",
+            "Sternenfahrt.III.S01E12.German.1080p",
+            "[Group] Sternenfahrt III - 12",
+        ] {
+            assert_eq!(find(&idx, release), Verdict::NoMatch, "{release}");
+            assert_eq!(idx.find(1, release, Ctx { searched: Some(0) }, &mut Scratch::default()), Verdict::NoMatch);
+        }
+        // Still a title to search an indexer for.
+        assert_eq!(idx.item(0).search_titles, ["Sternenfahrt", "Sternenfahrt III"]);
+    }
+
+    #[test]
     fn blocked_aliases_and_generic_words_are_not_indexed() {
         let mut a = alias("Der Pate", "imdb", "official", Some("DE"));
         a.blocked = true;
@@ -1019,7 +1227,7 @@ mod tests {
         let v = idx.find(1, r, Ctx { searched: Some(0) }, &mut Scratch::default());
         assert_eq!(
             match v {
-                Verdict::Rename { item, orig_end, .. } => Some(idx.renamed(r, item, orig_end)),
+                Verdict::Rename { item, orig_start, orig_end, .. } => Some(idx.renamed(r, item, orig_start, orig_end)),
                 _ => None,
             },
             Some("Dark.Matter.2024.S01E01.1080p.WEB.h264-GRP".into())

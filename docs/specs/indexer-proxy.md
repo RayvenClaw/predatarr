@@ -271,7 +271,11 @@ release may start with the name and run on (`Mahou Tsukai no Niwa Season 2 - 07`
 abbreviated name (two words or six letters at least); all meaningful words of one may stand in the
 other; and romaji spellings are folded (`Mahoutsukai`/`Mahou Tsukai`, `Kyoujin`/`Kyōjin`/`Kyojin`,
 Hepburn/Kunrei `shi`/`si`, `tsu`/`tu`, `m`/`n` before `b`/`p`). A one-word name must be followed by
-a marker, so "Dark" does not claim `Dark.Matter.S01E01`. Without the item in the library (or with no
+a marker, so "Dark" does not claim `Dark.Matter.S01E01`. A name of seven letters or more also counts
+where it stands whole anywhere in the release's title, since uploaders put their own word before it
+(`Uploader Title - 23`) and a usenet subject repeats it (`Title - yEnc "[Group]_Title_-_24…"`);
+such releases of the searched series used to be dropped. A second version of an episode (`07v2`)
+ends the title like the episode number does. Without the item in the library (or with no
 names stored) nothing is dropped.
 
 A dropped release is logged as `filtered` with rule `other_title` (§8.6). When at least ten releases

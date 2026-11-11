@@ -382,6 +382,19 @@ pub struct TitleInfo {
 pub struct AlternateTitle {
     #[serde(default)]
     pub title: String,
+    /// Sonarr: the season the title stands for; absent or -1 for the whole series.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub season_number: Option<i64>,
+    /// Sonarr: the season releases under this title number themselves as; absent or -1 for any.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub scene_season_number: Option<i64>,
+}
+
+impl AlternateTitle {
+    /// Whether the title names one season of its series, not the series.
+    pub fn season_bound(&self) -> bool {
+        [self.season_number, self.scene_season_number].iter().any(|n| n.is_some_and(|n| n >= 0))
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

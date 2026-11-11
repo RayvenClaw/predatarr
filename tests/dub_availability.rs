@@ -167,6 +167,7 @@ async fn movie(s: &Setup, quality: Value, cutoff_not_met: bool) {
         year: Some(1972),
         original_title: None,
         original_lang: None,
+        season_alternates: vec![],
         alternates: vec![],
     };
     predatarr::db::titles::replace_library(db, s.instance, &[title], now).await.unwrap();
@@ -492,6 +493,7 @@ async fn series(s: &Setup) {
         year: Some(2017),
         original_title: None,
         original_lang: None,
+        season_alternates: vec![],
         alternates: vec![],
     };
     predatarr::db::titles::replace_library(db, s.instance, &[title], now).await.unwrap();
@@ -659,6 +661,7 @@ async fn unmonitored_titles_are_looked_up_first() {
             year: Some(2000),
             original_title: None,
             original_lang: None,
+            season_alternates: vec![],
             alternates: vec![],
         })
         .into();

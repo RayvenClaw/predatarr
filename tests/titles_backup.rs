@@ -21,6 +21,7 @@ fn lt(arr_id: i64, title: &str, tmdb: u64) -> LibraryTitle {
         year: Some(1972),
         original_title: None,
         original_lang: None,
+        season_alternates: vec![],
         alternates: vec!["Vom Arr".into()],
     }
 }

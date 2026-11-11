@@ -324,8 +324,8 @@ pub async fn match_release(
     Ok(Json(match verdict {
         Verdict::NoMatch => out("none", None, None, None, None),
         Verdict::Own { item } => out("own", Some(item), None, None, None),
-        Verdict::Rename { item, orig_end, key } => {
-            let renamed = snap.index.renamed(name, item, orig_end);
+        Verdict::Rename { item, orig_start, orig_end, key } => {
+            let renamed = snap.index.renamed(name, item, orig_start, orig_end);
             out("rename", Some(item), Some(key), Some(renamed), None)
         }
         Verdict::Skip { item, why } => out("skipped", item, None, None, Some(why)),

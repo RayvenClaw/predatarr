@@ -24,6 +24,7 @@ fn lt(arr_id: i64, kind: MediaKind, title: &str, imdb: u64, year: i32) -> Librar
         year: Some(year),
         original_title: None,
         original_lang: None,
+        season_alternates: vec![],
         alternates: vec![],
     }
 }

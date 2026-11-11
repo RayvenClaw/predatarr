@@ -196,6 +196,7 @@ mod tests {
                     role: "official".into(),
                     rank: 0,
                     blocked: false,
+                    season_bound: false,
                 })
                 .collect(),
         }])

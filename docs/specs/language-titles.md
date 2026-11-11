@@ -86,7 +86,7 @@ both need a registered key, which this feature must not require.
 | Table | Columns (abridged) |
 |---|---|
 | `media_title` | `id`, `instance_id`, `kind` (`movie`/`series`), `arr_id`, `tvdb_id`, `tmdb_id`, `imdb_id` (digits, no `tt`), `title` (as the *arr has it: the **expected** title), `year`, `original_title`, `original_lang`, `synced_at`. Unique `(instance_id, kind, arr_id)`. Filled by the existing library sync, no extra *arr call |
-| `title_alias` | `id`, `media_id`, `lang` (`de`), `region` (`DE`/`AT`/`CH`/NULL), `title`, `source` (`arr`/`imdb`/`wikidata`/`manual`), `role` (`official`/`alternative`/`original`), `blocked` (0/1), `rank`, `fetched_at`. Unique `(media_id, lower(title), source)` |
+| `title_alias` | `id`, `media_id`, `lang` (`de`), `region` (`DE`/`AT`/`CH`/NULL), `title`, `source` (`arr`/`imdb`/`wikidata`/`manual`), `role` (`official`/`alternative`/`original`), `blocked` (0/1), `rank`, `fetched_at`, `season_bound` (0/1, migration `0118`: the *arr lists the title for one season only, §6.5). Unique `(media_id, lower(title), source)` |
 | `title_source_state` | `source` PK, `etag`, `last_modified`, `last_pass_at`, `last_ok_at`, `status`, `last_error`, `rows_kept` |
 | `title_gap` | `media_id`, `source`, `checked_at`, `result` (`none`/`error`). Negative cache: an item with no German title is not asked again for 30 days (7 days after an error) |
 | `title_stat` | `(instance_id, indexer_id, day)` PK: `expanded` (searches expanded), `extra_queries`, `renamed`, `would_rename` (log mode), `ambiguous` (skipped). Same flush rule as `indexer_usage` |
@@ -181,6 +181,7 @@ For each non-blocked alias, after the normaliser (§6.3), add these keys, de-dup
 | as written | `für immer kiosk` |
 | transliterated (`ä→ae ö→oe ü→ue ß→ss å→aa ø→oe`) | `fuer immer kiosk` |
 | marks dropped (`ä→a ö→o ü→u ß→ss å→a ø→o`) | `fur immer kiosk` |
+| those letters deleted (an indexer that strips everything outside ASCII; only when every word keeps a letter and six letters remain) | `fr immer kiosk` |
 | without leading article (`normalize::ARTICLES`: German, English, French, Spanish, Italian, Portuguese, Dutch, Nordic) | `immer kiosk` (only when ≥ 2 tokens remain, or one long word) |
 | `:` and ` - ` interchangeable (already one token break) | `star trek discovery` |
 | trailing `(DE)`/`Germany` ⇄ `German` handling and a trailing year, as UmlautAdaptarr does | `good luck guys`, `avatar 2024` |
@@ -207,6 +208,12 @@ lists, not code paths.
    or the end. This generalises UmlautAdaptarr's "the expected title starts with the variation" guard
    (`Frieren` vs `Frieren: Beyond Journey's End`).
 4. If the match is the expected title itself (any variant of it) the release is already fine: no rename.
+5. **Anime-style names.** A release no title starts is matched once more behind its leading `[group]`, `(…)`,
+   `{…}` and `【…】` tags (`[Group] Title - 05 [1080p]`); the tags stay in front of the renamed title. For a
+   series, an episode number behind a dash also ends the title: two to four digits, optionally `v` and a digit
+   (`Title - 05`, `Title_-_12v2`). The dash must stand apart from the name, so `Catch-22` and `Title 99` do not
+   pass. Only in an id search for that series does the number alone do (`[Group]_Title_05_[720p]`): there the
+   indexer already says whose release it is.
 
 Complexity: at most `max_tokens` (≤ 8) hash probes per release, none per variation. Target in §10.
 
@@ -214,6 +221,16 @@ Complexity: at most `max_tokens` (≤ 8) hash probes per release, none per varia
 
 - Two items share the key: use the year (release year within ±1 of the item's `year`) or, for series, do not
   rename in an RSS result; in an **id search** the searched item wins.
+- **A film's year is also read after tags** (`Der.Pate.German.AC3.1995.DVDRip`): where no year follows the
+  title, the first year behind up to four quality or language tags is the release's year, and one more than a
+  year off the item's is `year_mismatch`. German releases of older films put the year there, and a namesake
+  from another year was renamed to the library's film. For a series this year is ignored: it may be a season's.
+- **A title of one season is searched, never renamed from.** Sonarr binds some alternate titles to a season
+  (`seasonNumber` or `sceneSeasonNumber` set): the name a sequel season was released under, which is often the
+  name of another show too. A release found under it keeps its name, since Sonarr maps that name to the right
+  season itself, and renaming it to the series title made `S01E05` of the sequel the first season's episode
+  five. Such a title is no match key from any source (IMDb and Wikidata list the same names), but stays a
+  search title (§7). A title Sonarr also lists for the whole series is not bound.
 - **Id searches only rename to the searched item.** A result for another library item is left alone; it will be
   renamed when its own search or the RSS pass sees it.
 - Kind must match the instance (Sonarr → `series`, Radarr → `movie`) and the result's category range
@@ -229,7 +246,7 @@ Complexity: at most `max_tokens` (≤ 8) hash probes per release, none per varia
 ### 6.6 Renaming
 
 Replace the matched prefix of the **original** string (offsets from step 1) by the item's expected title, joined
-with the separator the release used (`.`, `_`, ` `), and keep the suffix byte for byte. A year the release lacks
+with the separator the release used (`.`, `_`, ` `; read behind leading group tags), and keep the tags before it and the suffix byte for byte. A year the release lacks
 is not invented, except the one in a series title (§6.5: only in a search for that item). The unmodified title goes into a `torznab:attr` named `predatarr_original_title` (the *arr ignores
 unknown attributes) and into the GUI log. `rewrite = log` computes everything, counts `would_rename`, changes nothing.
 

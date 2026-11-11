@@ -19,6 +19,9 @@ pub struct LibraryTitle {
     pub original_title: Option<String>,
     pub original_lang: Option<String>,
     pub alternates: Vec<String>,
+    /// Those of `alternates` Sonarr ties to one season ("Title III"): searched for, never a
+    /// reason to rename a release to the series' own title.
+    pub season_alternates: Vec<String>,
 }
 
 /// `tt0133093` or `0133093` → 133093. Anything else is no id.
@@ -44,7 +47,9 @@ pub fn clean_title(s: &str) -> Option<String> {
     (!t.is_empty() && t.chars().count() <= MAX_TITLE_CHARS && !t.chars().any(char::is_control)).then_some(t)
 }
 
-fn alternates(list: &[AlternateTitle], title: &str) -> Vec<String> {
+/// The alternate titles worth keeping, and those of them bound to a season. A title listed both
+/// for a season and for the whole series is not bound.
+fn alternates(list: &[AlternateTitle], title: &str) -> (Vec<String>, Vec<String>) {
     let mut out: Vec<String> = Vec::new();
     for a in list {
         if let Some(t) = clean_title(&a.title).filter(|t| !t.eq_ignore_ascii_case(title))
@@ -56,7 +61,11 @@ fn alternates(list: &[AlternateTitle], title: &str) -> Vec<String> {
             break;
         }
     }
-    out
+    let whole_series = |t: &str| {
+        list.iter().any(|a| !a.season_bound() && clean_title(&a.title).is_some_and(|c| c.eq_ignore_ascii_case(t)))
+    };
+    let bound = out.iter().filter(|t| !whole_series(t)).cloned().collect();
+    (out, bound)
 }
 
 impl LibraryTitle {
@@ -71,13 +80,16 @@ impl LibraryTitle {
             year: year(m.year),
             original_title: m.original_title.as_deref().and_then(clean_title),
             original_lang: m.original_language.as_ref().and_then(|l| clean_title(&l.name)),
-            alternates: alternates(&m.alternate_titles, &title),
+            // Radarr's alternate titles know no seasons.
+            alternates: alternates(&m.alternate_titles, &title).0,
+            season_alternates: Vec::new(),
             title,
         })
     }
 
     pub fn from_series(s: &Series) -> Option<Self> {
         let title = clean_title(&s.title)?;
+        let (alternates, season_alternates) = alternates(&s.alternate_titles, &title);
         Some(Self {
             kind: MediaKind::Series,
             arr_id: s.id,
@@ -87,7 +99,8 @@ impl LibraryTitle {
             year: year(s.year),
             original_title: None,
             original_lang: s.original_language.as_ref().and_then(|l| clean_title(&l.name)),
-            alternates: alternates(&s.alternate_titles, &title),
+            alternates,
+            season_alternates,
             title,
         })
     }
@@ -128,6 +141,33 @@ mod tests {
         let r = LibraryTitle::from_series(&s).unwrap();
         assert_eq!((r.tvdb_id, r.tmdb_id, r.imdb_id), (Some(334824), Some(70523), Some(5753856)));
         assert_eq!(r.alternates, vec!["Dark (DE)".to_owned()]);
+        assert!(r.season_alternates.is_empty(), "-1 is the whole series");
+    }
+
+    #[test]
+    fn alternate_titles_of_one_season_are_marked() {
+        let s: Series = serde_json::from_value(json!({
+            "id": 3, "title": "Show", "tvdbId": 1,
+            "alternateTitles": [
+                { "title": "Show DE" },
+                { "title": "Show III", "seasonNumber": 3, "sceneSeasonNumber": -1 },
+                { "title": "Show Go", "sceneSeasonNumber": 1 },
+                { "title": "Show Zero", "seasonNumber": 0 },
+                { "title": "Show Both", "seasonNumber": 2 },
+                { "title": "show both", "seasonNumber": -1 },
+                { "title": "Show Odd", "seasonNumber": "three", "sceneSeasonNumber": null }
+            ]
+        }))
+        .unwrap();
+        let r = LibraryTitle::from_series(&s).unwrap();
+        assert_eq!(r.alternates, ["Show DE", "Show III", "Show Go", "Show Zero", "Show Both", "Show Odd"]);
+        assert_eq!(r.season_alternates, ["Show III", "Show Go", "Show Zero"]);
+        // Radarr's list has no seasons, whatever it sends.
+        let m: Movie = serde_json::from_value(json!({
+            "id": 1, "title": "Film", "alternateTitles": [{ "title": "Film DE", "seasonNumber": 3 }]
+        }))
+        .unwrap();
+        assert!(LibraryTitle::from_movie(&m).unwrap().season_alternates.is_empty());
     }
 
     #[test]

@@ -82,6 +82,7 @@ async fn library(s: &Setup, refuse: bool) {
         year: Some(1972),
         original_title: None,
         original_lang: Some("English".into()),
+        season_alternates: vec![],
         alternates: vec![],
     };
     predatarr::db::titles::replace_library(db, s.instance, &[title], now).await.unwrap();

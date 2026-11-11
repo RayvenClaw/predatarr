@@ -10,7 +10,8 @@
 //! aliases. Names are compared with separators, punctuation, accents, leading articles and a
 //! trailing year ignored, and with the common romaji spelling differences folded away
 //! (`Mahoutsukai` = `Mahou Tsukai`, `Shingeki no Kyojin` = `Shingeki no Kyoujin`, `Shimbun` =
-//! `Shinbun`). Anything unclear belongs.
+//! `Shinbun`). A release that carries one of the names whole anywhere in its title part belongs
+//! too: uploaders put their own word before the name. Anything unclear belongs.
 
 use super::index::{ends_title, is_boundary};
 use super::normalize::{self, Scratch};
@@ -109,7 +110,11 @@ impl ItemNames {
                 || words_within(&f.tokens, title)
                 || words_within(title, &f.tokens)
         };
-        if self.forms.iter().any(fits) { Belongs::Yes } else { Belongs::No }
+        if self.forms.iter().any(fits) || self.forms.iter().any(|f| carries(title, f)) {
+            Belongs::Yes
+        } else {
+            Belongs::No
+        }
     }
 }
 
@@ -141,10 +146,17 @@ fn without_article<T: AsRef<str>>(tokens: &[T]) -> &[T] {
 }
 
 /// A token that ends a release's title: a season or episode marker (also a split one, `S02E07b`),
-/// a year, a resolution or tag, or a bare number (an anime episode, `Show - 05`). `next` is the
-/// token after it.
+/// a year, a resolution or tag, or a bare number (an anime episode, `Show - 05`, also a second
+/// version of one, `Show - 05v2`). `next` is the token after it.
 fn is_marker(t: &str, next: Option<&str>) -> bool {
     if ends_title(t, next) || t.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    if let Some((number, version)) = t.split_once('v')
+        && (2..=4).contains(&number.len())
+        && version.len() == 1
+        && number.bytes().chain(version.bytes()).all(|b| b.is_ascii_digit())
+    {
         return true;
     }
     let head = t.trim_end_matches(|c: char| c.is_ascii_lowercase());
@@ -168,6 +180,37 @@ fn starts_with(tokens: &[&str], f: &Form) -> bool {
         }
     }
     false
+}
+
+/// A name must be this long, folded and without separators, to be looked for inside a release's
+/// title: a short one (`Dark`, `Lost`, `Heroes`) is a word of many other titles.
+const MIN_CARRIED: usize = 7;
+
+/// The longest release title searched for a name inside it.
+const MAX_CARRIED_TOKENS: usize = 24;
+
+/// Whether the release's title has the whole name somewhere in it, as full tokens: behind an
+/// uploader's word (`Uploader Title - 23`, `uploader-title.e07`) or twice in a usenet subject
+/// (`Title - yEnc "[Group]_Title_-_24…"`).
+fn carries(title: &[&str], f: &Form) -> bool {
+    if f.compact.len() < MIN_CARRIED || title.len() > MAX_CARRIED_TOKENS {
+        return false;
+    }
+    let mut acc = String::new();
+    (0..title.len()).any(|from| {
+        acc.clear();
+        for t in &title[from..] {
+            acc.push_str(t);
+            let folded = fold_romaji(&acc);
+            if folded == f.compact {
+                return true;
+            }
+            if folded.len() > f.compact.len() + 8 {
+                break;
+            }
+        }
+        false
+    })
 }
 
 /// Every meaningful word of `a` (at least two of them) is in `b`, spelled the same once folded.
@@ -310,6 +353,31 @@ mod tests {
         let jjk = names(&["Jujutsu Kaisen"]);
         assert_eq!(judge(&jjk, "[Group] Zyuzyutu Kaisen - 05 [1080p]"), Belongs::No, "not a real romanisation");
         assert_eq!(judge(&jjk, "Jujutsu.Kaisen.S02E05.1080p.WEB.H264-GRP"), Belongs::Yes);
+    }
+
+    #[test]
+    fn a_name_behind_an_uploaders_word_belongs() {
+        // Releases of the searched series were dropped as another title because an uploader's word
+        // stood before a one-word name.
+        let show = names(&["Sternwanderer", "Hoshi no Tabibito"]);
+        for own in [
+            "Uploader Sternwanderer - 23 [1080p]",
+            "uploader-sternwanderer.e07.german.1080p.web.h264",
+            "Sternwanderer - yEnc \"[Group]_Sternwanderer_-_24_[720p].mkv\"",
+            "[Group] Uploader Hoshi no Tabibito - 07v2 [1080p]",
+        ] {
+            assert_eq!(judge(&show, own), Belongs::Yes, "{own}");
+        }
+        // A second version of an episode ends the title like the episode does.
+        assert_eq!(judge(&show, "[Group] Mondfahrer - 07v2 [1080p]"), Belongs::No);
+        assert_eq!(judge(&show, "[Group] Sternwanderer - 07v2 [1080p]"), Belongs::Yes);
+        // Another title that only shares words or letters with the name is still told apart…
+        assert_eq!(judge(&show, "Die.Sternwanderernacht.S01E07.1080p.WEB.H264-GRP"), Belongs::No);
+        assert_eq!(judge(&show, "Hoshi.no.Koe.S01E07.1080p.WEB.H264-GRP"), Belongs::No);
+        // …and a short name is a word of too many titles to be looked for inside one.
+        let dark = names(&["Dark"]);
+        assert_eq!(judge(&dark, "After.Dark.S01E01.1080p.WEB.H264-GRP"), Belongs::No);
+        assert_eq!(judge(&names(&["Heroes"]), "Kitchen.Heroes.S01E01.1080p.WEB.H264-GRP"), Belongs::No);
     }
 
     #[test]

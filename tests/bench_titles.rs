@@ -48,6 +48,7 @@ fn library(items: usize, aliases: usize) -> Vec<MediaInput> {
                     role: "alternative".into(),
                     rank: 0,
                     blocked: false,
+                    season_bound: false,
                 })
                 .collect(),
         })
@@ -129,10 +130,10 @@ fn renaming_a_page_of_a_hundred_releases_is_well_under_a_millisecond() {
                 .collect(),
         };
         for r in &mut page.releases {
-            if let predatarr::titles::index::Verdict::Rename { item, orig_end, .. } =
+            if let predatarr::titles::index::Verdict::Rename { item, orig_start, orig_end, .. } =
                 idx.find(1, &r.title, Ctx::default(), &mut sc)
             {
-                r.title = idx.renamed(&r.title, item, orig_end);
+                r.title = idx.renamed(&r.title, item, orig_start, orig_end);
             }
         }
         times.push(t.elapsed());
@@ -194,6 +195,7 @@ async fn an_expanded_cache_hit_costs_at_most_two_milliseconds_more() {
             year: Some(2000),
             original_title: None,
             original_lang: None,
+            season_alternates: vec![],
             alternates: vec![format!("Film {i} Deutsch")],
         })
         .collect();

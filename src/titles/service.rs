@@ -394,8 +394,8 @@ impl Titles {
                 continue;
             }
             match state.index.find(instance_id, &r.title, Ctx { searched }, &mut sc) {
-                Verdict::Rename { item, orig_end, .. } => {
-                    let new = state.index.renamed(&r.title, item, orig_end);
+                Verdict::Rename { item, orig_start, orig_end, .. } => {
+                    let new = state.index.renamed(&r.title, item, orig_start, orig_end);
                     let apply = inst.rewrite == TitleRewrite::On;
                     if logged.len() < 20 {
                         logged.push(LogRow {

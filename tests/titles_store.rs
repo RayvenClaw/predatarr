@@ -68,6 +68,7 @@ async fn titles_that_left_the_library_leave_the_store() {
         year: None,
         original_title: None,
         original_lang: None,
+        season_alternates: vec![],
         alternates: vec!["Alt".into()],
     };
     tdb::replace_library(db, id, &[lt(1, "A"), lt(2, "B")], 1).await.unwrap();
@@ -75,6 +76,56 @@ async fn titles_that_left_the_library_leave_the_store() {
     let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM media_title").fetch_all(db).await.unwrap();
     assert_eq!(titles, vec!["B2".to_owned()]);
     assert_eq!(count(db, "SELECT COUNT(*) FROM title_alias").await, 1);
+}
+
+#[tokio::test]
+async fn a_title_of_one_season_is_stored_as_such_and_follows_the_arr() {
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::sonarr(false).await;
+    let id = arr::add_instance(&app.state, "sonarr", &server.uri()).await;
+    let lt = |bound: &[&str]| predatarr::titles::library::LibraryTitle {
+        kind: predatarr::titles::index::MediaKind::Series,
+        arr_id: 1,
+        tvdb_id: Some(7),
+        tmdb_id: None,
+        imdb_id: None,
+        title: "Star Voyage".into(),
+        year: None,
+        original_title: None,
+        original_lang: None,
+        season_alternates: bound.iter().map(|s| (*s).to_owned()).collect(),
+        alternates: vec!["Sternenfahrt".into(), "Sternenfahrt III".into()],
+    };
+    let bound = |db: &sqlx::SqlitePool| {
+        let db = db.clone();
+        async move {
+            sqlx::query_as::<_, (String, bool)>("SELECT title, season_bound FROM title_alias ORDER BY title")
+                .fetch_all(&db)
+                .await
+                .unwrap()
+        }
+    };
+    tdb::replace_library(db, id, &[lt(&["Sternenfahrt III"])], 1).await.unwrap();
+    assert_eq!(bound(db).await, [("Sternenfahrt".to_owned(), false), ("Sternenfahrt III".to_owned(), true)]);
+
+    // The matcher gets it: the season's title is searched, and no release is renamed from it.
+    let inputs = tdb::load_inputs(db, &[(id, vec!["de".to_owned()])]).await.unwrap();
+    let flags: Vec<(&str, bool)> = inputs[0].aliases.iter().map(|a| (a.title.as_str(), a.season_bound)).collect();
+    assert!(flags.contains(&("Sternenfahrt III", true)) && flags.contains(&("Sternenfahrt", false)), "{flags:?}");
+    let idx = predatarr::titles::index::TitleIndex::build(inputs).finish();
+    let find = |release: &str| {
+        idx.find(id, release, Default::default(), &mut predatarr::titles::normalize::Scratch::default())
+    };
+    assert!(matches!(find("Sternenfahrt.S03E12.German"), predatarr::titles::index::Verdict::Rename { .. }));
+    assert_eq!(find("Sternenfahrt.III.E12.German"), predatarr::titles::index::Verdict::NoMatch);
+
+    // Only the mark changed in Sonarr: the next sync stores that too.
+    let changed = tdb::replace_library(db, id, &[lt(&[])], 2).await.unwrap();
+    assert!(changed.series.contains(&1));
+    assert_eq!(bound(db).await, [("Sternenfahrt".to_owned(), false), ("Sternenfahrt III".to_owned(), false)]);
+    let again = tdb::replace_library(db, id, &[lt(&[])], 3).await.unwrap();
+    assert!(again.series.is_empty(), "an unchanged record is not rewritten");
 }
 
 #[tokio::test]
@@ -94,6 +145,7 @@ async fn titles_in_languages_nobody_asked_for_are_left_out() {
         year: None,
         original_title: None,
         original_lang: None,
+        season_alternates: vec![],
         alternates: ["Navire Rêve: Le Carnaval Perché", "Космический океан", "ドリームシップ", "Die Show"]
             .map(String::from)
             .into(),

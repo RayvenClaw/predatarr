@@ -116,6 +116,7 @@ async fn enable(s: &Setup, mode: FilterMode, upgrades: bool) {
         year: Some(1972),
         original_title: None,
         original_lang: None,
+        season_alternates: vec![],
         alternates: vec![],
     };
     predatarr::db::titles::replace_library(db, s.instance, &[godfather], now).await.unwrap();

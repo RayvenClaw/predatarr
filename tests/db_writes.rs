@@ -120,6 +120,7 @@ async fn title_store_writes_let_other_writers_in() {
             year: None,
             original_title: None,
             original_lang: None,
+            season_alternates: vec![],
             alternates: (0..ALIASES).map(|a| format!("Series {i} alternate {a}")).collect(),
         })
         .collect();

@@ -62,16 +62,16 @@ pub async fn replace_library(
     .bind(instance_id)
     .fetch_all(db)
     .await?;
-    let rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT a.media_id, a.title FROM title_alias a JOIN media_title m ON m.id = a.media_id
+    let rows: Vec<(i64, String, bool)> = sqlx::query_as(
+        "SELECT a.media_id, a.title, a.season_bound FROM title_alias a JOIN media_title m ON m.id = a.media_id
          WHERE m.instance_id = ? AND a.source = 'arr'",
     )
     .bind(instance_id)
     .fetch_all(db)
     .await?;
-    let mut aliases: HashMap<i64, HashSet<String>> = HashMap::new();
-    for (media, title) in rows {
-        aliases.entry(media).or_default().insert(title);
+    let mut aliases: HashMap<i64, HashSet<(&str, bool)>> = HashMap::new();
+    for (media, title, bound) in &rows {
+        aliases.entry(*media).or_default().insert((title, *bound));
     }
     let mut gone: HashMap<(String, i64), StoredTitle> =
         existing.into_iter().map(|r| ((r.kind.clone(), r.arr_id), r)).collect();
@@ -80,7 +80,8 @@ pub async fn replace_library(
     for t in titles {
         if let Some(stored) = gone.remove(&(t.kind.as_str().to_owned(), t.arr_id))
             && stored.same(t)
-            && aliases.remove(&stored.id).unwrap_or_default() == t.alternates.iter().cloned().collect::<HashSet<_>>()
+            && aliases.remove(&stored.id).unwrap_or_default()
+                == t.alternates.iter().map(|a| (a.as_str(), t.season_alternates.contains(a))).collect::<HashSet<_>>()
         {
             continue;
         }
@@ -115,11 +116,12 @@ pub async fn replace_library(
             .await?;
         for alt in &t.alternates {
             sqlx::query(
-                "INSERT INTO title_alias (media_id, title, source, role, lang, fetched_at)
-                 VALUES (?, ?, 'arr', 'alternative', 'und', ?) ON CONFLICT DO NOTHING",
+                "INSERT INTO title_alias (media_id, title, source, role, lang, season_bound, fetched_at)
+                 VALUES (?, ?, 'arr', 'alternative', 'und', ?, ?) ON CONFLICT DO NOTHING",
             )
             .bind(id)
             .bind(alt)
+            .bind(t.season_alternates.contains(alt))
             .bind(now)
             .execute(&mut *conn)
             .await?;
@@ -161,9 +163,10 @@ pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Vec<String>)]) -> R
     )
     .fetch_all(db)
     .await?;
-    let rows = sqlx::query("SELECT media_id, title, source, role, region, blocked, lang FROM title_alias")
-        .fetch_all(db)
-        .await?;
+    let rows =
+        sqlx::query("SELECT media_id, title, source, role, region, blocked, lang, season_bound FROM title_alias")
+            .fetch_all(db)
+            .await?;
     let mut aliases: HashMap<i64, Vec<(AliasInput, String, Option<String>)>> = HashMap::new();
     for r in rows {
         aliases.entry(r.get(0)).or_default().push((
@@ -173,6 +176,7 @@ pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Vec<String>)]) -> R
                 role: r.get(3),
                 rank: u32::MAX,
                 blocked: r.get::<i64, _>(5) != 0,
+                season_bound: r.get::<i64, _>(7) != 0,
             },
             r.get(6),
             r.get(4),
@@ -207,6 +211,7 @@ pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Vec<String>)]) -> R
                 role: "original".into(),
                 rank: u32::MAX,
                 blocked: false,
+                season_bound: false,
             });
         }
         out.push(MediaInput {

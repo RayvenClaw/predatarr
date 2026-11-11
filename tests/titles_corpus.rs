@@ -69,6 +69,7 @@ fn index() -> TitleIndex {
                         role: "official".into(),
                         rank: 0,
                         blocked: false,
+                        season_bound: false,
                     })
                     .collect(),
             })
@@ -128,7 +129,7 @@ fn find(idx: &TitleIndex, release: &str) -> Verdict {
 
 fn renamed(idx: &TitleIndex, release: &str) -> Option<String> {
     match find(idx, release) {
-        Verdict::Rename { item, orig_end, .. } => Some(idx.renamed(release, item, orig_end)),
+        Verdict::Rename { item, orig_start, orig_end, .. } => Some(idx.renamed(release, item, orig_start, orig_end)),
         _ => None,
     }
 }
@@ -218,6 +219,43 @@ fn two_items_with_one_title_are_told_apart_by_the_year_alone() {
     // and the German aliases of each reach the right one
     assert_eq!(renamed(&idx, "Der.Wüstenplanet.1984.German.DL-GRP").as_deref(), Some("Dune.1984.German.DL-GRP"));
     assert_eq!(renamed(&idx, "Dune.Teil.Eins.2021.German.DL-GRP").as_deref(), Some("Dune.2021.German.DL-GRP"));
+}
+
+/// Anime-style names: `[group]` tags in front, ` - 05` for the episode.
+#[test]
+fn anime_style_names_are_renamed_behind_their_tags() {
+    let idx = index();
+    let (mut checked, mut renames) = (0, 0);
+    for it in LIBRARY.iter().filter(|it| it.kind == Series) {
+        for alias in it.aliases {
+            for (lead, sep, tail) in [
+                ("[Group] ", ' ', " - 05 [1080p][HEVC]"),
+                ("[Group] ", ' ', " - 12v2 (1080p) [ABCD1234]"),
+                ("[Group]_", '_', "_-_05_[720p]"),
+                ("[Group] [Multi] ", ' ', " S01E05 [1080p]"),
+                ("", ' ', " - 105 [1080p]"),
+            ] {
+                let release = format!("{lead}{}{tail}", release_form(alias, sep));
+                let want = format!("{lead}{}{tail}", release_form(it.title, sep));
+                let got = renamed(&idx, &release);
+                if it.title.ends_with(')') {
+                    assert!(got.is_none(), "{release}");
+                } else {
+                    assert_eq!(got.as_deref(), Some(want.as_str()), "{release}");
+                    renames += 1;
+                }
+                // The title the *arr expects is left as it is.
+                assert!(renamed(&idx, &want).is_none(), "{want}");
+                // A film never takes an episode number, a longer title never passes for ours.
+                assert!(renamed(&idx, &format!("{lead}{}{sep}Gaiden{tail}", release_form(alias, sep))).is_none());
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 40 && renames >= 35, "{checked} cases, {renames} renames");
+    for release in ["[Group] Der Pate - 05 [1080p]", "Matrix - 02", "[Group] Haus des Geldes 05", "Picard-05"] {
+        assert!(renamed(&idx, release).is_none(), "{release}");
+    }
 }
 
 /// Near-misses: none of these may be renamed.
