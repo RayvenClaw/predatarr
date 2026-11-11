@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
 import { OwnNzbButton } from "../watch/OwnNzb";
 import { CheckMenu } from "../../components/CheckMenu";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
@@ -13,20 +13,23 @@ import {
   PageHeader,
   Skeleton,
   Skeletons,
+  cx,
   ui,
 } from "../../components/ui";
 import { formatCount } from "../../lib/format";
-import { FilterPanel } from "./FilterPanel";
+import { FilterPanel, FilterToggle } from "./FilterPanel";
 import { Pager } from "./Pager";
 import { ProgressStrip } from "./ProgressStrip";
 import { ResultsTable } from "./ResultsTable";
 import { useIndexers } from "./queries";
-import { DEFAULT_COLUMNS, COLUMNS, FIXED, type Column } from "./searchColumns";
+import { DEFAULT_COLUMNS, COLUMNS, FIXED, columnOf, type Column } from "./searchColumns";
 import {
   DEFAULT_VIEW,
   TEXT_MAX,
+  activeCount,
   cleared,
   filterChips,
+  type Dir,
   type SearchIn,
   type View,
 } from "./searchModel";
@@ -54,6 +57,80 @@ const CATEGORIES: Record<string, string> = {
   "6000": "XXX",
   "8000": "Other",
 };
+
+const SORTABLE = COLUMNS.filter((c) => c.sort);
+const DIRS = [
+  { value: "asc", label: "Ascending", arrow: "↑" },
+  { value: "desc", label: "Descending", arrow: "↓" },
+] as const;
+
+/**
+ * The sort as a menu. The table's headers sort it where there is a table; a narrow page shows
+ * each release as a card, which has no header to press.
+ */
+function SortMenu({
+  sort,
+  dir,
+  onSort,
+  onDir,
+}: {
+  sort: View["sort"];
+  dir: Dir;
+  onSort: (column: Column) => void;
+  onDir: (dir: Dir) => void;
+}) {
+  return (
+    <Menu
+      align="end"
+      button={{
+        size: "sm",
+        className: s.sortMenu,
+        children: (
+          <>
+            Sort: {columnOf(sort)?.label ?? "Title"}{" "}
+            <span aria-hidden="true">{dir === "asc" ? "↑" : "↓"}</span>
+            <span className="visually-hidden">, {dir === "asc" ? "ascending" : "descending"}</span>
+          </>
+        ),
+      }}
+    >
+      {SORTABLE.map((c) => (
+        <MenuItem key={c.key} type="radio" checked={c.sort === sort} onSelect={() => onSort(c)}>
+          {c.label}
+        </MenuItem>
+      ))}
+      <MenuSeparator />
+      {DIRS.map((d) => (
+        <MenuItem
+          key={d.value}
+          type="radio"
+          checked={dir === d.value}
+          onSelect={() => onDir(d.value)}
+        >
+          {d.label}
+        </MenuItem>
+      ))}
+    </Menu>
+  );
+}
+
+const SEARCH_ICON = "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20";
+
+function SearchIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d={SEARCH_ICON} />
+    </svg>
+  );
+}
 
 const HIDEABLE = COLUMNS.filter((c) => !(FIXED as readonly string[]).includes(c.key));
 // A Usenet release has no seeders and no ratio rules: those columns could only hold dashes.
@@ -131,6 +208,8 @@ export function SearchPage() {
   );
   // Closed until asked for: the table is what the page is for; chips show what is filtered.
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersId = useId();
+  const resultsTop = useRef<HTMLDivElement>(null);
 
   // The same for a saved request, which never widens to every indexer: that spends their limits.
   const fit = (request: SearchIn): SearchIn | null => {
@@ -194,6 +273,10 @@ export function SearchPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (search.starting) return;
+    // A phone: the keyboard covers half the page, so it goes once the search is on its way.
+    if (window.matchMedia?.("(pointer: coarse)").matches) {
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
     search.start({
       q: text.slice(0, TEXT_MAX),
       kind,
@@ -213,6 +296,16 @@ export function SearchPage() {
       sort: c.sort ?? v.sort,
       dir: v.sort === c.sort ? (v.dir === "asc" ? "desc" : "asc") : (c.first ?? "desc"),
     }));
+  };
+  // From the menu: choosing the column it is sorted by changes nothing, unlike a header.
+  const pickSort = (c: Column) => {
+    if (c.sort && c.sort !== view.sort) sortBy(c);
+  };
+  const setDir = (dir: Dir) => setView((v) => ({ ...v, offset: 0, dir }));
+  // From the buttons under the list: the next page starts at its top, not at its end.
+  const turnPage = (offset: number) => {
+    setView((v) => ({ ...v, offset }));
+    resultsTop.current?.scrollIntoView?.({ block: "start" });
   };
   const setColumns = (columns: string[]) => {
     const next = { ...prefs, columns };
@@ -238,107 +331,122 @@ export function SearchPage() {
       <PageHeader
         crumbs={[{ label: "Indexers", to: "/indexers" }]}
         title="Manual search"
-        description="Search all your enabled indexers at once, whatever instance, tag or category they are linked with. Write {ImdbId:tt0133093}, {TvdbId:81189} or {TmdbId:603} in the box to search a movie or series by id (as Movies or TV); leave the box empty to list the newest releases. Every release each indexer has for the search is collected, so a big search makes several requests per indexer. Nothing is sent to Radarr or Sonarr. Searches count against each indexer's limits and show in the request log; tick Only cached answers to search what the indexers answered before instead, without asking them."
         actions={<OwnNzbButton />}
       />
-      <Card>
-        <form className={s.form} role="search" aria-label="Manual search" onSubmit={submit}>
-          <div className={s.queryRow}>
-            <label className={s.query}>
-              <span className="visually-hidden">Search for</span>
-              <input
-                className={ui.input}
-                type="search"
-                name="q"
-                autoComplete="off"
-                placeholder="Title, release name, or {ImdbId:tt0133093}"
-                maxLength={TEXT_MAX}
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-              />
-            </label>
-            <Button type="submit" variant="primary" busy={search.starting}>
-              {text ? "Search" : "Show newest"}
-            </Button>
-          </div>
-          <div className={ui.toolbar}>
-            {/* A menu like the indexer and category ones beside it, not a native select with its
-                own size, font and arrow on every platform. */}
-            <Menu
-              button={{
-                size: "sm",
-                className: kind !== "search" ? ui.activeFilter : undefined,
-                children: (
-                  <>
-                    Search as: {KINDS.find((k) => k.value === kind)?.label}
-                    <span aria-hidden="true">▾</span>
-                  </>
-                ),
-              }}
-            >
-              {KINDS.map((k) => (
-                <MenuItem
-                  key={k.value}
+      <form className={s.form} role="search" aria-label="Manual search" onSubmit={submit}>
+        <div className={s.queryRow}>
+          <label className={s.query}>
+            <span className="visually-hidden">Search for</span>
+            <SearchIcon className={s.queryIcon} />
+            <input
+              className={ui.input}
+              type="search"
+              name="q"
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="search"
+              placeholder="Search your indexers"
+              maxLength={TEXT_MAX}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </label>
+          <Button type="submit" variant="primary" className={s.go} busy={search.starting}>
+            {!search.starting && <SearchIcon className={s.goIcon} />}
+            <span className={s.goText}>{text ? "Search" : "Show newest"}</span>
+          </Button>
+        </div>
+        <div className={ui.toolbar}>
+          {/* What a search engine has under its box: one press, every choice in view. */}
+          <fieldset className={s.kinds}>
+            <legend className="visually-hidden">Search as</legend>
+            {KINDS.map((k) => (
+              <label key={k.value} className={s.kind}>
+                <input
                   type="radio"
+                  name="kind"
+                  className="visually-hidden"
                   checked={kind === k.value}
-                  onSelect={() => setKind(k.value)}
-                >
-                  {k.label}
-                </MenuItem>
-              ))}
-            </Menu>
-            {tv && (
-              <>
-                <label className={ui.inline}>
-                  <span>Season</span>
-                  <input
-                    className={`${ui.input} ${s.short}`}
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    maxLength={4}
-                    value={season}
-                    onChange={(e) => setSeason(e.target.value.replace(/\D/g, ""))}
-                  />
-                </label>
-                <label className={ui.inline}>
-                  <span>Episode{season === "" && " (season first)"}</span>
-                  <input
-                    className={`${ui.input} ${s.short}`}
-                    inputMode="numeric"
-                    pattern="[0-9]*"
-                    maxLength={4}
-                    disabled={season === ""}
-                    value={ep}
-                    onChange={(e) => setEp(e.target.value.replace(/\D/g, ""))}
-                  />
-                </label>
-              </>
-            )}
-            <CheckMenu
-              label={picked.length ? "Indexers" : "All indexers"}
-              options={enabled.map((ix) => String(ix.id))}
-              labels={names}
-              value={picked}
-              onChange={setChosen}
+                  onChange={() => setKind(k.value)}
+                />
+                <span>{k.label}</span>
+              </label>
+            ))}
+          </fieldset>
+          <CheckMenu
+            label={picked.length ? "Indexers" : "All indexers"}
+            options={enabled.map((ix) => String(ix.id))}
+            labels={names}
+            value={picked}
+            onChange={setChosen}
+          />
+          <CheckMenu
+            label={categories.length ? "Categories" : "All categories"}
+            options={Object.keys(CATEGORIES)}
+            labels={CATEGORIES}
+            value={categories}
+            onChange={setCategories}
+          />
+          <label className={cx(ui.check, s.cached)}>
+            <input
+              type="checkbox"
+              checked={cacheOnly}
+              onChange={(e) => setCacheOnly(e.target.checked)}
             />
-            <CheckMenu
-              label={categories.length ? "Categories" : "All categories"}
-              options={Object.keys(CATEGORIES)}
-              labels={CATEGORIES}
-              value={categories}
-              onChange={setCategories}
-            />
-            <label className={ui.check}>
-              <input
-                type="checkbox"
-                checked={cacheOnly}
-                onChange={(e) => setCacheOnly(e.target.checked)}
-              />
-              <span>Only cached answers</span>
-            </label>
-          </div>
-        </form>
-      </Card>
+            <span>Only cached answers</span>
+          </label>
+          {tv && (
+            <div className={s.episode}>
+              <label className={ui.inline}>
+                <span>Season</span>
+                <input
+                  className={`${ui.input} ${s.short}`}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  value={season}
+                  onChange={(e) => setSeason(e.target.value.replace(/\D/g, ""))}
+                />
+              </label>
+              <label className={ui.inline}>
+                <span>Episode{season === "" && " (season first)"}</span>
+                <input
+                  className={`${ui.input} ${s.short}`}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={4}
+                  disabled={season === ""}
+                  value={ep}
+                  onChange={(e) => setEp(e.target.value.replace(/\D/g, ""))}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+        <details className={s.tips}>
+          <summary>Search tips</summary>
+          <ul>
+            <li>
+              Every enabled indexer is asked at once, whatever instance, tag or category it is
+              linked with. Nothing is sent to Radarr or Sonarr.
+            </li>
+            <li>
+              Search by id as Movies or TV: <code>{"{ImdbId:tt0133093}"}</code>,{" "}
+              <code>{"{TvdbId:81189}"}</code> or <code>{"{TmdbId:603}"}</code>.
+            </li>
+            <li>Leave the box empty to list the newest releases.</li>
+            <li>
+              Everything each indexer has is collected, so a big search makes several requests per
+              indexer. They count against its limits and show in the request log.
+            </li>
+            <li>
+              Only cached answers searches what the indexers answered before, without asking them.
+            </li>
+          </ul>
+        </details>
+      </form>
 
       {/* Without this the picker is just empty, and a search looks like it asks every indexer. */}
       {indexers.isError && !indexers.data && (
@@ -363,18 +471,17 @@ export function SearchPage() {
       )}
       {search.id && (
         <section className={s.workspace} aria-label="Results">
-          <FilterPanel
-            view={view}
-            facets={results?.facets}
-            open={filtersOpen}
-            noSeeders={noTorrents}
-            onToggle={() => setFiltersOpen((o) => !o)}
-            onChange={setView}
-          />
-          <div className={s.main}>
-            <div className={ui.toolbar} role="toolbar" aria-label="Narrow the results">
+          <div className={s.main} ref={resultsTop}>
+            <div className={cx(ui.toolbar, s.tools)} role="toolbar" aria-label="Narrow the results">
+              <FilterToggle
+                controls={filtersId}
+                open={filtersOpen}
+                count={activeCount(view.filters)}
+                onToggle={() => setFiltersOpen((o) => !o)}
+              />
               <SearchBox
                 id="search-filter"
+                className={s.refine}
                 label="Search the results"
                 placeholder={'Title has… "exact phrase", -unwanted'}
                 value={view.text}
@@ -382,8 +489,22 @@ export function SearchPage() {
                   setView((v) => ({ ...v, text: text.slice(0, TEXT_MAX), offset: 0 }))
                 }
               />
+              <SortMenu sort={view.sort} dir={view.dir} onSort={pickSort} onDir={setDir} />
               <ColumnsMenu columns={prefs.columns} hidden={unavailable} onChange={setColumns} />
             </div>
+            <FilterPanel
+              id={filtersId}
+              view={view}
+              facets={results?.facets}
+              open={filtersOpen}
+              noSeeders={noTorrents}
+              shown={results?.matched}
+              onClose={() => {
+                setFiltersOpen(false);
+                resultsTop.current?.scrollIntoView?.({ block: "start" });
+              }}
+              onChange={setView}
+            />
             {filtered && (
               <ul className={s.chips} aria-label="Active filters">
                 {chips.map((c) => (
@@ -470,7 +591,7 @@ export function SearchPage() {
                   shown={results.releases.length}
                   matched={results.matched}
                   total={results.total}
-                  onOffset={(offset) => setView((v) => ({ ...v, offset }))}
+                  onOffset={turnPage}
                   onLimit={setLimit}
                   compact
                 />

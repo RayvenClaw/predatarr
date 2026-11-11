@@ -59,6 +59,12 @@ const dash = <span className={s.none}>{NO_VALUE}</span>;
 
 const upper = (v: string | null | undefined) => (v ? v.toUpperCase() : dash);
 
+/**
+ * Marks a cell that holds only a dash. A table needs the cell; a card (a narrow page shows each
+ * release as one) leaves it out.
+ */
+const none = (v: unknown) => (v === null || v === undefined || v === "" ? "" : undefined);
+
 function number(n: number | null | undefined) {
   return n === null || n === undefined ? dash : formatCount(n);
 }
@@ -201,6 +207,7 @@ function Actions({ r, searchId }: { r: FoundRelease; searchId?: string | null })
                 <path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" />
               </svg>
             )}
+            <span className={s.actionText}>Play</span>
           </Button>
         )}
         {r.download && (
@@ -212,6 +219,7 @@ function Actions({ r, searchId }: { r: FoundRelease; searchId?: string | null })
             aria-label={`Download ${r.title}`}
           >
             <ActionIcon name="download" />
+            <span className={s.actionText}>Download</span>
           </a>
         )}
         {r.protocol === "usenet" && token && sendTargets.any && (
@@ -292,47 +300,63 @@ function Cell({
       );
     case "indexer":
       return (
-        <td className={s.clip} title={r.indexer}>
+        <td className={cx(s.clip, s.from)} title={r.indexer}>
           {r.indexer}
         </td>
       );
     case "age":
       return (
-        <td className={s.nowrap}>
+        <td className={cx(s.nowrap, s.age)}>
           <RelTime at={r.published} empty={NO_VALUE} />
         </td>
       );
     case "size":
-      return <td className={cx(s.num, s.strong)}>{formatBytes(r.size)}</td>;
+      return <td className={cx(s.num, s.strong, s.size)}>{formatBytes(r.size)}</td>;
     case "resolution":
       return (
-        <td className={cx(s.nowrap, !!p.resolution && s.strong)}>
+        <td className={cx(s.nowrap, !!p.resolution && s.strong)} data-empty={none(p.resolution)}>
           {p.resolution ? `${p.resolution}p` : dash}
         </td>
       );
     case "source":
       return (
-        <td className={s.nowrap}>{p.source ? (SOURCE[p.source] ?? upper(p.source)) : dash}</td>
+        <td className={s.nowrap} data-empty={none(p.source)}>
+          {p.source ? (SOURCE[p.source] ?? upper(p.source)) : dash}
+        </td>
       );
     case "codec":
-      return <td className={s.nowrap}>{p.codec ? (CODEC[p.codec] ?? upper(p.codec)) : dash}</td>;
+      return (
+        <td className={s.nowrap} data-empty={none(p.codec)}>
+          {p.codec ? (CODEC[p.codec] ?? upper(p.codec)) : dash}
+        </td>
+      );
     case "audio":
-      return <td className={s.nowrap}>{p.audio ? (AUDIO[p.audio] ?? upper(p.audio)) : dash}</td>;
+      return (
+        <td className={s.nowrap} data-empty={none(p.audio)}>
+          {p.audio ? (AUDIO[p.audio] ?? upper(p.audio)) : dash}
+        </td>
+      );
     case "group":
       return (
-        <td className={s.clip} title={p.group ?? undefined}>
+        <td className={s.clip} title={p.group ?? undefined} data-empty={none(p.group)}>
           {p.group ?? dash}
         </td>
       );
     case "category":
       return (
-        <td className={s.nowrap}>{r.category ? (CATEGORY[r.category] ?? r.category) : dash}</td>
+        <td className={s.nowrap} data-empty={none(r.category)}>
+          {r.category ? (CATEGORY[r.category] ?? r.category) : dash}
+        </td>
       );
     case "grabs":
-      return <td className={s.num}>{number(r.grabs)}</td>;
+      return (
+        <td className={s.num} data-label={column.label} data-empty={none(r.grabs)}>
+          {number(r.grabs)}
+        </td>
+      );
     case "peers":
       return (
-        <td className={s.num}>
+        <td className={s.num} data-label={column.label} data-empty={none(r.seeders)}>
           {r.seeders === null || r.seeders === undefined
             ? dash
             : `${formatCount(r.seeders)}${r.peers === null || r.peers === undefined ? "" : ` / ${formatCount(r.peers)}`}`}
@@ -340,16 +364,28 @@ function Cell({
       );
     case "flags":
       return (
-        <td>
+        <td className={s.flagsCell}>
           <Flags r={r} />
         </td>
       );
     case "files":
-      return <td className={s.num}>{number(r.files)}</td>;
+      return (
+        <td className={s.num} data-label={column.label} data-empty={none(r.files)}>
+          {number(r.files)}
+        </td>
+      );
     case "languages":
-      return <td>{p.languages.length ? p.languages.join(", ") : dash}</td>;
+      return (
+        <td data-empty={none(p.languages.length || null)}>
+          {p.languages.length ? p.languages.join(", ") : dash}
+        </td>
+      );
     case "year":
-      return <td className={s.num}>{p.year ?? dash}</td>;
+      return (
+        <td className={s.num} data-empty={none(p.year)}>
+          {p.year ?? dash}
+        </td>
+      );
     default:
       return (
         <td className={cx(s.get, s.stickyEnd)}>
@@ -405,7 +441,11 @@ function Flags({ r }: { r: FoundRelease }) {
         </Chip>
       )),
   ].filter(Boolean);
-  return shown.length ? <span className={s.flags}>{shown}</span> : dash;
+  return shown.length ? (
+    <span className={s.flags}>{shown}</span>
+  ) : (
+    <span className={s.noFlags}>{dash}</span>
+  );
 }
 
 function aria(

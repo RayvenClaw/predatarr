@@ -1,3 +1,4 @@
+import { useId, useState } from "react";
 import { Button, Chip, ui, type Tone } from "../../components/ui";
 import { formatCount, formatMs, plural } from "../../lib/format";
 import { errorText } from "./RequestsPage";
@@ -78,25 +79,45 @@ export function ProgressStrip({
   stopping: boolean;
 }) {
   const running = status.state === "running";
+  const list = useId();
+  // A narrow page folds the indexers away (the CSS decides what narrow is): with a dozen of them
+  // the list would fill a phone's screen above the first release.
+  const [open, setOpen] = useState(false);
+  const failed = status.indexers.filter((i) => i.state === "failed").length;
   return (
     <section className={s.progress} aria-label="Search progress">
       <div className={s.progressHead}>
         <p role="status" className={s.progressText}>
           {headline(status)}
         </p>
-        {running && (
-          <Button size="sm" onClick={onStop} busy={stopping}>
-            Stop
+        <div className={s.progressTools}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className={s.indexersToggle}
+            aria-expanded={open}
+            aria-controls={list}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {failed > 0 ? `Indexers, ${failed} failed` : "Indexers"}
+            <span aria-hidden="true">{open ? "▴" : "▾"}</span>
           </Button>
-        )}
+          {running && (
+            <Button size="sm" onClick={onStop} busy={stopping}>
+              Stop
+            </Button>
+          )}
+        </div>
       </div>
       <ul
+        id={list}
         className={s.indexers}
+        data-folded={!open || undefined}
         aria-label={status.cache_only ? "Indexers read from the cache" : "Indexers asked"}
       >
         {status.indexers.map((ix) => (
           <li key={ix.id}>
-            <Chip tone={tone(ix)}>
+            <Chip tone={tone(ix)} wrap>
               {ix.name}: {progressText(ix)}
             </Chip>
             {stoppedNote(ix) && <span className={ui.hint}> {stoppedNote(ix)}</span>}

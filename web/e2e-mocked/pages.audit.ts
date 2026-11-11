@@ -204,14 +204,15 @@ async function requestFiltersOneRow(p: Page) {
   expect(tops).toHaveLength(1);
 }
 
-/** Manual search: its option controls are one kind of button at one size; on a phone the query
- * box keeps the whole row. */
+/** Manual search: what to search as is a row of choices, not a select or a menu; the two menus
+ * beside it are one kind of button at one size; the query box and its button share one row on
+ * every width, the box with most of it. */
 async function searchControlsMatch(p: Page) {
   const form = p.getByRole("search", { name: "Manual search" });
-  await expect(form.getByRole("button", { name: /^Search as: Anything/ })).toBeVisible();
+  await expect(form.getByRole("group", { name: "Search as" }).getByRole("radio")).toHaveCount(3);
   expect(await form.locator("select").count()).toBe(0);
   const looks = await form
-    .getByRole("button", { name: /^(Search as|All indexers|All categories)/ })
+    .getByRole("button", { name: /^(All indexers|All categories)/ })
     .evaluateAll((bs) =>
       bs.map((b) => {
         const st = getComputedStyle(b);
@@ -219,12 +220,16 @@ async function searchControlsMatch(p: Page) {
       }),
     );
   expect(new Set(looks).size).toBe(1);
-  if (!phone(p)) return;
-  const [box, all] = await Promise.all([
+  const [box, go, all] = await Promise.all([
     form.getByRole("searchbox").boundingBox(),
+    form.getByRole("button", { name: "Show newest" }).boundingBox(),
     form.boundingBox(),
   ]);
-  expect(box!.width).toBeGreaterThan(all!.width * 0.9);
+  expect(Math.abs(box!.y - go!.y)).toBeLessThanOrEqual(1);
+  expect(box!.width).toBeGreaterThan(all!.width * (phone(p) ? 0.75 : 0.6));
+  // No paragraph of instructions above the box: they are folded under it.
+  await expect(form.getByText("Search tips")).toBeVisible();
+  await expect(p.getByText("Nothing is sent to Radarr or Sonarr")).toBeHidden();
 }
 
 /** Indexers list: each activity chart sits beside its words, not on a line of its own. */

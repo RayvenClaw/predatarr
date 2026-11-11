@@ -1,11 +1,10 @@
 import { useEffect, useEffectEvent, useId, useState } from "react";
 import { Badge, Button, Checkbox, Select, cx, ui } from "../../components/ui";
 import { useDebounced } from "../../lib/hooks";
-import { formatCount } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import {
   AGES,
   LIST_FILTERS,
-  activeCount,
   type Facets,
   type FacetValue,
   type Filters,
@@ -117,46 +116,66 @@ function FacetGroup({
   );
 }
 
-/** The filters: the text, the facets with their counts, and the ranges. */
+/** The button that opens the filters, with how many are set. */
+export function FilterToggle({
+  controls,
+  open,
+  count,
+  onToggle,
+}: {
+  /** The id of the panel it opens. */
+  controls: string;
+  open: boolean;
+  count: number;
+  onToggle: () => void;
+}) {
+  return (
+    <Button
+      size="sm"
+      className={count > 0 ? ui.activeFilter : undefined}
+      aria-expanded={open}
+      aria-controls={controls}
+      onClick={onToggle}
+    >
+      Filters
+      {count > 0 && <Badge count={count} label="active" />}
+      <span aria-hidden="true">{open ? "▴" : "▾"}</span>
+    </Button>
+  );
+}
+
+/** The filters: the facets with their counts, and the ranges. */
 export function FilterPanel({
+  id,
   view,
   facets,
   open,
   noSeeders,
-  onToggle,
+  shown,
+  onClose,
   onChange,
 }: {
+  id: string;
   view: View;
   facets: Facets | undefined;
   open: boolean;
   /** No indexer of this search has seeders: the box could only hide everything. */
   noSeeders: boolean;
-  onToggle: () => void;
+  /** How many releases pass the filters, once known. */
+  shown: number | undefined;
+  onClose: () => void;
   /** Gets the new view; the page goes back to the first row. */
   onChange: (next: (view: View) => View) => void;
 }) {
   const f = view.filters;
-  const body = useId();
   // On the view of the moment: two fields that settle together would otherwise undo each other.
   const set = (patch: Partial<Filters>) =>
     onChange((v) => ({ ...v, offset: 0, filters: { ...v.filters, ...patch } }));
   const toggle = (key: ListKey, value: string) =>
     set({ [key]: f[key].includes(value) ? f[key].filter((x) => x !== value) : [...f[key], value] });
-  const count = activeCount(f);
   return (
-    <aside className={s.filters} aria-label="Filters">
-      <Button
-        size="sm"
-        className={s.filterToggle}
-        aria-expanded={open}
-        aria-controls={body}
-        onClick={onToggle}
-      >
-        Filters
-        {count > 0 && <Badge count={count} label="active" />}
-        <span aria-hidden="true">{open ? "▴" : "▾"}</span>
-      </Button>
-      <div id={body} className={s.filterBody} hidden={!open}>
+    <aside id={id} className={s.filters} aria-label="Filters" hidden={!open}>
+      <div className={s.filterBody}>
         <div className={s.rangeRow}>
           <TypedField label="Size from" value={f.minSize} onChange={(v) => set({ minSize: v })} />
           <TypedField label="Size up to" value={f.maxSize} onChange={(v) => set({ maxSize: v })} />
@@ -231,6 +250,10 @@ export function FilterPanel({
           />
         ))}
       </div>
+      {/* The panel is longer than a phone's screen: the way back to the list is at its end too. */}
+      <Button variant="primary" className={s.filterDone} onClick={onClose}>
+        {shown === undefined ? "Show the releases" : `Show ${plural(shown, "release")}`}
+      </Button>
     </aside>
   );
 }

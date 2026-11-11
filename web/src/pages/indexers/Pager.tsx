@@ -36,7 +36,10 @@ export function Pager({
   const page = Math.min(pages, Math.floor(offset / limit) + 1);
   const last = (pages - 1) * limit;
   return (
-    <nav className={s.pager} aria-label={compact ? "More pages of results" : "Pages of results"}>
+    <nav
+      className={compact ? s.pagerEnd : s.pager}
+      aria-label={compact ? "More pages of results" : "Pages of results"}
+    >
       {!compact && (
         <>
           <span className={s.range} aria-live="polite">

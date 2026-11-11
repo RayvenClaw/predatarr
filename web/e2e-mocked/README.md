@@ -17,3 +17,7 @@ Kept out of `e2e/` because the CI `ui` run there needs the real stack. Not run i
 §41) with WebGL2 on SwiftShader, every preset against pictures with a known answer and the player with
 a canvas stream as its video, under the CSP read from `src/http/mod.rs`. Its screenshots go to
 `$SHOTS`.
+
+`search.audit.ts` runs one manual search from the start to its filters at 390, 320 and 1280 px:
+a phone gets each release as a card inside the screen's width with a sort menu, folded indexer
+progress and a button that closes the filters; a desktop keeps the table. Screenshots go to `$SHOTS`.

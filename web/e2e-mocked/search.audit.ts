@@ -1,0 +1,224 @@
+import { expect, test, type Page } from "@playwright/test";
+import { layoutProblems, mount, NOW, overflow, setTheme, type Overrides } from "./harness";
+import { fake } from "./synth";
+
+// Manual search with a search in it (the generic audits only see the empty page): the start, the
+// results and the filters, on two phones and on a desktop. A phone gets each release as a card
+// with everything about it in view, since a table of a dozen columns cannot be read by scrolling
+// it sideways; a desktop keeps the table.
+
+const TITLES = [
+  "The.Quick.Brown.Fox.Jumps.Over.The.Lazy.Dog.2020.German.DL.2160p.UHD.BluRay.HDR.HEVC.Remux-GROUP",
+  "Serie.Name.S01E02.German.DL.1080p.WEB.h264-TEAMX",
+  "Ein sehr langer deutscher Filmtitel mit Umlauten äöü 2019 1080p BluRay x264",
+  "Short.2021.720p-GRP",
+  "Averyveryverylongreleasenamewithoutanyseparatorsatallthatcouldbreakacardonaphone2020",
+];
+
+function release(i: number) {
+  const torrent = i % 3 === 2;
+  return {
+    id: i + 1,
+    indexer_id: torrent ? 2 : 1,
+    indexer: torrent ? "Tracker With A Long Name" : "NZBs",
+    protocol: torrent ? "torrent" : "usenet",
+    title: TITLES[i % TITLES.length],
+    size: 1_500_000_000 + i * 3_700_000_000,
+    published: NOW - 3600 * (1 + i * 30),
+    categories: [2040],
+    category: i % 2 ? "tv" : "movies",
+    seeders: torrent ? 120 + i : null,
+    peers: torrent ? 4 : null,
+    grabs: i % 4 === 3 ? null : 7 * (i + 1),
+    files: 42,
+    passworded: i === 3 ? true : null,
+    info_url: "https://example.test/details/1",
+    magnet_url: torrent ? "magnet:?xt=urn:btih:abc" : null,
+    freeleech: torrent && i % 2 === 0,
+    download_factor: null,
+    upload_factor: torrent ? 2 : null,
+    min_ratio: torrent ? 1 : null,
+    min_seed_time: torrent ? 86_400 * 3 : null,
+    tags: torrent ? ["internal"] : [],
+    download: `/api/v1/search/download/1/t${i}`,
+    parsed: {
+      resolution: [2160, 1080, 1080, 720, null][i % 5],
+      source: ["remux", "web-dl", "bluray", null, null][i % 5],
+      codec: ["h265", "h264", "h264", null, null][i % 5],
+      audio: i % 5 === 0 ? "truehd" : null,
+      hdr: i % 5 === 0 ? "hdr10" : null,
+      group: ["GROUP", "TEAMX", null, "GRP", null][i % 5],
+      year: 2020,
+      season: i % 5 === 1 ? 1 : null,
+      episode: i % 5 === 1 ? 2 : null,
+      season_pack: false,
+      languages: i % 5 < 2 ? ["german", "english"] : [],
+      flags: i % 5 < 2 ? ["dl"] : [],
+    },
+    copies:
+      i === 0 ? [{ indexer_id: 3, indexer: "Other", download: "/api/v1/search/download/3/x" }] : [],
+    watched: i === 1,
+  };
+}
+
+const facet = (value: string, label: string, count: number) => ({ value, label, count });
+
+function overrides(): Overrides {
+  const [first] = fake<Record<string, unknown>[]>("GET", "/indexers");
+  const indexers = ["NZBs", "Tracker With A Long Name", "Other"].map((name, i) => ({
+    ...first,
+    id: i + 1,
+    name,
+    enabled: true,
+    protocol: i === 1 ? "torrent" : "usenet",
+  }));
+  const progress = indexers.map((ix, i) => ({
+    id: ix.id,
+    name: ix.name,
+    protocol: ix.protocol,
+    state: i === 2 ? "failed" : "done",
+    origin: i === 0 ? "hit" : "miss",
+    error: i === 2 ? "timeout" : null,
+    pages: 3,
+    releases: i === 2 ? 0 : 60,
+    reported_total: 60,
+    more: false,
+    ms: 1200,
+  }));
+  const releases = Array.from({ length: 12 }, (_, i) => release(i));
+  return {
+    "GET /indexers": indexers,
+    "POST /search": { id: "ab12" },
+    "GET /search/{id}": {
+      id: "ab12",
+      state: "done",
+      started: NOW - 10,
+      finished: NOW - 5,
+      total: 120,
+      cache_only: false,
+      indexers: progress,
+    },
+    "POST /search/{id}/releases": {
+      total: 120,
+      matched: 120,
+      offset: 0,
+      limit: 50,
+      releases,
+      facets: {
+        indexers: [facet("1", "NZBs", 60), facet("2", "Tracker With A Long Name", 60)],
+        protocols: [facet("usenet", "Usenet", 60), facet("torrent", "Torrent", 60)],
+        resolutions: [facet("2160", "2160p", 24), facet("1080", "1080p", 48)],
+        sources: [facet("remux", "Remux", 24), facet("web-dl", "WEB-DL", 24)],
+        codecs: [facet("h265", "H.265", 24), facet("h264", "H.264", 48)],
+        audios: [facet("truehd", "TrueHD", 24)],
+        hdrs: [facet("hdr10", "HDR10", 24)],
+        categories: [facet("movies", "Movies", 60), facet("tv", "TV", 60)],
+        languages: [facet("german", "German", 48), facet("english", "English", 48)],
+        groups: Array.from({ length: 14 }, (_, i) => facet(`G${i}`, `GROUP${i}`, 14 - i)),
+        tags: [facet("internal", "internal", 40)],
+      },
+    },
+    "DELETE /search/{id}": { __status: 204 },
+  };
+}
+
+const SIZES = [
+  ["phone", { width: 390, height: 844 }],
+  ["small phone", { width: 320, height: 640 }],
+  ["desktop", { width: 1280, height: 800 }],
+] as const;
+
+const shot = (page: Page, name: string, fullPage = true) =>
+  page.screenshot({ path: `${process.env.SHOTS ?? "/tmp"}/search-${name}.png`, fullPage });
+
+async function clean(page: Page, phone: boolean, problems: string[]) {
+  await page.waitForTimeout(250);
+  expect(await overflow(page)).toBeLessThanOrEqual(0);
+  expect(await layoutProblems(page, phone)).toEqual([]);
+  expect(problems.filter((p) => !/Failed to load resource|The user aborted/.test(p))).toEqual([]);
+}
+
+for (const [name, size] of SIZES) {
+  const phone = size.width < 640;
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(`manual search, ${name}, ${theme}`, () => {
+      if (phone) test.use({ hasTouch: true, isMobile: true, viewport: size });
+      test("a search from the start to its filters", async ({ page }) => {
+        const tag = `${name.replace(" ", "-")}-${theme}`;
+        await page.setViewportSize(size);
+        await setTheme(page, theme);
+        const m = await mount(page, overrides());
+        await page.goto("/indexers/search");
+        const form = page.getByRole("search", { name: "Manual search" });
+        const box = form.getByRole("searchbox");
+        await expect(box).toBeVisible();
+        await clean(page, phone, m.problems);
+        await shot(page, `${tag}-1-start`);
+
+        await box.fill("quick brown fox");
+        await box.press("Enter");
+        const table = page.getByRole("table", { name: "Search results" });
+        await expect(table).toBeVisible();
+        await clean(page, phone, m.problems);
+        await shot(page, `${tag}-2-results`);
+        await page.waitForFunction(() => document.fonts.status === "loaded");
+        const first = table.getByRole("row").filter({ hasText: "Serie.Name" }).first();
+        const play = first.getByRole("button", { name: /^Play / });
+        const sort = page.getByRole("button", { name: /^Sort: Age/ });
+        if (phone) {
+          // A card: the title, its facts and its buttons are all inside the screen's width, the
+          // buttons under the title, and nothing in the list scrolls sideways.
+          const [row, title, act] = await Promise.all([
+            first.boundingBox(),
+            first.getByRole("rowheader").boundingBox(),
+            play.boundingBox(),
+          ]);
+          expect(row!.x).toBeGreaterThanOrEqual(0);
+          expect(row!.x + row!.width).toBeLessThanOrEqual(size.width);
+          expect(act!.y).toBeGreaterThan(title!.y + title!.height - 1);
+          expect(act!.x + act!.width).toBeLessThanOrEqual(size.width);
+          expect(Math.min(act!.width, act!.height)).toBeGreaterThanOrEqual(44);
+          await expect(play.getByText("Play")).toBeVisible();
+          await expect(first.getByText("1080p", { exact: true })).toBeVisible();
+          await expect(first.getByText("TEAMX", { exact: true })).toBeVisible();
+          expect(
+            await table.evaluate((t) => {
+              const box = t.parentElement!;
+              return box.scrollWidth - box.clientWidth;
+            }),
+          ).toBeLessThanOrEqual(0);
+          // The headers are gone with the columns; the menu sorts instead.
+          await expect(table.getByRole("columnheader")).toHaveCount(0);
+          await sort.click();
+          await page.getByRole("menuitemradio", { name: "Size" }).click();
+          await expect(page.getByRole("button", { name: /^Sort: Size/ })).toBeVisible();
+          // One line of progress; who answered what is a press away.
+          const asked = page.getByRole("list", { name: "Indexers asked" });
+          await expect(asked).toBeHidden();
+          await page.getByRole("button", { name: /^Indexers, 1 failed/ }).click();
+          await expect(asked).toBeVisible();
+          await clean(page, phone, m.problems);
+          await page.getByRole("button", { name: /^Indexers, 1 failed/ }).click();
+        } else {
+          await expect(table.getByRole("columnheader", { name: /^Size/ })).toBeVisible();
+          await expect(sort).toBeHidden();
+          await expect(page.getByRole("list", { name: "Indexers asked" })).toBeVisible();
+          await expect(play.getByText("Play")).toBeHidden();
+        }
+
+        await page.getByRole("button", { name: /^Filters/ }).click();
+        await expect(page.getByRole("group", { name: "Resolution" })).toBeVisible();
+        await clean(page, phone, m.problems);
+        await shot(page, `${tag}-3-filters`);
+        const done = page.getByRole("button", { name: "Show 120 releases" });
+        if (phone) {
+          await done.click();
+          await expect(page.getByRole("group", { name: "Resolution" })).toBeHidden();
+          await expect(table).toBeInViewport();
+        } else {
+          await expect(done).toBeHidden();
+        }
+      });
+    });
+  }
+}

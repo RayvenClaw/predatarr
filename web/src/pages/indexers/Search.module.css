@@ -3,31 +3,143 @@
   gap: var(--sp-3);
 }
 
+/* The box is the page: tall, round, with the button at its end on every width. */
 .queryRow {
   display: flex;
   gap: var(--sp-2);
 }
 
 .query {
+  position: relative;
   flex: 1;
   min-width: 0;
 }
 
 .query input {
   width: 100%;
+  min-height: 3rem;
+  padding-left: 2.75rem;
+  border-radius: 999px;
   font-size: var(--fs-lg);
 }
 
-/* A phone: the box keeps the whole row, so its hint is not cut to "Title, release name,", and
-   the button goes under it at the same width. */
+.queryIcon {
+  position: absolute;
+  left: var(--sp-4);
+  top: 50%;
+  width: 1.25rem;
+  height: 1.25rem;
+  translate: 0 -50%;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.go {
+  position: relative;
+  min-height: 3rem;
+  padding-inline: var(--sp-5);
+  border-radius: 999px;
+}
+
+.goIcon {
+  width: 1.125rem;
+  height: 1.125rem;
+  flex: none;
+}
+
+/* A phone: the button is its icon, so the box keeps the row. Its name stays for a screen reader. */
 @media (max-width: 639px) {
-  .queryRow {
-    flex-wrap: wrap;
+  .go {
+    width: 3rem;
+    padding: 0;
+    flex: none;
   }
 
-  .queryRow > button {
-    flex: 1 1 100%;
+  .goText {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
+}
+
+/* What to search as: every choice in view, one press each. */
+.kinds {
+  display: inline-flex;
+  margin: 0;
+  padding: 2px;
+  min-width: 0;
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.kind {
+  position: relative;
+  cursor: pointer;
+}
+
+.kind span {
+  display: block;
+  padding: 0 var(--sp-3);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: calc(var(--control-h-sm) - 6px);
+  white-space: nowrap;
+}
+
+.kind input:checked + span {
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.kind input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.cached {
+  align-items: center;
+  font-size: var(--fs-sm);
+}
+
+.cached input {
+  margin: 0;
+}
+
+.episode {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.tips {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.tips summary {
+  width: fit-content;
+  padding-block: var(--sp-1);
+  cursor: pointer;
+}
+
+.tips ul {
+  display: grid;
+  gap: var(--sp-1);
+  max-width: 70ch;
+  margin: var(--sp-1) 0 0;
+  padding-left: 1.25rem;
+}
+
+.tips code {
+  overflow-wrap: anywhere;
 }
 
 .short {
@@ -69,6 +181,27 @@
   font-weight: 600;
 }
 
+.progressTools {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.progressTools .indexersToggle {
+  display: none;
+}
+
+/* A phone: one line says how the search went; who answered what is a press away. */
+@media (max-width: 639px) {
+  .progressTools .indexersToggle {
+    display: inline-flex;
+  }
+
+  .indexers[data-folded] {
+    display: none;
+  }
+}
+
 .indexers {
   list-style: none;
   margin: 0;
@@ -96,27 +229,48 @@
 
 .filters {
   display: grid;
-  gap: var(--sp-2);
+  gap: var(--sp-3);
   min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
-.filterToggle {
-  justify-self: start;
+.filters[hidden] {
+  display: none;
+}
+
+.filterDone {
+  justify-self: stretch;
+}
+
+@media (min-width: 768px) {
+  .filters .filterDone {
+    display: none;
+  }
+}
+
+@media (min-width: 768px) {
+  .tools .sortMenu {
+    display: none;
+  }
+}
+
+/* A narrow page: the buttons share a row, the results' own search box gets the next one. */
+@media (max-width: 767px) {
+  .tools .refine {
+    order: 1;
+    flex-basis: 100%;
+    max-width: none;
+  }
 }
 
 .filterBody {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
   align-items: start;
   gap: var(--sp-3) var(--sp-4);
-  padding: var(--sp-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.filterBody[hidden] {
-  display: none;
 }
 
 .rangeRow {
@@ -233,6 +387,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2) var(--sp-4);
+}
+
+.pagerEnd {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .range {
@@ -483,8 +642,150 @@
   white-space: normal;
 }
 
+.actionText {
+  display: none;
+}
+
+/* A narrow page: each release is a card with everything about it in view. A table of a dozen
+   columns shows a phone its first one and hides the rest behind a sideways scroll. */
+@media (max-width: 767px) {
+  .tableScroll {
+    overflow: visible;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .tableScroll .table,
+  .tableScroll .table tbody td,
+  .tableScroll .table tbody th {
+    display: block;
+  }
+
+  /* The Sort menu above stands in for the headers. */
+  .tableScroll .table thead {
+    display: none;
+  }
+
+  .tableScroll .table tbody {
+    display: grid;
+    gap: var(--sp-2);
+  }
+
+  .tableScroll .table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sp-1) var(--sp-3);
+    padding: var(--sp-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    box-shadow: var(--shadow-sm), var(--edge-light);
+  }
+
+  .tableScroll .table tbody td,
+  .tableScroll .table tbody th {
+    padding: 0;
+    border: 0;
+    max-width: 100%;
+    text-align: left;
+  }
+
+  .tableScroll .table tbody th.title {
+    order: -3;
+    flex: 1 1 100%;
+    min-width: 0;
+    font-size: var(--fs-md);
+  }
+
+  /* What a release is chosen by comes first, whatever the order of the columns. */
+  .tableScroll .table td.size {
+    order: -2;
+  }
+
+  .tableScroll .table td.age,
+  .tableScroll .table td.from {
+    order: -1;
+  }
+
+  .tableScroll .table td[data-empty],
+  .tableScroll .table td.flagsCell:not(:has(.flags)) {
+    display: none;
+  }
+
+  .tableScroll .table td[data-label]::before {
+    content: attr(data-label) " ";
+    font-size: var(--fs-xs);
+  }
+
+  .tableScroll .table td.flagsCell {
+    flex: 1 1 100%;
+  }
+
+  .tableScroll .table tbody td.get {
+    position: static;
+    flex: 1 1 100%;
+    margin-top: var(--sp-1);
+    background: none;
+    box-shadow: none;
+    white-space: normal;
+  }
+
+  .tableScroll .table tbody tr:hover > .stickyCol,
+  .tableScroll .table tbody tr:hover > .stickyEnd {
+    background: none;
+  }
+
+  .stickyCol {
+    position: static;
+  }
+
+  .actions {
+    flex-wrap: wrap;
+    gap: var(--sp-2);
+  }
+
+  .actions > :has(.actionText) {
+    width: auto;
+    gap: var(--sp-2);
+    padding-inline: var(--sp-3);
+  }
+
+  .actionText {
+    display: inline;
+  }
+
+  .playError {
+    max-width: none;
+  }
+
+  /* Above the cards: where they are and how many a page has. The way around is under them. */
+  .pager .pageButtons {
+    display: none;
+  }
+
+  .pagerEnd {
+    justify-content: center;
+  }
+
+  .pagerEnd .pageButtons {
+    margin: 0;
+  }
+}
+
 /* Touch-sized targets on a phone. */
 @media (pointer: coarse) {
+  .kind span {
+    line-height: 2.25rem;
+  }
+
+  .tips summary {
+    padding-block: var(--sp-2);
+  }
+
   .actions a,
   .actions button,
   .sortButton,

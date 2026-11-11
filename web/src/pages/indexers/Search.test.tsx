@@ -207,10 +207,9 @@ async function startSearch(text = "some movie") {
 
 // The panel starts closed; the tests that work in it open it first.
 const filtersPanel = () => {
-  const panel = screen.getByRole("complementary", { name: "Filters" });
-  const toggle = within(panel).getByRole("button", { name: /^Filters/ });
+  const toggle = screen.getByRole("button", { name: /^Filters/ });
   if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
-  return panel;
+  return screen.getByRole("complementary", { name: "Filters" });
 };
 // Generous: the whole suite runs in parallel, and a request is a few round trips through react-query.
 
@@ -358,8 +357,9 @@ describe("starting a search", () => {
     fireEvent.change(within(form()).getByRole("searchbox"), { target: { value: "show" } });
     const button = within(form()).getByRole("button", { name: "Search" });
     expect((button as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(within(form()).getByRole("button", { name: /^Search as: Anything/ }));
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: "TV" }));
+    const kinds = within(within(form()).getByRole("group", { name: "Search as" }));
+    expect((kinds.getByRole("radio", { name: "Anything" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(kinds.getByRole("radio", { name: "TV" }));
     fireEvent.change(within(form()).getByRole("textbox", { name: "Season" }), {
       target: { value: "2x" },
     });
@@ -1463,15 +1463,113 @@ describe("accessibility", () => {
     }
     expect(screen.getByRole("searchbox", { name: "Search the results" })).toBeTruthy();
     expect(screen.getByRole("toolbar", { name: "Narrow the results" })).toBeTruthy();
-    const toggle = panel.getByRole("button", { name: /^Filters/ });
+    // The button sits with the other tools of the results and names the panel it opens.
+    const tools = within(screen.getByRole("toolbar", { name: "Narrow the results" }));
+    const toggle = tools.getByRole("button", { name: /^Filters/ });
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe(filtersPanel().id);
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("complementary", { name: "Filters" })).toBeNull();
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.getAttribute("aria-controls")).toBeTruthy();
     expect(screen.getAllByRole("navigation", { name: /pages of results/i }).length).toBe(2);
     await act(async () => {});
+  });
+});
+
+// ---- a narrow page ------------------------------------------------------------------------------
+
+// The stylesheet turns each row into a card on a narrow page (web/e2e-mocked/search.audit.ts looks
+// at that in a browser); these are the parts of it that are not CSS.
+describe("a narrow page", () => {
+  it("opens with the search box, not with a wall of text", async () => {
+    serve();
+    renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    const box = within(form()).getByRole("searchbox", { name: "Search for" });
+    expect(box.getAttribute("enterkeyhint")).toBe("search");
+    // What the page used to explain above the box is folded away under it.
+    const tips = within(form()).getByText("Search tips").closest("details");
+    expect(tips?.open).toBe(false);
+    expect(tips?.textContent).toContain("{ImdbId:tt0133093}");
+    expect(tips?.textContent).toContain("Nothing is sent to Radarr or Sonarr");
+    expect(document.querySelector("header p")).toBeNull();
+  });
+
+  it("sorts from a menu, since a card has no header to press", async () => {
+    const { api } = serve();
+    await startSearch();
+    const tools = within(screen.getByRole("toolbar", { name: "Narrow the results" }));
+    fireEvent.click(tools.getByRole("button", { name: /^Sort: Age.*descending$/ }));
+    expect(
+      (await screen.findByRole("menuitemradio", { name: "Age" })).getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Size" }));
+    await waitFor(() =>
+      expect(lastParams(api)).toMatchObject({ sort: "size", dir: "desc", offset: "0" }),
+    );
+    // Choosing the same column again keeps the direction, unlike a press on a header.
+    fireEvent.click(tools.getByRole("button", { name: /^Sort: Size.*descending$/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Size" }));
+    fireEvent.click(tools.getByRole("button", { name: /^Sort: Size.*descending$/ }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Ascending" }));
+    await waitFor(() => expect(lastParams(api)).toMatchObject({ sort: "size", dir: "asc" }));
+    expect(tools.getByRole("button", { name: /^Sort: Size.*ascending$/ })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: /^Size/ }).getAttribute("aria-sort")).toBe(
+      "ascending",
+    );
+  });
+
+  it("marks the cells a card leaves out and names the bare numbers", async () => {
+    serve({
+      page: () =>
+        results({
+          releases: [
+            release({ grabs: 7, parsed: { ...release().parsed, source: null, group: null } }),
+          ],
+        }),
+    });
+    const table = await startSearch();
+    const cell = (text: string) => within(table).getByText(text).closest("td");
+    expect(cell("7")?.getAttribute("data-label")).toBe("Downloads");
+    expect(cell("7")?.hasAttribute("data-empty")).toBe(false);
+    expect(cell("1080p")?.hasAttribute("data-empty")).toBe(false);
+    // Source and group hold only a dash.
+    expect(table.querySelectorAll("tbody td[data-empty]").length).toBe(2);
+  });
+
+  it("folds the indexers of the search behind a button that says how many failed", async () => {
+    serve({
+      status: () =>
+        status({
+          indexers: [
+            progress(),
+            progress({ id: 2, name: "Slow", state: "failed", error: "timeout" }),
+          ],
+        }),
+    });
+    await startSearch();
+    const strip = within(screen.getByRole("region", { name: "Search progress" }));
+    const toggle = strip.getByRole("button", { name: /^Indexers, 1 failed/ });
+    const list = strip.getByRole("list", { name: "Indexers asked" });
+    expect(toggle.getAttribute("aria-controls")).toBe(list.id);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(list.hasAttribute("data-folded")).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(list.hasAttribute("data-folded")).toBe(false);
+  });
+
+  it("closes the filters from their end, saying how many releases they leave", async () => {
+    serve();
+    await startSearch();
+    const panel = filtersPanel();
+    fireEvent.click(await within(panel).findByRole("button", { name: "Show 125 releases" }));
+    expect(screen.queryByRole("complementary", { name: "Filters" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Filters/ }).getAttribute("aria-expanded")).toBe(
+      "false",
+    );
   });
 });
 

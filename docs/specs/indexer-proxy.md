@@ -931,9 +931,24 @@ quality parser and never decides a download.
 
 #### GUI
 
-**Manual search** (`/indexers/search`) in the Indexers group: text, kind, season/episode, indexer
-and category pickers; a progress strip with one chip per indexer (pages, releases, state) while it
-runs, and a Stop button; then a table:
+**Manual search** (`/indexers/search`) in the Indexers group. The page opens with the search box
+and its button on one row, on every width, and no text above it: what the page does and the id
+syntax are in a folded "Search tips" under the box. Under the box: the kind as three choices in a
+row (Anything, Movies, TV), season/episode for TV, the indexer and category pickers and "Only
+cached answers". Then a progress strip with one chip per indexer (pages, releases, state) while it
+runs, and a Stop button; then a table.
+
+**On a narrow page (under 768 px) each release is a card, not a table row**: the title, then size,
+age and indexer, then the other facts of the shown columns that the release has (a column that
+would hold a dash is left out; Downloads, Seeders / peers and Files carry their name), then the
+actions at touch size with Play and Download written out. Nothing scrolls sideways. The headers
+are gone there, so a "Sort" menu beside the filters chooses the column and the direction. The
+indexer chips fold behind an "Indexers" button that says how many failed, the filter panel ends
+with a "Show N releases" button that closes it, and the page buttons are under the cards only (a
+press there goes back to the top of the list). It is the same markup at every width; the
+stylesheet alone decides.
+
+The table and what goes with it:
 
 - columns (sortable by clicking the header, `aria-sort`): Title, Indexer, Age, Size, Resolution,
   Source, Codec, Audio, Group, Category, Grabs, Seeders/Peers, Files, Languages, Year, with Play (a
