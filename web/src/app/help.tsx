@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import { HelpTerms } from "../components/ui";
 
 /**
- * "How this page works" for the pages whose words need explaining, in the user's terms. Each `id`
- * is where the browser remembers the help was folded, so it must not change.
+ * "How this page works" for the pages whose words need explaining, in the user's terms. It is
+ * always folded when a page opens (`PageHelp`); `id` only names the page's help.
  */
 export const HELP: Record<string, { id: string; content: ReactNode }> = {
   findings: {

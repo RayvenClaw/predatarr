@@ -27,7 +27,9 @@
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4) var(--sp-3) var(--sp-3);
-  background: var(--sidebar-bg);
+  /* What the list's scroll shades are covered with: the surface the list lies on. */
+  --nav-bg: var(--sidebar-bg);
+  background: var(--nav-bg);
   border-right: 1px solid var(--border);
 }
 
@@ -50,6 +52,16 @@
   /* Room for the active marker and focus rings, which sit outside the links. */
   margin: 0 calc(var(--sp-1) * -1);
   padding: 0 var(--sp-1);
+  /* A shade at the edge with more out of view: with Smart indexing open the list ends under the
+     account card, and a link cut there gave no sign that Setup goes on below. The covers scroll
+     with the list and hide the shade at each end. */
+  background:
+    linear-gradient(var(--nav-bg) 30%, transparent) center top / 100% 2rem no-repeat local,
+    linear-gradient(transparent, var(--nav-bg) 70%) center bottom / 100% 2rem no-repeat local,
+    linear-gradient(color-mix(in srgb, var(--text) 18%, transparent), transparent) center top / 100%
+      0.75rem no-repeat scroll,
+    linear-gradient(transparent, color-mix(in srgb, var(--text) 18%, transparent)) center bottom /
+      100% 0.75rem no-repeat scroll;
 }
 
 .navGroup {
@@ -269,7 +281,8 @@
   flex-direction: column;
   gap: var(--sp-4);
   padding: var(--sp-4) var(--sp-3);
-  background: var(--surface);
+  --nav-bg: var(--surface);
+  background: var(--nav-bg);
   border-right: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
 }

@@ -150,13 +150,7 @@ export function KindPicker({
     <div className={ui.toolbar} role="group" aria-label="Select by kind">
       <span className={ui.hint}>Select:</span>
       {[...kinds].map(([reason, ids]) => (
-        <Button
-          key={reason}
-          size="sm"
-          variant="ghost"
-          disabled={disabled}
-          onClick={() => onPick(ids)}
-        >
+        <Button key={reason} size="sm" disabled={disabled} onClick={() => onPick(ids)}>
           {KIND_LABEL[reason] ?? reason} ({formatCount(ids.length)})
         </Button>
       ))}

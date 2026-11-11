@@ -6,7 +6,9 @@
   --viz-1: #6d5bff;
   --viz-2: #e8663a;
   --viz-3: #12a37a;
-  --viz-context: var(--border-strong);
+  /* The quiet series behind the others (items checked, errors): still a step off the card. The
+     border colour it used was all but gone on the dark card, legend swatch included. */
+  --viz-context: color-mix(in srgb, var(--text-muted) 55%, var(--surface));
   display: grid;
   gap: var(--sp-2);
   min-width: 0;

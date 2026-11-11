@@ -40,7 +40,7 @@ function backlogTile(f: InstanceForecast) {
   const fixes = e.fixes_per_day ?? 0;
   if (e.trend === "growing") {
     return {
-      value: "Not shrinking",
+      value: <span className={s.worded}>Not shrinking</span>,
       note: `About ${n(Math.round(f.new_per_day))} new findings a usual day, ${n(Math.round(fixes + f.other_fixes_per_day))} fixed.`,
     };
   }

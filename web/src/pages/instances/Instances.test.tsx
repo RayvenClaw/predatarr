@@ -2687,7 +2687,8 @@ describe("Delay panel", () => {
     });
     const panel = await screen.findByRole("region", { name: "Delay for the wanted language" });
     expect(await within(panel).findByText(/Once applied, the \*arr waits 6 h before/)).toBeTruthy();
-    expect(within(panel).getByText(/not covered, its target wants English/)).toBeTruthy();
+    expect(within(panel).getByText("Not covered")).toBeTruthy();
+    expect(within(panel).getByText(/its target wants English/)).toBeTruthy();
     expect(within(panel).getByText(/Items without an assignment tag/)).toBeTruthy();
     fireEvent.click(within(panel).getByRole("button", { name: "Apply the delay" }));
     const dialog = await screen.findByRole("alertdialog", {

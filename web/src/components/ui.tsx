@@ -178,8 +178,12 @@ export function Card({
   );
 }
 
-/** A header's visible text: a hidden one ("Actions" over a row's buttons) labels nothing. */
+/**
+ * A header's visible text: a hidden one ("Actions" over a row's buttons) labels nothing. A header
+ * shortened to fit its column says the whole name in `data-long`, which a card has room for.
+ */
 function headerLabel(th: HTMLTableCellElement) {
+  if (th.dataset.long) return th.dataset.long;
   const shown = th.cloneNode(true) as HTMLElement;
   for (const hidden of shown.querySelectorAll(".visually-hidden")) hidden.remove();
   return shown.classList.contains("visually-hidden") ? "" : (shown.textContent?.trim() ?? "");
@@ -345,48 +349,18 @@ export function PageHeader({
         </div>
         {actions && <div className={s.actions}>{actions}</div>}
       </header>
-      {help && <PageHelp id={help.id}>{help.content}</PageHelp>}
+      {help && <PageHelp>{help.content}</PageHelp>}
     </>
   );
 }
 
-const HELP_KEY = "predatarr.help.folded";
-
-function foldedHelp(): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(HELP_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function rememberHelp(id: string, open: boolean) {
-  const rest = foldedHelp().filter((x) => x !== id);
-  try {
-    localStorage.setItem(HELP_KEY, JSON.stringify(open ? rest : [...rest, id]));
-  } catch {
-    // Blocked storage: the help just opens again next time.
-  }
-}
-
 /**
- * A page's "How this page works", open on a first visit so the page explains itself, and folded
- * for good once the user folds it (per page, in this browser).
+ * A page's "How this page works": always folded when the page opens, a click away.
  */
-export function PageHelp({ id, children }: { id: string; children: ReactNode }) {
-  const [open, setOpen] = useState(() => !foldedHelp().includes(id));
+export function PageHelp({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <details
-      className={s.help}
-      open={open}
-      onToggle={(e) => {
-        const now = e.currentTarget.open;
-        if (now === open) return;
-        setOpen(now);
-        rememberHelp(id, now);
-      }}
-    >
+    <details className={s.help} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary className={s.helpSummary}>
         <span className={s.helpIcon} aria-hidden="true">
           ?

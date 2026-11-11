@@ -38,9 +38,6 @@ export function audit(area: string, overrides: () => Overrides, list: Scene[]) {
           test.setTimeout(240_000);
           await page.setViewportSize(vp);
           await setTheme(page, theme);
-          await page.addInitScript(() =>
-            localStorage.setItem("predatarr.help.folded", JSON.stringify(["findings"])),
-          );
           const m = await mount(page, overrides());
           const out: string[] = [];
           for (const sc of list) {

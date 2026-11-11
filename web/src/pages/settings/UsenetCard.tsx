@@ -497,9 +497,9 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void
   });
   return (
     <tr>
-      <td>{p.name}</td>
       <td>
-        <code>
+        {p.name}
+        <code className={s.rowAddress}>
           {p.host}:{p.port}
         </code>
       </td>
@@ -573,7 +573,7 @@ function Guide() {
   return (
     <section className={s.guide} aria-labelledby="usenet-guide-title">
       <div className={s.guideHead}>
-        <h3 id="usenet-guide-title" className={ui.cardTitle}>
+        <h3 id="usenet-guide-title" className={cx(ui.cardTitle, s.subHead)}>
           How many connections do you need?
         </h3>
         <p className={ui.hint}>
@@ -814,7 +814,7 @@ function LimitsSetting() {
         );
       }}
     >
-      <h3 className={cx(ui.cardTitle, ui.flush)}>Stream limits and caps</h3>
+      <h3 className={cx(ui.cardTitle, ui.flush, s.subHead)}>Stream limits and caps</h3>
       <div className={s.limitFields}>
         {parsed.map(({ l, error }) => (
           <Field key={l.key} label={l.label} hint={l.hint} error={error}>
@@ -886,7 +886,6 @@ export function UsenetCard() {
             <thead>
               <tr>
                 <th scope="col">Name</th>
-                <th scope="col">Server</th>
                 <th scope="col">Connections</th>
                 <th scope="col">Role</th>
                 <th scope="col">Test result</th>

@@ -40,7 +40,7 @@ export function ExtraFilesFix({ inst, note }: { inst: Instance; note?: string })
     <div className={ui.actions}>
       {to && (
         <Confirm
-          trigger={<Button variant="primary">Fix this in Radarr</Button>}
+          trigger={<Button>Fix this in Radarr</Button>}
           title="Change Radarr's Media Management?"
           confirmVariant="primary"
           confirmLabel="Apply"

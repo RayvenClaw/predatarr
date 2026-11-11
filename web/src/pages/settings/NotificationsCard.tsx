@@ -484,11 +484,9 @@ function ChannelRow({ c, onEdit }: { c: Channel; onEdit: (c: Channel) => void })
             <Chip>Off</Chip>
           </>
         )}
+        <code className={s.rowAddress}>{c.summary}</code>
       </td>
       <td>{KIND_LABEL[c.kind as ChannelKind] ?? c.kind}</td>
-      <td className={s.address}>
-        <code>{c.summary}</code>
-      </td>
       <td className={s.nowrap}>
         {c.events.length} of {EVENTS.length}
       </td>
@@ -576,7 +574,6 @@ export function NotificationsCard() {
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Kind</th>
-                <th scope="col">Server</th>
                 <th scope="col">Events</th>
                 <th scope="col">Last result</th>
                 <th scope="col">

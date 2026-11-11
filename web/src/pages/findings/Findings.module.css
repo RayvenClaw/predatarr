@@ -716,6 +716,11 @@
   color: var(--text);
 }
 
+/* Inside the button: the strip scrolls sideways, which cuts a ring drawn around it. */
+.view:focus-visible {
+  outline-offset: -2px;
+}
+
 .viewOn {
   border-bottom-color: var(--accent);
   color: var(--accent-text);
@@ -738,4 +743,21 @@
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-contrast);
+}
+
+/* The drawer's buttons: the item's own and the series' in one wrapping row. Their two groups
+   lay themselves out as one; the sentence about an ignored series takes a row of its own. */
+.drawerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.drawerActions > div {
+  display: contents;
+}
+
+.drawerActions > div > span {
+  flex-basis: 100%;
 }

@@ -51,7 +51,7 @@ for (const [name, size] of [
           ),
         );
       expect(tops.length).toBeLessThanOrEqual(4);
-      // A phone may wrap the fourth, "Find a replacement"; a desktop row is one line.
+      // A phone may wrap the fourth, "Replace…"; a desktop row is one line.
       if (name === "desktop") expect(spread(tops)).toBeLessThanOrEqual(1);
     }
     await more.first().click();

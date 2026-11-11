@@ -47,3 +47,11 @@
 .searchFull {
   max-width: none;
 }
+
+/* A form under the table it belongs to: parted from it by a line, not started in its last row's
+   shadow. */
+.section {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-4);
+  border-top: 1px solid var(--border);
+}

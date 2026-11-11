@@ -317,6 +317,19 @@ export function UpcomingPage() {
           value={q}
           onChange={(v) => setParam("q", v.trim() ? v.slice(0, Q_MAX) : "")}
         />
+        {/* What kind of title: beside the other filters, not a second strip above the views. */}
+        <Select
+          aria-label="Catalog"
+          value={catalog ?? ""}
+          onChange={(e) => setParam("catalog", e.target.value)}
+        >
+          <option value="">All kinds</option>
+          {CATALOGS.map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.label}
+            </option>
+          ))}
+        </Select>
         <Select
           aria-label="Season"
           value={season}
@@ -456,27 +469,6 @@ export function UpcomingPage() {
         description="Announced anime, series and movies that match your discovery rules. Pick what goes to Sonarr or Radarr."
       />
       <StatusBar />
-      <div className={s.catalogs} role="group" aria-label="Catalog">
-        <button
-          type="button"
-          className={ui.sectionLink}
-          aria-pressed={!catalog}
-          onClick={() => setParam("catalog", "")}
-        >
-          All
-        </button>
-        {CATALOGS.map((c) => (
-          <button
-            key={c.key}
-            type="button"
-            className={ui.sectionLink}
-            aria-pressed={catalog === c.key}
-            onClick={() => setParam("catalog", c.key)}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
       <Tabs
         label="Show"
         value={view}

@@ -768,12 +768,24 @@ describe("target builder", () => {
       "PUT /targets/{id}": () => ({ status: 200, body: stored }),
     });
     renderPage(<TargetEditorPage />, { path: "/targets/5", route: "/targets/:id" });
-    fireEvent.click(await screen.findByRole("button", { name: "Save target" }));
+    // An edit first: a target as it is stored has nothing to save.
+    fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "y" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save target" }));
     await waitFor(() => expect(loads).toBe(2));
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByText("Saved “x”.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Save target" })).toBeTruthy();
     expect(screen.queryByText("Could not load this")).toBeNull();
+  });
+
+  it("offers nothing to save on a stored target until it is edited", async () => {
+    const stored = { id: 5, name: "x", definition: ENGLISH_HOUSEHOLD, updated_at: 1, used_by: [] };
+    routes({ "GET /targets/{id}": () => ({ status: 200, body: stored }) });
+    renderPage(<TargetEditorPage />, { path: "/targets/5", route: "/targets/:id" });
+    const save = await screen.findByRole("button", { name: "Save target" });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "y" } });
+    await waitFor(() => expect(save.getAttribute("aria-disabled")).toBeNull());
   });
 
   it("cancels loading a target when the page goes", async () => {

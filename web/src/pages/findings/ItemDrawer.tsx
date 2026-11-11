@@ -381,58 +381,65 @@ function Body({ detail }: { detail: ItemDetail }) {
             override={detail.original_override}
             series={item.media === "episode"}
           />
-          <div className={ui.actions}>
-            <Button
-              size="sm"
-              variant="primary"
-              busy={action.isPending && running === "hunt"}
-              disabled={ignored || action.isPending}
-              title={ignored ? "Unignore it first." : "Manual hunts still obey the search limits."}
-              onClick={() => run("hunt", "Hunt queued. It still obeys the search limits.")}
-            >
-              Hunt now
-            </Button>
-            <Button
-              size="sm"
-              busy={action.isPending && running === "rescan"}
-              disabled={action.isPending}
-              onClick={() => run("rescan", "Rescan requested.")}
-            >
-              Rescan
-            </Button>
-            <Button
-              size="sm"
-              busy={action.isPending && running === "reset"}
-              disabled={action.isPending}
-              title="Clears attempts, cooldown, Given up and an upgrade loop."
-              onClick={() => run("reset", "Item reset.")}
-            >
-              Reset
-            </Button>
-            {ignored ? (
+          {/* One wrapping row for the item's buttons and the series' own, which sat alone on a second. */}
+          <div className={s.drawerActions}>
+            <div className={ui.actions}>
               <Button
                 size="sm"
-                busy={action.isPending && running === "unignore"}
-                disabled={action.isPending}
-                onClick={() => run("unignore", "Item unignored.")}
+                variant="primary"
+                busy={action.isPending && running === "hunt"}
+                disabled={ignored || action.isPending}
+                title={
+                  ignored ? "Unignore it first." : "Manual hunts still obey the search limits."
+                }
+                onClick={() => run("hunt", "Hunt queued. It still obeys the search limits.")}
               >
-                Unignore
+                Hunt now
               </Button>
-            ) : (
-              // Busy once the browser closed its dialog while the ignore runs.
               <Button
                 size="sm"
-                busy={action.isPending && running === "ignore" && !ignoring}
+                busy={action.isPending && running === "rescan"}
                 disabled={action.isPending}
-                onClick={() => setIgnoring(true)}
+                onClick={() => run("rescan", "Rescan requested.")}
               >
-                Ignore…
+                Rescan
               </Button>
+              <Button
+                size="sm"
+                busy={action.isPending && running === "reset"}
+                disabled={action.isPending}
+                title="Clears attempts, cooldown, Given up and an upgrade loop."
+                onClick={() => run("reset", "Item reset.")}
+              >
+                Reset
+              </Button>
+              {ignored ? (
+                <Button
+                  size="sm"
+                  busy={action.isPending && running === "unignore"}
+                  disabled={action.isPending}
+                  onClick={() => run("unignore", "Item unignored.")}
+                >
+                  Unignore
+                </Button>
+              ) : (
+                // Busy once the browser closed its dialog while the ignore runs.
+                <Button
+                  size="sm"
+                  busy={action.isPending && running === "ignore" && !ignoring}
+                  disabled={action.isPending}
+                  onClick={() => setIgnoring(true)}
+                >
+                  Ignore…
+                </Button>
+              )}
+            </div>
+            {item.media === "episode" && item.series_arr_id != null && (
+              <SeriesIgnore item={item} detail={detail} />
             )}
           </div>
           {item.media === "episode" && item.series_arr_id != null && (
             <>
-              <SeriesIgnore item={item} detail={detail} />
               {/* A way to another view, not an action on this item: a link, so the buttons above
                   stay the only buttons. */}
               <span className={ui.hint}>

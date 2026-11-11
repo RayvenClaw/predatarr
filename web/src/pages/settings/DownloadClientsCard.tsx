@@ -335,11 +335,9 @@ function ClientRow({ c, onEdit }: { c: Client; onEdit: (c: Client) => void }) {
             <Chip>Off</Chip>
           </>
         )}
+        <code className={s.rowAddress}>{c.base_url}</code>
       </td>
       <td>{KIND_LABEL[c.kind as ClientKind] ?? c.kind}</td>
-      <td className={s.address}>
-        <code>{c.base_url}</code>
-      </td>
       <td>{c.category ?? <span className={ui.hint}>Default</span>}</td>
       <td>
         <div className={s.testResult} aria-live="polite">
@@ -440,7 +438,6 @@ export function DownloadClientsCard() {
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Kind</th>
-                <th scope="col">Address</th>
                 <th scope="col">Category</th>
                 <th scope="col">Last result</th>
                 <th scope="col">

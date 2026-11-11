@@ -120,7 +120,7 @@ describe("streams page", () => {
     expect(table.parentElement?.className).toMatch(/tableWrap/);
     const head = within(table)
       .getAllByRole("columnheader")
-      .map((h) => h.textContent);
+      .map((h) => h.getAttribute("data-long") ?? h.textContent);
     const cells = within(within(table).getAllByRole("row")[1] as HTMLElement)
       .getAllByRole("cell")
       .map((c) => c.textContent);

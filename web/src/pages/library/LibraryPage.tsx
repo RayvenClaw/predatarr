@@ -324,7 +324,7 @@ export function LibraryPage() {
           value={f.q}
           onChange={(q) => set("q", q)}
         />
-        <div className={ui.toolbarEnd}>
+        <div className={cx(ui.toolbarEnd, s.sortEnd)}>
           {anyFilter(f) && (
             <Button size="sm" variant="ghost" onClick={clear}>
               Clear filters

@@ -8,6 +8,7 @@ import {
   Button,
   Checkbox,
   Chip,
+  cx,
   ErrorText,
   Field,
   Modal,
@@ -223,7 +224,7 @@ function OffsetInput({
 } & FieldControlProps) {
   const [text, setText] = useState(offsetText(minutes));
   return (
-    <div className={s.duration}>
+    <div className={s.zone}>
       <input
         {...controlProps}
         className={ui.input}
@@ -466,7 +467,13 @@ export function SettingsTab({ inst }: { inst: Instance }) {
   // Fields and switches apart: side by side a tall field leaves holes beside the short switches.
   const controls = (group: Spec[]) =>
     group.length > 0 && (
-      <div className={s.settingsGrid}>
+      // A lone switch takes the row: its explanation would wrap to four lines in one column.
+      <div
+        className={cx(
+          s.settingsGrid,
+          group.length === 1 && group[0]?.kind === "bool" && s.loneSwitch,
+        )}
+      >
         {group.map((sp) => (
           <SettingControl
             key={`${sp.key}:${versions[sp.key] ?? 0}`}
@@ -650,7 +657,11 @@ export function SettingsTab({ inst }: { inst: Instance }) {
                     role="group"
                     aria-labelledby={`settings-${sec.id}-group-${gi}`}
                   >
-                    <h3 id={`settings-${sec.id}-group-${gi}`} className={s.groupTitle}>
+                    {/* A section with one card of its own name already says it in its heading. */}
+                    <h3
+                      id={`settings-${sec.id}-group-${gi}`}
+                      className={g.title === sec.title ? "visually-hidden" : s.groupTitle}
+                    >
                       {g.title}
                     </h3>
                     <p className={ui.hint}>{g.description}</p>

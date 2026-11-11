@@ -65,7 +65,6 @@
 .groupTitle {
   font-weight: 600;
   font-size: var(--fs-lg);
-  padding: 0 var(--sp-1);
 }
 
 .settingsGrid {
@@ -73,6 +72,10 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
   gap: var(--sp-4);
   align-items: start;
+}
+
+.loneSwitch {
+  grid-template-columns: minmax(0, 44rem);
 }
 
 /* A field whose chips need the whole row: the title languages. */
@@ -87,6 +90,20 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 8.5rem;
   gap: var(--sp-2);
+}
+
+/* The offset and the button that fills it in. The button's label is long, so in a narrow column it
+   goes under the field instead of being squeezed into the unit column above. */
+.zone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.zone > input {
+  flex: 1 1 7rem;
+  width: auto;
+  min-width: 0;
 }
 
 .narrowField {
@@ -294,6 +311,7 @@
 }
 
 .holdRow > span {
+  overflow-wrap: anywhere;
   flex: 1 1 16rem;
   min-width: 0;
 }

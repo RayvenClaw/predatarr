@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, unwrap } from "../../api/client";
 import { keys, type ItemDetail } from "../../api/queries";
 import { Button, ErrorText, RelTime, ui } from "../../components/ui";
+import { inSentence } from "../../lib/format";
 import { IgnoreDialog } from "./IgnoreDialog";
 import { oneLine, refreshItemViews, type IgnoreOptions } from "./actions";
 
@@ -50,7 +51,8 @@ export function SeriesIgnore({ item, detail }: { item: ItemDetail["item"]; detai
             ) : (
               ""
             )}
-            {current.reason ? `: ${current.reason}` : ""}. Later episodes are ignored too.
+            {current.reason ? `: ${inSentence(current.reason)}` : ""}. Later episodes are ignored
+            too.
           </span>
           <Button
             size="sm"

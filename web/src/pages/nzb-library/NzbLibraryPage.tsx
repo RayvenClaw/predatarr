@@ -219,7 +219,7 @@ function Row({
               onClick={onReplace}
               aria-label={`Find a replacement for ${entry.name}`}
             >
-              Find a replacement
+              Replace…
             </Button>
           )}
           {/* The rest sits in a menu: ten buttons a row wrapped differently in every row. Busy

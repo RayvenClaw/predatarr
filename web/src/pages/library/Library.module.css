@@ -514,3 +514,13 @@
   height: 100%;
   background: var(--accent);
 }
+
+/* A phone: the order (and Clear filters) under the filters, at the list's edge. Between the
+   search and the filters, alone in half a row, it read as one more filter. */
+@media (max-width: 639px) {
+  .sortEnd {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+}

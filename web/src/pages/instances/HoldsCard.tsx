@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { keys, type Instance } from "../../api/queries";
 import { Button, Card, ErrorText, Loading, RelTime, cx, ui } from "../../components/ui";
-import { plural } from "../../lib/format";
+import { inSentence, plural } from "../../lib/format";
 import { refreshItemViews } from "../findings/actions";
 import s from "./Instances.module.css";
 
@@ -106,7 +106,7 @@ function IgnoreRow({ ignore }: { ignore: SeriesIgnore }) {
         ) : (
           "for good"
         )}
-        {ignore.reason ? ` · ${ignore.reason}` : ""}.
+        {ignore.reason ? ` · ${inSentence(ignore.reason)}` : ""}.
       </span>
       <Button
         size="sm"

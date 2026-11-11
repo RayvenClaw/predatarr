@@ -175,7 +175,10 @@ export function FilterPanel({
     set({ [key]: f[key].includes(value) ? f[key].filter((x) => x !== value) : [...f[key], value] });
   return (
     <aside id={id} className={s.filters} aria-label="Filters" hidden={!open}>
-      <div className={s.filterBody}>
+      {/* The ranges and the two switches: fields in one wrapping row, each as wide as it needs.
+          In the facets' grid below each took a column, the size boxes stacked three high and the
+          note about seeders stood in a column of its own like a field. */}
+      <div className={s.filterTop}>
         <div className={s.rangeRow}>
           <TypedField label="Size from" value={f.minSize} onChange={(v) => set({ minSize: v })} />
           <TypedField label="Size up to" value={f.maxSize} onChange={(v) => set({ maxSize: v })} />
@@ -214,11 +217,6 @@ export function FilterPanel({
             onChange={(v) => set({ minGrabs: v })}
           />
         </div>
-        {!noSeeders && (
-          <p className={ui.hint}>
-            Seeders hides releases with no seeder count, such as Usenet ones.
-          </p>
-        )}
         <label className={s.selectField}>
           <span>Password protected</span>
           <Select
@@ -230,16 +228,25 @@ export function FilterPanel({
             <option value="yes">Protected</option>
           </Select>
         </label>
-        <Checkbox
-          label="Playable only (Usenet, with a Play button)"
-          checked={f.playable}
-          onChange={(playable) => set({ playable })}
-        />
-        <Checkbox
-          label="Freeleech only"
-          checked={f.freeleech}
-          onChange={(freeleech) => set({ freeleech })}
-        />
+        <div className={s.switchRow}>
+          <Checkbox
+            label="Playable only (Usenet, with a Play button)"
+            checked={f.playable}
+            onChange={(playable) => set({ playable })}
+          />
+          <Checkbox
+            label="Freeleech only"
+            checked={f.freeleech}
+            onChange={(freeleech) => set({ freeleech })}
+          />
+        </div>
+        {!noSeeders && (
+          <p className={cx(ui.hint, s.filterNote)}>
+            Seeders hides releases with no seeder count, such as Usenet ones.
+          </p>
+        )}
+      </div>
+      <div className={s.filterBody}>
         {LIST_FILTERS.map(({ key, facet, label }) => (
           <FacetGroup
             key={key}

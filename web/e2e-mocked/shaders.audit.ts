@@ -248,6 +248,7 @@ test("every preset compiles, draws and does its job", async ({ page }) => {
 const READY = {
   release_name: "Shader.Test.2020.1080p",
   resume_key: "shader-test",
+  copy_key: "shader-test",
   duration_ms: 600_000,
   segments: 100,
   video_codec: "vp09.00.10.08",

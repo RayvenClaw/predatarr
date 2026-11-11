@@ -56,6 +56,26 @@ describe("Table", () => {
     expect(screen.getByText("Last seen").getAttribute("role")).toBe("columnheader");
   });
 
+  it("labels a card's line with a shortened header's whole name", () => {
+    render(
+      <Table aria-label="Providers">
+        <thead>
+          <tr>
+            <th scope="col" data-long="Connections opened">
+              Opened
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>9</td>
+          </tr>
+        </tbody>
+      </Table>,
+    );
+    expect(screen.getByText("9").getAttribute("data-label")).toBe("Connections opened");
+  });
+
   it("labels a row that arrives later", async () => {
     const { rerender } = render(<Sample />);
     rerender(<Sample extra />);

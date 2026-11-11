@@ -312,7 +312,7 @@ function Snapshots({ data }: { data: Out }) {
   }
   return (
     <>
-      <div className={ui.actions}>
+      <div className={cx(ui.actions, s.snapNow)}>
         <Button busy={take.isPending || data.running} onClick={() => take.mutate()}>
           Take a snapshot now
         </Button>
@@ -348,7 +348,7 @@ function Snapshots({ data }: { data: Out }) {
                   <td className={s.nowrap}>{formatBytes(x.bytes)}</td>
                   <td className={s.mono}>{x.name}</td>
                   <td>
-                    <div className={ui.actions}>
+                    <div className={cx(ui.actions, s.rowEnd)}>
                       {/* A plain link: the browser streams the file to disk, however big. */}
                       <a
                         className={buttonClass("secondary", "sm")}

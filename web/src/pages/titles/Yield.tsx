@@ -83,7 +83,7 @@ function Settings({ saved }: { saved: TitleYieldSettings }) {
     setDraft((d) => ({ ...d, off: on ? d.off.filter((x) => x !== source) : [...d.off, source] }));
   return (
     <form
-      className={s.stack}
+      className={cx(s.stack, s.section)}
       onSubmit={(e) => {
         e.preventDefault();
         if (!bad) save.mutate();

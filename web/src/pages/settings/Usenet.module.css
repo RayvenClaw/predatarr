@@ -18,6 +18,7 @@
 }
 
 .testResult {
+  justify-items: start;
   display: grid;
   gap: var(--sp-1);
   font-size: var(--fs-sm);
@@ -81,14 +82,34 @@
   align-items: start;
 }
 
-/* An address or server is one long word: it breaks anywhere rather than push the row's buttons
-   out of a 1280 px window (download clients, notifications). Doubled to outrank the shared
-   table's `overflow-wrap: break-word`, which lets a column shrink no narrower than the word. */
-td.address.address {
+/* A row's address or server under its name: one long word that breaks anywhere, in a second line
+   instead of a column of its own, which took the width the result and the buttons need. */
+.rowAddress {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
   overflow-wrap: anywhere;
-  min-width: 8rem;
+}
+
+/* A note about the table above it. */
+.tableNote {
+  margin-top: var(--sp-2);
 }
 
 .nowrap {
   white-space: nowrap;
+}
+
+/* A heading inside the providers card: a step under the card's own title, so the card does not
+   read as three cards without borders. */
+h3.subHead {
+  font-size: var(--fs-md);
+}
+
+/* Room for an address on a line or two; without a floor the name column shrank to the name and
+   broke the address every few letters. A phone's card has its own width. */
+@media (min-width: 640px) {
+  td:has(> .rowAddress) {
+    min-width: 10rem;
+  }
 }

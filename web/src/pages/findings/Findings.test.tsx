@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { answerDiscard } from "../../test/discard";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, MemoryRouter, Route, Routes, useNavigate } from "react-router";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatCount, formatDateTime } from "../../lib/format";
 import { instance, item } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
@@ -11,9 +11,6 @@ import type { ItemSummary } from "../../api/queries";
 import { buildEntries, FindingsTable } from "./FindingsTable";
 import { FindingsPage } from "./FindingsPage";
 import { IgnoreDialog } from "./IgnoreDialog";
-
-// The page's help is covered in ui.test.tsx; folded, it keeps these tests at the list's speed.
-beforeEach(() => localStorage.setItem("predatarr.help.folded", JSON.stringify(["findings"])));
 
 const ITEMS = [item(1), item(2), item(3), item(4)];
 const FACETS = {

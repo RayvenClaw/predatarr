@@ -90,8 +90,10 @@ export function PreflightTab({ inst }: { inst: Instance }) {
               <tbody>
                 {report.rows.map((r) => (
                   <tr key={`${r.profile_id}-${r.language}`}>
-                    <th scope="row">{r.profile_name}</th>
-                    <td>
+                    <th scope="row" className={ui.nowrap}>
+                      {r.profile_name}
+                    </th>
+                    <td className={ui.nowrap}>
                       <Lang code={r.language} /> {r.language_name}
                     </td>
                     <td>{formatCount(r.items)}</td>

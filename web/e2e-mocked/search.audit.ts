@@ -179,6 +179,12 @@ for (const [name, size] of SIZES) {
           expect(act!.x + act!.width).toBeLessThanOrEqual(size.width);
           expect(Math.min(act!.width, act!.height)).toBeGreaterThanOrEqual(44);
           await expect(play.getByText("Play")).toBeVisible();
+          // A card's actions share one row, on the narrowest phone too.
+          const tops = await first
+            .locator("td:last-child")
+            .locator("a, button")
+            .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+          expect(new Set(tops).size, `actions at ${tops.join(", ")}`).toBe(1);
           await expect(first.getByText("1080p", { exact: true })).toBeVisible();
           await expect(first.getByText("TEAMX", { exact: true })).toBeVisible();
           expect(
@@ -204,12 +210,38 @@ for (const [name, size] of SIZES) {
           await expect(sort).toBeHidden();
           await expect(page.getByRole("list", { name: "Indexers asked" })).toBeVisible();
           await expect(play.getByText("Play")).toBeHidden();
+          // No row is taller than its title needs: badges stacked in a column that had scrolled
+          // out of view once doubled some.
+          const slack = await table.evaluate((t) =>
+            Math.max(
+              ...[...t.tBodies[0]!.rows].map((r) => {
+                const words = document.createRange();
+                words.selectNodeContents(r.cells[0]!);
+                return r.getBoundingClientRect().height - words.getBoundingClientRect().height;
+              }),
+            ),
+          );
+          expect(slack).toBeLessThan(60);
         }
 
         await page.getByRole("button", { name: /^Filters/ }).click();
         await expect(page.getByRole("group", { name: "Resolution" })).toBeVisible();
         await clean(page, phone, m.problems);
         await shot(page, `${tag}-3-filters`);
+        // The size boxes and their unit are one line, and the note on seeders spans the panel
+        // instead of standing in a column like a field.
+        const panel = page.getByRole("complementary", { name: "Filters" });
+        const sizeTops = await Promise.all(
+          [
+            panel.getByLabel("Size from"),
+            panel.getByLabel("Size up to"),
+            panel.getByLabel("Size unit"),
+          ].map(async (l) => Math.round((await l.boundingBox())!.y)),
+        );
+        expect(Math.max(...sizeTops) - Math.min(...sizeTops)).toBeLessThanOrEqual(2);
+        const note = await panel.getByText(/^Seeders hides releases/).boundingBox();
+        const whole = await panel.boundingBox();
+        expect(note!.width).toBeGreaterThan(whole!.width * 0.8);
         const done = page.getByRole("button", { name: "Show 120 releases" });
         if (phone) {
           await done.click();

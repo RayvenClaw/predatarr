@@ -36,6 +36,14 @@
    the seven columns need more than it has and pushed the action buttons out of sight. */
 .listWrap {
   container-type: inline-size;
+  /* A card of its own, as the folder list beside it: bare rows read as an unfinished page. */
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.listWrap tbody tr:last-child > * {
+  border-bottom: 0;
 }
 
 @container (max-width: 52rem) {
@@ -450,8 +458,12 @@ span.toggle {
   }
 
   .list tr {
-    padding-block: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
     border-bottom: 1px solid var(--border);
+  }
+
+  .list tbody tr:last-child {
+    border-bottom: 0;
   }
 
   /* The poster beside the name and the size; the actions take the whole width below them. */

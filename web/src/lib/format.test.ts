@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  inSentence,
   formatBytes,
   formatCount,
   formatCalendarDate,
@@ -110,5 +111,13 @@ describe("sizes and durations at their edges", () => {
     expect(formatDuration(0.5)).toBe("0 s");
     expect(formatDuration(0)).toBe("0 s");
     expect(formatDuration(90)).toBe("1 min 30 s");
+  });
+});
+
+describe("inSentence", () => {
+  it("drops a note's own closing full stops, so the sentence around it ends once", () => {
+    expect(inSentence("dubbed later.")).toBe("dubbed later");
+    expect(inSentence("wait... ")).toBe("wait");
+    expect(inSentence("v1.5 is fine")).toBe("v1.5 is fine");
   });
 });

@@ -517,7 +517,15 @@ function Editor({ target }: { target?: Target }) {
               <Button keepFocus disabled={!dirty} onClick={discard}>
                 Discard
               </Button>
-              <Button ref={saveButton} type="submit" variant="primary" busy={save.isPending}>
+              <Button
+                ref={saveButton}
+                type="submit"
+                variant="primary"
+                busy={save.isPending}
+                // Nothing to save on a target as it is stored; a new one may be created as offered.
+                keepFocus
+                disabled={!!target && !dirty}
+              >
                 {target ? "Save target" : "Create target"}
               </Button>
             </div>

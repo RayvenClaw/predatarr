@@ -1089,29 +1089,25 @@ describe("a button that keeps its focus", () => {
 });
 
 describe("PageHelp", () => {
-  it("is open on a first visit and stays folded once the user folds it", () => {
-    const view = render(
-      <PageHelp id="demo">
+  it("is folded on every visit, the first too, and opens when asked", () => {
+    const page = () => (
+      <PageHelp>
         <p>Each row is a movie.</p>
-      </PageHelp>,
+      </PageHelp>
     );
+    const view = render(page());
     const details = view.container.querySelector("details") as HTMLDetailsElement;
-    expect(details.open).toBe(true);
+    expect(details.open).toBe(false);
     expect(screen.getByText("How this page works")).toBeTruthy();
-    details.open = false;
+    expect(screen.queryByText("Each row is a movie.")).toBeNull();
+    details.open = true;
     fireEvent(details, new Event("toggle"));
+    expect(screen.getByText("Each row is a movie.")).toBeTruthy();
     view.unmount();
 
-    const again = render(
-      <PageHelp id="demo">
-        <p>Each row is a movie.</p>
-      </PageHelp>,
-    );
+    // Opened once, it is folded again the next time the page opens.
+    const again = render(page());
     expect((again.container.querySelector("details") as HTMLDetailsElement).open).toBe(false);
-    // Another page's help is not folded with it.
-    again.unmount();
-    const other = render(<PageHelp id="other">Text</PageHelp>);
-    expect((other.container.querySelector("details") as HTMLDetailsElement).open).toBe(true);
   });
 });
 

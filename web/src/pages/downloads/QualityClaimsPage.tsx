@@ -180,10 +180,10 @@ function Row({ c }: { c: Claim }) {
       <td className={ui.cellLong}>
         <code className={s.release}>{c.release_title}</code>
       </td>
-      <td>{c.instance_name}</td>
+      <td className={ui.nowrap}>{c.instance_name}</td>
       <td>{v ? <Chip tone={v.tone}>{v.label}</Chip> : c.verdict}</td>
-      <td>{c.claimed_quality}</td>
-      <td>{c.file_quality}</td>
+      <td className={ui.nowrap}>{c.claimed_quality}</td>
+      <td className={ui.nowrap}>{c.file_quality}</td>
       <td className={ui.cellLong}>{c.rejections.join(" ")}</td>
       <td>
         <RelTime at={c.last_seen_at} />

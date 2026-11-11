@@ -1919,15 +1919,13 @@ describe("catalogs", () => {
       "GET /discovery/candidates": { status: 200, body: { items: [], next_cursor: null } },
     });
     renderPage(<UpcomingPage />);
-    const group = await screen.findByRole("group", { name: "Catalog" });
-    fireEvent.click(within(group).getByRole("button", { name: "Series" }));
+    const pick = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Catalog" });
+    fireEvent.change(pick, { target: { value: "series" } });
     await waitFor(() =>
       expect(api.find("GET", "/discovery/candidates").at(-1)?.url.searchParams.get("catalog")).toBe(
         "series",
       ),
     );
-    expect(within(group).getByRole("button", { name: "Series" }).getAttribute("aria-pressed")).toBe(
-      "true",
-    );
+    expect(pick.value).toBe("series");
   });
 });

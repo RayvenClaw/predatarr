@@ -266,6 +266,25 @@
   }
 }
 
+.filterTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--sp-3) var(--sp-4);
+}
+
+/* The two switches on a row of their own, and the note under everything it is about. */
+.switchRow {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: var(--sp-2) var(--sp-5);
+}
+
+.filterNote {
+  flex-basis: 100%;
+}
+
 .filterBody {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
@@ -275,7 +294,7 @@
 
 .rangeRow {
   display: flex;
-  flex-wrap: wrap;
+  /* From, up to and the unit stay one line: wrapped, the unit stood alone under them. */
   gap: var(--sp-2);
   align-items: end;
 }
@@ -325,6 +344,15 @@
   gap: var(--sp-1);
   max-height: 11rem;
   overflow-y: auto;
+  /* A shade at the edge with more out of view (as the target preview's): a row cut in half
+     looked like a fault, not like a list that scrolls. */
+  background:
+    linear-gradient(var(--surface) 30%, transparent) center top / 100% 1.5rem no-repeat local,
+    linear-gradient(transparent, var(--surface) 70%) center bottom / 100% 1.5rem no-repeat local,
+    linear-gradient(color-mix(in srgb, var(--text) 14%, transparent), transparent) center top / 100%
+      0.6rem no-repeat scroll,
+    linear-gradient(transparent, color-mix(in srgb, var(--text) 14%, transparent)) center bottom /
+      100% 0.6rem no-repeat scroll;
 }
 
 .facetList label {
@@ -489,7 +517,11 @@
   position: sticky;
   right: 0;
   z-index: 1;
-  box-shadow: inset 1px 0 0 var(--border);
+  /* The line, and a shade over the columns that scroll under it: without one a column cut by
+     this edge ("Grc") looked clipped rather than scrolled. */
+  box-shadow:
+    inset 1px 0 0 var(--border),
+    -0.75rem 0 0.75rem -0.75rem color-mix(in srgb, var(--text) 30%, transparent);
 }
 
 .tableScroll .table thead th.stickyCol,
@@ -776,6 +808,19 @@
   }
 }
 
+/* The narrowest phones: Download keeps its arrow and drops its word (the name stays for
+   assistive technology), so a card's four actions fit one row instead of leaving the last alone
+   on a second. */
+@media (max-width: 359px) {
+  .actions > a > .actionText {
+    display: none;
+  }
+
+  .actions > a:has(.actionText) {
+    padding-inline: 0;
+  }
+}
+
 /* Touch-sized targets on a phone. */
 @media (pointer: coarse) {
   .kind span {
@@ -804,4 +849,13 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
+}
+
+/* In the table the flags get room for two or three badges a line: in a cell as narrow as its
+   heading they stacked one per line and made their row twice as tall as its title, with the
+   column itself scrolled out of view. */
+@media (min-width: 768px) {
+  .tableScroll .table td.flagsCell:has(.flags) {
+    min-width: 15rem;
+  }
 }

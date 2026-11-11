@@ -426,3 +426,6 @@ export const HUNT_NOTE_LABEL: Record<string, string> = {
   bazarr_response_too_large: "Bazarr sent a response that is too large.",
   bazarr_invalid_response: "Bazarr sent a response predatarr does not understand.",
 };
+
+/** A typed note set inside a sentence that ends itself: without its own closing full stops. */
+export const inSentence = (text: string) => text.replace(/[.\s]+$/, "");

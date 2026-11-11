@@ -209,7 +209,7 @@ a saved NZB says nothing about that until someone plays it.
 
 ## Replacing an entry (2026-11-09)
 
-The availability check says when a saved NZB is `partial` or `expired`; "Find a replacement" (shown
+The availability check says when a saved NZB is `partial` or `expired`; "Replace…" (it opens "Find a replacement"; shown
 on such rows) finds another copy and swaps it in.
 
 - `POST /api/v1/nzb-library/{id}/replacement-search` starts a manual search of every enabled

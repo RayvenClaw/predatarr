@@ -314,9 +314,8 @@ function SessionsCard() {
                   </td>
                   <td>{formatDateTime(x.expires_at)}</td>
                   <td>
-                    {x.current ? (
-                      <span className={ui.hint}>Sign out to end it</span>
-                    ) : (
+                    {/* Its own row has no button: Sign out, in the corner, ends this session. */}
+                    {!x.current && (
                       <Confirm
                         trigger={
                           <Button size="sm" variant="danger">

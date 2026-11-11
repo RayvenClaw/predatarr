@@ -14,6 +14,7 @@ import {
   Card,
   Chip,
   Confirm,
+  cx,
   EmptyState,
   ErrorState,
   ErrorText,
@@ -421,9 +422,9 @@ function ProxyRow({ p, onEdit }: { p: Proxy; onEdit: (p: Proxy) => void }) {
   ];
   return (
     <tr>
-      <td>{p.name}</td>
       <td>
-        <code>{addressOf(p)}</code>
+        {p.name}
+        <code className={s.rowAddress}>{addressOf(p)}</code>
       </td>
       <td>{uses.join(", ") || "Nothing yet"}</td>
       <td>
@@ -561,7 +562,6 @@ export function ProxiesCard() {
             <thead>
               <tr>
                 <th scope="col">Name</th>
-                <th scope="col">Address</th>
                 <th scope="col">Used by</th>
                 <th scope="col">Test result</th>
                 <th scope="col">
@@ -582,11 +582,14 @@ export function ProxiesCard() {
           </Table>
         </div>
       )}
-      <UsenetProxy />
-      <p className={ui.hint}>
+      {/* About the Test buttons above, so it stands with the table and not under the picker. */}
+      <p className={cx(ui.hint, s.tableNote)}>
         Test asks <code>www.cloudflare.com</code> which address the request came from. Nothing else
         calls that site.
       </p>
+      <div className={s.section}>
+        <UsenetProxy />
+      </div>
       {dialog && (
         <ProxyModal
           key={dialog.editing?.id ?? "new"}

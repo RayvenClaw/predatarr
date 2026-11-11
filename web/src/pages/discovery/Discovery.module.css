@@ -29,17 +29,19 @@
   max-width: none;
 }
 
-/* A phone: the search on a row of its own, the two selects side by side under it, instead of
-   the search sharing a row with one select and the other alone below. */
+/* A phone: the search and the kind on one row, the season and the format side by side under
+   them; three selects in a row cut their own words ("All seaso…"). */
 @media (max-width: 639px) {
-  .filters.filters > :first-child {
-    flex-basis: 100%;
+  /* Doubled: outranks the shared toolbar's bare-select rule whatever the stylesheet order. */
+  .filters.filters > :nth-child(n + 3) {
+    flex: 1 1 40%;
+    min-width: 0;
   }
 
-  /* Doubled: outranks the shared toolbar's bare-select rule whatever the stylesheet order. */
-  .filters.filters > :not(:first-child) {
-    flex: 1 1 0;
-    min-width: 0;
+  /* The chips under the name, so Edit and Delete keep the name's row. */
+  .ruleHead > .rowChips {
+    order: 3;
+    flex-basis: 100%;
   }
 }
 
@@ -346,23 +348,31 @@
 }
 
 .catalogTitle {
-  font-size: var(--fs-md);
-}
-
-.catalogs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  margin-bottom: var(--sp-3);
-}
-
-.catalogs button[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
+  /* Heads the cards under it: nearer to them than to the catalog above, and no smaller than
+     the rule names inside them. */
+  margin-top: var(--sp-2);
+  font-size: var(--fs-lg);
 }
 
 .ruleButtons {
   display: flex;
   flex: none;
   gap: var(--sp-1);
+}
+
+.ruleHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-1);
+}
+
+.ruleHead > .ruleButtons {
+  margin-left: auto;
+}
+
+/* The reason and its time fit one line in half the table. */
+.errorCol {
+  width: 50%;
 }

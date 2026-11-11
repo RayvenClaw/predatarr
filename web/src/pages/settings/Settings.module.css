@@ -75,10 +75,6 @@ p + .actions {
   gap: var(--sp-1);
 }
 
-.subTitle {
-  font-size: var(--fs-md);
-}
-
 .restore {
   display: grid;
   gap: var(--sp-3);
@@ -339,9 +335,22 @@ p + .actions {
 
 .subTitle {
   margin: var(--sp-4) 0 var(--sp-2);
-  font-size: 1rem;
+  font-size: var(--fs-md);
 }
 
 .snapshotList {
+  margin-top: var(--sp-3);
+}
+
+/* A row's buttons at the table's edge, as a lone button already is (ui.module.css). */
+@media (min-width: 640px) {
+  td > .rowEnd {
+    justify-content: flex-end;
+    flex-wrap: nowrap;
+  }
+}
+
+/* The button under the snapshot facts: parted from them, not 4px under "Folder". */
+.snapNow {
   margin-top: var(--sp-3);
 }

@@ -259,8 +259,12 @@ function SourcesCard() {
           <thead>
             <tr>
               <th scope="col">Source</th>
-              <th scope="col">Last success</th>
-              <th scope="col">Last error</th>
+              <th scope="col" className={ui.nowrap}>
+                Last success
+              </th>
+              <th scope="col" className={s.errorCol}>
+                Last error
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -324,53 +328,53 @@ function RuleRow({
   return (
     <li>
       <Card>
-        <div className={ui.row}>
-          <div className={ui.rowMain}>
-            <h2 className={ui.rowTitle}>
-              {/* A link-styled button: the shared row title only styles links. */}
-              <button type="button" className={s.rowTitle} onClick={onEdit}>
-                {d.name}
-              </button>
-            </h2>
-            <span className={ui.hint}>
-              Order {rule.position} ·{" "}
-              {d.catalog === "anime"
-                ? (d.kind === "radarr" ? ["MOVIE"] : d.match.formats)
-                    .map((f) => FORMAT_LABEL[f] ?? f)
-                    .join(", ")
-                : d.catalog === "series"
-                  ? "Series"
-                  : "Movies"}
-              {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
-              {d.match.min_popularity > 0 &&
-                ` · ≥ ${formatCount(d.match.min_popularity)}${d.catalog === "anime" ? " AniList users" : ""}`}{" "}
-              → {instanceName} {d[d.kind].root_folder}
-            </span>
-          </div>
-          <div className={s.rowChips}>
+        {/* The name with what the rule does beside it, its buttons at the card's corner; they
+            shared one row with the chips, which then read as buttons too. */}
+        <div className={s.ruleHead}>
+          <h2 className={ui.rowTitle}>
+            {/* A link-styled button: the shared row title only styles links. */}
+            <button type="button" className={s.rowTitle} onClick={onEdit}>
+              {d.name}
+            </button>
+          </h2>
+          <span className={s.rowChips}>
             <Chip tone={d.action === "add" ? "warn" : "info"}>
               {d.action === "add" ? "Adds automatically" : "Proposes"}
             </Chip>
             {!d.enabled && <Chip tone="neutral">Disabled</Chip>}
-            {/* Edit and Delete wrap together: one by one, Delete ended alone on a phone's line. */}
-            <span className={s.ruleButtons}>
-              <Button size="sm" onClick={onEdit} aria-label={`Edit ${d.name}`}>
-                Edit
-              </Button>
-              <Confirm
-                trigger={
-                  <Button size="sm" variant="danger" aria-label={`Delete ${d.name}`}>
-                    Delete
-                  </Button>
-                }
-                title={`Delete “${d.name}”?`}
-                description={`What it matched stays as it is; nothing in ${d.kind === "radarr" ? "Radarr" : "Sonarr"} changes.`}
-                confirmLabel="Delete rule"
-                onConfirm={() => del.mutateAsync(rule.id)}
-              />
-            </span>
-          </div>
+          </span>
+          {/* Edit and Delete wrap together: one by one, Delete ended alone on a phone's line. */}
+          <span className={s.ruleButtons}>
+            <Button size="sm" onClick={onEdit} aria-label={`Edit ${d.name}`}>
+              Edit
+            </Button>
+            <Confirm
+              trigger={
+                <Button size="sm" variant="danger" aria-label={`Delete ${d.name}`}>
+                  Delete
+                </Button>
+              }
+              title={`Delete “${d.name}”?`}
+              description={`What it matched stays as it is; nothing in ${d.kind === "radarr" ? "Radarr" : "Sonarr"} changes.`}
+              confirmLabel="Delete rule"
+              onConfirm={() => del.mutateAsync(rule.id)}
+            />
+          </span>
         </div>
+        <span className={ui.hint}>
+          Order {rule.position} ·{" "}
+          {d.catalog === "anime"
+            ? (d.kind === "radarr" ? ["MOVIE"] : d.match.formats)
+                .map((f) => FORMAT_LABEL[f] ?? f)
+                .join(", ")
+            : d.catalog === "series"
+              ? "Series"
+              : "Movies"}
+          {d.match.countries.length > 0 && ` · ${d.match.countries.join(", ")}`}
+          {d.match.min_popularity > 0 &&
+            ` · ≥ ${formatCount(d.match.min_popularity)}${d.catalog === "anime" ? " AniList users" : ""}`}{" "}
+          → {instanceName} {d[d.kind].root_folder}
+        </span>
       </Card>
     </li>
   );

@@ -38,3 +38,9 @@
   font-size: var(--fs-lg);
   overflow-wrap: anywhere;
 }
+
+/* Words where a tile has a figure: a step smaller, so they stay on the figure's one line. */
+.worded {
+  font-size: var(--fs-xl);
+  white-space: nowrap;
+}

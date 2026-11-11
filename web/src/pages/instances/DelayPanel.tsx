@@ -66,7 +66,14 @@ export function DelayPanel({ inst }: { inst: Instance }) {
           {p.tags.map((t) => (
             <li key={t.label}>
               {t.label} ({t.target}):{" "}
-              {t.covered ? <Chip tone="ok">Covered</Chip> : <span>not covered, {t.why_not}</span>}
+              {t.covered ? (
+                <Chip tone="ok">Covered</Chip>
+              ) : (
+                // The row that needs a look is marked like the ones that do not.
+                <>
+                  <Chip tone="warn">Not covered</Chip> {t.why_not}
+                </>
+              )}
             </li>
           ))}
         </ul>

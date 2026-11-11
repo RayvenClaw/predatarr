@@ -113,22 +113,32 @@ function Providers({ status }: { status: Status }) {
                     <th scope="col" className={ui.num}>
                       Idle
                     </th>
-                    <th scope="col" className={ui.num}>
-                      Asked to try later
-                    </th>
-                    <th scope="col" className={ui.num}>
-                      Connections opened
-                    </th>
-                    <th scope="col" className={ui.num}>
-                      Failed to open
-                    </th>
-                    <th
-                      scope="col"
-                      className={ui.num}
-                      title="Connections that broke while a read used them, and were closed."
-                    >
-                      Broke in use
-                    </th>
+                    {/* Short enough for one line each: spelled out they wrapped to three and made
+                        the heading row twice as tall as the rows. The whole name is the tooltip,
+                        the accessible name and a phone card's label. */}
+                    {(
+                      [
+                        ["Try later", "Asked to try later", undefined],
+                        ["Opened", "Connections opened", undefined],
+                        ["Failed", "Failed to open", undefined],
+                        [
+                          "Broke",
+                          "Broke in use",
+                          "Connections that broke while a read used them, and were closed.",
+                        ],
+                      ] as const
+                    ).map(([short, long, more]) => (
+                      <th
+                        key={short}
+                        scope="col"
+                        className={ui.num}
+                        title={more ?? long}
+                        aria-label={long}
+                        data-long={long}
+                      >
+                        {short}
+                      </th>
+                    ))}
                     <th scope="col">Data this period</th>
                     <th scope="col">Last problem</th>
                   </tr>

@@ -22,6 +22,12 @@
   align-items: start;
 }
 
+/* A heading and the sentence under it head the fields; in a column of their own they read as
+   one more field. */
+.general > :is(h2, p) {
+  grid-column: 1 / -1;
+}
+
 /* Apart, or each box's explanation reads as the heading of the box under it. */
 .cutoff {
   grid-column: 1 / -1;

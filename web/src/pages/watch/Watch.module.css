@@ -277,6 +277,12 @@
   max-width: 28rem;
 }
 
+/* In a dialog the form is as wide as the dialog: capped, its fields ended short of the buttons
+   under them. */
+dialog .password {
+  max-width: none;
+}
+
 .waitNote {
   display: block;
 }

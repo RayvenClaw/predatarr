@@ -107,7 +107,7 @@ describe("Proxies card", () => {
       password: "hunter2",
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add proxy" }));
-    expect(await screen.findByRole("cell", { name: "VPN gateway" })).toBeTruthy();
+    expect(await screen.findByRole("cell", { name: /^VPN gateway/ })).toBeTruthy();
     expect(screen.getByRole("cell", { name: "2 indexers" })).toBeTruthy();
     expect(api.find("POST", "/proxies")[0]?.body).toMatchObject({ name: "VPN gateway" });
   });

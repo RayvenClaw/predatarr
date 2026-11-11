@@ -154,7 +154,10 @@
 }
 
 .chipIcon {
+  /* A slot as wide as the widest mark: a bare "!" otherwise sits glued to the word after it. */
+  min-width: 0.9em;
   font-size: 0.85em;
+  text-align: center;
 }
 
 .chipWrap {
@@ -438,6 +441,14 @@ textarea.input {
   font-size: var(--fs-md);
 }
 
+/* One slot for the mark, whatever glyph a banner uses ("!", a pause sign, a triangle), so the
+   sentences of stacked banners start at one edge. */
+.alert > span:first-child {
+  flex: none;
+  width: 1.125rem;
+  text-align: center;
+}
+
 .alert > :last-child {
   min-width: 0;
 }
@@ -611,6 +622,14 @@ textarea.input {
   justify-content: flex-end;
   gap: var(--sp-2);
   flex-wrap: wrap;
+}
+
+/* A phone: the buttons share the dialog's width, so a third one that wraps (Save under Cancel
+   and Test connection) fills its row instead of standing alone at one end of it. */
+@media (max-width: 479px) {
+  .dialogFooter > * {
+    flex: 1 1 auto;
+  }
 }
 
 .table {
@@ -853,7 +872,9 @@ textarea.input {
   width: 100%;
   height: 0.4rem;
   border-radius: 999px;
-  background: var(--surface-2);
+  /* A step off the card in both themes, as the hunting meters: on the dark card the track was
+     all but gone, so a bar read as a line of its own length. */
+  background: color-mix(in srgb, var(--text-muted) 16%, var(--surface-2));
   overflow: hidden;
 }
 
@@ -998,7 +1019,8 @@ textarea.input {
   min-width: 0;
 }
 
-.inline select {
+.inline select,
+.inlineWrap select {
   width: auto;
   min-height: var(--control-h-sm);
   font-size: var(--fs-sm);
@@ -1513,4 +1535,26 @@ textarea.input {
    column pushed an eleven-column table past its card. The numbers themselves stay whole. */
 .table thead th.num {
   white-space: normal;
+}
+
+/* Words after a column of numbers: apart from them, or "5 days" and "Daily search limit" read as
+   one phrase across the two columns. */
+.table :is(th, td).num + :is(th, td):not(.num) {
+  padding-left: var(--sp-5);
+}
+
+/* A short value that must not break: a quality name, an instance. */
+.nowrap {
+  white-space: nowrap;
+}
+
+/* A menu of plain commands needs no gutter for a tick: its words start at the menu's edge. */
+.menu:not(:has([aria-checked])) > .menuItem {
+  padding-left: var(--sp-3);
+}
+
+/* Over a grid of filters the search takes the row: capped, it stood alone at a third of it. */
+.search:has(+ .filterGrid) {
+  flex-basis: 100%;
+  max-width: none;
 }
