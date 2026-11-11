@@ -52,6 +52,12 @@
   align-self: start;
 }
 
+/* A shared row is as tall as the fuller card's section; the other card's section keeps its own
+   height at the row's top, instead of stretching its notices over the difference. */
+.instance > * {
+  align-self: start;
+}
+
 .instance > .footer {
   align-self: end;
 }
@@ -336,4 +342,22 @@
 .hunting {
   padding-top: var(--sp-3);
   border-top: 1px solid var(--border);
+}
+
+/* Needs attention: one problem per row, its severity in a column of its own so the sentences
+ * start on one line whatever the chip says. */
+.problems {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.problems > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
 }

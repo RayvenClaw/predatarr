@@ -316,12 +316,18 @@ export function BazarrCard({ inst }: { inst: Instance }) {
               <dd>{usedFor ? "yes" : "no"}</dd>
             </dl>
             <div className={ui.actions}>
-              <Button onClick={() => setEditing(true)}>Edit</Button>
-              <Button busy={test.isPending} onClick={() => test.mutate()}>
+              <Button size="sm" onClick={() => setEditing(true)}>
+                Edit
+              </Button>
+              <Button size="sm" busy={test.isPending} onClick={() => test.mutate()}>
                 Test connection
               </Button>
               <Confirm
-                trigger={<Button variant="danger">Remove</Button>}
+                trigger={
+                  <Button size="sm" variant="danger">
+                    Remove
+                  </Button>
+                }
                 title="Remove the Bazarr connection?"
                 description={
                   usedFor
@@ -359,7 +365,9 @@ export function BazarrCard({ inst }: { inst: Instance }) {
           </>
         ) : (
           <div className={ui.actions}>
-            <Button onClick={() => setEditing(true)}>Connect Bazarr</Button>
+            <Button size="sm" onClick={() => setEditing(true)}>
+              Connect Bazarr
+            </Button>
           </div>
         )}
       </div>

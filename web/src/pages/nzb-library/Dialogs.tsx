@@ -79,7 +79,9 @@ export function NameDialog({
       }
     >
       <form id={formId} onSubmit={submit}>
-        <Field label={label} error={error}>
+        {/* An empty new name is not a mistake yet: the disabled button says enough until the
+            user has typed. */}
+        <Field label={label} error={!text && name === initial ? undefined : error}>
           {(props) => (
             <input
               {...props}

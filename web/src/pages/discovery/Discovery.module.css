@@ -9,8 +9,7 @@
 .statusText,
 .statusActions {
   display: flex;
-  /* The checkbox label has a hint under it: line up on its first line, not its middle. */
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-3);
   flex-wrap: wrap;
 }
@@ -325,8 +324,8 @@
   padding-left: var(--sp-5);
 }
 
-/* The sources table sits in the narrow side column: three short columns fit without the
-   sideways scroll a wide table gets (the class is doubled to outrank `.tableWrap > .table`). */
+/* The sources table has three short columns: they fit without the sideways scroll a wide table
+   gets (the class is doubled to outrank `.tableWrap > .table`). */
 .sources.sources > table {
   min-width: 0;
 }

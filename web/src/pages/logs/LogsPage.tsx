@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
+import { Menu, MenuItem } from "../../components/Menu";
 import { Segmented } from "../../components/RangePicker";
 import { SearchBox } from "../../components/SearchBox";
 import {
@@ -337,21 +338,27 @@ function Downloads({ level, q, stored }: { level: Level; q: string; stored: bool
       saveFile(file.blob, file.name ?? "predatarr-logs.ndjson");
     },
   });
-  const button = (source: "memory" | "stored", label: string) => (
-    <Button
-      size="sm"
-      variant="ghost"
-      busy={download.isPending && download.variables === source}
-      disabled={download.isPending}
-      onClick={() => download.mutate(source)}
-    >
-      {label}
-    </Button>
-  );
+  // The live view has two files to offer, so they share one menu; the stored view has one.
   return (
     <>
-      {stored ? button("stored", "Download") : button("memory", "Download")}
-      {!stored && button("stored", "Download stored warnings")}
+      {stored ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          busy={download.isPending}
+          onClick={() => download.mutate("stored")}
+        >
+          Download
+        </Button>
+      ) : (
+        <Menu
+          align="end"
+          button={{ size: "sm", variant: "ghost", busy: download.isPending, children: "Download" }}
+        >
+          <MenuItem onSelect={() => download.mutate("memory")}>The lines shown here</MenuItem>
+          <MenuItem onSelect={() => download.mutate("stored")}>Stored warnings</MenuItem>
+        </Menu>
+      )}
       <ErrorText error={download.error} />
     </>
   );

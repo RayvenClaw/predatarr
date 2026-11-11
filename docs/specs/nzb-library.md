@@ -187,7 +187,7 @@ a saved NZB says nothing about that until someone plays it.
   questions go unanswered than answered (providers down) there is no verdict and nothing is stored.
   Only one check runs at a time.
 - **On demand:** `POST /api/v1/nzb-library/{id}/check` answers the entry with `availability`,
-  `checked_at`, `checked_articles` and `missing_articles`. The library has a Check button per row.
+  `checked_at`, `checked_articles` and `missing_articles`. Each row's More menu has "Check it is still there".
 - **Periodic:** the setting *Check saved NZBs every … days* (Settings, Usenet; 0 = off, the default; up
   to 365). Every five minutes one entry is checked, the one checked longest ago (never-checked first),
   if its last check is older than the setting. So a library of 300 entries is gone through in about a

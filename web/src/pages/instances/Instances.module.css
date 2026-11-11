@@ -182,13 +182,22 @@
     grid-template-columns: 1.5rem minmax(0, 1fr);
   }
 
-  .override > :nth-child(3) {
-    display: none;
+  /* Stacked beside the number: tag (and series type), an arrow down, target. Without the arrow
+     two like selects stood on top of each other and nothing said which was which. By class, not
+     by place: a Sonarr rule has one select more. */
+  .override > :not(.order) {
+    grid-column: 2;
   }
 
-  .override > :nth-child(4),
-  .override > :nth-child(5) {
-    grid-column: 2;
+  .arrow {
+    justify-self: start;
+    margin-inline-start: var(--sp-3);
+    line-height: 1;
+    transform: rotate(90deg);
+  }
+
+  .rowButtons {
+    justify-self: end;
   }
 }
 

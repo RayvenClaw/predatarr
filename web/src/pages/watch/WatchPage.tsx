@@ -7,6 +7,7 @@ import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent } from "r
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import {
+  Alert,
   buttonClass,
   Button,
   Card,
@@ -709,10 +710,13 @@ export function WatchPage({
         }
       />
       {info?.download_stopped && (
-        <p role="alert" className={s.banner}>
-          The download stopped: your providers could not deliver part of this video, so the file is
-          incomplete. Save the NZB to fetch it with a downloader that can repair it.
-        </p>
+        <Alert role="alert">
+          <strong>The download stopped</strong>
+          <span>
+            Your providers could not deliver part of this video, so the file is incomplete. Save the
+            NZB to fetch it with a downloader that can repair it.
+          </span>
+        </Alert>
       )}
       {frameError != null && <ErrorText error={frameError} />}
       {body}

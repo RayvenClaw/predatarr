@@ -45,6 +45,17 @@ dialog .form {
   white-space: nowrap;
 }
 
+/* A job's name gives way first: with its times kept whole, one long word in it pushed "Run now"
+   out of the card. */
+td.job {
+  overflow-wrap: anywhere;
+}
+
+/* A sentence of status, then what can be done about it. */
+p + .actions {
+  margin-top: var(--sp-3);
+}
+
 .backups {
   display: grid;
   gap: var(--sp-4);

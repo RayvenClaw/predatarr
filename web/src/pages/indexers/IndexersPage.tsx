@@ -17,6 +17,7 @@ import {
 } from "../../components/ui";
 import { Sparkline } from "../../components/Sparkline";
 import { formatCount, plural } from "../../lib/format";
+import { cx } from "../../components/ui";
 import { IndexerForm } from "./IndexerForm";
 import { BulkBar, bulkText, inTurns, testStored, TestResult, type TestState } from "./bulk";
 import { LinkDialog } from "./LinkDialog";
@@ -37,6 +38,7 @@ function WeekLine({ week }: { week: IndexerStats }) {
   const busy = week.queries + week.cache_hits + week.searches_failed > 0;
   return (
     <span className={s.week}>
+      <span className={ui.hint}>{text}</span>
       {busy && (
         <Sparkline
           label="Per day: queried, solid; from the cache, dashed; failed, dotted"
@@ -47,7 +49,6 @@ function WeekLine({ week }: { week: IndexerStats }) {
           ]}
         />
       )}
-      <span className={ui.hint}>{text}</span>
     </span>
   );
 }
@@ -90,7 +91,9 @@ function IndexerRow({
   return (
     <li>
       <Card>
-        <div className={ui.row}>
+        {/* Name and state left, the actions always top right: beside the facts they sat at mid
+            height in one card and under the text in the next, wherever a long line pushed them. */}
+        <div className={s.head}>
           <div className={ui.rowMain}>
             <span className={s.pick}>
               <input
@@ -106,36 +109,6 @@ function IndexerRow({
               <HealthChip ix={ix} />
               <span className={ui.hint}>Used by {plural(used, "instance")}</span>
             </span>
-            <span className={ui.hint}>{ix.base_url}</span>
-            {/* Not a live region: the page polls, and every minute "Retrying in 5 minutes" turns
-                into "in 4 minutes", which would be read out again for each backed-off indexer. */}
-            <HealthProblem ix={ix} />
-            <LimitNote ix={ix} onForget={() => forget.mutate()} forgetting={forget.isPending} />
-            <span className={ui.hint}>
-              {usageText(ix)}
-              {ix.proxy_id != null ? " · through a proxy" : ""}
-            </span>
-            {week && <WeekLine week={week} />}
-            <TestResult result={test} />
-            {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
-            {ix.cache_max_age_minutes != null && (
-              <span className={ui.hint}>
-                Cached answers served up to {ix.cache_max_age_minutes} min old
-              </span>
-            )}
-            {ix.rss_prefetch_minutes != null && (
-              <span className={ui.hint}>
-                RSS fetched every {ix.rss_prefetch_minutes} min ·{" "}
-                {ix.rss_feeds
-                  ? `${plural(ix.rss_feeds, "feed")} polled`
-                  : "no instance polls it yet"}
-              </span>
-            )}
-            {ix.last_ok_at && (
-              <span className={ui.hint}>
-                Last answered <RelTime at={ix.last_ok_at} />
-              </span>
-            )}
           </div>
           <div className={s.actions}>
             <Button
@@ -163,6 +136,36 @@ function IndexerRow({
               onConfirm={() => remove.mutateAsync()}
             />
           </div>
+        </div>
+        <div className={cx(ui.rowMain, s.facts)}>
+          <span className={ui.hint}>{ix.base_url}</span>
+          {/* Not a live region: the page polls, and every minute "Retrying in 5 minutes" turns
+                into "in 4 minutes", which would be read out again for each backed-off indexer. */}
+          <HealthProblem ix={ix} />
+          <LimitNote ix={ix} onForget={() => forget.mutate()} forgetting={forget.isPending} />
+          <span className={ui.hint}>
+            {usageText(ix)}
+            {ix.proxy_id != null ? " · through a proxy" : ""}
+          </span>
+          {week && <WeekLine week={week} />}
+          <TestResult result={test} />
+          {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
+          {ix.cache_max_age_minutes != null && (
+            <span className={ui.hint}>
+              Cached answers served up to {ix.cache_max_age_minutes} min old
+            </span>
+          )}
+          {ix.rss_prefetch_minutes != null && (
+            <span className={ui.hint}>
+              RSS fetched every {ix.rss_prefetch_minutes} min ·{" "}
+              {ix.rss_feeds ? `${plural(ix.rss_feeds, "feed")} polled` : "no instance polls it yet"}
+            </span>
+          )}
+          {ix.last_ok_at && (
+            <span className={ui.hint}>
+              Last answered <RelTime at={ix.last_ok_at} />
+            </span>
+          )}
         </div>
       </Card>
     </li>

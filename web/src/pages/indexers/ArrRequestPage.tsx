@@ -284,7 +284,7 @@ export function ArrRequestPage() {
       {d.skipped.length > 0 && (
         <Card className={s.section}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>Not asked</h2>
-          <ul className={s.section} aria-label="Indexers not asked">
+          <ul className={cx(s.section, s.list)} aria-label="Indexers not asked">
             {d.skipped.map((k) => (
               <li key={k.indexer_id}>
                 <strong>{k.indexer_name ?? "A deleted indexer"}</strong>:{" "}

@@ -87,6 +87,13 @@
   box-shadow: none;
 }
 
+/* Without a frame only the colour says "press me": in the text colour a worded ghost button read
+   as a bold label. An icon is a control by its shape and keeps the text colour, and so does the
+   shell's own chrome (`quiet`: Menu, theme, Sign out), which its place explains. */
+.ghost:not(.iconButton, .quiet, :disabled, [aria-disabled="true"]) {
+  color: var(--accent-text);
+}
+
 .ghost:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: transparent;
 }
@@ -238,6 +245,27 @@
   font-size: var(--fs-md);
 }
 
+/* A file field: the browser's own grey button inside the frame, redrawn as a small button of
+   ours with the file's name beside it. */
+.input[type="file"] {
+  padding: var(--sp-1);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.input[type="file"]::file-selector-button {
+  min-height: var(--control-h-sm);
+  margin-inline-end: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
 .input::placeholder {
   color: color-mix(in srgb, var(--text-muted) 80%, transparent);
 }
@@ -313,6 +341,11 @@ textarea.input {
   height: 1rem;
   accent-color: var(--accent);
   flex: none;
+}
+
+/* A checkbox's explanation starts under its label, not under the box. */
+.check + .hint {
+  padding-inline-start: calc(1rem + var(--sp-2));
 }
 
 .spinner {
@@ -609,13 +642,27 @@ textarea.input {
   background: var(--surface-2);
 }
 
+/* A row's one button (Revoke, Manage, Run now) stands at the table's right edge, under the
+   card's own button, whatever the widths of the columns before it. */
+@media (min-width: 640px) {
+  .table tbody td:last-child:has(> button:first-child) {
+    width: 1%;
+    text-align: right;
+    white-space: nowrap;
+  }
+}
+
 .table tbody tr:hover > * {
   background: color-mix(in srgb, var(--surface-hover) 55%, transparent);
 }
 
+/* A row's heading is a value of that row: the size and spacing of its cells, not of the
+   column headings. */
 .table tbody th {
   color: var(--text);
+  font-size: inherit;
   font-weight: 500;
+  letter-spacing: normal;
 }
 
 .tableWrap {
@@ -693,6 +740,8 @@ textarea.input {
     width: 8rem;
     margin-left: -8.5rem;
     color: var(--text-muted);
+    /* The label is the column's heading, whatever face its value is set in. */
+    font-family: var(--font);
     font-size: var(--fs-sm);
     font-weight: 400;
   }
@@ -707,6 +756,11 @@ textarea.input {
     float: none;
     width: auto;
     margin-left: 0;
+  }
+
+  /* A label with nothing beside it (no test result yet) is left out of the card. */
+  .tableCards td[data-empty] {
+    display: none;
   }
 
   /* Values start at one edge in a card; a column of digits is gone. Two classes, so this
@@ -995,6 +1049,8 @@ textarea.input {
 .relTime {
   /* Holds its visually hidden exact time, which would otherwise escape a scrolling table. */
   position: relative;
+  /* "in 2 months" is one thing: a narrow column broke it after the number. */
+  white-space: nowrap;
 }
 
 /* Dropdown menus (Menu.tsx): fixed beside their button, placed by script. */

@@ -332,3 +332,13 @@ textarea:focus-visible {
     transparent
   );
 }
+
+/* A plain list: its marks muted and just inside the text's edge, not the browser's 40px in. */
+ul,
+ol {
+  padding-inline-start: 1.25rem;
+}
+
+::marker {
+  color: var(--text-muted);
+}

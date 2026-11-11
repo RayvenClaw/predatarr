@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Table } from "./ui";
 
-function Sample({ extra = false }: { extra?: boolean }) {
+function Sample({ extra = false, blank = false }: { extra?: boolean; blank?: boolean }) {
   return (
     <Table aria-label="Sessions">
       <thead>
@@ -25,7 +25,7 @@ function Sample({ extra = false }: { extra?: boolean }) {
         {extra && (
           <tr>
             <td>guest</td>
-            <td>never</td>
+            <td>{blank ? <span /> : "never"}</td>
             <td />
           </tr>
         )}
@@ -60,5 +60,20 @@ describe("Table", () => {
     const { rerender } = render(<Sample />);
     rerender(<Sample extra />);
     await waitFor(() => expect(screen.getByText("guest").getAttribute("data-label")).toBe("User"));
+  });
+
+  it("marks a labelled cell with nothing in it, which a phone's card leaves out", async () => {
+    const { rerender } = render(<Sample />);
+    expect(screen.getByText("today").hasAttribute("data-empty")).toBe(false);
+    rerender(<Sample extra />);
+    await waitFor(() => expect(screen.getByText("guest").getAttribute("data-label")).toBe("User"));
+    const blank = screen.getByText("never").closest("tr")?.cells[1];
+    expect(blank?.hasAttribute("data-empty")).toBe(false);
+    rerender(<Sample extra blank />);
+    await waitFor(() => expect(blank?.hasAttribute("data-empty")).toBe(true));
+    // A cell that holds only a control is not empty, and one without a label has no card line.
+    expect(
+      screen.getByRole("button", { name: "Revoke" }).closest("td")?.hasAttribute("data-empty"),
+    ).toBe(false);
   });
 });

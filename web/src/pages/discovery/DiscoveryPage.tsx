@@ -276,9 +276,14 @@ function SourcesCard() {
                   </td>
                   <td>
                     {h.last_error ? (
-                      // Wraps: the side column has no room for a sideways scroll.
+                      // Wraps: a long reason must not push the table sideways on a phone.
                       <Chip tone={failing ? "danger" : "neutral"} wrap>
-                        {label(SOURCE_ERROR_LABEL, h.last_error)} · <RelTime at={h.last_error_at} />
+                        {/* One run of text: loose in the chip's flex box, the reason, the dot
+                            and the time stood as three columns. */}
+                        <span>
+                          {label(SOURCE_ERROR_LABEL, h.last_error)} ·{" "}
+                          <RelTime at={h.last_error_at} />
+                        </span>
                       </Chip>
                     ) : (
                       NO_VALUE
@@ -450,13 +455,15 @@ export function DiscoveryPage() {
               })}
             </>
           )}
+          {/* Under the rules, where its three columns have room: in the side column every cell
+              wrapped and the page ran twice as long on the right as on the left. */}
+          <SourcesCard />
         </div>
         <div className={s.aside}>
           {settings.data && <SettingsCard settings={settings.data} />}
           {settings.isError && (
             <ErrorState error={settings.error} onRetry={() => void settings.refetch()} />
           )}
-          <SourcesCard />
         </div>
       </div>
       {editing !== null && (

@@ -57,6 +57,15 @@
   font-size: var(--fs-sm);
 }
 
+/* A phone: always a line of its own at the left, not at the right in one card and beside a chip
+   in the next, wherever the heading's wrap left it. */
+@media (max-width: 639px) {
+  .when {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
 /* Dotted release names and the *arr's paths have no break opportunity: without this one
    long name widens the grid past a phone's screen. */
 .files {
@@ -109,7 +118,8 @@
 }
 
 .qScroller {
-  --qcols: 11rem minmax(14rem, 2.6fr) minmax(6rem, 0.7fr) minmax(12rem, 1.7fr) 7.5rem 9rem;
+  /* The minimums add up to the rows' min-width, which fits beside the sidebar at 1280 px. */
+  --qcols: 9rem minmax(14rem, 2.6fr) minmax(6rem, 0.7fr) minmax(12rem, 1.7fr) 7rem 10.5rem;
 
   max-height: min(70vh, 44rem);
   overflow: auto;
@@ -121,7 +131,7 @@
 .qRow {
   display: grid;
   grid-template-columns: var(--qcols);
-  min-width: 54rem;
+  min-width: 58.5rem;
   align-items: center;
 }
 
@@ -139,7 +149,7 @@
 
 .qBody {
   position: relative;
-  min-width: 54rem;
+  min-width: 58.5rem;
 }
 
 .qRow {

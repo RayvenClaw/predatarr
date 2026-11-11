@@ -45,17 +45,20 @@ export function SystemDetails({ status }: { status: Status }) {
         )}
         <dt>Database check</dt>
         <dd>
-          {status.integrity_running
-            ? "Running now"
-            : integrity
-              ? `${integrity.ok ? "No damage found" : "Damage found"}, ${formatRelative(integrity.ran_at)}`
-              : "Not run yet"}{" "}
-          <Button
-            onClick={() => check.mutate()}
-            disabled={check.isPending || status.integrity_running}
-          >
-            Check now
-          </Button>
+          <span className={ui.actions}>
+            {status.integrity_running
+              ? "Running now"
+              : integrity
+                ? `${integrity.ok ? "No damage found" : "Damage found"}, ${formatRelative(integrity.ran_at)}`
+                : "Not run yet"}
+            <Button
+              size="sm"
+              onClick={() => check.mutate()}
+              disabled={check.isPending || status.integrity_running}
+            >
+              Check now
+            </Button>
+          </span>
           {integrity && !integrity.ok && (
             <ul>
               {integrity.messages.map((m) => (
@@ -96,15 +99,20 @@ export function SystemDetails({ status }: { status: Status }) {
           <tbody>
             {status.jobs.map((j) => (
               <tr key={j.id}>
-                <td>
+                <td className={s.job}>
                   {j.title}
                   {j.subject && ` · ${j.subject}`}
                 </td>
-                <td title={j.last_run_at ? formatDateTime(j.last_run_at) : undefined}>
+                <td
+                  className={s.nowrap}
+                  title={j.last_run_at ? formatDateTime(j.last_run_at) : undefined}
+                >
                   {j.last_run_at ? formatRelative(j.last_run_at) : "—"}
                 </td>
                 <td>{result(j)}</td>
-                <td>{j.next_run_at ? formatRelative(j.next_run_at, undefined, true) : "—"}</td>
+                <td className={s.nowrap}>
+                  {j.next_run_at ? formatRelative(j.next_run_at, undefined, true) : "—"}
+                </td>
                 <td>
                   {j.can_run && (
                     <Button
@@ -161,26 +169,28 @@ function LogLevel() {
     <dl className={s.facts}>
       <dt>Log level</dt>
       <dd>
-        <label className={ui.inline}>
-          <span className="visually-hidden">Log level</span>
-          <Select
-            value={LEVELS.includes(d.filter) ? d.filter : "custom"}
-            disabled={set.isPending}
-            onChange={(e) => set.mutate(e.target.value)}
-          >
-            {!LEVELS.includes(d.filter) && <option value="custom">{d.filter}</option>}
-            {LEVELS.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </Select>
-        </label>{" "}
-        {d.changed && (
-          <Button onClick={() => set.mutate(null)} disabled={set.isPending}>
-            Back to {d.default}
-          </Button>
-        )}
+        <div className={ui.actions}>
+          <label className={ui.inline}>
+            <span className="visually-hidden">Log level</span>
+            <Select
+              value={LEVELS.includes(d.filter) ? d.filter : "custom"}
+              disabled={set.isPending}
+              onChange={(e) => set.mutate(e.target.value)}
+            >
+              {!LEVELS.includes(d.filter) && <option value="custom">{d.filter}</option>}
+              {LEVELS.map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </Select>
+          </label>
+          {d.changed && (
+            <Button onClick={() => set.mutate(null)} disabled={set.isPending}>
+              Back to {d.default}
+            </Button>
+          )}
+        </div>
         <p className={ui.hint}>Changes now, and returns to {d.default} when predatarr restarts.</p>
         <ErrorText error={set.error} />
       </dd>

@@ -902,12 +902,16 @@ describe("log download", () => {
     mockApi({ "GET /logs": serve([line(1)]) });
     const { asked, saved } = captureDownloads(logFile);
     renderLogs("/logs?level=warn&q=auth");
-    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    const pick = async (item: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: item }));
+    };
+    await pick("The lines shown here");
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(asked[0]?.search).toBe("?level=warn&q=auth");
     expect(saved[0]?.name).toBe("predatarr-logs-20261105T010203.ndjson");
     expect(await saved[0]?.blob?.text()).toBe('{"msg":"x"}\n');
-    fireEvent.click(screen.getByRole("button", { name: "Download stored warnings" }));
+    await pick("Stored warnings");
     await waitFor(() => expect(saved).toHaveLength(2));
     expect(asked[1]?.search).toBe("?source=stored&level=warn&q=auth");
   });
@@ -916,7 +920,8 @@ describe("log download", () => {
     mockApi({ "GET /logs": serve([line(1)]) });
     const { asked, saved } = captureDownloads(logFile);
     renderLogs("/logs?level=error");
-    fireEvent.click(await screen.findByRole("button", { name: "Download stored warnings" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stored warnings" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(asked[0]?.search).toBe("?source=stored&level=error");
   });
@@ -928,7 +933,7 @@ describe("log download", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Download" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(asked[0]?.search).toBe("?source=stored&level=warn&q=auth");
-    expect(screen.queryByRole("button", { name: "Download stored warnings" })).toBeNull();
+    expect(screen.queryByRole("menuitem")).toBeNull();
   });
 
   it("shows why instead of saving an error answer or a sign-in page", async () => {
@@ -948,8 +953,10 @@ describe("log download", () => {
     );
     renderLogs("/logs?level=warn");
     fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "The lines shown here" }));
     expect(await screen.findByText("Sign in again.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Download stored warnings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Stored warnings" }));
     expect(await screen.findByText(/The answer was not a log file/)).toBeTruthy();
     expect(saved).toHaveLength(0);
   });

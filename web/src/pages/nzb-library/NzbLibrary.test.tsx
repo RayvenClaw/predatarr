@@ -8,6 +8,12 @@ import { takes } from "./dnd";
 import { fits, pathTo, subtree, arrange, type NzbEntry, type NzbFolder } from "./model";
 import { NzbLibraryPage } from "./NzbLibraryPage";
 
+/** Picks one of a row's actions from its More menu. */
+async function pick(user: ReturnType<typeof userEvent.setup>, name: string, item: string) {
+  await user.click(await screen.findByRole("button", { name: `More actions for ${name}` }));
+  await user.click(screen.getByRole("menuitem", { name: item }));
+}
+
 // jsdom has no canvas: image.test.ts covers the encoding, this file what the page does with it.
 vi.mock("./image", async (real) => ({
   ...(await real<typeof import("./image")>()),
@@ -282,7 +288,7 @@ describe("the NZB Library's folders", () => {
       "GET /nzb-library": { status: 200, body: [entry()] },
       "POST /nzb-library/{id}/move": { status: 200, body: entry({ folder_id: 3 }) },
     });
-    await user.click(await screen.findByRole("button", { name: `Move ${entry().name}` }));
+    await pick(user, entry().name, "Move…");
     const dialog = screen.getByRole("dialog");
     await user.selectOptions(
       within(dialog).getByRole("combobox", { name: "Move to" }),
@@ -523,7 +529,7 @@ describe("the NZB Library page", () => {
         return { status: 200, body: entry({ name }) };
       },
     });
-    await user.click(await screen.findByRole("button", { name: `Rename ${name}` }));
+    await pick(user, name, "Rename…");
     const dialog = screen.getByRole("dialog");
     const input = within(dialog).getByRole("textbox", { name: "Name" });
     await user.clear(input);
@@ -547,7 +553,7 @@ describe("the NZB Library page", () => {
         return { status: 204 };
       },
     });
-    await user.click(await screen.findByRole("button", { name: `Delete ${entry().name}` }));
+    await pick(user, entry().name, "Delete…");
     expect(api.find("DELETE", "/nzb-library/1")).toHaveLength(0);
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }),
@@ -563,7 +569,7 @@ describe("the NZB Library page", () => {
       "GET /nzb-library": () => ({ status: 200, body }),
       "DELETE /nzb-library/{id}": { status: 404, body: apiError("not_found", "Not found.") },
     });
-    await user.click(await screen.findByRole("button", { name: `Delete ${entry().name}` }));
+    await pick(user, entry().name, "Delete…");
     body = [];
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }),
@@ -577,7 +583,7 @@ describe("the NZB Library page", () => {
       "GET /nzb-library": { status: 200, body: [entry()] },
       "PATCH /nzb-library/{id}": { status: 200, body: entry() },
     });
-    await user.click(await screen.findByRole("button", { name: `Rename ${entry().name}` }));
+    await pick(user, entry().name, "Rename…");
     const dialog = screen.getByRole("dialog");
     const input = within(dialog).getByRole("textbox", { name: "Name" });
     // 200 emoji are 400 UTF-16 units but 200 characters, which the server takes.
@@ -592,7 +598,7 @@ describe("the NZB Library page", () => {
   it("says when a name is too long", async () => {
     const user = userEvent.setup();
     const api = page({ "GET /nzb-library": { status: 200, body: [entry()] } });
-    await user.click(await screen.findByRole("button", { name: `Rename ${entry().name}` }));
+    await pick(user, entry().name, "Rename…");
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), {
       target: { value: "a".repeat(256) },
@@ -611,7 +617,7 @@ describe("the NZB Library page", () => {
       "GET /nzb-library": () => ({ status: 200, body }),
       "PATCH /nzb-library/{id}": { status: 404, body: apiError("not_found", "Not found.") },
     });
-    await user.click(await screen.findByRole("button", { name: `Rename ${entry().name}` }));
+    await pick(user, entry().name, "Rename…");
     body = [];
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "x");
@@ -685,7 +691,7 @@ describe("what was watched", () => {
       "GET /nzb-library": { status: 200, body: [entry()] },
       "PUT /nzb-library/{id}/watched": { status: 204 },
     });
-    await user.click(await screen.findByRole("button", { name: `Mark watched ${entry().name}` }));
+    await pick(user, entry().name, "Mark watched");
     await waitFor(() => expect(api.find("PUT", "/nzb-library/1/watched")).toHaveLength(1));
     expect(api.find("PUT", "/nzb-library/1/watched")[0]?.body).toEqual({ watched: true });
   });
@@ -701,10 +707,13 @@ describe("the Watched toggle", () => {
           answer = r;
         }),
     });
-    const button = await screen.findByRole("button", { name: `Mark watched ${entry().name}` });
-    fireEvent.click(button);
+    const user = userEvent.setup();
+    await pick(user, entry().name, "Mark watched");
+    const button = screen.getByRole("button", { name: `More actions for ${entry().name}` });
     await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
+    // While it runs the menu stays shut, so the opposite cannot be sent on top.
     fireEvent.click(button);
+    expect(screen.queryByRole("menu")).toBeNull();
     await waitFor(() => expect(api.find("PUT", "/nzb-library/1/watched")).toHaveLength(1));
     answer({ status: 500, body: apiError("internal", "Could not save that.") });
     expect(await screen.findByText("Could not save that.")).toBeTruthy();
@@ -756,7 +765,7 @@ describe("whether a saved NZB is still on Usenet", () => {
         body: entry({ availability: "expired", checked_articles: 12, missing_articles: 12 }),
       },
     });
-    await user.click(await screen.findByRole("button", { name: `Check ${entry().name}` }));
+    await pick(user, entry().name, "Check it is still there");
     await waitFor(() => expect(api.find("POST", "/nzb-library/1/check")).toHaveLength(1));
     expect(await screen.findByText("Gone from Usenet")).toBeTruthy();
   });
@@ -910,9 +919,7 @@ describe("suggested names", () => {
         body: { items: [], recognised: 0, new_folders: 0 },
       },
     });
-    await user.click(
-      await screen.findByRole("button", { name: `Suggest a name for ${proposal.name}` }),
-    );
+    await pick(user, proposal.name, "Suggest a name…");
     expect(await screen.findByText(/Nothing to suggest/)).toBeTruthy();
     expect(api.find("POST", "/nzb-library/suggest")[0]?.body).toEqual({
       ids: [1],
@@ -929,8 +936,12 @@ describe("sending a release on", () => {
 
   it("shows no Send button until something is set up to send to", async () => {
     page({ "GET /nzb-library": { status: 200, body: [entry()] }, "GET /send-targets": targets() });
-    await screen.findByRole("button", { name: `Rename ${entry().name}` });
-    expect(screen.queryByRole("button", { name: `Send ${entry().name}` })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: `More actions for ${entry().name}` }),
+    );
+    expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Send…" })).toBeNull();
   });
 
   it("sends an entry to a download client", async () => {
@@ -950,7 +961,7 @@ describe("sending a release on", () => {
         },
       },
     });
-    await user.click(await screen.findByRole("button", { name: `Send ${entry().name}` }));
+    await pick(user, entry().name, "Send…");
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByText(/skips the \*arr/)).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Send" }));
@@ -977,7 +988,7 @@ describe("sending a release on", () => {
         },
       },
     });
-    await user.click(await screen.findByRole("button", { name: `Send ${entry().name}` }));
+    await pick(user, entry().name, "Send…");
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/skips the \*arr/)).toBeTruthy();
     expect(within(dialog).getByLabelText(/Address the \*arr reaches/)).toHaveProperty(

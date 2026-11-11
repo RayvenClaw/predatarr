@@ -5,6 +5,7 @@ import { keys } from "../../api/queries";
 import { Card, Chip, ErrorState, ui } from "../../components/ui";
 import { SYNC_ERROR_LABEL } from "../../lib/format";
 import { INDEXER_ERROR } from "../indexers/queries";
+import styles from "./Dashboard.module.css";
 
 type Problem = Schemas["Problem"];
 
@@ -90,7 +91,7 @@ export function ProblemsCard() {
       <h2 id="problems-title" className={ui.cardTitle}>
         Needs attention
       </h2>
-      <ul>
+      <ul className={styles.problems}>
         {q.data.map((p, i) => {
           const why = detail(p);
           return (
@@ -103,9 +104,11 @@ export function ProblemsCard() {
                 <Chip tone="warn" icon="⚠">
                   Warning
                 </Chip>
-              )}{" "}
-              <Link to={p.page}>{describe(p)}</Link>
-              {why && <span className={ui.hint}> {why}</span>}
+              )}
+              <span>
+                <Link to={p.page}>{describe(p)}</Link>
+                {why && <span className={ui.hint}> {why}</span>}
+              </span>
             </li>
           );
         })}

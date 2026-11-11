@@ -7,7 +7,6 @@ import { StatusChips } from "../../components/StatusChips";
 import {
   Alert,
   Button,
-  buttonClass,
   Chip,
   cx,
   Dialog,
@@ -434,9 +433,10 @@ function Body({ detail }: { detail: ItemDetail }) {
           {item.media === "episode" && item.series_arr_id != null && (
             <>
               <SeriesIgnore item={item} detail={detail} />
-              <div className={ui.actions}>
+              {/* A way to another view, not an action on this item: a link, so the buttons above
+                  stay the only buttons. */}
+              <span className={ui.hint}>
                 <Link
-                  className={buttonClass("secondary", "sm")}
                   to={`/findings?${writeFilters({
                     ...EMPTY_FILTERS,
                     instance: item.instance_id,
@@ -445,7 +445,7 @@ function Body({ detail }: { detail: ItemDetail }) {
                 >
                   All episodes of this series
                 </Link>
-              </div>
+              </span>
             </>
           )}
           <span className={ui.hint} role="status">

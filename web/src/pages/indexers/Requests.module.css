@@ -90,6 +90,14 @@
   display: grid;
 }
 
+/* A phone: two even columns, not a wrap that starts each row's figures somewhere else. */
+@media (max-width: 639px) {
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .summary dt {
   color: var(--text-muted);
   font-size: var(--fs-sm);

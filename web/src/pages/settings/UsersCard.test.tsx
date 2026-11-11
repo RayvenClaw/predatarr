@@ -39,19 +39,26 @@ function rowAt(table: HTMLElement, i: number): HTMLElement {
   return row;
 }
 
+/** Picks one of a user's actions from the row's Manage menu. */
+function pick(row: HTMLElement, item: string) {
+  fireEvent.click(within(row).getByRole("button", { name: /^Manage / }));
+  fireEvent.click(within(row).getByRole("menuitem", { name: item }));
+}
+
 describe("Users card", () => {
   it("lists users, and offers no delete for yourself", async () => {
     mockApi({ "GET /users": { status: 200, body: USERS } });
     renderPage(<UsersCard />);
     const table = await screen.findByRole("table", { name: "Users" });
     const rows = [1, 2].map((i) => rowAt(table, i));
-    expect(within(rows[0] as HTMLElement).queryByRole("button", { name: "Delete" })).toBeNull();
+    for (const row of rows) fireEvent.click(within(row).getByRole("button", { name: /^Manage / }));
+    expect(within(rows[0] as HTMLElement).queryByRole("menuitem", { name: "Delete…" })).toBeNull();
     expect(
-      within(rows[0] as HTMLElement).getByRole("button", { name: "Turn off two-factor" }),
+      within(rows[0] as HTMLElement).getByRole("menuitem", { name: "Turn off two-factor…" }),
     ).toBeTruthy();
-    expect(within(rows[1] as HTMLElement).getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByRole("menuitem", { name: "Delete…" })).toBeTruthy();
     expect(
-      within(rows[1] as HTMLElement).queryByRole("button", { name: "Turn off two-factor" }),
+      within(rows[1] as HTMLElement).queryByRole("menuitem", { name: "Turn off two-factor…" }),
     ).toBeNull();
   });
 
@@ -60,7 +67,7 @@ describe("Users card", () => {
     renderPage(<UsersCard />);
     const table = await screen.findByRole("table", { name: "Users" });
     const hint = async (row: number, want: string) => {
-      fireEvent.click(within(rowAt(table, row)).getByRole("button", { name: "Reset password" }));
+      pick(rowAt(table, row), "Reset password…");
       const dialog = await screen.findByRole("dialog");
       expect(within(dialog).getByText(want)).toBeTruthy();
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -104,7 +111,7 @@ describe("Users card", () => {
     renderPage(<UsersCard />);
     const table = await screen.findByRole("table", { name: "Users" });
     const bob = rowAt(table, 2);
-    fireEvent.click(within(bob).getByRole("button", { name: "Rename" }));
+    pick(bob, "Rename…");
     let dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "robert" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -112,7 +119,7 @@ describe("Users card", () => {
     expect(api.find("PATCH", "/users/2")[0]?.body).toEqual({ username: "robert" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    fireEvent.click(within(bob).getByRole("button", { name: "Reset password" }));
+    pick(bob, "Reset password…");
     dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Password"), {
       target: { value: "another long password" },
@@ -122,7 +129,7 @@ describe("Users card", () => {
     expect(api.find("PATCH", "/users/2")[1]?.body).toEqual({ password: "another long password" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    fireEvent.click(within(bob).getByRole("button", { name: "Delete" }));
+    pick(bob, "Delete…");
     fireEvent.click(await screen.findByRole("button", { name: "Delete user" }));
     await waitFor(() => expect(api.find("DELETE", "/users/2")).toHaveLength(1));
   });
@@ -151,14 +158,14 @@ describe("Users card", () => {
     );
     expect(await screen.findByText("Signed in as admin")).toBeTruthy();
     const table = await screen.findByRole("table", { name: "Users" });
-    fireEvent.click(within(rowAt(table, 1)).getByRole("button", { name: "Rename" }));
+    pick(rowAt(table, 1), "Rename…");
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "root" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Signed in as root")).toBeTruthy();
 
     await waitFor(() => expect(api.find("GET", "/auth/2fa")).toHaveLength(1));
-    fireEvent.click(within(rowAt(table, 1)).getByRole("button", { name: "Turn off two-factor" }));
+    pick(rowAt(table, 1), "Turn off two-factor…");
     fireEvent.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Turn off" }),
     );

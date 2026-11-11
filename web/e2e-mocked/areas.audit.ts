@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { audit } from "./scene";
 import { fake } from "./synth";
 
@@ -38,6 +38,14 @@ audit("indexers", () => ({}), [
   { name: "smart indexing", route: "/smart-indexing" },
 ]);
 
+// A saved NZB's lesser actions sit in its row's More menu.
+const moreButton = (p: Page) => p.getByRole("button", { name: /^More actions for/ }).first();
+const more = (p: Page) => expect(moreButton(p)).toBeVisible();
+async function fromMore(p: Page, item: string) {
+  await moreButton(p).click();
+  await p.getByRole("menuitem", { name: item }).click();
+}
+
 audit("library", () => ({}), [
   { name: "dashboard", route: "/" },
   { name: "library", route: "/library" },
@@ -62,14 +70,14 @@ audit("library", () => ({}), [
   {
     name: "send dialog",
     route: "/nzb-library",
-    expect: (p) => expect(p.getByRole("button", { name: "Send" }).first()).toBeVisible(),
-    dialog: { open: (p) => p.getByRole("button", { name: "Send" }).first().click() },
+    expect: more,
+    dialog: { open: (p) => fromMore(p, "Send…") },
   },
   {
     name: "move dialog",
     route: "/nzb-library",
-    expect: (p) => expect(p.getByRole("button", { name: "Move" }).first()).toBeVisible(),
-    dialog: { open: (p) => p.getByRole("button", { name: "Move" }).first().click() },
+    expect: more,
+    dialog: { open: (p) => fromMore(p, "Move…") },
   },
   {
     name: "new folder dialog",
@@ -80,8 +88,8 @@ audit("library", () => ({}), [
   {
     name: "delete confirm",
     route: "/nzb-library",
-    expect: (p) => expect(p.getByRole("button", { name: "Delete" }).first()).toBeVisible(),
-    dialog: { open: (p) => p.getByRole("button", { name: "Delete" }).first().click() },
+    expect: more,
+    dialog: { open: (p) => fromMore(p, "Delete…") },
   },
 ]);
 

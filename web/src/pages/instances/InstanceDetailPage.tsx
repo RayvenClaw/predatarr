@@ -260,16 +260,25 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
         <h2 className={ui.cardTitle}>Connection</h2>
         <div className={s.stack}>
           <div className={ui.actions}>
-            <Button onClick={onEdit}>Edit connection</Button>
-            <Button busy={test.isPending} onClick={() => test.mutate()}>
+            <Button size="sm" onClick={onEdit}>
+              Edit connection
+            </Button>
+            <Button size="sm" busy={test.isPending} onClick={() => test.mutate()}>
               Test connection
             </Button>
-            <Button busy={enable.isPending} onClick={() => enable.mutate(!inst.enabled)}>
+            <Button size="sm" busy={enable.isPending} onClick={() => enable.mutate(!inst.enabled)}>
               {inst.enabled ? "Disable instance" : "Enable instance"}
             </Button>
+          </div>
+          {/* What takes predatarr out of the *arr or the instance out of predatarr: a row apart. */}
+          <div className={ui.actions}>
             <DetachButton inst={inst} />
             <Confirm
-              trigger={<Button variant="danger">Delete instance</Button>}
+              trigger={
+                <Button size="sm" variant="danger">
+                  Delete instance
+                </Button>
+              }
               title={`Delete “${inst.name}”?`}
               description="This removes the instance, its findings and its assignments from predatarr. What predatarr wrote into the *arr stays there: its webhook, language formats, delay profile and indexer entries. Detach first to take them back."
               confirmLabel="Delete instance"

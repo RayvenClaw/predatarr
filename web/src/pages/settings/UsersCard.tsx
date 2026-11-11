@@ -17,6 +17,7 @@ import {
   Table,
   ui,
 } from "../../components/ui";
+import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import s from "./Settings.module.css";
 
 type User = Schemas["UserInfo"];
@@ -140,6 +141,8 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
 export function UsersCard() {
   const qc = useQueryClient();
   const [mode, setMode] = useState<Mode | null>(null);
+  /** The confirmation a menu item asked for. */
+  const [ask, setAsk] = useState<{ kind: "two-factor" | "delete"; user: User } | null>(null);
   const q = useQuery({
     queryKey: USERS,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/users", { signal })),
@@ -209,49 +212,35 @@ export function UsersCard() {
                   <td>{u.two_factor ? "On" : "Off"}</td>
                   <td>{u.sessions}</td>
                   <td>
-                    <div className={s.actions}>
-                      <Button size="sm" onClick={() => setMode({ kind: "rename", user: u })}>
-                        Rename
-                      </Button>
-                      <Button size="sm" onClick={() => setMode({ kind: "password", user: u })}>
-                        Reset password
-                      </Button>
+                    {/* One menu: up to four buttons wrapped to two uneven lines in every row. */}
+                    <Menu
+                      align="end"
+                      button={{
+                        size: "sm",
+                        "aria-label": `Manage ${u.username}`,
+                        children: "Manage",
+                      }}
+                    >
+                      <MenuItem onSelect={() => setMode({ kind: "rename", user: u })}>
+                        Rename…
+                      </MenuItem>
+                      <MenuItem onSelect={() => setMode({ kind: "password", user: u })}>
+                        Reset password…
+                      </MenuItem>
                       {u.two_factor && (
-                        <Confirm
-                          trigger={<Button size="sm">Turn off two-factor</Button>}
-                          title={`Turn off two-factor for ${u.username}?`}
-                          description="Use this when they lost their codes. They can turn it on again."
-                          confirmLabel="Turn off"
-                          onConfirm={async () => {
-                            await unwrap(
-                              api.DELETE("/api/v1/users/{id}/two-factor", {
-                                params: { path: { id: u.id } },
-                              }),
-                            );
-                            if (u.current) void qc.invalidateQueries({ queryKey: ["two-factor"] });
-                            await done();
-                          }}
-                        />
+                        <MenuItem onSelect={() => setAsk({ kind: "two-factor", user: u })}>
+                          Turn off two-factor…
+                        </MenuItem>
                       )}
                       {!u.current && (
-                        <Confirm
-                          trigger={
-                            <Button size="sm" variant="danger">
-                              Delete
-                            </Button>
-                          }
-                          title={`Delete ${u.username}?`}
-                          description="Their sessions end at once. This cannot be undone."
-                          confirmLabel="Delete user"
-                          onConfirm={async () => {
-                            await unwrap(
-                              api.DELETE("/api/v1/users/{id}", { params: { path: { id: u.id } } }),
-                            );
-                            await done();
-                          }}
-                        />
+                        <>
+                          <MenuSeparator />
+                          <MenuItem onSelect={() => setAsk({ kind: "delete", user: u })}>
+                            Delete…
+                          </MenuItem>
+                        </>
                       )}
-                    </div>
+                    </Menu>
                   </td>
                 </tr>
               ))}
@@ -260,6 +249,35 @@ export function UsersCard() {
         </div>
       )}
       {mode && <UserDialog mode={mode} onClose={() => setMode(null)} />}
+      <Confirm
+        shown={ask?.kind === "two-factor"}
+        onHide={() => setAsk(null)}
+        title={`Turn off two-factor for ${ask?.user.username ?? ""}?`}
+        description="Use this when they lost their codes. They can turn it on again."
+        confirmLabel="Turn off"
+        onConfirm={async () => {
+          const u = ask?.user;
+          if (!u) return;
+          await unwrap(
+            api.DELETE("/api/v1/users/{id}/two-factor", { params: { path: { id: u.id } } }),
+          );
+          if (u.current) void qc.invalidateQueries({ queryKey: ["two-factor"] });
+          await done();
+        }}
+      />
+      <Confirm
+        shown={ask?.kind === "delete"}
+        onHide={() => setAsk(null)}
+        title={`Delete ${ask?.user.username ?? ""}?`}
+        description="Their sessions end at once. This cannot be undone."
+        confirmLabel="Delete user"
+        onConfirm={async () => {
+          const u = ask?.user;
+          if (!u) return;
+          await unwrap(api.DELETE("/api/v1/users/{id}", { params: { path: { id: u.id } } }));
+          await done();
+        }}
+      />
     </Card>
   );
 }

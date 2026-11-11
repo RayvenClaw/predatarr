@@ -185,6 +185,8 @@ function headerLabel(th: HTMLTableCellElement) {
   return shown.classList.contains("visually-hidden") ? "" : (shown.textContent?.trim() ?? "");
 }
 
+/** What fills a cell without any text of its own. */
+const SHOWS_WITHOUT_TEXT = "img, svg, canvas, progress, meter, input, select, textarea, button, a";
 /**
  * Gives each body cell its column's name, which a phone shows beside the value, and spells out the
  * table's roles: the block layout there would otherwise take them from assistive technology.
@@ -206,6 +208,11 @@ export function labelTableCells(table: HTMLTableElement) {
       const label = inHead || rowHead || cell.colSpan > 1 ? "" : (headers[column] ?? "");
       if (label) cell.setAttribute("data-label", label);
       else cell.removeAttribute("data-label");
+      // A phone's card would show the label with nothing beside it.
+      cell.toggleAttribute(
+        "data-empty",
+        label !== "" && !cell.textContent?.trim() && !cell.querySelector(SHOWS_WITHOUT_TEXT),
+      );
       column += cell.colSpan;
     }
   }
@@ -1042,9 +1049,14 @@ export function Confirm({
   confirmVariant = "danger",
   onOpen,
   onConfirm,
+  shown = false,
+  onHide,
 }: {
-  /** The button that opens it; it gets an `onClick`. */
-  trigger: ReactElement<{ onClick?: () => void }>;
+  /** The button that opens it; it gets an `onClick`. Without one, `shown` opens it. */
+  trigger?: ReactElement<{ onClick?: () => void }>;
+  /** For an action chosen elsewhere (a menu item): whether it shows, and what closing calls. */
+  shown?: boolean;
+  onHide?: () => void;
   title: string;
   description: ReactNode;
   confirmLabel: string;
@@ -1054,19 +1066,28 @@ export function Confirm({
   onOpen?: () => void;
   onConfirm: () => Promise<unknown>;
 }) {
-  const [open, setOpen] = useState(false);
+  const [own, setOwn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const id = useId();
+  const open = trigger ? own : shown;
+  const setOpen = (to: boolean) => {
+    if (trigger) setOwn(to);
+    else if (!to) {
+      setError(null);
+      onHide?.();
+    }
+  };
   return (
     <>
-      {cloneElement(trigger, {
-        onClick: () => {
-          onOpen?.();
-          setError(null);
-          setOpen(true);
-        },
-      })}
+      {trigger &&
+        cloneElement(trigger, {
+          onClick: () => {
+            onOpen?.();
+            setError(null);
+            setOpen(true);
+          },
+        })}
       {open && (
         <Dialog
           role="alertdialog"

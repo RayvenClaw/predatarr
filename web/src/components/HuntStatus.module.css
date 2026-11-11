@@ -29,8 +29,8 @@
   margin-top: var(--sp-1);
   height: 0.45rem;
   border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  /* A step off the card in both themes: at zero the dark theme's track was all but gone. */
+  background: color-mix(in srgb, var(--text-muted) 16%, var(--surface-2));
   overflow: hidden;
 }
 
@@ -75,14 +75,18 @@
   margin: 0;
   padding: 0;
   display: grid;
+  /* The outcomes in a column of their own, so every hunt's text starts at one edge. */
+  grid-template-columns: auto minmax(0, 1fr);
   gap: var(--sp-2);
   font-size: var(--fs-sm);
 }
 
 .recent li {
-  display: flex;
-  gap: var(--sp-2);
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
+  justify-items: start;
 }
 
 .recentText {

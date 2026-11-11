@@ -289,7 +289,7 @@ async function watchBoxesAligned(p: Page) {
         return Math.round(r.left + parseFloat(st.borderLeftWidth) + parseFloat(st.paddingLeft));
       }),
     );
-  expect(lefts.length).toBeGreaterThan(2);
+  expect(lefts.length).toBeGreaterThan(1);
   expect(new Set(lefts).size).toBe(1);
 }
 

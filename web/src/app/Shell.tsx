@@ -230,6 +230,7 @@ function ThemeMenu() {
       button={{
         variant: "ghost",
         size: "sm",
+        className: ui.quiet,
         "aria-label": `Theme: ${THEME_LABEL[theme]}`,
         children: (
           <>
@@ -293,7 +294,13 @@ function UserBox({ me }: { me: Me }) {
       </span>
       <ThemeMenu />
       {me.kind === "user" && (
-        <Button variant="ghost" size="sm" busy={signingOut} onClick={() => void signOut()}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={ui.quiet}
+          busy={signingOut}
+          onClick={() => void signOut()}
+        >
           Sign out
         </Button>
       )}
@@ -377,6 +384,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
         <span className={s.topActions}>
           <Button
             variant="ghost"
+            className={ui.quiet}
             aria-label={waiting ? "Open menu, something waits for you" : "Open menu"}
             aria-haspopup="dialog"
             aria-expanded={menuOpen}

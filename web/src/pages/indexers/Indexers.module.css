@@ -53,6 +53,19 @@
   user-select: all;
 }
 
+/* An indexer's card: who it is and what can be done to it, then its facts. */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.facts {
+  margin-top: var(--sp-2);
+}
+
 .actions {
   display: flex;
   gap: var(--sp-2);

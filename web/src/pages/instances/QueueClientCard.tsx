@@ -13,6 +13,7 @@ import {
   ui,
 } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
+import s from "./Instances.module.css";
 
 const DOWNLOAD_CLIENTS = ["download-clients"] as const;
 
@@ -51,55 +52,59 @@ export function QueueClientCard({ inst }: { inst: Instance }) {
       <h2 id={`queue-client-${inst.id}`} className={ui.cardTitle}>
         Download client queue
       </h2>
-      <p className={ui.hint}>
-        predatarr reads the queue of a saved SABnzbd or NZBGet, never changes it, and holds searches
-        back while it is paused or out of space.
-      </p>
-      {state.isPending && <Loading />}
-      <ErrorText error={state.error ?? link.error} />
-      {d && (
-        <>
-          <Field label="Client">
-            {(p) => (
-              <Select
-                {...p}
-                value={d.client_id ?? ""}
-                disabled={link.isPending}
-                onChange={(e) => link.mutate(e.target.value ? Number(e.target.value) : null)}
-              >
-                <option value="">None</option>
-                {clients.data?.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </Select>
+      <div className={s.stack}>
+        <p className={ui.hint}>
+          predatarr reads the queue of a saved SABnzbd or NZBGet, never changes it, and holds
+          searches back while it is paused or out of space.
+        </p>
+        {state.isPending && <Loading />}
+        <ErrorText error={state.error ?? link.error} />
+        {d && (
+          <>
+            <Field label="Client">
+              {(p) => (
+                <Select
+                  {...p}
+                  value={d.client_id ?? ""}
+                  disabled={link.isPending}
+                  onChange={(e) => link.mutate(e.target.value ? Number(e.target.value) : null)}
+                >
+                  <option value="">None</option>
+                  {clients.data?.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            {suggested && (
+              <div className={ui.actions}>
+                <Button size="sm" busy={link.isPending} onClick={() => link.mutate(suggested.id)}>
+                  Use {suggested.name}, the *arr&apos;s download client
+                </Button>
+              </div>
             )}
-          </Field>
-          {suggested && (
-            <div className={ui.actions}>
-              <Button size="sm" busy={link.isPending} onClick={() => link.mutate(suggested.id)}>
-                Use {suggested.name}, the *arr&apos;s download client
-              </Button>
-            </div>
-          )}
-          {d.client_id != null && d.error && (
-            <Chip tone="danger" icon="!">
-              Could not be read ({d.error})
-            </Chip>
-          )}
-          {d.client_id != null && !d.error && d.read_at != null && (
-            <p>
-              {d.held === "paused" && "Paused. "}
-              {d.held === "disk_full" && "Out of disk space. "}
-              {d.items ?? 0} in its queue, {formatBytes(d.left_bytes ?? 0)} left,{" "}
-              {formatBytes(d.speed_bps ?? 0)}/s
-              {d.free_bytes != null ? `, ${formatBytes(d.free_bytes)} free` : ""}. Read{" "}
-              <RelTime at={d.read_at} />.
-            </p>
-          )}
-        </>
-      )}
+            {d.client_id != null && d.error && (
+              <div>
+                <Chip tone="danger" icon="!">
+                  Could not be read ({d.error})
+                </Chip>
+              </div>
+            )}
+            {d.client_id != null && !d.error && d.read_at != null && (
+              <p>
+                {d.held === "paused" && "Paused. "}
+                {d.held === "disk_full" && "Out of disk space. "}
+                {d.items ?? 0} in its queue, {formatBytes(d.left_bytes ?? 0)} left,{" "}
+                {formatBytes(d.speed_bps ?? 0)}/s
+                {d.free_bytes != null ? `, ${formatBytes(d.free_bytes)} free` : ""}. Read{" "}
+                <RelTime at={d.read_at} />.
+              </p>
+            )}
+          </>
+        )}
+      </div>
     </Card>
   );
 }

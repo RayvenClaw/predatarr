@@ -57,7 +57,7 @@ export function DetachButton({ inst }: { inst: Instance }) {
   const done = run.data;
   return (
     <>
-      <Button variant="danger" onClick={() => setOpen(true)}>
+      <Button size="sm" variant="danger" onClick={() => setOpen(true)}>
         Detach from {app}
       </Button>
       {open && (

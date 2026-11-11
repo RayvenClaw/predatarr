@@ -7,6 +7,7 @@ import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
+import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
 import {
   Button,
   buttonClass,
@@ -147,6 +148,7 @@ function Row({
   const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
   // The row is named by the release alone; the chips and the line under it are its content.
   const nameId = useId();
+  const [deleting, setDeleting] = useState(false);
   return (
     <tr className={s.row} {...source}>
       <td className={s.posterCell}>
@@ -183,7 +185,7 @@ function Row({
         {path && <span className={s.where}>{path}</span>}
       </th>
       <td className={s.wide}>{entry.indexer ?? NO_VALUE}</td>
-      <td className={ui.num}>{formatBytes(entry.posted_bytes)}</td>
+      <td className={cx(ui.num, s.size)}>{formatBytes(entry.posted_bytes)}</td>
       <td className={s.wide}>
         <RelTime at={entry.saved_at} empty={NO_VALUE} />
       </td>
@@ -211,23 +213,6 @@ function Row({
           >
             Download
           </a>
-          <Button
-            size="sm"
-            busy={check.isPending}
-            onClick={() => check.mutate()}
-            aria-label={`Check ${entry.name}`}
-          >
-            Check
-          </Button>
-          {/* Busy until the progress reloads, so a second click cannot send the opposite. */}
-          <Button
-            size="sm"
-            busy={mark.isPending}
-            onClick={() => mark.mutate(!progress?.watched)}
-            aria-label={`${progress?.watched ? "Mark unwatched" : "Mark watched"} ${entry.name}`}
-          >
-            {progress?.watched ? "Unwatched" : "Watched"}
-          </Button>
           {onReplace && (entry.availability === "partial" || entry.availability === "expired") && (
             <Button
               size="sm"
@@ -237,26 +222,32 @@ function Row({
               Find a replacement
             </Button>
           )}
-          <Button size="sm" onClick={onMove} aria-label={`Move ${entry.name}`}>
-            Move
-          </Button>
-          <Button size="sm" onClick={onRename} aria-label={`Rename ${entry.name}`}>
-            Rename
-          </Button>
-          {onSend && (
-            <Button size="sm" onClick={onSend} aria-label={`Send ${entry.name}`}>
-              Send
-            </Button>
-          )}
-          <Button size="sm" onClick={onSuggest} aria-label={`Suggest a name for ${entry.name}`}>
-            Suggest
-          </Button>
+          {/* The rest sits in a menu: ten buttons a row wrapped differently in every row. Busy
+              until a check answers or the progress reloads, so a second pick cannot cross it. */}
+          <Menu
+            align="end"
+            button={{
+              size: "sm",
+              busy: check.isPending || mark.isPending,
+              "aria-label": `More actions for ${entry.name}`,
+              children: "More",
+            }}
+          >
+            <MenuItem onSelect={() => check.mutate()}>Check it is still there</MenuItem>
+            <MenuItem onSelect={() => mark.mutate(!progress?.watched)}>
+              {progress?.watched ? "Mark unwatched" : "Mark watched"}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem onSelect={onMove}>Move…</MenuItem>
+            <MenuItem onSelect={onRename}>Rename…</MenuItem>
+            <MenuItem onSelect={onSuggest}>Suggest a name…</MenuItem>
+            {onSend && <MenuItem onSelect={onSend}>Send…</MenuItem>}
+            <MenuSeparator />
+            <MenuItem onSelect={() => setDeleting(true)}>Delete…</MenuItem>
+          </Menu>
           <Confirm
-            trigger={
-              <Button size="sm" variant="danger" aria-label={`Delete ${entry.name}`}>
-                Delete
-              </Button>
-            }
+            shown={deleting}
+            onHide={() => setDeleting(false)}
             title="Delete this NZB?"
             description={`${entry.name} leaves the library. You would have to find it on an indexer again.`}
             confirmLabel="Delete"

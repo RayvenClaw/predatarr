@@ -76,7 +76,7 @@ export function HealthCard({ inst }: { inst: Instance }) {
           </p>
         )}
         <div className={ui.actions}>
-          <Button busy={health.isFetching} onClick={() => void health.refetch()}>
+          <Button size="sm" busy={health.isFetching} onClick={() => void health.refetch()}>
             Refresh
           </Button>
         </div>

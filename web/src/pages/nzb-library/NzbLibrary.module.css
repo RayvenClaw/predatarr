@@ -1,4 +1,6 @@
+/* The name takes what the other columns leave. */
 .name {
+  width: 100%;
   min-width: 10rem;
 }
 
@@ -46,14 +48,15 @@
   }
 }
 
-/* Two lines beside the poster: on one, a laptop's table pushes all but Watch out of sight. */
+/* Watch, Download and a menu: one line that takes no more than it needs, so the name gets the
+   rest of the table. */
 .actions {
-  min-width: 13.5rem;
+  width: 1%;
 }
 
 .actionButtons {
   display: flex;
-  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: var(--sp-1);
 }
 
@@ -465,6 +468,12 @@ span.toggle {
 
   .list tbody td.actions {
     grid-column: 1 / -1;
+    width: auto;
+  }
+
+  .actionButtons {
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
 
   .list tbody th,
@@ -474,11 +483,17 @@ span.toggle {
   }
 
   .name {
+    width: auto;
     min-width: 0;
   }
 
-  .num {
+  /* Under the name, as one more line of its facts. */
+  .list tbody td.size {
+    grid-column: 2;
+    padding-top: 0;
     text-align: left;
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
   }
 }
 
@@ -553,4 +568,13 @@ span.toggle {
 .replacements li button {
   grid-column: 2;
   grid-row: 1 / span 2;
+}
+
+/* A phone: the open folder's buttons start a line of their own at the page's edge; pushed right
+   they began at no edge at all. */
+@media (max-width: 639px) {
+  .folderActions {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
 }

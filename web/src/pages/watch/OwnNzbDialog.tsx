@@ -212,7 +212,7 @@ export default function OwnNzbDialog({
             />
           )}
         </Field>
-        <p className={s.meta}>
+        <p className={ui.hint}>
           Only one stream runs per user: a stream that is running must be stopped first.
         </p>
         <ErrorText error={play.error} />
