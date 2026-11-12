@@ -19256,6 +19256,10 @@
               "null"
             ]
           },
+          "revised": {
+            "type": "boolean",
+            "description": "The *arr holds the file to be a revision of its quality: a PROPER, REPACK, v2 or REAL. While\nits \"Propers and Repacks\" is not \"Do not Prefer\", only a release marked at least as high,\nor one of a better quality, replaces such a file."
+          },
           "scored": {
             "type": "boolean",
             "description": "The *arr reported both `cf_score` and `cutoff_not_met` (they are 0 and false otherwise)."
@@ -19272,7 +19276,8 @@
         "required": [
           "quality",
           "cf_score",
-          "cutoff_not_met"
+          "cutoff_not_met",
+          "revision"
         ],
         "properties": {
           "cf_score": {
@@ -19284,8 +19289,20 @@
           },
           "quality": {
             "type": "string"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/FileRevision"
           }
         }
+      },
+      "FileRevision": {
+        "type": "string",
+        "description": "Where an item's file stands against a first release of its own quality, as the *arr's upgrade\nrules see it (spec §4.3).",
+        "enum": [
+          "first",
+          "held",
+          "unknown"
+        ]
       },
       "FilterDay": {
         "type": "object",
@@ -26313,9 +26330,15 @@
         "required": [
           "loaded",
           "rows",
-          "warnings"
+          "warnings",
+          "held_by_revision"
         ],
         "properties": {
+          "held_by_revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items with an audio violation whose file is a PROPER or REPACK the *arr will not replace\nwith a first release of the same quality (the warning `propers_preferred` when above 0)."
+          },
           "loaded": {
             "type": "boolean",
             "description": "False until the first successful sync."

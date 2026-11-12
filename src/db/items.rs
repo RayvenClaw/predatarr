@@ -532,6 +532,19 @@ pub async fn violating_originals(db: &SqlitePool, instance_id: i64) -> Result<Ve
     .await
 }
 
+/// Items of an instance with an audio violation whose file the *arr holds to be a revision of its
+/// quality (a PROPER, REPACK or v2: `FileEvidence::revised`).
+pub async fn revised_audio_violations(db: &SqlitePool, instance_id: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM item i JOIN finding f ON f.item_id = i.id
+         WHERE i.instance_id = ? AND f.status = 'violation' AND (f.kinds & 4) != 0
+           AND json_extract(i.file_json, '$.revised') = 1",
+    )
+    .bind(instance_id)
+    .fetch_one(db)
+    .await
+}
+
 /// Item ids that exist, out of `ids`.
 pub async fn existing_ids(db: &SqlitePool, ids: &[i64]) -> Result<Vec<i64>, sqlx::Error> {
     if ids.is_empty() {

@@ -812,6 +812,20 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
             ));
         }
         problems.extend(queue_problems(&st, i, &scope, now).await?);
+        let held = crate::hunt::preflight::held_by_revision(&st.db, i.id).await?;
+        if held > 0 {
+            problems.push(problem(
+                "info",
+                scope.clone(),
+                format!(
+                    "{held} item(s) with an audio violation have a file the *arr holds to be a PROPER or REPACK. \
+                     With its Propers and Repacks preferred it refuses every first release of the same quality \
+                     for them, whatever the language (the release filter drops those as not_an_upgrade); only \
+                     \"Do not Prefer\" in the *arr's Media Management lets a language upgrade replace them."
+                ),
+                format!("{BASE}/instances/{}/preflight", i.id),
+            ));
+        }
         let (looping, group) = crate::db::outcomes::looping_summary(&st.db, i.id).await?;
         if looping > 0 {
             let common =

@@ -24,6 +24,25 @@ pub const MEDIA_INFO_OFF: &str = "media_info_off";
 pub fn media_info_off(media: Option<&crate::arr::models::MediaManagement>) -> bool {
     media.and_then(|m| m.enable_media_info) == Some(false)
 }
+/// The item's file is a PROPER or REPACK and the *arr prefers those: it refuses every first
+/// release of the same quality, so the wanted language only gets in with a release marked the
+/// same, or of a better quality (item warning).
+pub const FILE_REVISION: &str = "file_revision";
+/// The instance has such items (instance warning; the report counts them).
+pub const PROPERS_PREFERRED: &str = "propers_preferred";
+
+/// How many items of an instance have an audio violation and a file its *arr holds above every
+/// first release of the same quality. 0 when the *arr does not prefer revisions, or does not say.
+pub async fn held_by_revision(db: &sqlx::SqlitePool, instance_id: i64) -> Result<i64, sqlx::Error> {
+    let prefers = crate::db::library::get_cache(db, instance_id)
+        .await?
+        .and_then(|c| serde_json::from_str::<crate::arr::models::MediaManagement>(&c.media_mgmt_json).ok())
+        .and_then(|m| m.prefers_revisions());
+    if prefers != Some(true) {
+        return Ok(0);
+    }
+    crate::db::items::revised_audio_violations(db, instance_id).await
+}
 pub const PROFILE_LANGUAGE_REJECTS: &str = "profile_language_rejects";
 pub const NO_DUB: &str = "no_dub";
 /// A release in the wanted language was seen, but the item's own profile refuses every one
@@ -98,6 +117,10 @@ pub struct Preflight {
     extras_ok: bool,
     /// The *arr does not analyse video files ([`MEDIA_INFO_OFF`]).
     media_info_off: bool,
+    /// The *arr holds a PROPER or REPACK above a first release of the same quality.
+    prefers_revisions: bool,
+    /// The items it keeps waiting ([`held_by_revision`]), when the caller counted them.
+    held_by_revision: i64,
 }
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -125,6 +148,9 @@ pub struct PreflightReport {
     pub rows: Vec<PreflightRow>,
     /// Instance-level warnings, e.g. `extras_not_imported`.
     pub warnings: Vec<String>,
+    /// Items with an audio violation whose file is a PROPER or REPACK the *arr will not replace
+    /// with a first release of the same quality (the warning `propers_preferred` when above 0).
+    pub held_by_revision: i64,
 }
 
 impl Preflight {
@@ -153,7 +179,15 @@ impl Preflight {
             arr_langs,
             extras_ok,
             media_info_off: media_info_off(meta.media.as_ref()),
+            prefers_revisions: meta.media.as_ref().and_then(|m| m.prefers_revisions()) == Some(true),
+            held_by_revision: 0,
         }
+    }
+
+    /// With the count of [`held_by_revision`], for the report.
+    pub fn with_held_by_revision(mut self, items: i64) -> Self {
+        self.held_by_revision = items;
+        self
     }
 
     /// Sonarr subtitles come from folder listings, so its extra-file import
@@ -262,12 +296,16 @@ impl Preflight {
         self.media_info_off
     }
 
-    pub fn warnings(&self, target: &TargetDef, finding_kinds: u8) -> Vec<&'static str> {
+    pub fn warnings(&self, target: &TargetDef, finding_kinds: u8, file: Option<&FileEvidence>) -> Vec<&'static str> {
+        let mut out = Vec::new();
         if self.loaded && !self.extras_ok && finding_kinds & kinds::SUBTITLE != 0 && target.wants_external_subs() {
-            vec![EXTRAS_NOT_IMPORTED]
-        } else {
-            vec![]
+            out.push(EXTRAS_NOT_IMPORTED);
         }
+        // Another audio needs another release, and the *arr holds this file above first releases.
+        if self.prefers_revisions && finding_kinds & kinds::AUDIO != 0 && file.is_some_and(|f| f.revised) {
+            out.push(FILE_REVISION);
+        }
+        out
     }
 
     /// The profile × language matrix shown on the Instances page.
@@ -355,7 +393,11 @@ impl Preflight {
         if self.loaded && self.media_info_off {
             warnings.push(MEDIA_INFO_OFF.to_owned());
         }
-        PreflightReport { loaded: self.loaded, rows, warnings }
+        let held_by_revision = if self.prefers_revisions { self.held_by_revision } else { 0 };
+        if held_by_revision > 0 {
+            warnings.push(PROPERS_PREFERRED.to_owned());
+        }
+        PreflightReport { loaded: self.loaded, rows, warnings, held_by_revision }
     }
 }
 
@@ -391,6 +433,7 @@ mod tests {
                 extra_file_extensions: "srt,nfo".into(),
                 enable_media_info: None,
                 rescan_after_refresh: None,
+                download_propers_and_repacks: None,
             }),
         }
     }
@@ -482,16 +525,51 @@ mod tests {
     }
 
     #[test]
+    fn a_proper_file_the_arr_prefers_is_a_warning_on_the_item_and_the_instance() {
+        let t = serde_json::from_value::<TargetDef>(serde_json::json!({
+            "name": "t", "accept": [{ "audio": { "any_of": ["deu"] } }]
+        }))
+        .unwrap();
+        let with = |propers: Option<&str>| {
+            let mut m = meta(true, 100, 200, true);
+            m.media.as_mut().unwrap().download_propers_and_repacks = propers.map(str::to_owned);
+            Preflight::new(&m)
+        };
+        let (finding, first) = violation(&t, "eng", false, 1080);
+        assert_eq!(finding.kinds, kinds::AUDIO);
+        let proper = FileEvidence { revised: true, ..first.clone() };
+        for prefers in ["preferAndUpgrade", "doNotUpgrade"] {
+            let p = with(Some(prefers));
+            assert_eq!(p.warnings(&t, kinds::AUDIO, Some(&proper)), [FILE_REVISION], "{prefers}");
+            assert!(p.warnings(&t, kinds::AUDIO, Some(&first)).is_empty(), "a first release is replaced by score");
+            assert!(p.warnings(&t, kinds::SUBTITLE, Some(&proper)).is_empty(), "no other release is needed");
+            assert!(p.warnings(&t, kinds::AUDIO, None).is_empty());
+        }
+        // "Do not Prefer", or an *arr that does not say: no warning.
+        assert!(with(Some("doNotPrefer")).warnings(&t, kinds::AUDIO, Some(&proper)).is_empty());
+        assert!(with(None).warnings(&t, kinds::AUDIO, Some(&proper)).is_empty());
+
+        // The instance: only with items it holds back, and only while it prefers revisions.
+        let report = |p: Preflight| p.report(&[], &HashMap::new(), false);
+        let held = report(with(Some("preferAndUpgrade")).with_held_by_revision(3));
+        assert_eq!((held.warnings, held.held_by_revision), (vec![PROPERS_PREFERRED.to_owned()], 3));
+        let none = report(with(Some("preferAndUpgrade")));
+        assert!(none.warnings.is_empty() && none.held_by_revision == 0);
+        let off = report(with(Some("doNotPrefer")).with_held_by_revision(3));
+        assert!(off.warnings.is_empty() && off.held_by_revision == 0);
+    }
+
+    #[test]
     fn extras_warning_and_matrix() {
         let t = serde_json::from_value::<TargetDef>(serde_json::json!({
             "name": "t", "accept": [{ "audio": { "any_of": ["deu"] } }, { "subtitles": { "any_of": ["deu"] } }]
         }))
         .unwrap();
         let (finding, _) = violation(&t, "ger", false, 1080);
-        assert!(Preflight::new(&meta(true, 100, 200, false)).warnings(&t, finding.kinds).is_empty());
+        assert!(Preflight::new(&meta(true, 100, 200, false)).warnings(&t, finding.kinds, None).is_empty());
         let sub_kinds = kinds::SUBTITLE;
-        assert_eq!(Preflight::new(&meta(true, 100, 200, false)).warnings(&t, sub_kinds), [EXTRAS_NOT_IMPORTED]);
-        assert!(Preflight::new(&meta(true, 100, 200, true)).warnings(&t, sub_kinds).is_empty());
+        assert_eq!(Preflight::new(&meta(true, 100, 200, false)).warnings(&t, sub_kinds, None), [EXTRAS_NOT_IMPORTED]);
+        assert!(Preflight::new(&meta(true, 100, 200, true)).warnings(&t, sub_kinds, None).is_empty());
 
         let p = Preflight::new(&meta(true, 0, 200, false));
         let report = p.report(&[Lang::parse("deu").unwrap()], &HashMap::from([(1, 12)]), true);

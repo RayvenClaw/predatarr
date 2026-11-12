@@ -14,7 +14,7 @@ import {
   ui,
   Table,
 } from "../../components/ui";
-import { BLOCKED_LABEL, formatCount, label, WARNING_LABEL } from "../../lib/format";
+import { BLOCKED_LABEL, formatCount, label, plural, WARNING_LABEL } from "../../lib/format";
 import { DelayPanel } from "./DelayPanel";
 import { ExtraFilesFix } from "./ExtraFilesFix";
 import { FormatsPanel } from "./FormatsPanel";
@@ -65,6 +65,12 @@ export function PreflightTab({ inst }: { inst: Instance }) {
           <Alert key={w} tone="warn" icon="⚠">
             <strong>{label(BLOCKED_LABEL, w)}</strong>
             <span>{WARNING_LABEL[w] ?? w}</span>
+            {w === "propers_preferred" && (
+              <span>
+                {plural(report.held_by_revision, "item")} with the wrong audio{" "}
+                {report.held_by_revision === 1 ? "waits" : "wait"} behind such a file now.
+              </span>
+            )}
             {w === "extras_not_imported" && <ExtraFilesFix inst={inst} />}
           </Alert>
         ))}

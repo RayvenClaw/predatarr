@@ -741,3 +741,107 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
     assert_eq!(seen.body, d.body);
     assert_eq!(s.app.send(get(&page)).await.status, StatusCode::UNAUTHORIZED);
 }
+
+/// The Godfather's file becomes a PROPER of the LQ group (score -100), and the *arr's "Propers and
+/// Repacks" is `propers` (none: its media management does not say).
+async fn proper_file(s: &Setup, propers: Option<&str>) {
+    let db = &s.app.state.db;
+    let file = FileEvidence {
+        quality: QualityInfo { name: "Bluray-1080p".into(), resolution: 1080, source: "bluray".into() },
+        cf_score: -100,
+        cutoff_not_met: true,
+        scored: true,
+        revised: true,
+        audio: Some(predatarr::lang::parse_track_list("eng")),
+        ..FileEvidence::default()
+    };
+    sqlx::query("UPDATE item SET file_json = ? WHERE instance_id = ?")
+        .bind(serde_json::to_string(&file).unwrap())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    let media = propers.map_or(json!({}), |p| json!({ "downloadPropersAndRepacks": p }));
+    let mut cache = lib_db::get_cache(db, s.instance).await.unwrap().unwrap();
+    cache.media_mgmt_json = media.to_string();
+    lib_db::put_cache(db, s.instance, &cache).await.unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_first_release_is_no_upgrade_of_a_proper_the_arr_prefers() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let plain = "The.Godfather.1972.1080p.BluRay.x264-GRP";
+    let proper = "The.Godfather.1972.PROPER.1080p.BluRay.x264-GRP";
+    let remux = "The.Godfather.1972.1080p.Remux.AVC.DTS-HD.MA-GRP";
+    answer(&s.upstream, &[("tmdbid", "238")], &[rel(&h, "r1", plain), rel(&h, "r2", proper), rel(&h, "r3", remux)])
+        .await;
+    enable(&s, FilterMode::On, true).await;
+
+    // The *arr prefers revisions: the first release of the file's own quality is refused, however
+    // much better it scores (0 against the file's -100); a PROPER and a better quality stay.
+    proper_file(&s, Some("preferAndUpgrade")).await;
+    assert_eq!(titles_of(&s.api(SEARCH).await), [proper, remux]);
+    let log = s.last_arr_request().await;
+    let dropped: Vec<_> = log["releases"].as_array().unwrap().iter().filter(|r| r["decision"] == "filtered").collect();
+    assert_eq!(dropped.len(), 1, "{log}");
+    assert_eq!((&dropped[0]["title"], &dropped[0]["rule"]), (&json!(plain), &json!("not_an_upgrade")));
+    let explain =
+        format!("/api/v1/instances/{}/release-filter/explain?title={plain}&query=t%3Dmovie%26tmdbid%3D238", s.instance);
+    let why = s.app.send(get(&explain).cookie(&s.cookie)).await;
+    assert_eq!(why.status, StatusCode::OK, "{}", why.raw);
+    assert_eq!(
+        (&why.body["verdict"], &why.body["file"]["revision"]),
+        (&json!("remove"), &json!("held")),
+        "{}",
+        why.raw
+    );
+
+    // "Do not Prefer": the score decides again. An *arr that does not say: kept, not sure.
+    proper_file(&s, Some("doNotPrefer")).await;
+    assert_eq!(titles_of(&s.api(SEARCH).await), [plain, proper, remux]);
+    assert_eq!(s.app.send(get(&explain).cookie(&s.cookie)).await.body["file"]["revision"], "first");
+    proper_file(&s, None).await;
+    assert_eq!(titles_of(&s.api(SEARCH).await), [plain, proper, remux]);
+    let unsure = s.app.send(get(&explain).cookie(&s.cookie)).await;
+    assert_eq!((&unsure.body["verdict"], &unsure.body["file"]["revision"]), (&json!("keep_unsure"), &json!("unknown")));
+    assert_eq!(unsure.body["profiles"][0]["doubts"], json!(["upgrade_revision"]));
+}
+
+#[tokio::test]
+async fn items_a_preferred_proper_holds_back_are_counted_for_the_instance() {
+    let s = setup().await;
+    enable(&s, FilterMode::On, true).await;
+    proper_file(&s, Some("preferAndUpgrade")).await;
+    let db = &s.app.state.db;
+    let preflight = format!("/api/v1/instances/{}/preflight", s.instance);
+    // No violation yet: nothing is held back.
+    let none = s.app.send(get(&preflight).cookie(&s.cookie)).await;
+    let warned = |r: &Resp| r.body["warnings"].as_array().unwrap().contains(&json!("propers_preferred"));
+    assert_eq!((&none.body["held_by_revision"], warned(&none)), (&json!(0), false), "{}", none.raw);
+
+    sqlx::query("INSERT INTO finding (item_id, status, kinds, inferred, evaluated_at) SELECT id, 'violation', 4, 0, 1 FROM item")
+        .execute(db)
+        .await
+        .unwrap();
+    let held = s.app.send(get(&preflight).cookie(&s.cookie)).await;
+    assert_eq!(held.status, StatusCode::OK, "{}", held.raw);
+    assert_eq!((&held.body["held_by_revision"], warned(&held)), (&json!(1), true), "{}", held.raw);
+
+    // The AI overview says so for the instance.
+    let key = s.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&s.cookie)).await;
+    let bearer = format!("Bearer {}", key.body["key"].as_str().unwrap());
+    let overview = s.app.send(get("/api/v1/ai/overview").header("authorization", &bearer)).await;
+    assert_eq!(overview.status, StatusCode::OK, "{}", overview.raw);
+    let said = overview.body["problems"].as_array().unwrap().iter().any(|p| {
+        p["severity"] == "info"
+            && p["message"].as_str().is_some_and(|m| m.starts_with("1 item(s) with an audio violation"))
+    });
+    assert!(said, "{}", overview.body["problems"]);
+
+    // "Do not Prefer" in the *arr: nothing is held back any more.
+    proper_file(&s, Some("doNotPrefer")).await;
+    let free = s.app.send(get(&preflight).cookie(&s.cookie)).await;
+    assert_eq!((&free.body["held_by_revision"], warned(&free)), (&json!(0), false), "{}", free.raw);
+}

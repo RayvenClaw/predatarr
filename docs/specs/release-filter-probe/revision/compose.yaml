@@ -1,0 +1,42 @@
+# Disposable stack for docs/specs/release-filter.md §13 P12. Run via probe.sh.
+name: predatarr-revision-probe
+networks:
+  probe: { internal: true }
+  egress: {}
+services:
+  media:
+    build: { context: ../../../.., dockerfile: docker/e2e/media.Dockerfile }
+    image: predatarr-e2e-media:local
+    entrypoint: ["sh", "/probe/media.sh"]
+    user: "0:0"
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    volumes: ["media:/media", ".:/probe:ro,Z"]
+  mock:
+    image: predatarr-web-dev:local
+    entrypoint: ["node", "/probe/mock.mjs"]
+    networks: [probe]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes: [".:/probe:ro,Z"]
+  radarr:
+    image: linuxserver/radarr:version-6.4.4.10685@sha256:ea6822c956d26db648b237919f41340318f32e5b7dcc4ba702cf256a0f5f3c12
+    networks: [probe, egress]
+    environment: &arrenv
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Etc/UTC
+    volumes: ["media:/media", "cfg-radarr:/config"]
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://localhost:7878/ping"], interval: 3s, retries: 60 }
+    depends_on: { media: { condition: service_completed_successfully } }
+  sonarr:
+    image: linuxserver/sonarr:version-4.0.20.3014@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+    networks: [probe, egress]
+    environment: *arrenv
+    volumes: ["media:/media", "cfg-sonarr:/config"]
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://localhost:8989/ping"], interval: 3s, retries: 60 }
+    depends_on: { media: { condition: service_completed_successfully } }
+volumes: { media: {}, cfg-radarr: {}, cfg-sonarr: {} }

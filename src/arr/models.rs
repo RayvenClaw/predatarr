@@ -95,10 +95,45 @@ pub struct QualityDef {
     pub resolution: i64,
 }
 
+/// The *arr's revision of a release or file within its quality: `version` 2 and up is a PROPER,
+/// REPACK or v2, `real` counts a REAL on top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Revision {
+    #[serde(default = "Revision::first_version")]
+    pub version: i64,
+    #[serde(default)]
+    pub real: i64,
+}
+
+impl Revision {
+    fn first_version() -> i64 {
+        1
+    }
+
+    fn is_first(&self) -> bool {
+        self.version <= 1 && self.real <= 0
+    }
+}
+
+impl Default for Revision {
+    fn default() -> Self {
+        Self { version: 1, real: 0 }
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct QualityModel {
     #[serde(default)]
     pub quality: QualityDef,
+    #[serde(default, skip_serializing_if = "Revision::is_first")]
+    pub revision: Revision,
+}
+
+impl QualityModel {
+    /// Above a first release of its quality: a PROPER, REPACK, v2 or REAL.
+    pub fn revised(&self) -> bool {
+        !self.revision.is_first()
+    }
 }
 
 /// A field only the library browser shows: one of an unexpected type reads as absent, so an *arr
@@ -227,6 +262,7 @@ impl MediaFile {
             cutoff_not_met: self.quality_cutoff_not_met.unwrap_or(false),
             scored: self.custom_format_score.is_some() && self.quality_cutoff_not_met.is_some(),
             external_fetched_at: None,
+            revised: self.quality.revised(),
         }
     }
 }
@@ -790,6 +826,23 @@ pub struct MediaManagement {
     /// view of the stored settings only.
     #[serde(default)]
     pub rescan_after_refresh: Option<String>,
+    /// "Propers and Repacks": `preferAndUpgrade`, `doNotUpgrade` or `doNotPrefer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_propers_and_repacks: Option<String>,
+}
+
+impl MediaManagement {
+    /// Whether the *arr holds a PROPER or REPACK above a first release of the same quality: it
+    /// then refuses the first release whatever it scores ("Existing file on disk is of equal or
+    /// higher revision"; probed with Radarr 6.4.4 and Sonarr 4.0.20, release-filter spec §13).
+    /// Only "Do not Prefer" switches that off. `None` when the answer does not say.
+    pub fn prefers_revisions(&self) -> Option<bool> {
+        match self.download_propers_and_repacks.as_deref()? {
+            "doNotPrefer" => Some(false),
+            "preferAndUpgrade" | "doNotUpgrade" => Some(true),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1343,6 +1396,34 @@ mod tests {
 
         let no_info: MediaFile = serde_json::from_value(serde_json::json!({ "id": 1 })).unwrap();
         assert_eq!(no_info.evidence().audio, None);
+        // A first release: nothing about a revision is stored, so old rows read the same.
+        assert!(!e.revised);
+        assert!(!serde_json::to_string(&e).unwrap().contains("revised"));
+    }
+
+    #[test]
+    fn a_files_revision_is_read_as_the_arr_gives_it() {
+        let file = |revision: serde_json::Value| {
+            let f: MediaFile = serde_json::from_value(serde_json::json!({
+                "id": 3, "quality": { "quality": { "id": 7, "name": "Bluray-1080p" }, "revision": revision }
+            }))
+            .unwrap();
+            f.evidence()
+        };
+        assert!(!file(serde_json::json!({ "version": 1, "real": 0, "isRepack": false })).revised);
+        assert!(file(serde_json::json!({ "version": 2, "real": 0, "isRepack": false })).revised, "a PROPER");
+        assert!(file(serde_json::json!({ "version": 2, "real": 0, "isRepack": true })).revised, "a REPACK");
+        assert!(file(serde_json::json!({ "version": 1, "real": 1 })).revised, "a REAL");
+        assert!(!file(serde_json::json!({})).revised, "nothing said: a first release");
+        let stored = serde_json::to_string(&file(serde_json::json!({ "version": 2 }))).unwrap();
+        assert!(serde_json::from_str::<FileEvidence>(&stored).unwrap().revised);
+
+        let prefers = |v: serde_json::Value| serde_json::from_value::<MediaManagement>(v).unwrap().prefers_revisions();
+        assert_eq!(prefers(serde_json::json!({ "downloadPropersAndRepacks": "preferAndUpgrade" })), Some(true));
+        assert_eq!(prefers(serde_json::json!({ "downloadPropersAndRepacks": "doNotUpgrade" })), Some(true));
+        assert_eq!(prefers(serde_json::json!({ "downloadPropersAndRepacks": "doNotPrefer" })), Some(false));
+        assert_eq!(prefers(serde_json::json!({ "downloadPropersAndRepacks": "somethingNew" })), None);
+        assert_eq!(prefers(serde_json::json!({})), None);
     }
 
     #[test]

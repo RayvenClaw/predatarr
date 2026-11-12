@@ -1,0 +1,80 @@
+radarr rescan: completed
+radarr file: [
+  'The.Matrix.1999.PROPER.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":2,"real":0,"isRepack":false} cf=0 cutoffNotMet=false',
+  'The.Matrix.1999.PROPER.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":2,"real":0,"isRepack":false} cf=0 cutoffNotMet=false'
+]
+radarr downloadPropersAndRepacks=preferAndUpgrade:
+    The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
+      quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.1999.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
+radarr downloadPropersAndRepacks=doNotUpgrade:
+    The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
+      quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.1999.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
+radarr downloadPropersAndRepacks=doNotPrefer:
+    The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
+      quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file on disk meets quality cutoff: Bluray-1080p"]
+    The.Matrix.1999.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.1999.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
+sonarr file: [
+  'Season 01/Breaking.Bad.S01E01.PROPER.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":2,"real":0,"isRepack":false} cf=0 cutoffNotMet=false'
+]
+sonarr downloadPropersAndRepacks=preferAndUpgrade:
+    Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    Breaking.Bad.S01E01.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
+sonarr downloadPropersAndRepacks=doNotUpgrade:
+    Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    Breaking.Bad.S01E01.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
+    Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
+sonarr downloadPropersAndRepacks=doNotPrefer:
+    Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E01.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]

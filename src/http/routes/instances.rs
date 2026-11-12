@@ -757,7 +757,9 @@ pub async fn instance_preflight(
     langs.dedup();
     let wants_external = resolver.targets().any(|t| t.wants_external_subs());
     let counts: HashMap<i64, i64> = item_db::profile_counts(&st.db, row.id).await?.into_iter().collect();
-    Ok(Json(Preflight::new(&meta(&st, row.id).await?).for_kind(&row.kind).report(&langs, &counts, wants_external)))
+    let held = crate::hunt::preflight::held_by_revision(&st.db, row.id).await?;
+    let preflight = Preflight::new(&meta(&st, row.id).await?).for_kind(&row.kind).with_held_by_revision(held);
+    Ok(Json(preflight.report(&langs, &counts, wants_external)))
 }
 
 #[utoipa::path(

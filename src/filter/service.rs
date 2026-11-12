@@ -145,6 +145,18 @@ pub struct Inst {
     series_at: HashMap<i64, usize>,
     /// The multi-language setting of each proxied entry in the *arr.
     multi: HashMap<Proxied, Option<Vec<Lang>>>,
+    /// Whether the *arr holds a PROPER or REPACK above a first release of the same quality
+    /// (`MediaManagement::prefers_revisions`); `None`: not known.
+    revisions: Option<bool>,
+}
+
+/// What the *arr's own settings add to how its library is judged.
+#[derive(Default)]
+struct Setup {
+    /// The multi-language setting of each proxied entry in the *arr.
+    multi: HashMap<Proxied, Option<Vec<Lang>>>,
+    /// `MediaManagement::prefers_revisions`.
+    revisions: Option<bool>,
 }
 
 /// One release in detail (`Inst::explain`).
@@ -309,8 +321,9 @@ fn multi_languages(kind: ArrKind, instance_id: i64, indexers_json: &str) -> Hash
     out
 }
 
-fn facts(file_json: Option<&str>) -> Option<FileFacts> {
-    serde_json::from_str::<FileEvidence>(file_json?).ok().as_ref().and_then(FileFacts::of)
+fn facts(file_json: Option<&str>, prefers_revisions: Option<bool>) -> Option<FileFacts> {
+    let file = serde_json::from_str::<FileEvidence>(file_json?).ok()?;
+    FileFacts::of(&file, prefers_revisions)
 }
 
 impl Inst {
@@ -321,7 +334,7 @@ impl Inst {
         custom_formats: Vec<CustomFormat>,
         items: Vec<ItemRow>,
         media: Vec<MediaRow>,
-        multi: HashMap<Proxied, Option<Vec<Lang>>>,
+        setup: Setup,
     ) -> Self {
         let mut inst = Self {
             kind,
@@ -340,7 +353,8 @@ impl Inst {
             by_media: HashMap::new(),
             movie_at: HashMap::new(),
             series_at: HashMap::new(),
-            multi,
+            multi: setup.multi,
+            revisions: setup.revisions,
         };
         inst.add(items, media);
         inst
@@ -371,6 +385,8 @@ impl Inst {
     /// Add library rows (movies or series not yet in the snapshot) and their title-index rows.
     fn add(&mut self, items: Vec<ItemRow>, media: Vec<MediaRow>) {
         let kind = self.kind;
+        let revisions = self.revisions;
+        let facts = |file_json: Option<&str>| facts(file_json, revisions);
         let original = |raw: Option<&str>| {
             let raw = raw?;
             if raw.eq_ignore_ascii_case(language::UNKNOWN) {
@@ -738,7 +754,10 @@ impl Filter {
             let profiles: Vec<QualityProfile> = serde_json::from_str(&cache.profiles_json).unwrap_or_default();
             let formats: Vec<CustomFormat> = serde_json::from_str(&cache.custom_formats_json).unwrap_or_default();
             let multi = multi_languages(kind, row.id, &cache.indexers_json);
-            Inst::build(kind, &s, profiles, formats, items, media, multi)
+            let revisions = serde_json::from_str::<crate::arr::models::MediaManagement>(&cache.media_mgmt_json)
+                .ok()
+                .and_then(|m| m.prefers_revisions());
+            Inst::build(kind, &s, profiles, formats, items, media, Setup { multi, revisions })
         })
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
@@ -1123,8 +1142,9 @@ mod tests {
             })
             .collect();
         let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
-        let build =
-            |items, media| Inst::build(ArrKind::Sonarr, &s, profiles.clone(), Vec::new(), items, media, HashMap::new());
+        let build = |items, media| {
+            Inst::build(ArrKind::Sonarr, &s, profiles.clone(), Vec::new(), items, media, Setup::default())
+        };
         let old = build(
             vec![episode(10, 1, 1), episode(10, 2, 1), episode(11, 1, 2)],
             vec![series_media(10), series_media(11)],
@@ -1167,7 +1187,7 @@ mod tests {
             Vec::new(),
             vec![episode(10, 1, 1), episode(11, 1, 2)],
             vec![series_media(10), series_media(11)],
-            HashMap::new(),
+            Setup::default(),
         );
         let judged = |pairs: &[(&str, &str)], text_item: Option<i64>| {
             let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();

@@ -2611,6 +2611,24 @@ describe("preflight warnings", () => {
     expect(await screen.findByText("The *arr does not analyse video files")).toBeTruthy();
     expect(screen.getByText(/turn on "Analyse video files" in Media Management/)).toBeTruthy();
   });
+
+  it("says when the *arr holds PROPER files against language upgrades, and how many wait", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /instances/{id}/preflight": {
+        status: 200,
+        body: { loaded: true, warnings: ["propers_preferred"], rows: [], held_by_revision: 12 },
+      },
+      "GET /instances/{id}/formats": { status: 404, body: apiError("not_found") },
+    });
+    renderPage(<InstanceDetailPage />, {
+      path: "/instances/7?tab=preflight",
+      route: "/instances/:id",
+    });
+    expect(await screen.findByText("The *arr keeps PROPER and REPACK files")).toBeTruthy();
+    expect(screen.getByText(/Set it to "Do not Prefer" in Media Management/)).toBeTruthy();
+    expect(screen.getByText(/^12 items with the wrong audio wait behind such a file/)).toBeTruthy();
+  });
 });
 
 describe("extra files fix", () => {

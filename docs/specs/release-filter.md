@@ -135,12 +135,26 @@ custom-format score (the per-file score comes from `GET /api/v3/moviefile`, see 
 - the release's quality is known and ranks **below** the file's in the profile; or
 - the qualities rank equal (same quality, or same group), the release carries no revision above the
   file's (no `PROPER`/`REPACK`/`v2`+, §5.3), and the release's `high` score is below
-  `file score + max(1, minUpgradeFormatScore)`.
+  `file score + max(1, minUpgradeFormatScore)`; or
+- the qualities rank equal, the release carries no revision, the file is one (the *arr's
+  `quality.revision` of the file: version above 1, or `real`), and the *arr prefers revisions: its
+  "Propers and Repacks" (`downloadPropersAndRepacks` of `config/mediamanagement`, read with every
+  sync) is `preferAndUpgrade` or `doNotUpgrade`. Both *arr then answer "Existing file on disk is of
+  equal or higher revision" before any score is read (§13 P12), so a first release in the wanted
+  language never replaces a PROPER of the same quality. With `doNotPrefer` the score decides as
+  above; an *arr that does not say leaves the release *unknown* (`upgrade_revision`).
 
 Anything else (better quality, unknown quality, a revision, an unknown file) is *unknown* and kept.
+The explanation (§8) shows the file's side as `file.revision`: `first`, `held` or `unknown`.
+
 Interactive searches cannot be told apart from automatic ones (indexer-proxy §12.5), so with this rule
 on, an interactive search in the *arr no longer lists the releases its own "Not an upgrade" rejection
 would have greyed out. That is the reason for the separate switch.
+
+Releases in the wanted language can then be sent to Sonarr hunt after hunt and
+never be grabbed: the episode's file is a PROPER, the releases are not. Such items now show the
+warning `file_revision`, and the instance's profile check counts them and warns
+(`propers_preferred`, SPEC §6.2) with the way out: "Do not Prefer".
 
 ### 4.4 Not in v1
 
@@ -217,7 +231,8 @@ predatarr does not claim: it cannot tell "no marker" from "a marker I do not kno
 
 `PROPER`, `REPACK` or a `v2`…`v9` token make the revision "above 1" (the *arr: version 2;
 `REAL.PROPER` adds `real = 1`). R3 needs no more than that: a revision above 1 makes R3 *unknown* at equal
-quality (§4.3), because it may be the *arr's "proper" upgrade.
+quality (§4.3), because it may be the *arr's "proper" upgrade. The other way round is certain: a
+release without one never replaces a file that has one while the *arr prefers revisions (§4.3).
 
 ### 5.4 Release group
 
@@ -480,6 +495,7 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P9 | What languages does the *arr decide for a title, with and without a library item? | With an item: the parsed languages, else the item's original language; `German.DL` adds the original (English → German + English, German original → German + Unknown). The French Dispatch keeps English: Radarr parses the simple title, so the name's "French" never counts. Radarr refuses `ES`, `EN`, `CAT`, `ENG`, `JAP`, `GER`, `FRA`, `FRE`, `ITA` as a release group, Sonarr `ES`, `EN`, `CAT` |
 | P10 | Which titles does the filter leave unsure, and what do the two *arr say about them? | Probed 2026-11-02 with Radarr 6.4.4 and Sonarr 4.0.20: about 1 400 new titles per *arr in four rounds (`GAP_SHAPES` in `titles.py`, each shape behind two names; the shapes come from the filter's own diagnostics, with made-up names). **Group**: both read a `[Group]` in front of the name (anime) before any `-GROUP`, the two agree on a single bracket without a dot and differ on `[Group][Second]` (Sonarr both, Radarr the first), on `[1080p]`, `[x264]` (Sonarr a group, Radarr none) and on a leading space; a dotted bracket is a website and dropped; they clean `-xpost`, `-Obfuscated`, `-Scrambled`, `-RP`, `-1`, `-sample`, `-Pre`, `-postbot`, `-WhiteRev`, `-BUYMORE`, `-AsRequested`, `-GEROV`, `-Chamele0n`, `-4P`, `-4Planet`, `-AlteZachen`, `-RePACKPOST`, `-Rakuv…` (not `-Obfuscation`), file extensions (all of the list tried) and `[TGx]`; a number or eight hex digits (any case) is no group, seven or nine are; `ES`, `EN`, `CAT` never (Radarr also `ENG`, `GER`, …). **Resolution**: `640x480`, `848x480` are 480p, `1280x720` 720p, `1920x1080` 1080p, `3840x2160` 2160p, in both and in either case; every other size and `1920x1080p` is no resolution; `540p` and `576p` are 480p except with a disc (`576p.BluRay` is `Bluray-576p`) and a rip (Sonarr 480p, Radarr 576p); the first of two resolutions wins; `UHD` alone is 2160p, `4K` counts only when it is the only hint, `720p50`/`4320p` are no resolution (Sonarr: `HDTV.720p50` is `SDTV`). **Defaults** (same in both): `HDTV` and `HDTVRiP` with no resolution `SDTV`, `WEBRip`/`WEB-DL`/`WEB` `…-480p`, `BluRay`/`BD` `Bluray-720p`, `BDRip`/`BRRip` `Bluray-480p`; `x264` alone `SDTV`, but `x264` beside `h264` and every other codec alone `Unknown`; `WebHD`, `AmazonHD`, `AmazonSD`, `iTunesHD`, `NetflixHD` are WEB-DL; a lone `BD` is a disc in both. **Differences**: Radarr calls a Blu-ray with `AVC`/`VC-1`/`MPEG-2` or, at 2160p, `HEVC` without `x265` BR-DISK (Sonarr Blu-ray); a title ending in `.mkv` with no source is WEB-DL in Radarr and HDTV in Sonarr; `TS]` and a trailing `.ts` are no telesync; `WEB-Rip` and `DVD`/`PAL`/`NTSC` differ or have no quality here (DVD, DVD-R). Radarr drops these extensions from `simpleReleaseTitle`: `.mkv .mp4 .avi .m4v .mov .wmv .m2ts .strm .nzb .par2 .ts .iso` (not `.zip`, `.rar`, `.srt`, …) and keeps a `(2024)` bracket with the year (`A Movie (2024)`); with a `[Group]` or website in front it keeps and garbles parts of them. Titles the *arr cannot parse at all (no episode number) have no quality in the answer and are skipped by the corpus test |
 | P11 | The next unparsed markers of the filter's diagnostics: a trailing `.mkv` without a source (most of them, anime), `PDTV`, `DSR`, `DVDRip` | Probed 2026-11-05 with Radarr 6.4.4 and Sonarr 4.0.20 (round 5 of `GAP_SHAPES`, 136 new titles per *arr; every earlier entry byte-identical). **`.mkv`**: with no source and nothing behind it the *arr reads the extension, Radarr as WEB-DL, Sonarr as HDTV, at the title's resolution (480p to 576p: `WEBDL-480p`, `SDTV`) or 720p without one, codecs and `[v2]` or checksum brackets changing nothing; `x264` alone stays `SDTV`; `.mp4`, `.avi` change nothing in Sonarr (Radarr reads a bare `Movie.mp4` as `SDTV`, not claimed). **SD TV**: `PDTV`, `DSR`, `SDTV`, `TVRip` (with `WS`, `GERMAN`, `HEVC`, beside `HDTV`) are `SDTV`, at 720p and 1080p `HDTV-<res>`, at 576p `SDTV`; `HR.WS.PDTV` is `HDTV-720p` but `HR.PDTV` `SDTV`; `DSRip` is `Unknown`; beside `WEB-DL` Sonarr reads WEB-DL. **DVD**: `DVD`, `DVDRip`, `DVDRiP`, `DVD-Rip`, `DVD.Rip` are `DVD` at every resolution (Radarr resolution 0, Sonarr 480; Radarr reads `DVD-Rip` as `Unknown`, so it stays unknown there), also beside `PAL`, `NTSC`, `HDTV`, `BluRay`, `REMUX` in Sonarr, but WEB-DL beside `WEB-DL`. Radarr cannot parse the `S01E05` shapes (no movie), so its answers come from the anime, dated and earlier movie shapes |
+| P12 | Does a first release replace a file that is a PROPER, and what does "Propers and Repacks" change? | Probed 2026-11-12 with Radarr 6.4.4 and Sonarr 4.0.20 (`release-filter-probe/revision/probe.sh`: a real 1080p file named `…PROPER.1080p.BluRay…` per *arr, which both store as `Bluray-1080p`, `revision.version` 2; a Newznab mock; the *arr's own interactive search read back). With `preferAndUpgrade` and with `doNotUpgrade`: a first release of the same quality is rejected in both, "Existing file on disk is of equal or higher revision: v2", although its custom format score is 500 against the file's 0; a `PROPER` and a `REPACK` of the same quality (both version 2) are accepted. With `doNotPrefer`: the first release with the score is accepted, the one without it rejected for its score. A lower quality is rejected for the quality in every setting |
 
 ## 14. Open decisions
 

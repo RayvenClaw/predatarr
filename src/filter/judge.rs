@@ -48,14 +48,38 @@ pub struct FileFacts {
     pub quality: String,
     pub cf_score: i64,
     pub cutoff_not_met: bool,
+    pub revision: FileRevision,
+}
+
+/// Where an item's file stands against a first release of its own quality, as the *arr's upgrade
+/// rules see it (spec §4.3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRevision {
+    /// A first release, or the *arr does not prefer revisions ("Propers and Repacks: Do not
+    /// Prefer"): the score decides.
+    #[default]
+    First,
+    /// A PROPER, REPACK or v2 the *arr prefers: it refuses every first release of the same
+    /// quality, whatever its score ("Existing file on disk is of equal or higher revision").
+    Held,
+    /// A revision, and whether the *arr prefers them is not known.
+    Unknown,
 }
 
 impl FileFacts {
-    pub fn of(e: &FileEvidence) -> Option<Self> {
+    /// `prefers_revisions`: `MediaManagement::prefers_revisions` of the file's *arr.
+    pub fn of(e: &FileEvidence, prefers_revisions: Option<bool>) -> Option<Self> {
+        let revision = match (e.revised, prefers_revisions) {
+            (false, _) | (true, Some(false)) => FileRevision::First,
+            (true, Some(true)) => FileRevision::Held,
+            (true, None) => FileRevision::Unknown,
+        };
         e.scored.then(|| Self {
             quality: e.quality.name.clone(),
             cf_score: e.cf_score,
             cutoff_not_met: e.cutoff_not_met,
+            revision,
         })
     }
 }
@@ -99,7 +123,8 @@ pub enum UpgradeDoubt {
     ReleaseQuality,
     /// The file's quality is not in the profile.
     FileQuality,
-    /// Equal quality and a PROPER/REPACK/v2: maybe the *arr's revision upgrade.
+    /// Equal quality and a PROPER/REPACK/v2: maybe the *arr's revision upgrade. Or the file is
+    /// one, and whether the *arr prefers revisions is not known.
     Revision,
     /// Equal quality, and the score interval straddles the file's score + the minimum step.
     Score,
@@ -169,6 +194,12 @@ fn not_an_upgrade(
     }
     if revised {
         return Err(UpgradeDoubt::Revision);
+    }
+    // A first release against a file the *arr holds above it: refused before any score is read.
+    match file.revision {
+        FileRevision::Held => return Ok(true),
+        FileRevision::Unknown => return Err(UpgradeDoubt::Revision),
+        FileRevision::First => {}
     }
     let needed = file.cf_score.saturating_add(p.min_upgrade_format_score.max(1));
     if high < needed {
@@ -298,7 +329,7 @@ mod tests {
     }
 
     fn file(quality: &str, score: i64, cutoff_not_met: bool) -> FileFacts {
-        FileFacts::of(&evidence(quality, score, cutoff_not_met)).unwrap()
+        FileFacts::of(&evidence(quality, score, cutoff_not_met), None).unwrap()
     }
 
     fn verdict(profiles: &[&QualityProfile], file: Option<&FileFacts>, title: &str) -> Verdict {
@@ -355,6 +386,34 @@ mod tests {
     }
 
     #[test]
+    fn a_first_release_does_not_replace_a_revision_the_arr_prefers() {
+        // Probed (spec §13 P12): Radarr and Sonarr answer a first release of the file's own quality
+        // with "Existing file on disk is of equal or higher revision: v2" whatever it scores,
+        // unless "Propers and Repacks" is "Do not Prefer".
+        let p = profile(1);
+        let ps = [&p];
+        let proper = FileEvidence { revised: true, ..evidence("Bluray-1080p", 0, true) };
+        let facts = |prefers| FileFacts::of(&proper, prefers).unwrap();
+        let (held, unknown, ignored) = (facts(Some(true)), facts(None), facts(Some(false)));
+        assert_eq!(
+            (held.revision, unknown.revision, ignored.revision),
+            (FileRevision::Held, FileRevision::Unknown, FileRevision::First)
+        );
+        // A first release of the same quality with the better score: refused only when held.
+        let better = "Movie.2020.1080p.BluRay.x265-GRP";
+        assert_eq!(removed(verdict(&ps, Some(&held), better)), Some(Rule::NotAnUpgrade));
+        assert_eq!(verdict(&ps, Some(&unknown), better), Verdict::Keep { unsure: true });
+        assert_eq!(verdict(&ps, Some(&ignored), better), Verdict::Keep { unsure: false });
+        // A release that is a revision itself may be the *arr's upgrade, and a better quality is one.
+        assert_eq!(removed(verdict(&ps, Some(&held), "Movie.2020.PROPER.1080p.BluRay.x265-GRP")), None);
+        assert_eq!(removed(verdict(&ps, Some(&held), "Movie.2020.1080p.Remux.AVC-GRP")), None);
+        // A file that is no revision is judged by the score, whatever the *arr prefers.
+        let first = FileFacts::of(&evidence("Bluray-1080p", 0, true), Some(true)).unwrap();
+        assert_eq!(first.revision, FileRevision::First);
+        assert_eq!(verdict(&ps, Some(&first), better), Verdict::Keep { unsure: false });
+    }
+
+    #[test]
     fn doubts_say_which_rule_could_not_decide() {
         let p = profile(1);
         let answer = |file: Option<&FileFacts>, title: &str| {
@@ -404,7 +463,7 @@ mod tests {
         assert_eq!(removed(verdict(&ps, Some(&score_low), bluray_x265)), None);
         // a file whose score the *arr did not report gives no facts, so R3 cannot apply
         let unscored = FileEvidence { scored: false, ..evidence("Bluray-1080p", 120, false) };
-        assert_eq!(FileFacts::of(&unscored), None);
+        assert_eq!(FileFacts::of(&unscored, None), None);
         // upgrades switched off in the profile
         let mut frozen = profile(1);
         frozen.upgrade_allowed = false;

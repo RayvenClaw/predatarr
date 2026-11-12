@@ -329,6 +329,8 @@ export const BLOCKED_LABEL: Record<string, string> = {
   cutoff_below_target: "Profile cutoff below the target",
   extras_not_imported: "Extra files are not imported",
   media_info_off: "The *arr does not analyse video files",
+  propers_preferred: "The *arr keeps PROPER and REPACK files",
+  file_revision: "The file is a PROPER or REPACK",
   profile_language_rejects: "Profile language rejects the wanted one",
   no_dub: "No release in the wanted language exists",
   ...DUB_REFUSED,
@@ -342,6 +344,10 @@ export const WARNING_LABEL: Record<string, string> = {
   media_info_missing: "The file has no media info yet; a rescan in the *arr may fill it in.",
   media_info_off:
     'The *arr does not analyse video files, so no file gets media info and a rescan cannot help: turn on "Analyse video files" in Media Management (Show Advanced), then rescan the library.',
+  propers_preferred:
+    'While "Propers and Repacks" is preferred, the *arr never replaces a PROPER or REPACK with a first release of the same quality, whatever its language or score. Set it to "Do not Prefer" in Media Management to let language upgrades through.',
+  file_revision:
+    'The file is a PROPER or REPACK, and the *arr replaces one only with a release marked the same or of a better quality: a first release in the wanted language is refused. Set "Propers and Repacks" to "Do not Prefer" in its Media Management to let it through.',
   subtitles_unclear:
     "Only unclear subtitle data decides this: a subtitle track without a language label, or external files not read yet. The target's Unclear subtitles setting says how it counts.",
 };

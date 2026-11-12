@@ -140,7 +140,7 @@ pub fn compute(
         let (mut blocked, mut warnings) = match target {
             Some(t) => (
                 preflight.blocked(&finding, row.quality_profile_id, t, original, file.as_ref()),
-                preflight.warnings(t, finding.kinds),
+                preflight.warnings(t, finding.kinds, file.as_ref()),
             ),
             None => (None, vec![]),
         };

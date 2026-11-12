@@ -5934,6 +5934,12 @@ export interface components {
             /** @description Languages the *arr parsed from the release name. */
             release_langs: components["schemas"]["Track"][];
             release_name?: string | null;
+            /**
+             * @description The *arr holds the file to be a revision of its quality: a PROPER, REPACK, v2 or REAL. While
+             *     its "Propers and Repacks" is not "Do not Prefer", only a release marked at least as high,
+             *     or one of a better quality, replaces such a file.
+             */
+            revised?: boolean;
             /** @description The *arr reported both `cf_score` and `cutoff_not_met` (they are 0 and false otherwise). */
             scored?: boolean;
             /** Format: int64 */
@@ -5948,7 +5954,14 @@ export interface components {
             cf_score: number;
             cutoff_not_met: boolean;
             quality: string;
+            revision: components["schemas"]["FileRevision"];
         };
+        /**
+         * @description Where an item's file stands against a first release of its own quality, as the *arr's upgrade
+         *     rules see it (spec §4.3).
+         * @enum {string}
+         */
+        FileRevision: "first" | "held" | "unknown";
         FilterDay: {
             /** Format: int64 */
             below_min_format_score: number;
@@ -8972,6 +8985,12 @@ export interface components {
             watched?: boolean | null;
         };
         PreflightReport: {
+            /**
+             * Format: int64
+             * @description Items with an audio violation whose file is a PROPER or REPACK the *arr will not replace
+             *     with a first release of the same quality (the warning `propers_preferred` when above 0).
+             */
+            held_by_revision: number;
             /** @description False until the first successful sync. */
             loaded: boolean;
             rows: components["schemas"]["PreflightRow"][];

@@ -477,6 +477,11 @@ pub struct FileEvidence {
     /// When `external_subs` was fetched (Unix seconds); reused for 24 h.
     #[serde(default)]
     pub external_fetched_at: Option<i64>,
+    /// The *arr holds the file to be a revision of its quality: a PROPER, REPACK, v2 or REAL. While
+    /// its "Propers and Repacks" is not "Do not Prefer", only a release marked at least as high,
+    /// or one of a better quality, replaces such a file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub revised: bool,
 }
 
 impl FileEvidence {
