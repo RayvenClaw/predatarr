@@ -69,7 +69,10 @@ async fn warnings_are_stored_scrubbed_and_trimmed() {
     let hex = "fedcba9876543210fedcba9876543210";
     LogBuffer::global().push(entry("warn", "predatarr::x", &format!("bad key {hex} stored-marker"), json!({})));
     LogBuffer::global().push(entry("info", "predatarr::x", "info is not stored", json!({})));
-    LogBuffer::global().push(entry("warn", "sqlx::query", "slow statement", json!({})));
+    // The database layer's slow statements are kept, except those about the stored log itself.
+    let slow = |summary: &str| entry("warn", "sqlx::query", "slow statement", json!({ "summary": summary }));
+    LogBuffer::global().push(slow("INSERT INTO log_stored (ts, level, …"));
+    LogBuffer::global().push(slow("DELETE FROM item WHERE … stored-marker"));
     let mut rows = json!([]);
     for _ in 0..40 {
         let r = app.send(get("/api/v1/logs/stored?q=stored-marker").cookie(&cookie)).await;
@@ -80,12 +83,16 @@ async fn warnings_are_stored_scrubbed_and_trimmed() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(rows.as_array().unwrap().len(), 1, "{rows}");
-    assert!(rows[0]["message"].as_str().unwrap().contains("[redacted]"));
-    assert!(!rows.to_string().contains(hex));
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    let by_target = |t: &str| rows.iter().find(|r| r["target"] == t).unwrap_or_else(|| panic!("{t}: {rows:?}"));
+    let (kept_slow, warning) = (by_target("sqlx::query"), by_target("predatarr::x"));
+    assert!(kept_slow["fields"]["summary"].as_str().unwrap().starts_with("DELETE FROM item"));
+    assert!(warning["message"].as_str().unwrap().contains("[redacted]"));
+    assert!(!format!("{rows:?}").contains(hex));
     let all = app.send(get("/api/v1/logs/stored").cookie(&cookie)).await;
     let text = all.body.to_string();
-    assert!(!text.contains("info is not stored") && !text.contains("slow statement"), "{text}");
+    assert!(!text.contains("info is not stored") && !text.contains("INSERT INTO log_stored"), "{text}");
 
     let dl = app.send(get("/api/v1/logs/download?source=stored&level=warn").cookie(&cookie)).await;
     assert!(dl.raw.contains("stored-marker") && !dl.raw.contains(hex));

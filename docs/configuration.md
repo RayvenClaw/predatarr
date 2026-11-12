@@ -64,7 +64,8 @@ Run them with `docker compose exec predatarr /predatarr COMMAND`, or
 - The image listens on `9797`.
 - `/data` is the only place predatarr writes: `predatarr.db` (the database), `tls/` (generated
   certificates), `backups/` (scheduled snapshots), `migration-snapshots/` (copies from before
-  upgrades) and `predatarr.lock` (held while the server runs).
+  upgrades), `predatarr.lock` (held while the server runs) and `runs.json` (when the server started
+  and how each run ended; Settings → System shows the last one).
 - `GET /api/v1/health` answers `ok` to anyone and does nothing else. `GET /api/v1/ready` answers 200
   only when the database answers and every migration is applied (503 otherwise); use it for a load
   balancer or orchestrator.

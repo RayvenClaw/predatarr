@@ -30,6 +30,7 @@ pub mod rekey;
 pub mod remux;
 pub mod retention;
 pub mod rules;
+pub mod runs;
 pub mod secrets;
 pub mod sendto;
 pub mod settings;

@@ -22,10 +22,21 @@ const STORE_QUEUE: usize = 1024;
 const STORE_BATCH: usize = 200;
 static STORE: OnceLock<tokio::sync::mpsc::Sender<LogEntry>> = OnceLock::new();
 
-/// Which entries are kept across restarts: warnings and errors, not the database layer's own (a slow
-/// statement while writing a log row would log another one) nor this module's.
-fn persisted(level: &str, target: &str) -> bool {
-    matches!(level, "error" | "warn") && !target.starts_with("sqlx") && target != STORE_TARGET
+/// Which entries are kept across restarts: warnings and errors, but not this module's own, nor the
+/// database layer's about the stored log itself (a slow statement while writing a log row would
+/// log, and so write, another one). Its other slow statements are kept: after a restart they are
+/// the only sign of what held the database when a request met "database is locked".
+fn persisted(entry: &LogEntry) -> bool {
+    if !matches!(entry.level.as_str(), "error" | "warn") || entry.target == STORE_TARGET {
+        return false;
+    }
+    let about_the_store = || {
+        ["summary", "db.statement"]
+            .iter()
+            .filter_map(|k| entry.fields.get(*k).and_then(|v| v.as_str()))
+            .any(|sql| sql.contains(crate::db::logs::TABLE))
+    };
+    !(entry.target.starts_with("sqlx") && about_the_store())
 }
 
 /// The target of this module's own lines, which are never stored.
@@ -108,7 +119,7 @@ impl LogBuffer {
             entries.pop_front();
         }
         entries.push_back(entry.clone());
-        if persisted(&entry.level, &entry.target)
+        if persisted(&entry)
             && let Some(tx) = STORE.get()
         {
             // Never blocks; a burst past the queue is lost to the stored copy, not to the ring.

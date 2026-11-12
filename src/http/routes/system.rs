@@ -37,6 +37,9 @@ pub struct SystemStatus {
     pub migration_snapshots: Vec<SnapshotOut>,
     /// How many problems `/system/problems` lists.
     pub problems: usize,
+    /// The last starts of the server, this one first, each with how it ended: `stopped` by itself,
+    /// `failed` with an error, with a `panic`, or `lost` (killed, out of memory, power loss). At most 10.
+    pub runs: Vec<crate::runs::Run>,
 }
 
 /// Liveness. Public, so it reveals nothing, not even the version.
@@ -92,6 +95,9 @@ pub async fn certificate_download(
     ))
 }
 
+/// Runs the status lists.
+const RUNS_SHOWN: usize = 10;
+
 #[utoipa::path(get, path = "/api/v1/system/status", tag = "system", responses((status = 200, body = SystemStatus)))]
 pub async fn status(State(st): State<AppState>, _: Principal) -> Result<Json<SystemStatus>, ApiError> {
     let db_size_bytes = crate::sysmon::db_bytes(&st.db).await?;
@@ -114,6 +120,7 @@ pub async fn status(State(st): State<AppState>, _: Principal) -> Result<Json<Sys
         jobs: jobs(&st).await?,
         migration_snapshots,
         problems: problem_list(&st).await?.len(),
+        runs: crate::runs::recent(RUNS_SHOWN),
     }))
 }
 

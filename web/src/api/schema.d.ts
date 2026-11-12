@@ -9048,7 +9048,7 @@ export interface components {
             /**
              * @description Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
              *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,
-             *     `certificate_expiring`, `download_client_held`.
+             *     `certificate_expiring`, `download_client_held`, `unclean_stop`.
              */
             kind: string;
             /** @description The GUI page that deals with it, relative to the base path. */
@@ -10096,6 +10096,32 @@ export interface components {
         RulePreviewIn: {
             definition: components["schemas"]["RuleDef"];
         };
+        /** @description One run of the server, from its start to its end. */
+        Run: {
+            /** @description The commit the image was built from (12 characters), when the build said. */
+            commit?: string | null;
+            /** @description A panic's message and where it happened, or the error a run gave up with; credentials replaced. */
+            detail?: string | null;
+            /**
+             * Format: int64
+             * @description `null` while it runs. A `lost` run has its `last_seen_at` here: it ended within a minute of it.
+             */
+            ended_at?: number | null;
+            ending?: components["schemas"]["RunEnding"] | null;
+            /**
+             * Format: int64
+             * @description When it last said it was alive (once a minute).
+             */
+            last_seen_at: number;
+            /** Format: int64 */
+            started_at: number;
+            version: string;
+        };
+        /**
+         * @description How a run ended.
+         * @enum {string}
+         */
+        RunEnding: "stopped" | "failed" | "panic" | "lost";
         /** @description What one run did (stored with the run, shown on the dashboard). */
         RunReport: {
             added: number;
@@ -11310,6 +11336,11 @@ export interface components {
             migration_snapshots: components["schemas"]["SnapshotOut"][];
             /** @description How many problems `/system/problems` lists. */
             problems: number;
+            /**
+             * @description The last starts of the server, this one first, each with how it ended: `stopped` by itself,
+             *     `failed` with an error, with a `panic`, or `lost` (killed, out of memory, power loss). At most 10.
+             */
+            runs: components["schemas"]["Run"][];
             /**
              * Format: int64
              * @description The newest database migration applied.

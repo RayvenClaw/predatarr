@@ -6,6 +6,8 @@
 use std::cell::Cell;
 use std::future::Future;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use futures_util::FutureExt;
 
@@ -17,6 +19,14 @@ tokio::task_local! {
 thread_local! {
     /// Depth of `catch` calls on this thread.
     static CATCHING: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Where a panic that ends the process is written down for the next start (`crate::runs`).
+static NOTE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Have a panic that ends the process leave its message in `path` (once per process).
+pub fn note_to(path: PathBuf) {
+    let _ = NOTE.set(path);
 }
 
 fn recoverable() -> bool {
@@ -37,6 +47,11 @@ pub fn install() {
         let recovered = recoverable();
         tracing::error!(target: "predatarr::panic", location, recovered, "panic: {message}");
         if !recovered {
+            // The line above dies with the process (the log ring is memory, the stored log is
+            // written later), so the next start reads why this run ended from a file.
+            if let Some(path) = NOTE.get() {
+                crate::runs::note_panic(path, message, &location, crate::now());
+            }
             std::process::abort();
         }
     }));

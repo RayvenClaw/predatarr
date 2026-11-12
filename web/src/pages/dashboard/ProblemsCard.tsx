@@ -14,6 +14,9 @@ const TEXT: Record<string, string> = {
   instance_sync_failed: "could not sync its library",
   indexer_failing: "is failing",
   indexer_disabled: "refused the credentials and is waiting to retry",
+  indexer_limited: "has used up its searches for today",
+  download_client_held: "waits for its download client",
+  unclean_stop: "predatarr restarted after it ended unexpectedly",
   usenet_provider_paused: "is paused after repeated failures",
   disk_low: "Free disk space on the data volume is low",
   integrity_failed: "The database check found damage",
@@ -32,6 +35,20 @@ const DETAIL: Record<string, Record<string, string>> = {
   instance_sync_failed: SYNC_ERROR_LABEL,
   indexer_failing: INDEXER_ERROR,
   indexer_disabled: INDEXER_ERROR,
+  indexer_limited: {
+    limit_reached: "Searches get only cached answers until midnight UTC.",
+    learned_limit_reached:
+      "The limit was learned from the indexer's answers. Searches get only cached answers until midnight UTC.",
+  },
+  download_client_held: {
+    paused: "The client is paused: downloads wait, and so do automatic searches.",
+    disk_full: "The client is out of disk space: downloads wait, and so do automatic searches.",
+  },
+  unclean_stop: {
+    panic: "It crashed. The status under Settings, System has the message.",
+    failed: "It gave up with an error. The status under Settings, System has it.",
+    lost: "It was killed, ran out of memory or lost power.",
+  },
   usenet_provider_paused: {
     open: "Not answering; it is tried again soon.",
     half_open: "Being tried again.",

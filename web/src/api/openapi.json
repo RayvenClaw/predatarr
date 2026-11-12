@@ -26569,7 +26569,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,\n`certificate_expiring`, `download_client_held`."
+            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,\n`certificate_expiring`, `download_client_held`, `unclean_stop`."
           },
           "page": {
             "type": "string",
@@ -29159,6 +29159,72 @@
           }
         },
         "additionalProperties": false
+      },
+      "Run": {
+        "type": "object",
+        "description": "One run of the server, from its start to its end.",
+        "required": [
+          "started_at",
+          "version",
+          "last_seen_at"
+        ],
+        "properties": {
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The commit the image was built from (12 characters), when the build said."
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A panic's message and where it happened, or the error a run gave up with; credentials replaced."
+          },
+          "ended_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` while it runs. A `lost` run has its `last_seen_at` here: it ended within a minute of it."
+          },
+          "ending": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunEnding",
+                "description": "`null` while it runs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_seen_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it last said it was alive (once a minute)."
+          },
+          "started_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "RunEnding": {
+        "type": "string",
+        "description": "How a run ended.",
+        "enum": [
+          "stopped",
+          "failed",
+          "panic",
+          "lost"
+        ]
       },
       "RunReport": {
         "type": "object",
@@ -32348,7 +32414,8 @@
           "integrity_running",
           "jobs",
           "migration_snapshots",
-          "problems"
+          "problems",
+          "runs"
         ],
         "properties": {
           "commit": {
@@ -32406,6 +32473,13 @@
             "type": "integer",
             "description": "How many problems `/system/problems` lists.",
             "minimum": 0
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "description": "The last starts of the server, this one first, each with how it ended: `stopped` by itself,\n`failed` with an error, with a `panic`, or `lost` (killed, out of memory, power loss). At most 10."
           },
           "schema_version": {
             "type": "integer",

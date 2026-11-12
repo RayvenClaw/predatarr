@@ -95,6 +95,53 @@ describe("Problems card", () => {
     expect(within(items[3] as HTMLElement).getByText("something_new")).toBeTruthy();
   });
 
+  it("has words for a spent indexer, a held download client and an unclean stop", async () => {
+    mockApi({
+      "GET /system/problems": {
+        status: 200,
+        body: [
+          {
+            severity: "warning",
+            kind: "indexer_limited",
+            subject: "Geek",
+            detail: "learned_limit_reached",
+            page: "/indexers",
+          },
+          {
+            severity: "warning",
+            kind: "download_client_held",
+            subject: "Sonarr",
+            detail: "paused",
+            page: "/downloads",
+          },
+          {
+            severity: "warning",
+            kind: "unclean_stop",
+            subject: null,
+            detail: "lost",
+            page: "/settings/system",
+          },
+        ],
+      },
+    });
+    renderPage(<ProblemsCard />);
+    const items = await screen.findAllByRole("listitem");
+    const [limited, held, stop] = items as [HTMLElement, HTMLElement, HTMLElement];
+    expect(
+      within(limited).getByRole("link", { name: "Geek has used up its searches for today" }),
+    ).toBeTruthy();
+    expect(within(limited).getByText(/learned from the indexer's answers/)).toBeTruthy();
+    expect(
+      within(held).getByRole("link", { name: "Sonarr waits for its download client" }),
+    ).toBeTruthy();
+    expect(within(held).getByText(/The client is paused/)).toBeTruthy();
+    const link = within(stop).getByRole("link", {
+      name: "predatarr restarted after it ended unexpectedly",
+    });
+    expect(link.getAttribute("href")).toBe("/settings/system");
+    expect(within(stop).getByText("It was killed, ran out of memory or lost power.")).toBeTruthy();
+  });
+
   it("says so when it cannot check, instead of vanishing", async () => {
     mockApi({ "GET /system/problems": { status: 500, body: apiError("internal") } });
     renderPage(<ProblemsCard />);

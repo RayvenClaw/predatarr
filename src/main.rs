@@ -221,7 +221,9 @@ fn main() -> ExitCode {
         Command::Detach { instance, apply } => runtime().and_then(|rt| rt.block_on(detach(&instance, apply))),
         Command::Restore { snapshot } => runtime().and_then(|rt| rt.block_on(restore(&snapshot))),
         Command::User(command) => runtime().and_then(|rt| rt.block_on(user_command(command))),
-        Command::Serve => runtime().and_then(|rt| rt.block_on(serve())),
+        Command::Serve => {
+            runtime().and_then(|rt| rt.block_on(serve())).inspect_err(|e| predatarr::runs::fail(&chain(e)))
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -320,6 +322,7 @@ async fn serve() -> Result<()> {
     let lock = db::snapshot::DataLock::try_take(&cfg.data_dir)
         .context("locking the data directory")?
         .context("another predatarr is already using this data directory (PREDATARR_DATA_DIR)")?;
+    predatarr::runs::begin(&cfg.data_dir);
     let pool = db::open_keeping(&cfg.data_dir, cfg.migration_snapshots).await.context("opening the database")?;
     bootstrap_admin(&cfg, &pool).await?;
 
@@ -357,6 +360,8 @@ async fn serve() -> Result<()> {
     predatarr::notify::start(predatarr::http::routes::notify::sender(&state));
     predatarr::db::start_maintenance(state.db.clone());
     predatarr::logs::start_store(state.db.clone());
+    predatarr::runs::report();
+    predatarr::runs::start_heartbeat();
     state.titles.start();
     state.filter.start();
     state.dubs.start(state.hunt.clone());
@@ -394,6 +399,7 @@ async fn serve() -> Result<()> {
     }
     tracing::info!("server stopped; writing out pending counters");
     last.finish().await;
+    predatarr::runs::finish();
     drop(lock);
     Ok(())
 }

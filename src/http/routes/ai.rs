@@ -107,7 +107,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/system/status",
         "",
-        "Version, uptime, database and disk size, schema version, the last integrity check, every background job with its last and next run, the pre-migration snapshots.",
+        "Version, uptime, database and disk size, schema version, the last integrity check, every background job with its last and next run, the pre-migration snapshots, and the last starts of the server (runs) with how each ended: stopped, failed, panic (with its message) or lost (killed, out of memory, power loss).",
     ),
     (
         "/system/problems",
@@ -721,6 +721,23 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
     let principal_for_titles = principal;
 
     let mut problems = Vec::new();
+    if let Some(before) = crate::runs::unclean(now) {
+        let how = match before.ending {
+            Some(crate::runs::Ending::Panic) => "with a panic",
+            Some(crate::runs::Ending::Failed) => "with an error of its own",
+            _ => "without a clean stop (killed, out of memory or power loss)",
+        };
+        let why = before.detail.as_deref().map(|d| format!(": {d}")).unwrap_or_default();
+        problems.push(problem(
+            "warn",
+            "server".into(),
+            format!(
+                "The run before this one (started {}, last seen alive {}) ended {how}{why}. The in-memory log of that run is gone; /logs/stored keeps its warnings and errors.",
+                before.started_at, before.last_seen_at
+            ),
+            format!("{BASE}/system/status"),
+        ));
+    }
     for i in &insts {
         let scope = format!("instance {} ({})", i.name, i.id);
         let see = format!("{BASE}/instances/{}", i.id);

@@ -233,7 +233,7 @@ pub struct Problem {
     pub severity: &'static str,
     /// Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
     /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,
-    /// `certificate_expiring`, `download_client_held`.
+    /// `certificate_expiring`, `download_client_held`, `unclean_stop`.
     pub kind: &'static str,
     /// The instance, indexer or provider concerned (a name the user gave it).
     pub subject: Option<String>,
@@ -351,6 +351,12 @@ pub async fn problems(
     if let Some(state) = crate::tls::served_cert_not_after().and_then(|t| crate::tls::expiry_state(t, crate::now())) {
         let severity = if state == "expired" { "error" } else { "warning" };
         out.push(problem(severity, "certificate_expiring", None, Some(state.to_owned()), "/settings/system"));
+    }
+
+    // The run before this one did not end by itself (crate::runs): shown for a day after the start,
+    // with how it ended (`failed`, `panic` or `lost`).
+    if let Some(ending) = crate::runs::unclean(now).and_then(|run| run.ending) {
+        out.push(problem("warning", "unclean_stop", None, Some(ending.as_str().to_owned()), "/settings/system"));
     }
 
     let size = db_bytes(db).await.unwrap_or(0);

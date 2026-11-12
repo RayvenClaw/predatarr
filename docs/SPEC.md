@@ -769,7 +769,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `POST /auth/login/2fa` *public* · `GET /auth/2fa` · `POST /auth/2fa/{setup,enable,disable,recovery-codes}` | §8.1 |
 | `GET, POST /proxies` · `PUT, DELETE /proxies/{id}` · `POST /proxies/test` | §7.11. The password is write-only. |
 | `GET /health`, `GET /ready` | public liveness, readiness (§7.13) |
-| `GET /system/status` | version, uptime, DB and disk, jobs, integrity (§7.13) |
+| `GET /system/status` | version, uptime, DB and disk, jobs, integrity, the last runs and how each ended (§7.13) |
 | `GET /system/problems`, `POST /system/integrity`, `POST /system/jobs/{id}/run` | §7.13 |
 | `GET, POST /instances` · `GET, PATCH, DELETE /instances/{id}` | `api_key` is write-only. Responses carry `api_key_set: bool`. |
 | `POST /instances/{id}/test` · `/sync` `{full}` · `/pause` · `/resume` | |
@@ -1037,6 +1037,25 @@ same `check` (`routes::forecast::tests::the_estimate_is_held_against_the_measure
   messages. A failed or impossible check raises `integrity_failed`; low disk raises `disk_low`
   (checked every 5 min, repeated at most daily while it stays low). Both are urgent
   notifications (notifications.md).
+- **Runs** (`src/runs.rs`). How a run of the server ended is lost with the process: the log ring is
+  memory, the stored log is written a second late, and a panic outside a request aborts. Under
+  `restart: unless-stopped` a crash then looks like any other restart,
+  and nobody can explain it afterwards. So the data directory holds a journal, `runs.json`
+  (mode 0600, the newest 50 runs, written beside itself and moved into place): one entry per start
+  with version and commit, a sign of life a minute (`last_seen_at`), and how it ended:
+  `stopped` (a stop signal, everything written out), `failed` (the server gave up with an error
+  of its own, kept as `detail`), `panic` (the panic hook writes message and place to
+  `last-panic.json` before the abort, and the next start reads it, replaces credentials and
+  deletes it) or `lost` (the entry was still open at the next start: killed, out of memory,
+  power loss; it ended within a minute of `last_seen_at`). The journal starts before the database
+  is opened, so a start that dies in a migration is on record. It is a file and not a table: a
+  restored database would bring an old run back as a crash, and the journal has to outlive
+  whatever is wrong with the database; one that cannot be read or written never stops a start.
+  `GET /system/status` lists the last 10 as `runs` (this one first), Settings → System shows how
+  the run before this one ended, and a run that did not end `stopped` is the problem
+  `unclean_stop` (warning, detail `failed`, `panic` or `lost`) for a day after the start
+  that followed it, a warning or error line in the log (so in the stored log too), and the first
+  problem of the AI overview.
 - **Problems.** `GET /system/problems` (also `/ai/system/problems`) is one list, errors first:
   `instance_paused`, `instance_sync_failed` (enabled instances only), `indexer_failing` and
   `indexer_disabled` (an enabled indexer whose state is not `ok`; one the user switched off is not
@@ -1053,7 +1072,9 @@ same `check` (`routes::forecast::tests::the_estimate_is_held_against_the_measure
   fields, bearer tokens, `user:pass@` in URLs), and `q` is matched against the scrubbed text, so a
   guess at a secret finds nothing. `tests/logs_api.rs` checks it with a key, a password and a token
   in message and fields.
-- **Stored log.** Warnings and errors (not `sqlx` lines, not this module's own) are also written to
+- **Stored log.** Warnings and errors (not this module's own, and of the `sqlx` lines not those about
+  `log_stored` itself, which would each write another; its other slow statements are kept, since after
+  a restart they alone say what held the database when a request met "database is locked") are also written to
   `log_stored` (0095) by a background writer: a queue of 1 024 that drops, never blocks, batches
   of up to 200 per second, scrubbed before the insert. They survive a restart; `GET /logs/stored`
   and `GET /ai/logs/stored` read them (`seq` is the row id), both, like `GET /logs`, filtered by module

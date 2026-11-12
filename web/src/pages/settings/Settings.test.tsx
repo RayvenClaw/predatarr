@@ -910,6 +910,10 @@ describe("settings page", () => {
     expect(within(card).getByText(/40.0 GB of 100.0 GB/)).toBeTruthy();
     expect(within(card).getByText("Failed (failed)")).toBeTruthy();
     expect(within(card).getByText("No damage found", { exact: false })).toBeTruthy();
+    // How the run before this one ended, with a crash's own message.
+    expect(
+      within(card).getByText(/^Crashed, .*: index out of bounds \(src\/hunt\/cycle\.rs:10:5\)$/),
+    ).toBeTruthy();
     const jobs = within(card).getByRole("table", { name: "Background jobs" });
     for (const th of within(jobs).getAllByRole("columnheader"))
       expect(th.getAttribute("scope")).toBe("col");
@@ -1460,6 +1464,26 @@ const STATUS = {
   integrity_running: false,
   migration_snapshots: [],
   problems: 0,
+  runs: [
+    {
+      started_at: 1_700_000_500,
+      version: "1.2.3",
+      commit: "0123456789ab",
+      last_seen_at: 1_700_000_560,
+      ended_at: null,
+      ending: null,
+      detail: null,
+    },
+    {
+      started_at: 1_699_990_000,
+      version: "1.2.2",
+      commit: null,
+      last_seen_at: 1_700_000_400,
+      ended_at: 1_700_000_401,
+      ending: "panic",
+      detail: "index out of bounds (src/hunt/cycle.rs:10:5)",
+    },
+  ],
   jobs: [
     {
       id: "sync:1",

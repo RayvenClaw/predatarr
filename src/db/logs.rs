@@ -4,6 +4,8 @@ use sqlx::SqlitePool;
 
 use crate::logs::LogEntry;
 
+/// The table's name, as it stands in the statements that write it.
+pub const TABLE: &str = "log_stored";
 /// Never more rows than this, whatever their age.
 pub const KEEP_ROWS: i64 = 20_000;
 

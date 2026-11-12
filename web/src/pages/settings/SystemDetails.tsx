@@ -7,6 +7,16 @@ import s from "./Settings.module.css";
 
 type Status = Schemas["SystemStatus"];
 type Job = Schemas["JobOut"];
+type Run = Schemas["Run"];
+
+/** How a run of the server ended, in words. */
+function ended(r: Run): string {
+  const when = formatRelative(r.ended_at ?? r.last_seen_at);
+  if (r.ending === "stopped") return `Stopped by itself, ${when}`;
+  if (r.ending === "panic") return `Crashed, ${when}: ${r.detail ?? "no message"}`;
+  if (r.ending === "failed") return `Gave up with an error, ${when}: ${r.detail ?? "no message"}`;
+  return `Ended without a clean stop (killed, out of memory or power loss), last alive ${when}`;
+}
 
 /** What a job's last run came to, in words. */
 function result(j: Job): string {
@@ -29,6 +39,8 @@ export function SystemDetails({ status }: { status: Status }) {
     onSuccess: () => setTimeout(refresh, 1500),
   });
   const { disk, integrity } = status;
+  // runs[0] is the one going on.
+  const before = status.runs[1];
   return (
     <>
       <dl className={s.facts}>
@@ -67,6 +79,12 @@ export function SystemDetails({ status }: { status: Status }) {
             </ul>
           )}
         </dd>
+        {before && (
+          <>
+            <dt>The run before this one</dt>
+            <dd title={formatDateTime(before.ended_at ?? before.last_seen_at)}>{ended(before)}</dd>
+          </>
+        )}
         <dt>Snapshots before upgrades</dt>
         <dd>
           {status.migration_snapshots.length === 0
