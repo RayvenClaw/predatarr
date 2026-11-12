@@ -2104,6 +2104,48 @@ pub async fn arr_request_releases(db: &SqlitePool, id: i64) -> Result<Vec<Releas
     .await
 }
 
+/// The releases of the kept *arr request details from `since` on (of one instance, or all), counted
+/// by what happened to them: `(decision, rule, note, releases)`, most first.
+pub async fn arr_release_decisions(
+    db: &SqlitePool,
+    instance: Option<i64>,
+    since: i64,
+) -> Result<Vec<(String, Option<String>, Option<String>, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT r.decision, r.rule, r.note, COUNT(*) AS n
+         FROM arr_request a JOIN arr_request_release r ON r.request_id = a.id
+         WHERE a.at >= ?1 AND (?2 IS NULL OR a.instance_id = ?2)
+         GROUP BY r.decision, r.rule, r.note ORDER BY n DESC, r.decision, r.rule, r.note",
+    )
+    .bind(since)
+    .bind(instance)
+    .fetch_all(db)
+    .await
+}
+
+/// The newest releases one rule decided in those request details:
+/// `(request id, at, instance id, indexer id, title)`.
+pub async fn arr_release_samples(
+    db: &SqlitePool,
+    instance: Option<i64>,
+    since: i64,
+    rule: &str,
+    limit: i64,
+) -> Result<Vec<(i64, i64, i64, i64, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT a.id, a.at, a.instance_id, r.indexer_id, r.title
+         FROM arr_request a JOIN arr_request_release r ON r.request_id = a.id
+         WHERE a.at >= ?1 AND (?2 IS NULL OR a.instance_id = ?2) AND r.rule = ?3
+         ORDER BY a.id DESC, r.pos LIMIT ?4",
+    )
+    .bind(since)
+    .bind(instance)
+    .bind(rule)
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
 /// Keep the newest `keep` *arr requests from `since` on; their releases go with them, and log rows
 /// that pointed at them stay without the link.
 pub async fn arr_requests_trim(db: &SqlitePool, keep: i64, since: i64) -> Result<u64, sqlx::Error> {

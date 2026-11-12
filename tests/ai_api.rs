@@ -215,6 +215,12 @@ async fn every_listed_endpoint_answers_and_no_secret_leaves() {
         ("/api/v1/ai/items/loops?instance=1&limit=0", StatusCode::BAD_REQUEST),
         ("/api/v1/ai/items/loops?instance=1&group=%20", StatusCode::BAD_REQUEST),
         ("/api/v1/ai/items/loops?instance=1&other=1", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/indexers/requests/decisions?instance=1&rule=imported_without_fix&limit=5", StatusCode::OK),
+        ("/api/v1/ai/indexers/requests/decisions?instance=0", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/indexers/requests/decisions?since=-1", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/indexers/requests/decisions?rule=Not%20A%20Rule", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/indexers/requests/decisions?limit=201", StatusCode::BAD_REQUEST),
+        ("/api/v1/ai/indexers/requests/decisions?other=1", StatusCode::BAD_REQUEST),
     ] {
         let r = app.send(bearer(path, &key)).await;
         assert_eq!(r.status, status, "{path}: {}", r.raw);

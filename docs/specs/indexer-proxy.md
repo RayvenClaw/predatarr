@@ -411,6 +411,72 @@ not, and a client key opens nothing else. Deny by default, in this order:
 - **Keys.** Created or rotated through `/api/v1/client-keys`, shown once, stored encrypted (AAD
   `clientkey:<id>`); the lists show names, settings and use only.
 
+### 5.12 Releases that were taken before and did not help **[built 2026-11-11]**
+
+An *arr can take the same release again and again. It scores the name (`Eng.Ger.Sub`, a group it
+favours), imports the file, scores the file lower, and calls the same name an upgrade at the next
+search; or predatarr removes the download as no upgrade and blocklists it, and the *arr takes the
+same name from the next indexer, because its blocklist knows a Usenet release by its upload, not by
+its name. Most upgrade loops (SPEC §5.4) are one release imported two or three times, each a full
+download that changes nothing, often anime, which Sonarr searches by text, so the release filter's
+upgrade rule (release-filter §4.3) never saw the episode's file. And removed downloads came back
+under the same name, several times within an hour.
+
+The proxy therefore drops such a release by name from every answer of the instance, search or
+feed, before the release filter, like §5.10. Logged as `filtered` (§8.6) with the rule that says
+which case it was:
+
+- **`imported_without_fix`: the item has had it and still violates its target.** Two things say so.
+  The release the item's file came from (the *arr's scene name of the file), for every item that
+  violates its target with a file: taking it again brings the same file, and the first hunt of such
+  an item often did exactly that. And a `grab` of the instance with result `no_fix` and a release
+  name, taken since the item's open finding began and within the last 90 days, while the item still
+  violates its target and has a file: that covers the releases before the one it has now, which an
+  *arr alternates between. So a name comes back by itself when the finding closes (another file, a
+  waiver, a changed target that the file meets), when the file goes (the same release may fill a
+  missing item), when the item leaves the library, and, for an earlier import, after 90 days, which
+  bounds what a target changed in the meantime could cost. A hunt reset does not bring it back: the
+  release is still the one that did not help. A movie's release always counts; a series' only when
+  its name is for one episode, since a pack may bring other episodes. That is read leniently, as
+  most of these are anime names (`hunt::loops`): a name that says season, batch, complete or a
+  range of numbers (`01-12`) never counts; else the filter's own reader decides where it is sure of
+  an episode (`facts::episodes`: one `SxxEyy` or one absolute number, not several); else the name
+  must give an episode to the manual search's reader, or carry a number of its own, not a year,
+  that closes the title before the first tag (`Title 05 [1080p]`, `Title-21.[BD]`,
+  `Title S4 - 02 (1080p)`) or stands behind a free dash (`Title - 348 - Episode name`).
+- **`removed_no_upgrade`: the queue automation removed its download as no upgrade.** A done
+  `queue_action` of the last 30 days with reason `pending_not_upgrade` (always blocklisted), or
+  `not_upgrade` when the instance blocklists what it removes (`queue_blocklist`). The whole
+  download was judged, so packs count too. A failed or stalled download never counts: that may be
+  the upload's fault, and another upload of the name may work. The verdict was against the file
+  the item had then; should that file be lost within the 30 days, this one name stays out until
+  they pass.
+- **`removed_no_files`: its download held no file to import.** A done `queue_action` of the last 30
+  days with reason `unimportable` whose evidence carries the *arr's "No files found are eligible
+  for import", on an instance that blocklists what it removes. One such download may be a bad
+  upload (a fake, a failed unpack), so the name goes only when it reads as a whole disc
+  (`hunt::loops::names_a_disc`: `BDMV`, `ISO`, `BD25`–`BD100`, `COMPLETE` beside Blu-ray, or a
+  Blu-ray with the disc's own codec `AVC`, `VC-1`, `MPEG-2`, `HEVC` or `MVC` and no `x264`, `x265`,
+  `H.264`, `H.265`, `REMUX`, rip or `MKV`), or when a second download of the same name came as
+  empty. The *arr reads `German.DL.1080p.BluRay.AVC-GROUP` as an ordinary Blu-ray
+  quality (its own disc check lets German names through), fetches tens of gigabytes, finds no video
+  file, and takes the same name again from the next indexer. Other unimportable downloads (matched
+  by id only, a wrong episode) never count: a person may still sort those out.
+
+- **Same name.** Letters and digits only, lower case, at least 16 of them (and a name of at most
+  512 bytes); the release's title as the *arr will see it, and the indexer's own title when
+  language titles renamed it. A PROPER, a REPACK or another group's release has another name and
+  stays.
+- **Cost.** The names are read with the group blocks, once a minute, into sets per instance; the
+  files of violating items only every 15 minutes, as that walks all of them, and a fresh import
+  without a fix is among the grabs within the minute anyway. A request does four probes per
+  release.
+- **What it must not do** is hide a release that could help. It hides only one that predatarr saw
+  taken for this very library without helping, so the worst case is a release a person wants to
+  download again on purpose: delete the file in the *arr first (for an import without a fix), or
+  wait out the days. There is no switch: the name is the only thing left out, and each drop is in
+  the request detail. Client keys (§5.11) and the manual search are not touched.
+
 ## 6. Index sync
 
 ### 6.1 Levels (per instance)

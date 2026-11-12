@@ -217,6 +217,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "",
         "What one *arr request got: each indexer's answer, indexers left out and why, every release (sent, renamed, filtered out by which rule and profile).",
     ),
+    (
+        "/indexers/requests/decisions",
+        "instance, since=<unix s> (a day ago), rule=<code, e.g. imported_without_fix>, limit=1-200 samples (50)",
+        "AI only: the releases of the kept *arr request details counted by decision, rule and note; rule= adds the newest releases that rule decided; with instance, how many names and groups its answers leave out now.",
+    ),
     ("/cache", "", "Search cache statistics."),
     (
         "/backup/schedule",
@@ -421,6 +426,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/indexers/answers"), get(indexers::indexer_answers))
         .route(&format!("{BASE}/indexers/requests"), get(indexers::indexer_requests))
         .route(&format!("{BASE}/indexers/requests/arr/{{id}}"), get(indexers::arr_request))
+        .route(&format!("{BASE}/indexers/requests/decisions"), get(release_decisions))
         .route(&format!("{BASE}/indexers/{{id}}"), get(indexers::get_indexer))
         .route(&format!("{BASE}/indexers/{{id}}/usage"), get(indexers::indexer_usage))
         .route(&format!("{BASE}/cache"), get(indexers::cache_stats))
@@ -1340,6 +1346,87 @@ async fn upgrade_loops(State(st): State<AppState>, Query(q): Query<LoopsQuery>) 
         "audio": as_json(&loop_shares(&rows, |r| (r.audio.clone(), None), limit))?,
         "series": as_json(&loop_shares(&rows, |r| (Some(r.title.clone()), r.series_arr_id), limit))?,
         "see": format!("{BASE}/items?instance={}&hunt_state=looping&q=<series title>", q.instance),
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionsQuery {
+    instance: Option<i64>,
+    since: Option<i64>,
+    rule: Option<String>,
+    limit: Option<i64>,
+}
+
+/// What became of the releases in the kept *arr request details: how many were sent, renamed away
+/// or dropped, by rule and note. Each request's detail names its own releases, so whether a rule
+/// drops anything at all, or what it dropped lately, took opening requests one by one. `rule` adds
+/// the newest releases that rule decided; with `instance`, `left_out` says how many names and
+/// groups its answers leave out right now (indexer-proxy §5.10, §5.12).
+async fn release_decisions(
+    State(st): State<AppState>,
+    Query(q): Query<DecisionsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let now = crate::now();
+    if q.instance.is_some_and(|i| i < 1) {
+        return Err(ApiError::invalid("instance must be an id."));
+    }
+    let since = q.since.unwrap_or(now - 86_400);
+    if !(0..=now + 86_400).contains(&since) {
+        return Err(ApiError::invalid("since must be a Unix time in seconds."));
+    }
+    let limit = q.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err(ApiError::invalid("limit must be 1–200."));
+    }
+    let rule = q.rule.as_deref();
+    if rule.is_some_and(|r| r.is_empty() || r.len() > 40 || !r.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')) {
+        return Err(ApiError::invalid("rule must be a rule's code, e.g. imported_without_fix."));
+    }
+    let counted = crate::db::indexers::arr_release_decisions(&st.db, q.instance, since).await?;
+    let releases: i64 = counted.iter().map(|c| c.3).sum();
+    let decisions: Vec<Value> = counted
+        .into_iter()
+        .map(|(decision, rule, note, n)| json!({ "decision": decision, "rule": rule, "note": note, "releases": n }))
+        .collect();
+    let samples = match rule {
+        Some(rule) => {
+            let rows = crate::db::indexers::arr_release_samples(&st.db, q.instance, since, rule, limit).await?;
+            let rows: Vec<Value> = rows
+                .into_iter()
+                .map(|(request, at, instance, indexer, title)| {
+                    json!({
+                        "arr_request_id": request, "at": at, "instance_id": instance, "indexer_id": indexer,
+                        "title": title,
+                    })
+                })
+                .collect();
+            Some(rows)
+        }
+        None => None,
+    };
+    let left_out = match q.instance {
+        Some(instance) => {
+            let left = st.titles.blocked(instance).await;
+            Some(json!({
+                "titles_with_blocked_groups": left.groups.len(),
+                "imported_without_fix": left.imported.len(),
+                "files_of_violating_items": left.files.len(),
+                "removed_no_upgrade": left.removed.len(),
+                "removed_no_files": left.no_files.len(),
+            }))
+        }
+        None => None,
+    };
+    Ok(Json(json!({
+        "instance_id": q.instance,
+        "since": since,
+        "releases": releases,
+        "decisions": decisions,
+        "rule": rule,
+        "samples": samples,
+        "left_out": left_out,
+        "see": format!("{BASE}/indexers/requests/arr/<arr_request_id>"),
     })))
 }
 

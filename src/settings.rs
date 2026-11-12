@@ -167,7 +167,7 @@ pub struct InstanceSettings {
     /// Seconds before an item in an upgrade loop is hunted again (0 = never).
     pub loop_retry_after: u32,
     /// After an upgrade loop, leave the releases of the group behind it out for that title (spec
-    /// indexer-proxy §5.10). Off for an instance that exists; one added later starts with it on.
+    /// indexer-proxy §5.10). On unless switched off (migration 0120 switched it on everywhere).
     pub loop_block_group: bool,
     /// Days that group stays out (1 – 365).
     pub loop_block_days: u32,
@@ -360,7 +360,7 @@ impl Default for InstanceSettings {
             exhausted_retry_after: 30 * DAY,
             loop_imports: 3,
             loop_retry_after: 60 * DAY,
-            loop_block_group: false,
+            loop_block_group: true,
             loop_block_days: 30,
             dub_mode: DubMode::On,
             dub_search_days: 3,

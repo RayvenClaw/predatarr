@@ -97,6 +97,7 @@ Dry runs, as `GET`s of the GUI's previews:
 | `/discovery/rules/{id}/preview` | `POST /discovery/rules/preview` for the stored rule. |
 | `/titles/match?instance=&release=[&media_id=]` | `POST /titles/match`: what the proxy does with one release title. |
 | `/instances/{id}/release-filter/diagnostics[?samples=&recent=]` | AI only: why the release filter kept releases unsure since the start, counted by rule, parser reason, format condition and language reason, with examples (release-filter §7.1). |
+| `/indexers/requests/decisions[?instance=&since=&rule=&limit=]` | AI only: the releases of the kept *arr request details (indexer-proxy §8.6) counted by decision, rule and note since `since` (a day ago); `rule=` adds the newest releases that rule decided, and `instance=` how many names and groups its answers leave out now (`left_out`, indexer-proxy §5.10, §5.12). |
 
 The rest mirrors the GUI's read endpoints one to one: instances (with `preflight`, `tags`,
 `assignments`, `bazarr`, `indexers`, `indexer-sync` and its `preview`, `webhook` and its `preview`,

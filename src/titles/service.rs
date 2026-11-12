@@ -93,16 +93,48 @@ const TRIM_EVERY_SECS: i64 = 300;
 /// How long the list of blocked groups is used before it is read again (spec indexer-proxy §5.10).
 const BLOCKS_EVERY_SECS: i64 = 60;
 
+/// How long the release names of the files of violating items are used before they are read again
+/// (§5.12): they change with a sync, and reading them walks every violating item.
+const FILES_EVERY_SECS: i64 = 900;
+
 /// A title with release groups left out: the groups (lower case) and every name the title has.
 pub struct Blocked {
     pub groups: HashSet<String>,
     pub names: ItemNames,
 }
 
+/// What an instance's answers leave out because of what its imports brought (indexer-proxy §5.10,
+/// §5.12). Empty for most instances.
+#[derive(Clone, Default)]
+pub struct LeftOut {
+    /// Titles with release groups left out after an upgrade loop.
+    pub groups: Arc<Vec<Arc<Blocked>>>,
+    /// Releases a hunt's grab imported without a fix, by `hunt::loops::release_key`.
+    pub imported: Arc<HashSet<String>>,
+    /// The releases the files of violating items came from, by the same key.
+    pub files: Arc<HashSet<String>>,
+    /// Releases whose download was removed as no upgrade, by the same key.
+    pub removed: Arc<HashSet<String>>,
+    /// Releases whose download was removed with no file to import: whole discs, and names that
+    /// came empty twice.
+    pub no_files: Arc<HashSet<String>>,
+}
+
 #[derive(Default)]
 struct BlockCache {
     at: i64,
-    by_instance: HashMap<i64, Arc<Vec<Arc<Blocked>>>>,
+    /// Everything but `files`, which is read less often.
+    by_instance: HashMap<i64, LeftOut>,
+    files_at: i64,
+    files: HashMap<i64, Arc<HashSet<String>>>,
+}
+
+impl BlockCache {
+    fn left(&self, instance_id: i64) -> LeftOut {
+        let mut left = self.by_instance.get(&instance_id).cloned().unwrap_or_default();
+        left.files = self.files.get(&instance_id).cloned().unwrap_or_default();
+        left
+    }
 }
 
 pub struct Titles {
@@ -250,36 +282,63 @@ impl Titles {
     /// An id search was expanded by `extra` text searches.
     /// Read the blocked groups again at the next request (one was lifted or added).
     pub fn forget_blocks(&self) {
-        self.blocks.lock().unwrap_or_else(|e| e.into_inner()).at = 0;
+        let mut c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+        c.at = 0;
+        c.files_at = 0;
     }
 
-    /// The titles of `instance_id` with release groups left out after an upgrade loop. Read from the
-    /// database at most once a minute; empty for most instances.
-    pub async fn blocked(&self, instance_id: i64) -> Arc<Vec<Arc<Blocked>>> {
+    /// What the answers of `instance_id` leave out: release groups after an upgrade loop, and
+    /// releases taken before that did not help. Read from the database at most once a minute, the
+    /// files of violating items every quarter of an hour.
+    pub async fn blocked(&self, instance_id: i64) -> LeftOut {
         let now = crate::now();
-        {
-            let c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+        let files_due = {
+            let mut c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
             if now - c.at < BLOCKS_EVERY_SECS {
-                return c.by_instance.get(&instance_id).cloned().unwrap_or_default();
+                return c.left(instance_id);
+            }
+            // Claimed here, so requests arriving meanwhile do not walk the library as well.
+            let due = now - c.files_at >= FILES_EVERY_SECS;
+            if due {
+                c.files_at = now;
+            }
+            due
+        };
+        if files_due {
+            match self.load_files().await {
+                Ok(files) => self.blocks.lock().unwrap_or_else(|e| e.into_inner()).files = files,
+                Err(e) => tracing::debug!(error = %e, "reading the files of violating items failed"),
             }
         }
-        match self.load_blocks(now).await {
-            Ok(by_instance) => {
-                let mut c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
-                c.by_instance = by_instance;
-                c.at = now;
-                c.by_instance.get(&instance_id).cloned().unwrap_or_default()
-            }
-            Err(e) => {
-                tracing::debug!(error = %e, "reading the blocked release groups failed");
-                let mut c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
-                c.at = now;
-                c.by_instance.get(&instance_id).cloned().unwrap_or_default()
-            }
+        let loaded = self.load_blocks(now).await;
+        let mut c = self.blocks.lock().unwrap_or_else(|e| e.into_inner());
+        match loaded {
+            Ok(by_instance) => c.by_instance = by_instance,
+            Err(e) => tracing::debug!(error = %e, "reading the blocked release groups failed"),
         }
+        c.at = now;
+        c.left(instance_id)
     }
 
-    async fn load_blocks(&self, now: i64) -> Result<HashMap<i64, Arc<Vec<Arc<Blocked>>>>, sqlx::Error> {
+    /// The release names of the files of items that violate their target, per instance, as the keys
+    /// answers are compared by (indexer-proxy §5.12).
+    async fn load_files(&self) -> Result<HashMap<i64, Arc<HashSet<String>>>, sqlx::Error> {
+        let rows = crate::db::outcomes::violating_files(&self.db).await?;
+        // A large library has ten thousand of them, and each name is read twice.
+        tokio::task::spawn_blocking(move || {
+            let mut files: HashMap<i64, HashSet<String>> = HashMap::new();
+            for (instance, kind, release) in rows {
+                if let Some(key) = crate::hunt::loops::unfixing_key(&kind, &release) {
+                    files.entry(instance).or_default().insert(key);
+                }
+            }
+            files.into_iter().map(|(i, keys)| (i, Arc::new(keys))).collect()
+        })
+        .await
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))
+    }
+
+    async fn load_blocks(&self, now: i64) -> Result<HashMap<i64, LeftOut>, sqlx::Error> {
         use crate::db::group_block as gb;
         let mut titles: std::collections::BTreeMap<(i64, String, i64), HashSet<String>> = Default::default();
         for b in gb::active(&self.db, now).await? {
@@ -294,7 +353,65 @@ impl Titles {
                 out.entry(instance).or_default().push(Arc::new(Blocked { groups, names }));
             }
         }
-        Ok(out.into_iter().map(|(i, v)| (i, Arc::new(v))).collect())
+        use crate::hunt::loops;
+        let mut left: HashMap<i64, LeftOut> =
+            out.into_iter().map(|(i, v)| (i, LeftOut { groups: Arc::new(v), ..LeftOut::default() })).collect();
+        let mut imported: HashMap<i64, HashSet<String>> = HashMap::new();
+        for (instance, kind, release) in
+            crate::db::outcomes::imported_without_fix(&self.db, now - loops::UNFIXING_SECS).await?
+        {
+            if let Some(key) = loops::unfixing_key(&kind, &release) {
+                imported.entry(instance).or_default().insert(key);
+            }
+        }
+        for (instance, keys) in imported {
+            left.entry(instance).or_default().imported = Arc::new(keys);
+        }
+        let removals = crate::db::queue::removed_no_upgrade(&self.db, now - loops::REMOVED_SECS).await?;
+        let empty = crate::db::queue::removed_without_files(&self.db, now - loops::REMOVED_SECS).await?;
+        if !removals.is_empty() || !empty.is_empty() {
+            // A finished download goes onto the *arr's blocklist only when the instance says so; one
+            // removed while still downloading always does.
+            let blocklists: HashSet<i64> = lib_db::list_instances(&self.db)
+                .await?
+                .into_iter()
+                .filter(|i| InstanceSettings::from_db(&i.settings_json).queue_blocklist)
+                .map(|i| i.id)
+                .collect();
+            let mut removed: HashMap<i64, HashSet<String>> = HashMap::new();
+            for (instance, reason, title) in removals {
+                if (reason == "pending_not_upgrade" || blocklists.contains(&instance))
+                    && let Some(key) = loops::release_key(&title)
+                {
+                    removed.entry(instance).or_default().insert(key);
+                }
+            }
+            for (instance, keys) in removed {
+                left.entry(instance).or_default().removed = Arc::new(keys);
+            }
+            // A download without a file to import may be one bad upload: the name goes only when it
+            // reads as a whole disc, or when a second download of it was as empty.
+            let mut times: HashMap<(i64, String), (u32, bool)> = HashMap::new();
+            for (instance, title) in empty {
+                if blocklists.contains(&instance)
+                    && let Some(key) = loops::release_key(&title)
+                {
+                    let e = times.entry((instance, key)).or_default();
+                    e.0 += 1;
+                    e.1 |= loops::names_a_disc(&title);
+                }
+            }
+            let mut no_files: HashMap<i64, HashSet<String>> = HashMap::new();
+            for ((instance, key), (n, disc)) in times {
+                if disc || n >= 2 {
+                    no_files.entry(instance).or_default().insert(key);
+                }
+            }
+            for (instance, keys) in no_files {
+                left.entry(instance).or_default().no_files = Arc::new(keys);
+            }
+        }
+        Ok(left)
     }
 
     /// Count what extra searches brought on a link (spec §7.3): searches run, releases the *arr's

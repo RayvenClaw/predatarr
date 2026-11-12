@@ -184,7 +184,11 @@ demand (approval, "scan now").
    *arr's title, original and alternate titles, the stored aliases including manual ones; a
    manually blocked title doesn't count). A one-word name must be followed by a year, a
    season/episode mark, a quality tag, a bare number or nothing; a name's trailing year may be
-   left out. Otherwise the file is skipped as `name_mismatch`: neither imported nor removed, the
+   left out. A movie also passes when one of its names of two words or more stands right before
+   the movie's own year anywhere in the name, since a collection's name or another language's
+   title often comes first (`Collection.50.The.Title.2006…`, `El titulo-The Title-2026-…`); a
+   one-word name does not ("Runner 2026" stands in `Blade.Runner.2026` too), nor does a series,
+   whose year says less. Otherwise the file is skipped as `name_mismatch`: neither imported nor removed, the
    download keeps that note, and adding the name as a manual alias lets it through.
    Result: some file better → *import* proposal `better_download`; else only such upgrades →
    *import* proposal `arr_upgrade` (both need `queue_import`); else, when `arr_block` is `not_upgrade`, `queue_remove_not_upgrade` is on, the
@@ -213,7 +217,11 @@ demand (approval, "scan now").
    fixed item's outcome is credited to the queue. When the download was a hunt's grab, the hunt's
    history read settles it as well, loop counting included (SPEC §5.4). A *remove* of
    an "unimportable" or "not_upgrade" download re-lists it first. Removal deletes every entry of the group
-   (404 = already gone).
+   (404 = already gone). The name of a download removed as `not_upgrade` or `pending_not_upgrade`
+   is then left out of the proxy's answers for 30 days (indexer-proxy §5.12), since the *arr's
+   blocklist stops only that upload and the same name came back from the next indexer. So is the
+   name of one removed as `unimportable` with no file to import, when it reads as a whole disc or
+   came as empty twice.
 6. Rows whose download left the queue, or no longer fits, become `expired`. A dismissed
    download is not proposed again, until a person undoes the dismissal: the row then becomes
    `expired` (`dismissal_undone`), and the next scan judges the download afresh and may propose

@@ -392,7 +392,7 @@ pub async fn track(
     // Earlier imports nobody could judge, that a later read of the library now can.
     for (item, status, hunt_state) in outcomes::judged_unverified(&deps.db, inst.id).await? {
         if status == "ok" {
-            touched_hunts.extend(outcomes::settle_unverified_fix(&deps.db, item, now).await?);
+            touched_hunts.extend(outcomes::settle_unverified_fix(&deps.db, item).await?);
             if hunt_state == hdb::state::COOLDOWN {
                 hdb::set_resolved(&deps.db, item, now).await?;
             }

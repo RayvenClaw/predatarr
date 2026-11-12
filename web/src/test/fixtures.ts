@@ -42,7 +42,7 @@ export const SETTINGS: Instance["settings"] = {
   dub_retry_after: 5_184_000,
   loop_imports: 3,
   loop_retry_after: 5_184_000,
-  loop_block_group: false,
+  loop_block_group: true,
   loop_block_days: 30,
   full_sync_interval: 86_400,
   hourly_search_cap: 20,

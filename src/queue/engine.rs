@@ -22,7 +22,7 @@ use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle, evaluate};
 use crate::lang::Lang;
 use crate::rules::FileEvidence;
 use crate::settings::{InstanceSettings, QueueMode};
-use crate::titles::index::{MediaKind, release_names};
+use crate::titles::index::{MediaKind, release_names, release_names_dated};
 
 /// Queue entries read per scan, as many as the ten pages of 200 read before.
 const MAX_ENTRIES: usize = 2000;
@@ -376,12 +376,13 @@ async fn record_claims(
 /// The *arr matched the download by id only (from its grab history), so before predatarr imports
 /// a file on that match alone (one it calls better, or the *arr's own `arr_upgrade`) the file name
 /// or the download's title must name the movie or series: one of its titles or aliases, after any
-/// `[group]` tags. Otherwise the file is skipped as `name_mismatch` and left to a person.
+/// `[group]` tags, or for a movie anywhere when its year follows (`release_names_dated`). Otherwise the
+/// file is skipped as `name_mismatch` and left to a person.
 /// "Street.World.Moonverse.Returned.the.Anime" is no name of "Kingdom Street: Moonverse Returned",
 /// nor "Fathom.2026.S01E0x" one of "Nadia's Fathoming with Deep Waters", whatever the id says.
 async fn check_names(deps: &Deps, inst: &InstanceRow, g: &Group, eval: &mut ImportEval) -> Result<(), SyncError> {
     let download = g.title();
-    let mut known: HashMap<(i64, bool), Vec<String>> = HashMap::new();
+    let mut known: HashMap<(i64, bool), (Vec<String>, Option<i32>)> = HashMap::new();
     for fe in &mut eval.files {
         let importable =
             fe.skip.is_none() && fe.verdict.as_ref().is_some_and(|v| v.arr_upgrade || v.decision == Decision::Better);
@@ -390,15 +391,23 @@ async fn check_names(deps: &Deps, inst: &InstanceRow, g: &Group, eval: &mut Impo
             _ => fe.series_arr_id.map(|s| (s, false)),
         };
         let (true, Some(key)) = (importable, target) else { continue };
-        let names = match known.entry(key) {
+        let (names, year) = match known.entry(key) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
                 let kind = if key.1 { MediaKind::Movie } else { MediaKind::Series };
-                e.insert(crate::db::titles::names_of(&deps.db, inst.id, kind, key.0).await?)
+                let names = crate::db::titles::names_of(&deps.db, inst.id, kind, key.0).await?;
+                // A movie's year pins its name wherever it stands; a series' year says less.
+                let year = match kind {
+                    MediaKind::Movie => crate::db::titles::year_of(&deps.db, inst.id, kind, key.0).await?,
+                    MediaKind::Series => None,
+                };
+                e.insert((names, year.and_then(|y| i32::try_from(y).ok())))
             }
         };
         let file = basename(&fe.file.path);
-        if !(release_names(file, names) || release_names(&download, names)) {
+        let named =
+            |name: &str| release_names(name, names) || year.is_some_and(|y| release_names_dated(name, names, y));
+        if !(named(file) || named(&download)) {
             fe.skip = Some("name_mismatch");
         }
     }

@@ -115,6 +115,9 @@ describe("why a release went or did not", () => {
     expect(why(release({ decision: "filtered", rule: "other_title" }))).toBe(
       "Names another title than the one searched by id",
     );
+    expect(why(release({ decision: "filtered", rule: "imported_without_fix" }))).toBe(
+      "Already imported without fixing the item",
+    );
     expect(why(release({ decision: "min_seeders" }))).toMatch(/Fewer seeders/);
     expect(why(release({ decision: "no_link" }))).toMatch(/download link/);
     expect(

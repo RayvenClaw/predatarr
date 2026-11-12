@@ -243,8 +243,9 @@ struct Ctx<'a> {
     filter: Option<std::sync::Arc<crate::filter::service::Inst>>,
     /// The library item an id search is for: its releases of other titles are dropped (§5.7).
     expected: Option<Expected>,
-    /// Titles with release groups left out after an upgrade loop (spec §5.10).
-    blocked: std::sync::Arc<Vec<std::sync::Arc<crate::titles::service::Blocked>>>,
+    /// What the instance's answers leave out: groups after an upgrade loop (spec §5.10) and releases
+    /// taken before that did not help (§5.12).
+    blocked: crate::titles::service::LeftOut,
     /// What this request says about dubs (docs/specs/dub-availability.md).
     heard: Mutex<Heard>,
     /// The season and episode an anime search's absolute number stands for (language-titles §7.2).
@@ -389,11 +390,16 @@ fn drop_blocked_groups(
             blocked.iter().any(|b| b.groups.contains(&group) && b.names.judge(&r.title, &mut sc) == Belongs::Yes)
         })
         .collect();
-    // The entries of releases an earlier drop took out of the page are `filtered` already; the page
-    // holds the rest, in the same order.
-    for ((_, e), _) in entries.iter_mut().filter(|(_, e)| e.decision == "sent").zip(&gone).filter(|(_, g)| **g) {
+    drop_flagged(&gone, BLOCKED_GROUP, page, entries)
+}
+
+/// Take the flagged releases out of the page and log them as filtered by `rule`. The entries of
+/// releases an earlier drop took out are `filtered` already; the page holds the rest, in the same
+/// order as `gone`. Returns how many went.
+fn drop_flagged(gone: &[bool], rule: &'static str, page: &mut Page, entries: &mut [(String, ReleaseAdd)]) -> usize {
+    for ((_, e), _) in entries.iter_mut().filter(|(_, e)| e.decision == "sent").zip(gone).filter(|(_, g)| **g) {
         e.decision = "filtered";
-        e.rule = Some(BLOCKED_GROUP);
+        e.rule = Some(rule);
     }
     let mut flags = gone.iter();
     page.releases.retain(|_| !flags.next().copied().unwrap_or(false));
@@ -402,6 +408,31 @@ fn drop_blocked_groups(
 
 /// The request log's rule for a release of a group left out for its title.
 const BLOCKED_GROUP: &str = "blocked_group";
+
+/// Drop the releases that were taken before and did not help (spec §5.12), by name: the title the
+/// *arr will see, or the indexer's own when language titles renamed it. `known` are their keys
+/// (`hunt::loops::release_key`); a dropped release is logged as filtered by `rule`. Returns how
+/// many went.
+fn drop_known(
+    known: &std::collections::HashSet<String>,
+    rule: &'static str,
+    page: &mut Page,
+    entries: &mut [(String, ReleaseAdd)],
+) -> usize {
+    let is = |name: &str| crate::hunt::loops::release_key(name).is_some_and(|k| known.contains(&k));
+    let gone: Vec<bool> =
+        page.releases.iter().map(|r| is(&r.title) || attr(r, xml::ORIGINAL_TITLE).is_some_and(is)).collect();
+    drop_flagged(&gone, rule, page, entries)
+}
+
+/// The request log's rule for a release an import already showed to be no fix.
+const IMPORTED_WITHOUT_FIX: &str = "imported_without_fix";
+
+/// The request log's rule for a release whose download was removed as no upgrade.
+const REMOVED_NO_UPGRADE: &str = "removed_no_upgrade";
+
+/// The request log's rule for a release whose download held no file to import.
+const REMOVED_NO_FILES: &str = "removed_no_files";
 
 /// One indexer's answer to a search or RSS request, with download links minted.
 struct OneAnswer {
@@ -698,8 +729,19 @@ impl Ctx<'_> {
                 );
             }
         }
-        if !self.blocked.is_empty() {
-            drop_blocked_groups(&self.blocked, &mut page, &mut releases);
+        if !self.blocked.groups.is_empty() {
+            drop_blocked_groups(&self.blocked.groups, &mut page, &mut releases);
+        }
+        let left = &self.blocked;
+        for (known, rule) in [
+            (&left.imported, IMPORTED_WITHOUT_FIX),
+            (&left.files, IMPORTED_WITHOUT_FIX),
+            (&left.removed, REMOVED_NO_UPGRADE),
+            (&left.no_files, REMOVED_NO_FILES),
+        ] {
+            if !known.is_empty() {
+                drop_known(known, rule, &mut page, &mut releases);
+            }
         }
         if let Some(f) = &self.filter {
             // The library item a release names, for the facts that need it (release-filter §6.5):

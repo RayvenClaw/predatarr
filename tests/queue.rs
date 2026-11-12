@@ -1370,6 +1370,32 @@ async fn a_better_file_matched_by_id_is_imported_only_under_one_of_the_items_nam
     assert_eq!(notes(&q).await[&11].as_deref(), Some("name_mismatch"));
 }
 
+/// Radarr matched downloads by id whose name starts with a collection or another language's
+/// title; the movie's own title stood right before its year, further in.
+#[tokio::test]
+async fn a_movie_named_before_its_year_passes_the_name_check_wherever_it_stands() {
+    let q = Q::on("radarr", arr::radarr().await).await;
+    // "Eng Only" (2020) under a collection's name, with another year: not this film for sure.
+    q.offer(vec![named(
+        saying(german_release(11, 1, "DL1"), BY_ID),
+        "Vault.50.Eng.Only.2019.German.1080p.BluRay.x264-GRP",
+    )]);
+    q.scan(on(json!({ "queue_mode": "auto" })), 0).await;
+    let r = q.scan(on(json!({ "queue_mode": "auto" })), 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (0, 0), "{r:?}");
+    assert_eq!(notes(&q).await[&11].as_deref(), Some("name_mismatch"));
+
+    // With its own year the name is the film's.
+    q.offer(vec![named(
+        saying(german_release(12, 1, "DL2"), BY_ID),
+        "Vault.50.Eng.Only.2020.German.1080p.BluRay.x264-GRP",
+    )]);
+    q.scan(on(json!({ "queue_mode": "auto" })), 3 * HOUR).await;
+    let r = q.scan(on(json!({ "queue_mode": "auto" })), 5 * HOUR).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    assert_eq!(q.arr.posts()[0]["name"], "ManualImport");
+}
+
 #[tokio::test]
 async fn a_download_that_stands_still_is_removed_only_when_asked_and_never_while_paused() {
     let q = Q::new().await;

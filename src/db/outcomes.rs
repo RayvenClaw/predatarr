@@ -284,7 +284,12 @@ pub async fn judged_unverified(db: &SqlitePool, instance_id: i64) -> Result<Vec<
 /// The item's `unverified` import turned out to fix it: the grab counts as `fixed` and the outcome
 /// the evaluation closed is credited to the hunt (unless a rule change closed it, or it was credited
 /// already). Returns the hunt the grab belonged to.
-pub async fn settle_unverified_fix(db: &SqlitePool, item_id: i64, now: i64) -> Result<Option<i64>, sqlx::Error> {
+///
+/// Any closure since the grab finished counts, with no upper bound: the evaluation that closed
+/// the outcome stamps it with its own clock (`hunt::evaluate`), which can be a second or more past
+/// the cycle's `now`. Bounding by `now` lost the credit whenever a second ticked over between
+/// the two (CI run #110).
+pub async fn settle_unverified_fix(db: &SqlitePool, item_id: i64) -> Result<Option<i64>, sqlx::Error> {
     let hunts: Vec<(Option<i64>, i64)> = sqlx::query_as(
         "UPDATE grab SET result = 'fixed' WHERE item_id = ? AND result = 'unverified'
          RETURNING hunt_id, finished_at",
@@ -295,11 +300,10 @@ pub async fn settle_unverified_fix(db: &SqlitePool, item_id: i64, now: i64) -> R
     if let Some(since) = hunts.iter().map(|(_, at)| *at).min() {
         sqlx::query(
             "UPDATE item_outcome SET fixed_by = 'hunt'
-             WHERE item_id = ? AND fixed_by IS NULL AND closed_at IS NOT NULL AND closed_at >= ? AND closed_at <= ?",
+             WHERE item_id = ? AND fixed_by IS NULL AND closed_at IS NOT NULL AND closed_at >= ?",
         )
         .bind(item_id)
         .bind(since)
-        .bind(now)
         .execute(db)
         .await?;
     }
@@ -401,6 +405,40 @@ pub async fn looping_imports(db: &SqlitePool, instance_id: i64, limit: i64) -> R
     )
     .bind(instance_id)
     .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
+/// Releases a hunt's grab imported since `since` without a fix, for items that still violate their
+/// target with a file and whose finding has been open since before the grab (indexer-proxy §5.12):
+/// `(instance id, item kind, release name)`, each once. A missing item is left out: the same
+/// release may fill it again.
+pub async fn imported_without_fix(db: &SqlitePool, since: i64) -> Result<Vec<(i64, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT DISTINCT g.instance_id, i.kind, g.release
+         FROM grab g
+         JOIN item i ON i.id = g.item_id
+         JOIN item_outcome o ON o.item_id = g.item_id AND o.closed_at IS NULL
+         JOIN finding f ON f.item_id = g.item_id
+         WHERE g.result = 'no_fix' AND g.release IS NOT NULL AND g.grabbed_at >= ?1
+           AND g.grabbed_at >= o.opened_at AND f.status = 'violation' AND (f.kinds & ?2) = 0",
+    )
+    .bind(since)
+    .bind(i64::from(kinds::MISSING))
+    .fetch_all(db)
+    .await
+}
+
+/// The release name of the file of every item that violates its target with a file (indexer-proxy
+/// §5.12): `(instance id, item kind, release name)`. Taking that release again brings the same file.
+pub async fn violating_files(db: &SqlitePool) -> Result<Vec<(i64, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.instance_id, i.kind, json_extract(i.file_json, '$.release_name')
+         FROM finding f JOIN item i ON i.id = f.item_id
+         WHERE f.status = 'violation' AND (f.kinds & ?) = 0
+           AND json_extract(i.file_json, '$.release_name') IS NOT NULL",
+    )
+    .bind(i64::from(kinds::MISSING))
     .fetch_all(db)
     .await
 }
@@ -607,5 +645,33 @@ mod tests {
         assert_eq!(percentiles(vec![40, 10, 30, 20]), Some((20, 40)));
         let ten: Vec<i64> = (1..=10).collect();
         assert_eq!(percentiles(ten), Some((5, 9)));
+    }
+
+    #[tokio::test]
+    async fn a_settled_fix_is_the_hunts_even_when_the_evaluation_closed_it_later() {
+        let db = crate::db::open_memory().await.unwrap();
+        for sql in [
+            "INSERT INTO instance (id, kind, name, base_url, api_key_enc, settings_json, created_at, updated_at)
+             VALUES (1, 'radarr', 'r', 'http://r', x'', '{}', 0, 0)",
+            "INSERT INTO item (id, instance_id, kind, arr_id, title, sort_title, monitored, available, synced_at)
+             VALUES (1, 1, 'movie', 1, 'A', 'a', 1, 1, 1)",
+            // The grab finished unjudged at 100; the outcome closed before it stays the user's.
+            "INSERT INTO grab (instance_id, item_id, hunt_id, indexer, grabbed_at, result, finished_at)
+             VALUES (1, 1, 7, 'x', 90, 'unverified', 100)",
+            "INSERT INTO item_outcome (item_id, instance_id, kinds, opened_at, closed_at)
+             VALUES (1, 1, 4, 10, 50), (1, 1, 4, 60, 105)",
+        ] {
+            sqlx::query(sql).execute(&db).await.unwrap();
+        }
+        // The cycle's clock read 103; the evaluation that closed the outcome read 105.
+        assert_eq!(settle_unverified_fix(&db, 1).await.unwrap(), Some(7));
+        let by: Vec<(i64, Option<String>)> =
+            sqlx::query_as("SELECT closed_at, fixed_by FROM item_outcome ORDER BY closed_at")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+        assert_eq!(by, [(50, None), (105, Some("hunt".to_owned()))]);
+        let result: String = sqlx::query_scalar("SELECT result FROM grab").fetch_one(&db).await.unwrap();
+        assert_eq!(result, "fixed");
     }
 }

@@ -230,6 +230,9 @@ export const RULES = {
   not_an_upgrade: "No upgrade of the file",
   other_title: "Names another title than the one searched by id",
   blocked_group: "Group left out for the title after an upgrade loop",
+  imported_without_fix: "Already imported without fixing the item",
+  removed_no_upgrade: "Its download was removed as no upgrade",
+  removed_no_files: "Its download held no file to import",
 } as const;
 
 /** The wording of a rule, or its code for one this page does not know yet. */

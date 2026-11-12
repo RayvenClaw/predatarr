@@ -457,7 +457,20 @@ that mislabels one release usually does for the whole series). The proxy then dr
 that title from every answer, searches and feeds alike, before the release filter, as the rule `blocked_group`
 (indexer-proxy §5.10). The item detail says which group is left out until when, and "Allow again" lifts it; it also
 ends when its days pass, and with the title leaving the library. A group is never blocked for other titles.
-Existing instances keep today's behaviour (off); an instance added later starts with it on.
+On by default and, since migration `0120`, for every instance that existed before (their items that were loops
+already got their block then); the setting switches it off.
+
+**Not the same release twice.** Whatever that setting says, the release an item's file came from, and
+any a hunt's grab imported without a fix, is not offered to the instance again while the item still
+violates its target and has a file: the proxy drops it by name from every answer, as the rule
+`imported_without_fix` (indexer-proxy §5.12). The *arr would otherwise take it again as soon as it
+scores the name above the file, which is what most loops are made of. It needs no
+loop to begin, and not even a first wasted import when the file is that release already. The same
+goes for a release whose download the queue automation removed as no upgrade (rule
+`removed_no_upgrade`, 30 days): the *arr's blocklist knows a Usenet release by its upload, so the
+same name came back from the next indexer. A download that held no file to import takes its name out
+too when the name reads as a whole disc, or once a second download of it came as empty (rule
+`removed_no_files`).
 
 A grab or import for the item in history after `dispatched_at` is attributed to the hunt.
 
@@ -487,7 +500,7 @@ before the change are out of date.
 | `exhausted_retry_after` | 30 d | 0 (never) – 365 d |
 | `loop_imports` | 3 | 0 (never stop) – 20 imports without a fix (§5.4) |
 | `loop_retry_after` | 60 d | 0 (never) – 365 d |
-| `loop_block_group` | off (on for an instance added from now on) | bool: after a loop, the proxy leaves out the releases of its group for that title (§5.4) |
+| `loop_block_group` | on | bool: after a loop, the proxy leaves out the releases of its group for that title (§5.4) |
 | `loop_block_days` | 30 | 1 – 365 days the group is left out |
 | `import_timeout` | 48 h | 1 h – 30 d |
 | `season_pack_threshold` | 0.5 | 0.1 – 1.0 |

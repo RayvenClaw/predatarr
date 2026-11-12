@@ -7604,8 +7604,8 @@ export interface components {
             loop_block_days: number;
             /**
              * @description After an upgrade loop, leave the releases of the group behind it out for that title (spec
-             *     indexer-proxy §5.10). Off for an instance that exists; one added later starts with it on.
-             * @default false
+             *     indexer-proxy §5.10). On unless switched off (migration 0120 switched it on everywhere).
+             * @default true
              */
             loop_block_group: boolean;
             /**

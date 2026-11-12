@@ -1095,6 +1095,24 @@ pub async fn names_of(
     Ok(names)
 }
 
+/// The year the *arr gives the movie or series `arr_id` of an instance, when the library's titles
+/// were stored with one.
+pub async fn year_of(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: MediaKind,
+    arr_id: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    let year: Option<Option<i64>> =
+        sqlx::query_scalar("SELECT year FROM media_title WHERE instance_id = ? AND kind = ? AND arr_id = ?")
+            .bind(instance_id)
+            .bind(kind.as_str())
+            .bind(arr_id)
+            .fetch_optional(db)
+            .await?;
+    Ok(year.flatten())
+}
+
 // ---- what the extra searches bring (language-titles spec §7.3) ----------------------------------
 
 /// The sources an extra search's title can come from.

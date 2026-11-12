@@ -634,6 +634,348 @@ async fn a_group_left_out_for_a_title_is_dropped_for_that_title_only_until_it_is
     assert_eq!(titles_of(&s.api(RSS).await).len(), 4, "a block that ended is not applied");
 }
 
+// ---- a release an import already showed to be no fix (indexer-proxy spec §5.12) ------------------
+
+#[tokio::test]
+async fn a_release_imported_without_a_fix_is_not_offered_again_while_the_item_still_violates() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    answer(
+        &s.upstream,
+        "cat",
+        "2000,2040",
+        &[
+            item(&h, "a", "The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP"),
+            item(&h, "b", "The Godfather 1972 German DL 1080p BluRay x264-GRP"),
+            item(&h, "c", "The.Godfather.1972.German.DL.PROPER.1080p.BluRay.x264-GRP"),
+            item(&h, "d", "The.Matrix.1999.German.DL.1080p.BluRay.x264-GRP"),
+        ],
+    )
+    .await;
+    enable(&s, TitleRewrite::Off, &[godfather(), matrix()]).await;
+    let db = &s.app.state.db;
+    let now = predatarr::now();
+    // The Godfather has a file without German audio; its finding opened an hour ago.
+    let item_id: i64 = sqlx::query_scalar(
+        "INSERT INTO item (instance_id, kind, arr_id, title, sort_title, monitored, available, synced_at)
+         VALUES (?, 'movie', 1, 'The Godfather', 'godfather', 1, 1, ?) RETURNING id",
+    )
+    .bind(s.instance)
+    .bind(now)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO finding (item_id, status, kinds, inferred, evaluated_at) VALUES (?, 'violation', 4, 0, ?)",
+    )
+    .bind(item_id)
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO item_outcome (item_id, instance_id, kinds, opened_at) VALUES (?, ?, 4, ?)")
+        .bind(item_id)
+        .bind(s.instance)
+        .bind(now - 3600)
+        .execute(db)
+        .await
+        .unwrap();
+    let all = s.api(RSS).await;
+    assert_eq!(titles_of(&all).len(), 4, "{}", all.raw);
+
+    // A hunt's grab imported the GRP release and the film still lacks German audio.
+    sqlx::query(
+        "INSERT INTO grab (instance_id, item_id, indexer, grabbed_at, result, finished_at, release, kinds, audio)
+         VALUES (?, ?, 'ix', ?, 'no_fix', ?, 'The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP', 4, 'eng')",
+    )
+    .bind(s.instance)
+    .bind(item_id)
+    .bind(now - 600)
+    .bind(now - 300)
+    .execute(db)
+    .await
+    .unwrap();
+    s.app.state.titles.forget_blocks();
+    let r = s.api(RSS).await;
+    assert_eq!(
+        titles_of(&r),
+        vec![
+            "The.Godfather.1972.German.DL.PROPER.1080p.BluRay.x264-GRP",
+            "The.Matrix.1999.German.DL.1080p.BluRay.x264-GRP"
+        ],
+        "the same name goes, however it is punctuated; a PROPER and another film stay"
+    );
+    let d = s.last_arr_request().await;
+    let dropped: Vec<_> = d["releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|x| x["decision"] == "filtered" && x["rule"] == "imported_without_fix")
+        .map(|x| x["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(dropped.len(), 2, "{d}");
+    // The AI API's count of what the kept request details say, and the newest of one rule.
+    let counted = predatarr::db::indexers::arr_release_decisions(db, Some(s.instance), now - 60).await.unwrap();
+    let by_rule = |rule: Option<&str>| counted.iter().filter(|c| c.1.as_deref() == rule).map(|c| c.3).sum::<i64>();
+    assert_eq!((by_rule(Some("imported_without_fix")), by_rule(None)), (2, 6), "{counted:?}");
+    let newest =
+        predatarr::db::indexers::arr_release_samples(db, None, now - 60, "imported_without_fix", 1).await.unwrap();
+    assert_eq!(newest.len(), 1);
+    assert!(newest[0].4.starts_with("The"), "{newest:?}");
+    assert!(predatarr::db::indexers::arr_release_decisions(db, Some(s.instance + 1), 0).await.unwrap().is_empty());
+
+    let refresh = || s.app.state.titles.forget_blocks();
+    // The file is gone: the same release may fill the item again.
+    sqlx::query("UPDATE finding SET status = 'missing', kinds = 1 WHERE item_id = ?")
+        .bind(item_id)
+        .execute(db)
+        .await
+        .unwrap();
+    refresh();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 4, "a missing item takes any release");
+    sqlx::query("UPDATE finding SET status = 'violation', kinds = 4 WHERE item_id = ?")
+        .bind(item_id)
+        .execute(db)
+        .await
+        .unwrap();
+    refresh();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 2);
+
+    // The finding closed and a new one opened after that import: it says nothing about this one.
+    sqlx::query("UPDATE item_outcome SET opened_at = ? WHERE item_id = ?")
+        .bind(now - 100)
+        .bind(item_id)
+        .execute(db)
+        .await
+        .unwrap();
+    refresh();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 4, "an import from before the finding does not count");
+    sqlx::query("UPDATE item_outcome SET opened_at = ? WHERE item_id = ?")
+        .bind(now - 3600)
+        .bind(item_id)
+        .execute(db)
+        .await
+        .unwrap();
+    // Fixed since: nothing is left out for an item that meets its target.
+    sqlx::query("UPDATE finding SET status = 'ok', kinds = 0 WHERE item_id = ?")
+        .bind(item_id)
+        .execute(db)
+        .await
+        .unwrap();
+    refresh();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 4);
+    sqlx::query("UPDATE finding SET status = 'violation', kinds = 4 WHERE item_id = ?")
+        .bind(item_id)
+        .execute(db)
+        .await
+        .unwrap();
+
+    // Too long ago: offered once more.
+    let old = now - predatarr::hunt::loops::UNFIXING_SECS - 60;
+    sqlx::query("UPDATE item_outcome SET opened_at = ? WHERE item_id = ?")
+        .bind(old - 60)
+        .bind(item_id)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE grab SET grabbed_at = ? WHERE item_id = ?").bind(old).bind(item_id).execute(db).await.unwrap();
+    refresh();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 4, "an import older than 90 days no longer counts");
+}
+
+#[tokio::test]
+async fn a_release_whose_download_was_removed_as_no_upgrade_is_not_offered_again() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let (godfather_name, matrix_name) =
+        ("The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP", "The.Matrix.1999.German.DL.1080p.BluRay.x264-GRP");
+    answer(
+        &s.upstream,
+        "cat",
+        "2000,2040",
+        &[
+            item(&h, "a", godfather_name),
+            item(&h, "b", matrix_name),
+            item(&h, "c", "The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-GRP"),
+        ],
+    )
+    .await;
+    enable(&s, TitleRewrite::Off, &[godfather(), matrix()]).await;
+    let db = &s.app.state.db;
+    let now = predatarr::now();
+    let titles = &s.app.state.titles;
+    let instance = s.instance;
+    let removal = |title: &'static str, reason: &'static str, state: &'static str, at: i64| async move {
+        sqlx::query(
+            "INSERT INTO queue_action (instance_id, group_key, queue_ids_json, title, action, reason, state, trigger,
+                                       created_at, updated_at, finished_at)
+             VALUES (?, ?, '[]', ?, 'remove', ?, ?, 'auto', ?, ?, ?)",
+        )
+        .bind(instance)
+        .bind(format!("{title}{reason}{state}{at}"))
+        .bind(title)
+        .bind(reason)
+        .bind(state)
+        .bind(at)
+        .bind(at)
+        .bind(at)
+        .execute(db)
+        .await
+        .unwrap();
+        titles.forget_blocks();
+    };
+    // Removals that say nothing about the release: one only proposed, one that could not be
+    // imported (another upload of the name may), a failed download, one from too long ago.
+    removal(godfather_name, "not_upgrade", "proposed", now - 60).await;
+    removal(godfather_name, "unimportable", "done", now - 60).await;
+    removal(matrix_name, "failed", "done", now - 60).await;
+    removal(matrix_name, "pending_not_upgrade", "done", now - predatarr::hunt::loops::REMOVED_SECS - 60).await;
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 3);
+
+    // Judged no upgrade, once finished and once while still downloading.
+    removal(godfather_name, "not_upgrade", "done", now - 60).await;
+    removal(matrix_name, "pending_not_upgrade", "done", now - 60).await;
+    let r = s.api(RSS).await;
+    assert_eq!(titles_of(&r), vec!["The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-GRP"], "{}", r.raw);
+    let d = s.last_arr_request().await;
+    let dropped = d["releases"].as_array().unwrap().iter().filter(|x| x["rule"] == "removed_no_upgrade").count();
+    assert_eq!(dropped, 2, "{d}");
+
+    // An instance that does not blocklist what it removes gets a finished download's release again;
+    // one removed while downloading is always blocklisted, so it stays out.
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into()],
+        queue_blocklist: false,
+        ..InstanceSettings::default()
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    s.app.state.titles.forget_blocks();
+    assert_eq!(
+        titles_of(&s.api(RSS).await),
+        vec![godfather_name, "The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-GRP"]
+    );
+}
+
+#[tokio::test]
+async fn the_release_a_violating_item_already_has_is_not_offered_to_it_again() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let (godfather_name, matrix_name) =
+        ("The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP", "The.Matrix.1999.German.DL.1080p.BluRay.x264-GRP");
+    answer(&s.upstream, "cat", "2000,2040", &[item(&h, "a", godfather_name), item(&h, "b", matrix_name)]).await;
+    enable(&s, TitleRewrite::Off, &[godfather(), matrix()]).await;
+    let db = &s.app.state.db;
+    let now = predatarr::now();
+    // Both films have the file these releases would bring; only The Godfather violates its target.
+    for (arr_id, title, release, status, kinds) in
+        [(1, "The Godfather", godfather_name, "violation", 4), (2, "The Matrix", matrix_name, "ok", 0)]
+    {
+        let item_id: i64 = sqlx::query_scalar(
+            "INSERT INTO item (instance_id, kind, arr_id, title, sort_title, monitored, available, file_json, synced_at)
+             VALUES (?, 'movie', ?, ?, ?, 1, 1, ?, ?) RETURNING id",
+        )
+        .bind(s.instance)
+        .bind(arr_id)
+        .bind(title)
+        .bind(title.to_lowercase())
+        .bind(json!({ "release_name": release }).to_string())
+        .bind(now)
+        .fetch_one(db)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO finding (item_id, status, kinds, inferred, evaluated_at) VALUES (?, ?, ?, 0, ?)")
+            .bind(item_id)
+            .bind(status)
+            .bind(kinds)
+            .bind(now)
+            .execute(db)
+            .await
+            .unwrap();
+    }
+    s.app.state.titles.forget_blocks();
+    let r = s.api(RSS).await;
+    assert_eq!(titles_of(&r), vec![matrix_name], "an item that meets its target is the *arr's to upgrade: {}", r.raw);
+    let d = s.last_arr_request().await;
+    let rule = d["releases"].as_array().unwrap().iter().find(|x| x["title"] == godfather_name).unwrap();
+    assert_eq!((rule["decision"].as_str(), rule["rule"].as_str()), (Some("filtered"), Some("imported_without_fix")));
+
+    // Another file since, or none: the release is offered again.
+    sqlx::query("UPDATE item SET file_json = ? WHERE arr_id = 1")
+        .bind(json!({ "release_name": "The.Godfather.1972.1080p.WEB.x264-OTHER" }).to_string())
+        .execute(db)
+        .await
+        .unwrap();
+    s.app.state.titles.forget_blocks();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 2);
+}
+
+#[tokio::test]
+async fn a_download_without_a_file_to_import_takes_its_name_out_when_it_is_a_disc_or_came_empty_twice() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let (disc, encode) =
+        ("The.Matrix.1999.German.DL.1080p.BluRay.AVC-GRP", "The.Godfather.1972.German.DL.1080p.BluRay.x264-GRP");
+    answer(&s.upstream, "cat", "2000,2040", &[item(&h, "a", disc), item(&h, "b", encode)]).await;
+    enable(&s, TitleRewrite::Off, &[godfather(), matrix()]).await;
+    let db = &s.app.state.db;
+    let now = predatarr::now();
+    let titles = &s.app.state.titles;
+    let instance = s.instance;
+    let empty = |title: &'static str, n: i64| async move {
+        let detail = json!({ "messages": [format!("No files found are eligible for import in /downloads/{title}")] });
+        sqlx::query(
+            "INSERT INTO queue_action (instance_id, group_key, queue_ids_json, title, action, reason, detail_json, state,
+                                       trigger, created_at, updated_at, finished_at)
+             VALUES (?, ?, '[]', ?, 'remove', 'unimportable', ?, 'done', 'auto', ?, ?, ?)",
+        )
+        .bind(instance)
+        .bind(format!("{title}{n}"))
+        .bind(title)
+        .bind(detail.to_string())
+        .bind(now - 60)
+        .bind(now - 60)
+        .bind(now - 60)
+        .execute(db)
+        .await
+        .unwrap();
+        titles.forget_blocks();
+    };
+    // Once each: the disc's name says why nothing could be imported; the encode may have been one
+    // bad upload.
+    empty(disc, 1).await;
+    empty(encode, 1).await;
+    let r = s.api(RSS).await;
+    assert_eq!(titles_of(&r), vec![encode], "{}", r.raw);
+    let d = s.last_arr_request().await;
+    let gone = d["releases"].as_array().unwrap().iter().find(|x| x["title"] == disc).unwrap();
+    assert_eq!((gone["decision"].as_str(), gone["rule"].as_str()), (Some("filtered"), Some("removed_no_files")));
+    // A second download of the encode came as empty.
+    empty(encode, 2).await;
+    assert_eq!(titles_of(&s.api(RSS).await), Vec::<String>::new());
+
+    // An instance that does not blocklist what it removes gets both again.
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["de".into(), "en".into()],
+        queue_blocklist: false,
+        ..InstanceSettings::default()
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    s.app.state.titles.forget_blocks();
+    assert_eq!(titles_of(&s.api(RSS).await).len(), 2);
+}
+
 /// The upstream searches that carried a `q`, with their season and episode.
 async fn text_searches_with_episode(server: &MockServer) -> Vec<(String, Option<String>, Option<String>)> {
     server

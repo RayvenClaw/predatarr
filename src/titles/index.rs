@@ -725,6 +725,26 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
     })
 }
 
+/// Whether a movie's release or file name carries one of `names` right before the movie's `year`,
+/// wherever it stands: a collection's name or another language's title often comes first
+/// (`Collection.50.The.Title.2006.PROPER…`, `El titulo-The Title-2026-Bluray`). Only names of two
+/// words or more: "Runner 2026" also stands in `Blade.Runner.2026`.
+pub fn release_names_dated(release: &str, names: &[String], year: i32) -> bool {
+    let mut sc = Scratch::default();
+    normalize::tokenize(release, &mut sc);
+    let years: Vec<usize> = (2..sc.len()).filter(|&i| release_year(sc.token(i)) == Some(year)).collect();
+    if years.is_empty() {
+        return false;
+    }
+    names.iter().filter_map(|t| normalize::normalize(t)).flat_map(|norm| normalize::variants(&norm, None)).any(|norm| {
+        // A title that ends in its year is followed by it all the same.
+        let name = normalize::trailing_year(&norm).map_or(norm.as_str(), |y| norm[..norm.len() - y.len()].trim_end());
+        let words: Vec<&str> = name.split(' ').filter(|w| !w.is_empty()).collect();
+        let k = words.len();
+        k >= 2 && years.iter().any(|&at| at >= k && (0..k).all(|j| sc.token(at - k + j) == words[j]))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,6 +782,35 @@ mod tests {
         // Nothing to go by.
         assert!(!release_names("[Someone]", &river));
         assert!(!release_names("Ballad.of.the.Thirteen.Rivers.S01E01", &[]));
+    }
+
+    #[test]
+    fn a_movie_release_names_its_item_by_title_and_year_wherever_they_stand() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let heist = names(&["Midnight Heist", "Der Mitternachtsraub"]);
+        // The shapes of downloads Radarr matched by id only: a collection or another title first.
+        assert!(!release_names("Vault.50.Midnight.Heist.2006.PROPER.BluRay.1080p.DTS-HD.MA.5.1.AVC.REMUX-GRP", &heist));
+        assert!(release_names_dated(
+            "Vault.50.Midnight.Heist.2006.PROPER.BluRay.1080p.DTS-HD.MA.5.1.AVC.REMUX-GRP",
+            &heist,
+            2006
+        ));
+        assert!(release_names_dated("El golpe de medianoche-Midnight Heist-2006-Bluray 1080p-Esp", &heist, 2006));
+        assert!(release_names_dated(
+            "Sammlung.Der.Mitternachtsraub.2006.German.DL.1080p.BluRay.x264-GRP",
+            &heist,
+            2006
+        ));
+        // Another year, the year elsewhere, or words between: not this film for sure.
+        assert!(!release_names_dated("Vault.50.Midnight.Heist.2016.1080p.BluRay.x264-GRP", &heist, 2006));
+        assert!(!release_names_dated("Vault.2006.Midnight.Heist.1080p.BluRay.x264-GRP", &heist, 2006));
+        assert!(!release_names_dated("Midnight.Heist.Of.The.World.2006.1080p.BluRay.x264-GRP", &heist, 2006));
+        // A one-word title stands in too many others.
+        let runner = names(&["Runner", "Runner (2026)"]);
+        assert!(!release_names_dated("Blade.Runner.2026.1080p.BluRay.x264-GRP", &runner, 2026));
+        // A title given with its year counts by its words.
+        assert!(release_names_dated("Vault.Midnight.Heist.2006.1080p", &names(&["Midnight Heist (2006)"]), 2006));
+        assert!(!release_names_dated("Midnight.Heist.2006", &[], 2006));
     }
 
     fn alias(title: &str, source: &str, role: &str, region: Option<&str>) -> AliasInput {

@@ -298,6 +298,35 @@ pub async fn auto_actions_since(db: &SqlitePool, instance_id: i64, since: i64) -
     .await
 }
 
+/// Downloads removed since `since` because they were judged no upgrade, finished (`not_upgrade`)
+/// or still on their way (`pending_not_upgrade`): `(instance id, reason, release title)`, each
+/// once (indexer-proxy §5.12).
+pub async fn removed_no_upgrade(db: &SqlitePool, since: i64) -> Result<Vec<(i64, String, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT DISTINCT instance_id, reason, title FROM queue_action
+         WHERE finished_at >= ? AND action = 'remove' AND state = 'done'
+           AND reason IN ('not_upgrade', 'pending_not_upgrade')",
+    )
+    .bind(since)
+    .fetch_all(db)
+    .await
+}
+
+/// The titles of the downloads removed since `since` as unimportable because the *arr found no file
+/// to import in them, one row per removal: `(instance id, release title)` (indexer-proxy §5.12).
+pub async fn removed_without_files(db: &SqlitePool, since: i64) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT instance_id, title FROM queue_action
+         WHERE finished_at >= ? AND action = 'remove' AND state = 'done' AND reason = 'unimportable'
+           AND json_valid(detail_json)
+           AND EXISTS (SELECT 1 FROM json_each(detail_json, '$.messages') m
+                       WHERE m.value LIKE '%no files found are eligible for import%')",
+    )
+    .bind(since)
+    .fetch_all(db)
+    .await
+}
+
 #[cfg(test)]
 #[tokio::test]
 async fn proposals_are_counted_from_an_index() {
