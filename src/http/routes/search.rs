@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -16,16 +16,16 @@ use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::torznab::{file_ext, grab, served};
+use super::torznab::{file_ext, served};
 use super::valid_id;
-use crate::db::indexers::{self as db, IndexerRow, RequestAdd};
+use crate::db::indexers::{self as db, IndexerRow};
 use crate::http::auth::Principal;
 use crate::http::search_store::{self, CacheMatch, CreateError, IndexerMeta, Job, Params, Search, page_size};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
+use crate::indexers::combine;
 use crate::indexers::params::Query;
 use crate::indexers::relinfo::ParsedRelease;
 use crate::indexers::xml::Caps;
-use crate::indexers::{combine, stats};
 
 const MAX_Q: usize = 256;
 const MAX_CATEGORIES: usize = 32;
@@ -201,6 +201,9 @@ pub struct SearchRelease {
     /// With `merge`: the same release on other indexers (same title words, protocol and size),
     /// in the order they were found. Empty otherwise.
     pub copies: Vec<SearchCopy>,
+    /// Usenet: the pictures posted in its NZB, when they are cached or loading
+    /// (indexer-proxy.md §8.8); `null` when they were never asked for.
+    pub images: Option<super::search_images::ReleaseImages>,
 }
 
 /// Another indexer's copy of a merged release.
@@ -730,7 +733,8 @@ pub async fn search_releases(
             .collect();
         (rows.len(), out, releases)
     };
-    let releases = with_watched(&st, &p.actor(), releases).await?;
+    let mut releases = with_watched(&st, &p.actor(), releases).await?;
+    super::search_images::with_images(&st, &mut releases).await?;
     Ok(Json(SearchPage {
         total,
         matched: out.matched,
@@ -828,24 +832,9 @@ pub async fn manual_download(
     let link = st.indexers.open_manual_link(indexer_id, &token).ok_or(ApiError::NOT_FOUND)?;
     let (url, title) = (link.url, link.title);
     let ix = db::get(&st.db, indexer_id).await?.ok_or(ApiError::NOT_FOUND)?;
-    let started = Instant::now();
     let routed = super::proxies::usenet_route(&st, ix.clone()).await?;
-    let fetched = grab(&st, &routed, &url, None).await;
-    st.indexers.log_request(RequestAdd {
-        at: crate::now(),
-        instance_id: None,
-        indexer_id,
-        kind: "grab",
-        source: "manual",
-        query: None,
-        title: title.clone(),
-        origin: fetched.as_ref().map_or("error", |f| f.origin),
-        error: fetched.as_ref().err().copied(),
-        ms: stats::millis(started.elapsed()),
-        releases: 0,
-        filtered: 0,
-        extras: 0,
-    });
+    // A kept NZB first (indexer-proxy.md §8.8); else the indexer, logged as a manual grab.
+    let fetched = super::kept_nzb::manual_grab(&st, &routed, &url, title.as_deref()).await;
     match fetched {
         Ok(file) => Ok(served(file.body, &file.content_type, &file_name(title.as_deref(), file_ext(&ix)))),
         Err("grab_limit_reached") => Err(ApiError::invalid("The indexer's download limit for today is spent.")),

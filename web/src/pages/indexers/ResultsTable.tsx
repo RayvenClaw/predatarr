@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { Button, Chip, ErrorText, RelTime, cx, ui } from "../../components/ui";
 import { formatBytes, formatCount, NO_VALUE, formatEpisode } from "../../lib/format";
+import { askOf, canLoad, PictureStrip, tokenOf, type Ask, type Pictures } from "./releaseImages";
 import { COLUMNS, type Column } from "./searchColumns";
 import type { Dir, FoundRelease, SortKey } from "./searchModel";
 import { useSendTargets } from "../nzb-library/sendTargets";
@@ -134,6 +135,7 @@ function Title({ r }: { r: FoundRelease }) {
 }
 
 const ACTION_ICON = {
+  pictures: "M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15 9.5h.01",
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
   magnet: "M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4zM6 8h4M14 8h4",
   details: "M14 5h5v5M19 5l-8 8M10 5H5v14h14v-5",
@@ -159,10 +161,15 @@ function ActionIcon({ name }: { name: keyof typeof ACTION_ICON }) {
 
 const actionLink = cx(ui.button, ui.ghost, ui.sm, ui.iconButton);
 
-/** The release token is the last part of its download link. */
-const tokenOf = (download: string | null | undefined) => download?.split("/").pop();
+/** What the rows share: the pictures of the page and the chosen releases. */
+interface RowTools {
+  searchId?: string | null;
+  pictures?: Pictures;
+  chosen?: ReadonlyMap<number, Ask>;
+  onChoose?: (r: FoundRelease, on: boolean) => void;
+}
 
-function Actions({ r, searchId }: { r: FoundRelease; searchId?: string | null }) {
+function Actions({ r, searchId, pictures }: { r: FoundRelease } & RowTools) {
   const navigate = useNavigate();
   const token = tokenOf(r.download);
   // The same release on other indexers: the stream falls back to them in this order.
@@ -208,6 +215,21 @@ function Actions({ r, searchId }: { r: FoundRelease; searchId?: string | null })
               </svg>
             )}
             <span className={s.actionText}>Play</span>
+          </Button>
+        )}
+        {pictures && askOf(r) && canLoad(pictures.stateOf(r)) && (
+          <Button
+            size="sm"
+            icon
+            disabled={pictures.loading}
+            onClick={() => {
+              const ask = askOf(r);
+              if (ask) pictures.load([ask]);
+            }}
+            title="Load the pictures in its NZB"
+            aria-label={`Load pictures of ${r.title}`}
+          >
+            <ActionIcon name="pictures" />
           </Button>
         )}
         {r.download && (
@@ -281,23 +303,27 @@ function Actions({ r, searchId }: { r: FoundRelease; searchId?: string | null })
   );
 }
 
-function Cell({
-  column,
-  r,
-  searchId,
-}: {
-  column: Column;
-  r: FoundRelease;
-  searchId?: string | null;
-}) {
+function Cell({ column, r, ...tools }: { column: Column; r: FoundRelease } & RowTools) {
   const p = r.parsed;
   switch (column.key) {
-    case "title":
+    case "title": {
+      const { chosen, onChoose, pictures } = tools;
       return (
         <th scope="row" className={cx(s.title, s.stickyCol)}>
+          {chosen && onChoose && askOf(r) && (
+            <input
+              type="checkbox"
+              className={s.pick}
+              checked={chosen.has(r.id)}
+              onChange={(e) => onChoose(r, e.target.checked)}
+              aria-label={`Choose ${r.title}`}
+            />
+          )}
           <Title r={r} />
+          {pictures && <PictureStrip state={pictures.stateOf(r)} title={r.title} />}
         </th>
       );
+    }
     case "indexer":
       return (
         <td className={cx(s.clip, s.from)} title={r.indexer}>
@@ -389,7 +415,7 @@ function Cell({
     default:
       return (
         <td className={cx(s.get, s.stickyEnd)}>
-          <Actions r={r} searchId={searchId} />
+          <Actions r={r} searchId={tools.searchId} pictures={tools.pictures} />
         </td>
       );
   }
@@ -466,18 +492,16 @@ export function ResultsTable({
   dir,
   onSort,
   busy,
-  searchId,
+  ...tools
 }: {
   releases: FoundRelease[];
-  /** The search the rows belong to: a stream started here remembers it (§42 of streaming.md). */
-  searchId?: string | null;
   /** The keys of the columns shown. */
   columns: readonly string[];
   sort: SortKey;
   dir: Dir;
   onSort: (column: Column) => void;
   busy: boolean;
-}) {
+} & RowTools) {
   const shown = COLUMNS.filter((c) => columns.includes(c.key));
   return (
     <div className={s.tableScroll} aria-busy={busy || undefined}>
@@ -520,7 +544,7 @@ export function ResultsTable({
           {releases.map((r) => (
             <tr key={r.id}>
               {shown.map((c) => (
-                <Cell key={c.key} column={c} r={r} searchId={searchId} />
+                <Cell key={c.key} column={c} r={r} {...tools} />
               ))}
             </tr>
           ))}

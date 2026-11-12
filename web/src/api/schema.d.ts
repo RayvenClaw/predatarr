@@ -2875,6 +2875,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Downloads the pictures of releases found with the manual search, in the background. Releases
+         *     whose pictures are cached or already in work are not fetched again.
+         */
+        post: operations["load_images"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/images/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Where the pictures of releases stand, for polling while they load. */
+        post: operations["image_state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/images/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One cached picture, with the type its bytes show. */
+        get: operations["search_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search/send": {
         parameters: {
             query?: never;
@@ -6757,6 +6811,21 @@ export interface components {
             id: number;
             name: string;
         };
+        /** @description One release to load the pictures of: what `/search` gave for it. */
+        ImageRelease: {
+            /** Format: int64 */
+            indexer: number;
+            /** @description The release's token (the last part of its `download` path). */
+            token: string;
+        };
+        ImageStateIn: {
+            /** @description 1 to 200 keys from `ReleaseImages::key`. */
+            keys: string[];
+        };
+        ImagesOut: {
+            /** @description In the order asked for. */
+            releases: components["schemas"]["ReleaseImages"][];
+        };
         IncExc: {
             /** @default [] */
             exclude_any: string[];
@@ -8283,6 +8352,10 @@ export interface components {
             /** @description Content unchanged for 30 days: upstream may have stopped updating. */
             stale: boolean;
         };
+        LoadImagesIn: {
+            /** @description 1 to 100 releases. */
+            releases: components["schemas"]["ImageRelease"][];
+        };
         LogEntry: {
             fields: Record<string, never>;
             /** @description `error`, `warn`, `info`, `debug` or `trace`. */
@@ -9527,6 +9600,44 @@ export interface components {
             /** @description A check of this item is running; it can take a minute. */
             running: boolean;
         };
+        /** @description One picture of a release. */
+        ReleaseImage: {
+            /**
+             * Format: int64
+             * @description What it takes in the cache.
+             */
+            bytes: number;
+            /** Format: int64 */
+            id: number;
+            /** @description Path of `/api/v1/search/images/{id}`. */
+            url: string;
+        };
+        /** @description Where the pictures of a release stand. */
+        ReleaseImages: {
+            /**
+             * Format: int32
+             * @description With `loading`: files of the NZB looked at, of `total`.
+             */
+            done?: number | null;
+            /**
+             * @description With `failed`: `link_expired`, `not_usenet`, `grab_limit`, `nzb_unreachable`, `bad_nzb`,
+             *     `no_provider`, `providers_unavailable` or `internal`; when the archives were all a release had and
+             *     they did not open: `needs_password`, `wrong_password`, `archive_unsupported`, `incomplete` or
+             *     `too_slow`.
+             */
+            error?: string | null;
+            /** @description With `done`: the pictures in the NZB's order; none when it holds no picture. */
+            images: components["schemas"]["ReleaseImage"][];
+            /**
+             * @description The release's key, for `/search/images/state`; empty when the release could not be named
+             *     (an expired link).
+             */
+            key: string;
+            /** @description `none` (never asked for), `queued`, `loading`, `done` or `failed`. */
+            state: string;
+            /** Format: int32 */
+            total?: number | null;
+        };
         /** @description One release an indexer brought, and what predatarr did with it. */
         ReleaseOut: {
             /**
@@ -10193,6 +10304,7 @@ export interface components {
              * @description The row's number within the search.
              */
             id: number;
+            images?: components["schemas"]["ReleaseImages"] | null;
             indexer: string;
             /** Format: int64 */
             indexer_id: number;
@@ -19137,6 +19249,98 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    load_images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoadImagesIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImagesOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    image_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageStateIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImagesOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    search_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
                 };
             };
             404: {

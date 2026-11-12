@@ -35,6 +35,7 @@ pub mod positions;
 pub mod probes;
 pub mod proxies;
 pub mod queue;
+pub mod search_images;
 pub mod series_ignore;
 pub mod snapshot;
 pub mod titles;

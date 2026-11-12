@@ -24,13 +24,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use super::search::file_name;
-use super::torznab::grab;
 use super::valid_id;
-use crate::db::indexers::{self as indexer_db, IndexerRow, RequestAdd};
+use crate::db::indexers::{self as indexer_db, IndexerRow};
 use crate::db::usenet::{self as db, password_aad};
 use crate::http::auth::{Principal, still_valid, stream_outlived};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
-use crate::indexers::stats;
 use crate::remux::vtt;
 use crate::secrets::SecretString;
 use crate::stream::hub::HubError;
@@ -142,30 +140,15 @@ pub(super) async fn fetch_nzb(
     url: String,
     title: Option<String>,
 ) -> Result<Fetched, StreamFailure> {
-    let started = Instant::now();
     // Some indexers put the key at the end of the release title: `Release.Name{{key}}`. It is used for
     // the archive and kept out of the request log.
     let title_password = title.as_deref().and_then(nzb::password_in_title);
     let title = title.map(|t| nzb::title_without_password(&t).to_owned());
+    // A kept copy first (indexer-proxy.md §8.8); else the indexer, logged as a manual grab.
     let fetched = match super::proxies::usenet_route(&st, ix.clone()).await {
-        Ok(routed) => grab(&st, &routed, &url, None).await,
+        Ok(routed) => super::kept_nzb::manual_grab(&st, &routed, &url, title.as_deref()).await,
         Err(_) => Err("internal"),
     };
-    st.indexers.log_request(RequestAdd {
-        at: crate::now(),
-        instance_id: None,
-        indexer_id: ix.id,
-        kind: "grab",
-        source: "manual",
-        query: None,
-        title: title.clone(),
-        origin: fetched.as_ref().map_or("error", |f| f.origin),
-        error: fetched.as_ref().err().copied(),
-        ms: stats::millis(started.elapsed()),
-        releases: 0,
-        filtered: 0,
-        extras: 0,
-    });
     let file = fetched.map_err(|code| match code {
         "grab_limit_reached" => {
             StreamFailure::new("grab_limit", "The indexer's download limit for today is spent.").with_detail(code)

@@ -1009,6 +1009,68 @@ Where the contract left a choice, or the implementation differs from the first d
   four queries of `speed_of_a_hundred_thousand_rows`, facets included (target 150 ms).
 - Request log: one row per page (`query` carries the `offset`), not one per indexer.
 
+### 8.8 Kept NZBs and release images **[built, 2026-11-11]**
+
+**Kept NZBs.** Every NZB the manual search fetches from an indexer (Play, Download, Send, Try another
+copy, Replace, Load images) is kept in the database for good, in `search_nzb`, so the same release
+never costs the indexer a second download. A release is known by its link: the key is
+`SHA-256("search-nzb" ‖ indexer id ‖ link URL)`, hex. A kept NZB is used before the indexer is asked
+and counts against no budget; it logs no request row (the indexer was not asked). Only NZBs are kept,
+not `.torrent` files or magnets, and only what parses as an NZB. The body is sealed like the NZB
+Library's (zlib + XChaCha, AAD `search_nzb:<key>:body`), moves with `rekey`, stays in snapshots and
+goes when its indexer is deleted (no search can name it then).
+
+**Release images.** The user can ask, for one Usenet release or for every one chosen with the row
+checkboxes, that predatarr downloads the pictures posted in its NZB, or packed in its archives, and
+shows them in the list next to the release. Nothing else of the release is downloaded beyond what
+finding them takes (see "Inside archives").
+
+- Which files: those whose subject names a picture (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.bmp`,
+  `.avif`), and, for obfuscated posts, small files whose subject names no extension at all (their
+  first article is read and kept only if it starts like a picture). SVG is never taken. At most 20
+  pictures per release, 16 MiB each and 64 MiB together; 8 obfuscated files are looked into at most.
+- **Inside archives** (2026-11-11). When the NZB holds an archive or a split file (a name ending in
+  `.rar`, `.rNN`, `.7z`, `.zip` or `.NNN`) or an obfuscated file (no extension), the release is
+  opened the way a stream opens it (streaming.md §6, §18, §22): the first article of every posted
+  file not skipped by name, the headers of every RAR volume, 7z archive and ZIP file, split pieces
+  joined. RAR 3/4/5, 7z and ZIP members, stored or compressed, are read; encrypted archives open with
+  the NZB's passwords or a `{{key}}` at the end of the release title (never stored or logged). Every
+  member whose first bytes show a picture is read whole, in name order, under the same caps; one with
+  an article no provider had is left out. Solid archives stay refused, as for a stream, and a RAR set
+  that holds a film ends the search there (its 7z and ZIP neighbours are not opened). Opening the
+  archives is cut off after 5 minutes, reading one picture after 1 minute. Pictures posted as their
+  own files come first. When no picture was found at all and the archives could not be opened, the
+  release is `failed` with `needs_password`, `wrong_password`, `archive_unsupported`, `incomplete`,
+  `providers_unavailable` or `too_slow`, so it can be asked for again; with a picture found, it is
+  `done`.
+- Every picture is checked by its first bytes (PNG, JPEG, GIF, WebP, BMP, AVIF) and served with that
+  type, `nosniff` and a `sandbox` CSP. The server never decodes one.
+- The work runs in the background, two releases at a time, with the stream providers' pools at
+  read-ahead priority (a playing stream comes first). A release in work is `queued` or `loading`; one
+  that failed is `failed` with a generic `error` code (`grab_limit`, `nzb_unreachable`, `bad_nzb`,
+  `no_provider`, `providers_unavailable`, `internal`, and the archive codes above) until it is asked
+  for again. Opening archives reads at the stream's start priority, as a stream start does. A release whose NZB
+  holds no picture is `done` with none, so it is not fetched again.
+- **The cache.** The pictures are kept sealed on disk under `<data dir>/search-images/` (XChaCha, AAD
+  `search_image:<random file name>`), listed in `search_image_set` / `search_image`. Together they stay under 2 GiB: after
+  every release that adds pictures, the oldest releases' pictures are deleted until the total fits.
+  At most 20 000 releases are remembered (those with no pictures cost nothing on disk). A snapshot
+  holds no pictures (`search_image_set` is emptied in it), `rekey` empties the cache, and a file that
+  is gone or does not open drops its release, so it can be loaded again.
+- **Shown again.** Every Usenet release of a results page carries `images` when its pictures are
+  cached or in work (the release's own link first, then its copies on other indexers). A search days
+  later shows the pictures without any download.
+- Anonymity (§8.7): no log line, request row or `/ai/*` answer names a release or a picture. Pictures
+  have no names in the API; the GUI calls them "Picture 1 of 3".
+
+Endpoints:
+
+| Method | Path | |
+|---|---|---|
+| `POST` | `/api/v1/search/images` | `{releases: [{indexer, token}]}` (1–100): queues those not cached; answers each one's state. |
+| `POST` | `/api/v1/search/images/state` | `{keys: [key]}` (1–200): each one's state, for polling. |
+| `GET` | `/api/v1/search/images/{id}` | One picture, `Cache-Control: private, max-age=86400, immutable`. |
+
 ## 9. Outbound requests
 
 ### 9.1 Client

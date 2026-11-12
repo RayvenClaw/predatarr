@@ -207,6 +207,31 @@ async fn seed(
         vec![vec![2u8; 32], k.encrypt(b"y", b"file")],
     )
     .await;
+
+    // An NZB the manual search kept: moved. The release pictures' list: deleted (its files are
+    // sealed on disk under the old key).
+    let link = predatarr::http::routes::kept_nzb::link_key(1, "https://x/nzb/1");
+    let kept = predatarr::http::routes::kept_nzb::seal(k, &link, b"<nzb/>").unwrap();
+    out.push(("search_nzb", "rowid", 1, "body_enc", Vec::new(), predatarr::http::routes::kept_nzb::aad(&link)));
+    sqlx::query(
+        "INSERT INTO search_nzb (rowid, link_key, indexer_id, nzb_bytes, created_at, body_enc) VALUES (1, ?, 1, 6, 1, ?)",
+    )
+    .bind(&link)
+    .bind(kept)
+    .execute(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO search_image_set (link_key, indexer_id, created_at, bytes) VALUES (?, 1, 1, 9)")
+        .bind(&link)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO search_image (link_key, position, mime, bytes, file) VALUES (?, 0, 'image/png', 9, ?)")
+        .bind(&link)
+        .bind("0".repeat(32))
+        .execute(db)
+        .await
+        .unwrap();
     out
 }
 
@@ -256,7 +281,7 @@ async fn rekey_moves_every_kind_and_a_second_run_changes_nothing() {
 
     let report = rekey::rekey(&pool, &old, &new).await.unwrap();
     assert_eq!(report.resealed as usize, seeded.len(), "{report:?}");
-    assert_eq!((report.already, report.cache_rows, report.recovery_codes, report.positions), (0, 3, 1, 1));
+    assert_eq!((report.already, report.cache_rows, report.recovery_codes, report.positions), (0, 5, 1, 1));
     for (table, idc, id, col, plain, aad) in &seeded {
         let sealed = blob(&pool, table, idc, *id, col).await;
         assert!(old.decrypt(&sealed, aad).is_err(), "{table}.{col} still opens with the old key");
@@ -269,7 +294,18 @@ async fn rekey_moves_every_kind_and_a_second_run_changes_nothing() {
     // The saved NZB body opens through the code that reads it.
     let body = blob(&pool, "nzb_library", "id", 1, "body_enc").await;
     assert_eq!(&*predatarr::stream::source::open_body(&new, &[7u8; 32], &body).unwrap(), b"<nzb/>");
-    for table in ["cache_entry", "cache_body", "file_cache", "user_recovery_code", "stream_position"] {
+    let kept = blob(&pool, "search_nzb", "rowid", 1, "body_enc").await;
+    let link = predatarr::http::routes::kept_nzb::link_key(1, "https://x/nzb/1");
+    assert_eq!(&*predatarr::http::routes::kept_nzb::open(&new, &link, &kept).unwrap(), b"<nzb/>");
+    for table in [
+        "cache_entry",
+        "cache_body",
+        "file_cache",
+        "user_recovery_code",
+        "stream_position",
+        "search_image",
+        "search_image_set",
+    ] {
         let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
             .fetch_one(&pool)
             .await

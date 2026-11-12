@@ -807,15 +807,33 @@ async fn open_encrypted(
         let Some(pw) = passwords.get(n) else { continue };
         let key = archive.key(n, aes, pw).await?;
         let Ok(file) = archive.open(index, source, Some(&key)) else { continue };
-        let mut head = [0u8; HEAD_LEN];
-        // A wrong key makes a compressed stream fail to decode: that is a wrong key, not a broken archive.
-        let Ok(got) = file.read_at(0, &mut head).await else { continue };
-        if detect::sniff(head.get(..got).unwrap_or_default()) != Kind::Other {
+        if key_fits(archive.entries.get(index), &file).await {
             *winner = Some(n);
             return Ok(Some(file));
         }
     }
     Ok(None)
+}
+
+/// Largest 7z member read whole to check a key by its checksum.
+const KEY_CHECK_BYTES: u64 = 1 << 20;
+
+/// Whether `file`, decrypted with a key, shows the key is right. A small member with a checksum is
+/// read whole and must match it, whatever it holds (a picture, a book, text). A larger one must start
+/// like a container or a picture, since a wrong key reads as noise. A wrong key makes a compressed
+/// stream fail to decode: that is a wrong key, not a broken archive.
+async fn key_fits(entry: Option<&sevenz::Entry>, file: &Arc<dyn ReadAt>) -> bool {
+    if let Some(crc) = entry.and_then(|e| e.crc)
+        && file.len() <= KEY_CHECK_BYTES
+        && let Ok(len) = usize::try_from(file.len())
+    {
+        let mut all = vec![0u8; len];
+        return file.read_at(0, &mut all).await.is_ok_and(|got| got == len) && crate::usenet::crc32::crc32(&all) == crc;
+    }
+    let mut head = [0u8; HEAD_LEN];
+    let Ok(got) = file.read_at(0, &mut head).await else { return false };
+    let head = head.get(..got).unwrap_or_default();
+    detect::sniff(head) != Kind::Other || detect::sniff_image(head).is_some_and(|i| i != detect::Image::Svg)
 }
 
 /// What a set of RAR volumes holds, and the volumes: they are the posted files the media comes from.
@@ -1352,6 +1370,38 @@ mod tests {
             let r = assemble(&encrypted_release(&s, archive, &["nope", "also no", pw]), &fetcher(&s), 2).await.unwrap();
             assert!(read_all(&r).await == the_film(), "{archive}");
         }
+    }
+
+    /// An encrypted 7z (7-Zip, AES, encrypted header, LZMA2, not solid) of two pictures and a text and
+    /// no film: the right key is confirmed by each member's checksum, so the release is browsed. It used
+    /// to be refused as `WrongPassword`, because only a film or an archive inside confirmed a key.
+    #[tokio::test]
+    async fn an_encrypted_7z_without_a_film_is_browsed_with_the_right_password() {
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+        let data = std::fs::read(format!("{fixtures}/release-pictures/pics_aes.7z")).unwrap();
+        for passwords in [&["s7-pics"][..], &["nope", "s7-pics"]] {
+            let s = MockServer::new();
+            let mut n = nzb(vec![post_file(&s, "a-", "Pics.7z", &data, 700)]);
+            n.passwords = passwords.iter().map(|p| Password::new(p).unwrap()).collect();
+            let got = assemble_outcome(&n, &fetcher(&s), 2, &Progress::default(), &Recall::default()).await;
+            let Ok(Outcome::Browse(c)) = got else { panic!("{passwords:?}: not browsed") };
+            let names: Vec<(&str, Class)> = c.entries.iter().map(|e| (e.name.as_str(), e.class)).collect();
+            assert_eq!(
+                names,
+                [("cover.webp", Class::Image), ("notes.txt", Class::Other), ("poster.gif", Class::Image)],
+                "{passwords:?}"
+            );
+            let opened = c.open(0).await.unwrap();
+            let mut webp = vec![0u8; usize::try_from(opened.reader.len()).unwrap()];
+            opened.reader.read_at(0, &mut webp).await.unwrap();
+            assert!(webp == std::fs::read(format!("{fixtures}/images/sample.webp")).unwrap());
+        }
+        // The header opens with no other key, so a wrong one is still refused.
+        let s = MockServer::new();
+        let mut n = nzb(vec![post_file(&s, "a-", "Pics.7z", &data, 700)]);
+        n.passwords = vec![Password::new("nope").unwrap()];
+        let got = assemble_outcome(&n, &fetcher(&s), 2, &Progress::default(), &Recall::default()).await;
+        assert!(matches!(got, Err(ReleaseError::WrongPassword)));
     }
 
     #[tokio::test]

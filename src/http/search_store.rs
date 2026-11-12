@@ -853,6 +853,7 @@ pub fn to_release(id: u32, r: &Row, metas: &[IndexerMeta]) -> SearchRelease {
         parsed: r.parsed.clone(),
         watched: false,
         copies: Vec::new(),
+        images: None,
     }
 }
 

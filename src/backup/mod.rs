@@ -160,6 +160,10 @@ pub async fn snapshot_to(db: &SqlitePool, dest: &Path) -> Result<(), sqlx::Error
     sqlx::query("DELETE FROM cache_body").execute(&mut conn).await?;
     sqlx::query("DELETE FROM cache_entry").execute(&mut conn).await?;
     sqlx::query("DELETE FROM file_cache").execute(&mut conn).await?;
+    // The release pictures' files stay on this host: a snapshot that listed them would point at
+    // nothing once restored elsewhere. The kept NZBs stay in it.
+    sqlx::query("DELETE FROM search_image").execute(&mut conn).await?;
+    sqlx::query("DELETE FROM search_image_set").execute(&mut conn).await?;
     let mode: i64 = sqlx::query_scalar("PRAGMA auto_vacuum").fetch_one(&mut conn).await?;
     let vacuum = if mode == 2 { "PRAGMA incremental_vacuum" } else { "VACUUM" };
     sqlx::query(vacuum).execute(&mut conn).await?;

@@ -1617,3 +1617,146 @@ describe("flags and browsing", () => {
     expect(releaseQuery(view)).toMatchObject({ freeleech: true, tag: "scene" });
   });
 });
+
+// ---- the pictures in a release's NZB (spec §8.8) ---------------------------------------------
+
+describe("release pictures", () => {
+  const picture = (id: number) => ({ id, url: `/api/v1/search/images/${id}`, bytes: 1000 });
+  const done = (key: string, ids: number[]) => ({
+    key,
+    state: "done",
+    done: null,
+    total: null,
+    error: null,
+    images: ids.map(picture),
+  });
+  const state = (key: string, s: string, over = {}) => ({
+    key,
+    state: s,
+    done: null,
+    total: null,
+    error: null,
+    images: [],
+    ...over,
+  });
+
+  function servePictures(page: FoundRelease[], polls: unknown[]) {
+    const server: Server = {
+      status: () => status(),
+      page: () => results({ releases: page, total: page.length, matched: page.length }),
+    };
+    let poll = 0;
+    const api = mockApi({
+      ...routes(server),
+      "POST /search/images": (c: Call) => ({
+        status: 200,
+        body: {
+          releases: (c.body as { releases: { token: string }[] }).releases.map((r) =>
+            state(`k-${r.token}`, "queued"),
+          ),
+        },
+      }),
+      "POST /search/images/state": () => ({
+        status: 200,
+        body: { releases: [polls[Math.min(poll++, polls.length - 1)]] },
+      }),
+    });
+    return api;
+  }
+
+  it("loads one release's pictures, follows them while they load and shows them large", async () => {
+    const api = servePictures(rows(2), [
+      state("k-t1", "loading", { done: 1, total: 3 }),
+      done("k-t1", [7, 8]),
+    ]);
+    const table = await startSearch();
+    fireEvent.click(
+      within(table).getByRole("button", { name: "Load pictures of Row.001.2020.1080p-GRP" }),
+    );
+    await waitFor(() =>
+      expect(api.find("POST", "/search/images")[0]?.body).toEqual({
+        releases: [{ indexer: 1, token: "t1" }],
+      }),
+    );
+    expect(await within(table).findByText(/Pictures queued|Loading pictures/)).toBeTruthy();
+    const first = await within(table).findByRole("button", { name: "Show picture 1 of 2" });
+    expect(
+      within(table).queryByRole("button", { name: "Load pictures of Row.001.2020.1080p-GRP" }),
+    ).toBeNull();
+    fireEvent.click(first);
+    const dialog = await screen.findByRole("dialog", { name: "Picture 1 of 2" });
+    expect(within(dialog).getByRole("img").getAttribute("src")).toMatch(
+      /\/api\/v1\/search\/images\/7$/,
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    await screen.findByRole("dialog", { name: "Picture 2 of 2" });
+  });
+
+  it("chooses releases, all of a page at once, and loads their pictures in one request", async () => {
+    const api = servePictures(rows(3), [done("k-t1", [])]);
+    const table = await startSearch();
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Choose Row.001.2020.1080p-GRP" }));
+    fireEvent.click(within(table).getByRole("checkbox", { name: "Choose Row.003.2020.1080p-GRP" }));
+    const bar = screen.getByRole("group", { name: "Chosen releases" });
+    expect(within(bar).getByText("2 releases chosen")).toBeTruthy();
+    fireEvent.click(within(bar).getByRole("button", { name: "Load pictures" }));
+    await waitFor(() =>
+      expect(api.find("POST", "/search/images")[0]?.body).toEqual({
+        releases: [
+          { indexer: 1, token: "t1" },
+          { indexer: 1, token: "t3" },
+        ],
+      }),
+    );
+    expect(within(bar).queryByText(/chosen/)).toBeNull();
+
+    const all = within(bar).getByRole("checkbox", { name: "Choose all on this page" });
+    fireEvent.click(all);
+    expect(within(bar).getByText("3 releases chosen")).toBeTruthy();
+    fireEvent.click(all);
+    expect(within(bar).queryByText(/chosen/)).toBeNull();
+  });
+
+  it("shows what the server has: cached pictures, a failure to retry, an NZB without any", async () => {
+    const shown = [
+      done("ka", [3]),
+      state("kb", "failed", { error: "no_provider" }),
+      done("kc", []),
+      state("kd", "failed", { error: "needs_password" }),
+    ];
+    const page = rows(4).map((r, i) => ({ ...r, images: shown[i] }));
+    servePictures(page, [done("kb", [])]);
+    const table = await startSearch();
+    expect(within(table).getByRole("button", { name: "Show picture 1 of 1" })).toBeTruthy();
+    expect(
+      within(table).getByText(
+        /Pictures not loaded: Set up a Usenet provider in the settings first/,
+      ),
+    ).toBeTruthy();
+    expect(within(table).getByText("No pictures in this NZB.")).toBeTruthy();
+    expect(
+      within(table).getByText(
+        /Pictures not loaded: The archive is encrypted and the indexer gave no password/,
+      ),
+    ).toBeTruthy();
+    // Only the failed ones offer to load again.
+    expect(within(table).getAllByRole("button", { name: /^Load pictures of/ })).toHaveLength(2);
+    expect(
+      within(table).getByRole("button", { name: "Load pictures of Row.002.2020.1080p-GRP" }),
+    ).toBeTruthy();
+  });
+
+  it("offers nothing for torrents", async () => {
+    const torrent = release({
+      id: 9,
+      protocol: "torrent",
+      title: "Torrent.Release.2020-GRP",
+      download: "/api/v1/search/download/2/tt",
+    });
+    servePictures([torrent], []);
+    const table = await startSearch();
+    expect(within(table).queryByRole("checkbox")).toBeNull();
+    expect(within(table).queryByRole("button", { name: /^Load pictures/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Chosen releases" })).toBeNull();
+  });
+});

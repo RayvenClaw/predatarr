@@ -3,7 +3,8 @@
 //!
 //! What cannot move is listed, not hidden:
 //! - the cache of indexer answers and downloaded files is deleted (it refills, and its entries are
-//!   sealed under the old key);
+//!   sealed under the old key), and so is the list of cached release pictures, whose files on disk
+//!   are sealed under the old key (the next start deletes them; indexer-proxy.md §8.8);
 //! - two-factor recovery codes are stored as keyed digests of codes nobody can read back, so they
 //!   cannot be recomputed: they are deleted and the user makes new ones (the authenticator secret
 //!   itself moves and keeps working);
@@ -186,8 +187,25 @@ pub async fn rekey(db: &SqlitePool, old: &SecretKey, new: &SecretKey) -> Result<
             None => return Err(Error::Unreadable { table: "nzb_subtitle", id }),
         }
     }
+    // NZBs the manual search kept: bound to the release's link key.
+    let kept: Vec<(i64, String, Vec<u8>)> =
+        sqlx::query_as("SELECT rowid, link_key, body_enc FROM search_nzb").fetch_all(&mut *tx).await?;
+    for (id, key, blob) in kept {
+        match reseal(old, new, &blob, &crate::http::routes::kept_nzb::aad(&key)) {
+            Some(Moved::Resealed(sealed)) => {
+                sqlx::query("UPDATE search_nzb SET body_enc = ? WHERE rowid = ?")
+                    .bind(sealed)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                report.resealed += 1;
+            }
+            Some(Moved::Already) => report.already += 1,
+            None => return Err(Error::Unreadable { table: "search_nzb", id }),
+        }
+    }
 
-    for table in ["cache_body", "cache_entry", "file_cache"] {
+    for table in ["cache_body", "cache_entry", "file_cache", "search_image", "search_image_set"] {
         report.cache_rows +=
             sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}"))).execute(&mut *tx).await?.rows_affected();
     }
@@ -201,8 +219,14 @@ pub async fn rekey(db: &SqlitePool, old: &SecretKey, new: &SecretKey) -> Result<
 pub fn sealed_columns() -> Vec<String> {
     let mut all: Vec<String> = BY_ID.iter().map(|s| format!("{}.{}", s.table, s.blob)).collect();
     all.extend(
-        ["nzb_library.body_enc", "nzb_library.password_enc", "nzb_start.facts_enc", "nzb_subtitle.body_enc"]
-            .map(String::from),
+        [
+            "nzb_library.body_enc",
+            "nzb_library.password_enc",
+            "nzb_start.facts_enc",
+            "nzb_subtitle.body_enc",
+            "search_nzb.body_enc",
+        ]
+        .map(String::from),
     );
     all
 }

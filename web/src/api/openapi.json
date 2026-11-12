@@ -10265,6 +10265,121 @@
         }
       }
     },
+    "/api/v1/search/images": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Downloads the pictures of releases found with the manual search, in the background. Releases\nwhose pictures are cached or already in work are not fetched again.",
+        "operationId": "load_images",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadImagesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImagesOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search/images/state": {
+      "post": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "Where the pictures of releases stand, for polling while they load.",
+        "operationId": "image_state",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageStateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImagesOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/search/images/{id}": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "One cached picture, with the type its bytes show.",
+        "operationId": "search_image",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The picture",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/search/send": {
       "post": {
         "tags": [
@@ -21303,6 +21418,56 @@
           }
         }
       },
+      "ImageRelease": {
+        "type": "object",
+        "description": "One release to load the pictures of: what `/search` gave for it.",
+        "required": [
+          "indexer",
+          "token"
+        ],
+        "properties": {
+          "indexer": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "token": {
+            "type": "string",
+            "description": "The release's token (the last part of its `download` path)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImageStateIn": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1 to 200 keys from `ReleaseImages::key`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ImagesOut": {
+        "type": "object",
+        "required": [
+          "releases"
+        ],
+        "properties": {
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseImages"
+            },
+            "description": "In the order asked for."
+          }
+        }
+      },
       "IncExc": {
         "type": "object",
         "properties": {
@@ -24590,6 +24755,22 @@
           }
         }
       },
+      "LoadImagesIn": {
+        "type": "object",
+        "required": [
+          "releases"
+        ],
+        "properties": {
+          "releases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImageRelease"
+            },
+            "description": "1 to 100 releases."
+          }
+        },
+        "additionalProperties": false
+      },
       "LogEntry": {
         "type": "object",
         "required": [
@@ -27780,6 +27961,80 @@
           }
         }
       },
+      "ReleaseImage": {
+        "type": "object",
+        "description": "One picture of a release.",
+        "required": [
+          "id",
+          "url",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What it takes in the cache."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "url": {
+            "type": "string",
+            "description": "Path of `/api/v1/search/images/{id}`."
+          }
+        }
+      },
+      "ReleaseImages": {
+        "type": "object",
+        "description": "Where the pictures of a release stand.",
+        "required": [
+          "key",
+          "state",
+          "images"
+        ],
+        "properties": {
+          "done": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "With `loading`: files of the NZB looked at, of `total`.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `failed`: `link_expired`, `not_usenet`, `grab_limit`, `nzb_unreachable`, `bad_nzb`,\n`no_provider`, `providers_unavailable` or `internal`; when the archives were all a release had and\nthey did not open: `needs_password`, `wrong_password`, `archive_unsupported`, `incomplete` or\n`too_slow`."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseImage"
+            },
+            "description": "With `done`: the pictures in the NZB's order; none when it holds no picture."
+          },
+          "key": {
+            "type": "string",
+            "description": "The release's key, for `/search/images/state`; empty when the release could not be named\n(an expired link)."
+          },
+          "state": {
+            "type": "string",
+            "description": "`none` (never asked for), `queued`, `loading`, `done` or `failed`."
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "ReleaseOut": {
         "type": "object",
         "description": "One release an indexer brought, and what predatarr did with it.",
@@ -29453,6 +29708,17 @@
             "format": "int32",
             "description": "The row's number within the search.",
             "minimum": 0
+          },
+          "images": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseImages",
+                "description": "Usenet: the pictures posted in its NZB, when they are cached or loading\n(indexer-proxy.md §8.8); `null` when they were never asked for."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "indexer": {
             "type": "string"

@@ -20,6 +20,7 @@ import { formatCount } from "../../lib/format";
 import { FilterPanel, FilterToggle } from "./FilterPanel";
 import { Pager } from "./Pager";
 import { ProgressStrip } from "./ProgressStrip";
+import { askOf, ChooseBar, useReleaseImages, type Ask } from "./releaseImages";
 import { ResultsTable } from "./ResultsTable";
 import { useIndexers } from "./queries";
 import { DEFAULT_COLUMNS, COLUMNS, FIXED, columnOf, type Column } from "./searchColumns";
@@ -136,6 +137,7 @@ const HIDEABLE = COLUMNS.filter((c) => !(FIXED as readonly string[]).includes(c.
 // A Usenet release has no seeders and no ratio rules: those columns could only hold dashes.
 const PEERS_COLUMN = ["peers", "flags"];
 const NO_COLUMNS: string[] = [];
+const NONE_CHOSEN: ReadonlyMap<number, Ask> = new Map();
 
 function ColumnsMenu({
   columns,
@@ -325,6 +327,20 @@ export function SearchPage() {
   // Usenet has no seeders: for a search without a torrent indexer the column could only hold dashes.
   const noTorrents = search.status?.indexers.some((i) => i.protocol === "torrent") === false;
   const unavailable = noTorrents ? PEERS_COLUMN : NO_COLUMNS;
+
+  // Pictures of the releases (spec §8.8), and the releases chosen for them. Row ids belong to one
+  // search: a new search starts with none chosen.
+  const pictures = useReleaseImages(results?.releases ?? []);
+  const [choice, setChoice] = useState<{ search: string | null; rows: Map<number, Ask> }>({
+    search: null,
+    rows: new Map(),
+  });
+  const chosenRows = choice.search === search.id ? choice.rows : NONE_CHOSEN;
+  const choose = (rows: Map<number, Ask>) => setChoice({ search: search.id, rows });
+  const choosable = (results?.releases ?? []).flatMap((r) => {
+    const ask = askOf(r);
+    return ask ? [{ id: r.id, ask }] : [];
+  });
 
   return (
     <>
@@ -576,6 +592,12 @@ export function SearchPage() {
                   onOffset={(offset) => setView((v) => ({ ...v, offset }))}
                   onLimit={setLimit}
                 />
+                <ChooseBar
+                  page={choosable}
+                  chosen={chosenRows}
+                  onChange={choose}
+                  pictures={pictures}
+                />
                 <ResultsTable
                   releases={results.releases}
                   columns={prefs.columns.filter((c) => !unavailable.includes(c))}
@@ -584,6 +606,15 @@ export function SearchPage() {
                   onSort={sortBy}
                   busy={search.refreshing}
                   searchId={search.id}
+                  pictures={pictures}
+                  chosen={chosenRows}
+                  onChoose={(r, on) => {
+                    const ask = askOf(r);
+                    const next = new Map(chosenRows);
+                    if (on && ask) next.set(r.id, ask);
+                    else next.delete(r.id);
+                    choose(next);
+                  }}
                 />
                 <Pager
                   offset={view.offset}

@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { layoutProblems, mount, NOW, overflow, setTheme, type Overrides } from "./harness";
+import { DIST, layoutProblems, mount, NOW, overflow, setTheme, type Overrides } from "./harness";
 import { fake } from "./synth";
 
 // Manual search with a search in it (the generic audits only see the empty page): the start, the
@@ -58,7 +60,19 @@ function release(i: number) {
     copies:
       i === 0 ? [{ indexer_id: 3, indexer: "Other", download: "/api/v1/search/download/3/x" }] : [],
     watched: i === 1,
+    images: pictures(i),
   };
+}
+
+/** The pictures in a release's NZB (spec §8.8): cached, loading, failed, none, never asked for. */
+function pictures(i: number) {
+  const base = { key: `k${i}`, done: null, total: null, error: null, images: [] as unknown[] };
+  const picture = (id: number) => ({ id, url: `/api/v1/search/images/${id}`, bytes: 9000 });
+  if (i === 0) return { ...base, state: "done", images: [1, 2, 3].map(picture) };
+  if (i === 1) return { ...base, state: "loading", done: 1, total: 4 };
+  if (i === 3) return { ...base, state: "failed", error: "no_provider" };
+  if (i === 4) return { ...base, state: "done" };
+  return null;
 }
 
 const facet = (value: string, label: string, count: number) => ({ value, label, count });
@@ -119,7 +133,23 @@ function overrides(): Overrides {
       },
     },
     "DELETE /search/{id}": { __status: 204 },
+    "POST /search/images/state": { releases: [pictures(1)] },
+    "POST /search/images": (req: { body: unknown }) => ({
+      releases: (req.body as { releases: unknown[] }).releases.map((_, i) => ({
+        ...pictures(1),
+        key: `new${i}`,
+        state: "queued",
+      })),
+    }),
   };
+}
+
+/** The pictures themselves: an icon of the app stands in for every one. */
+async function servePictures(page: Page) {
+  const png = readFileSync(join(DIST, "icon-512.png"));
+  await page.route(/\/api\/v1\/search\/images\/\d+$/, (route) =>
+    route.fulfill({ body: png, contentType: "image/png" }),
+  );
 }
 
 const SIZES = [
@@ -148,6 +178,7 @@ for (const [name, size] of SIZES) {
         await page.setViewportSize(size);
         await setTheme(page, theme);
         const m = await mount(page, overrides());
+        await servePictures(page);
         await page.goto("/indexers/search");
         const form = page.getByRole("search", { name: "Manual search" });
         const box = form.getByRole("searchbox");
@@ -223,6 +254,63 @@ for (const [name, size] of SIZES) {
           );
           expect(slack).toBeLessThan(60);
         }
+
+        // The pictures in the NZB under the release's name, inside the card on a phone, and one
+        // large in a dialog. The other states read as words.
+        const fox = table.getByRole("row").filter({ hasText: "The.Quick.Brown.Fox" }).first();
+        const thumbs = fox.getByRole("button", { name: /^Show picture \d of 3$/ });
+        await expect(thumbs).toHaveCount(3);
+        await expect
+          .poll(() =>
+            fox
+              .locator("img")
+              .evaluateAll((is) => is.map((i) => (i as HTMLImageElement).naturalWidth)),
+          )
+          .toEqual([512, 512, 512]);
+        const strip = await fox.getByRole("list", { name: "Pictures" }).boundingBox();
+        expect(strip!.x + strip!.width).toBeLessThanOrEqual(size.width);
+        await expect(table.getByText("Loading pictures… 1 of 4").first()).toBeVisible();
+        await expect(
+          table.getByText(/^Pictures not loaded: Set up a Usenet provider/).first(),
+        ).toBeVisible();
+        await expect(table.getByText("No pictures in this NZB.").first()).toBeVisible();
+        await thumbs.nth(1).click();
+        const dialog = page.getByRole("dialog", { name: "Picture 2 of 3" });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByRole("img", { name: "Picture 2 of 3" })).toBeVisible();
+        // The release name wraps: unbroken it once pushed Next out of the dialog.
+        const [frame, next] = await Promise.all([
+          dialog.boundingBox(),
+          dialog.getByRole("button", { name: "Next" }).boundingBox(),
+        ]);
+        expect(next!.x + next!.width).toBeLessThanOrEqual(frame!.x + frame!.width);
+        await clean(page, phone, m.problems);
+        await shot(page, `${tag}-4-picture`, false);
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+
+        // Choosing releases: the box before a name, the bar above the list.
+        const bar = page.getByRole("group", { name: "Chosen releases" });
+        await expect(bar.getByRole("checkbox", { name: "Choose all on this page" })).toBeVisible();
+        await table
+          .getByRole("checkbox", { name: /^Choose Serie\.Name/ })
+          .first()
+          .check();
+        await table
+          .getByRole("checkbox", { name: /^Choose Short\.2021/ })
+          .first()
+          .check();
+        await expect(bar.getByText("2 releases chosen")).toBeVisible();
+        await clean(page, phone, m.problems);
+        await shot(page, `${tag}-5-chosen`);
+        await bar.getByRole("button", { name: "Load pictures" }).click();
+        await expect(bar.getByText(/chosen/)).toBeHidden();
+        expect(m.calls.filter((c) => c.path === "/search/images").at(-1)?.body).toEqual({
+          releases: [
+            { indexer: 1, token: "t1" },
+            { indexer: 1, token: "t3" },
+          ],
+        });
 
         await page.getByRole("button", { name: /^Filters/ }).click();
         await expect(page.getByRole("group", { name: "Resolution" })).toBeVisible();

@@ -605,6 +605,81 @@
   vertical-align: 1px;
 }
 
+/* A release chosen for a bulk action: the box before its name. */
+.pick {
+  width: 1rem;
+  height: 1rem;
+  margin: 0 var(--sp-2) 0 0;
+  vertical-align: -2px;
+  accent-color: var(--accent);
+}
+
+/* The pictures posted in a release's NZB, under its name. */
+.pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+}
+
+.thumb {
+  display: block;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+
+.thumb:hover {
+  border-color: var(--accent);
+}
+
+.thumb img {
+  display: block;
+  height: 4rem;
+  min-width: 3rem;
+  max-width: 7rem;
+  object-fit: cover;
+}
+
+.pictureNote {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.picture {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.dialogName {
+  overflow-wrap: anywhere;
+}
+
+.pictureMissing {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+/* Above the table: choosing releases and what to do with them. */
+.choose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+
 .flag {
   padding: 0 var(--sp-1);
   border: 1px solid var(--border);
@@ -841,6 +916,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .pick,
+  .choose input {
+    width: 1.5rem;
+    height: 1.5rem;
   }
 }
 
