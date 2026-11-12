@@ -128,7 +128,7 @@ describe("Problems card", () => {
     const items = await screen.findAllByRole("listitem");
     const [limited, held, stop] = items as [HTMLElement, HTMLElement, HTMLElement];
     expect(
-      within(limited).getByRole("link", { name: "Geek has used up its searches for today" }),
+      within(limited).getByRole("link", { name: "Geek has used up its searches" }),
     ).toBeTruthy();
     expect(within(limited).getByText(/learned from the indexer's answers/)).toBeTruthy();
     expect(

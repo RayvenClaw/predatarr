@@ -183,6 +183,7 @@ For each non-blocked alias, after the normaliser (§6.3), add these keys, de-dup
 | marks dropped (`ä→a ö→o ü→u ß→ss å→a ø→o`) | `fur immer kiosk` |
 | those letters deleted (an indexer that strips everything outside ASCII; only when every word keeps a letter and six letters remain) | `fr immer kiosk` |
 | without leading article (`normalize::ARTICLES`: German, English, French, Spanish, Italian, Portuguese, Dutch, Nordic) | `immer kiosk` (only when ≥ 2 tokens remain, or one long word) |
+| a full stop between two letters or digits deleted, as the *arr writes the title into a text search (`normalize::searched_form`, 2026-11-12; `Title2.0` is searched as `title20` and never resolved to its item) | `title20`, `shield` for `S.H.I.E.L.D.` |
 | `:` and ` - ` interchangeable (already one token break) | `star trek discovery` |
 | trailing `(DE)`/`Germany` ⇄ `German` handling and a trailing year, as UmlautAdaptarr does | `good luck guys`, `avatar 2024` |
 

@@ -316,22 +316,19 @@ pub async fn problems(
             if state == "disabled" { ("error", "indexer_disabled") } else { ("warning", "indexer_failing") };
         out.push(problem(severity, kind, Some(name), error.or(Some(state)), "/indexers"));
     }
-    // Healthy, but the day's queries are spent: searches get only cached answers until midnight UTC.
-    let day = crate::db::indexers::day_of(crate::now());
-    let spent: Vec<(String, Option<i64>, Option<i64>, i64)> = sqlx::query_as(
-        "SELECT i.name, i.queries_per_day, i.learned_queries_per_day, u.queries
-         FROM indexer i JOIN indexer_usage u ON u.indexer_id = i.id AND u.day = ?
-         WHERE i.enabled = 1 AND i.state = 'ok' AND i.queries_unit = 'day'
-           AND (i.queries_per_day IS NOT NULL OR i.learned_queries_per_day IS NOT NULL) ORDER BY i.id",
-    )
-    .bind(day)
-    .fetch_all(db)
-    .await?;
-    for (name, own, learned, used) in spent {
-        let limit = own.into_iter().chain(learned).min();
-        if limit.is_some_and(|l| used >= l) {
-            let detail = if learned.is_some() && limit == learned { "learned_limit_reached" } else { "limit_reached" };
-            out.push(problem("warning", "indexer_limited", Some(name), Some(detail.to_owned()), "/indexers"));
+    // Healthy, but its queries are spent: searches get only cached answers until the limit has room
+    // again. Whatever the limit counts over: only the calendar day was looked at once, and an
+    // indexer out of its rolling 24 hours answered nothing for hours with no problem listed.
+    let mut rows = crate::db::indexers::list(db).await?;
+    rows.sort_by_key(|r| r.id);
+    for ix in rows.into_iter().filter(|r| r.enabled && r.state == "ok") {
+        let (limit, unit) = ix.query_limit();
+        if limit.is_none() {
+            continue;
+        }
+        let used = crate::db::indexers::used_in(db, ix.id, now, "queries", unit).await?;
+        if let Some(detail) = ix.spent(used) {
+            out.push(problem("warning", "indexer_limited", Some(ix.name), Some(detail.to_owned()), "/indexers"));
         }
     }
 

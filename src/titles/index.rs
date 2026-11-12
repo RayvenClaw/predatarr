@@ -203,6 +203,12 @@ impl TitleIndex {
                 put(k, is_own);
             }
         }
+        // The title as the *arr writes it into a text search, where that reads differently.
+        for k in normalize::searched_form(&m.title).iter().flat_map(|n| normalize::variants(n, None)) {
+            if normalize::usable(&k) {
+                put(k, false);
+            }
+        }
         // A title of one season ("Title III", "Title Go") is no key, whichever source lists it: the
         // series' own title in its place would lose the season, and `Title.III.E12` would read as
         // episode 12 of the series. Sonarr knows these titles itself and maps the season.
@@ -213,7 +219,10 @@ impl TitleIndex {
                 continue;
             };
             if !of_a_season.contains(&n) {
-                for k in normalize::variants(&n, year_suffix.as_deref()) {
+                let searched = normalize::searched_form(&a.title);
+                for k in
+                    std::iter::once(&n).chain(&searched).flat_map(|n| normalize::variants(n, year_suffix.as_deref()))
+                {
                     if normalize::usable(&k) {
                         put(k, false);
                     }
@@ -1454,6 +1463,40 @@ mod tests {
         assert_eq!(two.resolve_text_sure(1, "Area 88", &mut sc), None);
         assert_eq!(two.resolve_text_sure(1, "Area 88 03", &mut sc), Some(1), "only the longer title fits");
         assert_eq!(two.resolve_text_sure(1, "Area 05", &mut sc), Some(0));
+    }
+
+    /// The *arr deletes a full stop from the title it searches by: `2.0` arrives as `20`, while a
+    /// release keeps the break. Such a title never resolved, so its text searches were judged
+    /// without their item.
+    #[test]
+    fn a_text_search_reads_a_dotted_title_the_way_the_arr_writes_it() {
+        let idx = TitleIndex::build(vec![
+            media(
+                1,
+                MediaKind::Series,
+                "#ORBIT2.0 GARDEN PROJECT",
+                Some(2025),
+                vec![alias("Orbit 2.0: Niwa no Keikaku", "arr", "alternative", None)],
+            ),
+            media(2, MediaKind::Series, "Agents of T.E.S.T.", Some(2013), vec![]),
+        ])
+        .finish();
+        let mut sc = Scratch::default();
+        let mut sure = |q: &str| idx.resolve_text_sure(1, q, &mut sc);
+        for q in ["orbit20 garden project 12", "orbit 20 niwa no keikaku 03", "Orbit2.0 Garden Project 12"] {
+            assert_eq!(sure(q), Some(0), "{q}");
+        }
+        assert_eq!((sure("agents of test"), sure("Agents of T.E.S.T. 2013")), (Some(1), Some(1)));
+        // A release spelled either way is that item's.
+        for release in
+            ["Orbit20.Garden.Project.S01E03.1080p.WEB.h264-GRP", "Orbit2.0.Garden.Project.S01E03.1080p.WEB-GRP"]
+        {
+            let found = idx.find(1, release, Ctx::default(), &mut sc);
+            assert!(
+                matches!(found, Verdict::Own { item: 0 } | Verdict::Rename { item: 0, .. }),
+                "{release}: {found:?}"
+            );
+        }
     }
 
     #[test]

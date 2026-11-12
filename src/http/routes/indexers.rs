@@ -203,8 +203,9 @@ pub struct IndexerOut {
     pub learned_queries_per_day: Option<i64>,
     pub learned_at: Option<i64>,
     /// Why it answers nothing new now although `state` may be `ok`: `limit_reached` (the day's
-    /// queries are spent), `learned_limit_reached` (the learned limit is), `rate_limited` (the
-    /// indexer said so and predatarr waits); `null` otherwise.
+    /// queries are spent), `learned_limit_reached` (the learned limit is), `window_limit_reached`
+    /// (a rolling or hourly limit is), `rate_limited` (the indexer said so and predatarr waits);
+    /// `null` otherwise.
     pub limited: Option<String>,
     /// `ok`, `degraded` (backing off) or `disabled` (the indexer refused the key).
     pub state: String,
@@ -291,11 +292,7 @@ fn limited(r: &IndexerRow, queries_used: i64, now: i64) -> Option<&'static str> 
     if r.last_error.as_deref() == Some(crate::indexers::stats::LIMITED) && r.backoff_until.is_some_and(|u| u > now) {
         return Some("rate_limited");
     }
-    let (limit, _) = r.query_limit();
-    match limit {
-        Some(l) if queries_used >= l => Some(if r.learned_binds() { "learned_limit_reached" } else { "limit_reached" }),
-        _ => None,
-    }
+    r.spent(queries_used)
 }
 
 /// Forget the daily query limit learned from the indexer's rate limiting (spec §8.2).

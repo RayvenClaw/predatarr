@@ -7026,8 +7026,9 @@ export interface components {
             learned_queries_per_day?: number | null;
             /**
              * @description Why it answers nothing new now although `state` may be `ok`: `limit_reached` (the day's
-             *     queries are spent), `learned_limit_reached` (the learned limit is), `rate_limited` (the
-             *     indexer said so and predatarr waits); `null` otherwise.
+             *     queries are spent), `learned_limit_reached` (the learned limit is), `window_limit_reached`
+             *     (a rolling or hourly limit is), `rate_limited` (the indexer said so and predatarr waits);
+             *     `null` otherwise.
              */
             limited?: string | null;
             links: components["schemas"]["LinkOut"][];

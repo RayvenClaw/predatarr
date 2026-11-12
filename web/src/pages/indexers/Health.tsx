@@ -50,6 +50,7 @@ const LIMITED: Record<string, string> = {
   limit_reached: "Out of searches for today: only cached answers until midnight UTC.",
   learned_limit_reached:
     "Out of searches for today by the limit learned from its rate limiting: only cached answers until midnight UTC.",
+  window_limit_reached: "Out of searches: only cached answers until its limit has room again.",
 };
 
 /**

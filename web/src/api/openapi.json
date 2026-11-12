@@ -21906,7 +21906,7 @@
               "string",
               "null"
             ],
-            "description": "Why it answers nothing new now although `state` may be `ok`: `limit_reached` (the day's\nqueries are spent), `learned_limit_reached` (the learned limit is), `rate_limited` (the\nindexer said so and predatarr waits); `null` otherwise."
+            "description": "Why it answers nothing new now although `state` may be `ok`: `limit_reached` (the day's\nqueries are spent), `learned_limit_reached` (the learned limit is), `window_limit_reached`\n(a rolling or hourly limit is), `rate_limited` (the indexer said so and predatarr waits);\n`null` otherwise."
           },
           "links": {
             "type": "array",

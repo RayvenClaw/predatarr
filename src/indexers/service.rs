@@ -301,14 +301,17 @@ const BURST_BELOW_SECS: u64 = 3_600;
 const THROTTLE_RUN_SECS: i64 = 600;
 /// How long calls stay spaced out after the last short refusal.
 const PACE_KEEP_SECS: i64 = 3_600;
+/// The longest they stay spaced out, for an indexer that refuses again whenever the spacing ends.
+const PACE_KEEP_MAX_SECS: i64 = 86_400;
 
-/// A run of short rate-limit refusals from one indexer: how many, when the last one came and when
-/// its wait ends.
+/// A run of short rate-limit refusals from one indexer: how many, when the last one came, when
+/// its wait ends and how long the calls stay spaced out after it.
 #[derive(Clone, Copy)]
 struct Throttle {
     strikes: u32,
     at: i64,
     until: i64,
+    keep: i64,
 }
 
 impl Throttle {
@@ -1453,15 +1456,30 @@ impl Indexers {
 
     /// Count a rate-limit refusal that asked for a short wait of `after` seconds, and return how long
     /// the indexer is held back: the advertised time, or the run's floor when that is longer.
+    ///
+    /// A refusal that comes while the last one's wait still runs is the same refusal: nothing is
+    /// asked during a wait, so it answers a call sent beside the refused one. Counted again, two
+    /// calls refused in the same second made the indexer's ten seconds a minute.
+    ///
+    /// A first refusal that comes soon after the spacing of the last run ended shows the spacing is
+    /// what kept the indexer quiet: it then stays four times as long, up to a day. With an hour
+    /// each time, an indexer with a burst limit refused once every hour, day after day.
     fn strike(&self, id: i64, after: u64, now: i64) -> u64 {
         let mut throttles = self.throttles.lock().unwrap_or_else(|e| e.into_inner());
-        let strikes = match throttles.get(&id) {
-            Some(t) if now <= t.until + THROTTLE_RUN_SECS => t.strikes.saturating_add(1),
-            _ => 1,
+        let last = throttles.get(&id).copied();
+        if let Some(t) = last.filter(|t| now < t.until) {
+            let until = t.until.max(now + after.min(BURST_BELOW_SECS) as i64);
+            throttles.insert(id, Throttle { until, ..t });
+            return (until - now) as u64;
+        }
+        let (strikes, keep) = match last {
+            Some(t) if now <= t.until + THROTTLE_RUN_SECS => (t.strikes.saturating_add(1), t.keep),
+            Some(t) if now - t.at < t.keep * 2 => (1, (t.keep * 4).min(PACE_KEEP_MAX_SECS)),
+            _ => (1, PACE_KEEP_SECS),
         };
         let wait = after.max(Throttle::floor_secs(strikes));
-        if throttles.len() < 1024 || throttles.contains_key(&id) {
-            throttles.insert(id, Throttle { strikes, at: now, until: now + wait as i64 });
+        if throttles.len() < 1024 || last.is_some() {
+            throttles.insert(id, Throttle { strikes, at: now, until: now + wait as i64, keep });
         }
         wait
     }
@@ -1473,16 +1491,16 @@ impl Indexers {
     }
 
     /// How far apart indexer `id`'s calls are kept because it refused bursts lately; zero when it
-    /// did not.
+    /// did not. A run is remembered for as long again after its spacing ended, for [`Self::strike`].
     fn pace(&self, id: i64, now: i64) -> Duration {
         let mut throttles = self.throttles.lock().unwrap_or_else(|e| e.into_inner());
         match throttles.get(&id).copied() {
-            Some(t) if now - t.at < PACE_KEEP_SECS => Throttle::pace(t.strikes),
-            Some(_) => {
+            Some(t) if now - t.at < t.keep => Throttle::pace(t.strikes),
+            Some(t) if now - t.at >= t.keep * 2 => {
                 throttles.remove(&id);
                 Duration::ZERO
             }
-            None => Duration::ZERO,
+            _ => Duration::ZERO,
         }
     }
 
@@ -1958,6 +1976,41 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         }
+    }
+
+    /// Two calls sent together are refused together. Counted as a run of two, the ten seconds the
+    /// indexer asked for became a minute.
+    #[tokio::test]
+    async fn calls_refused_together_count_as_one_refusal() {
+        let ix = service().await;
+        assert_eq!(ix.strike(1, 10, 1_000), 10);
+        assert_eq!(ix.strike(1, 10, 1_000), 10, "the call beside it, refused in the same second");
+        assert_eq!(ix.strike(1, 10, 1_004), 10, "a slower one: ten seconds from its own answer");
+        assert_eq!(ix.pace(1, 1_004), Duration::from_millis(500), "still the first of a run");
+        assert_eq!(ix.strike(1, 10, 1_014), 60, "refused again once the wait was over: the run goes on");
+        assert_eq!(ix.pace(1, 1_014), Duration::from_secs(1));
+    }
+
+    /// An indexer with a burst limit refused once an hour: each time the hour of spaced calls ended.
+    #[tokio::test]
+    async fn spacing_lasts_longer_when_the_refusals_return_as_it_ends() {
+        let ix = service().await;
+        let (hour, spaced) = (3_600, Duration::from_millis(500));
+        ix.strike(1, 10, 0);
+        assert_eq!(ix.pace(1, hour - 1), spaced);
+        assert_eq!(ix.pace(1, hour), Duration::ZERO, "an hour after the refusal");
+        ix.strike(1, 10, hour + 60);
+        assert_eq!(ix.pace(1, 5 * hour + 59), spaced, "four hours this time");
+        assert_eq!(ix.pace(1, 5 * hour + 60), Duration::ZERO);
+        ix.strike(1, 10, 5 * hour + 120);
+        ix.strike(1, 10, 22 * hour);
+        assert_eq!(ix.pace(1, 46 * hour - 1), spaced, "a day at most");
+        assert_eq!(ix.pace(1, 46 * hour), Duration::ZERO);
+        // Quiet for as long again: the indexer starts over.
+        assert_eq!(ix.pace(1, 70 * hour), Duration::ZERO);
+        ix.strike(1, 10, 70 * hour);
+        assert_eq!(ix.pace(1, 71 * hour - 1), spaced);
+        assert_eq!(ix.pace(1, 71 * hour), Duration::ZERO, "an hour again");
     }
 
     async fn service() -> Arc<Indexers> {

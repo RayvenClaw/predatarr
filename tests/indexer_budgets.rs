@@ -445,6 +445,36 @@ async fn an_indexer_that_rate_limits_below_the_limit_teaches_predatarr_its_real_
     assert!(audit.raw.contains("indexer_learned_limit_reset"), "{}", audit.raw);
 }
 
+/// Only the calendar day was looked at: an indexer out of its rolling 24 hours answered nothing
+/// new for hours, and no problem was listed.
+#[tokio::test]
+async fn a_spent_rolling_limit_is_a_problem_too_and_says_it_is_no_calendar_day() {
+    let s = setup().await;
+    edit(&s, json!({ "queries_per_day": 1, "queries_unit": "rolling" })).await;
+    s.api(&q(1)).await;
+    s.api(&q(2)).await;
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(
+        (ix.body["state"].clone(), ix.body["limited"].clone()),
+        (json!("ok"), json!("window_limit_reached")),
+        "{}",
+        ix.raw
+    );
+    let problems = s.app.send(get("/api/v1/system/problems").cookie(&s.cookie)).await;
+    let listed: Vec<(&str, &str)> = problems
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (p["kind"].as_str().unwrap(), p["detail"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(listed, [("indexer_limited", "window_limit_reached")], "{}", problems.raw);
+    // With room again it is gone.
+    edit(&s, json!({ "queries_per_day": 5, "queries_unit": "rolling" })).await;
+    let problems = s.app.send(get("/api/v1/system/problems").cookie(&s.cookie)).await;
+    assert_eq!(problems.body, json!([]), "{}", problems.raw);
+}
+
 #[tokio::test]
 async fn a_short_rate_limit_is_a_burst_and_teaches_nothing() {
     let s = setup().await;

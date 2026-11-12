@@ -112,7 +112,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/system/problems",
         "",
-        "Everything wrong now in one list: paused instances, searches held back by an *arr's health list, failing or disabled indexers, paused Usenet providers, low disk, a failed integrity check or snapshot.",
+        "Everything wrong now in one list: paused instances, searches held back by an *arr's health list, failing or disabled indexers, indexers out of queries, paused Usenet providers, low disk, a failed integrity check or snapshot.",
     ),
     ("/users", "", "Who can sign in: username, last sign-in, two-factor on or off, open sessions. No hashes."),
     (
@@ -904,11 +904,33 @@ async fn overview(State(st): State<AppState>, principal: Principal) -> Result<Js
                 see.clone(),
             ));
         }
-        if x.queries_per_day.is_some_and(|q| x.queries_today >= q) {
-            problems.push(problem("warn", scope.clone(), "Daily query budget used up.".into(), see.clone()));
+        // Counted in the limit's own unit (`*_used`): today's count says nothing about a rolling
+        // 24 hours, and a learned or reported limit is not the one set here.
+        let per = |unit: &str| match unit {
+            "rolling" => "the last 24 hours",
+            "hour" => "this hour",
+            _ => "today",
+        };
+        match x.limited.as_deref() {
+            Some("rate_limited") | None => {}
+            Some(code) => problems.push(problem(
+                "warn",
+                scope.clone(),
+                format!(
+                    "Query budget used up ({code}): {} in {}. Searches get only cached answers from it.",
+                    x.queries_used,
+                    per(&x.queries_unit)
+                ),
+                see.clone(),
+            )),
         }
-        if x.grabs_per_day.is_some_and(|g| x.grabs_today >= g) {
-            problems.push(problem("warn", scope.clone(), "Daily grab budget used up.".into(), see.clone()));
+        if x.grabs_per_day.is_some_and(|g| x.grabs_used >= g) {
+            problems.push(problem(
+                "warn",
+                scope.clone(),
+                format!("Grab budget used up: {} in {}.", x.grabs_used, per(&x.grabs_unit)),
+                see.clone(),
+            ));
         }
         for l in &x.links {
             if let Some(err) = &l.last_sync_error {
@@ -1010,8 +1032,8 @@ fn own_slow_statement(e: &crate::logs::LogEntry) -> bool {
         && e.fields.get("path").and_then(Value::as_str).is_some_and(|p| p == BASE || p.starts_with(&format!("{BASE}/")))
 }
 
-/// One distinct warning of the overview: the newest entry of its kind (level, module, message),
-/// how many of that kind the window held and when the first came.
+/// One distinct warning of the overview: the newest entry of its kind (level, module, message,
+/// `code` field), how many of that kind the window held and when the first came.
 #[derive(Serialize)]
 struct RecentWarning {
     #[serde(flatten)]
@@ -1023,18 +1045,26 @@ struct RecentWarning {
 
 /// `entries` (oldest first) folded by kind, the `keep` kinds seen last, oldest first. One retry that
 /// warns again and again would hide the few warnings that matter; folded, each kind takes one line
-/// and says how often it came.
+/// and says how often it came. The `code` field is part
+/// of the kind, as in `/logs/summary`: "indexer request failed" is one message for a rate limit, a
+/// timeout and an HTTP 500, and folded without it thirteen of them read as thirteen timeouts of the
+/// indexer that failed last.
 fn fold_warnings(entries: impl DoubleEndedIterator<Item = crate::logs::LogEntry>, keep: usize) -> Vec<RecentWarning> {
     let mut out: Vec<RecentWarning> = Vec::new();
-    let mut seen: std::collections::HashMap<(String, String, String), usize> = std::collections::HashMap::new();
+    type Kind = (String, String, String, Option<String>);
+    let kind = |e: &crate::logs::LogEntry| -> Kind {
+        let code = e.fields.get("code").and_then(Value::as_str).map(str::to_owned);
+        (e.level.clone(), e.target.clone(), e.message.clone(), code)
+    };
+    let mut seen: std::collections::HashMap<Kind, usize> = std::collections::HashMap::new();
     for e in entries.rev() {
-        match seen.get(&(e.level.clone(), e.target.clone(), e.message.clone())) {
+        match seen.get(&kind(&e)) {
             Some(&i) => {
                 out[i].repeats += 1;
                 out[i].first_ts = e.ts;
             }
             None if out.len() < keep => {
-                seen.insert((e.level.clone(), e.target.clone(), e.message.clone()), out.len());
+                seen.insert(kind(&e), out.len());
                 out.push(RecentWarning { first_ts: e.ts, repeats: 1, entry: e });
             }
             // Another kind past `keep`: older than every kept one, so it is not shown.
@@ -1745,6 +1775,16 @@ mod tests {
         let kinds: Vec<(&str, usize)> = two.iter().map(|w| (w.entry.target.as_str(), w.repeats)).collect();
         assert_eq!(kinds, [("a", 2), ("b", 1)]);
         assert!(fold_warnings(std::iter::empty(), 50).is_empty());
+
+        // One message with two codes is two kinds.
+        let coded = |seq: u64, code: &str| crate::logs::LogEntry {
+            fields: [("code".to_owned(), json!(code))].into_iter().collect(),
+            ..entry(seq, "indexers", "indexer request failed")
+        };
+        let folded = fold_warnings([coded(1, "limited"), coded(2, "limited"), coded(3, "unreachable")].into_iter(), 50);
+        let kinds: Vec<(&str, usize)> =
+            folded.iter().map(|w| (w.entry.fields["code"].as_str().unwrap(), w.repeats)).collect();
+        assert_eq!(kinds, [("limited", 2), ("unreachable", 1)]);
     }
 
     #[test]

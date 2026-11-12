@@ -727,9 +727,14 @@ and read as "request limit reached".
 - A refusal within 10 minutes of the last one's wait ending belongs to the same run and waits at least
   1 min, then 2, 4, 8, 15 min, whatever the indexer advertised: an indexer whose quota is spent may ask for
   seconds at a time for hours.
+- A refusal that arrives while the last one's wait still runs is the same refusal (it answers a call sent
+  beside the refused one, since nothing is asked during a wait): it does not count towards the run. Two
+  calls refused in the same second used to turn the indexer's ten seconds into a minute (2026-11-12).
 - For an hour after a short refusal the indexer's calls are kept 500 ms apart (1 s from the second of a run),
-  or `min_interval_ms` when that is more. This is kept in memory; a restart, an edit of the connection or a
-  good Test forgets it.
+  or `min_interval_ms` when that is more. When a new run starts within as long again after that spacing
+  ended, the spacing is what kept the indexer quiet, and it then lasts four times as long, up to a day
+  (2026-11-12: with an hour each time, an indexer with a burst limit refused once an hour, day after day).
+  This is kept in memory; a restart, an edit of the connection or a good Test forgets it.
 - The failure's log line carries `retry_after` (what the indexer advertised, absent when it gave none) and
   `wait` (what predatarr keeps to).
 
@@ -744,10 +749,12 @@ looking healthy: a spent `queries_per_day` refuses calls locally (code `query_li
   `apimax`), so the next day predatarr stops before the indexer refuses. `Retry-After` itself was already
   honoured (table above). A shorter wait teaches nothing.
 - **Seeing it.** The indexer carries `limited`: `rate_limited` (the indexer said so and predatarr waits),
-  `limit_reached` or `learned_limit_reached` (today's queries are spent, `state` may still be `ok`). The
+  `limit_reached` or `learned_limit_reached` (today's queries are spent, `state` may still be `ok`), or
+  `window_limit_reached` (a rolling or hourly limit is spent; since 2026-11-12, before that it read `limit_reached`
+  and the texts promised room at midnight). The
   indexer list shows it with the learned figure and a Forget button (`DELETE /api/v1/indexers/{id}/learned-limit`,
-  audit-logged as `indexer_learned_limit_reset`); `/system/problems` lists a healthy indexer whose daily queries
-  are spent as `indexer_limited` (warning) with that detail; the AI API's indexer answers carry the same fields.
+  audit-logged as `indexer_learned_limit_reset`); `/system/problems` lists a healthy indexer whose queries
+  are spent, whatever its limit counts over, as `indexer_limited` (warning) with that detail; the AI API's indexer answers carry the same fields.
 - The learned figure is state, not configuration: config export leaves it out.
 
 A release download that brings a Newznab `<error>` document instead of the file (a spent download

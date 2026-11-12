@@ -14,7 +14,7 @@ const TEXT: Record<string, string> = {
   instance_sync_failed: "could not sync its library",
   indexer_failing: "is failing",
   indexer_disabled: "refused the credentials and is waiting to retry",
-  indexer_limited: "has used up its searches for today",
+  indexer_limited: "has used up its searches",
   download_client_held: "waits for its download client",
   unclean_stop: "predatarr restarted after it ended unexpectedly",
   usenet_provider_paused: "is paused after repeated failures",
@@ -39,6 +39,7 @@ const DETAIL: Record<string, Record<string, string>> = {
     limit_reached: "Searches get only cached answers until midnight UTC.",
     learned_limit_reached:
       "The limit was learned from the indexer's answers. Searches get only cached answers until midnight UTC.",
+    window_limit_reached: "Searches get only cached answers until its limit has room again.",
   },
   download_client_held: {
     paused: "The client is paused: downloads wait, and so do automatic searches.",

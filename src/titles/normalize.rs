@@ -191,6 +191,25 @@ pub fn normalize_name(s: &str) -> Option<String> {
     (!sc.is_empty()).then_some(sc.norm)
 }
 
+/// The normalised name as Sonarr and Radarr write it into a text search, when its words differ
+/// from [`normalize`]'s: they delete a full stop, where a release name has a break. One between two
+/// letters or digits joins them: `Orbit2.0 Garden` is searched as `orbit20 garden`, `S.H.I.E.L.D.`
+/// as `shield`. `None` for a name without such a stop, or with nothing left.
+pub fn searched_form(s: &str) -> Option<String> {
+    let chars: Vec<char> = s.chars().collect();
+    let joins = |i: usize| {
+        chars[i] == '.'
+            && i > 0
+            && chars[i - 1].is_alphanumeric()
+            && chars.get(i + 1).is_some_and(|c| c.is_alphanumeric())
+    };
+    if !(0..chars.len()).any(joins) {
+        return None;
+    }
+    let joined: String = (0..chars.len()).filter(|i| !joins(*i)).map(|i| chars[i]).collect();
+    normalize(&joined)
+}
+
 /// The first [`LONG_NAME_WORDS`] words of a name that has more of them. Releases cut a long name
 /// short, or lose a letter of it on the way (`…for.My.Clever.Fianc.2026.S01E01` for "… for My
 /// Clever Fiancé"), and that many words in a row are no other title's.

@@ -72,6 +72,22 @@ impl IndexerRow {
         unit == LimitUnit::Day && self.learned_queries_per_day.is_some() && limit == self.learned_queries_per_day
     }
 
+    /// Why a healthy indexer answers no new search, with `used` queries counted in its limit's unit
+    /// (spec §8.2): `limit_reached` (the day's limit, until midnight UTC), `learned_limit_reached`
+    /// (the learned one), `window_limit_reached` (a rolling or hourly limit, which gets room again
+    /// as its hours pass). `None` while it has room.
+    pub fn spent(&self, used: i64) -> Option<&'static str> {
+        let (limit, unit) = self.query_limit();
+        if limit.is_none_or(|l| used < l) {
+            return None;
+        }
+        Some(match unit {
+            LimitUnit::Day if self.learned_binds() => "learned_limit_reached",
+            LimitUnit::Day => "limit_reached",
+            LimitUnit::Rolling | LimitUnit::Hour => "window_limit_reached",
+        })
+    }
+
     /// The download limit, as [`Self::query_limit`] (`grabmax`).
     pub fn grab_limit(&self) -> (Option<i64>, LimitUnit) {
         self.limit_of(self.grabs_per_day, &self.grabs_unit, |c| c.grab_max)
