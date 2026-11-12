@@ -184,7 +184,9 @@ demand (approval, "scan now").
    *arr's title, original and alternate titles, the stored aliases including manual ones; a
    manually blocked title doesn't count). A one-word name must be followed by a year, a
    season/episode mark, a quality tag, a bare number or nothing; a name's trailing year may be
-   left out. A movie also passes when one of its names of two words or more stands right before
+   left out. A name counts whatever its length (a key of the title index stops at twelve words, a
+   name here does not), and one of more than eight words also by its first eight, since releases
+   cut a long title short or lose a letter of it on the way. A movie also passes when one of its names of two words or more stands right before
    the movie's own year anywhere in the name, since a collection's name or another language's
    title often comes first (`Collection.50.The.Title.2006…`, `El titulo-The Title-2026-…`); a
    one-word name does not ("Runner 2026" stands in `Blade.Runner.2026` too), nor does a series,

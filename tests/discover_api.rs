@@ -124,6 +124,18 @@ async fn rules_are_validated_against_the_live_sonarr() {
     let r = c.get("/api/v1/discovery/sonarr/1/options").await;
     assert_eq!(r.body["root_folders"], json!(["/tv/anime", "/tv"]));
     assert_eq!(r.body["quality_profiles"][0], json!({ "id": 4, "name": "HD-1080p" }));
+
+    // The editor's next look is answered from what the instance said last, however slow its root
+    // folder list is; saving a rule still asks the instance itself.
+    c.sonarr.lock().unwrap().options_delay = std::time::Duration::from_millis(1500);
+    let asked = std::time::Instant::now();
+    let again = c.get("/api/v1/discovery/sonarr/1/options").await;
+    assert_eq!(again.body, r.body, "{}", again.raw);
+    assert!(asked.elapsed() < std::time::Duration::from_millis(1000), "{:?}", asked.elapsed());
+    let saving = std::time::Instant::now();
+    let saved = c.post("/api/v1/discovery/rules", c.rule("propose")).await;
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
+    assert!(saving.elapsed() >= std::time::Duration::from_millis(1500), "a save checks the live instance");
 }
 
 /// The cap holds for two rules saved at once: each waits on Sonarr between the check and the write.

@@ -170,6 +170,18 @@ impl State {
             .find_map(|(k, v)| v.and_then(|v| self.index.by_external_id(instance_id, k, v)));
         by_id.or_else(|| q.q.as_deref().and_then(|t| self.index.resolve_text(instance_id, t, sc)))
     }
+
+    /// The one library item a search's text surely names, as the title index's media id, for the
+    /// release filter (release-filter §3.1): the text is one item's title, optionally with its year
+    /// and an episode number. `None` for an instance without language titles, and whenever two
+    /// items could be meant.
+    pub fn text_item(&self, instance_id: i64, q: &Query, sc: &mut Scratch) -> Option<i64> {
+        if !self.instances.contains_key(&instance_id) || q.kind() != Kind::Search {
+            return None;
+        }
+        let item = self.index.resolve_text_sure(instance_id, q.q.as_deref()?, sc)?;
+        Some(self.index.item(item).media_id)
+    }
 }
 
 impl Titles {

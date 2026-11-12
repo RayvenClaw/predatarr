@@ -1087,11 +1087,11 @@ pub async fn names_of(
     let aliases: Vec<(String, bool)> =
         sqlx::query_as("SELECT title, blocked FROM title_alias WHERE media_id = ?").bind(id).fetch_all(db).await?;
     let blocks: HashSet<String> =
-        aliases.iter().filter(|(_, b)| *b).filter_map(|(t, _)| normalize::normalize(t)).collect();
+        aliases.iter().filter(|(_, b)| *b).filter_map(|(t, _)| normalize::normalize_name(t)).collect();
     let mut names = vec![title];
     names.extend(original);
     names.extend(aliases.into_iter().filter(|(_, b)| !b).map(|(t, _)| t));
-    names.retain(|t| normalize::normalize(t).is_none_or(|n| !blocks.contains(&n)));
+    names.retain(|t| normalize::normalize_name(t).is_none_or(|n| !blocks.contains(&n)));
     Ok(names)
 }
 

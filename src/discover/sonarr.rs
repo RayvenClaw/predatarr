@@ -110,9 +110,12 @@ struct Named {
 }
 
 pub async fn options(client: &ArrClient) -> Result<Options, ArrError> {
-    let roots: Vec<RootFolder> = client.get("/api/v3/rootfolder", &[]).await?;
-    let profiles: Vec<Named> = client.get("/api/v3/qualityprofile", &[]).await?;
-    let tags: Vec<Named> = client.get("/api/v3/tag", &[]).await?;
+    // Side by side: the root folder list alone can take seconds (the *arr looks into each folder).
+    let (roots, profiles, tags): (Vec<RootFolder>, Vec<Named>, Vec<Named>) = tokio::try_join!(
+        client.get("/api/v3/rootfolder", &[]),
+        client.get("/api/v3/qualityprofile", &[]),
+        client.get("/api/v3/tag", &[]),
+    )?;
     let ok = |s: &str| !s.is_empty() && s.len() <= 1024;
     Ok(Options {
         root_folders: roots.into_iter().map(|r| r.path).filter(|p| ok(p)).collect(),

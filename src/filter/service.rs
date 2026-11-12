@@ -113,6 +113,9 @@ pub struct Feed<'a> {
     /// The library item a release title names (the title index's media id), for releases of RSS
     /// polls and text searches.
     pub media_of: &'a mut dyn FnMut(&str) -> Option<i64>,
+    /// The one library item a text search surely names (the title index's media id): its profile
+    /// judges, as in a search by id.
+    pub text_item: Option<i64>,
 }
 
 /// What one instance filters with.
@@ -492,6 +495,7 @@ impl Inst {
     /// One release judged as `apply` would judge it in an answer to `query` from `indexer_id`
     /// (0: none), with every profile's answer kept (the explain view, spec §8). The feed's
     /// attributes are not known here: none are assumed.
+    #[allow(clippy::too_many_arguments)]
     pub fn explain(
         &self,
         query: &Query,
@@ -499,10 +503,11 @@ impl Inst {
         torrent: bool,
         title: &str,
         size: u64,
+        text_item: Option<i64>,
         media_of: &mut dyn FnMut(&str) -> Option<i64>,
     ) -> Explained<'_> {
         super::pattern::trial(|| {
-            let (subject, searched, _) = self.subject(query);
+            let (subject, searched, _) = self.subject(query, text_item);
             let item = searched.or_else(|| media_of(title).and_then(|m| self.item_by_media(m)));
             let (parsed, facts) = self.read(item, self.multi_of(indexer_id, torrent), torrent, title, &[]);
             let release = Release { title, size, parsed: &parsed, facts: &facts };
@@ -627,8 +632,9 @@ impl Inst {
     }
 
     /// The profiles and file that judge the releases of `q` (spec §3.1), with the library item
-    /// the search names.
-    fn subject(&self, q: &Query) -> (Subject<'_>, Option<Item<'_>>, Scope) {
+    /// the search names. `text_item` is the title index's media id of the one item a text search
+    /// surely names, if it does.
+    fn subject(&self, q: &Query, text_item: Option<i64>) -> (Subject<'_>, Option<Item<'_>>, Scope) {
         let num = |s: &Option<String>| s.as_deref().and_then(|v| v.parse::<u64>().ok());
         let all = || self.in_use.iter().filter_map(|p| self.profiles.get(p)).collect::<Vec<_>>();
         let one = |p: Option<i64>| p.and_then(|p| self.profiles.get(&p)).map(|p| vec![p]);
@@ -636,29 +642,33 @@ impl Inst {
         if q.kind() != Kind::Search {
             return whole(Scope::Rss);
         }
-        if q.q.is_some() {
-            return whole(Scope::TextSearch);
-        }
+        let text = q.q.is_some();
+        // A search with text names its item by the ids beside the text, else by the text itself.
+        let named = text_item.filter(|_| text).and_then(|m| self.by_media.get(&m));
         let with_file =
             |file: Option<&FileFacts>| if file.is_some() { Scope::ItemWithFile } else { Scope::ItemWithoutFile };
+        let unknown = if text { Scope::TextSearch } else { Scope::IdNotInLibrary };
         match self.kind {
             ArrKind::Radarr => {
                 let at = num(&q.tmdbid)
                     .and_then(|t| self.by_tmdb.get(&t))
-                    .or_else(|| num(&q.imdbid).and_then(|i| self.by_imdb.get(&i)));
-                let Some(movie) = at.map(|&i| &self.movies[i]) else { return whole(Scope::IdNotInLibrary) };
+                    .or_else(|| num(&q.imdbid).and_then(|i| self.by_imdb.get(&i)))
+                    .or(named);
+                let Some(movie) = at.and_then(|&i| self.movies.get(i)) else { return whole(unknown) };
                 let Some(profiles) = one(movie.profile) else { return whole(Scope::ItemWithoutProfile) };
                 let file = movie.file.as_ref().filter(|_| self.upgrades);
                 let item = Item { media: &movie.media, titles: None };
                 (Subject { kind: self.kind, profiles, file }, Some(item), with_file(file))
             }
             ArrKind::Sonarr => {
-                let Some(series) = num(&q.tvdbid).and_then(|t| self.by_tvdb.get(&t)).map(|&i| &self.series[i]) else {
-                    return whole(Scope::IdNotInLibrary);
-                };
+                let at = num(&q.tvdbid).and_then(|t| self.by_tvdb.get(&t)).or(named);
+                let Some(series) = at.and_then(|&i| self.series.get(i)) else { return whole(unknown) };
                 let Some(profiles) = one(series.profile) else { return whole(Scope::ItemWithoutProfile) };
+                // Text beside or instead of season and episode (an anime search's absolute number, a
+                // special's title) names no one episode for sure: the series' profile judges, no file.
                 let episode = num(&q.season)
                     .zip(num(&q.ep))
+                    .filter(|_| !text)
                     .and_then(|(s, e)| Some((u32::try_from(s).ok()?, u32::try_from(e).ok()?)));
                 let file = episode.and_then(|e| series.episodes.get(&e)).and_then(Option::as_ref);
                 let file = file.filter(|_| self.upgrades);
@@ -870,7 +880,7 @@ impl Filter {
         if page.releases.is_empty() {
             return Vec::new();
         }
-        let (subject, searched, scope) = inst.subject(query);
+        let (subject, searched, scope) = inst.subject(query, feed.text_item);
         let multi = inst.multi_of(indexer_id, feed.torrent);
         let now = crate::now();
         let mut unsure = Vec::new();
@@ -1102,7 +1112,7 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect();
         let q = Query::parse(&pairs).unwrap();
-        inst.subject(&q).0.profiles.iter().map(|p| p.id).collect()
+        inst.subject(&q, None).0.profiles.iter().map(|p| p.id).collect()
     }
 
     #[test]
@@ -1140,6 +1150,42 @@ mod tests {
         }
         // The snapshot it was made from is left alone.
         assert_eq!(judges(&old, 10), vec![1]);
+    }
+
+    #[test]
+    fn a_sonarr_search_with_text_is_judged_by_its_series_profile_and_no_file() {
+        let profiles: Vec<QualityProfile> = (1..=2)
+            .map(|id| {
+                serde_json::from_value(serde_json::json!({ "id": id, "name": format!("P{id}"), "items": [] })).unwrap()
+            })
+            .collect();
+        let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
+        let inst = Inst::build(
+            ArrKind::Sonarr,
+            &s,
+            profiles,
+            Vec::new(),
+            vec![episode(10, 1, 1), episode(11, 1, 2)],
+            vec![series_media(10), series_media(11)],
+            HashMap::new(),
+        );
+        let judged = |pairs: &[(&str, &str)], text_item: Option<i64>| {
+            let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+            let (subject, item, scope) = inst.subject(&Query::parse(&pairs).unwrap(), text_item);
+            (subject.profiles.iter().map(|p| p.id).collect::<Vec<_>>(), subject.file.is_some(), item.is_some(), scope)
+        };
+        // An anime search: the absolute number as text beside the id.
+        assert_eq!(
+            judged(&[("t", "tvsearch"), ("tvdbid", "1010"), ("q", "05")], None),
+            (vec![1], false, true, Scope::SeasonSearch)
+        );
+        // Text alone that the title index placed (series 11), with or without it.
+        let text = [("t", "search"), ("q", "Show 11 05")];
+        assert_eq!(judged(&text, Some(11)), (vec![2], false, true, Scope::SeasonSearch));
+        assert_eq!(judged(&text, None), (vec![1, 2], false, false, Scope::TextSearch));
+        assert_eq!(judged(&text, Some(99)), (vec![1, 2], false, false, Scope::TextSearch), "not in the snapshot");
+        // The text item counts for nothing in a search without text.
+        assert_eq!(judged(&[("t", "tvsearch"), ("tvdbid", "9")], Some(11)).3, Scope::IdNotInLibrary);
     }
 
     #[test]

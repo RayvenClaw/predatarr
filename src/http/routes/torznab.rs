@@ -747,6 +747,8 @@ impl Ctx<'_> {
             // The library item a release names, for the facts that need it (release-filter §6.5):
             // only a release that carries the *arr's own title of exactly one item.
             let mut sc = Scratch::default();
+            // A text search that surely names one item is judged by that item's profile (§3.1).
+            let text_item = titles.text_item(instance_id, &query, &mut Scratch::default());
             let mut media_of = |title: &str| {
                 local?;
                 match titles.index.find(instance_id, title, TitleCtx { searched: item }, &mut sc) {
@@ -763,7 +765,8 @@ impl Ctx<'_> {
             // A release title the filter cannot cope with lets the page through unjudged: a 500 would
             // count against the indexer in the *arr (spec §5.5).
             let judged = crate::panics::catch(|| {
-                st.filter.apply(f, instance_id, ix.id, &query, &mut page, Feed { torrent, media_of: &mut media_of })
+                let feed = Feed { torrent, text_item, media_of: &mut media_of };
+                st.filter.apply(f, instance_id, ix.id, &query, &mut page, feed)
             });
             // The filter judged what is left on the page: the entries still to be sent.
             let left = releases.iter_mut().filter(|(_, e)| e.decision == "sent");

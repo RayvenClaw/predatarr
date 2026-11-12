@@ -473,7 +473,7 @@ discovered ─┬─ filtered_out(reason)                     (re-evaluated when
 | `POST /discovery/run` | Starts a run now (202). 409 if a run is in progress. |
 | `GET, POST /discovery/rules` · `GET, PUT, DELETE /discovery/rules/{id}` | Validated against §4.3 and the live Sonarr instance (kind, root folder, quality profile). Changes trigger a re-evaluation. |
 | `POST /discovery/rules/preview` | Dry-run of a rule over stored candidates: counts per outcome plus 50 matching samples. No network. Writes nothing. |
-| `GET /discovery/sonarr/{id}/options` · `GET /discovery/radarr/{id}/options` | Root folders, quality profiles and tags of a Sonarr or Radarr instance (rule builder); 400 for an instance of the other kind |
+| `GET /discovery/sonarr/{id}/options` · `GET /discovery/radarr/{id}/options` | Root folders, quality profiles and tags of a Sonarr or Radarr instance (rule builder); 400 for an instance of the other kind. Answered from the copy kept of the instance's last answer (up to 6 h, dropped when the instance is edited), since the *arr's root folder list can take five seconds on a large library; a copy older than a minute is read again behind the answer, and saving a rule, which always checks the live instance, renews it |
 | `GET /discovery/candidates` | Filters: `state` (comma list), `rule`, `format`, `mapped`, `q` (title, ≤ 200 chars, LIKE wildcards literal), `from`/`to` (`YYYYMMDD` start-date bounds, for season tabs). Keyset `cursor`; `limit` 1 – 500. |
 | `GET /discovery/candidates/{id}` | Candidate, mapping and per-source evidence, decision and plan, rule trace |
 | `GET /discovery/candidates/{id}/cover` | Proxied cover: fixed hosts, `image/{jpeg,png,webp}` by magic number, ≤ 5 MiB, `Cache-Control: private, max-age=86400` |

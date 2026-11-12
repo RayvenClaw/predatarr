@@ -347,6 +347,76 @@ async fn an_unknown_item_is_judged_by_every_profile_in_use() {
     );
 }
 
+/// Two profiles in use: the HD one of The Godfather, and one of another movie that takes 720p.
+async fn enable_two_profiles_with_titles(s: &Setup) {
+    enable(s, FilterMode::On, true).await;
+    let db = &s.app.state.db;
+    let now = predatarr::now();
+    let mut both = profiles();
+    let mut sd = both[0].clone();
+    sd["id"] = json!(2);
+    sd["name"] = json!("Any");
+    sd["items"][1]["allowed"] = json!(true);
+    both.as_array_mut().unwrap().push(sd);
+    sqlx::query("UPDATE arr_cache SET profiles_json = ? WHERE instance_id = ?")
+        .bind(both.to_string())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO item (instance_id, kind, arr_id, title, sort_title, monitored, available, quality_profile_id, synced_at)
+         VALUES (?, 'movie', 2, 'Other Film', 'other film', 1, 1, 2, ?)",
+    )
+    .bind(s.instance)
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
+    let settings = InstanceSettings {
+        filter_mode: FilterMode::On,
+        filter_upgrades: true,
+        titles_enabled: true,
+        titles_languages: vec!["en".into()],
+        ..InstanceSettings::default()
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+    s.app.state.titles.rebuild().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_text_search_that_names_one_item_is_judged_by_that_items_profile_and_file() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let page = [
+        rel(&h, "t1", "The.Godfather.1972.720p.BluRay.x264-GRP"),
+        rel(&h, "t2", "The.Godfather.1972.1080p.WEB-DL.DD5.1.H.264-GRP"),
+        rel(&h, "t3", "The.Godfather.1972.1080p.BluRay.REMUX.AVC-GRP"),
+    ];
+    answer(&s.upstream, &[("q", "The Godfather 1972")], &page).await;
+    answer(&s.upstream, &[("q", "Godfather Saga")], &page).await;
+    enable_two_profiles_with_titles(&s).await;
+
+    // Text that is no item's title: every profile in use judges, and one of them takes 720p; no file
+    // is known, so the lower WEB-DL stays too.
+    let loose = s.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&q=Godfather%20Saga").await;
+    assert_eq!(titles_of(&loose).len(), 3, "{}", loose.raw);
+
+    // The movie's own title and year: its HD profile refuses 720p, and its Bluray-1080p file makes
+    // the WEB-DL no upgrade; the remux is one.
+    let sure = s.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&q=The%20Godfather%201972").await;
+    assert_eq!(titles_of(&sure), ["The.Godfather.1972.1080p.BluRay.REMUX.AVC-GRP"], "{}", sure.raw);
+    let d = s.last_arr_request().await;
+    let rules: Vec<_> = d["releases"].as_array().unwrap().iter().map(|x| x["rule"].as_str().unwrap_or("")).collect();
+    assert_eq!(rules, ["quality_not_allowed", "not_an_upgrade", ""], "{d}");
+}
+
 /// The HD profile asks for a German audio track: the "German" language format scores 200 against a
 /// minimum of 100. The Godfather's original language is English, so a release that names no
 /// language is English for the *arr (release-filter §6.5).

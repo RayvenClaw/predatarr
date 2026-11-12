@@ -47,6 +47,24 @@ const COVER_NONE_WAIT: Duration = Duration::from_secs(3600);
 const COVER_ERROR_WAIT: Duration = Duration::from_secs(120);
 /// Films remembered as without a poster; a full list starts over.
 const COVER_MISSES_MAX: usize = 10_000;
+
+/// A kept copy of an instance's options answers the rule editor at once this long; an older one
+/// is read again behind the answer.
+const OPTIONS_FRESH: Duration = Duration::from_secs(60);
+/// A copy older than this is not shown any more: the editor waits for the instance.
+const OPTIONS_KEEP: Duration = Duration::from_secs(6 * 3600);
+/// Instances with a kept copy (the instance cap is 50).
+const OPTIONS_MAX: usize = 64;
+
+/// An instance's options as last read, for the rule editor.
+struct KeptOptions {
+    /// The instance's `updated_at` when they were read.
+    stamp: i64,
+    at: Instant,
+    options: Options,
+    /// A read behind an answer is on its way.
+    refreshing: bool,
+}
 /// The id lists' content unchanged this long → freshness warning.
 pub const LIST_STALE_AFTER: i64 = 30 * DAY;
 
@@ -159,6 +177,8 @@ pub struct Discovery {
     suggest_gate: Mutex<Option<Instant>>,
     /// TMDB id → when to ask for its poster again. Held across a lookup, so they run one at a time.
     cover_misses: tokio::sync::Mutex<HashMap<i64, Instant>>,
+    /// What each instance offers a rule, kept for the rule editor ([`Discovery::editor_options`]).
+    options: Mutex<HashMap<i64, KeptOptions>>,
     /// Live updates (`GET /api/v1/events`).
     pub events: broadcast::Sender<DiscoveryEvent>,
 }
@@ -260,8 +280,63 @@ impl Discovery {
             movie_libraries: Mutex::default(),
             suggest_gate: Mutex::default(),
             cover_misses: tokio::sync::Mutex::default(),
+            options: Mutex::default(),
             events: broadcast::channel(64).0,
         })
+    }
+
+    /// What an instance offers a rule, for the rule editor: the copy kept from the last read when
+    /// there is one, else read now. The *arr's root folder list waits up to five seconds on a large
+    /// library, and the editor asks every time it opens. A copy older than a minute is read again
+    /// behind the answer; `stamp` is the instance's `updated_at`, so an edited instance starts
+    /// afresh. Saving a rule and adding a title never use this: they check the live instance.
+    pub async fn editor_options(
+        self: &Arc<Self>,
+        instance_id: i64,
+        stamp: i64,
+        client: &ArrClient,
+    ) -> Result<Options, crate::arr::ArrError> {
+        let kept = {
+            let mut cache = self.options.lock().unwrap_or_else(|e| e.into_inner());
+            cache.get_mut(&instance_id).filter(|c| c.stamp == stamp && c.at.elapsed() < OPTIONS_KEEP).map(|c| {
+                let refresh = c.at.elapsed() >= OPTIONS_FRESH && !c.refreshing;
+                c.refreshing |= refresh;
+                (c.options.clone(), refresh)
+            })
+        };
+        let Some((options, refresh)) = kept else {
+            let options = sonarr::options(client).await?;
+            self.note_options(instance_id, stamp, &options);
+            return Ok(options);
+        };
+        if refresh {
+            let (this, client) = (self.clone(), client.clone());
+            tokio::spawn(async move {
+                match sonarr::options(&client).await {
+                    Ok(fresh) => this.note_options(instance_id, stamp, &fresh),
+                    Err(e) => {
+                        tracing::debug!(instance = instance_id, error = %e, "reading a rule's options again failed");
+                        let mut cache = this.options.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(c) = cache.get_mut(&instance_id) {
+                            c.refreshing = false;
+                        }
+                    }
+                }
+            });
+        }
+        Ok(options)
+    }
+
+    /// Keep what the instance just answered for the rule editor.
+    pub fn note_options(&self, instance_id: i64, stamp: i64, options: &Options) {
+        let mut cache = self.options.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= OPTIONS_MAX && !cache.contains_key(&instance_id) {
+            cache.clear();
+        }
+        cache.insert(
+            instance_id,
+            KeptOptions { stamp, at: Instant::now(), options: options.clone(), refreshing: false },
+        );
     }
 
     /// Point every source elsewhere (integration tests). Not reachable from

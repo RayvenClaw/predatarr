@@ -340,7 +340,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/titles/{id}", "", "One title with its aliases."),
     (
         "/titles/match",
-        "instance=<id> (required), release=<release title> (required), media_id=<item>",
+        "instance=<id> (required), release=<release title> (required), media_id=<the id of a /titles entry, not an item id: the title an id search was for>",
         "Dry run of the proxy's title matching for one release title: own, rename (to what), skipped (why) or none.",
     ),
     ("/titles/languages", "", "Languages titles can be kept in."),

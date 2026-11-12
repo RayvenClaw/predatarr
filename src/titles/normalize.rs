@@ -8,6 +8,9 @@
 pub const MAX_TOKENS: usize = 12;
 /// Tokens looked at in a release name; the title is always at the front.
 const MAX_RELEASE_TOKENS: usize = 40;
+/// Words a long name is told by: a release that starts with this many of them names it, however
+/// it goes on (see [`long_name_head`]).
+pub const LONG_NAME_WORDS: usize = 8;
 
 /// Reusable buffers for [`tokenize`]: one per request thread, so the hot path does not allocate.
 #[derive(Default)]
@@ -178,6 +181,23 @@ pub fn normalize(s: &str) -> Option<String> {
     (!sc.is_empty() && sc.len() <= MAX_TOKENS).then_some(sc.norm)
 }
 
+/// The normalised form of a name a release is compared with, however long: an index key stops at
+/// [`MAX_TOKENS`], but a title of thirteen words or more is still the title its releases carry
+/// ("The Baker's Son Says He Will Not Stay, Yet Bakes Me Bread Every Single Morning"). Only the words a
+/// release name is read for are kept. `None` when it has no tokens.
+pub fn normalize_name(s: &str) -> Option<String> {
+    let mut sc = Scratch::default();
+    tokenize_limited(s, &mut sc, MAX_RELEASE_TOKENS);
+    (!sc.is_empty()).then_some(sc.norm)
+}
+
+/// The first [`LONG_NAME_WORDS`] words of a name that has more of them. Releases cut a long name
+/// short, or lose a letter of it on the way (`…for.My.Clever.Fianc.2026.S01E01` for "… for My
+/// Clever Fiancé"), and that many words in a row are no other title's.
+pub fn long_name_head(norm: &str) -> Option<&str> {
+    norm.match_indices(' ').nth(LONG_NAME_WORDS - 1).map(|(end, _)| &norm[..end])
+}
+
 /// `ä→ae ö→oe ü→ue ß→ss å→aa ø→oe`.
 pub fn transliterate(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
@@ -298,6 +318,14 @@ fn is_year(t: &str) -> bool {
 /// `norm` is the output of [`normalize`]; `expected_year` is the year the *arr's own title ends
 /// with, if it does ("Avatar (2024)"), which an alias often lacks.
 pub fn variants(norm: &str, expected_year: Option<&str>) -> Vec<String> {
+    let mut out = spellings(norm, expected_year);
+    out.retain(|k| k.split(' ').count() <= MAX_TOKENS);
+    out
+}
+
+/// Every way a name is spelled in a release: [`variants`] without the length an index key is held
+/// to. `norm` is the output of [`normalize`] or [`normalize_name`].
+pub fn spellings(norm: &str, expected_year: Option<&str>) -> Vec<String> {
     let mut bases = vec![norm.to_owned()];
     // "good luck guys de" / "... germany" is also released without the country.
     for tail in COUNTRY_TAILS {
@@ -339,7 +367,7 @@ pub fn variants(norm: &str, expected_year: Option<&str>) -> Vec<String> {
             out.extend(drop_letters(&b));
         }
     }
-    out.retain(|k| !k.is_empty() && k.split(' ').count() <= MAX_TOKENS);
+    out.retain(|k| !k.is_empty());
     out.sort();
     out.dedup();
     out
@@ -475,6 +503,24 @@ mod tests {
         assert_eq!(norm("Straße"), "straße");
         assert!(normalize("...").is_none());
         assert!(normalize(&"a ".repeat(MAX_TOKENS + 1)).is_none());
+    }
+
+    #[test]
+    fn a_long_name_is_kept_for_comparing_but_not_as_a_key() {
+        let long = "The Baker's Son Says He Will Not Stay, Yet Bakes Me Bread Every Single Morning";
+        assert!(normalize(long).is_none(), "fifteen words: no index key");
+        let name = normalize_name(long).unwrap();
+        assert_eq!(name, "the bakers son says he will not stay yet bakes me bread every single morning");
+        assert!(variants(&name, None).is_empty());
+        let all = spellings(&name, None);
+        assert!(all.contains(&name) && all.iter().any(|s| s.starts_with("bakers son says")), "{all:?}");
+        // A short name spells the same either way.
+        assert_eq!(spellings("die ärzte", None), variants("die ärzte", None));
+        assert_eq!(long_name_head(&name), Some("the bakers son says he will not stay"));
+        assert_eq!(long_name_head("one two three four five six seven eight"), None, "nothing is left out");
+        assert!(normalize_name("...").is_none());
+        // Only the words a release name is read for.
+        assert_eq!(normalize_name(&"a ".repeat(60)).unwrap().split(' ').count(), MAX_RELEASE_TOKENS);
     }
 
     #[test]

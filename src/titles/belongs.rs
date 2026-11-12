@@ -58,8 +58,9 @@ impl ItemNames {
             forms.push(Form { tokens, compact });
         };
         for name in names {
-            let Some(norm) = normalize::normalize(name) else { continue };
-            for v in normalize::variants(&norm, None) {
+            // However long: a name past an index key's twelve words is still what its releases carry.
+            let Some(norm) = normalize::normalize_name(name) else { continue };
+            for v in normalize::spellings(&norm, None) {
                 let tokens: Vec<String> = v.split(' ').map(str::to_owned).collect();
                 push(without_article(&tokens).to_vec());
                 // "Dark Matter 2024" is released as "Dark.Matter.S01E01" too.
@@ -378,6 +379,28 @@ mod tests {
         let dark = names(&["Dark"]);
         assert_eq!(judge(&dark, "After.Dark.S01E01.1080p.WEB.H264-GRP"), Belongs::No);
         assert_eq!(judge(&names(&["Heroes"]), "Kitchen.Heroes.S01E01.1080p.WEB.H264-GRP"), Belongs::No);
+    }
+
+    #[test]
+    fn a_name_of_many_words_counts_like_a_short_one() {
+        // With a short name beside it, a title past twelve words was not among the item's names at
+        // all, so its own releases read as another title.
+        let baker =
+            names(&["Panmusu", "The Baker's Son Says He Will Not Stay, Yet Bakes Me Bread Every Single Morning"]);
+        for own in [
+            "The.Bakers.Son.Says.He.Will.Not.Stay.Yet.Bakes.Me.Bread.Every.Single.Morning.S01E01.1080p.WEB.H264-GRP",
+            "[Group] The Baker's Son Says He Will Not Stay, Yet Bakes Me Bread Every Single Morning - 03 [1080p]",
+            // Cut short by the uploader.
+            "The.Bakers.Son.Says.He.Will.Not.Stay.S01E01.1080p.WEB.H264-GRP",
+            "[Group] Panmusu - 03 [1080p]",
+        ] {
+            assert_eq!(judge(&baker, own), Belongs::Yes, "{own}");
+        }
+        assert_eq!(judge(&baker, "The.Butchers.Daughter.S01E01.1080p.WEB.H264-GRP"), Belongs::No);
+        // Alone, the long name tells other titles apart too: before, such an item had no names.
+        let alone = names(&["The Baker's Son Says He Will Not Stay, Yet Bakes Me Bread Every Single Morning"]);
+        assert!(!alone.is_empty());
+        assert_eq!(judge(&alone, "DryDock.S02E07.Set.of.Shells.XviD-GRP"), Belongs::No);
     }
 
     #[test]

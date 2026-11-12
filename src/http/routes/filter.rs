@@ -302,7 +302,8 @@ pub async fn filter_explain(
             _ => None,
         }
     };
-    let e = f.explain(&query, indexer_id, torrent, &q.title, q.size.unwrap_or(0), &mut media_of);
+    let text_item = titles.text_item(id, &query, &mut Scratch::default());
+    let e = f.explain(&query, indexer_id, torrent, &q.title, q.size.unwrap_or(0), text_item, &mut media_of);
     let name_of = |fid: i64| f.custom_formats.iter().find(|c| c.id == fid).map(|c| c.name.clone()).unwrap_or_default();
     let profiles = e
         .profiles

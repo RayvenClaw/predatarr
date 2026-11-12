@@ -292,7 +292,8 @@ fn rule_out(row: db::RuleRow, definition: RuleDef) -> RuleOut {
     RuleOut { id: row.id, position: row.position, definition, updated_at: row.updated_at }
 }
 
-async fn arr_client(st: &AppState, instance_id: i64, kind: ArrKind) -> Result<ArrClient, ApiError> {
+/// The client of a Sonarr or Radarr instance a rule or lookup names, with the instance's `updated_at`.
+async fn arr_instance(st: &AppState, instance_id: i64, kind: ArrKind) -> Result<(ArrClient, i64), ApiError> {
     let (missing, wrong) = match kind {
         ArrKind::Sonarr => {
             ("The Sonarr instance does not exist.", "Show rules and TVDB lookups need a Sonarr instance.")
@@ -305,7 +306,11 @@ async fn arr_client(st: &AppState, instance_id: i64, kind: ArrKind) -> Result<Ar
     if ArrKind::parse(&inst.kind) != Some(kind) {
         return Err(ApiError::invalid(wrong));
     }
-    crate::hunt::sync::client_for(st.hunt.deps(), &inst).map_err(ApiError::internal)
+    Ok((crate::hunt::sync::client_for(st.hunt.deps(), &inst).map_err(ApiError::internal)?, inst.updated_at))
+}
+
+async fn arr_client(st: &AppState, instance_id: i64, kind: ArrKind) -> Result<ArrClient, ApiError> {
+    Ok(arr_instance(st, instance_id, kind).await?.0)
 }
 
 /// Shape checks, then the destination against the live instance.
@@ -315,8 +320,10 @@ async fn validate_rule(st: &AppState, req: &RuleIn) -> Result<(), ApiError> {
         return Err(ApiError::invalid("position must be 0 – 1000."));
     }
     let dest = req.definition.dest();
-    let client = arr_client(st, dest.instance_id, dest.kind).await?;
+    let (client, stamp) = arr_instance(st, dest.instance_id, dest.kind).await?;
     let opts = sonarr::options(&client).await.map_err(|e| arr_error(&e))?;
+    // The rule editor's next look at this instance need not wait for it again.
+    st.discover.note_options(dest.instance_id, stamp, &opts);
     let movie = dest.kind == ArrKind::Radarr;
     sonarr::check_dest(&dest, &opts).map_err(|code| match (code, movie) {
         ("root_folder_missing", false) => ApiError::invalid("The root folder does not exist in this Sonarr instance."),
@@ -646,8 +653,8 @@ pub async fn sonarr_options(
 }
 
 async fn arr_options(st: &AppState, id: i64, kind: ArrKind) -> Result<Json<SonarrOptions>, ApiError> {
-    let client = arr_client(st, id, kind).await?;
-    let o = sonarr::options(&client).await.map_err(|e| arr_error(&e))?;
+    let (client, stamp) = arr_instance(st, id, kind).await?;
+    let o = st.discover.editor_options(id, stamp, &client).await.map_err(|e| arr_error(&e))?;
     let named = |v: Vec<(i64, String)>| v.into_iter().map(|(id, name)| IdName { id, name }).collect();
     Ok(Json(SonarrOptions {
         root_folders: o.root_folders,

@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::normalize::{self, MAX_TOKENS, Scratch};
+use super::normalize::{self, LONG_NAME_WORDS, MAX_TOKENS, Scratch};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MediaKind {
@@ -444,6 +444,50 @@ impl TitleIndex {
         }
         None
     }
+
+    /// The single library item a text search is for, when every way to read the text names the
+    /// same one: a title, optionally followed by its year, by an episode number (Sonarr's anime
+    /// search sends `Title 05`), or by both. Stricter than [`Self::resolve_text`], since the release
+    /// filter drops releases on it: `Area 88` is a title, or episode 88 of `Area`, and with both in
+    /// the library neither is sure; a title several items share is sure only by its year.
+    pub fn resolve_text_sure(&self, instance: i64, q: &str, sc: &mut Scratch) -> Option<u32> {
+        let keys = self.by_key.get(&instance)?;
+        normalize::tokenize(q, sc);
+        let n = sc.len();
+        let number = |t: &str| (1..=4).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit());
+        let mut found: Option<u32> = None;
+        for k in (1..=self.max_tokens.min(n)).rev() {
+            let Some(cands) = keys.get(sc.prefix(k)) else {
+                continue;
+            };
+            let (year, numbered) = match n - k {
+                0 => (None, false),
+                1 if release_year(sc.token(k)).is_some() => (release_year(sc.token(k)), false),
+                1 if number(sc.token(k)) => (None, true),
+                2 if release_year(sc.token(k)).is_some() && number(sc.token(k + 1)) => {
+                    (release_year(sc.token(k)), true)
+                }
+                _ => continue,
+            };
+            // A year must be the item's own, and only a series has episodes: `Rocky 2` is not the
+            // second episode of the film Rocky.
+            let mut fits = cands.iter().map(|c| c.0).filter(|i| {
+                let item = &self.items[*i as usize];
+                year.is_none_or(|y| item.year.is_some_and(|iy| (y - iy).abs() <= 1))
+                    && (!numbered || item.kind == MediaKind::Series)
+            });
+            let item = match (fits.next(), fits.next()) {
+                (Some(one), None) => one,
+                (None, _) => continue,
+                _ => return None,
+            };
+            if found.is_some_and(|f| f != item) {
+                return None;
+            }
+            found = Some(item);
+        }
+        found
+    }
 }
 
 /// How many tags [`year_after_tags`] reads past.
@@ -703,7 +747,7 @@ fn after_group_tags(release: &str) -> usize {
 /// matched by id only, from its grab history. A one-word title must be followed by what
 /// [`is_boundary`] accepts, a bare number (`Show - 05`) or nothing, so "Dark" does not pass
 /// `Dark.Matter.S01E01`; longer titles may run on (`Die Alte Stadt Second - 06`). A title ending in
-/// a year also passes without it.
+/// a year also passes without it, and a long one by its first words ([`normalize::long_name_head`]).
 pub fn release_names(release: &str, names: &[String]) -> bool {
     let rest = &release[after_group_tags(release)..];
     let mut sc = Scratch::default();
@@ -719,10 +763,16 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
                 || sc.token(k).bytes().all(|b| b.is_ascii_digit()))
     };
     // Every spelling of a title: `Søren` is released as `Soeren` too.
-    names.iter().filter_map(|t| normalize::normalize(t)).flat_map(|norm| normalize::variants(&norm, None)).any(|norm| {
-        starts_with(&norm)
-            || normalize::trailing_year(&norm).is_some_and(|y| starts_with(norm[..norm.len() - y.len()].trim_end()))
-    })
+    let starts_long = |norm: &str| {
+        normalize::long_name_head(norm).is_some_and(|head| n >= LONG_NAME_WORDS && sc.prefix(LONG_NAME_WORDS) == head)
+    };
+    names.iter().filter_map(|t| normalize::normalize_name(t)).flat_map(|norm| normalize::spellings(&norm, None)).any(
+        |norm| {
+            starts_with(&norm)
+                || normalize::trailing_year(&norm).is_some_and(|y| starts_with(norm[..norm.len() - y.len()].trim_end()))
+                || starts_long(&norm)
+        },
+    )
 }
 
 /// Whether a movie's release or file name carries one of `names` right before the movie's `year`,
@@ -736,13 +786,16 @@ pub fn release_names_dated(release: &str, names: &[String], year: i32) -> bool {
     if years.is_empty() {
         return false;
     }
-    names.iter().filter_map(|t| normalize::normalize(t)).flat_map(|norm| normalize::variants(&norm, None)).any(|norm| {
-        // A title that ends in its year is followed by it all the same.
-        let name = normalize::trailing_year(&norm).map_or(norm.as_str(), |y| norm[..norm.len() - y.len()].trim_end());
-        let words: Vec<&str> = name.split(' ').filter(|w| !w.is_empty()).collect();
-        let k = words.len();
-        k >= 2 && years.iter().any(|&at| at >= k && (0..k).all(|j| sc.token(at - k + j) == words[j]))
-    })
+    names.iter().filter_map(|t| normalize::normalize_name(t)).flat_map(|norm| normalize::spellings(&norm, None)).any(
+        |norm| {
+            // A title that ends in its year is followed by it all the same.
+            let name =
+                normalize::trailing_year(&norm).map_or(norm.as_str(), |y| norm[..norm.len() - y.len()].trim_end());
+            let words: Vec<&str> = name.split(' ').filter(|w| !w.is_empty()).collect();
+            let k = words.len();
+            k >= 2 && years.iter().any(|&at| at >= k && (0..k).all(|j| sc.token(at - k + j) == words[j]))
+        },
+    )
 }
 
 #[cfg(test)]
@@ -782,6 +835,43 @@ mod tests {
         // Nothing to go by.
         assert!(!release_names("[Someone]", &river));
         assert!(!release_names("Ballad.of.the.Thirteen.Rivers.S01E01", &[]));
+    }
+
+    #[test]
+    fn a_release_names_its_item_by_a_title_of_any_length() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Such a download waited for a person as `name_mismatch` although it carried the series' whole
+        // title, which has more words than an index key holds.
+        let baker = names(&[
+            "The Baker's Son Says He Will Not Stay, Yet Bakes Me Bread Every Single Morning",
+            "Pan-ya no Musuko wa Kaeranai to Iu no ni Maiasa Pan o Yaite Kuremasu",
+        ]);
+        assert!(release_names(
+            "The.Bakers.Son.Says.He.Will.Not.Stay.Yet.Bakes.Me.Bread.Every.Single.Morning.S01E01.1080p.WEB-DL.JPN.AAC2.0.H.264-GRP",
+            &baker
+        ));
+        assert!(release_names(
+            "[Group] Pan-ya no Musuko wa Kaeranai to Iu no ni Maiasa Pan o Yaite Kuremasu - 03 [1080p]",
+            &baker
+        ));
+        // Cut short, or a letter lost on the way: its first words tell it.
+        assert!(release_names("The.Bakers.Son.Says.He.Will.Not.Stay.Yet.Bakes.Me.S01E02.1080p.WEB.H264-GRP", &baker));
+        let fiance = names(&["Even Though I Am a Shy Clerk, I Took the Dare from My Clever Fiancé"]);
+        assert!(release_names(
+            "Even.Though.I.Am.a.Shy.Clerk.I.Took.the.Dare.from.My.Clever.Fianc.2026.S01E04.1080p.WEB.H264-GRP",
+            &fiance
+        ));
+        // Another title that starts alike, and a release shorter than those first words.
+        assert!(!release_names("The.Bakers.Son.Says.Goodbye.S01E01.1080p.WEB.H264-GRP", &baker));
+        assert!(!release_names("The.Bakers.Son.S01E01.1080p.WEB.H264-GRP", &baker));
+        assert!(!release_names("Even.Though.I.Am.a.Shy.Clerk.2026", &fiance));
+        // A movie's long name before its year, behind a collection's.
+        let film = names(&["The Night the Lighthouse Keeper Rowed Out to Meet the Last Ferry Home Alone"]);
+        assert!(release_names_dated(
+            "Sammlung.The.Night.the.Lighthouse.Keeper.Rowed.Out.to.Meet.the.Last.Ferry.Home.Alone.2011.1080p.BluRay.x264-GRP",
+            &film,
+            2011
+        ));
     }
 
     #[test]
@@ -1332,6 +1422,38 @@ mod tests {
         assert_eq!(idx.resolve_text(1, "Dune 2021", &mut sc), idx.by_external_id(1, IdKind::Tvdb, 40));
         assert_eq!(idx.resolve_text(1, "Dune", &mut sc), None, "two Dunes");
         assert_eq!(idx.resolve_text(1, "Der Pate Teil II", &mut sc), None, "more than the title");
+    }
+
+    #[test]
+    fn a_text_search_names_its_item_for_sure_only_when_every_reading_agrees() {
+        let idx = lib();
+        let mut sc = Scratch::default();
+        let mut sure = |q: &str| idx.resolve_text_sure(1, q, &mut sc).map(|i| idx.item(i).media_id);
+        // A series: the title or an alias, its year, an episode number, or both.
+        for q in ["Frieren", "frieren 05", "Frieren 2023", "Frieren 2023 12", "Frieren 1105", "Star Trek Picard 03"] {
+            let want = if q.starts_with("Star") { 3 } else { 8 };
+            assert_eq!(sure(q), Some(want), "{q}");
+        }
+        // A movie has no episodes, and a year must be the item's own.
+        assert_eq!((sure("Der Pate"), sure("Der Pate 1972"), sure("Dune 2021")), (Some(1), Some(1), Some(4)));
+        for q in ["Der Pate 05", "Der Pate 1990", "Frieren 1999", "Frieren 1999 05", "Dune 2021 03"] {
+            assert_eq!(sure(q), None, "{q}");
+        }
+        // Two Dunes without a year, more than a number behind the title, an unknown title.
+        for q in ["Dune", "Der Pate Teil II", "Frieren 05 06", "Frieren The Journey", "Unknown 05"] {
+            assert_eq!(sure(q), None, "{q}");
+        }
+        assert_eq!(idx.resolve_text_sure(2, "Frieren", &mut Scratch::default()), None, "another instance");
+
+        // A title that ends in a number, beside one that is its beginning: either could be meant.
+        let two = TitleIndex::build(vec![
+            media(1, MediaKind::Series, "Area", Some(2001), vec![]),
+            media(2, MediaKind::Series, "Area 88", Some(2004), vec![]),
+        ])
+        .finish();
+        assert_eq!(two.resolve_text_sure(1, "Area 88", &mut sc), None);
+        assert_eq!(two.resolve_text_sure(1, "Area 88 03", &mut sc), Some(1), "only the longer title fits");
+        assert_eq!(two.resolve_text_sure(1, "Area 05", &mut sc), Some(0));
     }
 
     #[test]

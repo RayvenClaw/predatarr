@@ -51,7 +51,9 @@ same `Release` fields the *arr will see: `title` (possibly renamed), `size`, `ca
 | Search with a movie id (`tmdbid`/`imdbid`) that resolves to a library movie | That movie's profile | Yes, against the movie's file |
 | Search with `tvdbid` + `season` + `ep` that resolves to a library episode | The series' profile | Yes, against that episode's file |
 | Search with `tvdbid` (+ `season`, no `ep`) that resolves to a library series | The series' profile | No (a season pack covers many files) |
-| RSS (no `q`, no ids), text search, or ids that resolve to nothing | **Every** profile used by an item of the instance | No |
+| Search with text (`q`) beside a movie id, or text that surely names one library movie (its title, optionally with its year) | That movie's profile | Yes, against the movie's file |
+| Search with text beside `tvdbid` (an anime search's absolute number), or text that surely names one library series (its title, optionally with its year, an episode number, or both: `Title 05`) | The series' profile | No: the text names no one episode for sure (below) |
+| RSS (no `q`, no ids), text that names no one item, or ids that resolve to nothing | **Every** profile used by an item of the instance | No |
 
 With several profiles a release is removed only if **every** one of them rejects it: predatarr does not
 know which item an RSS release belongs to, so a release some profile could want stays. An instance whose
@@ -59,6 +61,29 @@ items use no known profile (sync not run yet, profile deleted) filters nothing. 
 the filter's own snapshot (`src/filter/service.rs`): `media_title` ids joined with `item` profiles and files, built
 only for instances whose filter is not `off` (the titles index covers only instances with titles on). A
 file counts for R3 only when the *arr reported its score and cutoff state (`FileEvidence.scored`).
+
+**Text searches (2026-11-12).** Sonarr searches anime by text (`t=search&q=Title 05`, or the number
+as `q` beside `tvdbid`), and an indexer without id search gets text for everything, so on an anime
+library text was the largest share of all judged releases, and every profile in use judged them:
+no quality was ever "not allowed", and the language formats had no item to read the original
+language from. A search is for one item whatever it is asked by: the *arr rejects a release of
+another series or movie in a search's answer (the same fact the id rows rest on). So when the text
+surely names one library item, that item's profile judges. "Surely" is the title index's
+`resolve_text_sure`: the whole text is one item's title or alias, optionally followed by a year,
+by a number of up to four digits, or by both, and every such reading names the same item (`Area 88`
+is a title, or episode 88 of `Area`: with both in the library every profile judges, as before). A
+year counts only when it is the item's own, give or take one, which also tells two items of one
+title apart; a number counts only behind a series (`Rocky 2` is not an episode of the film
+`Rocky`). It needs language titles on for the instance (the index covers only those), and the item
+in the filter's snapshot.
+
+The upgrade rule stays off for a series' text search. The number is the *arr's scene absolute
+number, which predatarr does not store (its `absolute_episode` is the *arr's own numbering, and
+the two differ wherever a scene mapping exists), and anime release names do not give an episode
+the parser is sure of; a file picked by the wrong numbering would remove a wanted release. The
+releases an item already had are left out by name instead (indexer-proxy §5.12). Diagnostics count
+these requests under `season_search` (a series) or `item_with_file`/`item_without_file` (a movie);
+`text_search` is what is left: text that names no one item.
 
 ### 3.2 Paging (the *arr's search loop)
 
