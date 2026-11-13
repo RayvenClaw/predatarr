@@ -309,6 +309,28 @@ async fn confirm_password(
     Ok(())
 }
 
+/// The password and, with two-factor sign-in on, a code: what a change that adds a way in takes
+/// (a passkey). Without two-factor sign-in the password alone, as its own setup does.
+pub(super) async fn confirm_owner(
+    st: &AppState,
+    principal: &Principal,
+    ip: std::net::IpAddr,
+    password: String,
+    code: Option<&str>,
+    now: i64,
+) -> Result<(), ApiError> {
+    let (id, ..) = local_user(principal)?;
+    confirm_password(st, principal, ip, password, now).await?;
+    let Some(row) = db::totp(&st.db, id).await?.filter(|r| r.enabled_at.is_some()) else {
+        return Ok(());
+    };
+    let Some(code) = code else { return Err(ApiError::WRONG_CODE) };
+    if guarded_code(st, id, &principal.actor(), ip, &row, code, now).await?.is_none() {
+        return Err(ApiError::WRONG_CODE);
+    }
+    Ok(())
+}
+
 /// Start setting up an authenticator app: a new secret, off until confirmed with a code.
 #[utoipa::path(
     post, path = "/api/v1/auth/2fa/setup", tag = "auth",

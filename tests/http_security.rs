@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 const PUBLIC: &[(&str, &str)] = &[
     ("post", "/api/v1/auth/login"),
     ("post", "/api/v1/auth/login/2fa"),
+    ("post", "/api/v1/auth/passkeys/login/options"),
+    ("post", "/api/v1/auth/passkeys/login"),
     ("get", "/api/v1/health"),
     ("get", "/api/v1/ready"),
 ];

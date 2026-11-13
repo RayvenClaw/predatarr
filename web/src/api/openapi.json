@@ -628,6 +628,352 @@
         }
       }
     },
+    "/api/v1/auth/passkeys": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "The signed-in user's passkeys.",
+        "operationId": "list_passkeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyOut"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkeys/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Finish a sign-in with a passkey; sets the session cookie.",
+        "operationId": "passkey_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyLogin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/auth/passkeys/login/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start a sign-in with a passkey.",
+        "operationId": "passkey_login_options",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyGetOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/auth/passkeys/register": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Finish adding a passkey with what the authenticator made.",
+        "operationId": "passkey_register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRegister"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkeys/register/options": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start adding a passkey. Takes the password and, with two-factor sign-in on, a code.",
+        "operationId": "passkey_register_options",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyOptionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyCreateOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/passkeys/{id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Remove one of the signed-in user's passkeys. The session is enough: it only narrows who gets in.",
+        "operationId": "delete_passkey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Rename one of the signed-in user's passkeys.",
+        "operationId": "rename_passkey",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/password": {
       "post": {
         "tags": [
@@ -14281,6 +14627,38 @@
         }
       }
     },
+    "/api/v1/users/{id}/passkeys": {
+      "delete": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Remove every passkey of a user (for an admin, when a device was lost or stolen).",
+        "operationId": "reset_user_passkeys",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/{id}/two-factor": {
       "delete": {
         "tags": [
@@ -26460,6 +26838,233 @@
           }
         }
       },
+      "PasskeyCreateOptions": {
+        "type": "object",
+        "description": "What `navigator.credentials.create()` needs. Binary values are base64url without padding.",
+        "required": [
+          "challenge",
+          "rp",
+          "user",
+          "algorithms",
+          "timeout_ms",
+          "exclude"
+        ],
+        "properties": {
+          "algorithms": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "COSE algorithm numbers, most wanted first."
+          },
+          "challenge": {
+            "type": "string"
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Credential ids this user has already: the authenticator must not make a second one."
+          },
+          "rp": {
+            "$ref": "#/components/schemas/PasskeyRp"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "user": {
+            "$ref": "#/components/schemas/PasskeyUser"
+          }
+        }
+      },
+      "PasskeyGetOptions": {
+        "type": "object",
+        "description": "What `navigator.credentials.get()` needs: no user and no credential is named.",
+        "required": [
+          "challenge",
+          "rp_id",
+          "timeout_ms"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "description": "Base64url."
+          },
+          "rp_id": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PasskeyLogin": {
+        "type": "object",
+        "required": [
+          "credential_id",
+          "client_data_json",
+          "authenticator_data",
+          "signature"
+        ],
+        "properties": {
+          "authenticator_data": {
+            "type": "string",
+            "description": "`response.authenticatorData`, base64url."
+          },
+          "client_data_json": {
+            "type": "string",
+            "description": "`response.clientDataJSON`, base64url."
+          },
+          "credential_id": {
+            "type": "string",
+            "description": "The credential's `rawId`, base64url."
+          },
+          "signature": {
+            "type": "string",
+            "description": "`response.signature`, base64url."
+          },
+          "user_handle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`response.userHandle`, base64url, when the authenticator sent one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyOptionsRequest": {
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The code from the authenticator app or a recovery code: needed with two-factor sign-in on."
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "rp_id",
+          "algorithm",
+          "backed_up",
+          "created_at"
+        ],
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "description": "`ES256`, `EdDSA` or `RS256`."
+          },
+          "backed_up": {
+            "type": "boolean",
+            "description": "The authenticator keeps it somewhere besides the device (a synced passkey)."
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_used_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "rp_id": {
+            "type": "string",
+            "description": "The site name it was made for; it signs in only when predatarr is opened under this name."
+          }
+        }
+      },
+      "PasskeyRegister": {
+        "type": "object",
+        "required": [
+          "name",
+          "client_data_json",
+          "attestation_object"
+        ],
+        "properties": {
+          "attestation_object": {
+            "type": "string",
+            "description": "`response.attestationObject`, base64url."
+          },
+          "client_data_json": {
+            "type": "string",
+            "description": "`response.clientDataJSON` of the new credential, base64url."
+          },
+          "name": {
+            "type": "string",
+            "description": "What to call it in the list, 1–64 characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyRename": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PasskeyRp": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PasskeyUser": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The user handle, base64url."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "PasswordChange": {
         "type": "object",
         "required": [
@@ -34270,6 +34875,7 @@
           "username",
           "created_at",
           "two_factor",
+          "passkeys",
           "sessions",
           "current"
         ],
@@ -34293,6 +34899,11 @@
             ],
             "format": "int64",
             "description": "`null` for a user who has not signed in since this was recorded."
+          },
+          "passkeys": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Passkeys the user can sign in with."
           },
           "sessions": {
             "type": "integer",

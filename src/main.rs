@@ -1,4 +1,4 @@
-//! CLI: serve | healthcheck | user add|passwd|reset-2fa|delete|rename|list | restore <snapshot> | gen-key | gen-cert --out <dir> <host>... | openapi
+//! CLI: serve | healthcheck | user add|passwd|reset-2fa|remove-passkeys|delete|rename|list | restore <snapshot> | gen-key | gen-cert --out <dir> <host>... | openapi
 #![forbid(unsafe_code)]
 
 use std::ffi::{OsStr, OsString};
@@ -37,6 +37,7 @@ Commands:
   user add <NAME>     Create a user. The password is read from stdin (no echo on a terminal).
   user passwd <NAME>  Set a user's password and revoke all their sessions.
   user reset-2fa <NAME>  Turn two-factor sign-in off for a user who lost their codes.
+  user remove-passkeys <NAME>  Remove every passkey of a user (a lost or stolen device).
   user list         List users with their last sign-in and two-factor state.
   user rename <NAME> <NEW-NAME>  Rename a user.
   user delete <NAME>  Delete a user and their sessions (never the last one).
@@ -60,7 +61,7 @@ Options:
 ";
 const USAGE: &str = "\
 Usage: predatarr serve | healthcheck | gen-key | openapi
-       predatarr user add|passwd|reset-2fa|delete <NAME>
+       predatarr user add|passwd|reset-2fa|remove-passkeys|delete <NAME>
        predatarr user list | rename <NAME> <NEW-NAME>
        predatarr restore <SNAPSHOT>
        predatarr rekey
@@ -88,6 +89,7 @@ enum UserCommand {
     Add { name: String },
     Passwd { name: String },
     ResetTwoFactor { name: String },
+    RemovePasskeys { name: String },
     Delete { name: String },
     Rename { name: String, new_name: String },
     List,
@@ -127,20 +129,22 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             Command::Restore { snapshot: PathBuf::from(snapshot) }
         }
         Some("user") => {
-            let action =
-                args.next().ok_or("`user` needs `add`, `passwd`, `rename`, `delete`, `list` or `reset-2fa`")?;
+            let action = args
+                .next()
+                .ok_or("`user` needs `add`, `passwd`, `rename`, `delete`, `list`, `reset-2fa` or `remove-passkeys`")?;
             Command::User(match action.to_str() {
                 Some("list") => UserCommand::List,
                 Some("rename") => {
                     let name = positional(args.next(), "<NAME>")?;
                     UserCommand::Rename { name, new_name: positional(args.next(), "<NEW-NAME>")? }
                 }
-                Some(verb @ ("add" | "passwd" | "reset-2fa" | "delete")) => {
+                Some(verb @ ("add" | "passwd" | "reset-2fa" | "remove-passkeys" | "delete")) => {
                     let name = positional(args.next(), "<NAME>")?;
                     match verb {
                         "add" => UserCommand::Add { name },
                         "passwd" => UserCommand::Passwd { name },
                         "delete" => UserCommand::Delete { name },
+                        "remove-passkeys" => UserCommand::RemovePasskeys { name },
                         _ => UserCommand::ResetTwoFactor { name },
                     }
                 }
@@ -427,6 +431,9 @@ async fn purge_sessions(pool: sqlx::SqlitePool) {
         if let Err(e) = db_auth::purge_two_factor(&pool, now, now - http::routes::two_factor::SETUP_SECS).await {
             tracing::warn!(error = %e, "purging two-factor challenges failed");
         }
+        if let Err(e) = predatarr::db::passkeys::purge_challenges(&pool, now).await {
+            tracing::warn!(error = %e, "purging used passkey challenges failed");
+        }
     }
 }
 
@@ -671,6 +678,21 @@ async fn user_command(command: UserCommand) -> Result<()> {
             } else {
                 eprintln!("`{}` had no two-factor sign-in.", user.username);
             }
+        }
+        UserCommand::RemovePasskeys { name } => {
+            let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;
+            let removed = predatarr::db::passkeys::delete_all(&pool, user.id).await?;
+            let target = format!("user:{}", user.username);
+            db_auth::audit(
+                &pool,
+                predatarr::now(),
+                "cli",
+                "passkeys_reset",
+                Some(&target),
+                json!({ "removed": removed }),
+            )
+            .await?;
+            eprintln!("Removed {removed} passkey(s) of `{}`.", user.username);
         }
     }
     Ok(())

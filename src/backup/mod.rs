@@ -155,6 +155,7 @@ pub async fn snapshot_to(db: &SqlitePool, dest: &Path) -> Result<(), sqlx::Error
     let mut conn = SqliteConnectOptions::new().filename(dest).connect().await?;
     sqlx::query("DELETE FROM session").execute(&mut conn).await?;
     sqlx::query("DELETE FROM login_challenge").execute(&mut conn).await?;
+    sqlx::query("DELETE FROM passkey_challenge_used").execute(&mut conn).await?;
     sqlx::query("DELETE FROM api_key").execute(&mut conn).await?;
     sqlx::query("DELETE FROM ai_key").execute(&mut conn).await?;
     sqlx::query("DELETE FROM cache_body").execute(&mut conn).await?;

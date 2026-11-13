@@ -1,0 +1,7 @@
+{
+  "about": "A 2048-bit RSA public key and its RSASSA-PKCS1-v1_5 SHA-256 signature over `message`, made with node:crypto in a container (--network none); the private key was never written anywhere. For webauthn::tests.",
+  "n": "itT6XW5zeNJ9Inwae5uFGg7o7szaBJYYhwduwE8rSepoy3fOTbeXkIXJ9CAZkqo_5hGnAft76Ail8EBmJ3oT0PTk4rwU6UBVE1r3fxakPRBJxwHZTWMQuOVrIQPzIGY6CVnEV95lhZbrDIAmh1KMbIr-1iKzqrI3FmU8HBrjTvt9IQG9cSx3Xnfglg8dZDt3t-8Vn9bzmv_mups6qjH-iVELUiNhcU27H2qEB9-LYuB-wM5pAwHUcx9otXNasDvUmBGoluASxM5WXFMBLHxjOpLz34sWwtiz2Kx2ehi9YxQdrx9EQwyTJnJWvneRi8DYfEIvX1c5nDZUMqpxMMSr6w",
+  "e": "AQAB",
+  "message": "predatarr webauthn RS256 fixture",
+  "signature": "bneEd-CLVYXCrkk_G62aeW2nMSSjheCvqRN7PqI0CE4o_1OtEc3wPwuAFO3XgF9kTCQ9OSOFnQzNa0AXxO5K71z-Zk0pi5Y4JEXlPJEdZ3UI0Ir1aQKV1zOO1foc6eBJbmnXxDTZacXpR2EcYf2tIudwdjXsP4BP4pEbjMLMlFF19bsZ3gALZcVq-53M6pkoHw881YhljPXM1VpaZ_n4txOCymZ8uiwXreB4OuPxW62pSHxkbdIfchCmQmOG6_I5pPLCHw5_wP89dNaUOgModObllO67owRuArZsATS8RcPnug-P4k8sjUQuCsiDPUVEe6sApO1EGA6MpK40L7FO7Q"
+}

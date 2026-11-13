@@ -266,6 +266,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
     let (public, public_doc) = OpenApiRouter::new()
         .routes(routes!(routes::auth::login))
         .routes(routes!(routes::two_factor::login_code))
+        .routes(routes!(routes::passkeys::passkey_login_options))
+        .routes(routes!(routes::passkeys::passkey_login))
         .routes(routes!(routes::system::health))
         .routes(routes!(routes::system::ready))
         .split_for_parts();
@@ -278,6 +280,10 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::two_factor::two_factor_enable))
         .routes(routes!(routes::two_factor::two_factor_disable))
         .routes(routes!(routes::two_factor::two_factor_recovery_codes))
+        .routes(routes!(routes::passkeys::list_passkeys))
+        .routes(routes!(routes::passkeys::passkey_register_options))
+        .routes(routes!(routes::passkeys::passkey_register))
+        .routes(routes!(routes::passkeys::rename_passkey, routes::passkeys::delete_passkey))
         .routes(routes!(routes::system::status))
         .routes(routes!(routes::system::problems))
         .routes(routes!(routes::logs::download))
@@ -298,6 +304,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::users::list_users, routes::users::create_user))
         .routes(routes!(routes::users::update_user, routes::users::delete_user))
         .routes(routes!(routes::users::reset_user_two_factor))
+        .routes(routes!(routes::passkeys::reset_user_passkeys))
         .routes(routes!(routes::instances::list_instances, routes::instances::create_instance))
         .routes(routes!(
             routes::instances::get_instance,

@@ -615,14 +615,17 @@ pub struct UserInfoRow {
     pub last_login_at: Option<i64>,
     pub two_factor: bool,
     pub sessions: i64,
+    pub passkeys: i64,
 }
 
 /// Users with their live sessions counted, as `list_sessions` lists them.
 pub async fn list_users(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec<UserInfoRow>, sqlx::Error> {
-    let rows: Vec<(i64, String, i64, Option<i64>, bool, i64)> = sqlx::query_as(
+    type Row = (i64, String, i64, Option<i64>, bool, i64, i64);
+    let rows: Vec<Row> = sqlx::query_as(
         r#"SELECT u.id, u.username, u.created_at, u.last_login_at,
                   EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled_at IS NOT NULL),
-                  (SELECT COUNT(*) FROM session s WHERE s.user_id = u.id AND s.expires_at > ?1 AND s.last_seen_at > ?2)
+                  (SELECT COUNT(*) FROM session s WHERE s.user_id = u.id AND s.expires_at > ?1 AND s.last_seen_at > ?2),
+                  (SELECT COUNT(*) FROM passkey p WHERE p.user_id = u.id)
            FROM "user" u ORDER BY u.username COLLATE NOCASE LIMIT 1000"#,
     )
     .bind(now)
@@ -631,13 +634,14 @@ pub async fn list_users(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, username, created_at, last_login_at, two_factor, sessions)| UserInfoRow {
+        .map(|(id, username, created_at, last_login_at, two_factor, sessions, passkeys)| UserInfoRow {
             id,
             username,
             created_at,
             last_login_at,
             two_factor,
             sessions,
+            passkeys,
         })
         .collect())
 }

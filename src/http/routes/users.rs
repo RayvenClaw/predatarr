@@ -23,6 +23,8 @@ pub struct UserInfo {
     /// `null` for a user who has not signed in since this was recorded.
     pub last_login_at: Option<i64>,
     pub two_factor: bool,
+    /// Passkeys the user can sign in with.
+    pub passkeys: i64,
     /// Sessions open now.
     pub sessions: i64,
     /// The signed-in user making this request.
@@ -62,6 +64,7 @@ pub async fn list_users(State(st): State<AppState>, principal: Principal) -> Res
                 created_at: u.created_at,
                 last_login_at: u.last_login_at,
                 two_factor: u.two_factor,
+                passkeys: u.passkeys,
                 sessions: u.sessions,
             })
             .collect(),
@@ -101,6 +104,7 @@ pub async fn create_user(
         created_at: now,
         last_login_at: None,
         two_factor: false,
+        passkeys: 0,
         sessions: 0,
         current: false,
     };

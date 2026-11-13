@@ -19,7 +19,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)), sending one release the user picked to a download client or an *arr's release push, opt-in and off by default (§6.3, [feature spec](specs/nzb-library.md#sending-a-release-on)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases on its own (§6.3) |
-| Auth | local users (all admin), optional TOTP with recovery codes, reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
+| Auth | local users (all admin), optional TOTP with recovery codes, passkeys (WebAuthn), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime, series and movies → Sonarr and Radarr ([anime](specs/anime-discovery.md), [series and movies](specs/discovery-catalogs.md)) | auto-adding by title match |
@@ -1156,6 +1156,51 @@ index sync off, preview writes nothing); `src/main.rs` parses the command.
   - API keys are unaffected (a signed-in user made them on purpose), and proxy users have their proxy's login.
   - Locked out with no recovery code: `predatarr user reset-2fa <name>` on the server. It is audited.
   - Database snapshots keep the sealed secret and the digests, so a restore keeps 2FA on, and drop challenges.
+- **Passkeys (WebAuthn, 2026-11-13):** a local user can add passkeys under Settings → Account and
+  then sign in with one instead of the password: the device's fingerprint, face or PIN (or a
+  security key with its PIN) signs a challenge. Written against WebAuthn Level 2 with `ring` for
+  the signatures and an own CBOR reader (`src/webauthn.rs`): no new dependency.
+  - **What a passkey replaces.** Only discoverable credentials with user verification are made and
+    accepted (`residentKey: required`, `userVerification: required`; an assertion without the UV
+    flag is refused). Having the device and unlocking it are two factors, so a passkey sign-in
+    opens the session without the TOTP step, and is audited as `login` with
+    `second_factor: passkey`. The password (and TOTP) keep working: a passkey is an addition, and
+    losing the device locks nobody out.
+  - **Where it works.** WebAuthn names the site by a domain (the RP ID), never by an IP address,
+    and browsers refuse it on a page with a certificate error. The RP ID is the host of
+    `PREDATARR_PUBLIC_ORIGIN`, or else of the request's own origin (which the CSRF guard has
+    already matched with `Host`); an address there is answered `passkeys_need_name` and the GUI
+    says so instead of offering the button. A passkey is stored with its RP ID and only accepted
+    under it.
+  - **Adding one** (`POST /auth/passkeys/register/options`, then `POST /auth/passkeys/register`)
+    takes the password and, with two-factor sign-in on, a code, like changing the second factor:
+    a stolen session alone must not be able to plant a credential that outlives it. The options
+    carry a challenge (32 random bytes, 5 minutes, only its SHA-256 stored, good once), the user
+    handle (a keyed digest of the user id, no name) and the user's existing credential ids to
+    exclude. The answer is checked as the specification orders: `type`, the challenge, the origin,
+    no cross-origin use, the RP ID hash, user present and verified, the credential id (at most
+    1,023 bytes, not known yet) and the public key: ES256, EdDSA (Ed25519) or RS256 (2048 bits or
+    more), which is every algorithm current platforms make. Attestation is asked as `none` and not
+    checked: predatarr does not restrict which authenticators its own admins use. A user holds at
+    most 10 passkeys.
+  - **Signing in** (`POST /auth/passkeys/login/options` and `POST /auth/passkeys/login`, public):
+    the options name no user and no credential, so they tell a stranger nothing about who has a
+    passkey. The assertion is checked likewise, the signature over the authenticator data and the
+    SHA-256 of the client data with the stored key, and the user handle, when sent, against the
+    credential's user. A signature counter that does not rise when either side counts is a cloned
+    authenticator and is refused (synced passkeys always send 0, which is accepted). Failures go
+    through the sign-in throttle of the address, with one generic answer.
+  - **Managing them:** `GET /auth/passkeys`, `PATCH /auth/passkeys/{id}` (name),
+    `DELETE /auth/passkeys/{id}`. Removing needs only the session: it narrows who can sign in. An
+    admin removes another user's with `DELETE /users/{id}/passkeys` or
+    `predatarr user remove-passkeys <name>`; deleting a user removes them. All audited
+    (`passkey_added`, `passkey_renamed`, `passkey_removed`, `passkeys_reset`, `passkey_login_failed`).
+  - **Stored** (migration `0124`): `passkey` holds the credential id, the public key, the counter,
+    the name the user gave it, the RP ID and whether the authenticator says it is backed up;
+    `passkey_challenge` the pending challenges. Public keys are not secrets and are not sealed; a
+    database snapshot keeps passkeys and drops challenges. Neither is in the configuration file.
+  - **Not done:** passkey autofill in the user name field (conditional UI), attestation checks, and
+    a passkey as the only way in (no password).
 - **Proxy mode:** the user header is honoured only from `PREDATARR_TRUSTED_PROXIES`. The same
   header from any other peer → 401 and an audit entry.
 - **Authorization:** every authenticated principal is admin in v1. Roles come later, still behind

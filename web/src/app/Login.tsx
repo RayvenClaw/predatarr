@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, unwrap } from "../api/client";
 import { Alert, Button, ErrorText, Field, ui, useDocumentTitle } from "../components/ui";
+import { passkeyBlocker } from "../lib/passkeySupport";
 import { ME_KEY, PW_INPUT_MAX, type Me } from "./auth";
 import { Logo } from "../components/Logo";
 import s from "./Login.module.css";
@@ -113,6 +114,27 @@ export function Login() {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [challenge, setChallenge] = useState<string | null>(null);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  // Offered only where it can work: not on a page opened by IP address, nor without WebAuthn.
+  const [passkeys] = useState(() => passkeyBlocker() === null);
+
+  /** The device picks the passkey and the user behind it: no name is typed. */
+  function withPasskey() {
+    setPasskeyBusy(true);
+    setError(null);
+    // The code that talks to the device is loaded with the challenge, not with the page.
+    Promise.all([
+      import("../lib/passkey"),
+      unwrap(api.POST("/api/v1/auth/passkeys/login/options"), { authCall: true }),
+    ])
+      .then(([passkey, options]) => passkey.getPasskey(options))
+      .then((body) => unwrap(api.POST("/api/v1/auth/passkeys/login", { body }), { authCall: true }))
+      .then(
+        (me) => qc.setQueryData(ME_KEY, me),
+        (err: unknown) => setError(err),
+      )
+      .finally(() => setPasskeyBusy(false));
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -188,9 +210,14 @@ export function Login() {
           )}
         </Field>
         <ErrorText error={error} />
-        <Button type="submit" variant="primary" busy={busy}>
+        <Button type="submit" variant="primary" busy={busy} disabled={passkeyBusy}>
           Sign in
         </Button>
+        {passkeys && (
+          <Button onClick={withPasskey} busy={passkeyBusy} disabled={busy}>
+            Sign in with a passkey
+          </Button>
+        )}
       </form>
     </Frame>
   );

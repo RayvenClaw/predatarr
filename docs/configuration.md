@@ -53,6 +53,7 @@ Run them with `docker compose exec predatarr /predatarr COMMAND`, or
 | `user rename NAME NEW-NAME` | Rename a user. |
 | `user delete NAME` | Delete a user and their sessions (never the last user). |
 | `user reset-2fa NAME` | Turn two-factor sign-in off for someone who lost their codes. |
+| `user remove-passkeys NAME` | Remove every passkey of a user, for a lost or stolen device. The password keeps working. |
 | `restore SNAPSHOT` | Put a snapshot in place of the database. predatarr must be stopped. See [Backups](backups.md). |
 | `rekey` | Move every stored secret from the previous key to the new one. predatarr must be stopped. |
 | `detach INSTANCE [--yes]` | Show what predatarr wrote into that Radarr or Sonarr (indexer entries, webhook, language formats, delay profile, extra-file settings); with `--yes` take it back and pause the instance. predatarr must be stopped. In the GUI: the instance page, Detach. |

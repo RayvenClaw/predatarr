@@ -490,6 +490,18 @@ docker compose exec predatarr /predatarr user reset-2fa admin
 API keys keep working with two-factor sign-in on. With `PREDATARR_AUTH_MODE=proxy`, second factors belong to
 your proxy.
 
+## Passkeys
+
+**Settings → Passkeys** adds your device as a way to sign in: confirm your password (and a code, with two-factor
+sign-in on), then your device asks for its fingerprint, face or PIN. From then on **Sign in with a passkey** on
+the sign-in page needs no name and no password, and no code either: the device and its unlock are the two
+factors. The password keeps working, so a lost device locks nobody out; remove its passkey in the same place.
+
+Browsers allow passkeys only for a site name and only with a certificate they trust. Opened by IP address
+(`https://192.168.1.10:9797`) there is no passkey button: give predatarr a name (`PREDATARR_TLS_HOSTS` or
+`PREDATARR_PUBLIC_ORIGIN`) and trust its certificate (Settings → Install as an app). A passkey works under the
+name it was added at.
+
 ## Notifications
 
 **Settings → Connections → Notifications** sends word of what needs a look to [ntfy](https://ntfy.sh), a

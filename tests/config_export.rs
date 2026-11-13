@@ -294,6 +294,8 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("user_totp", "secret or sign-in state, never exported"),
     ("session", "secret or sign-in state, never exported"),
     ("login_challenge", "secret or sign-in state, never exported"),
+    ("passkey", "secret or sign-in state, never exported"),
+    ("passkey_challenge_used", "secret or sign-in state, never exported"),
     ("proxy_key", "secret or sign-in state, never exported"),
     ("arr_webhook", "secret or sign-in state, never exported"),
     ("bazarr", "secret or sign-in state, never exported"),

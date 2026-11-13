@@ -43,6 +43,7 @@ import { InstallCard } from "./InstallCard";
 import { RetentionCard } from "./RetentionCard";
 import { SnapshotScheduleCard } from "./SnapshotScheduleCard";
 import { StatusCard } from "./StatusCard";
+import { PasskeysCard } from "./PasskeysCard";
 import { TwoFactorCard } from "./TwoFactorCard";
 import { auditAction, auditField, auditTarget } from "./audit";
 import { AUDIT } from "./queries";
@@ -841,6 +842,7 @@ const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
       render: () => <TwoFactorCard />,
       localOnly: true,
     },
+    { id: "passkeys", title: "Passkeys", render: () => <PasskeysCard />, localOnly: true },
     { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
   ],
   connections: [

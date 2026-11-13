@@ -48,6 +48,7 @@ pub mod users;
 pub mod version;
 pub mod vfs;
 pub mod vpn;
+pub mod webauthn;
 pub mod webhook;
 pub mod x509;
 

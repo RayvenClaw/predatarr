@@ -40,6 +40,8 @@ for or streamed, and keys and passwords are removed. Read it before you share it
 | Sign-in answers 403 `origin_rejected` or the page loads but nothing saves | Behind a proxy: set `PREDATARR_PUBLIC_ORIGIN` to the address in the browser's bar. The log line names what was compared. |
 | Everyone is locked out after a few wrong passwords | Five failures per user and address lock for 15 minutes. Behind a proxy, set `PREDATARR_TRUSTED_PROXIES` so users are told apart. |
 | Lost the two-factor codes | `docker compose exec predatarr /predatarr user reset-2fa NAME` |
+| "Passkeys need predatarr opened under a name", or no passkey button on the sign-in page | Browsers allow passkeys only for a site name, never an IP address, and only with a certificate they trust. Open predatarr as `https://predatarr.lan:9797` (add the name with `PREDATARR_TLS_HOSTS`, or set `PREDATARR_PUBLIC_ORIGIN`) and trust its certificate (Settings → Install as an app). A passkey works only under the name it was added at. |
+| A device with a passkey was lost | Sign in with the password and remove the passkey under Settings → Account, or run `docker compose exec predatarr /predatarr user remove-passkeys NAME`. |
 | No password at all | `docker compose exec -i predatarr /predatarr user passwd NAME` (reads the new password from standard input). |
 | An instance is paused with `auth_failed` | The *arr refused the API key. Fix the key under Instances (that resumes it). predatarr also tries the stored key again by itself after 1 h, 6 h, then daily, and resumes when it is accepted. |
 | An *arr cannot use the indexer proxy | It must reach predatarr's address and trust its certificate (or use plain http on a private network). See the indexer proxy page under Indexers. |

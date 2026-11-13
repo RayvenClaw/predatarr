@@ -18,6 +18,7 @@ import {
   ui,
 } from "../../components/ui";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
+import { plural } from "../../lib/format";
 import s from "./Settings.module.css";
 
 type User = Schemas["UserInfo"];
@@ -142,7 +143,10 @@ export function UsersCard() {
   const qc = useQueryClient();
   const [mode, setMode] = useState<Mode | null>(null);
   /** The confirmation a menu item asked for. */
-  const [ask, setAsk] = useState<{ kind: "two-factor" | "delete"; user: User } | null>(null);
+  const [ask, setAsk] = useState<{
+    kind: "two-factor" | "passkeys" | "delete";
+    user: User;
+  } | null>(null);
   const q = useQuery({
     queryKey: USERS,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/users", { signal })),
@@ -209,7 +213,10 @@ export function UsersCard() {
                   <td>
                     <RelTime at={u.last_login_at} />
                   </td>
-                  <td>{u.two_factor ? "On" : "Off"}</td>
+                  <td>
+                    {u.two_factor ? "On" : "Off"}
+                    {u.passkeys > 0 && ` · ${plural(u.passkeys, "passkey")}`}
+                  </td>
                   <td>{u.sessions}</td>
                   <td>
                     {/* One menu: up to four buttons wrapped to two uneven lines in every row. */}
@@ -230,6 +237,11 @@ export function UsersCard() {
                       {u.two_factor && (
                         <MenuItem onSelect={() => setAsk({ kind: "two-factor", user: u })}>
                           Turn off two-factor…
+                        </MenuItem>
+                      )}
+                      {u.passkeys > 0 && (
+                        <MenuItem onSelect={() => setAsk({ kind: "passkeys", user: u })}>
+                          Remove passkeys…
                         </MenuItem>
                       )}
                       {!u.current && (
@@ -262,6 +274,22 @@ export function UsersCard() {
             api.DELETE("/api/v1/users/{id}/two-factor", { params: { path: { id: u.id } } }),
           );
           if (u.current) void qc.invalidateQueries({ queryKey: ["two-factor"] });
+          await done();
+        }}
+      />
+      <Confirm
+        shown={ask?.kind === "passkeys"}
+        onHide={() => setAsk(null)}
+        title={`Remove the passkeys of ${ask?.user.username ?? ""}?`}
+        description="Use this when a device was lost or stolen. The password still signs them in, and they can add passkeys again."
+        confirmLabel="Remove passkeys"
+        onConfirm={async () => {
+          const u = ask?.user;
+          if (!u) return;
+          await unwrap(
+            api.DELETE("/api/v1/users/{id}/passkeys", { params: { path: { id: u.id } } }),
+          );
+          if (u.current) void qc.invalidateQueries({ queryKey: ["passkeys"] });
           await done();
         }}
       />

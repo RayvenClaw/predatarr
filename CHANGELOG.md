@@ -10,6 +10,14 @@ All notable changes are listed here, newest first. The format follows
 
 - A picture of the moment under the pointer on the watch page's seek bar, made in the browser from
   one keyframe ([spec §44](docs/specs/streaming.md)).
+- Passkeys (WebAuthn): add your device under Settings → Account and sign in with its fingerprint,
+  face or PIN instead of the password ([spec §8.1](docs/SPEC.md)). Needs predatarr opened under a
+  name, not an IP address.
+- An optional end date for the paid account of an indexer or Usenet provider, with a reminder 14
+  and 3 days before it and once it has passed ([spec](docs/specs/notifications.md)).
+- "What each indexer alone brought" on the indexer statistics: the releases Radarr and Sonarr
+  downloaded per indexer, and how many of them another indexer offered too
+  ([spec §8.3.1](docs/specs/indexer-proxy.md)).
 - Picture shaders on the watch page, off by default: Anime4K (modes A, B, C, a light A and line
   effects), AMD FSR 1.0 and CAS sharpening, and debanding, run on the viewer's GPU with WebGL2
   ([spec §41](docs/specs/streaming.md)).
