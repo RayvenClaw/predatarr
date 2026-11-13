@@ -3579,6 +3579,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stream/{id}/preview/{file}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The picture a segment starts with, for the preview over the seek bar (docs/specs/streaming.md
+         *     §44): `<n>.m4s`, a media segment of that one keyframe and no sound, to decode after
+         *     `init.mp4` without `audio`. Read beside the film: it does not move the read-ahead and waits
+         *     behind the film's own reads. 404 where `ready.previews` is false.
+         */
+        get: operations["seek_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stream/{id}/save": {
         parameters: {
             query?: never;
@@ -11265,6 +11287,12 @@ export interface components {
             image_subtitles: components["schemas"]["StreamSubtitle"][];
             /** Format: int64 */
             missing_articles: number;
+            /**
+             * @description A picture of any moment can be had from `/preview/<n>.m4s` while the pointer is on the seek
+             *     bar (§44). False where one picture would cost far more than it is worth: a file unpacked in
+             *     sequence, or video the server converts.
+             */
+            previews: boolean;
             release_name: string;
             /**
              * @description What the place and the watched mark are kept under (`PUT /positions/{key}`): one key per
@@ -21068,6 +21096,53 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    seek_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                /** @description `<n>.m4s` */
+                file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "video/mp4": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

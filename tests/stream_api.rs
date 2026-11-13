@@ -2209,3 +2209,88 @@ async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_t
     let audit = r.get("/api/v1/audit").await;
     assert!(!audit.raw.contains("Some.Movie"), "{}", audit.raw);
 }
+
+// ---- the picture over the seek bar (docs/specs/streaming.md §44) ----
+
+/// The samples of the first track fragment of a media segment: (count, size of the first).
+fn first_traf(seg: &[u8]) -> (u32, u32) {
+    let trun = seg.windows(4).position(|w| w == b"trun").expect("a trun box");
+    let at = |o: usize| u32::from_be_bytes(seg[trun + o..trun + o + 4].try_into().unwrap());
+    // After the name: version and flags, sample count, data offset, then (duration, size, …) per sample.
+    (at(8), at(20))
+}
+
+#[tokio::test]
+async fn a_seek_preview_is_one_picture_for_its_owner_and_no_part_of_the_playing() {
+    let r = rig(true).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!(info["ready"]["previews"], true, "{info}");
+    let base = format!("/api/v1/stream/{id}");
+
+    // The film plays its first segment; the pointer is over the second.
+    let seg = r.get(&format!("{base}/seg/1.m4s")).await;
+    let preview = r.get(&format!("{base}/preview/1.m4s")).await;
+    assert_eq!(preview.status, StatusCode::OK, "{}", preview.raw);
+    assert_eq!(preview.headers["content-type"], "video/mp4");
+    assert!(preview.headers["cache-control"].to_str().unwrap().starts_with("private"));
+    assert!(preview.headers.get("content-encoding").is_none(), "media is never gzipped");
+    assert_eq!(&preview.bytes[4..8], b"moof");
+    assert_eq!(preview.bytes.windows(4).filter(|w| w == b"traf").count(), 1, "video and no sound");
+    let (count, size) = first_traf(&preview.bytes);
+    assert_eq!(count, 1, "one picture");
+    let (whole_count, whole_size) = first_traf(&seg.bytes);
+    assert!(whole_count > 1 && size == whole_size, "the picture the segment starts with");
+    let picture = &preview.bytes[preview.bytes.len() - size as usize..];
+    assert!(seg.bytes.windows(picture.len()).any(|w| w == picture), "byte for byte");
+    assert!(preview.bytes.len() < seg.bytes.len());
+    // A range, as a browser's cache may ask.
+    let part = r.app.send(get(&format!("{base}/preview/1.m4s")).cookie(&r.cookie).header("range", "bytes=0-7")).await;
+    assert_eq!((part.status, &part.bytes[..]), (StatusCode::PARTIAL_CONTENT, &preview.bytes[..8]));
+
+    // Only names a segment has, and only segments the film has.
+    for bad in ["9.m4s", "x.m4s", "+1.m4s", "-1.m4s", "1", ".m4s", "1.m4s.m4s", "99999999999999999999.m4s", "1.mp4"] {
+        assert_eq!(r.get(&format!("{base}/preview/{bad}")).await.status, StatusCode::NOT_FOUND, "{bad}");
+    }
+    // Nobody else's, and nobody's without a login.
+    r.app.add_user("eve", "eve-password-1").await;
+    let eve = r.app.login_as("eve", "eve-password-1").await;
+    assert_eq!(r.app.send(get(&format!("{base}/preview/1.m4s")).cookie(&eve)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.app.send(get(&format!("{base}/preview/1.m4s"))).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.get("/api/v1/stream/nope/preview/1.m4s").await.status, StatusCode::NOT_FOUND);
+
+    // The previews are counted on their own: the film was served one segment, no gap appeared.
+    let d = ai_streams(&r, &id).await;
+    let c = &d["session"]["counters"];
+    assert_eq!((c["segments_served"].as_u64(), c["previews_served"].as_u64()), (Some(1), Some(2)), "{c}");
+    let after = r.get(&base).await;
+    assert_eq!(after.body["progress"]["segments_built"], 1, "{}", after.raw);
+    assert_eq!(after.body["ready"]["missing_articles"], 0);
+}
+
+#[tokio::test]
+async fn previews_are_not_offered_where_one_picture_costs_too_much() {
+    // A film unpacked in sequence: a picture far ahead would unpack everything before it.
+    let packed: &[u8] = include_bytes!("fixtures/7z/streamfilm_lzma2.7z");
+    let r = rig_for([("Film.A.7z", packed), ("Film.B.7z", packed)]).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = r.until_done(&id).await;
+    assert_eq!((info["phase"].as_str(), info["ready"]["previews"].as_bool()), (Some("ready"), Some(false)), "{info}");
+    assert_eq!(r.get(&format!("/api/v1/stream/{id}/preview/0.m4s")).await.status, StatusCode::NOT_FOUND);
+
+    // Video the server converts: one picture would cost the conversion of its segment.
+    let x = rig_for([("Film.A.avi", AVI_XVID), ("Film.B.avi", AVI_XVID)]).await;
+    let xid = x.start(&x.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let conv = x.until_done(&xid).await;
+    assert_eq!((conv["phase"].as_str(), conv["ready"]["previews"].as_bool()), (Some("ready"), Some(false)), "{conv}");
+    assert_eq!(x.get(&format!("/api/v1/stream/{xid}/preview/0.m4s")).await.status, StatusCode::NOT_FOUND);
+
+    // The same archive stored without compression is read at any place: previews are on.
+    let stored: &[u8] = include_bytes!("fixtures/7z/streamfilm_copy.7z");
+    let s = rig_for([("Film.A.7z", stored), ("Film.B.7z", stored)]).await;
+    let sid = s.start(&s.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    let info = s.until_done(&sid).await;
+    assert_eq!(info["ready"]["previews"], true, "{info}");
+    let p = s.get(&format!("/api/v1/stream/{sid}/preview/0.m4s")).await;
+    assert_eq!((p.status, &p.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
+}

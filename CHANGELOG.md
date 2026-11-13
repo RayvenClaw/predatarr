@@ -8,6 +8,8 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- A picture of the moment under the pointer on the watch page's seek bar, made in the browser from
+  one keyframe ([spec §44](docs/specs/streaming.md)).
 - Picture shaders on the watch page, off by default: Anime4K (modes A, B, C, a light A and line
   effects), AMD FSR 1.0 and CAS sharpening, and debanding, run on the viewer's GPU with WebGL2
   ([spec §41](docs/specs/streaming.md)).

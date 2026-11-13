@@ -2834,3 +2834,113 @@ Tests: `suggest` (`item_keys_…`), `tests/stream_api.rs`
 Not verified: names of real releases that parse differently between two releases of one episode
 (a film named without its year keeps a per-release key; a title spelled differently gives another
 key).
+
+## 44. A picture over the seek bar (2026-11-12)
+
+Pointing at the seek bar showed the time and the chapter and no picture, so finding a scene meant
+seeking and waiting, each time for a whole segment from Usenet. Now the skin's thumbnail box shows
+the picture of the moment under the pointer.
+
+### 44.1 Decisions
+
+- **The browser makes the picture.** The server remuxes and has no H.264, HEVC, AV1 or VP9 decoder;
+  a decoder for four codecs on the server, for a thumbnail, is not worth its size and risk. The
+  browser that plays the film can decode it.
+- **One keyframe per picture.** `GET /api/v1/stream/{id}/preview/<n>.m4s` answers with a media
+  segment that holds the keyframe segment `n` starts with and nothing else (no other frame, no
+  sound). The page appends it after the video-only `init.mp4` to a source buffer of a `<video>`
+  that is not in the page, seeks to it, draws it on a canvas at most 384 pixels wide and keeps the
+  JPEG as a `data:` URL (the Content-Security-Policy has `blob:` for media and not for pictures).
+  A picture is therefore the start of the segment under the pointer, up to about 6 s before the
+  moment itself, as storyboards of other players are.
+- **The stream is ended after its one picture** (`endOfStream()`, 2026-11-13). An H.264 or HEVC
+  decoder holds a picture back until the pictures that may be shown before it have come; with one
+  picture in the buffer and the stream still open, Chrome never ends the seek and no picture is
+  drawn (AV1 and VP9 hand theirs out at once, which is why the first probe saw nothing). Taking the
+  picture out of the buffer for the next one opens the source again. A decode that fails throws
+  its source away, so the next picture starts with a new one.
+- **What it reads from Usenet.** Matroska: the cluster the segment's cue points at (the keyframe is
+  its first video block; up to 8 clusters are read before giving up), not the whole segment. MP4
+  and MOV: the one sample. MPEG-TS, AVI and FLV have no index that finds one frame cheaper than the
+  segment, so there the segment's video is built and cut to its first frame: the browser still
+  loads one picture, the server reads what a seek there would read.
+- **Not offered** (`ready.previews` is false, the route answers 404): a file unpacked in sequence
+  (compressed RAR, 7z, ZIP: a picture far ahead would unpack everything before it and throw the
+  film's own decoder back), and video the server converts to H.264 (§17: one picture would cost the
+  conversion of its segment). A browser without Media Source for the codec shows no picture either
+  (a film played under another name by "Try anyway" among them); nothing is said about it.
+- **Beside the film.** A preview is read with `vfs::read::aside`, a task-local mark the article
+  layer looks at: the read asks for its articles at read-ahead priority (it never takes a
+  connection kept for a read the player waits on), it does not move the read-ahead window (so the
+  film's prefetches are not stopped and none start where the pointer was), and an article it cannot
+  have fails the preview alone: no gap is counted against the film, nothing is zero-filled. A
+  preview is not kept in the session's segment cache, is not a served segment
+  (`counters.previews_served` counts them for the AI API), may take 10 s, and two are read at once
+  in the whole process. The serving cap (§36) and a provider's quota (§37) count its bytes like any
+  other.
+- **Nothing before the pointer rests.** The page asks 200 ms after the pointer stopped on a
+  segment, one request at a time; moving on aborts it (the articles already asked for still land in
+  the article cache, so coming back is quick). The last 120 pictures are kept in memory for the
+  life of the player. A film nobody points at costs nothing: the cues of the track below are
+  written when the player starts, from one more load of the media playlist.
+- **In the skin's own box.** Video.js shows a thumbnail when the film has a metadata text track
+  labelled `thumbnails`, and lets the image be drawn by the page (`renderThumbnail`). The page adds
+  that track with one cue per segment (`seekpreview:<n>`), and draws the image of the cue it is
+  handed: the box, its place over the pointer, its size in full screen and on a phone, the spinner
+  while a picture is made and the time and chapter under it stay the skin's. A second player
+  engine (hls.js on the same playlist) was rejected: it loads whole segments with sound and keeps
+  its own buffer. A picture made by the server was rejected above. WebCodecs was rejected for now:
+  it needs the codec's configuration cut out of the sample entry per codec, and it decodes exactly
+  what Media Source decodes.
+- No setting: a preview happens only on a rested pointer and costs one article in the common
+  formats.
+
+### 44.2 Parts
+
+- `remux::segmenter`: `StreamBackend::keyframe(n)` (default: the segment's video cut to one sample;
+  Matroska and MP4 read only the frame), `Stream::preview(n)`, `Stream::previews()`.
+- `vfs::read::aside` / `is_aside`, read by `vfs::article_file`.
+- `stream::session`: `Session::preview`, `ready.previews`, `counters.previews_served`.
+- `http::routes::stream::seek_preview`: the owner's session or 404, `<n>.m4s` with digits only,
+  `Range`, `Cache-Control: private, max-age=3600`, never compressed.
+- `web/src/pages/watch/seekPreview.ts` (segment starts from the playlist, the pictures kept, the
+  decoder, the requests) and `SeekPreview.tsx` (the track, the image the skin draws).
+
+### 44.3 Tests
+
+- `remux::segmenter` (`a_preview_is_the_first_picture_of_its_segment_in_every_container`,
+  `a_preview_reads_its_picture_and_not_its_segment`, `video_the_server_converts_has_no_previews`),
+  `vfs::article_file` (`a_read_beside_the_film_leaves_the_read_ahead_and_the_gaps_alone`),
+  `tests/stream_api.rs` (`a_seek_preview_is_one_picture_for_its_owner_and_no_part_of_the_playing`,
+  `previews_are_not_offered_where_one_picture_costs_too_much`).
+- Web: `seekPreview.test.ts`, `SeekPreview.test.tsx`.
+- A real browser against the demo server: `docs/specs/streaming-probe/seek.cjs` (README, step 3k).
+
+### 44.4 What the probe showed, and what nothing has shown yet
+
+2026-11-12, Chromium of the pinned Playwright image against the demo server, a two-minute AV1 film
+whose frames say their time (`seek_film.sh`), as Matroska and as MP4, 30 checks each, all passed: the
+pictures at 51%, 82% and 26% of the bar are the first frames of segments 15, 24 and 7 (60 s, 96 s,
+28 s read from the pictures), one request each; nothing is loaded before the pointer rests, by a
+pointer sweeping over the bar, or for a picture made before; the film's own segments are loaded in
+order meanwhile and no gap is counted; a press still seeks; the box stays inside the player at both
+ends, on a 390 pixel wide page and in full screen; no Content-Security-Policy violation.
+
+The first run with WebGL drawing (`--use-angle=swiftshader`) made the first picture black: `seeked`
+came before the frame could be drawn. The decoder now waits for `requestVideoFrameCallback` (250 ms
+at most) and draws a black picture again up to five times, 50 ms apart, before believing it; the
+probe's second browser checks that.
+
+2026-11-13: an H.264 film in MP4 and an HEVC film in Matroska showed no picture
+while the server counted the previews as served. The same film as H.264 with B-frames
+(`seek_film.sh` with `CODEC=h264`) in Google Chrome (the pinned image plus `playwright install
+chrome`) failed at the first picture, "seeked" never came. With the stream ended after the picture
+all 30 checks pass in Chrome for Matroska and MP4, the AV1 film still passes in the image's Chromium,
+and Firefox of the image shows the H.264 pictures too (it did before: its decoder does not wait).
+
+Not verified: a real provider (how long a picture takes there, and that the film's buffer does not
+suffer on a slow line); HEVC in a browser (no browser in a container decodes it; the decoder is the
+browser's own, and it waits for the same reason H.264's does); Safari and an iPhone (`ManagedMediaSource`, and whether
+a `<video>` outside the page decodes there); Firefox; a finger dragging on a real phone (the skin
+marks its box `data-dragging`, which the page treats like a pointer); 10-bit and HDR pictures on a
+canvas; how much a keyframe of a real 4K film weighs.

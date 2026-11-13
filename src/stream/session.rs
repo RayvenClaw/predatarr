@@ -36,13 +36,18 @@ use crate::vfs::detect::Image;
 use crate::vfs::epub::{Epub, EpubChapter, EpubError, EpubInfo};
 use crate::vfs::health::{self, Health, Target, Verdict};
 use crate::vfs::progress::{Counted, Progress, Stage, Work};
-use crate::vfs::read::ReadAt;
+use crate::vfs::read::{ReadAt, aside};
 use crate::vfs::recall::{Recall, Taped};
 use crate::vfs::release::{self, Outcome, Release, ReleaseError};
 
 /// Segments being built at this moment, in the whole process: a segment is built in memory (up to
 /// 384 MiB), so three at once bound what hostile content can make the server hold.
 static BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+/// Seek previews being read at this moment, in the whole process (docs/specs/streaming.md §44): they
+/// are extras, and two at once leave the connections to the films that play.
+static PREVIEWS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// How long a seek preview may take, waiting for its turn included: the pointer has moved on by then.
+const PREVIEW_LIMIT: Duration = Duration::from_secs(10);
 /// How long a subtitle request may take. hls.js gives up after 10 s to the first byte, and a subtitle
 /// it gives up on ends the whole film (docs/specs/streaming.md §10).
 const SUBTITLE_LIMIT: Duration = Duration::from_secs(8);
@@ -317,6 +322,8 @@ pub struct Session {
     locked: Mutex<Option<Nzb>>,
     /// Passwords typed so far.
     typed: AtomicU32,
+    /// Seek previews handed out.
+    previews: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -380,6 +387,10 @@ pub struct StreamReady {
     /// The video is converted to H.264 on the server (docs/specs/streaming.md §17): it costs CPU and
     /// the first picture may take longer.
     pub video_converted: bool,
+    /// A picture of any moment can be had from `/preview/<n>.m4s` while the pointer is on the seek
+    /// bar (§44). False where one picture would cost far more than it is worth: a file unpacked in
+    /// sequence, or video the server converts.
+    pub previews: bool,
     pub subtitles: Vec<StreamSubtitle>,
     /// Image subtitles (PGS, VobSub): pictures from `/pictures/{index}`, laid over the film by the
     /// player, since HLS carries text only.
@@ -663,6 +674,7 @@ impl Session {
                 last_build_ms: self.last_build_ms.load(Ordering::Relaxed),
                 downloads: self.downloads.load(Ordering::Relaxed),
                 download_stopped: self.download_stopped.load(Ordering::Relaxed),
+                previews_served: self.previews.load(Ordering::Relaxed),
             },
         };
         if full { d } else { d.trimmed() }
@@ -744,6 +756,7 @@ impl Session {
         let saveable = lock(&self.source).is_some();
         let unlockable = lock(&self.locked).is_some() && self.typed.load(Ordering::Acquire) < MAX_TYPED;
         let file_name = lock(&self.file).as_ref().map(|(name, _)| name.clone());
+        let compressed = self.compressed();
         let progress = self.progress();
         let phase = lock(&self.phase);
         let mut info = StreamInfo {
@@ -795,6 +808,7 @@ impl Session {
                     segments: r.stream.segment_count(),
                     video_codec: r.stream.video_entry().codec_string.clone(),
                     video_converted: r.stream.converted(),
+                    previews: previews_offered(r, compressed),
                     width: v.map_or(0, |v| v.width),
                     height: v.map_or(0, |v| v.height),
                     frame_rate: r
@@ -1115,6 +1129,43 @@ impl Session {
     }
 }
 
+/// Whether a seek preview is offered (§44): the file must be readable at any place without
+/// disturbing whoever reads it in sequence, and the picture must not need converting.
+fn previews_offered(r: &Ready, compressed: bool) -> bool {
+    r.stream.previews() && !compressed && r.media.own_reader().is_none()
+}
+
+impl Session {
+    /// Whether the media file is unpacked in sequence.
+    fn compressed(&self) -> bool {
+        lock(&self.file).as_ref().is_some_and(|(_, f)| f.compressed)
+    }
+
+    /// The picture segment `n` starts with, for a seek preview (§44): a media segment of that one
+    /// keyframe. Read beside the film ([`aside`]), never kept in the segment cache, and not counted
+    /// as a served segment. `Missing` also where previews are not offered.
+    pub async fn preview(&self, n: usize) -> Option<Result<Vec<u8>, SegmentError>> {
+        let r = self.ready()?;
+        if n >= r.stream.segment_count() || !previews_offered(&r, self.compressed()) {
+            return Some(Err(SegmentError::Missing));
+        }
+        let work = async {
+            let _permit = PREVIEWS.acquire().await.map_err(|_| "closed".to_owned())?;
+            aside(r.stream.preview(n)).await.map_err(|e| e.to_string())
+        };
+        Some(match in_time(PREVIEW_LIMIT, work).await {
+            Ok(bytes) => {
+                self.previews.fetch_add(1, Ordering::Relaxed);
+                Ok(bytes)
+            }
+            Err(error) => {
+                tracing::debug!(session = %self.id, segment = n, error, "seek preview failed");
+                Err(SegmentError::Failed)
+            }
+        })
+    }
+}
+
 /// `work`'s result, or an error once `limit` has passed.
 async fn in_time<T>(limit: Duration, work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
     tokio::time::timeout(limit, work).await.unwrap_or_else(|_| Err("timed out".to_owned()))
@@ -1416,6 +1467,7 @@ impl<D: Dialer> Sessions<D> {
             viewed: AtomicU64::new(0),
             locked: Mutex::new(None),
             typed: AtomicU32::new(0),
+            previews: AtomicU64::new(0),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);

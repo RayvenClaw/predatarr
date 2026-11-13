@@ -270,6 +270,25 @@ impl Mp4Stream {
         super::segmenter::media_segment(n, &self.fragments(n, audio).await?)
     }
 
+    /// The keyframe segment `n` starts with, alone: one read of that sample (docs/specs/streaming.md §44).
+    pub async fn keyframe(&self, n: usize) -> Result<Fragment, StreamError> {
+        let &(a, _) = self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
+        let vt = self.vt()?;
+        let s = &vt.samples;
+        let wanted = s.offset.get(a).copied().zip(s.size.get(a).copied()).ok_or(StreamError::NoSuchSegment(n))?;
+        if u64::from(wanted.1) > MAX_SEGMENT_BYTES {
+            return Err(StreamError::TooLarge);
+        }
+        let data = self.read_samples(&[wanted]).await?.into_iter().next().ok_or(StreamError::NoSuchSegment(n))?;
+        let sample = Sample {
+            duration: s.dur.get(a).copied().unwrap_or(0).max(1),
+            flags: SYNC,
+            cto: s.cto.get(a).copied().unwrap_or(0),
+            data,
+        };
+        Ok(Fragment { track_id: 1, base_time: self.vdts(a), samples: vec![sample] })
+    }
+
     /// The fragments of media segment `n` with audio track `audio`.
     pub async fn fragments(&self, n: usize, audio: Option<usize>) -> Result<Vec<Fragment>, StreamError> {
         let &(a, b) = self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;

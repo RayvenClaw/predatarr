@@ -620,6 +620,37 @@ async fn segment_response(s: &Session, headers: &HeaderMap, file: &str, q: &Audi
     Ok(ranged(headers, Bytes::from_owner(Segment(bytes)), "video/mp4", "private, max-age=3600"))
 }
 
+/// The picture a segment starts with, for the preview over the seek bar (docs/specs/streaming.md
+/// §44): `<n>.m4s`, a media segment of that one keyframe and no sound, to decode after
+/// `init.mp4` without `audio`. Read beside the film: it does not move the read-ahead and waits
+/// behind the film's own reads. 404 where `ready.previews` is false.
+#[utoipa::path(
+    get, path = "/api/v1/stream/{id}/preview/{file}", tag = "streaming",
+    params(("id" = String, Path), ("file" = String, Path, description = "`<n>.m4s`")),
+    responses((status = 200, content_type = "video/mp4"), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody), (status = 502, body = ErrorBody)),
+)]
+pub async fn seek_preview(
+    State(st): State<AppState>,
+    p: Principal,
+    headers: HeaderMap,
+    Path((id, file)): Path<(String, String)>,
+) -> Result<Response, ApiError> {
+    let s = session_of(&st, &p, &id).await?;
+    let n = segment_number(&file)?;
+    let bytes = s.preview(n).await.ok_or_else(not_ready)?.map_err(|e| match e {
+        SegmentError::Missing => ApiError::NOT_FOUND,
+        SegmentError::Failed => build_failed(),
+    })?;
+    served(&st, ranged(&headers, bytes.into(), "video/mp4", "private, max-age=3600")).await
+}
+
+/// The `n` of `<n>.m4s`: digits only, so `+7` and the like are no second name for a segment.
+fn segment_number(file: &str) -> Result<usize, ApiError> {
+    let digits =
+        file.strip_suffix(".m4s").filter(|d| !d.is_empty() && d.len() <= 9 && d.bytes().all(|b| b.is_ascii_digit()));
+    digits.and_then(|d| d.parse().ok()).ok_or(ApiError::NOT_FOUND)
+}
+
 /// A subtitle track: `<k>.m3u8` (its playlist) or `<k>-<n>.vtt` (the WebVTT document of segment `n`).
 #[utoipa::path(
     get, path = "/api/v1/stream/{id}/subs/{file}", tag = "streaming",

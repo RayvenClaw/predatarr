@@ -13,6 +13,7 @@ import { baseUrl } from "../../api/client";
 import type { Ready } from "./codec";
 import { PlayerExtras, type Resume } from "./PlayerExtras";
 import { Recovery, usenetLoadPolicy, type Engine, type Status } from "./recovery";
+import { useSeekPreviews } from "./SeekPreview";
 import { loadChoice, OFF, saveChoice, type Choice } from "./shaders/catalogue";
 import { ShaderLayer } from "./shaders/ShaderLayer";
 import { streamKey } from "./stream";
@@ -111,6 +112,8 @@ export function Player({
     },
     [checkSession],
   );
+  // The picture over the seek bar (§44), where the release and the browser allow one.
+  const thumbnail = useSeekPreviews(id, ready, video);
   const [plan, setPlan] = useState<Plan>({ audio: initialAudio, startAt, autoPlay: true });
   const query = plan.audio === null ? "" : `?audio=${plan.audio}`;
   const src = `${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}/master.m3u8${query}`;
@@ -127,7 +130,7 @@ export function Player({
   return (
     <div ref={stage} className={s.stage}>
       <VideoPlayer title={ready.release_name}>
-        <VideoSkin className={s.skin}>
+        <VideoSkin className={s.skin} renderThumbnail={thumbnail}>
           <HlsJsVideo
             source={{
               src,

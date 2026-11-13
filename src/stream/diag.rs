@@ -168,6 +168,8 @@ pub struct Counters {
     pub downloads: usize,
     /// Whether a download was cut because a gap appeared.
     pub download_stopped: bool,
+    /// Seek previews handed out (docs/specs/streaming.md §44).
+    pub previews_served: u64,
 }
 
 /// What a release holds, by class; no name.

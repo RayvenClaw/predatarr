@@ -66,6 +66,18 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 #     picture opens and steps on, the book is read as text, and of two films the second is picked from the
 #     list. Same docker run as 3c with `node /e2e/files.cjs`. Restart the demo first.
 
+# 3k. The picture over the seek bar (spec 44): a rested pointer gets the picture of the segment under it
+#     (the film's frames say what time they are, so the script reads the picture), a passing pointer loads
+#     nothing, a picture is loaded once, the film plays on in order, the box stays inside the player on a
+#     phone-sized page and in full screen, and in a second browser that draws with WebGL the first picture
+#     is not black and the box is above a picture shader. The film comes from seek_film.sh (its header has
+#     the docker run); start the demo with `-v <dir>:/film:ro,Z -e DEMO_FILM=/film/seek_film.mkv` (or
+#     `seek_film.mp4`: the same frames in MP4). Same docker run as 3c with `node /e2e/seek.cjs`.
+#     The Chromium of the image has no H.264, and H.264 is where a lone picture is held back by the
+#     decoder: make the film with `-e CODEC=h264` (seek_h264.mkv/.mp4) and run the script with
+#     `-e BROWSER=firefox`, or with `-e CHANNEL=chrome` in an image built from the pinned one plus
+#     `RUN npx --yes playwright@1.64.1 install chrome` (a throwaway image: remove it afterwards).
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh

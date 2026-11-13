@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::future::{BoxFuture, join_all};
 
 use super::layout::{FileLayout, Span};
-use super::read::{ReadAt, ReadError, clamp_read};
+use super::read::{ReadAt, ReadError, clamp_read, is_aside};
 use super::recall::Tape;
 use crate::usenet::fetch::Fetcher;
 use crate::usenet::pool::{Dialer, Priority};
@@ -79,6 +79,18 @@ impl<D: Dialer> ArticleFile<D> {
     }
 
     async fn fetch_span(&self, span: &Span<'_>) -> Result<Option<Arc<crate::usenet::fetch::Article>>, ReadError> {
+        // A read beside the film (a seek preview) waits behind the film's own reads, and what it
+        // cannot have is its own failure: the film has no gap there until it gets there itself.
+        if is_aside() {
+            let id = span.id.ok_or(ReadError::Corrupt("an article beside the film is not posted"))?;
+            let a = self
+                .fetcher
+                .article(id, Priority::Readahead)
+                .await
+                .map_err(|_| ReadError::Corrupt("an article beside the film could not be had"))?;
+            self.layout.check(span.part, a.begin, a.data.len())?;
+            return Ok(Some(a));
+        }
         let Some(id) = span.id else {
             self.gaps.missing_articles.fetch_add(1, Ordering::Relaxed);
             return Ok(None);
@@ -136,6 +148,10 @@ impl<D: Dialer> ReadAt for ArticleFile<D> {
                         whole = false;
                     }
                 }
+            }
+            // A read beside the film leaves the read-ahead where the film is, and is no part of a start.
+            if is_aside() {
+                return Ok(n);
             }
             // Zeros standing in for a lost article are not what the file says.
             if let Some(t) = self.tape.as_ref().filter(|_| whole) {
@@ -307,6 +323,33 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(a.begin, 2000);
+    }
+
+    /// A seek preview (docs/specs/streaming.md §44) reads somewhere else while the film plays.
+    #[tokio::test]
+    async fn a_read_beside_the_film_leaves_the_read_ahead_and_the_gaps_alone() {
+        use crate::vfs::read::aside;
+        let (s, layout, fetcher) = setup(&[]);
+        // Part 3 stalls: the film's prefetch of it stays in flight for as long as nobody stops it.
+        s.fault("p3@t", Fault::Stall);
+        let f = ArticleFile::new(Arc::clone(&fetcher), layout, 2);
+        let data = file_bytes();
+        read(&f, 0, 500).await; // the film: window parts 2..=3
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let bodies = s.stats.bodies.load(Ordering::SeqCst);
+        assert_eq!(aside(read(&f, 8200, 500)).await, data[8200..8700], "the preview reads part 9");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(s.stats.bodies.load(Ordering::SeqCst), bodies + 1, "and nothing ahead of it");
+        assert!(fetcher.cached("p10@t").is_none() && fetcher.cached("p11@t").is_none());
+        // The window did not move: the next read of the film stops nothing it had started.
+        s.clear_fault("p3@t");
+        assert_eq!(read(&f, 600, 100).await, data[600..700]);
+        // What a preview cannot have fails the preview and is no gap of the film.
+        s.fault("p6@t", Fault::Missing);
+        let mut b = vec![0u8; 100];
+        assert!(aside(f.read_at(5100, &mut b)).await.is_err());
+        assert_eq!(f.gaps.missing_articles.load(Ordering::Relaxed), 0);
+        assert_eq!(f.gaps.bytes.load(Ordering::Relaxed), 0);
     }
 
     #[tokio::test]

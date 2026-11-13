@@ -23,11 +23,15 @@ pub const MIN_SEGMENT_MS: u64 = 4_000;
 /// Most clusters read for one segment, and most bytes (a corrupt index must not read a whole film).
 const MAX_CLUSTERS_PER_SEGMENT: usize = 5_000;
 const MAX_SEGMENT_BYTES: u64 = 384 << 20;
+/// A segment's keyframe is in the cluster its cue points at; a few more are read before giving up.
+const MAX_CLUSTERS_PER_KEYFRAME: usize = 8;
 /// Segments fetched to measure the reorder shift.
 const SHIFT_PROBE_SEGMENTS: usize = 2;
 
 /// The track id of audio in every init segment.
 const AUDIO_TRACK_ID: u32 = 2;
+/// The video is track 1 of every init segment.
+const VIDEO_TRACK_ID: u32 = 1;
 
 /// Segment `n` from its fragments.
 pub(super) fn media_segment(n: usize, fragments: &[Fragment]) -> Result<Vec<u8>, StreamError> {
@@ -40,6 +44,17 @@ fn last_audio_samples(fragments: &[Fragment], count: usize) -> Vec<Bytes> {
     let Some(audio) = fragments.iter().find(|f| f.track_id == AUDIO_TRACK_ID) else { return Vec::new() };
     let skip = audio.samples.len().saturating_sub(count);
     audio.samples.iter().skip(skip).map(|s| s.data.clone()).collect()
+}
+
+/// The first video sample of `fragments` alone: the keyframe a segment starts with.
+fn first_video_sample(n: usize, fragments: Vec<Fragment>) -> Result<Fragment, StreamError> {
+    let mut video =
+        fragments.into_iter().find(|f| f.track_id == VIDEO_TRACK_ID).ok_or(StreamError::NoSuchSegment(n))?;
+    video.samples.truncate(1);
+    if video.samples.is_empty() {
+        return Err(StreamError::NoSuchSegment(n));
+    }
+    Ok(video)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -421,6 +436,31 @@ impl MkvStream {
         Ok(tracks)
     }
 
+    /// The keyframe segment `n` starts with, alone (docs/specs/streaming.md §44). Reads the clusters
+    /// up to that frame, which is the first one unless the file is cut oddly, and nothing after it.
+    pub async fn keyframe(&self, n: usize) -> Result<Fragment, StreamError> {
+        let p = *self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
+        let rules = [self.rule(&self.video)];
+        let mut pos = Some(p.cluster_pos);
+        let mut bytes_read = 0u64;
+        for _ in 0..MAX_CLUSTERS_PER_KEYFRAME {
+            let Some(at) = pos else { break };
+            let (cluster, after) = mkv::read_cluster(self.src.as_ref(), at).await?;
+            bytes_read = bytes_read.saturating_add(cluster.len() as u64);
+            if bytes_read > MAX_SEGMENT_BYTES {
+                return Err(StreamError::TooLarge);
+            }
+            let found = parse_cluster(&cluster, &rules)?
+                .into_iter()
+                .find(|f| f.track == self.video.number && f.keyframe && u64::try_from(f.time).ok() == Some(p.start));
+            if let Some(frame) = found {
+                return Ok(self.video_fragment(&[frame]));
+            }
+            pos = mkv::next_cluster_pos(self.src.as_ref(), &self.index, after).await?;
+        }
+        Err(StreamError::NotAtKeyframe)
+    }
+
     /// Media segment `n` with audio track `audio`.
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
         media_segment(n, &self.fragments(n, audio).await?)
@@ -530,6 +570,11 @@ pub trait StreamBackend: Send + Sync {
     fn duration_ms(&self) -> u64;
     fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError>;
     fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>>;
+    /// The keyframe segment `n` starts with, as a fragment of that one sample (§44). A format that
+    /// can find the frame without reading the segment says so; the others build the segment's video.
+    fn keyframe<'a>(&'a self, n: usize) -> BoxFuture<'a, Result<Fragment, StreamError>> {
+        Box::pin(async move { first_video_sample(n, self.fragments(n, None).await?) })
+    }
     /// The last `count` frames of audio track `audio` in segment `n`, oldest first.
     fn last_audio_frames<'a>(
         &'a self,
@@ -583,6 +628,9 @@ pub trait StreamBackend: Send + Sync {
 }
 
 impl StreamBackend for MkvStream {
+    fn keyframe<'a>(&'a self, n: usize) -> BoxFuture<'a, Result<Fragment, StreamError>> {
+        Box::pin(MkvStream::keyframe(self, n))
+    }
     fn chapters(&self) -> Vec<super::chapters::Chapter> {
         // Chapter times are the file's own; the video's timeline is shifted like subtitles are.
         super::chapters::finish(self.index.chapters.clone(), self.duration_ms(), self.shift_ticks() / 90)
@@ -714,6 +762,9 @@ impl StreamBackend for AviStream {
 }
 
 impl StreamBackend for Mp4Stream {
+    fn keyframe<'a>(&'a self, n: usize) -> BoxFuture<'a, Result<Fragment, StreamError>> {
+        Box::pin(Mp4Stream::keyframe(self, n))
+    }
     fn chapters(&self) -> Vec<super::chapters::Chapter> {
         super::chapters::finish(self.file().chapters.clone(), Mp4Stream::duration_ms(self), 0)
     }
@@ -932,6 +983,21 @@ impl Stream {
             fragments.sort_by_key(|f| f.track_id);
         }
         media_segment(n, &fragments)
+    }
+
+    /// Whether a seek preview can be had (§44): not when the server converts the video, where one
+    /// picture costs the conversion of its whole segment.
+    pub fn previews(&self) -> bool {
+        !self.inner.converted()
+    }
+
+    /// The keyframe segment `n` starts with as a media segment of that one sample, video only: what
+    /// a seek preview decodes after the video-only init segment (§44).
+    pub async fn preview(&self, n: usize) -> Result<Vec<u8>, StreamError> {
+        if !self.previews() {
+            return Err(StreamError::NoSuchSegment(n));
+        }
+        media_segment(n, &[self.inner.keyframe(n).await?])
     }
 
     /// How many frames of converted sound have been made, and how many of them are silence for a missing DTS table or
@@ -1224,6 +1290,69 @@ mod tests {
             }
             std::fs::write(dir.join(format!("{name}.mp4")), out).unwrap();
         }
+    }
+
+    /// The seek preview (§44): the keyframe a segment starts with and nothing else, shown at the
+    /// moment it has in the film.
+    #[tokio::test]
+    async fn a_preview_is_the_first_picture_of_its_segment_in_every_container() {
+        use crate::remux::fixtures::{AVI_H264_MP3, FLV_H264_AAC, MP4_AV1, MP4_H264_FS, MP4_HEVC};
+        for (name, bytes) in [
+            ("mkv h264", H264),
+            ("mkv hevc", HEVC),
+            ("mkv av1", AV1),
+            ("mp4 h264", MP4_H264_FS),
+            ("mp4 hevc", MP4_HEVC),
+            ("mp4 av1", MP4_AV1),
+            ("avi", AVI_H264_MP3),
+            ("flv", FLV_H264_AAC),
+        ] {
+            let s = stream(bytes).await;
+            assert!(s.previews(), "{name}");
+            for n in 0..s.segment_count() {
+                let whole = parse_segment(&s.segment(n, None).await.unwrap());
+                let one = parse_segment(&s.preview(n).await.unwrap());
+                assert_eq!(one.len(), 1, "{name} {n}: video only");
+                assert_eq!((one[0].id, one[0].samples.len()), (1, 1), "{name} {n}: one sample");
+                let (w, o) = (&whole[0].samples[0], &one[0].samples[0]);
+                assert_eq!(o.data, w.data, "{name} {n}: the segment's first frame");
+                assert_eq!(o.flags, w.flags, "{name} {n}: a keyframe");
+                assert_eq!(
+                    one[0].base as i64 + i64::from(o.cto),
+                    whole[0].base as i64 + i64::from(w.cto),
+                    "{name} {n}: shown when the film shows it"
+                );
+            }
+            assert!(s.preview(s.segment_count()).await.is_err(), "{name}: past the end");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_preview_reads_its_picture_and_not_its_segment() {
+        use crate::remux::fixtures::MP4_H264_FS;
+        let file = Arc::new(Counted(MemFile(MP4_H264_FS.to_vec()), Default::default()));
+        let s = Stream::open(Arc::clone(&file) as Arc<dyn ReadAt>).await.unwrap();
+        let read = || file.1.load(std::sync::atomic::Ordering::Relaxed);
+        let n = s.segment_count() - 1;
+        let before = read();
+        let one = parse_segment(&s.preview(n).await.unwrap());
+        assert_eq!(read() - before, one[0].samples[0].data.len() as u64, "MP4: the sample and no byte more");
+
+        let (mkv, _, mkv_read) = counted().await;
+        let n = mkv.segment_count() - 1;
+        let key = mkv.keyframe(n).await.unwrap();
+        let for_key = mkv_read();
+        mkv.fragments(n, None).await.unwrap();
+        assert!(for_key > 0 && for_key <= mkv_read() - for_key, "Matroska: no more than the segment costs");
+        assert_eq!(key.samples.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn video_the_server_converts_has_no_previews() {
+        use crate::remux::fixtures::AVI_XVID_MP3;
+        let s = stream(AVI_XVID_MP3).await;
+        assert!(s.converted() && !s.previews());
+        assert!(matches!(s.preview(0).await, Err(StreamError::NoSuchSegment(0))));
     }
 
     #[tokio::test]

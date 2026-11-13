@@ -33,6 +33,22 @@ pub trait ReadAt: Send + Sync {
     }
 }
 
+tokio::task_local! {
+    static ASIDE: ();
+}
+
+/// Runs `work` as a read beside the film (a seek preview, docs/specs/streaming.md §44): what it
+/// reads from Usenet ranks with the read-ahead, never moves the read-ahead away from where the film
+/// plays, and an article it cannot have is an error for it alone, not a gap of the film.
+pub async fn aside<F: std::future::Future>(work: F) -> F::Output {
+    ASIDE.scope((), work).await
+}
+
+/// Whether this task reads beside the film ([`aside`]).
+pub fn is_aside() -> bool {
+    ASIDE.try_with(|()| ()).is_ok()
+}
+
 /// How many bytes a read at `off` of up to `want` bytes returns from a source of `len` bytes.
 pub fn clamp_read(off: u64, want: usize, len: u64) -> usize {
     let left = len.saturating_sub(off);

@@ -12346,6 +12346,68 @@
         }
       }
     },
+    "/api/v1/stream/{id}/preview/{file}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The picture a segment starts with, for the preview over the seek bar (docs/specs/streaming.md\n§44): `<n>.m4s`, a media segment of that one keyframe and no sound, to decode after\n`init.mp4` without `audio`. Read beside the film: it does not move the read-ahead and waits\nbehind the film's own reads. 404 where `ready.previews` is false.",
+        "operationId": "seek_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file",
+            "in": "path",
+            "description": "`<n>.m4s`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/mp4": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stream/{id}/save": {
       "post": {
         "tags": [
@@ -32073,6 +32135,7 @@
         "required": [
           "health",
           "video_converted",
+          "previews",
           "subtitles",
           "image_subtitles",
           "chapters",
@@ -32145,6 +32208,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "previews": {
+            "type": "boolean",
+            "description": "A picture of any moment can be had from `/preview/<n>.m4s` while the pointer is on the seek\nbar (§44). False where one picture would cost far more than it is worth: a file unpacked in\nsequence, or video the server converts."
           },
           "release_name": {
             "type": "string"

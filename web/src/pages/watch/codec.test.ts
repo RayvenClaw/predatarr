@@ -23,6 +23,7 @@ function ready(over: Partial<Ready> = {}): Ready {
     height: 1080,
     video_range: "SDR",
     video_converted: false,
+    previews: false,
     audio: [
       {
         index: 0,
