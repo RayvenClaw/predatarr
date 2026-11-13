@@ -10,7 +10,7 @@ const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, ext
 async function start(ctx, page, who) {
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
   await page.goto("/indexers/search");
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByRole("button", { name: DUAL }).waitFor({ timeout: 20000 });
   // The heavy player chunk is not fetched (nor prefetched) by the pages before the watch page.
@@ -38,7 +38,7 @@ async function xvid(browser) {
   hooks(page, problems);
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
   await page.goto("/indexers/search");
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByRole("button", { name: /Play Demo.Film.2020.DVDRip.XviD-MP3/ }).click();
   await page.waitForURL(/\/watch\//, { timeout: 20000 });
@@ -102,6 +102,12 @@ async function desktop(browser) {
   await page.waitForTimeout(800);
   const after = await state(page);
   check(after.src.includes("audio="), "the other playlist was loaded", after.src.slice(-30));
+  // hls.js empties every text track when it loads a playlist: the seek pictures' cues are written again.
+  const thumbs = await page.evaluate(() => {
+    const t = Array.from(document.querySelector("video").textTracks).find((t) => t.label === "thumbnails");
+    return t?.cues?.length ?? null;
+  });
+  check(thumbs > 0, "the seek pictures' cues are there after the switch", thumbs);
   check(after.t >= before.t - 0.7 && after.t <= before.t + 4, "it continues at the same place", { before: before.t, after: after.t });
   check(!after.paused || after.ended, "it keeps playing");
   check(after.rate === 1.5, "the speed is kept", after.rate);

@@ -1,6 +1,8 @@
-import { act, render } from "@testing-library/react";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PreviewImage, emptyTrack, fillTrack } from "./SeekPreview";
+import type { Ready } from "./codec";
+import { PreviewImage, segmentCues, useSeekPreviews } from "./SeekPreview";
+import { FakeVTTCue, fakeVideo } from "./tracks.fixture";
 import { Previews, cueText, type Decoder, type Loader } from "./seekPreview";
 
 /** The skin's box around the image: it says whether the pointer is on the slider. */
@@ -113,81 +115,50 @@ describe("the picture over the seek bar", () => {
 });
 
 describe("the thumbnails track", () => {
-  /** jsdom has neither text tracks nor cues: the least a video needs for this. */
-  function fakeVideo() {
-    const tracks: {
-      kind: string;
-      label: string;
-      mode: string;
-      cues: { startTime: number; endTime: number; text: string }[];
-      addCue(c: never): void;
-      removeCue(c: never): void;
-    }[] = [];
-    const list = Object.assign(new EventTarget(), {
-      [Symbol.iterator]: () => tracks[Symbol.iterator](),
-    });
-    Object.defineProperty(list, "length", { get: () => tracks.length });
-    const video = {
-      textTracks: new Proxy(list, {
-        get(t, k) {
-          if (typeof k === "string" && /^\d+$/.test(k)) return tracks[Number(k)];
-          const v: unknown = Reflect.get(t, k, t);
-          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
-        },
-      }),
-      addTextTrack(kind: string, label: string) {
-        const track = {
-          kind,
-          label,
-          mode: "disabled",
-          cues: [] as { startTime: number; endTime: number; text: string }[],
-          addCue(c: never) {
-            this.cues.push(c);
-          },
-          removeCue(c: never) {
-            this.cues.splice(this.cues.indexOf(c), 1);
-          },
-        };
-        tracks.push(track);
-        return track;
-      },
-    };
-    return { video: video as unknown as HTMLVideoElement, tracks, list };
-  }
+  const PLAYLIST =
+    "#EXTM3U\n#EXTINF:6.0,\nseg/0.m4s\n#EXTINF:4.5,\nseg/1.m4s\n#EXTINF:5.5,\nseg/2.m4s\n";
+  const ready = { previews: true, video_codec: "avc1.64001f" } as Ready;
 
   beforeEach(() => {
+    vi.stubGlobal("VTTCue", FakeVTTCue);
+    vi.stubGlobal("ManagedMediaSource", undefined);
+    vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
     vi.stubGlobal(
-      "VTTCue",
-      class {
-        constructor(
-          public startTime: number,
-          public endTime: number,
-          public text: string,
-        ) {}
-      },
+      "fetch",
+      vi.fn(async () => new Response(PLAYLIST)),
     );
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("gets one cue per segment and tells the skin, once and again", () => {
-    const { video, tracks, list } = fakeVideo();
-    const changed = vi.fn();
-    list.addEventListener("change", changed);
-    fillTrack(video, [0, 6, 10.5, 16]);
-    expect(tracks).toHaveLength(1);
-    expect(tracks[0]).toMatchObject({ kind: "metadata", label: "thumbnails", mode: "hidden" });
-    expect(tracks[0]?.cues.map((c) => [c.startTime, c.endTime, c.text])).toEqual([
+  it("has one cue per segment", () => {
+    expect(
+      segmentCues([0, 6, 10.5, 10.5, 16]).map((c) => [c.startTime, c.endTime, c.text]),
+    ).toEqual([
       [0, 6, "seekpreview:0"],
       [6, 10.5, "seekpreview:1"],
-      [10.5, 16, "seekpreview:2"],
+      [10.5, 16, "seekpreview:3"],
     ]);
-    expect(changed).toHaveBeenCalledTimes(1);
-    // Another source on the same element: the same track, the new cues.
-    fillTrack(video, [0, 5]);
+  });
+
+  it("is written when the player starts, and again after the player emptied it", async () => {
+    const { video, tracks } = fakeVideo();
+    const hook = renderHook(() => useSeekPreviews("abc", ready, video));
+    await waitFor(() => expect(hook.result.current).toBeDefined());
     expect(tracks).toHaveLength(1);
-    expect(tracks[0]?.cues).toHaveLength(1);
-    emptyTrack(video);
+    expect(tracks[0]).toMatchObject({ kind: "metadata", label: "thumbnails", mode: "hidden" });
+    expect(tracks[0]?.cues).toHaveLength(3);
+    // hls.js clears the cues of every text track when it loads a playlist (other sound, a recovery).
+    tracks[0]?.cues.splice(0);
+    act(() => void video.dispatchEvent(new Event("loadedmetadata")));
+    expect(tracks[0]?.cues.map((c) => c.text)).toEqual([
+      "seekpreview:0",
+      "seekpreview:1",
+      "seekpreview:2",
+    ]);
+    // The player gone: the cues go, and no later load brings them back.
+    hook.unmount();
     expect(tracks[0]?.cues).toHaveLength(0);
-    expect(changed).toHaveBeenCalledTimes(3);
+    video.dispatchEvent(new Event("loadedmetadata"));
+    expect(tracks[0]?.cues).toHaveLength(0);
   });
 });

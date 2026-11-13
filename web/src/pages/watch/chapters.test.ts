@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chapterAt, clock, shares, skippable, skipTarget, type Chapter } from "./chapters";
+import { chapterAt, clock, skippable, skipTarget, type Chapter } from "./chapters";
 
 const list: Chapter[] = [
   { start_ms: 0, end_ms: 60_000, title: "Recap", skip: "recap" },
@@ -36,13 +36,9 @@ describe("chapters", () => {
     );
   });
 
-  it("formats clocks and shares", () => {
+  it("formats clocks", () => {
     expect(clock(65)).toBe("1:05");
     expect(clock(3725)).toBe("1:02:05");
     expect(clock(-3)).toBe("0:00");
-    const s = shares(list, 3_300_000);
-    expect(s.reduce((a, b) => a + b, 0)).toBeCloseTo(100);
-    expect(shares(list, 0).length).toBe(4);
-    expect(shares([], 0)).toEqual([]);
   });
 });

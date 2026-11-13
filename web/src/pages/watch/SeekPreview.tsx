@@ -15,41 +15,19 @@ import {
 } from "react";
 import type { Ready } from "./codec";
 import { MediaDecoder, Previews, canPreview, cueSegment, cueText, loadStarts } from "./seekPreview";
+import { keepCues, scriptTrack } from "./tracks";
 
 const TRACK = "thumbnails";
 
-/** The film's thumbnails track, made once: a track added by script cannot be taken away again. */
-function thumbnailsTrack(video: HTMLVideoElement): TextTrack {
-  const had = Array.from(video.textTracks).find((t) => t.kind === "metadata" && t.label === TRACK);
-  const track = had ?? video.addTextTrack("metadata", TRACK);
-  // Hidden, not disabled: a disabled track has no cues to read.
-  track.mode = "hidden";
-  return track;
-}
-
-function clearCues(track: TextTrack) {
-  for (const cue of Array.from(track.cues ?? [])) track.removeCue(cue);
-}
-
-/** One cue per segment, then a `change` so the skin reads them: cues alone raise no event. */
-export function fillTrack(video: HTMLVideoElement, starts: readonly number[]) {
-  const track = thumbnailsTrack(video);
-  clearCues(track);
+/** One cue per segment that says which picture is the segment's. */
+export function segmentCues(starts: readonly number[]): VTTCue[] {
+  const cues: VTTCue[] = [];
   for (let n = 0; n + 1 < starts.length; n += 1) {
     const from = starts[n] ?? 0;
     const to = starts[n + 1] ?? from;
-    if (to > from) track.addCue(new VTTCue(from, to, cueText(n)));
+    if (to > from) cues.push(new VTTCue(from, to, cueText(n)));
   }
-  video.textTracks.dispatchEvent(new Event("change"));
-}
-
-export function emptyTrack(video: HTMLVideoElement) {
-  const track = Array.from(video.textTracks).find(
-    (t) => t.kind === "metadata" && t.label === TRACK,
-  );
-  if (!track) return;
-  clearCues(track);
-  video.textTracks.dispatchEvent(new Event("change"));
+  return cues;
 }
 
 /** Whether the pointer (or a dragging finger) is on the slider this element belongs to. */
@@ -123,17 +101,20 @@ export function useSeekPreviews(
     if (!able || !video) return;
     const p = new Previews(id, new MediaDecoder(ready.video_codec));
     const stop = new AbortController();
+    let drop = () => {};
     loadStarts(id, stop.signal)
       .then((starts) => {
         if (stop.signal.aborted) return;
-        fillTrack(video, starts);
+        // Kept, not written once: the player empties the track with every playlist it loads, and
+        // without cues the skin shows no picture (seen after a switch to the other sound track).
+        drop = keepCues(video, scriptTrack(video, "metadata", TRACK), segmentCues(starts));
         setPreviews(p);
       })
       // No playlist, no pictures: the seek bar works as it did.
       .catch(() => {});
     return () => {
       stop.abort();
-      emptyTrack(video);
+      drop();
       p.dispose();
       setPreviews((now) => (now === p ? null : now));
     };

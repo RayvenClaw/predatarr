@@ -1,9 +1,9 @@
 /**
  * predatarr's buttons in the skin's control bar (docs/specs/streaming.md §12.3): adding subtitles,
  * casting and the picture shader sit between its captions and settings buttons, drawn like them,
- * each opening a menu over the film drawn like the skin's own menus. Should a skin release move its
- * settings button, the buttons sit together above the bar's right end instead, so they never go out
- * of reach.
+ * each opening a menu over the film drawn like the skin's own menus. The chapter that plays (§39)
+ * sits after the seek bar. Should a skin release move its settings button, the buttons sit
+ * together above the bar's right end instead, so they never go out of reach.
  */
 import {
   createContext,
@@ -24,13 +24,19 @@ import s from "./Watch.module.css";
 
 /** The skin's settings button; our buttons go just before it. */
 const GEAR = ".video-controls-settings-button";
-/** Our buttons in the order they show, left to right. */
+/** The skin's seek bar with the times at its ends; the chapter that plays goes just after it. */
+const SEEK = ".video-time-slider-group";
+/** Our buttons before the settings button in the order they show, left to right. */
 export const BAR_SLOTS = ["subtitles", "cast", "shader"] as const;
-export type BarSlot = (typeof BAR_SLOTS)[number];
+export type BarSlot = (typeof BAR_SLOTS)[number] | "chapters";
 /** A player narrower than this shows a menu across its width. */
 const NARROW_PX = 480;
 /** Less room than this above the control bar opens a menu as a sheet. */
 const SHEET_BELOW_PX = 280;
+
+/** A menu is at most this wide (the style sheet's 24rem), and is not squeezed below the second. */
+const MENU_MAX_PX = 384;
+const MENU_MIN_PX = 256;
 
 const Slots = createContext<Partial<Record<BarSlot, HTMLElement>> | null>(null);
 
@@ -60,6 +66,15 @@ function useBarHost(
       host.append(slot);
       slots[name] = slot;
     }
+    // The chapter's place: after the seek bar, or first among our buttons when the skin has none.
+    const lead = document.createElement("span");
+    lead.className = s.barHost ?? "";
+    lead.dataset.slot = "chapters";
+    slots.chapters = lead;
+    const lost = () => {
+      const seek = root.querySelector(SEEK);
+      return seek ? lead.previousElementSibling !== seek : lead.parentElement !== host;
+    };
     let inBar: boolean | null = null;
     const place = () => {
       const gear = root.querySelector(GEAR);
@@ -70,6 +85,11 @@ function useBarHost(
       } else if (standIn.current && host.parentElement !== standIn.current) {
         standIn.current.append(host);
       }
+      if (lost()) {
+        const seek = root.querySelector(SEEK);
+        if (seek) seek.after(lead);
+        else host.prepend(lead);
+      }
       const now = !!gear;
       if (now !== inBar) {
         inBar = now;
@@ -79,12 +99,13 @@ function useBarHost(
     place();
     const watch = new MutationObserver(() => {
       const gear = root.querySelector(GEAR);
-      if (!host.isConnected || (gear ? host.nextElementSibling !== gear : inBar)) place();
+      if (!host.isConnected || (gear ? host.nextElementSibling !== gear : inBar) || lost()) place();
     });
     watch.observe(root, { childList: true, subtree: true });
     return () => {
       watch.disconnect();
       host.remove();
+      lead.remove();
     };
   }, [anchor, standIn]);
   return state;
@@ -124,8 +145,17 @@ function placeMenu(
   const bottom = r.bottom - b.top + gap;
   if (r.width < NARROW_PX)
     return { style: { left: gap, right: gap, bottom, maxHeight: room }, sheet: false };
+  // The menu ends where its button ends and grows to the left. A button too near the player's left
+  // edge for that (the chapter after a short seek bar) gets it from that edge instead.
+  const reach = b.right - r.left - gap;
+  if (reach < MENU_MIN_PX) return { style: { left: gap, bottom, maxHeight: room }, sheet: false };
   return {
-    style: { right: Math.max(gap, r.right - b.right), bottom, maxHeight: room },
+    style: {
+      right: Math.max(gap, r.right - b.right),
+      bottom,
+      maxHeight: room,
+      maxWidth: Math.min(MENU_MAX_PX, reach),
+    },
     sheet: false,
   };
 }
@@ -181,6 +211,11 @@ export function useBarMenu(onOpenChange: (open: boolean) => void, onOpen?: () =>
     (checked ?? menu.current?.querySelector<HTMLElement>(ITEMS) ?? menu.current)?.focus({
       preventScroll: true,
     });
+    // A long list (chapters) opens with the item in use in its middle: the focus above must not
+    // scroll, as that would move the page too.
+    const list = menu.current;
+    if (list && checked)
+      list.scrollTop = checked.offsetTop - (list.clientHeight - checked.offsetHeight) / 2;
   }, [open]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -223,6 +258,7 @@ export function BarButton({
   open,
   controls,
   on = false,
+  text,
   onClick,
   children,
 }: {
@@ -236,6 +272,8 @@ export function BarButton({
   controls: string;
   /** Drawn as switched on (a shader running, the film on a TV). */
   on?: boolean;
+  /** Words beside the icon (the chapter that plays); the button grows to hold them. */
+  text?: string;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -252,9 +290,11 @@ export function BarButton({
         aria-label={label}
         aria-description={description}
         data-on={on}
+        data-wide={text !== undefined}
         onClick={onClick}
       >
         {children}
+        {text !== undefined && <span className={s.barBtnText}>{text}</span>}
       </button>
       {!open && (
         <span className={s.barTip} aria-hidden="true">

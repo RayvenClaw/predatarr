@@ -2570,7 +2570,8 @@ with 38.2; there is no link to any such site in the player.
 MKV and MP4 files can carry chapters. They are read when the file is opened and sent in
 `StreamReady.chapters` as a list `{ start_ms, end_ms, title, skip }` (at most 500), on the playlist's
 timeline (shifted like subtitles). Nothing is added to the playlists: a JSON list is enough for the
-page, and a WebVTT chapters track would need a request per player.
+page, and a WebVTT chapters track would need a request per player. The page writes the list into a
+text track of the player itself (39.2).
 
 ### 39.1 Sources
 
@@ -2584,9 +2585,27 @@ Not read: the chapter segments of a `.xml` sidecar, DVD or Blu-ray chapter lists
 
 ### 39.2 What is shown
 
-- A strip above the control bar, cut at the chapter boundaries, the current chapter lit; a press seeks
-  to that chapter. The Video.js skin's own time slider is not touched.
-- A "Chapters" menu with every chapter and its start time.
+Chapters are part of the player's own controls, as on the large video sites (2026-11-13; before
+that a strip of our own lay above the control bar and a "Chapters" button in the player's corner,
+both beside the controls instead of in them).
+
+- **The seek bar is cut at the chapter boundaries**, and pointing at it (or dragging) names the
+  chapter there over the time, under the picture of §44. This is the Video.js skin's own chapter
+  support: it reads the first text track of the kind `chapters`. The page adds that track to the
+  video element (`addTextTrack`, mode `hidden`) with one cue per chapter, and says `change` on the
+  track list, since cues alone raise no event. A film with fewer than two chapters gets no track,
+  and its bar stays whole.
+- **hls.js empties every text track of the element** each time it loads a playlist
+  (`timeline-controller`, on `MANIFEST_LOADING`): on the first load, on a switch to another sound
+  track, on a recovery. So the cues are written again when the element reports `loadstart`,
+  `loadedmetadata` or `durationchange` and they are found gone (`tracks.ts`).
+- **The chapter that plays is named in the control bar**, in a button after the seek bar drawn
+  like the skin's buttons. A player narrower than 42rem (a phone) has no room for a name in its
+  bar: there the button stands over the bar's start, and comes and goes with the bar.
+- **That button opens the list**: every chapter with its start time, the one that plays ticked,
+  focused and scrolled into the middle of a long list. Choosing one seeks to its start. The list is
+  drawn like the other menus over the film (§12.3): above the button inside the player, or a sheet
+  on a player too short for it.
 - A **Skip intro**, **Skip recap** or **Skip credits** button while such a chapter plays. It seeks to the
   end of that chapter and hides in its last second. It is a fixed list of words matched whole against
   the lower-cased title: recap (`recap`, `previously`), intro (`intro`, `opening`, `op`, `op1`..`op99`),
@@ -2603,8 +2622,16 @@ Not read: the chapter segments of a `.xml` sidecar, DVD or Blu-ray chapter lists
 
 `remux::chapters` (words, limits, ordering, the skip rules), `remux::mkv` (a fixture made with ffmpeg
 and a hand-built EBML with nested, hidden, disabled atoms and two editions), `remux::mp4` (the same fixture as `chpl`
-and as a chapter track, each alone), `stream::session` (chapters reach the ready info, none in the diagnostics), web (`chapters.test.ts`).
-Fixtures: `tests/fixtures/chapters/gen.sh`. Not run in a real browser: the strip's layout over the skin.
+and as a chapter track, each alone), `stream::session` (chapters reach the ready info, none in the diagnostics), web (`chapters.test.ts`,
+`Chapters.test.tsx`, `tracks.test.ts`).
+Fixtures: `tests/fixtures/chapters/gen.sh`.
+
+In Chromium, without a server (`web/e2e-mocked/chapters.audit.ts`, a wide player and a phone, under
+the server's Content-Security-Policy, real playlists whose segments never answer): the parts of the
+seek bar, the name over the pointer, where the button stands, the list and a seek from it, and the
+chapters after hls.js emptied the track for another sound track's playlist. Not verified: a real
+film from a real server, Firefox, Safari (which plays HLS without hls.js on an iPhone) and a real
+phone's touch.
 
 ## 40. VP9, Vorbis, ZIP and disc images
 
@@ -2892,6 +2919,11 @@ the picture of the moment under the pointer.
   its own buffer. A picture made by the server was rejected above. WebCodecs was rejected for now:
   it needs the codec's configuration cut out of the sample entry per codec, and it decodes exactly
   what Media Source decodes.
+- **The cues are kept, not written once** (2026-11-13, `tracks.ts` `keepCues`, shared with the
+  chapters of §39). hls.js empties every text track of the element when it loads a playlist, so
+  after a switch to another sound track or a recovery the thumbnails track had no cue and the skin
+  showed no picture for the rest of the film. They are written again when the element starts on a
+  source and they are found gone.
 - No setting: a preview happens only on a rested pointer and costs one article in the common
   formats.
 
@@ -2937,6 +2969,8 @@ while the server counted the previews as served. The same film as H.264 with B-f
 chrome`) failed at the first picture, "seeked" never came. With the stream ended after the picture
 all 30 checks pass in Chrome for Matroska and MP4, the AV1 film still passes in the image's Chromium,
 and Firefox of the image shows the H.264 pictures too (it did before: its decoder does not wait).
+The same day, the two-sound film of the demo in Chromium: 2 cues before a switch to the other sound
+track and none after it; with the cues kept, 2 after it (`player.cjs` checks that now).
 
 Not verified: a real provider (how long a picture takes there, and that the film's buffer does not
 suffer on a slow line); HEVC in a browser (no browser in a container decodes it; the decoder is the

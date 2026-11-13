@@ -16,7 +16,7 @@ async function main() {
   const login = await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
   console.log("login", login.status());
   await page.goto("/indexers/search");
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByRole("button", { name: /Play Demo.Film.2020.1080p.WEB.AV1-FLAC/ }).waitFor({ timeout: 20000 });
   await page.screenshot({ path: shots("1-search") });
@@ -62,7 +62,7 @@ async function main() {
   console.log("stream after leaving:", gone.status());
 
   // The H.264 release: Chromium has no H.264 decoder, so the page must say so, not show a black player.
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByRole("button", { name: /Play Demo.Film.2020.1080p.WEB.H264-AAC/ }).click();
   await page.waitForURL(/\/watch\//, { timeout: 20000 });

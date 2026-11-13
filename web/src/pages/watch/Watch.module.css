@@ -376,44 +376,68 @@ dialog .password {
   background-color: var(--cue-bg, rgb(0 0 0 / 0.8));
 }
 
-/* Chapters (docs/specs/streaming.md §39): a thin strip above the skin's control bar. */
-.chapterStrip {
-  position: absolute;
-  left: var(--sp-3);
-  right: var(--sp-3);
-  bottom: 5.5rem;
-  z-index: 30;
-  display: flex;
-  gap: 2px;
-  height: 0.75rem;
-  transition:
-    opacity 0.2s,
-    visibility 0.2s;
+/* Chapters (docs/specs/streaming.md §39). The seek bar's parts and the name over the pointer are
+   the skin's; ours is the chapter that plays, a button after the seek bar holding its name. */
+.barBtn[data-wide="true"] {
+  grid-auto-flow: column;
+  gap: 0.375rem;
+  width: auto;
+  max-width: 14rem;
+  padding-inline: 0.5625rem 0.75rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
 }
 
-.chapterStrip[data-visible="false"] {
-  opacity: 0;
-  visibility: hidden;
+.barBtnText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.25);
 }
 
-.chapterPart {
-  min-width: 4px;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: rgb(255 255 255 / 0.35);
-  cursor: pointer;
+/* A player too narrow to give its bar's room to a name: the chapter stands over the bar's start,
+   drawn like the bar, and goes and comes with it. */
+@container media-root (width < 42rem) {
+  [data-slot="chapters"] > .barSlot {
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    left: 0;
+    max-width: 100%;
+    border-radius: var(--media-control-radius, 99px);
+    background: var(--media-popover, rgb(0 0 0 / 0.65));
+    box-shadow: 0 0 0 1px var(--media-border, rgb(255 255 255 / 0.1));
+    color: var(--media-popover-foreground, #fff);
+  }
+
+  [data-slot="chapters"] > .barSlot .barBtn {
+    max-width: min(16rem, 100%);
+  }
 }
 
-.chapterPart:hover,
-.chapterPart[data-current="true"] {
-  background: var(--accent);
+.barItem[data-chapter] {
+  grid-template-columns: auto minmax(0, 1fr) 1rem;
 }
 
-.chapterPart:focus-visible {
-  outline: 2px solid #fff;
-  outline-offset: 2px;
+.barItem[data-chapter] .barItemName {
+  grid-column: 2;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.barItem[data-chapter] .barCheck {
+  grid-column: 3;
+}
+
+.chapterStart {
+  color: rgb(255 255 255 / 0.7);
+  font-variant-numeric: tabular-nums;
+}
+
+.barItem:hover .chapterStart,
+.barItem:focus-visible .chapterStart {
+  color: inherit;
 }
 
 .skipBtn {

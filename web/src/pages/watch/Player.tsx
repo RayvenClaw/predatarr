@@ -169,6 +169,7 @@ export function Player({
             onShader={pickShader}
             shaderNote={shaderNote}
             recovery={status}
+            video={video}
           />
         </VideoSkin>
       </VideoPlayer>

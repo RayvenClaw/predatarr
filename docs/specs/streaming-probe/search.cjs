@@ -27,7 +27,7 @@ async function newPage(browser, viewport) {
 
 async function search(page) {
   await page.goto("/indexers/search");
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByText(new RegExp(`${TOTAL} releases`)).first().waitFor({ timeout: 30000 });
 }

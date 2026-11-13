@@ -32,7 +32,7 @@ const showing = (page, text) => page.waitForFunction((want) => [...document.quer
   await page.addInitScript(() => { window.__viol = []; document.addEventListener("securitypolicyviolation", (e) => window.__viol.push(e.violatedDirective)); });
   await ctx.request.post("/api/v1/auth/login", { data: { username: "admin", password: "demo-password-123" }, headers: { Origin: BASE } });
   await page.goto("/indexers/search");
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByRole("button", { name: FILM }).click();
   await page.waitForURL(/\/watch\//, { timeout: 20000 });

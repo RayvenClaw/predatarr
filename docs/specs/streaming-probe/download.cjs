@@ -31,7 +31,7 @@ const check = (ok, what, extra) => {
     headers: { Origin: BASE },
   });
   await page.goto("/indexers/search");
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByRole("button", { name: DUAL }).waitFor({ timeout: 20000 });
   await page.getByRole("button", { name: DUAL }).click();

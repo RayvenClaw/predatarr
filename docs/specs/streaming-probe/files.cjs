@@ -19,7 +19,7 @@ const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, ext
 
   const start = async (title) => {
     await page.goto("/indexers/search");
-    await page.getByPlaceholder("Title, release name, anything…").fill("Demo");
+    await page.getByPlaceholder("Search your indexers").fill("Demo");
     await page.getByRole("button", { name: "Search" }).first().click();
     await page.getByRole("button", { name: new RegExp("Play " + title.replace(/\./g, "\\.")) }).click();
     await page.waitForURL(/\/watch\//, { timeout: 20000 });

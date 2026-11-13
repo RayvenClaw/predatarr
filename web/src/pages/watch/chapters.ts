@@ -1,6 +1,5 @@
 /**
- * Chapters of the film (docs/specs/streaming.md §39): which one plays, where the bar is cut, and
- * the button that skips an intro, a recap or the credits. The server names those chapters (`skip`);
+ * Chapters of the film (docs/specs/streaming.md §39): which one plays and the button that skips an intro, a recap or the credits. The server names those chapters (`skip`);
  * nothing here reads the titles for meaning.
  */
 import type { Schemas } from "../../api/client";
@@ -45,11 +44,4 @@ export function clock(seconds: number): string {
   const m = Math.floor((s % 3600) / 60);
   const r = String(s % 60).padStart(2, "0");
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
-}
-
-/** Each chapter's share of the film, in percent, for the strip's segments. */
-export function shares(list: readonly Chapter[], durationMs: number): number[] {
-  const total = durationMs > 0 ? durationMs : (list[list.length - 1]?.end_ms ?? 0);
-  if (total <= 0) return list.map(() => 0);
-  return list.map((c) => (Math.max(0, c.end_ms - c.start_ms) / total) * 100);
 }

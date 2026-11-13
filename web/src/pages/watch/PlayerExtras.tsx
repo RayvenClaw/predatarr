@@ -1,6 +1,6 @@
 /**
  * What predatarr adds inside the Video.js skin (docs/specs/streaming.md §12.3): the buttons in its
- * control bar (adding subtitles, casting, the picture shader), the track menus, "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
+ * control bar (the chapters, adding subtitles, casting, the picture shader), the track menus, "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
  * back after an audio switch. Everything here reads and drives the player through its store.
  */
 import {
@@ -17,8 +17,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { BarProvider } from "./BarControls";
 import { audioLabel, type Ready } from "./codec";
 import { CastMenu } from "./Cast";
-import { ChapterStrip, SkipButton } from "./Chapters";
-import { chapterAt, clock } from "./chapters";
+import { ChapterMenu, SkipButton, useChapterTrack } from "./Chapters";
 import { Pictures } from "./Pictures";
 import { SubtitleFiles } from "./SubtitleFiles";
 import { addedHere } from "./subtitleFiles";
@@ -154,6 +153,7 @@ export function PlayerExtras({
   onShader,
   shaderNote,
   recovery = "ok",
+  video = null,
 }: {
   /** The stream, for its image subtitles. */
   id: string;
@@ -176,6 +176,8 @@ export function PlayerExtras({
   shaderNote?: string | null;
   /** Whether the player is getting back on its feet after an error (§12.8), or gave up. */
   recovery?: Status;
+  /** The element playing the film, for the chapters the skin reads from it. */
+  video?: HTMLVideoElement | null;
 }) {
   const time = usePlayer(selectTime);
   const playback = usePlayer(selectPlayback);
@@ -368,7 +370,7 @@ export function PlayerExtras({
   const seek = time?.seek;
   const goTo = (seconds: number) => void seek?.(seconds);
   const chapters = ready.chapters ?? [];
-  const chapterNow = chapterAt(chapters, at);
+  useChapterTrack(video, chapters);
   const pictureItems: Item[] = [
     { index: OFF, label: "Off" },
     ...ready.image_subtitles.map((t) => ({
@@ -386,15 +388,6 @@ export function PlayerExtras({
           aspect={ready.width > 0 && ready.height > 0 ? ready.width / ready.height : 16 / 9}
         />
       )}
-      {chapters.length > 1 && (
-        <ChapterStrip
-          chapters={chapters}
-          at={at}
-          durationMs={duration * 1000 || ready.duration_ms}
-          visible={visible}
-          onSeek={goTo}
-        />
-      )}
       <SkipButton chapters={chapters} at={at} onSeek={goTo} />
       <div className={s.menus}>
         {ready.image_subtitles.length > 0 && (
@@ -406,23 +399,6 @@ export function PlayerExtras({
             visible={visible}
             onPick={setPicture}
             onOpenChange={setPicturesOpen}
-          />
-        )}
-        {chapters.length > 1 && (
-          <TrackMenu
-            label="Chapters"
-            button="Chapters"
-            items={chapters.map((c, i) => ({
-              index: i,
-              label: `${clock(c.start_ms / 1000)}  ${c.title}`,
-            }))}
-            current={chapterNow}
-            visible={visible}
-            onPick={(i) => {
-              const c = chapters[i];
-              if (c) goTo(c.start_ms / 1000);
-            }}
-            onOpenChange={setChaptersOpen}
           />
         )}
         {ready.audio.length > 1 && (
@@ -446,6 +422,9 @@ export function PlayerExtras({
       </div>
       {/* In the skin's control bar, beside its captions and settings buttons. */}
       <BarProvider visible={visible}>
+        {chapters.length > 1 && (
+          <ChapterMenu chapters={chapters} at={at} onSeek={goTo} onOpenChange={setChaptersOpen} />
+        )}
         <SubtitleFiles id={id} libraryId={libraryId} onOpenChange={setFilesOpen} />
         <CastMenu id={id} audio={audio} at={at} onRemote={onRemote} onOpenChange={setCastOpen} />
         {onShader && (

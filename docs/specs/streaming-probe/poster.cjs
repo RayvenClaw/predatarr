@@ -22,7 +22,7 @@ const loaded = (img) => img.evaluate((e) => new Promise((done) => { const end = 
 
   // A release not saved yet: stopping does not ask, the paused player offers the frame.
   await page.goto("/indexers/search");
-  await page.getByPlaceholder("Title, release name, anything…").fill("Demo Film");
+  await page.getByPlaceholder("Search your indexers").fill("Demo Film");
   await page.getByRole("button", { name: "Search" }).first().click();
   await page.getByRole("button", { name: FILM }).click();
   await page.waitForURL(/\/watch\//, { timeout: 20000 });

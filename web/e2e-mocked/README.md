@@ -18,6 +18,11 @@ Kept out of `e2e/` because the CI `ui` run there needs the real stack. Not run i
 a canvas stream as its video, under the CSP read from `src/http/mod.rs`. Its screenshots go to
 `$SHOTS`.
 
+`chapters.audit.ts` checks the watch page's chapters (docs/specs/streaming.md §39) in the skin's own
+controls: the seek bar cut at the chapter boundaries, the name over the pointer, the chapter that
+plays in the control bar and its list, and that they survive hls.js emptying the text tracks for
+another playlist. Its playlists are real and their segments never answer.
+
 `search.audit.ts` runs one manual search from the start to its filters at 390, 320 and 1280 px:
 a phone gets each release as a card inside the screen's width with a sort menu, folded indexer
 progress and a button that closes the filters; a desktop keeps the table. Screenshots go to `$SHOTS`.
