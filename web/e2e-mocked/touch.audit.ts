@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mount, overflow, setTheme } from "./harness";
+import { layoutProblems, mount, overflow, setTheme } from "./harness";
 
 // A phone's fingers: on a touch screen every control of every page is at least 40px high (44px
 // for the full-size ones), a tick box at least 22px, and the page links sit in a bar at the
@@ -102,6 +102,59 @@ test.describe("touch", () => {
     expect(out).toEqual([]);
   });
 
+  test("what a button opens is large enough too: menus, dialogs, drawers", async ({ page }) => {
+    test.setTimeout(600_000);
+    await setTheme(page, "light");
+    await mount(page, {});
+    const out: string[] = [];
+    let opened = 0;
+    const layers = page.locator("dialog[open], [role=dialog], [role=alertdialog], [role=menu]");
+    for (const route of ROUTES) {
+      await page.goto(route);
+      await page.waitForTimeout(1000);
+      // Buttons that say they open something, and those named like it ("Add…", "+ New", "Edit").
+      const openers = page.locator(
+        "main button[aria-haspopup], header button, nav[aria-label='Quick links'] button",
+      );
+      const named = page
+        .locator("main button:not([aria-haspopup])")
+        .filter({ hasText: /^(\+|Add|New|Edit|Create|Change|Rename|More filters|Move|Send)|…$/ });
+      for (const group of [openers, named]) {
+        const n = Math.min(await group.count(), 12);
+        for (let i = 0; i < n; i++) {
+          const b = group.nth(i);
+          if (!(await b.isVisible().catch(() => false)) || !(await b.isEnabled())) continue;
+          const name = ((await b.getAttribute("aria-label")) ?? (await b.innerText())).slice(0, 30);
+          const before = await layers.count();
+          await b.click({ timeout: 2000 }).catch(() => {});
+          await page.waitForTimeout(250);
+          if ((await layers.count()) > before) {
+            opened++;
+            for (const p of await page.evaluate(smallControls))
+              out.push(`${route} > ${name}: ${p}`);
+            // Nothing a layer holds lies past the screen's edge.
+            const wide = await layers.last().evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              return r.right > innerWidth + 1 || r.left < -1 || r.bottom > innerHeight + 1;
+            });
+            if (wide) out.push(`${route} > ${name}: opens past the screen's edge`);
+            if (process.env.OPENED)
+              await page.screenshot({
+                path: `${process.env.SHOTS}/open-${route.replace(/[^a-z0-9]+/gi, "_")}-${i}-${name.replace(/[^a-z0-9]+/gi, "_")}.png`,
+              });
+          }
+          // Back to the page as it was: a click may have navigated or changed it.
+          await page.goto(route);
+          await page.waitForTimeout(400);
+        }
+      }
+    }
+    const unique = [...new Set(out.map((l) => l.replace(/^[^>]*> [^:]*: /, "")))];
+    if (out.length) console.log(out.join("\n"));
+    expect(unique).toEqual([]);
+    expect(opened).toBeGreaterThan(40);
+  });
+
   test("the bottom bar holds the page links and the menu, clear of the page", async ({ page }) => {
     await setTheme(page, "light");
     await mount(page, {});
@@ -151,6 +204,97 @@ test.describe("touch", () => {
   });
 });
 
+test.describe("small phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 568 } });
+
+  test("every page fits a 320 px screen with its larger controls", async ({ page }) => {
+    test.setTimeout(300_000);
+    await mount(page, {});
+    const out: string[] = [];
+    for (const route of ROUTES) {
+      await page.goto(route);
+      await page.waitForTimeout(1000);
+      const o = await overflow(page);
+      if (o > 0) out.push(`${route}: page overflow ${o}px`);
+      for (const p of await layoutProblems(page, true))
+        if (/^(off-screen|clipped)/.test(p)) out.push(`${route}: ${p}`);
+    }
+    if (out.length) console.log(out.join("\n"));
+    expect(out).toEqual([]);
+  });
+
+  test("signing in: fields and button are finger-sized and fit", async ({ page }) => {
+    await mount(page, { "GET /auth/me": { __status: 401 } });
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: /^Sign in$/ })).toBeVisible();
+    expect(await page.evaluate(smallControls)).toEqual([]);
+    expect(await overflow(page)).toBe(0);
+  });
+});
+
+test.describe("phone pages", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("findings: the filter buttons share one row, and a menu opens whole from it", async ({
+    page,
+  }) => {
+    await mount(page, {});
+    await page.goto("/findings");
+    const names = [/^Status/, /^Problem/, /^Hunt state/, /^Instance/, /^More filters/];
+    const tops: number[] = [];
+    for (const name of names) {
+      const b = page.getByRole("toolbar", { name: "Filters" }).getByRole("button", { name });
+      await expect(b).toBeAttached();
+      tops.push(Math.round(await b.evaluate((el) => el.getBoundingClientRect().top)));
+    }
+    expect(new Set(tops).size).toBe(1);
+    expect(await overflow(page)).toBe(0);
+    // The last button is reached by swiping the row; its menu is not cut by the row it opens from.
+    const last = page.getByRole("button", { name: /^Instance/ });
+    await last.scrollIntoViewIfNeeded();
+    await last.click();
+    const item = page.getByRole("menuitemradio").last();
+    await expect(item).toBeVisible();
+    const hit = await item.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    });
+    expect(hit).toBe(true);
+  });
+
+  test("a long dialog keeps its buttons in reach, at its lower edge", async ({ page }) => {
+    await mount(page, {});
+    await page.goto("/indexers");
+    await page
+      .getByRole("button", { name: /Add indexer/ })
+      .first()
+      .click();
+    const dialog = page.getByRole("dialog");
+    const save = dialog.getByRole("button", { name: "Save" });
+    // The form is longer than the screen, and Save shows without scrolling to its end.
+    expect(await dialog.evaluate((d) => d.scrollHeight > d.clientHeight + 100)).toBe(true);
+    await expect(save).toBeInViewport({ ratio: 1 });
+    const gap = async () =>
+      Math.round(
+        (await dialog.evaluate((d) => d.getBoundingClientRect().bottom)) -
+          (await save.evaluate((b) => b.getBoundingClientRect().bottom)),
+      );
+    const before = await gap();
+    await dialog.evaluate((d) => d.scrollTo(0, d.scrollHeight));
+    // Scrolled to the end the row stands where it stood: flush with the dialog, no jump.
+    expect(await gap()).toBe(before);
+    expect(before).toBeLessThanOrEqual(20);
+  });
+
+  test("watch: what is known about the stream starts folded", async ({ page }) => {
+    await mount(page, {});
+    await page.goto("/watch/abc");
+    const about = page.locator("details", { hasText: "About this stream" });
+    await expect(about).toBeVisible();
+    expect(await about.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
+  });
+});
+
 test.describe("phone cards", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
@@ -158,13 +302,15 @@ test.describe("phone cards", () => {
     page,
   }) => {
     await mount(page, {});
-    for (const route of ["/indexers/stats", "/history", "/smart-indexing/stats"]) {
+    for (const route of ["/indexers/stats", "/history", "/smart-indexing/stats", "/streams"]) {
       await page.goto(route);
       await expect(page.locator("td[class*=num][data-label]").first()).toBeVisible();
       const found = await page.evaluate(() => {
         // CSS Modules name the class "_num_<hash>".
         const isNum = (el: Element) => /(^|[\s_])num(_|\s|$)/.test(el.className);
         let pairs = 0;
+        let ragged = 0;
+        let lone = 0;
         const pushed: string[] = [];
         for (const row of document.querySelectorAll("table tbody tr")) {
           const nums = [...row.querySelectorAll<HTMLElement>("td[data-label]")].filter(
@@ -173,8 +319,21 @@ test.describe("phone cards", () => {
           for (let i = 1; i < nums.length; i++) {
             const a = nums[i - 1]!.getBoundingClientRect();
             const b = nums[i]!.getBoundingClientRect();
-            if (Math.abs(a.top - b.top) < 1 && b.left > a.left + 50) pairs++;
+            if (Math.abs(a.top - b.top) < 1 && b.left > a.left + 50) {
+              pairs++;
+              // The second figure starts where the values of the label-and-value rows start.
+              const plain = [...row.querySelectorAll<HTMLElement>("td[data-label]")].find(
+                (c) => !isNum(c) && !/cellLong/.test(c.className) && c.offsetHeight > 0,
+              );
+              const value =
+                plain &&
+                plain.getBoundingClientRect().left +
+                  parseFloat(getComputedStyle(plain).paddingLeft);
+              if (value !== undefined && Math.abs(b.left - value) > 2) ragged++;
+            }
           }
+          // A figure with no figure beside it is a row of label and value, not half a pair.
+          if (nums.length === 1 && getComputedStyle(nums[0]!).display === "inline-block") lone++;
           // A cell after a figure starts at the card's edge, as the cells before it do.
           const left = row.getBoundingClientRect().left;
           for (const cell of row.querySelectorAll<HTMLElement>("td")) {
@@ -187,10 +346,11 @@ test.describe("phone cards", () => {
               pushed.push((cell.textContent ?? "").trim().slice(0, 30));
           }
         }
-        return { pairs, pushed };
+        return { pairs, pushed, ragged, lone };
       });
       expect(found.pairs, route).toBeGreaterThan(0);
       expect(found.pushed, route).toEqual([]);
+      expect([found.ragged, found.lone], route).toEqual([0, 0]);
     }
   });
 
@@ -227,4 +387,9 @@ test("a wide screen has no bottom bar", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Quick links" })).toHaveCount(0);
+  // And it has room for what a phone folds or lines up in one row.
+  await page.goto("/watch/abc");
+  const about = page.locator("details", { hasText: "About this stream" });
+  await expect(about).toBeVisible();
+  expect(await about.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(true);
 });

@@ -1,5 +1,5 @@
 /** The list of steps and what is known about the file (docs/specs/streaming.md §19). */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   formatBytes,
   formatCount,
@@ -65,6 +65,9 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 
 /** Everything known about the stream so far: it fills up as the steps finish. */
 export function StreamDetails({ info }: { info: StreamInfo }) {
+  // Open on a wide screen. On a phone its twenty lines would push the page's controls a screen
+  // down, so it starts folded there; after that the viewer's own toggling stands.
+  const [open] = useState(() => !window.matchMedia("(max-width: 767px)").matches);
   const p = info.progress;
   const r = info.ready;
   if (!p.nzb && !p.file && p.providers.length === 0) return null;
@@ -72,7 +75,7 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
   // The file's own tracks: one the server converted lists under the track it came from.
   const sources = r?.audio.filter((a) => a.converted_from == null) ?? [];
   return (
-    <details className={s.panel} open>
+    <details className={s.panel} open={open}>
       <summary>About this stream</summary>
       <dl className={s.facts}>
         {info.file_name && <Fact label="File">{info.file_name}</Fact>}

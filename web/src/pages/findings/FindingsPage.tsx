@@ -870,39 +870,42 @@ export function FindingsPage() {
           value={filters.q}
           onChange={(q) => update({ ...filters, q }, true)}
         />
-        <CheckMenu
-          label="Status"
-          options={STATUSES}
-          labels={STATUS_LABEL}
-          value={filters.status}
-          counts={facets.data?.status}
-          onChange={(status) => update({ ...filters, status })}
-        />
-        <CheckMenu
-          label="Problem"
-          options={KINDS}
-          labels={KIND_LABEL}
-          value={filters.kind}
-          counts={facets.data?.kind}
-          onChange={(kind) => update({ ...filters, kind })}
-        />
-        <CheckMenu
-          label="Hunt state"
-          options={HUNT_STATES}
-          labels={HUNT_STATE_LABEL}
-          value={filters.hunt_state}
-          onChange={(hunt_state) => update({ ...filters, hunt_state })}
-        />
-        <InstanceMenu
-          value={filters.instance}
-          counts={facets.data?.instance}
-          onChange={(instance) => update({ ...filters, instance, series: null })}
-        />
-        <MoreFilters
-          filters={filters}
-          blockedCount={facets.data?.blocked}
-          onChange={(f) => update(f)}
-        />
+        {/* One row a phone swipes sideways; on a wide screen the buttons are the toolbar's own. */}
+        <div className={s.filterRow}>
+          <CheckMenu
+            label="Status"
+            options={STATUSES}
+            labels={STATUS_LABEL}
+            value={filters.status}
+            counts={facets.data?.status}
+            onChange={(status) => update({ ...filters, status })}
+          />
+          <CheckMenu
+            label="Problem"
+            options={KINDS}
+            labels={KIND_LABEL}
+            value={filters.kind}
+            counts={facets.data?.kind}
+            onChange={(kind) => update({ ...filters, kind })}
+          />
+          <CheckMenu
+            label="Hunt state"
+            options={HUNT_STATES}
+            labels={HUNT_STATE_LABEL}
+            value={filters.hunt_state}
+            onChange={(hunt_state) => update({ ...filters, hunt_state })}
+          />
+          <InstanceMenu
+            value={filters.instance}
+            counts={facets.data?.instance}
+            onChange={(instance) => update({ ...filters, instance, series: null })}
+          />
+          <MoreFilters
+            filters={filters}
+            blockedCount={facets.data?.blocked}
+            onChange={(f) => update(f)}
+          />
+        </div>
         <div className={ui.toolbarEnd}>
           <label className={ui.inline}>
             <span>Sort</span>

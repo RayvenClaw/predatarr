@@ -25,6 +25,9 @@ progress and a button that closes the filters; a desktop keeps the table. Screen
 `touch.audit.ts` holds a phone to what a finger needs: on every page a control is at least 40 px
 high on a touch screen, a tick box 22 px and a link that stands by itself 32 px; the bottom bar
 holds the page links and the menu and nothing lies under it; a card's figures stand two to a row.
+It also presses every button that opens a menu, dialog or drawer on each of those pages and
+measures what opened (about four minutes), and checks the phone's Findings filter row, a long
+dialog's buttons and the watch page's folded details.
 
 A phone scene's picture is taken with the window grown to the page's height: Chromium's own
 full-page capture drops the touch emulation and showed a mouse's control sizes.

@@ -366,8 +366,8 @@
   }
 
   .main {
-    padding: var(--sp-4) max(var(--sp-3), env(safe-area-inset-right, 0px))
-      calc(var(--sp-5) + var(--dock-h)) max(var(--sp-3), env(safe-area-inset-left, 0px));
+    padding: var(--sp-4) max(var(--page-x), env(safe-area-inset-right, 0px))
+      calc(var(--sp-5) + var(--dock-h)) max(var(--page-x), env(safe-area-inset-left, 0px));
   }
 
   .fill {

@@ -678,6 +678,11 @@ span.toggle {
     min-height: 2.5rem;
   }
 
+  /* An entry's buttons stand a finger's slip apart. */
+  .actionButtons {
+    gap: var(--sp-2);
+  }
+
   .treeHint {
     display: none;
   }

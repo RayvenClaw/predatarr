@@ -639,6 +639,24 @@ textarea.input {
   }
 }
 
+/* A phone: a form longer than the screen keeps its buttons at the dialog's lower edge, in reach
+   without scrolling to the end of it. The row covers the dialog's own padding there. */
+@media (max-width: 767px) {
+  .dialog:has(> .dialogFooter) {
+    padding-bottom: 0;
+  }
+
+  .dialog > .dialogFooter {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-inline: calc(-1 * var(--pad-x));
+    padding: var(--sp-3) var(--pad-x) var(--pad-x);
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+}
+
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -799,15 +817,19 @@ textarea.input {
 
   /* Figures are short: two share a row, each under its label. One to a row, a card of nine
      numbers ran nine rows down the screen with its right half empty. */
-  .table.tableCards td.num[data-label] {
+  /* As wide as the label column of the rows around them, so the second figure of a pair starts
+     where those rows' values start: one edge down the card, not two. A figure with no figure
+     beside it stays a row of label and value like any other cell. */
+  .table.tableCards td.num[data-label]:is(:has(+ td.num[data-label]), td.num[data-label] + *) {
     display: inline-block;
-    width: 50%;
+    width: min(8.5rem, 50%);
     padding: var(--sp-1) var(--sp-2) var(--sp-1) 0;
     vertical-align: top;
     white-space: normal;
   }
 
-  .table.tableCards td.num[data-label]::before {
+  .table.tableCards
+    td.num[data-label]:is(:has(+ td.num[data-label]), td.num[data-label] + *)::before {
     display: block;
     float: none;
     width: auto;
@@ -1101,9 +1123,10 @@ textarea.input {
     margin-inline-start: calc(-1 * var(--sp-3));
   }
 
+  /* Padded to 44px, not stretched to it: a label of two lines keeps the same air above and
+     below as one of a single line. */
   .check {
-    align-items: center;
-    min-height: var(--control-h);
+    padding-block: 0.6875rem;
   }
 
   .check input,
@@ -1111,6 +1134,12 @@ textarea.input {
     width: 1.375rem;
     height: 1.375rem;
     margin: 0;
+  }
+
+  /* A small button inside a sentence keeps its 40px to press but not to lay out: taking its full
+     height, it pushed the sentence's lines apart around it. */
+  :is(p, span):not(.ghostRow) > .ghost.sm {
+    margin-block: -0.625rem;
   }
 
   /* The taller row's lower half is air: its explanation moves up into it, next to its label. */

@@ -771,3 +771,37 @@
     height: 1.25rem;
   }
 }
+
+/* The filter buttons are the toolbar's own items on a wide screen. */
+.filterRow {
+  display: contents;
+}
+
+/* A phone: wrapped, the five buttons took three rows above the list. They stand in one row that
+   swipes sideways, shaded at the side with more. Not the fading mask of tab strips: a mask would
+   also cut the menus, which open from inside this row. */
+@media (max-width: 639px) {
+  .filterRow {
+    display: flex;
+    flex: 1 0 100%;
+    gap: var(--sp-2);
+    min-width: 0;
+    /* Room for a focus ring, which the scrolling row would clip. It runs out to the screen's
+       right edge, so a button cut there reads as "more this way". */
+    margin: -3px calc(-1 * var(--page-x)) -3px -3px;
+    padding: 3px var(--page-x) 3px 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background:
+      linear-gradient(to right, var(--bg) 30%, transparent) left center / 2rem 100% no-repeat local,
+      linear-gradient(to left, var(--bg) 30%, transparent) right center / 2rem 100% no-repeat local,
+      linear-gradient(to right, color-mix(in srgb, var(--text) 16%, transparent), transparent) left
+        center / 0.75rem 100% no-repeat scroll,
+      linear-gradient(to left, color-mix(in srgb, var(--text) 16%, transparent), transparent) right
+        center / 0.75rem 100% no-repeat scroll;
+  }
+
+  .filterRow > * {
+    flex: none;
+  }
+}

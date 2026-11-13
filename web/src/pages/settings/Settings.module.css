@@ -195,6 +195,19 @@ p + .actions {
   }
 }
 
+/* The smallest phones: beside its label a value had 110px, less than a button's words need. The
+   value goes under its label. */
+@media (max-width: 359px) {
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .facts dd {
+    margin-bottom: var(--sp-2);
+  }
+}
+
 .facts dt {
   color: var(--text-muted);
 }

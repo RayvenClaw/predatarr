@@ -400,10 +400,15 @@ test("edit an instance on a phone: the dialog's buttons fill their rows", async 
   const dialog = page.getByRole("dialog");
   const save = dialog.getByRole("button", { name: "Save instance" });
   await expect(save).toBeVisible();
-  const [b, row] = await save.evaluate((el) => [
-    el.getBoundingClientRect().width,
-    el.parentElement!.getBoundingClientRect().width,
-  ]);
+  // The row's own width is what its padding leaves: on a phone the footer is padded like the
+  // dialog, whose lower edge it covers.
+  const [b, row] = await save.evaluate((el) => {
+    const cs = getComputedStyle(el.parentElement!);
+    return [
+      el.getBoundingClientRect().width,
+      el.parentElement!.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+    ];
+  });
   // Alone on its row it spans it; sharing a row it takes its share. Never a stub at one end.
   const tops = await dialog
     .locator("[class*=dialogFooter] > *")

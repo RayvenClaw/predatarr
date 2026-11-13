@@ -93,6 +93,8 @@
     --topbar-h: calc(var(--control-h) + 2 * var(--sp-2) + 1px + env(safe-area-inset-top, 0px));
     --dock-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
     --pad-x: var(--sp-4);
+    /* The page's own side margin (Shell.module.css), for what runs out to the screen's edges. */
+    --page-x: var(--sp-3);
   }
 }
 

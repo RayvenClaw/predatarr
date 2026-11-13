@@ -123,6 +123,19 @@
   width: 100%;
 }
 
+/* A phone: the picture runs from one edge of the screen to the other, as a video app shows it;
+   inside the page's margin it gave away 24 of 390 px. */
+@media (max-width: 767px) {
+  .stage {
+    width: auto;
+    margin-inline: calc(-1 * var(--page-x));
+  }
+
+  .stage .skin {
+    border-radius: 0;
+  }
+}
+
 /* The Video.js skin: sized here, drawn by the package (its own classes are private). */
 .skin {
   width: 100%;

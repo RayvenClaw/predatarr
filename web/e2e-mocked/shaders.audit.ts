@@ -323,6 +323,15 @@ for (const [size, vp] of [
     const shaderBtn = page.getByRole("button", { name: "Picture shader" });
     await expect(shaderBtn).toBeAttached({ timeout: 60_000 });
     await expect(page.locator("canvas")).toHaveCount(0);
+    // A phone shows the picture from one edge of the page to the other (the screen's edges, where
+    // no scrollbar takes room); a wide screen keeps it inside the page's margin.
+    const edges = await page.evaluate(() => {
+      const r = document.querySelector("video")!.getBoundingClientRect();
+      const m = document.querySelector("main")!.getBoundingClientRect();
+      return { left: r.left - m.left, right: m.right - r.right };
+    });
+    if (size === "phone") expect(edges).toEqual({ left: 0, right: 0 });
+    else expect(Math.min(edges.left, edges.right)).toBeGreaterThan(8);
     // Every button of the row stays inside the player.
     const row = await page.evaluate(() => {
       const v = document.querySelector("video")!.getBoundingClientRect();
