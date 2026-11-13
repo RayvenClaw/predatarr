@@ -2629,6 +2629,66 @@
         }
       }
     },
+    "/api/v1/indexers/overlap": {
+      "get": {
+        "tags": [
+          "indexers"
+        ],
+        "summary": "What each indexer alone brought (indexer-proxy spec §8.3.1).",
+        "operationId": "indexer_overlap",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Days to cover, ending now: 1–365, default 30.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only downloads of this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverlapOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/indexers/requests": {
       "get": {
         "tags": [
@@ -22226,6 +22286,70 @@
           }
         }
       },
+      "IndexerOverlapOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "grabs",
+          "only_here",
+          "elsewhere",
+          "unknown",
+          "fixed",
+          "fixed_only_here",
+          "with"
+        ],
+        "properties": {
+          "elsewhere": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases another indexer offered too."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "fixed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Downloads of a hunt that fixed their item."
+          },
+          "fixed_only_here": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, releases no other indexer offered."
+          },
+          "grabs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases the *arr downloaded from this indexer."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "only_here": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, releases no other indexer offered in the same answer."
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Releases no kept answer named, so who else had them is not known."
+          },
+          "with": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverlapWithOut"
+            },
+            "description": "The other indexers that had the most of these downloads too, at most three."
+          }
+        }
+      },
       "IndexerProgress": {
         "type": "object",
         "required": [
@@ -26065,6 +26189,58 @@
           },
           "time_to_fix": {
             "$ref": "#/components/schemas/TimeToFix"
+          }
+        }
+      },
+      "OverlapOut": {
+        "type": "object",
+        "required": [
+          "days",
+          "indexers"
+        ],
+        "properties": {
+          "days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "indexers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IndexerOverlapOut"
+            }
+          },
+          "since": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When the first download on record was made (unix seconds); `null` while there is none.\nLater than the start of the range means the range is not covered whole."
+          }
+        }
+      },
+      "OverlapWithOut": {
+        "type": "object",
+        "required": [
+          "indexer_id",
+          "grabs"
+        ],
+        "properties": {
+          "grabs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Downloads of the row's indexer this one offered too."
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` for an indexer deleted since."
           }
         }
       },

@@ -862,6 +862,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/indexers/overlap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What each indexer alone brought (indexer-proxy spec §8.3.1). */
+        get: operations["indexer_overlap"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/indexers/requests": {
         parameters: {
             query?: never;
@@ -7190,6 +7207,44 @@ export interface components {
              */
             unverified: number;
         };
+        IndexerOverlapOut: {
+            /**
+             * Format: int64
+             * @description Releases another indexer offered too.
+             */
+            elsewhere: number;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Downloads of a hunt that fixed their item.
+             */
+            fixed: number;
+            /**
+             * Format: int64
+             * @description Of those, releases no other indexer offered.
+             */
+            fixed_only_here: number;
+            /**
+             * Format: int64
+             * @description Releases the *arr downloaded from this indexer.
+             */
+            grabs: number;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /**
+             * Format: int64
+             * @description Of those, releases no other indexer offered in the same answer.
+             */
+            only_here: number;
+            /**
+             * Format: int64
+             * @description Releases no kept answer named, so who else had them is not known.
+             */
+            unknown: number;
+            /** @description The other indexers that had the most of these downloads too, at most three. */
+            with: components["schemas"]["OverlapWithOut"][];
+        };
         IndexerProgress: {
             /**
              * @description Why it stopped early or gave nothing: `not_supported`, `timeout`, or the request log's codes
@@ -8899,6 +8954,28 @@ export interface components {
             summary: components["schemas"]["OutcomeSummary"];
             targets: components["schemas"]["TargetOutcome"][];
             time_to_fix: components["schemas"]["TimeToFix"];
+        };
+        OverlapOut: {
+            /** Format: int64 */
+            days: number;
+            indexers: components["schemas"]["IndexerOverlapOut"][];
+            /**
+             * Format: int64
+             * @description When the first download on record was made (unix seconds); `null` while there is none.
+             *     Later than the start of the range means the range is not covered whole.
+             */
+            since?: number | null;
+        };
+        OverlapWithOut: {
+            /**
+             * Format: int64
+             * @description Downloads of the row's indexer this one offered too.
+             */
+            grabs: number;
+            /** Format: int64 */
+            indexer_id: number;
+            /** @description `null` for an indexer deleted since. */
+            name?: string | null;
         };
         /** @description What was read from one title; every field is `None`/empty when the title does not say. */
         ParsedRelease: {
@@ -14075,6 +14152,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IndexerBulkResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    indexer_overlap: {
+        parameters: {
+            query?: {
+                /** @description Days to cover, ending now: 1–365, default 30. */
+                days?: number;
+                /** @description Only downloads of this instance; default all. */
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverlapOut"];
                 };
             };
             400: {

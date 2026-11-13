@@ -1252,6 +1252,7 @@ async fn download(
                 return gone();
             }
             log(file.origin, None);
+            note_offer(&st, instance_id, ix.id, &link, None);
             // A grab of a release an extra title search brought (a retry from the file copy is no second one).
             if file.origin == "miss"
                 && let Some(via) = &link.via
@@ -1273,6 +1274,31 @@ async fn download(
             gone()
         }
     }
+}
+
+/// Record a served download for the overlap report (spec §8.3.1): the release under the indexer's
+/// own name and, when it was renamed, the name the *arr got. `others` when who else has it is
+/// already known. A link without a title names nothing to compare.
+fn note_offer(
+    st: &AppState,
+    instance_id: i64,
+    indexer_id: i64,
+    link: &crate::indexers::service::OpenLink,
+    others: Option<Vec<i64>>,
+) {
+    let Some(sent) = link.title.clone() else { return };
+    let (title, sent_title) = match link.original_title.clone() {
+        Some(own) if own != sent => (own, Some(sent)),
+        _ => (sent, None),
+    };
+    st.indexers.log_grab_offer(crate::db::grab_offers::OfferAdd {
+        at: crate::now(),
+        instance_id,
+        indexer_id,
+        title,
+        sent_title,
+        others,
+    });
 }
 
 /// The release `link` names, fetched from another indexer of the same protocol linked to the
@@ -1334,6 +1360,7 @@ async fn from_elsewhere(
             filtered: 0,
             extras: 0,
         });
+        note_offer(st, instance_id, other.id, link, Some(vec![ix.id]));
         tracing::info!(indexer = ix.id, from = other.id, "a grab over the download limit came from another indexer");
         return Some(served(file.body, &file.content_type, &format!("release.{}", file_ext(&other))));
     }

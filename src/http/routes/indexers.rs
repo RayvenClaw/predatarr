@@ -1526,6 +1526,133 @@ pub async fn indexer_usage(
     }))
 }
 
+// ---- what each indexer alone brought --------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct OverlapQuery {
+    /// Days to cover, ending now: 1–365, default 30.
+    pub days: Option<i64>,
+    /// Only downloads of this instance; default all.
+    pub instance: Option<i64>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct OverlapWithOut {
+    pub indexer_id: i64,
+    /// `null` for an indexer deleted since.
+    pub name: Option<String>,
+    /// Downloads of the row's indexer this one offered too.
+    pub grabs: i64,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct IndexerOverlapOut {
+    pub id: i64,
+    pub name: String,
+    pub enabled: bool,
+    /// Releases the *arr downloaded from this indexer.
+    pub grabs: i64,
+    /// Of those, releases no other indexer offered in the same answer.
+    pub only_here: i64,
+    /// Releases another indexer offered too.
+    pub elsewhere: i64,
+    /// Releases no kept answer named, so who else had them is not known.
+    pub unknown: i64,
+    /// Downloads of a hunt that fixed their item.
+    pub fixed: i64,
+    /// Of those, releases no other indexer offered.
+    pub fixed_only_here: i64,
+    /// The other indexers that had the most of these downloads too, at most three.
+    pub with: Vec<OverlapWithOut>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct OverlapOut {
+    pub days: i64,
+    /// When the first download on record was made (unix seconds); `null` while there is none.
+    /// Later than the start of the range means the range is not covered whole.
+    pub since: Option<i64>,
+    pub indexers: Vec<IndexerOverlapOut>,
+}
+
+/// What each indexer alone brought (indexer-proxy spec §8.3.1).
+#[utoipa::path(
+    get, path = "/api/v1/indexers/overlap", tag = "indexers", params(OverlapQuery),
+    responses((status = 200, body = OverlapOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn indexer_overlap(
+    State(st): State<AppState>,
+    _: Principal,
+    Query(q): Query<OverlapQuery>,
+) -> Result<Json<OverlapOut>, ApiError> {
+    use crate::db::grab_offers as odb;
+    use crate::indexers::overlap;
+    let days = q.days.unwrap_or(30);
+    if !(1..=365).contains(&days) {
+        return Err(ApiError::invalid("days must be 1–365."));
+    }
+    if let Some(id) = q.instance
+        && crate::db::library::get_instance(&st.db, valid_id(id)?).await?.is_none()
+    {
+        return Err(ApiError::NOT_FOUND);
+    }
+    st.flush_indexers_for_read().await;
+    let now = crate::now();
+    odb::settle(&st.db, now).await?;
+    let (from, to) = (now - days * 86_400, now + 1);
+    let offers: Vec<overlap::Offer> = odb::between(&st.db, from, to, q.instance)
+        .await?
+        .into_iter()
+        .map(|r| overlap::Offer {
+            at: r.at,
+            instance_id: r.instance_id,
+            indexer_id: r.indexer_id,
+            title: r.title,
+            sent_title: r.sent_title,
+            seen: r.seen,
+            others: serde_json::from_str(&r.others).unwrap_or_default(),
+        })
+        .collect();
+    let near = overlap::SAME_DOWNLOAD_SECS;
+    let grabs: Vec<overlap::HuntGrab> = odb::hunt_grabs(&st.db, from - near, to + near, q.instance)
+        .await?
+        .into_iter()
+        .map(|(instance_id, at, release, fixed)| overlap::HuntGrab { instance_id, at, release, fixed })
+        .collect();
+    let mut rows = overlap::summarize(&offers, &grabs);
+    let list = db::list(&st.db).await?;
+    let names: HashMap<i64, String> = list.iter().map(|r| (r.id, r.name.clone())).collect();
+    let indexers = list
+        .into_iter()
+        .map(|r| {
+            let o = rows.remove(&r.id).unwrap_or_default();
+            IndexerOverlapOut {
+                id: r.id,
+                name: r.name,
+                enabled: r.enabled,
+                grabs: o.grabs,
+                only_here: o.only_here,
+                elsewhere: o.elsewhere,
+                unknown: o.unknown,
+                fixed: o.fixed,
+                fixed_only_here: o.fixed_only_here,
+                with: o
+                    .with
+                    .into_iter()
+                    .map(|(indexer_id, grabs)| OverlapWithOut {
+                        indexer_id,
+                        name: names.get(&indexer_id).cloned(),
+                        grabs,
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    Ok(Json(OverlapOut { days, since: odb::recorded_since(&st.db, q.instance).await?, indexers }))
+}
+
 // ---- statistics ----------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, IntoParams)]

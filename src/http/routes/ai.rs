@@ -203,6 +203,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Latency, error and call statistics per indexer, and its estimated 24-hour limits.",
     ),
     (
+        "/indexers/overlap",
+        "days=1-365, instance=<id>",
+        "What each indexer alone brought: releases the *arr downloaded per indexer, how many no other indexer offered (only_here), how many another had too (elsewhere, with whom), and the hunts' fixes among them. since = first download on record.",
+    ),
+    (
         "/indexers/answers",
         "hours=1-720, instance=<id>, indexer=<id>",
         "predatarr's answers to the *arr per hour: cache hits, indexer answers, stale, errors, answer times.",
@@ -424,6 +429,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/indexers"), get(indexers::list_indexers))
         .route(&format!("{BASE}/indexers/stats"), get(indexers::indexer_stats))
         .route(&format!("{BASE}/indexers/answers"), get(indexers::indexer_answers))
+        .route(&format!("{BASE}/indexers/overlap"), get(indexers::indexer_overlap))
         .route(&format!("{BASE}/indexers/requests"), get(indexers::indexer_requests))
         .route(&format!("{BASE}/indexers/requests/arr/{{id}}"), get(indexers::arr_request))
         .route(&format!("{BASE}/indexers/requests/decisions"), get(release_decisions))

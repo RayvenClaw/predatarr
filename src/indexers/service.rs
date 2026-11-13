@@ -489,6 +489,18 @@ impl Indexers {
                 let _ = db::feeds_trim(&me.db, now - FEED_KEEP_SECS).await;
             }
         });
+        // Who else offered what the *arr downloaded (spec §8.3.1), once its answer is written.
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if let Err(e) = crate::db::grab_offers::settle(&me.db, crate::now()).await {
+                    tracing::warn!(error = %e, "looking up who else offered a download failed");
+                }
+            }
+        });
         let me = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(PREFETCH_TICK);
@@ -1641,6 +1653,17 @@ impl Indexers {
             p.requests_dropped += 1;
         } else {
             p.requests.push(Logged::Client(r, client_id));
+        }
+    }
+
+    /// Record a release the *arr downloaded (spec §8.3.1). Written by `flush` after the answers
+    /// logged before it, and dropped like a log row when the log falls far behind.
+    pub fn log_grab_offer(&self, o: crate::db::grab_offers::OfferAdd) {
+        let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if p.requests.len() >= REQUESTS_PENDING_MAX {
+            p.requests_dropped += 1;
+        } else {
+            p.requests.push(Logged::Offer(o));
         }
     }
 

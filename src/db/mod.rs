@@ -18,6 +18,7 @@ pub mod discover;
 pub mod download_client;
 pub mod dubs;
 pub mod forecast;
+pub mod grab_offers;
 pub mod group_block;
 pub mod history;
 pub mod hunts;

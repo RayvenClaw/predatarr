@@ -149,6 +149,7 @@ pub async fn apply(db: &SqlitePool, r: &Retention, now: i64) -> Result<u64, sqlx
             at,
         )
         .await?;
+        n += db::grab_offers::trim(db, at).await?;
     }
     if let Some(at) = before(r.hunt_days) {
         n += delete(

@@ -350,6 +350,7 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("client_usage", "history, statistics and logs"),
     ("filter_day", "history, statistics and logs"),
     ("grab", "history, statistics and logs"),
+    ("grab_offer", "history, statistics and logs"),
     ("hunt", "history, statistics and logs"),
     ("indexer_call", "history, statistics and logs"),
     ("indexer_call_hour", "history, statistics and logs"),

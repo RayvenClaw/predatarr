@@ -1,0 +1,306 @@
+//! Which other indexers offered a release the *arr downloaded (indexer-proxy spec §8.3.1).
+
+use std::collections::{BTreeSet, HashMap};
+
+use sqlx::{SqliteConnection, SqlitePool};
+
+use crate::indexers::elsewhere::words;
+
+/// How long a download waits for the answer that named it to be written, before who else had it
+/// is settled as unknown.
+pub const SETTLE_AFTER: i64 = 600;
+/// Downloads looked up per pass.
+const SETTLE_BATCH: i64 = 200;
+/// Rows a report reads at most, newest first.
+const REPORT_ROWS: i64 = 100_000;
+
+/// A download through `/dl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferAdd {
+    pub at: i64,
+    pub instance_id: i64,
+    pub indexer_id: i64,
+    /// The release as the indexer named it.
+    pub title: String,
+    /// The name the *arr got, when predatarr renamed it.
+    pub sent_title: Option<String>,
+    /// Who else had it, when that is known at once (a grab served elsewhere, §5.9).
+    pub others: Option<Vec<i64>>,
+}
+
+fn ids_json(ids: &[i64]) -> String {
+    serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// Record a download. One for an instance or indexer deleted since is dropped.
+pub async fn insert(conn: &mut SqliteConnection, r: &OfferAdd) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO grab_offer (at, instance_id, indexer_id, title, sent_title, seen, others)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+         WHERE EXISTS (SELECT 1 FROM indexer WHERE id = ?3) AND EXISTS (SELECT 1 FROM instance WHERE id = ?2)",
+    )
+    .bind(r.at)
+    .bind(r.instance_id)
+    .bind(r.indexer_id)
+    .bind(&r.title)
+    .bind(&r.sent_title)
+    .bind(r.others.as_ref().map(|_| 1_i64))
+    .bind(ids_json(r.others.as_deref().unwrap_or_default()))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// Look up who else offered the downloads not yet looked up, in the kept request details (§8.6).
+/// Returns how many are still waiting for their answer to be written.
+pub async fn settle(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
+    let open: Vec<(i64, i64, i64, i64, String)> = sqlx::query_as(
+        "SELECT id, at, instance_id, indexer_id, title FROM grab_offer WHERE seen IS NULL ORDER BY id LIMIT ?",
+    )
+    .bind(SETTLE_BATCH)
+    .fetch_all(db)
+    .await?;
+    if open.is_empty() {
+        return Ok(0);
+    }
+    // One pass over the kept releases the *arr was sent, for the whole batch. Compared by their
+    // words, which SQL cannot do, so every name is read; a pass runs only while downloads wait.
+    let mut wanted: HashMap<(i64, String), Vec<usize>> = HashMap::new();
+    for (i, o) in open.iter().enumerate() {
+        wanted.entry((o.2, words(&o.4))).or_default().push(i);
+    }
+    let instances: BTreeSet<i64> = open.iter().map(|o| o.2).collect();
+    let mut found: Vec<Option<BTreeSet<i64>>> = vec![None; open.len()];
+    {
+        use futures_util::TryStreamExt;
+        let mut rows = sqlx::query_as::<_, (i64, i64, String)>(
+            "SELECT a.instance_id, r.indexer_id, r.title
+             FROM arr_request_release r JOIN arr_request a ON a.id = r.request_id
+             WHERE r.decision = 'sent' AND a.instance_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(ids_json(&instances.into_iter().collect::<Vec<_>>()))
+        .fetch(db);
+        while let Some((instance, indexer, title)) = rows.try_next().await? {
+            let Some(hits) = wanted.get(&(instance, words(&title))) else { continue };
+            for i in hits {
+                let others = found[*i].get_or_insert_with(BTreeSet::new);
+                if indexer != open[*i].3 {
+                    others.insert(indexer);
+                }
+            }
+        }
+    }
+    let mut settled: Vec<(i64, bool, Vec<i64>)> = Vec::new();
+    let mut waiting = 0;
+    for (o, found) in open.iter().zip(found) {
+        match found {
+            Some(others) => settled.push((o.0, true, others.into_iter().collect())),
+            None if now - o.1 >= SETTLE_AFTER => settled.push((o.0, false, Vec::new())),
+            None => waiting += 1,
+        }
+    }
+    if !settled.is_empty() {
+        let mut tx = super::begin_write(db).await?;
+        for (id, seen, others) in &settled {
+            sqlx::query("UPDATE grab_offer SET seen = ?, others = ? WHERE id = ? AND seen IS NULL")
+                .bind(seen)
+                .bind(ids_json(others))
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+    }
+    Ok(waiting)
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct OfferRow {
+    pub at: i64,
+    pub instance_id: i64,
+    pub indexer_id: i64,
+    pub title: String,
+    pub sent_title: Option<String>,
+    pub seen: Option<bool>,
+    pub others: String,
+}
+
+/// The downloads of `[from, to)`, of one instance or all.
+pub async fn between(db: &SqlitePool, from: i64, to: i64, instance: Option<i64>) -> Result<Vec<OfferRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT at, instance_id, indexer_id, title, sent_title, seen, others FROM grab_offer
+         WHERE at >= ?1 AND at < ?2 AND (?3 IS NULL OR instance_id = ?3) ORDER BY at DESC, id DESC LIMIT ?4",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(instance)
+    .bind(REPORT_ROWS)
+    .fetch_all(db)
+    .await
+}
+
+/// The hunts' grabs that name their release, from `from` to `to`: (instance, when, release, fixed).
+pub async fn hunt_grabs(
+    db: &SqlitePool,
+    from: i64,
+    to: i64,
+    instance: Option<i64>,
+) -> Result<Vec<(i64, i64, String, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT instance_id, grabbed_at, release, COALESCE(result = 'fixed', 0) FROM grab
+         WHERE release IS NOT NULL AND grabbed_at >= ?1 AND grabbed_at < ?2 AND (?3 IS NULL OR instance_id = ?3)
+         ORDER BY grabbed_at DESC LIMIT ?4",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(instance)
+    .bind(REPORT_ROWS)
+    .fetch_all(db)
+    .await
+}
+
+/// When the first download on record was made.
+pub async fn recorded_since(db: &SqlitePool, instance: Option<i64>) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("SELECT MIN(at) FROM grab_offer WHERE (?1 IS NULL OR instance_id = ?1)")
+        .bind(instance)
+        .fetch_one(db)
+        .await
+}
+
+/// Delete the downloads from before `before`.
+pub async fn trim(db: &SqlitePool, before: i64) -> Result<u64, sqlx::Error> {
+    super::delete_batched(
+        db,
+        "DELETE FROM grab_offer WHERE id IN (SELECT id FROM grab_offer WHERE at < ? LIMIT ?)",
+        |q| q.bind(before),
+    )
+    .await
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    async fn seed(db: &SqlitePool) {
+        sqlx::query("INSERT INTO instance (id, kind, name, base_url, api_key_enc, settings_json, created_at, updated_at) VALUES (1, 'radarr', 'r', 'http://r', x'', '{}', 0, 0)")
+            .execute(db)
+            .await
+            .unwrap();
+        for id in 1..=3 {
+            sqlx::query(
+                "INSERT INTO indexer (id, name, protocol, base_url, api_key_enc, created_at, updated_at) VALUES (?, 'ix' || ?, 'usenet', 'http://i', x'00', 0, 0)",
+            )
+            .bind(id)
+            .bind(id)
+            .execute(db)
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn answer(db: &SqlitePool, id: i64, releases: &[(i64, &str, &str)]) {
+        sqlx::query(
+            "INSERT INTO arr_request (id, at, instance_id, entry, kind, query, ms) VALUES (?, 100, 1, 'usenet', 'search', 'q', 1)",
+        )
+        .bind(id)
+        .execute(db)
+        .await
+        .unwrap();
+        for (pos, (indexer, title, decision)) in releases.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO arr_request_release (request_id, pos, indexer_id, title, size, decision)
+                 VALUES (?, ?, ?, ?, 1, ?)",
+            )
+            .bind(id)
+            .bind(pos as i64)
+            .bind(indexer)
+            .bind(title)
+            .bind(decision)
+            .execute(db)
+            .await
+            .unwrap();
+        }
+    }
+
+    async fn add(db: &SqlitePool, at: i64, indexer: i64, title: &str) {
+        let mut conn = db.acquire().await.unwrap();
+        let r =
+            OfferAdd { at, instance_id: 1, indexer_id: indexer, title: title.into(), sent_title: None, others: None };
+        insert(&mut conn, &r).await.unwrap();
+    }
+
+    async fn rows(db: &SqlitePool) -> Vec<(String, Option<bool>, String)> {
+        sqlx::query_as("SELECT title, seen, others FROM grab_offer ORDER BY id").fetch_all(db).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_download_learns_who_else_offered_the_same_name() {
+        let db = crate::db::open_memory().await.unwrap();
+        seed(&db).await;
+        answer(
+            &db,
+            1,
+            &[
+                (1, "Some.Movie.2020.1080p.WEB-GRP", "sent"),
+                (2, "Some Movie 2020 1080p WEB GRP", "sent"),
+                // Not offered to the *arr, and another release: neither counts.
+                (3, "Some.Movie.2020.1080p.WEB-GRP", "filtered"),
+                (3, "Some.Movie.2020.720p.WEB-GRP", "sent"),
+                (1, "Only.Here.2021.1080p.WEB-GRP", "sent"),
+            ],
+        )
+        .await;
+        // Each indexer as an entry of its own in the *arr: the other one's answer is another request.
+        answer(&db, 2, &[(3, "Apart.2022.1080p.WEB-GRP", "sent")]).await;
+        add(&db, 200, 1, "Apart 2022 1080p WEB GRP").await;
+        add(&db, 200, 1, "Some.Movie.2020.1080p.WEB-GRP").await;
+        add(&db, 200, 1, "Only.Here.2021.1080p.WEB-GRP").await;
+        assert_eq!(settle(&db, 210).await.unwrap(), 0);
+        assert_eq!(
+            rows(&db).await,
+            [
+                ("Apart 2022 1080p WEB GRP".to_owned(), Some(true), "[3]".to_owned()),
+                ("Some.Movie.2020.1080p.WEB-GRP".to_owned(), Some(true), "[2]".to_owned()),
+                ("Only.Here.2021.1080p.WEB-GRP".to_owned(), Some(true), "[]".to_owned()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_download_no_kept_answer_names_waits_and_then_is_unknown() {
+        let db = crate::db::open_memory().await.unwrap();
+        seed(&db).await;
+        // Another release, and the same one held back from the *arr: no answer offered it.
+        answer(&db, 1, &[(2, "Gone.2020.720p.WEB-GRP", "sent"), (2, "Gone.2020.1080p.WEB-GRP", "min_seeders")]).await;
+        add(&db, 200, 1, "Gone.2020.1080p.WEB-GRP").await;
+        assert_eq!(settle(&db, 200 + SETTLE_AFTER - 1).await.unwrap(), 1, "its answer may still be written");
+        assert_eq!(rows(&db).await[0].1, None);
+        assert_eq!(settle(&db, 200 + SETTLE_AFTER).await.unwrap(), 0);
+        assert_eq!(rows(&db).await[0], ("Gone.2020.1080p.WEB-GRP".to_owned(), Some(false), "[]".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_download_served_elsewhere_is_settled_at_once_and_old_rows_are_trimmed() {
+        let db = crate::db::open_memory().await.unwrap();
+        seed(&db).await;
+        let mut conn = db.acquire().await.unwrap();
+        let r = OfferAdd {
+            at: 50,
+            instance_id: 1,
+            indexer_id: 2,
+            title: "A.2020.1080p.WEB-GRP".into(),
+            sent_title: Some("B.2020.1080p.WEB-GRP".into()),
+            others: Some(vec![1]),
+        };
+        insert(&mut conn, &r).await.unwrap();
+        // A deleted indexer's download is dropped, not an error.
+        insert(&mut conn, &OfferAdd { indexer_id: 9, ..r.clone() }).await.unwrap();
+        drop(conn);
+        assert_eq!(rows(&db).await, [("A.2020.1080p.WEB-GRP".to_owned(), Some(true), "[1]".to_owned())]);
+        assert_eq!(recorded_since(&db, None).await.unwrap(), Some(50));
+        assert_eq!(recorded_since(&db, Some(7)).await.unwrap(), None);
+        assert_eq!(trim(&db, 50).await.unwrap(), 0);
+        assert_eq!(trim(&db, 51).await.unwrap(), 1);
+    }
+}

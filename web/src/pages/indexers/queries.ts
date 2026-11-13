@@ -14,6 +14,7 @@ export type CacheStats = Schemas["CacheOut"];
 export type ProxyKeyStatus = Schemas["ProxyKeyStatus"];
 export type IndexerStats = Schemas["IndexerStatsOut"];
 export type StatsDay = Schemas["StatsDayOut"];
+export type IndexerOverlap = Schemas["IndexerOverlapOut"];
 export type IndexerLimit = Schemas["IndexerLimitOut"];
 export type Answers = Schemas["AnswersOut"];
 export type AnswerCounts = Schemas["AnswerCountsOut"];
@@ -26,6 +27,7 @@ export const indexerKeys = {
   proxyKey: (instanceId: number) => ["proxy-key", instanceId] as const,
   cache: ["indexer-cache"] as const,
   stats: (range: StatsRange) => ["indexer-stats", range] as const,
+  overlap: (days: number) => ["indexer-overlap", days] as const,
   answers: (f: { hours: number; instance: number | null; indexer: number | null }) =>
     ["indexer-answers", f] as const,
 };
@@ -104,6 +106,17 @@ export function useIndexerStats(range: StatsRange) {
       unwrap(api.GET("/api/v1/indexers/stats", { params: { query: range }, signal })),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
+  });
+}
+
+/** What each indexer alone brought over the last days (spec §8.3.1). */
+export function useIndexerOverlap(days: number) {
+  return useQuery({
+    queryKey: indexerKeys.overlap(days),
+    queryFn: ({ signal }) =>
+      unwrap(api.GET("/api/v1/indexers/overlap", { params: { query: { days } }, signal })),
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
   });
 }
 

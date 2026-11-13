@@ -4,6 +4,7 @@
 pub mod combine;
 pub mod complete;
 pub mod elsewhere;
+pub mod overlap;
 pub mod params;
 pub mod purge;
 pub mod relinfo;

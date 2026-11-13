@@ -1958,6 +1958,8 @@ pub enum Logged {
     Arr(ArrRequestAdd),
     /// A call of a client key (spec §5.11) and the client.
     Client(RequestAdd, i64),
+    /// A release the *arr downloaded, for who else offered it (spec §8.3.1).
+    Offer(super::grab_offers::OfferAdd),
 }
 
 /// Write what was logged, in order, so ids follow arrival. A row for an instance
@@ -1974,6 +1976,7 @@ pub async fn log_add_many(db: &SqlitePool, rows: &[Logged]) -> Result<(), sqlx::
             Logged::Request(r) => insert_request(conn, r, None, None).await?,
             Logged::Client(r, client) => insert_request(conn, r, None, Some(*client)).await?,
             Logged::Arr(a) => insert_arr_request(conn, a).await?,
+            Logged::Offer(o) => super::grab_offers::insert(conn, o).await?,
         }
     }
     bulk.commit().await

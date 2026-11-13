@@ -795,6 +795,52 @@ hits, grabs, failures, avg and p95), and the estimated limits; `granularity` say
 its charts (response time, answers and failures per day or hour) and tables, with the estimated
 limits in both.
 
+### 8.3.1 What only one indexer had **[built, 2026-11-12]**
+
+The statistics above say how much each indexer was used, not what would be lost without it. For the
+question "which paid account could I cancel", every release the *arr downloads through `/dl` is
+recorded in `grab_offer` (migration `0122`): when, the instance, the indexer that served it, the
+release's name (the indexer's own, and the renamed one when the *arr got that), and which other
+indexers offered the same release.
+
+- **Who else had it.** Looked up within a minute, off the download: the kept request details
+  (§8.6) of the instance are read once for all waiting downloads, and every other indexer that
+  brought a `sent` release of the same name in any kept answer is noted (`others`). Any answer,
+  not only the one the download came from: with one entry per indexer in the *arr each answer
+  holds one indexer, and a release seen in yesterday's feed of another indexer is on that indexer
+  too. The same name means the same letters and digits in the same words (`elsewhere::words`, as
+  for a grab elsewhere, §5.9), which SQL cannot compare, so the pass reads every kept name (a few
+  hundred thousand at most, and only while a download waits); sizes are not compared, because a
+  repost of one release under its name is the same release to the viewer while its size differs
+  per indexer. A release seen in the answers of one indexer only is `only here`. When no kept
+  answer names the release at all (the details were trimmed, or the download came through a link
+  older than the kept 3,000 requests), the row says so (`seen = 0`) and counts as `unknown`,
+  never as "only here". A row is given ten minutes for its answer to be written before it is
+  settled as unknown. Rejected: comparing only within the answer the download came from (wrong
+  with one entry per indexer), an index on the release names (it would double the largest log
+  table for a report read now and then), and working it out when the report is opened (the
+  details are gone within hours on a busy install, the report covers a month).
+- **A grab served elsewhere** (§5.9) is recorded for the indexer that served it, with the one that
+  refused it as the other.
+- **Fixes.** A hunt's grab (`grab`, SPEC §7.10) is the same download when its instance matches, its
+  release name has the same words as the recorded name (either one) and the two times lie within 15
+  minutes. Its result gives `fixed` and `fixed only here`. Downloads the *arr started by itself
+  (RSS) have no hunt and count as downloads only.
+- **Limits of the answer.** It is evidence, not proof: an indexer that names a release differently
+  (obfuscated posts) looks like the only one that has it; a release that others carry but that was
+  filtered out of their answers (§8.6 `filtered`, `min_seeders`) does not count as offered; and
+  which indexer the *arr downloads from when several have a release depends on their priority, so
+  "also elsewhere" for a low-priority indexer can be the more telling number. Manual searches and
+  their downloads are never recorded (§8.7).
+
+`GET /indexers/overlap?days=1–365` (default 30) `&instance=<id>` returns `since` (the first
+recorded download, so a short history is not read as a whole month) and, for every indexer,
+`grabs`, `only_here`, `elsewhere`, `unknown`, `fixed`, `fixed_only_here` and `with` (the indexers
+that had the most of its downloads too, at most three). Indexers nothing was downloaded from are
+listed with zeros: that is the clearest answer of all. Rows are trimmed with the outcomes
+(`outcome_days`). The Statistics page shows it as **What each indexer alone brought** under the
+comparison; the AI API mirrors the endpoint.
+
 ### 8.4 Smart indexing statistics **[built]**
 
 §8.3 times the indexer; this times predatarr. Every answer the Torznab endpoint gives an *arr is

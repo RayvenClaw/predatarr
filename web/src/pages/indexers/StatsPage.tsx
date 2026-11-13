@@ -40,6 +40,7 @@ import {
   type StatsDay,
 } from "./queries";
 import { HealthChip, HealthProblem } from "./Health";
+import { Overlap } from "./Overlap";
 import {
   DEFAULT_STATS_HOURS,
   limitText,
@@ -225,6 +226,7 @@ function Comparison({
           <LimitsHint days={limitDays} />
         </div>
       </Card>
+      <Overlap days={f.hours === null ? f.days : Math.ceil(f.hours / 24)} />
     </>
   );
 }
