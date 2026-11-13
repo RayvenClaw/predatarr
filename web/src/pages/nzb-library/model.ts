@@ -79,19 +79,20 @@ export function saveFilter(filter: string) {
   }
 }
 
+/** Whether `name` holds every word of `filter`, in any order, ignoring case. No words: yes. */
+export function named(name: string, filter: string): boolean {
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const lower = name.toLowerCase();
+  return words.every((w) => lower.includes(w));
+}
+
 /**
  * Entries matching `filter` (every word, in any order, ignoring case), sorted by `sort`. Done here on
  * purpose: the words are parts of release names, and a query string ends up in a proxy's log. The
  * server caps the list at 5000 entries.
  */
 export function arrange(entries: NzbEntry[], filter: string, sort: Sort): NzbEntry[] {
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-  const kept = words.length
-    ? entries.filter((e) => {
-        const name = e.name.toLowerCase();
-        return words.every((w) => name.includes(w));
-      })
-    : entries;
+  const kept = filter.trim() ? entries.filter((e) => named(e.name, filter)) : entries;
   const by: Record<Sort, (a: NzbEntry, b: NzbEntry) => number> = {
     new: (a, b) => b.saved_at - a.saved_at,
     played: (a, b) => (b.last_played_at ?? 0) - (a.last_played_at ?? 0),

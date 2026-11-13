@@ -1,21 +1,36 @@
 //! NZBs the manual search fetched, kept for good (docs/specs/indexer-proxy.md §8.8): Play, Download,
 //! Send, Replace, Try another copy and Load images all ask [`manual_grab`], which answers from the
 //! kept copy before it asks the indexer. A release is known by its link (`link_key`). The body is
-//! sealed like the NZB Library's; no log line names the release.
+//! sealed like the NZB Library's, and so are its title and the key in it; no log line names the
+//! release. The NZB Library's search lists what is kept, plays it and hands it out ("Finding them again").
 
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::time::Instant;
 
+use axum::Json;
+use axum::extract::{Path, State};
+use axum::response::Response;
+use serde::Serialize;
+use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
-use super::torznab::{Grabbed, grab};
+use super::nzb_library::{UNNAMED, download_name, keeper, name_from_title};
+use super::stream::{begin, info_of};
+use super::torznab::{Grabbed, grab, served};
 use crate::db::indexers::{IndexerRow, RequestAdd};
-use crate::db::search_images as db;
-use crate::http::AppState;
+use crate::db::search_images::{self as db, KeptRow, NewInfo};
+use crate::http::auth::Principal;
+use crate::http::{ApiError, AppState, ErrorBody};
 use crate::indexers::stats;
 use crate::indexers::upstream::MAGNET_TYPE;
 use crate::secrets::SecretKey;
-use crate::usenet::nzb::{self, MAX_NZB_BYTES};
+use crate::stream::session::{StreamFailure, StreamInfo};
+use crate::stream::source::{Fetched, NzbSource};
+use crate::usenet::nzb::{self, MAX_NZB_BYTES, Password};
+
+/// Kept NZBs one list holds at most, the newest; the NZB Library's own cap.
+const LIST_MAX: i64 = 5000;
 
 /// The content type a kept NZB is served with.
 const NZB_TYPE: &str = "application/x-nzb";
@@ -37,6 +52,68 @@ pub fn valid_key(s: &str) -> bool {
 /// What a kept NZB's seal is bound to: its link key (`rekey` moves it).
 pub fn aad(key: &str) -> Vec<u8> {
     format!("search_nzb:{key}:body").into_bytes()
+}
+
+/// What a kept NZB's title is sealed under.
+pub fn name_aad(key: &str) -> Vec<u8> {
+    format!("search_nzb:{key}:name").into_bytes()
+}
+
+/// What the key from a kept NZB's title is sealed under.
+pub fn password_aad(key: &str) -> Vec<u8> {
+    format!("search_nzb:{key}:password").into_bytes()
+}
+
+fn open_name(secret: &SecretKey, key: &str, sealed: &[u8]) -> Option<String> {
+    String::from_utf8(secret.decrypt(sealed, &name_aad(key)).ok()?.to_vec()).ok()
+}
+
+fn open_password(secret: &SecretKey, key: &str, sealed: &[u8]) -> Option<Password> {
+    let plain = secret.decrypt(sealed, &password_aad(key)).ok()?;
+    Password::new(std::str::from_utf8(&plain).ok()?)
+}
+
+/// What the library search shows of a kept NZB, sealed where it names the release.
+struct Described {
+    digest: [u8; 32],
+    files: i64,
+    posted_bytes: i64,
+    name_enc: Vec<u8>,
+    password_enc: Option<Vec<u8>>,
+}
+
+impl Described {
+    fn as_new(&self) -> NewInfo<'_> {
+        NewInfo {
+            digest: &self.digest,
+            files: self.files,
+            posted_bytes: self.posted_bytes,
+            name_enc: &self.name_enc,
+            password_enc: self.password_enc.as_deref(),
+        }
+    }
+}
+
+/// Describes `body` if it is an NZB. It is named by the release's title, or by its first file when the
+/// indexer sent none.
+fn describe(
+    secret: &SecretKey,
+    key: &str,
+    body: &[u8],
+    title: Option<&str>,
+    password: Option<&Password>,
+) -> Option<Described> {
+    let parsed = nzb::parse(body).ok()?;
+    let title = title.filter(|t| !t.trim().is_empty());
+    let name = name_from_title(title.or_else(|| parsed.files.iter().find_map(|f| f.name_from_subject())));
+    Some(Described {
+        digest: crate::secrets::sha256(body),
+        files: i64::try_from(parsed.files.len()).unwrap_or(i64::MAX),
+        posted_bytes: i64::try_from(parsed.files.iter().fold(0u64, |a, f| a.saturating_add(f.encoded_bytes())))
+            .unwrap_or(i64::MAX),
+        name_enc: secret.encrypt(name.as_bytes(), &name_aad(key)),
+        password_enc: password.map(|p| secret.encrypt(p.as_str().as_bytes(), &password_aad(key))),
+    })
 }
 
 /// `None` only if compressing into memory fails.
@@ -65,7 +142,7 @@ pub async fn kept(st: &AppState, key: &str) -> Option<Vec<u8>> {
             return None;
         }
     };
-    let (secret, owned) = (std::sync::Arc::clone(&st.key), key.to_owned());
+    let (secret, owned) = (Arc::clone(&st.key), key.to_owned());
     let opened = tokio::task::spawn_blocking(move || open(&secret, &owned, &sealed).map(|b| b.to_vec())).await.ok()?;
     if opened.is_none() {
         tracing::warn!("a kept NZB does not open; the indexer is asked again");
@@ -75,24 +152,45 @@ pub async fn kept(st: &AppState, key: &str) -> Option<Vec<u8>> {
 }
 
 /// Keeps `body` under `key` when it is an NZB. A failure only costs a later download.
-async fn keep(st: &AppState, key: &str, indexer_id: i64, body: &[u8]) {
-    let (secret, owned, bytes) = (std::sync::Arc::clone(&st.key), key.to_owned(), Zeroizing::new(body.to_vec()));
+async fn keep(st: &AppState, key: &str, indexer_id: i64, body: &[u8], title: Option<&str>, password: Option<Password>) {
+    let (secret, owned, bytes) = (Arc::clone(&st.key), key.to_owned(), Zeroizing::new(body.to_vec()));
+    let title = title.map(str::to_owned);
     let sealed = tokio::task::spawn_blocking(move || {
-        nzb::parse(&bytes).ok()?;
-        seal(&secret, &owned, &bytes)
+        let info = describe(&secret, &owned, &bytes, title.as_deref(), password.as_ref())?;
+        Some((seal(&secret, &owned, &bytes)?, info))
     })
     .await
     .ok()
     .flatten();
-    let Some(sealed) = sealed else { return };
-    if let Err(e) = db::nzb_put(&st.db, key, indexer_id, body.len(), &sealed, crate::now()).await {
+    let Some((sealed, info)) = sealed else { return };
+    if let Err(e) = db::nzb_put(&st.db, key, indexer_id, body.len(), &sealed, &info.as_new(), crate::now()).await {
         tracing::warn!(error = %e, "keeping a fetched NZB failed");
+    }
+}
+
+/// An NZB kept before kept NZBs were described gets its description now that it is used again.
+async fn describe_kept(st: &AppState, key: &str, body: &[u8], title: Option<&str>, password: Option<Password>) {
+    if !matches!(db::nzb_described(&st.db, key).await, Ok(false)) {
+        return;
+    }
+    let (secret, owned, bytes) = (Arc::clone(&st.key), key.to_owned(), Zeroizing::new(body.to_vec()));
+    let title = title.map(str::to_owned);
+    let info =
+        tokio::task::spawn_blocking(move || describe(&secret, &owned, &bytes, title.as_deref(), password.as_ref()))
+            .await
+            .ok()
+            .flatten();
+    let Some(info) = info else { return };
+    if let Err(e) = db::nzb_describe(&st.db, key, &info.as_new()).await {
+        tracing::warn!(error = %e, "describing a kept NZB failed");
     }
 }
 
 /// The release file behind `url` for a manual action on indexer `ix` (routed through its proxy
 /// already). A Usenet release comes from its kept copy when there is one: no budget, no request row,
 /// the indexer is not asked. Otherwise it is grabbed and logged as a manual grab, and an NZB is kept.
+/// `title` is the release's title as the indexer sent it: a `{{key}}` at its end is kept sealed beside
+/// the NZB and reaches nothing else.
 pub(crate) async fn manual_grab(
     st: &AppState,
     ix: &IndexerRow,
@@ -101,7 +199,10 @@ pub(crate) async fn manual_grab(
 ) -> Result<Grabbed, &'static str> {
     let usenet = ix.protocol == "usenet";
     let key = link_key(ix.id, url);
+    let password = title.and_then(nzb::password_in_title);
+    let title = title.map(nzb::title_without_password);
     if usenet && let Some(body) = kept(st, &key).await {
+        describe_kept(st, &key, &body, title, password).await;
         return Ok(Grabbed { body, content_type: NZB_TYPE.to_owned(), origin: "kept" });
     }
     let started = Instant::now();
@@ -125,9 +226,123 @@ pub(crate) async fn manual_grab(
         && let Ok(file) = &fetched
         && file.content_type != MAGNET_TYPE
     {
-        keep(st, &key, ix.id, &file.body).await;
+        keep(st, &key, ix.id, &file.body, title, password).await;
     }
     fetched
+}
+
+/// An NZB a manual search fetched and predatarr kept.
+#[derive(Serialize, ToSchema)]
+pub struct KeptNzb {
+    /// What the release is known by: 64 hex digits.
+    pub key: String,
+    /// The release's title, without a key at its end.
+    pub name: String,
+    /// The indexer it came from.
+    pub indexer: String,
+    pub indexer_id: i64,
+    /// Files the NZB lists.
+    pub files: i64,
+    /// What those files take on Usenet, in bytes.
+    pub posted_bytes: i64,
+    /// Size of the NZB itself, in bytes.
+    pub nzb_bytes: i64,
+    /// When it was fetched, Unix seconds.
+    pub kept_at: i64,
+    /// The NZB Library entry holding the same NZB, when it was saved.
+    pub library_id: Option<i64>,
+}
+
+fn shown(secret: &SecretKey, row: KeptRow) -> KeptNzb {
+    KeptNzb {
+        name: open_name(secret, &row.link_key, &row.name_enc).unwrap_or_else(|| UNNAMED.to_owned()),
+        key: row.link_key,
+        indexer: row.indexer,
+        indexer_id: row.indexer_id,
+        files: row.files,
+        posted_bytes: row.posted_bytes,
+        nzb_bytes: row.nzb_bytes,
+        kept_at: row.created_at,
+        library_id: row.library_id,
+    }
+}
+
+/// The kept NZB `key`, or 404 for anything that is not the key of one.
+async fn row_of(st: &AppState, key: &str) -> Result<KeptRow, ApiError> {
+    if !valid_key(key) {
+        return Err(ApiError::NOT_FOUND);
+    }
+    db::kept_one(&st.db, key).await?.ok_or(ApiError::NOT_FOUND)
+}
+
+/// The NZBs the manual search kept, newest first, at most 5000. The names are searched in the browser,
+/// so no search word travels in an address.
+#[utoipa::path(get, path = "/api/v1/kept-nzbs", tag = "nzb-library", responses((status = 200, body = [KeptNzb])))]
+pub async fn list_kept_nzbs(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<KeptNzb>>, ApiError> {
+    let rows = db::kept_list(&st.db, LIST_MAX).await?;
+    let secret = Arc::clone(&st.key);
+    let list = tokio::task::spawn_blocking(move || rows.into_iter().map(|r| shown(&secret, r)).collect()).await?;
+    Ok(Json(list))
+}
+
+/// Builds the session's NZB from the kept copy. It runs inside the session, like a grab from the indexer.
+async fn load(st: AppState, row: KeptRow) -> Result<Fetched, StreamFailure> {
+    let failure =
+        |detail: &str| StreamFailure::new("kept_unreadable", "This kept NZB cannot be read.").with_detail(detail);
+    let body = kept(&st, &row.link_key).await.ok_or_else(|| failure("the sealed NZB does not open"))?;
+    let name = open_name(&st.key, &row.link_key, &row.name_enc);
+    let password = row.password_enc.as_deref().and_then(|p| open_password(&st.key, &row.link_key, p));
+    let parsed = tokio::task::spawn_blocking(move || nzb::parse(&body).map(|p| (p, body)))
+        .await
+        .map_err(|_| failure("the parser stopped"))?;
+    let (mut parsed, body) = parsed.map_err(|e| failure(&e.to_string()))?;
+    if let Some(p) = password.clone() {
+        parsed.offer_password(p);
+    }
+    let source = NzbSource::new(body, &parsed, name, password, Some(row.indexer));
+    let keep = Some(keeper(&st, source.digest));
+    Ok(Fetched { nzb: parsed, source: Some(Arc::new(source)), recall: None, keep, unlocked: None })
+}
+
+/// Starts a stream of a kept NZB, or joins the one running. No search, no indexer, no grab.
+#[utoipa::path(
+    post, path = "/api/v1/kept-nzbs/{key}/stream", tag = "nzb-library",
+    params(("key" = String, Path)),
+    responses(
+        (status = 200, body = StreamInfo),
+        (status = 400, body = ErrorBody, description = "No usable Usenet provider is set up"),
+        (status = 404, body = ErrorBody),
+        (status = 429, body = ErrorBody, description = "The stream limit is reached"),
+    ),
+)]
+pub async fn stream_kept_nzb(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(key): Path<String>,
+) -> Result<Json<StreamInfo>, ApiError> {
+    let row = row_of(&st, &key).await?;
+    // One stream per kept NZB and user.
+    let session = begin(&st, &p, row.indexer_id, &format!("kept:{key}"), load(st.clone(), row)).await?;
+    Ok(Json(info_of(&st, &session).await?))
+}
+
+/// The NZB as the indexer delivered it.
+#[utoipa::path(
+    get, path = "/api/v1/kept-nzbs/{key}/download", tag = "nzb-library",
+    params(("key" = String, Path)),
+    responses((status = 200, content_type = "application/x-nzb"), (status = 404, body = ErrorBody)),
+)]
+pub async fn download_kept_nzb(
+    State(st): State<AppState>,
+    _: Principal,
+    Path(key): Path<String>,
+) -> Result<Response, ApiError> {
+    let row = row_of(&st, &key).await?;
+    // One that no longer opens was dropped by `kept`: it is gone.
+    let body = kept(&st, &key).await.ok_or(ApiError::NOT_FOUND)?;
+    let name = open_name(&st.key, &key, &row.name_enc).unwrap_or_else(|| UNNAMED.to_owned());
+    let password = row.password_enc.as_deref().and_then(|p| open_password(&st.key, &key, p));
+    Ok(served(body, NZB_TYPE, &download_name(&name, password.as_ref())))
 }
 
 #[cfg(test)]

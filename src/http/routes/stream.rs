@@ -143,12 +143,13 @@ pub(super) async fn fetch_nzb(
     // Some indexers put the key at the end of the release title: `Release.Name{{key}}`. It is used for
     // the archive and kept out of the request log.
     let title_password = title.as_deref().and_then(nzb::password_in_title);
-    let title = title.map(|t| nzb::title_without_password(&t).to_owned());
-    // A kept copy first (indexer-proxy.md §8.8); else the indexer, logged as a manual grab.
+    // A kept copy first (indexer-proxy.md §8.8); else the indexer, logged as a manual grab. The key
+    // goes along to be kept sealed beside the NZB.
     let fetched = match super::proxies::usenet_route(&st, ix.clone()).await {
         Ok(routed) => super::kept_nzb::manual_grab(&st, &routed, &url, title.as_deref()).await,
         Err(_) => Err("internal"),
     };
+    let title = title.map(|t| nzb::title_without_password(&t).to_owned());
     let file = fetched.map_err(|code| match code {
         "grab_limit_reached" => {
             StreamFailure::new("grab_limit", "The indexer's download limit for today is spent.").with_detail(code)

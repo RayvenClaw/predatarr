@@ -14,15 +14,27 @@ pub async fn nzb_get(db: &SqlitePool, key: &str) -> Result<Option<Vec<u8>>, sqlx
     sqlx::query_scalar("SELECT body_enc FROM search_nzb WHERE link_key = ?").bind(key).fetch_optional(db).await
 }
 
-/// Keeps a sealed NZB; one already kept under the key stays (it is the same release).
+/// What the library search shows of a kept NZB, sealed where it names the release.
+pub struct NewInfo<'a> {
+    pub digest: &'a [u8; 32],
+    pub files: i64,
+    pub posted_bytes: i64,
+    pub name_enc: &'a [u8],
+    pub password_enc: Option<&'a [u8]>,
+}
+
+/// Keeps a sealed NZB and what describes it; one already kept under the key stays (it is the same
+/// release).
 pub async fn nzb_put(
     db: &SqlitePool,
     key: &str,
     indexer_id: i64,
     nzb_bytes: usize,
     body_enc: &[u8],
+    info: &NewInfo<'_>,
     now: i64,
 ) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
     sqlx::query(
         "INSERT INTO search_nzb (link_key, indexer_id, nzb_bytes, created_at, body_enc) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (link_key) DO NOTHING",
@@ -32,9 +44,75 @@ pub async fn nzb_put(
     .bind(i64::try_from(nzb_bytes).unwrap_or(i64::MAX))
     .bind(now)
     .bind(body_enc)
-    .execute(db)
+    .execute(&mut *tx)
+    .await?;
+    info_put(&mut tx, key, info).await?;
+    tx.commit().await
+}
+
+/// Describes the kept NZB `key`, unless it is described already or gone meanwhile. The indexer, the
+/// size and the time are the kept row's own.
+pub async fn nzb_describe(db: &SqlitePool, key: &str, info: &NewInfo<'_>) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    info_put(&mut tx, key, info).await?;
+    tx.commit().await
+}
+
+async fn info_put(tx: &mut sqlx::SqliteConnection, key: &str, info: &NewInfo<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO search_nzb_info
+             (link_key, indexer_id, digest, files, posted_bytes, nzb_bytes, created_at, name_enc, password_enc)
+         SELECT link_key, indexer_id, ?, ?, ?, nzb_bytes, created_at, ?, ? FROM search_nzb WHERE link_key = ?
+         ON CONFLICT (link_key) DO NOTHING",
+    )
+    .bind(&info.digest[..])
+    .bind(info.files)
+    .bind(info.posted_bytes)
+    .bind(info.name_enc)
+    .bind(info.password_enc)
+    .bind(key)
+    .execute(tx)
     .await?;
     Ok(())
+}
+
+/// Whether the kept NZB `key` has its description.
+pub async fn nzb_described(db: &SqlitePool, key: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM search_nzb_info WHERE link_key = ?)").bind(key).fetch_one(db).await
+}
+
+/// A kept NZB as the library search lists it. `name_enc` and `password_enc` are still sealed.
+#[derive(Debug, sqlx::FromRow)]
+pub struct KeptRow {
+    pub link_key: String,
+    pub indexer_id: i64,
+    pub indexer: String,
+    pub files: i64,
+    pub posted_bytes: i64,
+    pub nzb_bytes: i64,
+    pub created_at: i64,
+    pub name_enc: Vec<u8>,
+    pub password_enc: Option<Vec<u8>>,
+    /// The NZB Library entry that holds the same NZB, if one does.
+    pub library_id: Option<i64>,
+}
+
+const KEPT_COLUMNS: &str = "SELECT i.link_key, i.indexer_id, x.name AS indexer, i.files, i.posted_bytes, i.nzb_bytes,
+            i.created_at, i.name_enc, i.password_enc, l.id AS library_id
+     FROM search_nzb_info i
+     JOIN indexer x ON x.id = i.indexer_id
+     LEFT JOIN nzb_library l ON l.digest = i.digest";
+
+/// The newest `limit` kept NZBs, newest first. The sealed NZBs are not read.
+pub async fn kept_list(db: &SqlitePool, limit: i64) -> Result<Vec<KeptRow>, sqlx::Error> {
+    // A constant with one bound limit.
+    let sql = format!("{KEPT_COLUMNS} ORDER BY i.created_at DESC, i.link_key LIMIT ?");
+    sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(limit).fetch_all(db).await
+}
+
+pub async fn kept_one(db: &SqlitePool, key: &str) -> Result<Option<KeptRow>, sqlx::Error> {
+    let sql = format!("{KEPT_COLUMNS} WHERE i.link_key = ?");
+    sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(key).fetch_optional(db).await
 }
 
 /// Drops a kept NZB that no longer opens (another key, damage), so the indexer is asked again.
@@ -238,12 +316,35 @@ mod tests {
     #[tokio::test]
     async fn deleting_the_indexer_takes_its_kept_nzbs_and_pictures() {
         let db = pool().await;
-        nzb_put(&db, "k", 1, 3, b"sealed", 1).await.unwrap();
-        nzb_put(&db, "k", 1, 3, b"other", 2).await.unwrap();
+        let info = |name: &'static [u8]| NewInfo {
+            digest: &[7; 32],
+            files: 2,
+            posted_bytes: 9,
+            name_enc: name,
+            password_enc: None,
+        };
+        assert!(!nzb_described(&db, "k").await.unwrap());
+        nzb_put(&db, "k", 1, 3, b"sealed", &info(b"name"), 1).await.unwrap();
+        nzb_put(&db, "k", 1, 3, b"other", &info(b"later"), 2).await.unwrap();
         assert_eq!(nzb_get(&db, "k").await.unwrap().as_deref(), Some(&b"sealed"[..]), "the first stays");
+        let listed = kept_list(&db, 10).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        let row = &listed[0];
+        assert_eq!((row.link_key.as_str(), row.name_enc.as_slice(), row.created_at), ("k", &b"name"[..], 1));
+        assert_eq!((row.files, row.posted_bytes, row.nzb_bytes, row.library_id), (2, 9, 3, None));
+        // One kept before it was described takes the kept row's indexer, size and time; one that is
+        // gone takes nothing.
+        sqlx::query("DELETE FROM search_nzb_info").execute(&db).await.unwrap();
+        nzb_describe(&db, "k", &info(b"again")).await.unwrap();
+        nzb_describe(&db, "gone", &info(b"x")).await.unwrap();
+        let row = kept_one(&db, "k").await.unwrap().unwrap();
+        assert_eq!((row.name_enc.as_slice(), row.nzb_bytes, row.created_at, row.indexer_id), (&b"again"[..], 3, 1, 1));
+        assert!(kept_one(&db, "gone").await.unwrap().is_none());
+        assert!(kept_list(&db, 0).await.unwrap().is_empty(), "the limit is the caller's");
         put_set(&db, "k", 1, &images(1, 1, "x"), 1).await.unwrap();
         sqlx::query("DELETE FROM indexer WHERE id = 1").execute(&db).await.unwrap();
         assert!(nzb_get(&db, "k").await.unwrap().is_none());
+        assert!(!nzb_described(&db, "k").await.unwrap(), "its description goes with it");
         assert!(all_files(&db).await.unwrap().is_empty());
     }
 }

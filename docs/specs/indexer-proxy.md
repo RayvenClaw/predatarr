@@ -371,7 +371,8 @@ feed, then drops the releases that carry that group and name that title, before 
   probe per release against a handful of groups, and the name check only for releases of a blocked group.
 - **Seen and undone:** `upgrade_loop.blocked` on the item (the group, until when, `id`) in the item detail and the AI
   API, with "Allow again" in the GUI (`DELETE /api/v1/group-blocks/{id}`); `GET /api/v1/instances/{id}/group-blocks`
-  lists them. A block ends by itself after `loop_block_days`; after a manual hunt reset (the item leaves `looping`)
+  lists them a page at a time (`limit`, 5 when left out, and `offset`; `total` counts them all), and the GUI
+  shows five a page. A block ends by itself after `loop_block_days`; after a manual hunt reset (the item leaves `looping`)
   it stays until then, since the group was the cause.
 
 ### 5.11 Client keys for other tools **[built 2026-11-04]**
@@ -1095,6 +1096,17 @@ not `.torrent` files or magnets, and only what parses as an NZB. The body is sea
 Library's (zlib + XChaCha, AAD `search_nzb:<key>:body`), moves with `rekey`, stays in snapshots and
 goes when its indexer is deleted (no search can name it then).
 
+**Finding them again** (2026-11-12, migration `0121`). Beside each kept NZB, `search_nzb_info` holds what
+the NZB Library's *Search all NZBs* lists (nzb-library.md, Searching everything stored): the indexer, the
+number of files, their size, the NZB's SHA-256 (what the library knows its entries by, so a kept NZB that
+was saved is told apart), and, sealed with the secret key, the release's title (AAD
+`search_nzb:<key>:name`) and a `{{key}}` from its end (AAD `search_nzb:<key>:password`), without which
+a kept encrypted release could not play again. The title is the only name of the release anywhere in the
+database and is never in the clear; no log, request row, audit entry or `/ai/*` answer carries it. A
+title the indexer did not send is replaced by the first file's name. A table of its own, so listing
+5000 kept NZBs reads none of the sealed bodies. It moves with `rekey`, stays in snapshots, and an NZB
+kept before it existed gets its row the next time a search uses that copy.
+
 **Release images.** The user can ask, for one Usenet release or for every one chosen with the row
 checkboxes, that predatarr downloads the pictures posted in its NZB, or packed in its archives, and
 shows them in the list next to the release. Nothing else of the release is downloaded beyond what
@@ -1109,7 +1121,7 @@ finding them takes (see "Inside archives").
   opened the way a stream opens it (streaming.md §6, §18, §22): the first article of every posted
   file not skipped by name, the headers of every RAR volume, 7z archive and ZIP file, split pieces
   joined. RAR 3/4/5, 7z and ZIP members, stored or compressed, are read; encrypted archives open with
-  the NZB's passwords or a `{{key}}` at the end of the release title (never stored or logged). Every
+  the NZB's passwords or a `{{key}}` at the end of the release title (never logged; stored only sealed, beside a kept NZB). Every
   member whose first bytes show a picture is read whole, in name order, under the same caps; one with
   an article no provider had is left out. Solid archives stay refused, as for a stream, and a RAR set
   that holds a film ends the search there (its 7z and ZIP neighbours are not opened). Opening the

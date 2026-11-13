@@ -881,9 +881,49 @@ async fn a_loop_can_leave_its_release_group_out_for_that_title_and_it_can_be_lif
     let list = h.app.send(common::get(&format!("/api/v1/instances/{}/group-blocks", h.id)).cookie(&cookie)).await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.raw);
     assert_eq!(
-        (list.body[0]["title"].as_str(), list.body[0]["release_group"].as_str()),
-        (Some("French"), Some("flux"))
+        (
+            list.body["total"].as_i64(),
+            list.body["items"][0]["title"].as_str(),
+            list.body["items"][0]["release_group"].as_str()
+        ),
+        (Some(1), Some("French"), Some("flux"))
     );
+    // The list comes a page at a time, five when nothing is asked, newest first; a block that ended
+    // and a title the library does not know are handled.
+    let now = predatarr::now();
+    for n in 0..6 {
+        predatarr::db::group_block::put(
+            &h.app.state.db,
+            (h.id, "movie", 900 + n, "pg"),
+            1,
+            3,
+            now + 10 + n,
+            now + 9000,
+        )
+        .await
+        .unwrap();
+    }
+    predatarr::db::group_block::put(&h.app.state.db, (h.id, "movie", 950, "old"), 1, 3, now + 99, now - 1)
+        .await
+        .unwrap();
+    let path = format!("/api/v1/instances/{}/group-blocks", h.id);
+    let first = h.app.send(common::get(&path).cookie(&cookie)).await.body;
+    let ids = |v: &serde_json::Value| -> Vec<i64> {
+        v["items"].as_array().unwrap().iter().map(|b| b["arr_id"].as_i64().unwrap()).collect()
+    };
+    assert_eq!((first["total"].as_i64(), ids(&first)), (Some(7), vec![905, 904, 903, 902, 901]), "{first}");
+    assert_eq!(first["items"][0]["title"], json!(null));
+    let second = h.app.send(common::get(&format!("{path}?offset=5")).cookie(&cookie)).await.body;
+    assert_eq!((second["total"].as_i64(), ids(&second)), (Some(7), vec![900, 8]), "{second}");
+    let two = h.app.send(common::get(&format!("{path}?limit=2&offset=6")).cookie(&cookie)).await.body;
+    assert_eq!(ids(&two), vec![8]);
+    let past = h.app.send(common::get(&format!("{path}?offset=50")).cookie(&cookie)).await.body;
+    assert_eq!((past["total"].as_i64(), ids(&past)), (Some(7), vec![]));
+    for bad in ["limit=0", "limit=201", "offset=-1", "limit=x"] {
+        let r = h.app.send(common::get(&format!("{path}?{bad}")).cookie(&cookie)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    sqlx::query("DELETE FROM group_block WHERE release_group IN ('pg', 'old')").execute(&h.app.state.db).await.unwrap();
     let ai = h.app.send(common::get(&format!("/api/v1/ai/instances/{}/group-blocks", h.id))).await;
     assert_eq!(ai.status, StatusCode::UNAUTHORIZED, "the AI API wants its own key");
 

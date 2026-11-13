@@ -4245,7 +4245,7 @@
         "tags": [
           "instances"
         ],
-        "summary": "The groups left out for the instance's titles, newest first.",
+        "summary": "The groups left out for the instance's titles, newest first, a page at a time.",
         "operationId": "list_group_blocks",
         "parameters": [
           {
@@ -4256,6 +4256,31 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Rows a page, 1 – 200; 5 when left out.",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -4263,10 +4288,16 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/GroupBlockOut"
-                  }
+                  "$ref": "#/components/schemas/GroupBlockList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -6743,6 +6774,123 @@
         "responses": {
           "204": {},
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kept-nzbs": {
+      "get": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "The NZBs the manual search kept, newest first, at most 5000. The names are searched in the browser,\nso no search word travels in an address.",
+        "operationId": "list_kept_nzbs",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/KeptNzb"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kept-nzbs/{key}/download": {
+      "get": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "The NZB as the indexer delivered it.",
+        "operationId": "download_kept_nzb",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-nzb": {}
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/kept-nzbs/{key}/stream": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Starts a stream of a kept NZB, or joins the one running. No search, no indexer, no grab.",
+        "operationId": "stream_kept_nzb",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No usable Usenet provider is set up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The stream limit is reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -20586,6 +20734,26 @@
           }
         }
       },
+      "GroupBlockList": {
+        "type": "object",
+        "description": "One page of the groups left out, and how many there are in all.",
+        "required": [
+          "total",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GroupBlockOut"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "GroupBlockOut": {
         "type": "object",
         "description": "A group left out for one movie or series.",
@@ -23820,6 +23988,66 @@
           },
           "title": {
             "type": "string"
+          }
+        }
+      },
+      "KeptNzb": {
+        "type": "object",
+        "description": "An NZB a manual search fetched and predatarr kept.",
+        "required": [
+          "key",
+          "name",
+          "indexer",
+          "indexer_id",
+          "files",
+          "posted_bytes",
+          "nzb_bytes",
+          "kept_at"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Files the NZB lists."
+          },
+          "indexer": {
+            "type": "string",
+            "description": "The indexer it came from."
+          },
+          "indexer_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kept_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was fetched, Unix seconds."
+          },
+          "key": {
+            "type": "string",
+            "description": "What the release is known by: 64 hex digits."
+          },
+          "library_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The NZB Library entry holding the same NZB, when it was saved."
+          },
+          "name": {
+            "type": "string",
+            "description": "The release's title, without a key at its end."
+          },
+          "nzb_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Size of the NZB itself, in bytes."
+          },
+          "posted_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What those files take on Usenet, in bytes."
           }
         }
       },

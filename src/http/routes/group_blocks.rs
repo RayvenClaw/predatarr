@@ -2,11 +2,11 @@
 //! after an upgrade loop, and lifting one (docs/specs/indexer-proxy.md §5.10).
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use super::instances::load;
 use super::valid_id;
@@ -32,42 +32,56 @@ pub struct GroupBlockOut {
     pub expires_at: i64,
 }
 
-async fn out(st: &AppState, r: db::BlockRow) -> Result<GroupBlockOut, ApiError> {
-    let title: Option<String> =
-        sqlx::query_scalar("SELECT title FROM media_title WHERE instance_id = ? AND kind = ? AND arr_id = ?")
-            .bind(r.instance_id)
-            .bind(&r.kind)
-            .bind(r.arr_id)
-            .fetch_optional(&st.db)
-            .await?;
-    Ok(GroupBlockOut {
-        id: r.id,
-        kind: r.kind,
-        arr_id: r.arr_id,
-        title,
-        release_group: r.release_group,
-        imports: r.imports,
-        created_at: r.created_at,
-        expires_at: r.expires_at,
-    })
+/// One page of the groups left out, and how many there are in all.
+#[derive(Serialize, ToSchema)]
+pub struct GroupBlockList {
+    pub total: i64,
+    pub items: Vec<GroupBlockOut>,
 }
 
-/// The groups left out for the instance's titles, newest first.
+#[derive(Deserialize, IntoParams)]
+pub struct ListQuery {
+    /// Rows a page, 1 – 200; 5 when left out.
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// The groups left out for the instance's titles, newest first, a page at a time.
 #[utoipa::path(
-    get, path = "/api/v1/instances/{id}/group-blocks", tag = "instances", params(("id" = i64, Path)),
-    responses((status = 200, body = Vec<GroupBlockOut>), (status = 404, body = ErrorBody)),
+    get, path = "/api/v1/instances/{id}/group-blocks", tag = "instances", params(("id" = i64, Path), ListQuery),
+    responses(
+        (status = 200, body = GroupBlockList),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    ),
 )]
 pub async fn list_group_blocks(
     State(st): State<AppState>,
     _: Principal,
     Path(id): Path<i64>,
-) -> Result<Json<Vec<GroupBlockOut>>, ApiError> {
-    let inst = load(&st, id).await?;
-    let mut out_rows = Vec::new();
-    for r in db::of_instance(&st.db, inst.id, crate::now()).await? {
-        out_rows.push(out(&st, r).await?);
+    Query(q): Query<ListQuery>,
+) -> Result<Json<GroupBlockList>, ApiError> {
+    let limit = q.limit.unwrap_or(5);
+    let offset = q.offset.unwrap_or(0);
+    if !(1..=200).contains(&limit) || !(0..=1_000_000).contains(&offset) {
+        return Err(ApiError::invalid("The limit must be 1 – 200 and the offset 0 or more."));
     }
-    Ok(Json(out_rows))
+    let inst = load(&st, id).await?;
+    let (rows, total) = db::page_of_instance(&st.db, inst.id, crate::now(), limit, offset).await?;
+    let items = rows
+        .into_iter()
+        .map(|r| GroupBlockOut {
+            id: r.block.id,
+            kind: r.block.kind,
+            arr_id: r.block.arr_id,
+            title: r.title,
+            release_group: r.block.release_group,
+            imports: r.block.imports,
+            created_at: r.block.created_at,
+            expires_at: r.block.expires_at,
+        })
+        .collect();
+    Ok(Json(GroupBlockList { total, items }))
 }
 
 /// Let a group through again for its title.

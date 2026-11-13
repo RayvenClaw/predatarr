@@ -624,7 +624,7 @@ async fn a_group_left_out_for_a_title_is_dropped_for_that_title_only_until_it_is
 
     // Lifted: back at the next request. An expired block does nothing either.
     let list = s.app.send(get(&format!("/api/v1/instances/{}/group-blocks", s.instance)).cookie(&s.cookie)).await;
-    let id = list.body[0]["id"].as_i64().unwrap_or_else(|| panic!("{}", list.raw));
+    let id = list.body["items"][0]["id"].as_i64().unwrap_or_else(|| panic!("{}", list.raw));
     let lifted =
         s.app.send(req(axum::http::Method::DELETE, &format!("/api/v1/group-blocks/{id}")).cookie(&s.cookie)).await;
     assert_eq!(lifted.status, StatusCode::NO_CONTENT, "{}", lifted.raw);

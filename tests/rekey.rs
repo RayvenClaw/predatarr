@@ -221,6 +221,23 @@ async fn seed(
     .execute(db)
     .await
     .unwrap();
+    // Its title and the key from it, as the library search reads them: moved.
+    let (name_aad, password_aad) =
+        (predatarr::http::routes::kept_nzb::name_aad(&link), predatarr::http::routes::kept_nzb::password_aad(&link));
+    out.push(("search_nzb_info", "rowid", 1, "name_enc", b"Some.Release-GRP".to_vec(), name_aad.clone()));
+    out.push(("search_nzb_info", "rowid", 1, "password_enc", b"s3cret".to_vec(), password_aad.clone()));
+    sqlx::query(
+        "INSERT INTO search_nzb_info
+             (rowid, link_key, indexer_id, digest, files, posted_bytes, nzb_bytes, created_at, name_enc, password_enc)
+         VALUES (1, ?, 1, ?, 1, 1, 6, 1, ?, ?)",
+    )
+    .bind(&link)
+    .bind(vec![9u8; 32])
+    .bind(k.encrypt(b"Some.Release-GRP", &name_aad))
+    .bind(k.encrypt(b"s3cret", &password_aad))
+    .execute(db)
+    .await
+    .unwrap();
     sqlx::query("INSERT INTO search_image_set (link_key, indexer_id, created_at, bytes) VALUES (?, 1, 1, 9)")
         .bind(&link)
         .execute(db)

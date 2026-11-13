@@ -85,8 +85,8 @@ pub const MAX_PASSWORD_BYTES: usize = 256;
 
 /// The key to an encrypted archive that the indexer offered (the NZB's `<meta type="password">`, or
 /// `{{password}}` at the end of the release title). A secret: `Debug` shows nothing and the bytes are
-/// wiped when it is dropped; it is never logged or put in an answer, and stored only sealed, when the
-/// user saves the release to the NZB Library.
+/// wiped when it is dropped; it is never logged or put in an answer, and stored only sealed: when the
+/// user saves the release to the NZB Library, and beside an NZB the manual search kept.
 #[derive(Clone)]
 pub struct Password(zeroize::Zeroizing<String>);
 

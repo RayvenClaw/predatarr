@@ -46,7 +46,22 @@ async function fromMore(p: Page, item: string) {
   await p.getByRole("menuitem", { name: item }).click();
 }
 
-audit("library", () => ({}), [
+// One NZB the manual search kept, beside the library's entries in "Search all NZBs".
+const KEPT = [
+  {
+    key: "ab".repeat(32),
+    name: "Some.Long.Release.Name.2020.German.DL.1080p.BluRay.x264-GROUP",
+    indexer: "Planet",
+    indexer_id: 1,
+    files: 40,
+    posted_bytes: 4_200_000_000,
+    nzb_bytes: 90_000,
+    kept_at: 1_700_000_000,
+    library_id: null,
+  },
+];
+
+audit("library", () => ({ "GET /kept-nzbs": KEPT }), [
   { name: "dashboard", route: "/" },
   { name: "library", route: "/library" },
   { name: "library title", route: "/library/1" },
@@ -60,6 +75,12 @@ audit("library", () => ({}), [
     route: "/nzb-library",
     expect: (p) => expect(p.getByRole("button", { name: "Suggest names" })).toBeVisible(),
     dialog: { open: (p) => p.getByRole("button", { name: "Suggest names" }).click() },
+  },
+  {
+    name: "search all nzbs",
+    route: "/nzb-library",
+    expect: (p) => expect(p.getByRole("button", { name: "Search all NZBs" })).toBeVisible(),
+    dialog: { open: (p) => p.getByRole("button", { name: "Search all NZBs" }).click() },
   },
   {
     name: "own nzb dialog",

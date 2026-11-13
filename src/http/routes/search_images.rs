@@ -336,9 +336,9 @@ async fn load(st: &AppState, key: &str, ix: &IndexerRow, url: &str, title: Optio
         HubError::NoProviders | HubError::Unusable => "no_provider",
     })?;
     let routed = super::proxies::usenet_route(st, ix.clone()).await.map_err(|_| "internal")?;
-    // A `{{key}}` at the end of the title opens encrypted archives; it never reaches the request log.
+    // A `{{key}}` at the end of the title opens encrypted archives; `manual_grab` keeps it out of the
+    // request log.
     let password = title.and_then(nzb::password_in_title);
-    let title = title.map(nzb::title_without_password);
     let file = manual_grab(st, &routed, url, title)
         .await
         .map_err(|code| if code == "grab_limit_reached" { "grab_limit" } else { "nzb_unreachable" })?;

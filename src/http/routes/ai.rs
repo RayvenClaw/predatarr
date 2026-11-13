@@ -349,8 +349,8 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/client-keys", "", "Keys of other tools (names, settings and use only; never the keys)."),
     (
         "/instances/{id}/group-blocks",
-        "",
-        "Release groups left out for a title after an upgrade loop, with the title, the imports and when each ends.",
+        "limit=1-200 (5), offset",
+        "Release groups left out for a title after an upgrade loop, with the title, the imports and when each ends; `total` counts them all.",
     ),
     (
         "/titles/yield",

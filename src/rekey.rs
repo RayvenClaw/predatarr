@@ -52,6 +52,7 @@ pub const NOT_SEALED: &[&str] = &[
     "ai_key.key_sha256",
     "login_challenge.token_sha256",
     "nzb_library.digest",
+    "search_nzb_info.digest",
     "nzb_poster.image",
     "nzb_folder.image",
     "rss_feed.key",
@@ -204,6 +205,29 @@ pub async fn rekey(db: &SqlitePool, old: &SecretKey, new: &SecretKey) -> Result<
             None => return Err(Error::Unreadable { table: "search_nzb", id }),
         }
     }
+    // Their titles and the keys from them, bound the same way.
+    type Described = (i64, String, Vec<u8>, Option<Vec<u8>>);
+    let described: Vec<Described> =
+        sqlx::query_as("SELECT rowid, link_key, name_enc, password_enc FROM search_nzb_info")
+            .fetch_all(&mut *tx)
+            .await?;
+    for (id, key, name, password) in described {
+        use crate::http::routes::kept_nzb::{name_aad, password_aad};
+        let columns = [("name_enc", Some(name), name_aad(&key)), ("password_enc", password, password_aad(&key))];
+        for (column, blob, aad) in columns {
+            let Some(blob) = blob else { continue };
+            match reseal(old, new, &blob, &aad) {
+                Some(Moved::Resealed(sealed)) => {
+                    // `column` is one of the two names above.
+                    let sql = format!("UPDATE search_nzb_info SET {column} = ? WHERE rowid = ?");
+                    sqlx::query(sqlx::AssertSqlSafe(sql)).bind(sealed).bind(id).execute(&mut *tx).await?;
+                    report.resealed += 1;
+                }
+                Some(Moved::Already) => report.already += 1,
+                None => return Err(Error::Unreadable { table: "search_nzb_info", id }),
+            }
+        }
+    }
 
     for table in ["cache_body", "cache_entry", "file_cache", "search_image", "search_image_set"] {
         report.cache_rows +=
@@ -225,6 +249,8 @@ pub fn sealed_columns() -> Vec<String> {
             "nzb_start.facts_enc",
             "nzb_subtitle.body_enc",
             "search_nzb.body_enc",
+            "search_nzb_info.name_enc",
+            "search_nzb_info.password_enc",
         ]
         .map(String::from),
     );

@@ -582,6 +582,86 @@ span.toggle {
   grid-row: 1 / span 2;
 }
 
+/* The small button that searches everything stored sits in the page's top right corner, on the
+   title's line, whatever the header's own buttons do when they wrap. */
+.top {
+  position: relative;
+}
+
+.top .findButton {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+/* Search all NZBs: the field with its count, then one stored NZB per row. */
+.find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.find input {
+  flex: 1 1 14rem;
+}
+
+.findEmpty {
+  color: var(--text-muted);
+}
+
+.findList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.findList li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-1) var(--sp-3);
+  align-items: center;
+  padding: var(--sp-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.findMeta {
+  grid-column: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+/* The folder's link is a target of its own on a touch screen. */
+.findMeta a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.findActions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  display: flex;
+  gap: var(--sp-1);
+}
+
+/* A phone: the buttons go under the name instead of squeezing it. */
+@media (max-width: 639px) {
+  .findList li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .findActions {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
+
 /* A phone: the open folder's buttons start a line of their own at the page's edge; pushed right
    they began at no edge at all. */
 @media (max-width: 639px) {

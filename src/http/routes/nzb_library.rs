@@ -33,7 +33,7 @@ use crate::vfs::recall::Recall;
 
 /// Characters of a name, as the table's check counts them.
 const NAME_MAX: usize = 255;
-const UNNAMED: &str = "Unnamed release";
+pub(super) const UNNAMED: &str = "Unnamed release";
 /// A name of the icon library the GUI uses: letters and digits.
 const ICON_MAX: usize = 64;
 /// What an uploaded image weighs at most. The GUI shrinks a larger one first.
@@ -269,7 +269,7 @@ fn checked_name(name: &str) -> Result<&str, ApiError> {
 
 /// A file name for the download. A key from the title goes in it the way downloaders read it,
 /// `Name{{key}}.nzb`, unless it holds characters that have no safe place in the header.
-fn download_name(name: &str, password: Option<&Password>) -> String {
+pub(super) fn download_name(name: &str, password: Option<&Password>) -> String {
     let plain = file_name(Some(name), "nzb");
     match password.map(Password::as_str) {
         Some(key) if key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')) => {

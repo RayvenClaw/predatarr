@@ -435,3 +435,116 @@ async fn pictures_packed_in_archives_are_read_with_the_indexers_passwords() {
     assert_eq!(logged.len(), 4);
     assert!(logged.iter().all(|(q, t)| q.is_none() && t.is_none()));
 }
+
+/// What `GET /kept-nzbs` lists, by name.
+async fn kept_list(r: &Rig) -> Vec<Value> {
+    let listed = r.app.send(get("/api/v1/kept-nzbs").cookie(&r.cookie)).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.raw);
+    assert!(!listed.raw.contains(UPSTREAM_KEY) && !listed.raw.contains("apikey"), "no link in the answer");
+    let mut all = listed.body.as_array().unwrap().clone();
+    all.sort_by_key(|k| k["name"].as_str().unwrap().to_owned());
+    all
+}
+
+#[tokio::test]
+async fn kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer() {
+    let news = News::new();
+    let rar = vec![b'R'; 50_000];
+    let first = nzb(&[post_file(&news, "a-", r#"[1/1] "A.part01.rar""#, "A.part01.rar", &rar)]);
+    let second = nzb(&[post_file(&news, "b-", r#"[1/1] "B.part01.rar""#, "B.part01.rar", &rar)]);
+    let upstream = newznab_titled(vec![
+        ("Some.Movie.2020.1080p.WEB.x264-A{{s3cret-1}}".into(), first),
+        ("Some.Movie.2020.1080p.WEB.x264-B".into(), second),
+    ])
+    .await;
+    let r = rig_on(news, upstream, true).await;
+    assert!(kept_list(&r).await.is_empty(), "nothing fetched yet");
+    assert_eq!(r.app.send(get("/api/v1/kept-nzbs")).await.status, StatusCode::UNAUTHORIZED);
+
+    let found = r.search().await;
+    for f in &found {
+        let file = r.app.send(get(f["download"].as_str().unwrap()).cookie(&r.cookie)).await;
+        assert_eq!(file.status, StatusCode::OK, "{}", file.raw);
+    }
+    let kept = kept_list(&r).await;
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    assert_eq!(kept[0]["name"], "Some.Movie.2020.1080p.WEB.x264-A", "the key is no part of the name");
+    assert_eq!(kept[1]["name"], "Some.Movie.2020.1080p.WEB.x264-B");
+    for k in &kept {
+        assert_eq!((k["indexer"].as_str(), k["indexer_id"].as_i64()), (Some("nzb"), Some(r.indexer)));
+        assert_eq!((k["files"].as_i64(), k["posted_bytes"].as_i64()), (Some(1), Some(50_000)));
+        assert!(k["nzb_bytes"].as_i64().unwrap() > 0 && k["kept_at"].as_i64().unwrap() > 0);
+        assert!(k["library_id"].is_null());
+    }
+    let key = kept[0]["key"].as_str().unwrap().to_owned();
+    assert_eq!(key.len(), 64);
+
+    // Neither the title nor its key lies in the database in the clear.
+    let sealed: Vec<(Vec<u8>, Option<Vec<u8>>)> =
+        sqlx::query_as("SELECT name_enc, password_enc FROM search_nzb_info ORDER BY link_key")
+            .fetch_all(&r.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(sealed.iter().filter(|(_, p)| p.is_some()).count(), 1, "only the first title carries a key");
+    for (name, password) in &sealed {
+        assert!(!name.windows(10).any(|w| w == b"Some.Movie"));
+        assert!(
+            !password.iter().flatten().collect::<Vec<_>>().windows(6).any(|w| w.iter().map(|b| **b).eq(*b"s3cret"))
+        );
+    }
+
+    // Handed out again under its title, with the key where downloaders read it; the indexer is not asked.
+    let file = r.app.send(get(&format!("/api/v1/kept-nzbs/{key}/download")).cookie(&r.cookie)).await;
+    assert_eq!(file.status, StatusCode::OK, "{}", file.raw);
+    assert!(file.raw.contains("A.part01.rar"));
+    let named = file.headers["content-disposition"].to_str().unwrap();
+    assert!(named.contains("{{s3cret-1}}.nzb") && named.contains("x264-A"), "{named}");
+
+    // Played from the kept copy: the stream carries the title, and can be saved to the library.
+    let started = r.post(&format!("/api/v1/kept-nzbs/{key}/stream"), json!({})).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+    let stream = started.body["id"].as_str().unwrap().to_owned();
+    let joined = r.post(&format!("/api/v1/kept-nzbs/{key}/stream"), json!({})).await;
+    assert_eq!(joined.body["id"].as_str(), Some(stream.as_str()), "the same release again joins the stream");
+    let mut saved = None;
+    for _ in 0..400 {
+        let s = r.post(&format!("/api/v1/stream/{stream}/save"), json!({})).await;
+        if s.status != StatusCode::CONFLICT {
+            saved = Some(s);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let saved = saved.expect("the kept NZB never reached the stream");
+    assert_eq!(saved.status, StatusCode::CREATED, "{}", saved.raw);
+    assert_eq!(saved.body["name"], "Some.Movie.2020.1080p.WEB.x264-A");
+    let kept = kept_list(&r).await;
+    assert_eq!(kept[0]["library_id"], saved.body["id"], "the list says which entry holds the same NZB");
+    assert!(kept[1]["library_id"].is_null());
+    assert_eq!((r.nzb_downloads(0).await, r.nzb_downloads(1).await), (1, 1), "one download each, ever");
+
+    // Only the key of a kept NZB is one.
+    for bad in ["x", &"g".repeat(64), &"0".repeat(64), &key.to_uppercase()] {
+        let got = r.app.send(get(&format!("/api/v1/kept-nzbs/{bad}/download")).cookie(&r.cookie)).await;
+        assert_eq!(got.status, StatusCode::NOT_FOUND, "{bad}");
+        let play = r.post(&format!("/api/v1/kept-nzbs/{bad}/stream"), json!({})).await;
+        assert_eq!(play.status, StatusCode::NOT_FOUND, "{bad}");
+    }
+
+    // One kept before kept NZBs were described is listed once it is used again.
+    sqlx::query("DELETE FROM search_nzb_info").execute(&r.app.state.db).await.unwrap();
+    assert!(kept_list(&r).await.is_empty());
+    let again = r.search().await;
+    let file = r.app.send(get(again[1]["download"].as_str().unwrap()).cookie(&r.cookie)).await;
+    assert_eq!(file.status, StatusCode::OK, "{}", file.raw);
+    let kept = kept_list(&r).await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["name"], "Some.Movie.2020.1080p.WEB.x264-B");
+    assert_eq!(r.nzb_downloads(1).await, 1);
+
+    // They go with their indexer.
+    let gone =
+        r.app.send(req(axum::http::Method::DELETE, &format!("/api/v1/indexers/{}", r.indexer)).cookie(&r.cookie)).await;
+    assert!(gone.status.is_success(), "{}", gone.raw);
+    assert!(kept_list(&r).await.is_empty());
+}

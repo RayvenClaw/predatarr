@@ -324,3 +324,36 @@ auth on every route), unit tests for the file names, categories and answers, `Do
 `NzbLibrary.test.tsx`. **Unverified:** a real SABnzbd, NZBGet, Sonarr or Radarr (the mocks follow their
 documented APIs: SABnzbd's `addfile`, NZBGet's `append`, the *arr's `ReleaseResource`), whether an *arr behind
 a TLS-intercepting proxy can fetch the link, and how Sonarr words its rejections.
+
+## Searching everything stored (2026-11-12)
+
+The library is not all the NZBs predatarr holds: every NZB a manual search fetched is kept as well
+(indexer-proxy.md §8.8), and until now nothing showed those. A small **Search all NZBs** button at the
+top right of `/nzb-library` opens one list of both, to find by name and to watch or download.
+
+- **What it lists.** The library's entries of every folder, and the kept NZBs, newest first. A kept NZB
+  that was saved to the library shows once, as its entry (the two hold the same NZB, by its SHA-256): the
+  entry has the folder, the poster and the place. A library row names its folder, which leads there; a
+  kept one names its indexer.
+- **Searching.** Every word typed must be in the name, in any order, whatever the case: the rule of the
+  page's filter, and done in the browser for the same reason (the words are parts of release names, and
+  an address ends up in a proxy's log). The 50 newest matches are drawn; more words find the rest. The
+  button also shows with an empty library, since kept NZBs can exist without one.
+- **Watch.** A library entry opens `/watch/library/<id>` as its row does. A kept NZB starts with
+  `POST /kept-nzbs/{key}/stream` and opens `/watch/<stream>?from=library`: no search, no indexer, no
+  grab. It is an ordinary stream from there on, so **Save NZB** puts it in the library. One stream per
+  kept NZB and user (session key `kept:<key>`); it does not join a stream of the same release started
+  from the search, so the per-user limit answers that case.
+- **Download.** The entry's download, or `GET /kept-nzbs/{key}/download`: the NZB as the indexer
+  delivered it, named by the title with a `{{key}}` where downloaders read it.
+- **API.** `GET /kept-nzbs` answers at most the 5000 newest (`key`, `name`, `indexer`, `indexer_id`,
+  `files`, `posted_bytes`, `nzb_bytes`, `kept_at`, `library_id`). A key that is not 64 lower-case hex
+  digits, or names nothing kept, is a 404. Every route needs a session or an API key like the library's.
+- **Not built:** deleting or renaming a kept NZB (they are "kept for good", and go with their indexer),
+  moving one into a folder without playing it, and searching inside NZBs (file names).
+
+Proof: `tests/search_images.rs::kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer`
+(mock Newznab, TLS news mock: names without the key, nothing in the clear in the database, the download's
+file name, a stream that joins and saves to the library, `library_id`, bad keys, a row from before the
+description, the indexer's deletion), `tests/rekey.rs`, `Find.test.tsx`. **Unverified:** a real indexer
+and provider, a real film played from a kept NZB in a browser.

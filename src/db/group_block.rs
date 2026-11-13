@@ -58,15 +58,42 @@ pub async fn active(db: &SqlitePool, now: i64) -> Result<Vec<BlockRow>, sqlx::Er
     .await
 }
 
-/// The blocks of one instance still in force.
-pub async fn of_instance(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Vec<BlockRow>, sqlx::Error> {
-    sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLS} FROM group_block WHERE instance_id = ? AND expires_at > ? ORDER BY created_at DESC, id DESC"
-    )))
+/// A block with the title of its movie or series, when the library has it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct TitledBlock {
+    #[sqlx(flatten)]
+    pub block: BlockRow,
+    pub title: Option<String>,
+}
+
+/// One page of an instance's blocks still in force, newest first, and how many there are in all.
+pub async fn page_of_instance(
+    db: &SqlitePool,
+    instance_id: i64,
+    now: i64,
+    limit: i64,
+    offset: i64,
+) -> Result<(Vec<TitledBlock>, i64), sqlx::Error> {
+    let total = sqlx::query_scalar("SELECT COUNT(*) FROM group_block WHERE instance_id = ? AND expires_at > ?")
+        .bind(instance_id)
+        .bind(now)
+        .fetch_one(db)
+        .await?;
+    let rows = sqlx::query_as(
+        "SELECT b.id, b.instance_id, b.kind, b.arr_id, b.release_group, b.item_id, b.imports, b.created_at,
+                b.expires_at, m.title
+         FROM group_block b
+         LEFT JOIN media_title m ON m.instance_id = b.instance_id AND m.kind = b.kind AND m.arr_id = b.arr_id
+         WHERE b.instance_id = ? AND b.expires_at > ?
+         ORDER BY b.created_at DESC, b.id DESC LIMIT ? OFFSET ?",
+    )
     .bind(instance_id)
     .bind(now)
+    .bind(limit)
+    .bind(offset)
     .fetch_all(db)
-    .await
+    .await?;
+    Ok((rows, total))
 }
 
 /// The blocks of one title still in force.

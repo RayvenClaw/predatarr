@@ -316,6 +316,18 @@
   min-width: 0;
 }
 
+/* Where the rows are and the way to the other pages, at the end like the rows' buttons. */
+.holdPager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
 .holdRow > :last-child:not(button) {
   flex-basis: 100%;
 }

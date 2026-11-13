@@ -586,7 +586,10 @@ describe("instances pages", () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [INST] },
       "GET /hunts": { status: 200, body: [] },
-      "GET /instances/{id}/group-blocks": () => ({ status: 200, body: blocks }),
+      "GET /instances/{id}/group-blocks": () => ({
+        status: 200,
+        body: { total: blocks.length, items: blocks },
+      }),
       "DELETE /group-blocks/{id}": () => {
         blocks = [];
         return { status: 204 };
@@ -595,10 +598,71 @@ describe("instances pages", () => {
     renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
     const card = await screen.findByRole("region", { name: "Blocked groups" });
     expect(await within(card).findByText("LOOPS")).toBeTruthy();
-    expect(api.find("GET", "/instances/7/group-blocks")).toHaveLength(1);
+    const asked = api.find("GET", "/instances/7/group-blocks");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.url.search).toBe("?limit=5&offset=0");
+    expect(within(card).queryByRole("navigation")).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: "Allow LOOPS again for Movie 3" }));
     await waitFor(() => expect(api.find("DELETE", "/group-blocks/5")).toHaveLength(1));
     expect(await within(card).findByText(/No release group is left out/)).toBeTruthy();
+  });
+
+  it("shows the blocked groups five a page, cut by the server", async () => {
+    let blocks = Array.from({ length: 11 }, (_, i) => ({
+      id: i + 1,
+      kind: "movie",
+      arr_id: i + 1,
+      title: `Movie ${i + 1}`,
+      release_group: `grp${i + 1}`,
+      imports: 3,
+      created_at: 1,
+      expires_at: 4_000_000_000,
+    }));
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "GET /hunts": { status: 200, body: [] },
+      "GET /instances/{id}/group-blocks": (call) => {
+        const offset = Number(call.url.searchParams.get("offset"));
+        const limit = Number(call.url.searchParams.get("limit"));
+        return {
+          status: 200,
+          body: { total: blocks.length, items: blocks.slice(offset, offset + limit) },
+        };
+      },
+      "DELETE /group-blocks/{id}": (_, p) => {
+        blocks = blocks.filter((b) => b.id !== Number(p.id));
+        return { status: 204 };
+      },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = await screen.findByRole("region", { name: "Blocked groups" });
+    const list = await within(card).findByRole("list", { name: "Blocked release groups" });
+    const groups = () =>
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.querySelector("strong")?.textContent);
+    expect(groups()).toEqual(["grp1", "grp2", "grp3", "grp4", "grp5"]);
+    const pager = within(card).getByRole("navigation", { name: "Pages of blocked groups" });
+    expect(within(pager).getByText("1–5 of 11")).toBeTruthy();
+    const previous = within(pager).getByRole<HTMLButtonElement>("button", { name: "Previous" });
+    const next = within(pager).getByRole<HTMLButtonElement>("button", { name: "Next" });
+    expect(previous.disabled).toBe(true);
+
+    fireEvent.click(next);
+    await within(pager).findByText("6–10 of 11");
+    expect(groups()).toEqual(["grp6", "grp7", "grp8", "grp9", "grp10"]);
+    fireEvent.click(next);
+    await within(pager).findByText("11–11 of 11");
+    expect(groups()).toEqual(["grp11"]);
+    expect(next.disabled).toBe(true);
+    expect(
+      api.calls.filter((c) => c.path === "/instances/7/group-blocks").map((c) => c.url.search),
+    ).toEqual(["?limit=5&offset=0", "?limit=5&offset=5", "?limit=5&offset=10"]);
+
+    // The only block of the last page is lifted: the card steps back to the page that is last now.
+    fireEvent.click(within(card).getByRole("button", { name: "Allow grp11 again for Movie 11" }));
+    await within(card).findByText("6–10 of 10");
+    expect(groups()).toEqual(["grp6", "grp7", "grp8", "grp9", "grp10"]);
   });
 
   it("lists the series ignored on a Sonarr instance, empty ones too, and unignores one", async () => {

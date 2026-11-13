@@ -28,6 +28,7 @@ import {
 import { formatBytes, formatCount, NO_VALUE, plural } from "../../lib/format";
 import { IconDialog, MoveDialog, NameDialog, PosterDialog } from "./Dialogs";
 import { DragProvider, takes, useDragSource, type Dragged } from "./dnd";
+import { FindDialog } from "./Find";
 import { FolderIcon } from "./FolderIcon";
 import { FolderPath, FolderTiles, FolderTree, type Go } from "./Folders";
 import {
@@ -65,6 +66,7 @@ type Open =
   | { what: "rename-entry" | "move-entry" | "poster"; entry: NzbEntry }
   | { what: "new-folder"; parent: number | null }
   | { what: "suggest"; ids?: number[] }
+  | { what: "find" }
   | { what: "send" | "replace"; entry: NzbEntry }
   | { what: "rename-folder" | "move-folder" | "icon"; folder: NzbFolder };
 
@@ -583,18 +585,24 @@ export function NzbLibraryPage() {
 
   return (
     <>
-      <PageHeader
-        title="NZB library"
-        description="Releases you saved from the stream page. Watching one needs no search and spends none of the indexer's downloads."
-        actions={
-          <>
-            {entries.length > 0 && (
-              <Button onClick={() => setOpen({ what: "suggest" })}>Suggest names</Button>
-            )}
-            <OwnNzbButton />
-          </>
-        }
-      />
+      <div className={s.top}>
+        <PageHeader
+          title="NZB library"
+          description="Releases you saved from the stream page. Watching one needs no search and spends none of the indexer's downloads."
+          actions={
+            <>
+              {entries.length > 0 && (
+                <Button onClick={() => setOpen({ what: "suggest" })}>Suggest names</Button>
+              )}
+              <OwnNzbButton />
+            </>
+          }
+        />
+        {/* Also with an empty library: the manual search keeps NZBs that only this shows. */}
+        <Button size="sm" className={s.findButton} onClick={() => setOpen({ what: "find" })}>
+          Search all NZBs
+        </Button>
+      </div>
       {body}
       {open?.what === "rename-entry" && (
         <NameDialog
@@ -635,6 +643,7 @@ export function NzbLibraryPage() {
           <SuggestDialog ids={open.ids} onClose={close} />
         </Suspense>
       )}
+      {open?.what === "find" && <FindDialog entries={entries} folders={folders} onClose={close} />}
       {open?.what === "poster" && <PosterDialog entry={open.entry} onClose={close} />}
       {open?.what === "replace" && (
         <Suspense fallback={null}>

@@ -391,6 +391,7 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("search_image", "library, caches and what was fetched from elsewhere"),
     ("search_image_set", "library, caches and what was fetched from elsewhere"),
     ("search_nzb", "library, caches and what was fetched from elsewhere"),
+    ("search_nzb_info", "library, caches and what was fetched from elsewhere"),
     ("finding", "library, caches and what was fetched from elsewhere"),
     ("id_list", "library, caches and what was fetched from elsewhere"),
     ("item", "library, caches and what was fetched from elsewhere"),

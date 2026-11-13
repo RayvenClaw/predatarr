@@ -1276,7 +1276,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The groups left out for the instance's titles, newest first. */
+        /** The groups left out for the instance's titles, newest first, a page at a time. */
         get: operations["list_group_blocks"];
         put?: never;
         post?: never;
@@ -1924,6 +1924,60 @@ export interface paths {
         post?: never;
         /** Remove an item's waiver: it is judged and hunted as any other again. */
         delete: operations["delete_waiver"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kept-nzbs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The NZBs the manual search kept, newest first, at most 5000. The names are searched in the browser,
+         *     so no search word travels in an address.
+         */
+        get: operations["list_kept_nzbs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kept-nzbs/{key}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The NZB as the indexer delivered it. */
+        get: operations["download_kept_nzb"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/kept-nzbs/{key}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a stream of a kept NZB, or joins the one running. No search, no indexer, no grab. */
+        post: operations["stream_kept_nzb"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6471,6 +6525,12 @@ export interface components {
              */
             unchecked: number;
         };
+        /** @description One page of the groups left out, and how many there are in all. */
+        GroupBlockList: {
+            items: components["schemas"]["GroupBlockOut"][];
+            /** Format: int64 */
+            total: number;
+        };
         /** @description A group left out for one movie or series. */
         GroupBlockOut: {
             /**
@@ -8057,6 +8117,42 @@ export interface components {
             /** @description The instance it belongs to. */
             subject?: string | null;
             title: string;
+        };
+        /** @description An NZB a manual search fetched and predatarr kept. */
+        KeptNzb: {
+            /**
+             * Format: int64
+             * @description Files the NZB lists.
+             */
+            files: number;
+            /** @description The indexer it came from. */
+            indexer: string;
+            /** Format: int64 */
+            indexer_id: number;
+            /**
+             * Format: int64
+             * @description When it was fetched, Unix seconds.
+             */
+            kept_at: number;
+            /** @description What the release is known by: 64 hex digits. */
+            key: string;
+            /**
+             * Format: int64
+             * @description The NZB Library entry holding the same NZB, when it was saved.
+             */
+            library_id?: number | null;
+            /** @description The release's title, without a key at its end. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Size of the NZB itself, in bytes.
+             */
+            nzb_bytes: number;
+            /**
+             * Format: int64
+             * @description What those files take on Usenet, in bytes.
+             */
+            posted_bytes: number;
         };
         /**
          * @description What can be notified about. Each channel picks its own.
@@ -15189,7 +15285,11 @@ export interface operations {
     };
     list_group_blocks: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Rows a page, 1 – 200; 5 when left out. */
+                limit?: number | null;
+                offset?: number | null;
+            };
             header?: never;
             path: {
                 id: number;
@@ -15203,7 +15303,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GroupBlockOut"][];
+                    "application/json": components["schemas"]["GroupBlockList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {
@@ -16847,6 +16955,101 @@ export interface operations {
                 content?: never;
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_kept_nzbs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptNzb"][];
+                };
+            };
+        };
+    };
+    download_kept_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-nzb": unknown;
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stream_kept_nzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StreamInfo"];
+                };
+            };
+            /** @description No usable Usenet provider is set up */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The stream limit is reached */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
