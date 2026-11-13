@@ -14,6 +14,20 @@ import shellStyles from "./Shell.module.css";
 
 const ME = { kind: "user", name: "admin" };
 
+/** A phone-sized screen, where the shell shows its bottom bar instead of the sidebar. */
+function phoneScreen() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 767px)",
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  }));
+}
+
 describe("auth gating", () => {
   it("shows setup instructions while no user exists (503 setup_required)", async () => {
     mockApi({ "GET /auth/me": { status: 503, body: apiError("setup_required") } });
@@ -376,6 +390,7 @@ describe("theme menus", () => {
       "GET /instances": { status: 200, body: [] },
       "GET /stats": { status: 200, body: [] },
     });
+    phoneScreen();
     renderApp("/targets");
     await screen.findByRole("heading", { level: 1, name: "Targets" });
     fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
@@ -436,19 +451,63 @@ describe("page changes", () => {
     await waitFor(() => expect(document.activeElement?.id).toBe("main"));
   });
 
-  it("puts the phone's menu button first in the top bar, on the side its drawer opens", async () => {
+  it("gives a phone a bottom bar: the pages used most, then the menu with the rest", async () => {
+    const stats = { instance_id: 1, statuses: { violation: 3, missing: 1 }, kinds: {}, blocked: 0 };
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [stats] },
+      "GET /targets": { status: 200, body: [] },
+      "GET /queue/pending": { status: 200, body: { proposed: 2, no_progress: 0 } },
+      "GET /discovery/status": { status: 200, body: { counts: {} } },
+    });
+    phoneScreen();
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    const bar = screen.getByRole("navigation", { name: "Quick links" });
+    // What waits is said after the page's name, as in the menu.
+    await within(bar).findByRole("link", { name: "Findings, 4 need attention" });
+    await within(bar).findByRole("link", { name: "Downloads, 2 waiting for your decision" });
+    expect(within(bar).getAllByRole("link")).toHaveLength(4);
+    expect(within(bar).getByRole("link", { name: "Dashboard" }).getAttribute("href")).toBe("/");
+    expect(within(bar).getByRole("link", { name: "Library" })).toBeTruthy();
+    // Both counts show in the bar itself: the menu button marks only what the bar does not.
+    const menu = within(bar).getByRole("button", { name: "Open menu" });
+    expect(menu.getAttribute("aria-expanded")).toBe("false");
+    // The top bar keeps the brand and Go to; the menu button is in reach of a thumb only.
+    const top = screen.getByRole("button", { name: "Go to" }).closest("header") as HTMLElement;
+    expect(within(top).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(menu);
+    const drawer = await screen.findByRole("dialog");
+    expect(within(drawer).getByRole("link", { name: "Manual search" })).toBeTruthy();
+  });
+
+  it("tells on the phone's menu button what waits on a page the bar does not hold", async () => {
+    mockApi({
+      "GET /auth/me": { status: 200, body: ME },
+      "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
+      "GET /targets": { status: 200, body: [] },
+      "GET /discovery/status": { status: 200, body: { counts: { proposed: 3 } } },
+    });
+    phoneScreen();
+    renderApp("/targets");
+    await screen.findByRole("heading", { level: 1, name: "Targets" });
+    const bar = screen.getByRole("navigation", { name: "Quick links" });
+    await within(bar).findByRole("button", { name: "Open menu, something waits for you" });
+  });
+
+  it("shows a wide screen no bottom bar: the sidebar has every page", async () => {
     shell();
     renderApp("/targets");
     await screen.findByRole("heading", { level: 1, name: "Targets" });
-    const menu = screen.getByRole("button", { name: "Open menu" });
-    const bar = menu.closest("header") as HTMLElement;
-    const buttons = within(bar).getAllByRole("button");
-    expect(buttons[0]).toBe(menu);
-    expect(buttons.at(-1)).toBe(within(bar).getByRole("button", { name: "Go to" }));
+    expect(screen.queryByRole("navigation", { name: "Quick links" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open menu/ })).toBeNull();
   });
 
   it("moves focus to the page after the menu drawer closes", async () => {
     shell();
+    phoneScreen();
     renderApp("/targets");
     await screen.findByRole("heading", { level: 1, name: "Targets" });
     const menu = screen.getByRole("button", { name: "Open menu" });

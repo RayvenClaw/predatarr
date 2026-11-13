@@ -117,7 +117,8 @@
 
 .stickyBar {
   position: sticky;
-  bottom: 0;
+  /* Above the phone's bar of page links. */
+  bottom: var(--dock-h);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -330,4 +331,13 @@
 
 .holdRow > :last-child:not(button) {
   flex-basis: 100%;
+}
+
+/* A phone: with nothing to save the bar rests at the form's end. Stuck, it covered a tenth of the
+   screen to say "No changes"; it sticks again with the first change. */
+@media (max-width: 767px) {
+  .stickyBar[data-idle] {
+    position: static;
+    box-shadow: none;
+  }
 }

@@ -14,6 +14,7 @@ import { Button, cx, Dialog, ui } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
 import { saveTheme, useThemePref, type ThemePref } from "../lib/theme";
 import { formatCount } from "../lib/format";
+import { useMediaQuery } from "../lib/hooks";
 import { useLogout, type Me } from "./auth";
 import { NAV_GROUPS, type NavGroup, type NavItem } from "./nav";
 import { useNavCounts, type NavCounts } from "./navCounts";
@@ -70,14 +71,21 @@ const BADGES: Record<string, [keyof NavCounts, string]> = {
   "/upcoming": ["upcoming", "to review"],
 };
 
+/** What a route's badge says aloud after the page's name; nothing when nothing waits there. */
+function badgeText(to: string, counts: NavCounts): string {
+  const badge = BADGES[to];
+  const count = badge ? counts[badge[0]] : undefined;
+  // One spoken string: accessible-name joins drop the spaces at element edges.
+  return badge && count ? `, ${formatCount(count)} ${badge[1]}` : "";
+}
+
 function Badge({ to, counts }: { to: string; counts: NavCounts }) {
   const badge = BADGES[to];
   const count = badge ? counts[badge[0]] : undefined;
   if (!badge || !count) return null;
-  // One spoken string: accessible-name joins drop the spaces at element edges.
   return (
     <>
-      <span className="visually-hidden">{`, ${formatCount(count)} ${badge[1]}`}</span>
+      <span className="visually-hidden">{badgeText(to, counts)}</span>
       <span className={s.navCount} aria-hidden="true">
         {count > 999 ? "999+" : formatCount(count)}
       </span>
@@ -313,6 +321,44 @@ function UserBox({ me }: { me: Me }) {
   );
 }
 
+/** The shell's phone layout: the same width as Shell.module.css's `@media (max-width: 767px)`. */
+const PHONE = "(max-width: 767px)";
+
+/** The pages a phone keeps one tap away, in the bar at the bottom of the screen. */
+const DOCK: NavItem[] = ["/", "/library", "/findings", "/downloads"].flatMap((to) =>
+  NAV_GROUPS.flatMap((g) => g.items).filter((n) => n.to === to),
+);
+
+/**
+ * A phone's bar at the bottom of the screen, in reach of a thumb: the pages used most, then
+ * whatever the caller adds (the menu button, for every other page).
+ */
+function Dock({ counts, children }: { counts: NavCounts; children: ReactNode }) {
+  return (
+    <nav aria-label="Quick links" className={s.dock}>
+      {DOCK.map((n) => (
+        <NavLink
+          key={n.to}
+          to={n.to + (n.search ?? "")}
+          end={n.end}
+          className={({ isActive }) => cx(s.dockLink, isActive && s.dockActive)}
+        >
+          {/* The name first, so it starts what a screen reader says; the icon shows above it. */}
+          <span>
+            {n.label}
+            <span className="visually-hidden">{badgeText(n.to, counts)}</span>
+          </span>
+          <span className={s.dockIcon} aria-hidden="true">
+            <Icon d={n.icon} />
+            <Badge to={n.to} counts={counts} />
+          </span>
+        </NavLink>
+      ))}
+      {children}
+    </nav>
+  );
+}
+
 /**
  * `<base href>` turns "#main" into the app's root address, so following the link would load
  * the dashboard. Focus the page's main region instead.
@@ -364,7 +410,13 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   usePageStart(location.pathname);
   // Findings uses the full viewport height for its virtualized table.
   const fill = /^\/(findings|logs)/.test(location.pathname);
-
+  const phone = useMediaQuery(PHONE);
+  // The bottom bar shows the counts of its own pages; its menu button marks only the rest.
+  const docked = DOCK.reduce((n, d) => {
+    const badge = BADGES[d.to];
+    return n + ((badge && counts[badge[0]]) || 0);
+  }, 0);
+  const others = waiting - docked;
   return (
     <div className={s.shell}>
       <a className={s.skip} href="#main" onClick={skipToMain}>
@@ -379,44 +431,9 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
         <UserBox me={me} />
       </aside>
 
+      {/* A phone's top bar: the brand and Go to. Its menu button is in the bar at the bottom,
+          where a thumb reaches it. */}
       <header className={s.topbar}>
-        {/* The menu button sits on the left, the side its drawer opens from. */}
-        <span className={s.topActions}>
-          <Button
-            variant="ghost"
-            className={ui.quiet}
-            aria-label={waiting ? "Open menu, something waits for you" : "Open menu"}
-            aria-haspopup="dialog"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen(true)}
-          >
-            ☰ <span>Menu</span>
-            {waiting > 0 && <span className={s.menuDot} aria-hidden="true" />}
-          </Button>
-          {menuOpen && (
-            <Dialog
-              onClose={() => setMenuOpen(false)}
-              className={s.drawer}
-              aria-labelledby={menuTitle}
-            >
-              <div className={s.drawerHead}>
-                <h2 id={menuTitle} className={s.brand}>
-                  <Logo />
-                </h2>
-                <Button
-                  variant="ghost"
-                  icon
-                  aria-label="Close menu"
-                  onClick={() => setMenuOpen(false)}
-                >
-                  ✕
-                </Button>
-              </div>
-              <Nav onNavigate={() => setMenuOpen(false)} />
-              <UserBox me={me} />
-            </Dialog>
-          )}
-        </span>
         <p className={s.brand}>
           <Logo />
         </p>
@@ -434,12 +451,44 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           </svg>
         </Button>
       </header>
+      {menuOpen && (
+        <Dialog onClose={() => setMenuOpen(false)} className={s.drawer} aria-labelledby={menuTitle}>
+          <div className={s.drawerHead}>
+            <h2 id={menuTitle} className={s.brand}>
+              <Logo />
+            </h2>
+            <Button variant="ghost" icon aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+              ✕
+            </Button>
+          </div>
+          <Nav onNavigate={() => setMenuOpen(false)} />
+          <UserBox me={me} />
+        </Dialog>
+      )}
       <QuickJump open={jumpOpen} onOpenChange={setJumpOpen} />
 
       <main id="main" tabIndex={-1} className={cx(s.main, fill && s.fill)}>
         <TrustNotice />
         {children}
       </main>
+      {phone && (
+        <Dock counts={counts}>
+          <button
+            type="button"
+            className={s.dockLink}
+            aria-label={others > 0 ? "Open menu, something waits for you" : "Open menu"}
+            aria-haspopup="dialog"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(true)}
+          >
+            <span aria-hidden="true">Menu</span>
+            <span className={s.dockIcon} aria-hidden="true">
+              <Icon d="M4 6h16M4 12h16M4 18h16" />
+              {others > 0 && <span className={s.menuDot} />}
+            </span>
+          </button>
+        </Dock>
+      )}
     </div>
   );
 }

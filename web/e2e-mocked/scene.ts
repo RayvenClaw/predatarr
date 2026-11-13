@@ -28,6 +28,23 @@ export interface Scene {
 
 const slug = (s: string) => s.replace(/[^a-z0-9]+/gi, "_");
 
+/**
+ * The whole page in one picture. Chromium takes a full-page capture without the phone's touch
+ * emulation, so it showed a mouse's control sizes: the window grows to the page's height instead
+ * and is captured as it stands, then shrinks back.
+ */
+async function wholePage(page: Page, path: string) {
+  const vp = page.viewportSize()!;
+  const height = await page.evaluate(() => document.documentElement.scrollHeight);
+  await page.setViewportSize({
+    width: vp.width,
+    height: Math.min(Math.max(height, vp.height), 8000),
+  });
+  await page.waitForTimeout(150);
+  await page.screenshot({ path });
+  await page.setViewportSize(vp);
+}
+
 /** Registers one test per size and theme that walks every scene and fails on any problem. */
 export function audit(area: string, overrides: () => Overrides, list: Scene[]) {
   for (const [size, vp] of sizes)
@@ -55,10 +72,10 @@ export function audit(area: string, overrides: () => Overrides, list: Scene[]) {
               for (const p of await layoutProblems(page, size === "phone", sc.within))
                 out.push(`${tag}: ${p}`);
               for (const p of await focusRings(page, 6)) out.push(`${tag}: ${p}`);
-              await page.screenshot({
-                path: `${process.env.SHOTS ?? "/tmp"}/${area}-${size}-${theme}-${slug(sc.name)}.png`,
-                fullPage: true,
-              });
+              await wholePage(
+                page,
+                `${process.env.SHOTS ?? "/tmp"}/${area}-${size}-${theme}-${slug(sc.name)}.png`,
+              );
               if (sc.dialog) {
                 const bad = await dialogCycle(
                   page,

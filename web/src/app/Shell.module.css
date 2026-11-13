@@ -150,12 +150,6 @@
   color: var(--accent-contrast);
 }
 
-.topActions {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
-}
-
 .menuDot {
   width: 0.5rem;
   height: 0.5rem;
@@ -230,7 +224,8 @@
   flex: none;
 }
 
-.topbar {
+.topbar,
+.dock {
   display: none;
 }
 
@@ -285,6 +280,10 @@
   background: var(--nav-bg);
   border-right: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
+  /* An installed app draws to the screen's edges: clear of the notch and the home bar. */
+  padding-top: calc(var(--sp-4) + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(var(--sp-4) + env(safe-area-inset-bottom, 0px));
+  padding-left: max(var(--sp-3), env(safe-area-inset-left, 0px));
 }
 
 .drawerHead {
@@ -345,9 +344,9 @@
     position: sticky;
     top: 0;
     z-index: 30;
-    /* Menu, brand, search: the brand in the middle of the bar, whatever the menu button's width. */
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    /* The brand, and Go to at the far end. */
+    display: flex;
+    justify-content: space-between;
     align-items: center;
     padding: var(--sp-2) var(--sp-3);
     /* Opaque, not a blur of the page behind: that would be redrawn on every scrolled frame. */
@@ -355,20 +354,110 @@
     border-bottom: 1px solid var(--border);
   }
 
-  .topbar > :last-child {
-    justify-self: end;
-  }
-
   .topbar > .brand {
     padding: 0;
   }
 
+  .topbar {
+    /* Under a notch or beside a rounded corner (an installed app draws to the screen's edges). */
+    padding-top: calc(var(--sp-2) + env(safe-area-inset-top, 0px));
+    padding-left: max(var(--sp-3), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--sp-3), env(safe-area-inset-right, 0px));
+  }
+
   .main {
-    padding: var(--sp-4) var(--sp-4) var(--sp-5);
+    padding: var(--sp-4) max(var(--sp-3), env(safe-area-inset-right, 0px))
+      calc(var(--sp-5) + var(--dock-h)) max(var(--sp-3), env(safe-area-inset-left, 0px));
   }
 
   .fill {
-    height: calc(100dvh - 3.3rem);
+    height: calc(100dvh - var(--topbar-h) - var(--dock-h));
+    padding-bottom: var(--sp-3);
+  }
+
+  /* Page links at the bottom of the screen, where a thumb holding the phone reaches them. Opaque
+     like the top bar. */
+  .dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    height: var(--dock-h);
+    padding: 0 max(var(--sp-1), env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px)
+      max(var(--sp-1), env(safe-area-inset-left, 0px));
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+
+  .dockLink {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text-muted);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.2;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .dockLink:focus-visible {
+    outline-offset: -3px;
+  }
+
+  .dockIcon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 3.5rem;
+    height: 1.75rem;
+    border-radius: 999px;
+    transition: background 0.15s var(--ease);
+  }
+
+  .dockIcon .navIcon {
+    width: 1.35rem;
+    height: 1.35rem;
+    color: inherit;
+  }
+
+  /* The current page: its icon on a tinted pill, its name in the text colour. */
+  .dockActive {
+    color: var(--text);
+    font-weight: 650;
+  }
+
+  .dockActive .dockIcon {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+
+  /* A count sits on its icon's corner. */
+  .dockIcon .navCount {
+    position: absolute;
+    top: -0.3rem;
+    left: 55%;
+    margin: 0;
+    background: var(--accent);
+    color: var(--accent-contrast);
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+
+  .dockIcon .menuDot {
+    position: absolute;
+    top: 0;
+    left: 62%;
+    box-shadow: 0 0 0 2px var(--surface);
   }
 }
 
@@ -430,4 +519,12 @@
   margin-left: calc(var(--sp-3) + 0.55rem);
   padding-left: var(--sp-1);
   border-left: 1px solid var(--border);
+}
+
+/* A finger needs more than a pointer: the menu's links grow to 44px on touch screens. */
+@media (pointer: coarse) {
+  .navLink,
+  .moreToggle {
+    min-height: 2.75rem;
+  }
 }

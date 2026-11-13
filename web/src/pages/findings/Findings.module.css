@@ -465,7 +465,7 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-4) var(--pad-x);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -479,7 +479,7 @@
 .drawerBody {
   display: grid;
   gap: var(--sp-5);
-  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+  padding: var(--sp-4) var(--pad-x) var(--sp-6);
 }
 
 .drawerHero {
@@ -760,4 +760,14 @@
 
 .drawerActions > div > span {
   flex-basis: 100%;
+}
+
+/* Touch screens: the box itself reads as something to tap, inside its 44px target. */
+@media (pointer: coarse) {
+  .cellSelect input,
+  .cardTop input,
+  .selectAll input {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
 }

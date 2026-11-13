@@ -54,7 +54,7 @@
    starts at one edge. */
 .panel {
   margin-top: var(--sp-3);
-  padding: var(--sp-2) var(--sp-5);
+  padding: var(--sp-2) var(--pad-x);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-2);
@@ -103,7 +103,7 @@
 
 .banner {
   margin: 0 0 var(--sp-2);
-  padding: var(--sp-2) var(--sp-5);
+  padding: var(--sp-2) var(--pad-x);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--surface-2);

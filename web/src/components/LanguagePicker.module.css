@@ -87,6 +87,18 @@
 @media (pointer: coarse) {
   .input {
     font-size: 1rem;
+    min-height: var(--control-h-sm);
+  }
+
+  /* A finger takes a language out without hitting the one beside it. */
+  .remove {
+    width: 2.25rem;
+    height: var(--control-h-sm);
+    font-size: 0.8rem;
+  }
+
+  .chip {
+    font-size: var(--fs-md);
   }
 }
 

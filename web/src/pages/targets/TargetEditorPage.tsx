@@ -500,7 +500,17 @@ function Editor({ target }: { target?: Target }) {
 
           {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather
               than below the form, out of view. */}
-          <div ref={trackSaveBarHeight} className={s.saveBar}>
+          <div
+            ref={trackSaveBarHeight}
+            className={s.saveBar}
+            // Nothing to save and nothing to say: a phone lets the bar rest at the form's end
+            // instead of covering a tenth of the screen with "No changes".
+            data-idle={
+              target && !dirty && !invalid && !saved && !save.error && !(arrived && !edited)
+                ? ""
+                : undefined
+            }
+          >
             <ErrorText error={nameTaken ? null : save.error} />
             <span className={ui.hint} role="status">
               {saved ||

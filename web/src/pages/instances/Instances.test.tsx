@@ -1047,7 +1047,8 @@ describe("instances pages", () => {
       fireEvent.click(await screen.findByLabelText(name));
       fireEvent.click(screen.getByLabelText(name));
     }
-    expect(screen.getByText("No changes")).toBeTruthy();
+    // Nothing to save: a phone lets the bar rest at the form's end.
+    expect(screen.getByText("No changes").parentElement?.hasAttribute("data-idle")).toBe(true);
   });
 
   it("drops a wrong value when its section goes off, so it cannot hold Save back", async () => {
@@ -2358,7 +2359,9 @@ describe("assignments", () => {
     const choice = await screen.findByLabelText("Default target");
     expect(description(choice)).toContain("Applies to items that no tag rule below matches.");
     fireEvent.change(choice, { target: { value: "1" } });
-    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    expect(screen.getByText("Unsaved changes").parentElement?.hasAttribute("data-idle")).toBe(
+      false,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Save assignments" }));
     await waitFor(() => expect(api.find("PUT", "/instances/7/assignments")).toHaveLength(1));
     expect(await screen.findByText("Assignments saved. Findings are re-evaluated.")).toBeTruthy();

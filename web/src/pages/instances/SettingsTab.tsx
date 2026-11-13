@@ -676,7 +676,16 @@ export function SettingsTab({ inst }: { inst: Instance }) {
       })}
       {/* The bar sticks to the bottom of the screen, so a failed save shows in it rather than
           below the form, out of view. A disabled Save says what holds it back. */}
-      <div ref={trackSaveBarHeight} className={s.stickyBar}>
+      <div
+        ref={trackSaveBarHeight}
+        className={s.stickyBar}
+        // Nothing to save and nothing to say: a phone lets the bar rest at the form's end.
+        data-idle={
+          changed.length === 0 && !invalid && !saved && !save.error && !removeFailed
+            ? ""
+            : undefined
+        }
+      >
         <ErrorText error={save.error} />
         {removeFailed && (
           <p className={ui.errorText} role="alert">

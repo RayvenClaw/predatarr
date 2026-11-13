@@ -354,3 +354,18 @@ p + .actions {
 .snapNow {
   margin-top: var(--sp-3);
 }
+
+/* Touch screens: a group's link is as high as a tab, a section's link as a menu row. */
+@media (pointer: coarse) {
+  .navTitle {
+    display: flex;
+    align-items: center;
+    min-height: var(--control-h);
+    padding-inline: var(--sp-3);
+  }
+
+  .navSections a {
+    align-content: center;
+    min-height: var(--control-h-sm);
+  }
+}

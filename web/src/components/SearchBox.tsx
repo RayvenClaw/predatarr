@@ -47,6 +47,8 @@ export function SearchBox({
         data-page-search
         className={ui.input}
         type="search"
+        // A phone's keyboard offers "Search" where it would say "Go" or "Return".
+        enterKeyHint="search"
         placeholder={placeholder}
         maxLength={200}
         value={text}

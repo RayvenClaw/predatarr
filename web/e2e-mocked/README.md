@@ -21,3 +21,10 @@ a canvas stream as its video, under the CSP read from `src/http/mod.rs`. Its scr
 `search.audit.ts` runs one manual search from the start to its filters at 390, 320 and 1280 px:
 a phone gets each release as a card inside the screen's width with a sort menu, folded indexer
 progress and a button that closes the filters; a desktop keeps the table. Screenshots go to `$SHOTS`.
+
+`touch.audit.ts` holds a phone to what a finger needs: on every page a control is at least 40 px
+high on a touch screen, a tick box 22 px and a link that stands by itself 32 px; the bottom bar
+holds the page links and the menu and nothing lies under it; a card's figures stand two to a row.
+
+A phone scene's picture is taken with the window grown to the page's height: Chromium's own
+full-page capture drops the touch emulation and showed a mouse's control sizes.

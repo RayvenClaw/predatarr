@@ -1,4 +1,4 @@
-import { Chip, ui } from "./ui";
+import { Chip, trackScrollCue, ui } from "./ui";
 
 /** Jumps to a section of a long page; `on`, where given, shows whether that feature is on. */
 export function SectionNav({
@@ -10,7 +10,8 @@ export function SectionNav({
   sections: { id: string; title: string; on?: boolean | null }[];
 }) {
   return (
-    <nav aria-label={label} className={ui.sectionNav}>
+    // On a phone the row scrolls sideways: its cut side fades, so it reads as "more this way".
+    <nav aria-label={label} className={ui.sectionNav} ref={trackScrollCue}>
       {sections.map((sec) => (
         <button
           key={sec.id}

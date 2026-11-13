@@ -670,3 +670,15 @@ span.toggle {
     margin-left: 0;
   }
 }
+
+/* Touch screens: a folder is a 40px row, and the hint about dragging goes, since a finger cannot
+   drag here; Move does the same from an entry's menu. */
+@media (pointer: coarse) {
+  .nodeLink {
+    min-height: 2.5rem;
+  }
+
+  .treeHint {
+    display: none;
+  }
+}

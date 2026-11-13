@@ -60,7 +60,7 @@
 .alt {
   display: grid;
   gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5) var(--sp-4) calc(var(--sp-5) - 2px);
+  padding: var(--sp-4) var(--pad-x) var(--sp-4) calc(var(--pad-x) - 2px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
@@ -198,7 +198,8 @@
 
 .saveBar {
   position: sticky;
-  bottom: 0;
+  /* Above the phone's bar of page links. */
+  bottom: var(--dock-h);
   z-index: 5;
   display: flex;
   align-items: center;
@@ -478,4 +479,13 @@
 
 .acceptKind {
   color: var(--text-muted);
+}
+
+/* A phone: with nothing to save the bar rests at the form's end. Stuck, it covered a tenth of the
+   screen to say "No changes"; it sticks again with the first change. */
+@media (max-width: 767px) {
+  .saveBar[data-idle] {
+    position: static;
+    box-shadow: none;
+  }
 }

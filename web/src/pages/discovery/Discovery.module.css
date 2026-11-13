@@ -47,7 +47,8 @@
 
 .bulk {
   position: sticky;
-  top: 0;
+  /* Below the phone's top bar, which would cover it. */
+  top: var(--topbar-h);
   z-index: 2;
   display: flex;
   align-items: center;
@@ -123,7 +124,7 @@
 /* A finger needs 24px (WCAG 2.5.8); the title is a flex item, so the box can grow without moving text. */
 @media (pointer: coarse) {
   .rowTitle {
-    min-height: 1.5rem;
+    min-height: 2.5rem;
   }
 }
 
@@ -169,7 +170,7 @@
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-4) var(--pad-x);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -183,7 +184,7 @@
 .drawerBody {
   display: grid;
   gap: var(--sp-5);
-  padding: var(--sp-4) var(--sp-5) var(--sp-6);
+  padding: var(--sp-4) var(--pad-x) var(--sp-6);
 }
 
 .drawerTop {

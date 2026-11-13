@@ -36,3 +36,10 @@
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
+
+/* Touch screens: a range is as high as the toolbar's other controls. */
+@media (pointer: coarse) {
+  .rangeButton {
+    min-height: var(--control-h-sm);
+  }
+}

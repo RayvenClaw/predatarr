@@ -269,7 +269,8 @@
   align-items: center;
   gap: var(--sp-2) var(--sp-3);
   position: sticky;
-  top: 0;
+  /* Below the phone's top bar, which would cover it. */
+  top: var(--topbar-h);
   z-index: 1;
   padding: var(--sp-2) var(--sp-3);
   background: var(--surface);

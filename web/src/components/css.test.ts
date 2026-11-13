@@ -311,10 +311,8 @@ describe("phone targets and wrapping (browser audit, web/e2e-mocked)", () => {
     expect(block(ui, ".crumbs a")).toContain("min-height: 1.5rem;");
   });
 
-  it("grows page links to 24px on touch screens", () => {
-    expect(styles).toMatch(
-      /@media \(pointer: coarse\) \{\n {2}main a \{\n {4}min-height: 1\.5rem;/,
-    );
+  it("grows page links to 32px on touch screens", () => {
+    expect(styles).toMatch(/@media \(pointer: coarse\) \{\n {2}main a \{\n {4}min-height: 2rem;/);
   });
 
   it("wraps an unbroken release name inside the library card's two-line clamp", () => {

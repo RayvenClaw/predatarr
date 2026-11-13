@@ -104,3 +104,20 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* A phone: the outcome starts the hunt's first line and the text runs the card's whole width;
+   in a column of its own it left the text five words to a line. */
+@media (max-width: 639px) {
+  .recent,
+  .recent li {
+    display: block;
+  }
+
+  .recent li + li {
+    margin-top: var(--sp-2);
+  }
+
+  .recentText {
+    margin-left: var(--sp-1);
+  }
+}

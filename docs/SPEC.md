@@ -1282,6 +1282,13 @@ types are generated from `/openapi.json` by `examples/gen_types` into `web/src/a
   controls. Status is never conveyed by colour alone; chips carry text.
 - Light/dark from `prefers-color-scheme`, plus a manual toggle.
 - Usable at 360 px wide: the table collapses to cards.
+- A phone (under 768 px wide) has the pages used most (Dashboard, Library, Findings, Downloads,
+  with the counts of what waits there) and the menu with every other page in a bar at the bottom of
+  the screen, in reach of a thumb. Nothing of a page lies under it: the page ends above it and a
+  sticky bar stands on it. An installed app keeps its bars clear of the notch and the home bar.
+- On a touch screen (`pointer: coarse`) a control is at least 40 px high, and 44 px where it is a
+  full-size button, field, tab or menu row; a tick box is 22 px, a link that stands by itself
+  32 px. Text fields are 16 px there, so iOS does not zoom into them.
 - The API key field never pre-fills and is never echoed.
 
 ## 10. Packaging

@@ -153,3 +153,24 @@
   font-family: var(--mono);
   font-size: var(--fs-xs);
 }
+
+/* Touch screens: each page is a 44px row, and the line about keys says nothing to a finger. */
+@media (pointer: coarse) {
+  .option {
+    align-items: center;
+    min-height: 2.75rem;
+  }
+
+  .keys {
+    display: none;
+  }
+}
+
+/* A phone: the palette starts under the top edge and leaves the keyboard its half of the screen. */
+@media (max-width: 479px) {
+  .dialog {
+    top: calc(var(--sp-2) + env(safe-area-inset-top, 0px));
+    width: calc(100% - 1rem);
+    max-height: calc(100dvh - 2 * var(--sp-2));
+  }
+}

@@ -217,7 +217,8 @@ describe("target builder", () => {
     });
     renderPage(<TargetEditorPage />, { path: "/targets/new", route: "/targets/new" });
     const name = await screen.findByDisplayValue("English household");
-    expect(screen.getByText("No changes")).toBeTruthy();
+    // A new target can be created as offered: its bar stays in reach on a phone too.
+    expect(screen.getByText("No changes").parentElement?.hasAttribute("data-idle")).toBe(false);
     const discard = screen.getByRole("button", { name: "Discard" });
     expect(discard.getAttribute("aria-disabled")).toBe("true");
     fireEvent.change(name, { target: { value: "Mine" } });
@@ -334,6 +335,7 @@ describe("target builder", () => {
     // An edit answers it.
     fireEvent.click(screen.getByLabelText("Use the *arr's cutoff"));
     expect(status.textContent).toBe("Unsaved changes");
+    expect(status.parentElement?.hasAttribute("data-idle")).toBe(false);
   });
 
   it("says nothing and leaves focus alone on coming back to a created target", async () => {
@@ -369,6 +371,8 @@ describe("target builder", () => {
     const status = within(save.parentElement?.parentElement as HTMLElement).getByRole("status");
     await new Promise((r) => setTimeout(r, 200));
     expect(status.textContent).toBe("No changes");
+    // A phone lets the bar of an unchanged stored target rest at the form's end.
+    expect(status.parentElement?.hasAttribute("data-idle")).toBe(true);
     expect(document.activeElement).toBe(document.body);
   });
 

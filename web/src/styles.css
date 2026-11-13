@@ -69,8 +69,31 @@
   --control-h: 2.25rem;
   --control-h-sm: 1.875rem;
   --sidebar-w: 15rem;
+  /* The phone's bars (Shell.module.css): what a full-height page, a sticky bar or a scroll target
+     must leave free. Zero where there is no such bar. */
+  --topbar-h: 0px;
+  --dock-h: 0px;
+  /* The side padding of cards, dialogs and sheets: less on a phone, where width is scarce. */
+  --pad-x: var(--sp-5);
 
   color-scheme: light;
+}
+
+/* A finger needs a larger target than a pointer: 44px, as phone systems ask for, and 40px for
+   the compact controls of toolbars and table rows. Every control takes its height from these. */
+@media (pointer: coarse) {
+  :root {
+    --control-h: 2.75rem;
+    --control-h-sm: 2.5rem;
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --topbar-h: calc(var(--control-h) + 2 * var(--sp-2) + 1px + env(safe-area-inset-top, 0px));
+    --dock-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+    --pad-x: var(--sp-4);
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -185,6 +208,29 @@ h3 {
 html {
   scrollbar-gutter: stable;
   scrollbar-color: var(--border-strong) transparent;
+  /* A phone turned on its side must not enlarge the text by itself. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* What scrolls into view (a focused field, a jump target) stops clear of the phone's bars. */
+  scroll-padding: var(--topbar-h) 0 var(--dock-h);
+  /* A press flashes in the accent, faintly, instead of the browser's grey or blue. */
+  -webkit-tap-highlight-color: rgb(109 91 255 / 14%);
+}
+
+/* No wait for a second tap and no zoom by double tap on a control; pinch zoom stays. */
+a,
+button,
+input,
+select,
+textarea,
+label,
+summary,
+[role="menuitem"],
+[role="menuitemradio"],
+[role="menuitemcheckbox"],
+[role="option"],
+[role="tab"] {
+  touch-action: manipulation;
 }
 
 /* Modal dialogs: each one's class frames and places it, so drop the browser's frame and
@@ -307,10 +353,23 @@ textarea:focus-visible {
 }
 
 /* Links that are flex items of a page (crumbs, "Open item", card links) are 20px tall; a finger needs
- * 24px (WCAG 2.5.8). Inline links inside a sentence ignore min-height, so only these grow. */
+ * 24px at the least (WCAG 2.5.8) and hits 32px far more surely. Inline links inside a sentence
+ * ignore min-height, so only these grow. */
 @media (pointer: coarse) {
   main a {
-    min-height: 1.5rem;
+    min-height: 2rem;
+  }
+
+  /* A tick box large enough to hit, and a folded section's heading as high as a button. */
+  input:is([type="checkbox"], [type="radio"]) {
+    width: 1.375rem;
+    height: 1.375rem;
+    flex: none;
+  }
+
+  summary {
+    min-height: 2.75rem;
+    align-content: center;
   }
 }
 

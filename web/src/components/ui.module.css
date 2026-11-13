@@ -120,7 +120,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm), var(--edge-light);
-  padding: var(--sp-4) var(--sp-5);
+  padding: var(--sp-4) var(--pad-x);
   min-width: 0;
 }
 
@@ -581,7 +581,7 @@ textarea.input {
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-lg) + 4px);
   box-shadow: var(--shadow-lg), var(--edge-light);
-  padding: var(--sp-5);
+  padding: var(--pad-x);
   display: grid;
   gap: var(--sp-4);
 }
@@ -625,10 +625,17 @@ textarea.input {
 }
 
 /* A phone: the buttons share the dialog's width, so a third one that wraps (Save under Cancel
-   and Test connection) fills its row instead of standing alone at one end of it. */
+   and Test connection) fills its row instead of standing alone at one end of it. The dialog
+   itself runs nearly edge to edge. */
 @media (max-width: 479px) {
   .dialogFooter > * {
     flex: 1 1 auto;
+  }
+
+  .dialog,
+  .dialogWide {
+    width: calc(100% - 1rem);
+    max-height: calc(100dvh - 1rem);
   }
 }
 
@@ -788,6 +795,34 @@ textarea.input {
   .table.tableCards td.num,
   .table.tableCards th.num {
     text-align: left;
+  }
+
+  /* Figures are short: two share a row, each under its label. One to a row, a card of nine
+     numbers ran nine rows down the screen with its right half empty. */
+  .table.tableCards td.num[data-label] {
+    display: inline-block;
+    width: 50%;
+    padding: var(--sp-1) var(--sp-2) var(--sp-1) 0;
+    vertical-align: top;
+    white-space: normal;
+  }
+
+  .table.tableCards td.num[data-label]::before {
+    display: block;
+    float: none;
+    width: auto;
+    margin-left: 0;
+  }
+
+  /* The gap that parts words from a column of numbers (below) has no column to part here: it
+     pushed the cell after a number in from the card's edge, and its label under its value. */
+  .table.tableCards td.num + td:not(.num, [data-label]),
+  .table.tableCards td.num + td.cellLong {
+    padding-left: 0;
+  }
+
+  .table.tableCards td.num + td[data-label]:not(.num, .cellLong) {
+    padding-left: 8.5rem;
   }
 }
 
@@ -1049,6 +1084,60 @@ textarea.input {
   }
 }
 
+/* Touch screens: what a finger presses is 44px high (40px for the compact controls, through
+   --control-h in styles.css) and a tick box is large enough to hit beside its label. */
+@media (pointer: coarse) {
+  .sm,
+  .toolbar .button {
+    padding-inline: var(--sp-3);
+  }
+
+  .iconButton {
+    padding: 0;
+  }
+
+  /* Pulled back by the wider padding above, so the words still start at the text's edge. */
+  .ghostRow {
+    margin-inline-start: calc(-1 * var(--sp-3));
+  }
+
+  .check {
+    align-items: center;
+    min-height: var(--control-h);
+  }
+
+  .check input,
+  .inline input[type="checkbox"] {
+    width: 1.375rem;
+    height: 1.375rem;
+    margin: 0;
+  }
+
+  /* The taller row's lower half is air: its explanation moves up into it, next to its label. */
+  .check + .hint {
+    margin-top: -0.5rem;
+    padding-inline-start: calc(1.375rem + var(--sp-2));
+  }
+
+  .menuItem,
+  .tab,
+  .helpSummary {
+    min-height: var(--control-h);
+  }
+
+  .tab {
+    padding-block: 0;
+  }
+
+  .menuLabel {
+    padding-block: var(--sp-2);
+  }
+
+  .crumbs a {
+    min-height: 2.25rem;
+  }
+}
+
 .activeFilter {
   border-color: var(--accent);
   color: var(--accent-text);
@@ -1147,7 +1236,8 @@ textarea.input {
 /* Jumps to a section of a long page (SectionNav.tsx): stays in reach while it scrolls. */
 .sectionNav {
   position: sticky;
-  top: 0;
+  /* Below the phone's top bar, which would cover it. */
+  top: var(--topbar-h);
   z-index: 2;
   display: flex;
   flex-wrap: wrap;
@@ -1466,6 +1556,12 @@ textarea.input {
 
 /* Phones: figures two by two; an odd last one takes the whole row instead of leaving a hole. */
 @media (max-width: 767px) {
+  /* The page's introduction in the text size: at the title's size it filled a third of the
+     screen before the page began. */
+  .pageHeader p {
+    font-size: var(--fs-md);
+  }
+
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

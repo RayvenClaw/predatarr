@@ -425,7 +425,12 @@ function Editor({
 
       {/* A failed save shows in the bar, which sticks to the bottom of the screen; below it, it
           would be out of view. */}
-      <div ref={trackSaveBarHeight} className={s.stickyBar}>
+      <div
+        ref={trackSaveBarHeight}
+        className={s.stickyBar}
+        // Nothing to save and nothing to say: a phone lets the bar rest at the form's end.
+        data-idle={!dirty && !note && !save.error ? "" : undefined}
+      >
         <ErrorText error={save.error} />
         <span className={ui.hint} role="status">
           {note || (dirty ? "Unsaved changes" : "No changes")}

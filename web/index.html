@@ -9,7 +9,9 @@
     <link rel="preload" href="./api/v1/auth/me" as="fetch" crossorigin="anonymous" />
     <!-- Before the stylesheets paint: a Light or Dark choice must not flash the system theme. -->
     <script src="/theme.js"></script>
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- viewport-fit: an installed app draws under the notch and the home bar; the shell's bars
+         pad themselves by the safe-area insets. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <!-- The phone's status bar. src/lib/theme.ts keeps these on a Light or Dark choice. -->
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f7fa" />
