@@ -50,6 +50,8 @@ pub struct ProviderOut {
     pub quota_used_bytes: i64,
     /// Days of posts the provider keeps; 0 = not stated.
     pub retention_days: i64,
+    /// The last day the paid account works (`YYYY-MM-DD`), as typed; `null` = not stated.
+    pub account_ends_on: Option<String>,
 }
 
 impl From<ProviderRow> for ProviderOut {
@@ -72,6 +74,7 @@ impl From<ProviderRow> for ProviderOut {
             quota_days: r.quota_days,
             quota_used_bytes: r.quota_used_bytes,
             retention_days: r.retention_days,
+            account_ends_on: r.account_ends_on.and_then(crate::accounts::format),
         }
     }
 }
@@ -164,6 +167,9 @@ pub struct ProviderIn {
     pub enabled: bool,
     /// Extra CA certificate (PEM, at most 64 KiB) for a server with a private certificate.
     pub ca_pem: Option<String>,
+    /// The last day the paid account works, `YYYY-MM-DD` (2000–2199): predatarr reminds 14 and 3 days
+    /// before it and when it has passed. Omit or `null` for none.
+    pub account_ends_on: Option<String>,
 }
 
 /// `null` is a value (remove), an absent field is not (keep).
@@ -188,6 +194,10 @@ pub struct ProviderPatch {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub ca_pem: Option<Option<String>>,
+    /// A date (`YYYY-MM-DD`) sets the account's last day, `null` removes it, absent keeps it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub account_ends_on: Option<Option<String>>,
 }
 
 fn name_taken() -> ApiError {
@@ -236,6 +246,7 @@ pub async fn create_provider(
         enabled: req.enabled,
         ca_pem: ca,
     };
+    let ends = super::indexers::account_end(&req.account_ends_on.clone().map(Some))?.flatten();
     if db::name_taken(&st.db, name, None).await? {
         return Err(name_taken());
     }
@@ -244,6 +255,9 @@ pub async fn create_provider(
         db::insert(&st.db, &new, |id| st.key.encrypt(req.password.as_bytes(), &db::password_aad(id)), now).await,
         name_taken,
     )?;
+    if ends.is_some() {
+        crate::accounts::set(&st.db, crate::accounts::Account::Usenet, id, ends).await?;
+    }
     audit(
         &st.db,
         now,
@@ -267,6 +281,7 @@ pub async fn update_provider(
     ApiJson(req): ApiJson<ProviderPatch>,
 ) -> Result<Json<ProviderOut>, ApiError> {
     let row = load(&st, id).await?;
+    let ends = super::indexers::account_end(&req.account_ends_on)?;
     let name = match req.name.as_deref() {
         Some(n) => check::name(n).map_err(invalid)?.to_owned(),
         None => row.name.clone(),
@@ -332,6 +347,9 @@ pub async fn update_provider(
     let now = crate::now();
     if !super::name_clash(db::update(&st.db, row.id, &new, sealed.as_deref(), now).await, name_taken)? {
         return Err(ApiError::NOT_FOUND);
+    }
+    if let Some(day) = ends {
+        crate::accounts::set(&st.db, crate::accounts::Account::Usenet, row.id, day).await?;
     }
     if connection_changed {
         st.streams.drop_all().await;

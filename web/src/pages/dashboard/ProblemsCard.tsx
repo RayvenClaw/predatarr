@@ -24,6 +24,7 @@ const TEXT: Record<string, string> = {
   arr_health_gate: "holds automatic searches back (its health list)",
   library_held: "was not updated: the last sync looked wrong",
   certificate_expiring: "The TLS certificate needs renewing",
+  account_expiring: "nears the end date of its paid account",
 };
 
 /** The server's fixed reason codes, per kind; one it does not know is shown as it is. */
@@ -61,6 +62,10 @@ const DETAIL: Record<string, Record<string, string>> = {
   certificate_expiring: {
     expiring: "It ends within 14 days.",
     expired: "It has expired.",
+  },
+  account_expiring: {
+    expiring: "The date you entered is within 14 days. Renew the account, or change the date.",
+    expired: "The date you entered has passed. Renew the account, or change the date.",
   },
   library_held: {
     files: "Many files were reported missing at once.",

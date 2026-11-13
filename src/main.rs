@@ -356,6 +356,7 @@ async fn serve() -> Result<()> {
     predatarr::http::routes::nzb_check::spawn_checker(state.clone());
     state.search_images.start(state.db.clone());
     predatarr::sysmon::start(state.db.clone(), state.cfg.data_dir.clone());
+    predatarr::accounts::start(state.db.clone());
     predatarr::backup::start(state.db.clone(), state.cfg.data_dir.clone());
     predatarr::notify::start(predatarr::http::routes::notify::sender(&state));
     predatarr::db::start_maintenance(state.db.clone());

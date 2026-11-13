@@ -49,6 +49,8 @@ pub struct IndexerRow {
     /// The daily query limit learned from the indexer's own rate limiting (spec §8.2), and when.
     pub learned_queries_per_day: Option<i64>,
     pub learned_at: Option<i64>,
+    /// The last day the account works, as a day number (`crate::accounts`); `None` = not stated.
+    pub account_ends_on: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -128,7 +130,7 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
 const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, auth_retries, backoff_until, last_error, last_ok_at, queries_per_day,
     grabs_per_day, queries_unit, grabs_unit, use_reported_limits, min_interval_ms, max_concurrent, proxy_id,
-    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, learned_queries_per_day, learned_at, created_at, updated_at";
+    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, learned_queries_per_day, learned_at, account_ends_on, created_at, updated_at";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer ORDER BY name"))).fetch_all(db).await

@@ -73,9 +73,11 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
             ("queries_unit", "BackupIndexer.queries_unit"),
             ("grabs_unit", "BackupIndexer.grabs_unit"),
             ("use_reported_limits", "BackupIndexer.use_reported_limits"),
+            ("account_ends_on", "BackupIndexer.account_ends_on"),
         ],
         &[
             ("id", "key"),
+            ("account_told", "state"),
             ("api_key_enc", "secret"),
             ("legacy_proxy_url_enc", "secret"),
             ("learned_queries_per_day", "state: learned from the indexer again"),
@@ -141,9 +143,11 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
             ("quota_gb", "BackupProvider.quota_gb"),
             ("quota_days", "BackupProvider.quota_days"),
             ("retention_days", "BackupProvider.retention_days"),
+            ("account_ends_on", "BackupProvider.account_ends_on"),
         ],
         &[
             ("id", "key"),
+            ("account_told", "state"),
             ("password_enc", "secret"),
             ("ca_pem", "an extra CA stays as it is here"),
             ("created_at", "state"),

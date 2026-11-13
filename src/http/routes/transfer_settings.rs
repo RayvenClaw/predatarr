@@ -127,6 +127,8 @@ struct IndexerLimits {
     queries: Option<LimitUnit>,
     grabs: Option<LimitUnit>,
     use_reported: Option<bool>,
+    /// The account end date as a day number, when the file holds one.
+    account_ends_on: Option<i64>,
 }
 
 /// The sections of a file taken out of it and checked, ready to apply.
@@ -241,12 +243,18 @@ impl More {
                 Some(None) => Err(ApiError::invalid("An indexer limit unit in the backup is not valid.")),
             };
             let (queries, grabs) = (unit(&ix.queries_unit)?, unit(&ix.grabs_unit)?);
-            if queries.is_some() || grabs.is_some() || ix.use_reported_limits.is_some() {
+            let account_ends_on = match ix.account_ends_on.as_deref().map(crate::accounts::parse) {
+                None => None,
+                Some(Some(day)) => Some(day),
+                Some(None) => return bad("An indexer's account end date in the backup is not valid."),
+            };
+            if queries.is_some() || grabs.is_some() || ix.use_reported_limits.is_some() || account_ends_on.is_some() {
                 limits.push(IndexerLimits {
                     name: ix.name.clone(),
                     queries,
                     grabs,
                     use_reported: ix.use_reported_limits,
+                    account_ends_on,
                 });
             }
         }
@@ -272,6 +280,9 @@ impl More {
                 && !dry_run
             {
                 idb::set_limit_options(&st.db, row.id, l.queries, l.grabs, l.use_reported).await?;
+                if l.account_ends_on.is_some() {
+                    crate::accounts::set(&st.db, crate::accounts::Account::Indexer, row.id, l.account_ends_on).await?;
+                }
             }
         }
 

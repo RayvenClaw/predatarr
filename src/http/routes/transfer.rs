@@ -55,6 +55,9 @@ pub struct BackupProvider {
     /// Days of posts the provider keeps, 0 = not stated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<i64>,
+    /// The last day the paid account works (`YYYY-MM-DD`). Absent keeps the date set here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_ends_on: Option<String>,
 }
 
 /// A notification channel without its address, token, password or recipients.
@@ -328,6 +331,9 @@ impl Extra {
                     "A Usenet provider in the backup has a quota or retention out of range.",
                 ));
             }
+            if p.account_ends_on.as_deref().is_some_and(|d| crate::accounts::parse(d).is_none()) {
+                return Err(ApiError::invalid("A Usenet provider's account end date in the backup is not valid."));
+            }
             if !names.insert(p.name.to_lowercase()) {
                 return Err(ApiError::invalid("A Usenet provider is listed twice."));
             }
@@ -518,6 +524,7 @@ pub async fn export_providers(st: &AppState) -> Result<Vec<BackupProvider>, ApiE
             quota_gb: Some(r.quota_gb),
             quota_days: Some(r.quota_days),
             retention_days: Some(r.retention_days),
+            account_ends_on: r.account_ends_on.and_then(crate::accounts::format),
         })
         .collect())
 }
@@ -547,6 +554,9 @@ async fn set_quota_if_changed(
     }
     if let Some(r) = p.retention_days.filter(|r| *r != row.retention_days) {
         udb::set_retention(db, row.id, r).await?;
+    }
+    if let Some(day) = p.account_ends_on.as_deref().and_then(crate::accounts::parse) {
+        crate::accounts::set(db, crate::accounts::Account::Usenet, row.id, Some(day)).await?;
     }
     Ok(())
 }

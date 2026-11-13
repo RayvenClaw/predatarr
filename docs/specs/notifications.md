@@ -28,6 +28,7 @@ Each channel picks the events it wants. Nothing is on by default.
 | `arr_health_gate` | The *arr's health list starts holding automatic searches back ([arr-health](arr-health.md) §4; `indexers`, `download_client` or `import`) | "Radarr reports that it cannot search: automatic searches wait." |
 | `library_held` | A full sync was not applied: far fewer items (`items`) or many files gone at once (`files`; SPEC §5.1) | "Sonarr reported many files missing at once. The library is not updated until the next sync agrees or you accept it." |
 | `certificate_expiring` | The TLS certificate served ends within 14 days (`expiring`) or has ended (`expired`); at most once a day | "The TLS certificate predatarr serves ends within 14 days. Renew it; …" |
+| `account_expiring` | The end date typed for an indexer or Usenet account (§8) comes within 14 days, within 3 days, or has passed; once each per date | "1 indexer account ends within 14 days. Renew it, or change the date on the Indexers page." |
 | `download_client_held` | The download client linked to an instance is paused (`paused`) or out of disk space (`disk_full`), at the reading where that starts (queue-automation §5.10) | "The download client of Radarr is paused: downloads wait, and so do automatic searches." |
 
 **What a message never holds:** a release, folder, file, movie or series name, a Usenet provider's
@@ -98,3 +99,29 @@ ran on 2026-11-03 against Mailpit v1.27.10 (STARTTLS and implicit TLS, delivered
 same send without the server's CA refused) and ntfy v2.14.0 (the GUI's Test reached the topic with
 its title), all in throwaway containers on an internal network. Unverified: a real mail provider,
 ntfy.sh itself, sending through a proxy or VPN to a real server.
+
+## 8. When a paid account ends (2026-11-13)
+
+Indexer and Usenet accounts are paid for a period, and nothing told the user that one was about to
+run out: the first sign was an indexer refusing its key or a provider refusing the login. Neither
+Newznab nor NNTP says reliably when an account ends, so the date is typed.
+
+- **The date.** An indexer and a Usenet provider each have an optional `account_ends_on`
+  (`YYYY-MM-DD`, the last day the account works; 2000-01-01 to 2199-12-31; migration `0123` stores
+  it as a day number beside `account_told`). The indexer form and the provider form have the field
+  *Account ends on*; `null` removes it. It is part of the indexer's `PUT` (omit to keep the stored
+  one) and the provider's `POST`/`PATCH`, is returned with both, and travels in the configuration
+  file (`account_ends_on` on an indexer and a provider; absent keeps what is there).
+- **The reminder.** Once an hour the dates of enabled indexers and providers are compared with the
+  UTC day. The notification `account_expiring` goes out when a date comes within 14 days
+  (`indexer_14`, `usenet_14`), within 3 days (`indexer_3`, `usenet_3`) and when the day has passed
+  (`indexer_ended`, `usenet_ended`): three messages per date at most. Which of them was sent is
+  kept in the database (`account_told`), so a restart or an upgrade does not send it again;
+  changing the date starts over. A date typed when it is already near sends the one message that
+  fits.
+- **The problem.** From 14 days before the date `/system/problems` lists `account_expiring` with
+  the indexer's or provider's name and `expiring` or `expired`, a warning in both cases: the date
+  is what the user typed, and after a renewal it is the date that is stale, not the account. The
+  indexer list and the provider list show the date with the days left from 14 days on.
+- **Not done.** Reading the date from the indexer or provider (Newznab has no field every indexer
+  fills; NNTP has none at all), and a setting for how early to warn.

@@ -15255,6 +15255,13 @@
           "links"
         ],
         "properties": {
+          "account_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day the paid account works (`YYYY-MM-DD`). Absent keeps the date set here."
+          },
           "allow_http": {
             "type": "boolean"
           },
@@ -15559,6 +15566,13 @@
           "enabled"
         ],
         "properties": {
+          "account_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day the paid account works (`YYYY-MM-DD`). Absent keeps the date set here."
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -21795,6 +21809,13 @@
           "base_url"
         ],
         "properties": {
+          "account_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day the paid account works, `YYYY-MM-DD` (2000–2199): predatarr reminds 14 and 3 days\nbefore it and when it has passed. Omit to keep the stored date; `null` removes it."
+          },
           "allow_http": {
             "type": "boolean"
           },
@@ -22018,6 +22039,13 @@
           "updated_at"
         ],
         "properties": {
+          "account_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day the paid account works (`YYYY-MM-DD`), as typed; `null` = not stated."
+          },
           "allow_http": {
             "type": "boolean"
           },
@@ -24196,7 +24224,8 @@
           "arr_health_gate",
           "library_held",
           "certificate_expiring",
-          "download_client_held"
+          "download_client_held",
+          "account_expiring"
         ]
       },
       "KindStatsOut": {
@@ -26996,7 +27025,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,\n`certificate_expiring`, `download_client_held`, `unclean_stop`."
+            "description": "Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,\n`usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,\n`certificate_expiring`, `download_client_held`, `unclean_stop`, `account_expiring`."
           },
           "page": {
             "type": "string",
@@ -27160,6 +27189,13 @@
           "password"
         ],
         "properties": {
+          "account_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day the paid account works, `YYYY-MM-DD` (2000–2199): predatarr reminds 14 and 3 days\nbefore it and when it has passed. Omit or `null` for none."
+          },
           "ca_pem": {
             "type": [
               "string",
@@ -27230,6 +27266,13 @@
           "retention_days"
         ],
         "properties": {
+          "account_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last day the paid account works (`YYYY-MM-DD`), as typed; `null` = not stated."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
@@ -27304,6 +27347,13 @@
       "ProviderPatch": {
         "type": "object",
         "properties": {
+          "account_ends_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A date (`YYYY-MM-DD`) sets the account's last day, `null` removes it, absent keeps it."
+          },
           "ca_pem": {
             "type": [
               "string",

@@ -19,6 +19,7 @@ import {
   cx,
   Table,
 } from "../../components/ui";
+import { AccountEndField, AccountEndNote, accountEndError } from "../../components/AccountEnd";
 import { plural } from "../../lib/format";
 import { wholeText } from "../indexers/queries";
 import { AUDIT } from "./queries";
@@ -46,6 +47,8 @@ interface Draft {
   enabled: boolean;
   ca: string;
   removeCa: boolean;
+  /** `YYYY-MM-DD`, or empty for none. */
+  accountEnd: string;
 }
 
 const EMPTY: Draft = {
@@ -60,6 +63,7 @@ const EMPTY: Draft = {
   enabled: true,
   ca: "",
   removeCa: false,
+  accountEnd: "",
 };
 
 function draftOf(p: Provider): Draft {
@@ -75,6 +79,7 @@ function draftOf(p: Provider): Draft {
     enabled: p.enabled,
     ca: "",
     removeCa: false,
+    accountEnd: p.account_ends_on ?? "",
   };
 }
 
@@ -111,6 +116,7 @@ function errorsOf(d: Draft, editing: Provider | undefined) {
             ? "Enter the password again: the server, user name or certificate changed."
             : undefined,
     connections: intIn(d.connections, 1, 100) === undefined ? wholeText(1, 100) : undefined,
+    accountEnd: accountEndError(d.accountEnd),
   };
 }
 
@@ -148,7 +154,12 @@ function ProviderModal({
       if (!editing) {
         return unwrap(
           api.POST("/api/v1/usenet/providers", {
-            body: { ...body, password: draft.password, ca_pem: draft.ca.trim() || null },
+            body: {
+              ...body,
+              password: draft.password,
+              ca_pem: draft.ca.trim() || null,
+              account_ends_on: draft.accountEnd || null,
+            },
           }),
         );
       }
@@ -166,6 +177,7 @@ function ProviderModal({
       if (body.priority !== editing.priority) patch.priority = body.priority;
       if (body.enabled !== editing.enabled) patch.enabled = body.enabled;
       if (draft.password) patch.password = draft.password;
+      if (draft.accountEnd !== before.accountEnd) patch.account_ends_on = draft.accountEnd || null;
       if (draft.removeCa) patch.ca_pem = null;
       else if (draft.ca.trim()) patch.ca_pem = draft.ca.trim();
       return unwrap(
@@ -332,6 +344,11 @@ function ProviderModal({
           onChange={(v) => set({ backup: v })}
         />
         <Checkbox label="Enabled" checked={draft.enabled} onChange={(v) => set({ enabled: v })} />
+        <AccountEndField
+          value={draft.accountEnd}
+          onChange={(accountEnd) => set({ accountEnd })}
+          error={show("accountEnd")}
+        />
         <Field
           label="Extra CA certificate (optional)"
           hint={
@@ -502,6 +519,7 @@ function ProviderRow({ p, onEdit }: { p: Provider; onEdit: (p: Provider) => void
         <code className={s.rowAddress}>
           {p.host}:{p.port}
         </code>
+        <AccountEndNote date={p.account_ends_on} />
       </td>
       <td className={s.num}>{p.max_connections}</td>
       <td>

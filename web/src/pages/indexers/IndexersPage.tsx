@@ -21,6 +21,7 @@ import { cx } from "../../components/ui";
 import { IndexerForm } from "./IndexerForm";
 import { BulkBar, bulkText, inTurns, testStored, TestResult, type TestState } from "./bulk";
 import { LinkDialog } from "./LinkDialog";
+import { AccountEndNote } from "../../components/AccountEnd";
 import { HealthChip, HealthProblem, LimitNote, usageText } from "./Health";
 import {
   indexerKeys,
@@ -143,6 +144,7 @@ function IndexerRow({
                 into "in 4 minutes", which would be read out again for each backed-off indexer. */}
           <HealthProblem ix={ix} />
           <LimitNote ix={ix} onForget={() => forget.mutate()} forgetting={forget.isPending} />
+          <AccountEndNote date={ix.account_ends_on} />
           <span className={ui.hint}>
             {usageText(ix)}
             {ix.proxy_id != null ? " · through a proxy" : ""}

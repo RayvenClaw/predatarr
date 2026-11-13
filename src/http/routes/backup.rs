@@ -208,6 +208,9 @@ pub struct BackupIndexer {
     /// Whether the limits the indexer reports in its caps apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub use_reported_limits: Option<bool>,
+    /// The last day the paid account works (`YYYY-MM-DD`). Absent keeps the date set here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_ends_on: Option<String>,
     pub links: Vec<BackupLink>,
 }
 
@@ -443,6 +446,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
             queries_unit: Some(ix.queries_unit),
             grabs_unit: Some(ix.grabs_unit),
             use_reported_limits: Some(ix.use_reported_limits),
+            account_ends_on: ix.account_ends_on.and_then(crate::accounts::format),
             links,
         });
     }

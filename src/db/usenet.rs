@@ -24,6 +24,8 @@ pub struct ProviderRow {
     pub quota_started: i64,
     /// Days of posts the provider keeps; 0 = not stated.
     pub retention_days: i64,
+    /// The last day the account works, as a day number (`crate::accounts`); `None` = not stated.
+    pub account_ends_on: Option<i64>,
 }
 
 impl ProviderRow {
@@ -57,7 +59,7 @@ pub struct NewProvider<'a> {
     pub ca_pem: Option<&'a str>,
 }
 
-const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at, quota_gb, quota_days, quota_used_bytes, quota_started, retention_days";
+const COLUMNS: &str = "id, name, host, port, username, password_enc, max_connections, pipeline_depth, priority, enabled, ca_pem, created_at, updated_at, quota_gb, quota_days, quota_used_bytes, quota_started, retention_days, account_ends_on";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<ProviderRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM usenet_provider ORDER BY priority, name")))

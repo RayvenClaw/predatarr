@@ -4583,6 +4583,8 @@ export interface components {
         };
         /** @description An indexer without its API key and outbound proxy. */
         BackupIndexer: {
+            /** @description The last day the paid account works (`YYYY-MM-DD`). Absent keeps the date set here. */
+            account_ends_on?: string | null;
             allow_http: boolean;
             api_path: string;
             /** @description Informational. Restore never changes the URL or the API key. */
@@ -4678,6 +4680,8 @@ export interface components {
         };
         /** @description A Usenet provider without its password and CA. */
         BackupProvider: {
+            /** @description The last day the paid account works (`YYYY-MM-DD`). Absent keeps the date set here. */
+            account_ends_on?: string | null;
             enabled: boolean;
             host: string;
             /** Format: int64 */
@@ -6938,6 +6942,11 @@ export interface components {
             links_added: number;
         };
         IndexerIn: {
+            /**
+             * @description The last day the paid account works, `YYYY-MM-DD` (2000–2199): predatarr reminds 14 and 3 days
+             *     before it and when it has passed. Omit to keep the stored date; `null` removes it.
+             */
+            account_ends_on?: string | null;
             allow_http?: boolean;
             /** @description Write-only. Required for a new indexer, whenever the URL, API path or protocol changes, and for a new saved proxy under `allow_http`. A proxy over https or going direct needs none. */
             api_key?: string | null;
@@ -7052,6 +7061,8 @@ export interface components {
             searches: components["schemas"]["IndexerLimitOut"];
         };
         IndexerOut: {
+            /** @description The last day the paid account works (`YYYY-MM-DD`), as typed; `null` = not stated. */
+            account_ends_on?: string | null;
             allow_http: boolean;
             /** @description The API key itself is never returned. */
             api_key_set: boolean;
@@ -8213,7 +8224,7 @@ export interface components {
          * @description What can be notified about. Each channel picks its own.
          * @enum {string}
          */
-        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted" | "instance_paused" | "instance_back" | "indexer_disabled" | "arr_health_gate" | "library_held" | "certificate_expiring" | "download_client_held";
+        Kind: "items_exhausted" | "queue_action" | "usenet_paused" | "usenet_back" | "backup_failed" | "login_locked" | "discovery_proposed" | "queue_no_progress" | "integrity_failed" | "disk_low" | "library_rotted" | "instance_paused" | "instance_back" | "indexer_disabled" | "arr_health_gate" | "library_held" | "certificate_expiring" | "download_client_held" | "account_expiring";
         KindStatsOut: {
             /** Format: int64 */
             failed: number;
@@ -9241,7 +9252,7 @@ export interface components {
             /**
              * @description Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
              *     `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,
-             *     `certificate_expiring`, `download_client_held`, `unclean_stop`.
+             *     `certificate_expiring`, `download_client_held`, `unclean_stop`, `account_expiring`.
              */
             kind: string;
             /** @description The GUI page that deals with it, relative to the base path. */
@@ -9302,6 +9313,11 @@ export interface components {
         /** @enum {string} */
         Protocol: "usenet" | "torrent";
         ProviderIn: {
+            /**
+             * @description The last day the paid account works, `YYYY-MM-DD` (2000–2199): predatarr reminds 14 and 3 days
+             *     before it and when it has passed. Omit or `null` for none.
+             */
+            account_ends_on?: string | null;
             /** @description Extra CA certificate (PEM, at most 64 KiB) for a server with a private certificate. */
             ca_pem?: string | null;
             enabled?: boolean;
@@ -9334,6 +9350,8 @@ export interface components {
             username: string;
         };
         ProviderOut: {
+            /** @description The last day the paid account works (`YYYY-MM-DD`), as typed; `null` = not stated. */
+            account_ends_on?: string | null;
             /** Format: int64 */
             created_at: number;
             enabled: boolean;
@@ -9381,6 +9399,8 @@ export interface components {
             username: string;
         };
         ProviderPatch: {
+            /** @description A date (`YYYY-MM-DD`) sets the account's last day, `null` removes it, absent keeps it. */
+            account_ends_on?: string | null;
             /** @description A PEM string sets the CA, `null` removes it, absent keeps it. */
             ca_pem?: string | null;
             enabled?: boolean | null;

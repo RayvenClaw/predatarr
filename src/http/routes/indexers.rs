@@ -196,6 +196,8 @@ pub struct IndexerOut {
     pub grabs_used: i64,
     /// Let the limits the indexer reports itself apply when stricter.
     pub use_reported_limits: bool,
+    /// The last day the paid account works (`YYYY-MM-DD`), as typed; `null` = not stated.
+    pub account_ends_on: Option<String>,
     /// What the indexer says about its own limits, when it does.
     pub reported: ReportedOut,
     /// The daily query limit learned from the indexer's own rate limiting (spec §8.2); `null` when
@@ -246,6 +248,7 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
     Ok(IndexerOut {
         learned_queries_per_day: r.learned_queries_per_day,
         learned_at: r.learned_at,
+        account_ends_on: r.account_ends_on.and_then(crate::accounts::format),
         limited,
         id: r.id,
         name: r.name,
@@ -384,6 +387,22 @@ pub struct IndexerIn {
     /// out and search it by the library item's title instead. Default `false`.
     #[serde(default)]
     pub ignores_ids: bool,
+    /// The last day the paid account works, `YYYY-MM-DD` (2000–2199): predatarr reminds 14 and 3 days
+    /// before it and when it has passed. Omit to keep the stored date; `null` removes it.
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = Option<String>)]
+    pub account_ends_on: Option<Option<String>>,
+}
+
+/// The date of `account_ends_on` as a day number: `None` keeps the stored one, `Some(None)` removes it.
+pub(super) fn account_end(req: &Option<Option<String>>) -> Result<Option<Option<i64>>, ApiError> {
+    match req {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(text)) => crate::accounts::parse(text)
+            .map(|day| Some(Some(day)))
+            .ok_or(ApiError::invalid("The account's end date must be a day as YYYY-MM-DD, from 2000 to 2199.")),
+    }
 }
 
 fn default_concurrent() -> i64 {
@@ -508,6 +527,7 @@ pub async fn create_indexer(
     known_proxy(&st, &c).await?;
     let key = req.api_key.as_deref().ok_or_else(key_required)?;
     validate_key(key)?;
+    let ends = account_end(&req.account_ends_on)?;
     if db::name_taken(&st.db, &c.name, None).await? {
         return Err(name_taken());
     }
@@ -545,6 +565,9 @@ pub async fn create_indexer(
         req.use_reported_limits,
     )
     .await?;
+    if let Some(day) = ends.flatten() {
+        crate::accounts::set(&st.db, crate::accounts::Account::Indexer, id, Some(day)).await?;
+    }
     if req.link_all {
         let instances = crate::db::library::list_instances(&st.db).await?;
         link_everywhere(&st, id, &instances, crate::now()).await?;
@@ -569,6 +592,7 @@ pub async fn update_indexer(
     known_proxy(&st, &c).await?;
     // Read, checked and written in one transaction: a save that raced another one decided on a
     // row that was no longer there, and could keep the other save's key on its own (old) server.
+    let ends = account_end(&req.account_ends_on)?;
     let mut tx = crate::db::begin_write(&st.db).await?;
     let row = db::get(&mut *tx, id).await?.ok_or(ApiError::NOT_FOUND)?;
     if db::name_taken(&mut *tx, &c.name, Some(row.id)).await? {
@@ -621,6 +645,9 @@ pub async fn update_indexer(
         req.use_reported_limits,
     )
     .await?;
+    if let Some(day) = ends {
+        crate::accounts::set(&mut *tx, crate::accounts::Account::Indexer, row.id, day).await?;
+    }
     tx.commit().await?;
     if connection_changed {
         db::connection_changed_after(&st.db, row.id).await;

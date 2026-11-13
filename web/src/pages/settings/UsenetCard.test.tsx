@@ -370,6 +370,7 @@ describe("Usenet providers card", () => {
       priority: 0,
       enabled: true,
       ca_pem: null,
+      account_ends_on: null,
     });
     // The list was refetched and the dialog is gone.
     expect(await screen.findByText("news2.example.com:563")).toBeTruthy();

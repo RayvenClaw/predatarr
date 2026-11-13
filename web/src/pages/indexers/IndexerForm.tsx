@@ -12,6 +12,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
+import { AccountEndField, accountEndError } from "../../components/AccountEnd";
 import { ProxyPicker } from "../../components/ProxyPicker";
 import { formatCount, plural } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
@@ -62,6 +63,8 @@ interface Draft {
   concurrent: string;
   prefetch: string;
   cacheAge: string;
+  /** `YYYY-MM-DD`, or empty for none. */
+  accountEnd: string;
   ignoresIds: boolean;
   proxy: number | null;
   queriesUnit: LimitUnit;
@@ -105,6 +108,7 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     concurrent: String(ix?.max_concurrent ?? 2),
     prefetch: ix?.rss_prefetch_minutes != null ? String(ix.rss_prefetch_minutes) : "",
     cacheAge: ix?.cache_max_age_minutes != null ? String(ix.cache_max_age_minutes) : "",
+    accountEnd: ix?.account_ends_on ?? "",
     ignoresIds: ix?.ignores_ids ?? false,
     proxy: ix?.proxy_id ?? null,
     linkAll: false,
@@ -210,6 +214,7 @@ export function IndexerForm({
       cacheAge !== null && !wholeIn(draft.cacheAge, CACHE_AGE_MIN, CACHE_AGE_MAX)
         ? `A whole number from ${CACHE_AGE_MIN} to ${formatCount(CACHE_AGE_MAX)}, or empty for the usual.`
         : undefined,
+    accountEnd: accountEndError(draft.accountEnd),
   };
   const invalid = Object.values(errors).some(Boolean);
 
@@ -227,6 +232,7 @@ export function IndexerForm({
     rss_prefetch_minutes: prefetch,
     cache_max_age_minutes: cacheAge,
     ignores_ids: draft.ignoresIds,
+    account_ends_on: draft.accountEnd || null,
     ...(indexer === null && draft.linkAll ? { link_all: true } : {}),
     queries_unit: draft.queriesUnit,
     grabs_unit: draft.grabsUnit,
@@ -557,6 +563,11 @@ export function IndexerForm({
             )}
           </Field>
         </fieldset>
+        <AccountEndField
+          value={draft.accountEnd}
+          onChange={(accountEnd) => set({ accountEnd })}
+          error={show(errors.accountEnd)}
+        />
         <ProxyPicker
           legend="Proxy for this indexer"
           hint="A proxy saved under Settings → Proxies. Searches and downloads from this indexer go through it, or fail: they never go out directly instead."

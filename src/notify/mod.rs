@@ -65,10 +65,13 @@ pub enum Kind {
     CertificateExpiring,
     /// The download client linked to an instance is paused (`paused`) or out of disk space (`disk_full`).
     DownloadClientHeld,
+    /// The end date typed for an indexer or Usenet account is within 14 days (`indexer_14`,
+    /// `usenet_14`), within 3 (`indexer_3`, `usenet_3`) or has passed (`indexer_ended`, `usenet_ended`).
+    AccountExpiring,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 19] = [
         Kind::ItemsExhausted,
         Kind::QueueAction,
         Kind::UsenetPaused,
@@ -87,6 +90,7 @@ impl Kind {
         Kind::LibraryHeld,
         Kind::CertificateExpiring,
         Kind::DownloadClientHeld,
+        Kind::AccountExpiring,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -109,6 +113,7 @@ impl Kind {
             Kind::LibraryHeld => "library_held",
             Kind::CertificateExpiring => "certificate_expiring",
             Kind::DownloadClientHeld => "download_client_held",
+            Kind::AccountExpiring => "account_expiring",
         }
     }
 
@@ -126,6 +131,7 @@ impl Kind {
                 | Kind::LibraryHeld
                 | Kind::CertificateExpiring
                 | Kind::DownloadClientHeld
+                | Kind::AccountExpiring
         )
     }
 
@@ -140,7 +146,7 @@ impl Kind {
             Kind::DiscoveryProposed => "/discovery",
             Kind::LibraryRotted => "/nzb-library",
             Kind::InstancePaused | Kind::InstanceBack | Kind::ArrHealthGate | Kind::LibraryHeld => "/instances",
-            Kind::IndexerDisabled => "/indexers",
+            Kind::IndexerDisabled | Kind::AccountExpiring => "/indexers",
         }
     }
 }
@@ -303,6 +309,29 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
                 _ => format!("The download client of {who} is paused: downloads wait, and so do automatic searches."),
             },
         ),
+        Kind::AccountExpiring => {
+            let (what, many, page) = if e.detail.starts_with("usenet") {
+                ("Usenet account", "Usenet accounts", "under Settings, Connections")
+            } else {
+                ("indexer account", "indexer accounts", "on the Indexers page")
+            };
+            let n = plural(count, what, many);
+            let (verb, has) = if count == 1 { ("ends", "has") } else { ("end", "have") };
+            match e.detail {
+                "indexer_ended" | "usenet_ended" => (
+                    "Paid account ended".to_owned(),
+                    format!("{n} {has} passed the end date you entered. Renew it, or change the date {page}."),
+                ),
+                "indexer_3" | "usenet_3" => (
+                    "Paid account ends in days".to_owned(),
+                    format!("{n} {verb} within 3 days. Renew it, or change the date {page}."),
+                ),
+                _ => (
+                    "Paid account ends soon".to_owned(),
+                    format!("{n} {verb} within 14 days. Renew it, or change the date {page}."),
+                ),
+            }
+        }
         Kind::CertificateExpiring => (
             "TLS certificate ending".to_owned(),
             match e.detail {
@@ -318,7 +347,12 @@ pub fn message(e: &Event, count: u32, instance: Option<&str>, origin: Option<&st
         count,
         instance: instance.map(str::to_owned),
         urgent: e.kind.urgent(),
-        link: origin.map(|o| format!("{}{}", o.trim_end_matches('/'), e.kind.page())),
+        link: origin.map(|o| {
+            // The Usenet accounts are not on the page the indexers' are.
+            let usenet = e.kind == Kind::AccountExpiring && e.detail.starts_with("usenet");
+            let page = if usenet { "/settings/connections" } else { e.kind.page() };
+            format!("{}{page}", o.trim_end_matches('/'))
+        }),
         at,
     }
 }

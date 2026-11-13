@@ -325,6 +325,9 @@ describe("indexers page", () => {
     expect(within(dialog).getByText(/Plain HTTP needs/)).toBeTruthy();
     fireEvent.click(within(dialog).getByLabelText("Allow plain HTTP"));
     fireEvent.change(key, { target: { value: KEY } });
+    fireEvent.change(within(dialog).getByLabelText("Account ends on (optional)"), {
+      target: { value: "2027-03-01" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(api.find("POST", "/indexers")).toHaveLength(1));
@@ -342,6 +345,7 @@ describe("indexers page", () => {
       rss_prefetch_minutes: null,
       cache_max_age_minutes: null,
       ignores_ids: false,
+      account_ends_on: "2027-03-01",
       queries_unit: "day",
       grabs_unit: "day",
       use_reported_limits: false,

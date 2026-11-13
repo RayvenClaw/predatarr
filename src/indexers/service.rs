@@ -1996,6 +1996,7 @@ mod tests {
             ignores_ids: false,
             learned_queries_per_day: None,
             learned_at: None,
+            account_ends_on: None,
             created_at: 0,
             updated_at: 0,
         }

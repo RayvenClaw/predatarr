@@ -233,7 +233,7 @@ pub struct Problem {
     pub severity: &'static str,
     /// Stable code: `instance_paused`, `instance_sync_failed`, `indexer_failing`, `indexer_disabled`, `indexer_limited`,
     /// `usenet_provider_paused`, `disk_low`, `integrity_failed`, `backup_failed`, `arr_health_gate`, `library_held`,
-    /// `certificate_expiring`, `download_client_held`, `unclean_stop`.
+    /// `certificate_expiring`, `download_client_held`, `unclean_stop`, `account_expiring`.
     pub kind: &'static str,
     /// The instance, indexer or provider concerned (a name the user gave it).
     pub subject: Option<String>,
@@ -342,6 +342,15 @@ pub async fn problems(
                 "/streams",
             ));
         }
+    }
+
+    // A paid account nears the end date typed for it, or is past it (docs/specs/notifications.md §8).
+    for (account, name, state) in crate::accounts::ending(db, crate::accounts::today()).await? {
+        let page = match account {
+            crate::accounts::Account::Indexer => "/indexers",
+            crate::accounts::Account::Usenet => "/settings/connections",
+        };
+        out.push(problem("warning", "account_expiring", Some(name), Some(state.to_owned()), page));
     }
 
     // The served certificate needs renewing (tls::watch reads its end).
