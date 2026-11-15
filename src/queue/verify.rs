@@ -151,7 +151,20 @@ pub fn verify(subject: &Subject<'_>, current: Option<&FileEvidence>, candidate: 
         Some(cur) => {
             let cur_finding = evaluate(subject.target, subject.original, cur);
             match cur_finding.status {
-                rules::Status::Ok | rules::Status::Excluded => blocks.push("current_meets_target"),
+                rules::Status::Ok => {
+                    blocks.push("current_meets_target");
+                    // The *arr ranks quality above its language scores, so it takes a higher
+                    // quality in the fallback language over this file. Name the loss: it keeps
+                    // the *arr's own upgrade rule from speaking for such a download.
+                    let cur_accept = cur_finding.trace.accept.unwrap_or(Tri::Pass);
+                    let cur_preferred = cur_finding.trace.preferred.unwrap_or(cur_accept);
+                    if (cur_accept == Tri::Pass && cand_accept == Tri::Fail)
+                        || (cur_preferred == Tri::Pass && cand_preferred == Tri::Fail)
+                    {
+                        blocks.push("loses_language");
+                    }
+                }
+                rules::Status::Excluded => blocks.push("current_meets_target"),
                 rules::Status::Unknown => blocks.push("current_unverified"),
                 rules::Status::Missing => blocks.push("current_unverified"),
                 rules::Status::Violation => {
@@ -522,9 +535,10 @@ mod tests {
         assert_eq!(verify(&subject, Some(&same), &bluray).blocks, ["no_improvement"]);
         let japanese = download(&["Japanese"], q("Bluray-1080p", 1080));
         assert_eq!(verify(&subject, Some(&hdtv), &japanese).blocks, ["loses_language"]);
-        // A file on the preferred alternative meets the target and stays.
+        // A file on the preferred alternative meets the target and stays: the Bluray would
+        // cost it its German.
         let german = current("ger", q("HDTV-1080p", 1080), true);
-        assert_eq!(verify(&subject, Some(&german), &bluray).blocks, ["current_meets_target"]);
+        assert_eq!(verify(&subject, Some(&german), &bluray).blocks, ["current_meets_target", "loses_language"]);
     }
 
     /// `profile()` with the score rules of a real *arr profile.
@@ -580,6 +594,35 @@ mod tests {
         let english = with_score(download(&["English"], q("WEBDL-1080p", 1080)), 900);
         let v = run(Some(&cur), &english, Some(&p));
         assert_eq!((v.decision, v.arr_upgrade), (Decision::NotBetter, false), "{v:?}");
+    }
+
+    #[test]
+    fn a_better_quality_never_speaks_for_losing_the_language_of_a_file_that_meets_its_target() {
+        // A German film below the profile's cutoff quality could be replaced by an English Remux,
+        // because the *arr ranks quality above its language scores. The file met its target, so
+        // the loss was never named and the *arr's rule spoke for the download.
+        let t = household();
+        let p = scored(true);
+        let subject = Subject { target: &t, original: Lang::parse("eng"), profile: Some(&p) };
+        let german = with_score(current("ger/eng", q("WEBDL-1080p", 1080), true), 600);
+        let bluray = |langs: &[&str], score| with_score(download(langs, q("Bluray-1080p", 1080)), score);
+
+        let v = verify(&subject, Some(&german), &bluray(&["English"], 100));
+        assert_eq!(v.blocks, ["current_meets_target", "loses_language"], "{v:?}");
+        assert_eq!((v.decision, v.arr_upgrade), (Decision::NotBetter, false), "{v:?}");
+        // A language no alternative takes is a loss as well.
+        let v = verify(&subject, Some(&german), &bluray(&["French"], 100));
+        assert_eq!(v.blocks, ["current_meets_target", "loses_language"], "{v:?}");
+        assert!(!v.arr_upgrade, "{v:?}");
+
+        // The same languages in a better quality stay the *arr's upgrade.
+        let v = verify(&subject, Some(&german), &bluray(&["German", "English"], 600));
+        assert_eq!(v.blocks, ["current_meets_target"], "{v:?}");
+        assert!(v.arr_upgrade, "{v:?}");
+        // So does a release that names no language: unknown is no proof of a loss.
+        let v = verify(&subject, Some(&german), &bluray(&[], 100));
+        assert_eq!(v.blocks, ["current_meets_target"], "{v:?}");
+        assert!(v.arr_upgrade, "{v:?}");
     }
 
     /// The "German household" example target (SPEC §4.2), quality left to the *arr.

@@ -117,7 +117,10 @@ Decision `better` needs at least one improvement and no block:
   (the profile forbids it), `lower_custom_format_score`.
 - A current file that already meets its target is left alone (`current_meets_target`); one
   without mediaInfo is `unverifiable`, not worse. The *arr's profile cutoff is respected: a
-  pure quality bump over a file that meets its cutoff is never imported.
+  pure quality bump over a file that meets its cutoff is never imported. `loses_language`
+  is named beside `current_meets_target` too: the *arr ranks quality above its language
+  scores, so it replaces a German file below the cutoff quality with an English one of a
+  higher quality, and only the named loss keeps `arr_upgrade` from speaking for that download.
 
 Results: `better`, `not_better`, `unverifiable`. Only `not_better` can lead to a removal as
 "unimportable"; `unverifiable` downloads stay.
