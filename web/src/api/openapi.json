@@ -24594,13 +24594,21 @@
           "files",
           "posted_bytes",
           "nzb_bytes",
-          "kept_at"
+          "kept_at",
+          "images"
         ],
         "properties": {
           "files": {
             "type": "integer",
             "format": "int64",
             "description": "Files the NZB lists."
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseImage"
+            },
+            "description": "The pictures the manual search loaded from it, in the NZB's order, as the cache holds them."
           },
           "indexer": {
             "type": "string",

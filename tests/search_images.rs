@@ -447,6 +447,35 @@ async fn kept_list(r: &Rig) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn a_kept_nzb_with_pictures_is_listed_with_them_even_when_it_was_never_described() {
+    let r = rig(true).await;
+    let found = r.search().await;
+    let loaded = r.load(&[&found[0], &found[1]]).await;
+    let keys: Vec<String> =
+        loaded.body["releases"].as_array().unwrap().iter().map(|s| s["key"].as_str().unwrap().to_owned()).collect();
+    let done = r.settle(&keys).await;
+    let ids: Vec<i64> = done[0]["images"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+
+    let listed = kept_list(&r).await;
+    let with: Vec<&Value> = listed.iter().filter(|k| k["key"] == keys[0].as_str()).collect();
+    assert_eq!(with.len(), 1, "{listed:?}");
+    let shown: Vec<i64> = with[0]["images"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+    assert_eq!(shown, ids, "the cached pictures, in order");
+    assert!(with[0]["images"][0]["url"].as_str().unwrap().starts_with("/api/v1/search/images/"));
+    let other = listed.iter().find(|k| k["key"] == keys[1].as_str()).unwrap();
+    assert!(other["images"].as_array().unwrap().is_empty(), "a release without pictures lists none");
+
+    // Kept before descriptions existed: the list describes what has pictures, and only that.
+    sqlx::query("DELETE FROM search_nzb_info").execute(&r.app.state.db).await.unwrap();
+    let listed = kept_list(&r).await;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["key"], keys[0].as_str());
+    assert_eq!(listed[0]["images"].as_array().unwrap().len(), 2);
+    assert_eq!(r.nzb_downloads(0).await, 1, "described from the kept copy, the indexer is not asked");
+}
+
+#[tokio::test]
 async fn kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer() {
     let news = News::new();
     let rar = vec![b'R'; 50_000];

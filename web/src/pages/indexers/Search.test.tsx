@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ui } from "../../components/ui";
 import { indexer } from "../../test/fixtures";
 import { apiError, mockApi, type Call, type Reply } from "../../test/mockApi";
@@ -1221,6 +1221,36 @@ describe("coming back to the search", () => {
     expect(screen.getByRole("columnheader", { name: /^Size/ }).getAttribute("aria-sort")).toBe(
       "descending",
     );
+  });
+
+  it("comes back to the rows it was scrolled to, not the top", async () => {
+    const { api } = serve();
+    const first = renderSearch();
+    await screen.findByRole("heading", { name: "Manual search" });
+    fireEvent.change(queryBox(), { target: { value: "some movie" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Search" }));
+    await screen.findByRole("table");
+    expect(api.find("POST", "/search")).toHaveLength(1);
+    Object.defineProperty(window, "scrollY", { value: 640, configurable: true });
+    fireEvent.scroll(window);
+    first.unmount();
+    expect(sessionStorage.getItem("predatarr.manual-search.scroll.v1")).toBe("640");
+
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      value: 5000,
+      configurable: true,
+    });
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    try {
+      renderSearch();
+      await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 640));
+      // Taken once: a later visit that was not a return starts at the top.
+      expect(sessionStorage.getItem("predatarr.manual-search.scroll.v1")).toBeNull();
+    } finally {
+      scrollTo.mockRestore();
+      Reflect.deleteProperty(window, "scrollY");
+      Reflect.deleteProperty(document.documentElement, "scrollHeight");
+    }
   });
 
   it("runs the saved search again, quietly, once, when the server no longer knows it", async () => {

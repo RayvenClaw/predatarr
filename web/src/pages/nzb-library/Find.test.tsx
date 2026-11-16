@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { FIND_ROWS, stored, type KeptNzb } from "./Find";
 import type { NzbEntry, NzbFolder } from "./model";
+import { factsOf, inSize } from "./facts";
 import { NzbLibraryPage } from "./NzbLibraryPage";
 
 const KEY_A = "a".repeat(64);
@@ -41,8 +42,11 @@ const kept = (over: Partial<KeptNzb> = {}): KeptNzb => ({
   nzb_bytes: 40_000,
   kept_at: 1_800_000_500,
   library_id: null,
+  images: [],
   ...over,
 });
+
+const picture = (id: number) => ({ id, url: `/api/v1/search/images/${id}`, bytes: 1000 });
 
 const folder = (over: Partial<NzbFolder> = {}): NzbFolder => ({
   id: 1,
@@ -73,10 +77,11 @@ async function openSearch(user: ReturnType<typeof userEvent.setup>) {
   return screen.findByRole("dialog", { name: "Search all NZBs" });
 }
 
+const rowsOf = (dialog: HTMLElement) =>
+  [...within(dialog).getByRole("list", { name: "Stored NZBs" }).children] as HTMLElement[];
+
 const names = (dialog: HTMLElement) =>
-  within(within(dialog).getByRole("list", { name: "Stored NZBs" }))
-    .getAllByRole("listitem")
-    .map((li) => li.firstElementChild?.textContent);
+  rowsOf(dialog).map((li) => li.firstElementChild?.textContent);
 
 describe("everything stored, as one list", () => {
   it("lists a kept NZB that was saved to the library once, as its entry", () => {
@@ -90,12 +95,179 @@ describe("everything stored, as one list", () => {
     ]);
   });
 
+  it("hands the pictures of a kept NZB to the library entry that replaces it", () => {
+    const all = stored(
+      [entry({ id: 7 })],
+      [kept({ library_id: 7, images: [picture(5), picture(6)] })],
+    );
+    expect(all).toHaveLength(1);
+    expect(all[0]?.images.map((i) => i.id)).toEqual([5, 6]);
+  });
+
   it("keeps a kept NZB whose entry is not in the list", () => {
     expect(stored([], [kept({ library_id: 7 })]).map((n) => n.kind)).toEqual(["kept"]);
   });
 });
 
+describe("what a release name says", () => {
+  it("reads resolution, source and codec", () => {
+    expect(factsOf("Some.Movie.2020.2160p.UHD.BluRay.REMUX.HEVC-GRP")).toEqual({
+      resolution: "2160p",
+      source: "Remux",
+      codec: "HEVC",
+    });
+    expect(factsOf("Show.S01E02.German.720p.WEB.h264-GRP")).toEqual({
+      resolution: "720p",
+      source: "WEB-DL",
+      codec: "H.264",
+    });
+    expect(factsOf("Just.A.Name")).toEqual({});
+    expect(factsOf("Movie.1080pm.Webster")).toEqual({});
+  });
+
+  it("buckets sizes without overlap", () => {
+    expect(inSize(1e9, "s1")).toBe(false);
+    expect(inSize(1e9, "s2")).toBe(true);
+    expect(inSize(60e9, "s5")).toBe(true);
+    expect(inSize(1, "")).toBe(true);
+  });
+});
+
+describe("the gallery view", () => {
+  it("steps through the pictures of the NZBs left and starts the one shown", async () => {
+    const user = userEvent.setup();
+    const api = page(
+      [entry({ id: 7 })],
+      [
+        kept({ images: [picture(11), picture(12)] }),
+        kept({ key: KEY_B, name: "Plain.Kept", kept_at: 1_700_000_000 }),
+        kept({ key: "c".repeat(64), name: "Saved.One", library_id: 7, images: [picture(21)] }),
+      ],
+      { "POST /kept-nzbs/{key}/stream": { status: 200, body: { id: "abc123" } as never } },
+    );
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(3));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
+    expect(within(dialog).getByRole("list", { name: "Pictures" }).children).toHaveLength(3);
+    expect(within(dialog).getByText(/3 pictures from 2 NZBs/)).toBeTruthy();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Open picture 1 of Other.Show.S01E02.720p" }),
+    );
+    const viewer = within(dialog).getByRole("group", { name: "Picture 1 of 3" });
+    expect(within(viewer).getByRole("img").getAttribute("src")).toMatch(/images\/11$/);
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByRole("img").getAttribute("src")).toMatch(/images\/12$/);
+    await user.keyboard("{ArrowRight}");
+    expect(within(dialog).getByRole("group", { name: "Picture 3 of 3" })).toBeTruthy();
+    expect(within(dialog).getByRole("link", { name: "Watch" }).getAttribute("href")).toBe(
+      "/watch/library/7",
+    );
+    await user.keyboard("{ArrowLeft}{ArrowLeft}");
+    await user.click(within(dialog).getByRole("button", { name: "Gallery" }));
+    expect(within(dialog).getByRole("list", { name: "Pictures" })).toBeTruthy();
+    await user.click(
+      within(dialog).getAllByRole("button", { name: /Open picture 1 of Other/ })[0] as HTMLElement,
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Watch" }));
+    await waitFor(() => expect(api.find("POST", `/kept-nzbs/${KEY_A}/stream`)).toHaveLength(1));
+  });
+
+  it("stays in full screen while stepping to the next picture", async () => {
+    const user = userEvent.setup();
+    page([entry()], [kept({ images: [picture(11), picture(12)] })]);
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(2));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
+    const exit = vi.fn(() => Promise.resolve());
+    let full: Element | null = null;
+    Object.defineProperty(document, "fullscreenEnabled", { value: true, configurable: true });
+    Object.defineProperty(document, "fullscreenElement", { get: () => full, configurable: true });
+    Object.defineProperty(document, "exitFullscreen", { value: exit, configurable: true });
+    await user.click(within(dialog).getByRole("button", { name: /Open picture 1 of/ }));
+    const viewer = within(dialog).getByRole("group", { name: "Picture 1 of 2" });
+    viewer.requestFullscreen = () => {
+      full = viewer;
+      document.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    };
+    try {
+      await user.click(within(dialog).getByRole("button", { name: "Full screen" }));
+      await user.click(within(dialog).getByRole("button", { name: "Next" }));
+      await user.keyboard("{ArrowLeft}");
+      expect(within(dialog).getByRole("img").getAttribute("src")).toMatch(/images\/11$/);
+      expect(exit).not.toHaveBeenCalled();
+      expect(within(dialog).getByRole("button", { name: "Exit full screen" })).toBeTruthy();
+    } finally {
+      full = null;
+      Reflect.deleteProperty(document, "fullscreenEnabled");
+      Reflect.deleteProperty(document, "fullscreenElement");
+      Reflect.deleteProperty(document, "exitFullscreen");
+    }
+  });
+
+  it("says so when no NZB left has pictures", async () => {
+    const user = userEvent.setup();
+    page([entry()], []);
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(1));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
+    expect(within(dialog).getByText(/No stored NZB with pictures/)).toBeTruthy();
+  });
+});
+
 describe("Search all NZBs", () => {
+  it("filters by indexer, resolution and size, and clears them", async () => {
+    const user = userEvent.setup();
+    page(
+      [entry({ indexer: "Geek" })],
+      [
+        kept({ name: "A.Show.720p.WEB-DL.x264", posted_bytes: 900_000_000 }),
+        kept({
+          key: KEY_B,
+          name: "B.Show.1080p.BluRay.x265",
+          indexer: "Geek",
+          posted_bytes: 8_000_000_000,
+          kept_at: 1_750_000_000,
+        }),
+      ],
+    );
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(3));
+    const pick = (label: string, value: string) =>
+      user.selectOptions(within(dialog).getByRole("combobox", { name: label }), value);
+    await pick("Indexer", "Geek");
+    expect(names(dialog)).toEqual(["Some.Movie.2020.1080p", "B.Show.1080p.BluRay.x265"]);
+    await pick("Resolution", "1080p");
+    await pick("Source", "BluRay");
+    await pick("Codec", "HEVC");
+    expect(names(dialog)).toEqual(["B.Show.1080p.BluRay.x265"]);
+    await pick("Size", "s3");
+    expect(names(dialog)).toEqual(["B.Show.1080p.BluRay.x265"]);
+    await pick("Size", "s1");
+    expect(within(dialog).getByText(/No stored NZB matches/)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Clear filters" }));
+    expect(names(dialog)).toHaveLength(3);
+  });
+
+  it("narrows to the ones with pictures and to one kind", async () => {
+    const user = userEvent.setup();
+    page(
+      [entry()],
+      [
+        kept({ images: [picture(5)] }),
+        kept({ key: KEY_B, name: "Plain.Kept", kept_at: 1_750_000_000 }),
+      ],
+    );
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(3));
+    await user.click(within(dialog).getByRole("checkbox", { name: "With pictures" }));
+    expect(names(dialog)).toEqual(["Other.Show.S01E02.720p"]);
+    expect(within(dialog).getByText("1 of 3 NZBs")).toBeTruthy();
+    await user.click(within(dialog).getByRole("checkbox", { name: "With pictures" }));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "Show" }), "library");
+    expect(names(dialog)).toEqual(["Some.Movie.2020.1080p"]);
+  });
+
   it("finds library entries of every folder and kept NZBs by the words of their names", async () => {
     const user = userEvent.setup();
     const api = page(
@@ -138,7 +310,32 @@ describe("Search all NZBs", () => {
 
     await user.clear(field);
     await user.type(field, "nothing-like-it");
-    expect(within(dialog).getByText(/No stored NZB has all of these words/)).toBeTruthy();
+    expect(within(dialog).getByText(/No stored NZB matches these words and filters/)).toBeTruthy();
+  });
+
+  it("shows the cached pictures under a kept NZB and a library entry", async () => {
+    const user = userEvent.setup();
+    page(
+      [entry({ id: 7 })],
+      [
+        kept({ images: [picture(11), picture(12)] }),
+        kept({ key: KEY_B, name: "Saved.One", library_id: 7, images: [picture(21)] }),
+        kept({ key: "c".repeat(64), name: "No.Pictures.Here", kept_at: 1_700_000_000 }),
+      ],
+    );
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(3));
+    const [first, second, third] = rowsOf(dialog);
+    const srcs = (li: HTMLElement) =>
+      [...li.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+    expect(srcs(first as HTMLElement)).toEqual([
+      expect.stringMatching(/\/api\/v1\/search\/images\/11$/),
+      expect.stringMatching(/\/api\/v1\/search\/images\/12$/),
+    ]);
+    expect(srcs(second as HTMLElement)).toEqual([
+      expect.stringMatching(/\/api\/v1\/search\/images\/21$/),
+    ]);
+    expect(srcs(third as HTMLElement)).toEqual([]);
   });
 
   it("plays a kept NZB without a search and opens its stream", async () => {

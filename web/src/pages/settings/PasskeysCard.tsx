@@ -228,8 +228,11 @@ function Row({ p, onRename }: { p: Passkey; onRename: () => void }) {
   return (
     <tr>
       <th scope="row">
-        {p.name} {p.backed_up && <Chip tone="outline">Synced</Chip>}{" "}
-        {elsewhere && <span className={ui.hint}>Works at {p.rp_id}</span>}
+        <div className={s.actions}>
+          {p.name}
+          {p.backed_up && <Chip tone="outline">Synced</Chip>}
+          {elsewhere && <span className={ui.hint}>Works at {p.rp_id}</span>}
+        </div>
       </th>
       <td>{formatDateTime(p.created_at)}</td>
       <td>{p.last_used_at ? formatDateTime(p.last_used_at) : NO_VALUE}</td>

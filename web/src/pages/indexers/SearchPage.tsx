@@ -34,7 +34,16 @@ import {
   type SearchIn,
   type View,
 } from "./searchModel";
-import { loadPrefs, loadSaved, savePrefs, saveSaved, viewOf, type Prefs } from "./savedSearch";
+import {
+  loadPrefs,
+  loadSaved,
+  savePrefs,
+  saveSaved,
+  saveScroll,
+  takeScroll,
+  viewOf,
+  type Prefs,
+} from "./savedSearch";
 import { useSearch } from "./useSearch";
 import s from "./Search.module.css";
 
@@ -241,6 +250,34 @@ export function SearchPage() {
     const body = saved?.request && !saved.searchId ? refit(saved.request) : null;
     if (body) startSearch(body, false);
   }, [saved, startSearch, indexers.isPending]);
+
+  // Back from a stream (or another page) lands on the rows that were scrolled to, not the top.
+  const scrolled = useRef(0);
+  useEffect(() => {
+    const y = saved ? takeScroll() : null;
+    let timer = 0;
+    if (y !== null && y > 0) {
+      // After the shell's own scroll to the top, and once the results are tall enough to reach it.
+      let tries = 0;
+      const restore = () => {
+        const room = document.documentElement.scrollHeight - window.innerHeight;
+        if (room >= y || tries++ >= 40) window.scrollTo(0, Math.min(y, Math.max(0, room)));
+        else timer = window.setTimeout(restore, 50);
+      };
+      timer = window.setTimeout(restore, 0);
+    }
+    // Not once another page was pushed: its scroll to the top is not where this page was left.
+    const here = window.location.pathname;
+    const onScroll = () => {
+      if (window.location.pathname === here) scrolled.current = window.scrollY;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      saveScroll(scrolled.current);
+    };
+  }, [saved]);
 
   useEffect(() => {
     saveSaved({

@@ -16,6 +16,7 @@ use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
 use super::nzb_library::{UNNAMED, download_name, keeper, name_from_title};
+use super::search_images::{ReleaseImage, image_of};
 use super::stream::{begin, info_of};
 use super::torznab::{Grabbed, grab, served};
 use crate::db::indexers::{IndexerRow, RequestAdd};
@@ -31,6 +32,9 @@ use crate::usenet::nzb::{self, MAX_NZB_BYTES, Password};
 
 /// Kept NZBs one list holds at most, the newest; the NZB Library's own cap.
 const LIST_MAX: i64 = 5000;
+
+/// Kept NZBs with pictures described at most per list, the newest first; the rest follow next time.
+const UNDESCRIBED_PER_LIST: i64 = 50;
 
 /// The content type a kept NZB is served with.
 const NZB_TYPE: &str = "application/x-nzb";
@@ -251,9 +255,11 @@ pub struct KeptNzb {
     pub kept_at: i64,
     /// The NZB Library entry holding the same NZB, when it was saved.
     pub library_id: Option<i64>,
+    /// The pictures the manual search loaded from it, in the NZB's order, as the cache holds them.
+    pub images: Vec<ReleaseImage>,
 }
 
-fn shown(secret: &SecretKey, row: KeptRow) -> KeptNzb {
+fn shown(secret: &SecretKey, row: KeptRow, images: Vec<ReleaseImage>) -> KeptNzb {
     KeptNzb {
         name: open_name(secret, &row.link_key, &row.name_enc).unwrap_or_else(|| UNNAMED.to_owned()),
         key: row.link_key,
@@ -264,6 +270,7 @@ fn shown(secret: &SecretKey, row: KeptRow) -> KeptNzb {
         nzb_bytes: row.nzb_bytes,
         kept_at: row.created_at,
         library_id: row.library_id,
+        images,
     }
 }
 
@@ -279,9 +286,25 @@ async fn row_of(st: &AppState, key: &str) -> Result<KeptRow, ApiError> {
 /// so no search word travels in an address.
 #[utoipa::path(get, path = "/api/v1/kept-nzbs", tag = "nzb-library", responses((status = 200, body = [KeptNzb])))]
 pub async fn list_kept_nzbs(State(st): State<AppState>, _: Principal) -> Result<Json<Vec<KeptNzb>>, ApiError> {
+    // A kept NZB with pictures must be listed: describe the ones kept before descriptions existed.
+    for key in db::undescribed_with_images(&st.db, UNDESCRIBED_PER_LIST).await? {
+        if let Some(body) = kept(&st, &key).await {
+            describe_kept(&st, &key, &body, None, None).await;
+        }
+    }
     let rows = db::kept_list(&st.db, LIST_MAX).await?;
+    let keys: Vec<String> = rows.iter().map(|r| r.link_key.clone()).collect();
+    let mut sets = db::sets_of(&st.db, &keys).await?;
     let secret = Arc::clone(&st.key);
-    let list = tokio::task::spawn_blocking(move || rows.into_iter().map(|r| shown(&secret, r)).collect()).await?;
+    let list = tokio::task::spawn_blocking(move || {
+        rows.into_iter()
+            .map(|r| {
+                let images = sets.remove(&r.link_key).unwrap_or_default().iter().map(image_of).collect();
+                shown(&secret, r, images)
+            })
+            .collect()
+    })
+    .await?;
     Ok(Json(list))
 }
 

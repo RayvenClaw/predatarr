@@ -331,10 +331,18 @@ The library is not all the NZBs predatarr holds: every NZB a manual search fetch
 (indexer-proxy.md §8.8), and until now nothing showed those. A small **Search all NZBs** button at the
 top right of `/nzb-library` opens one list of both, to find by name and to watch or download.
 
+- **Filters.** Beside the name words: a *Show* select (everything, library entries, from searches) and a
+  *With pictures* checkbox that keeps only rows that have cached pictures. All three combine and stay in
+  the browser.
 - **What it lists.** The library's entries of every folder, and the kept NZBs, newest first. A kept NZB
   that was saved to the library shows once, as its entry (the two hold the same NZB, by its SHA-256): the
   entry has the folder, the poster and the place. A library row names its folder, which leads there; a
   kept one names its indexer.
+- **Pictures.** Every NZB whose pictures the manual search loaded (indexer-proxy.md §8.8) is listed with
+  them under its row, as the cache holds them (no download); a saved one shows them on its library row.
+  `GET /kept-nzbs` carries `images` per NZB. A kept NZB with pictures but no description (kept before
+  descriptions existed, never used since) is described from its kept copy when the list is asked for
+  (50 per call, the indexer is not asked), so none with pictures is missing.
 - **Searching.** Every word typed must be in the name, in any order, whatever the case: the rule of the
   page's filter, and done in the browser for the same reason (the words are parts of release names, and
   an address ends up in a proxy's log). The 50 newest matches are drawn; more words find the rest. The

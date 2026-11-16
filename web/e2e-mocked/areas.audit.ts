@@ -58,6 +58,7 @@ const KEPT = [
     nzb_bytes: 90_000,
     kept_at: 1_700_000_000,
     library_id: null,
+    images: [],
   },
 ];
 

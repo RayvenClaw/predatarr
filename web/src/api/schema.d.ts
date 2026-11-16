@@ -8333,6 +8333,8 @@ export interface components {
              * @description Files the NZB lists.
              */
             files: number;
+            /** @description The pictures the manual search loaded from it, in the NZB's order, as the cache holds them. */
+            images: components["schemas"]["ReleaseImage"][];
             /** @description The indexer it came from. */
             indexer: string;
             /** Format: int64 */

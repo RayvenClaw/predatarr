@@ -130,7 +130,7 @@ pub struct ImagesOut {
     pub releases: Vec<ReleaseImages>,
 }
 
-fn image_of(row: &ImageRow) -> ReleaseImage {
+pub(super) fn image_of(row: &ImageRow) -> ReleaseImage {
     ReleaseImage { id: row.id, url: format!("/api/v1/search/images/{}", row.id), bytes: row.bytes }
 }
 

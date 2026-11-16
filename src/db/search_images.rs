@@ -115,6 +115,20 @@ pub async fn kept_one(db: &SqlitePool, key: &str) -> Result<Option<KeptRow>, sql
     sqlx::query_as(sqlx::AssertSqlSafe(sql)).bind(key).fetch_optional(db).await
 }
 
+/// Keys of kept NZBs that have pictures but no description yet (kept before descriptions existed and
+/// not used since), newest first, at most `limit`. The library search lists only described ones.
+pub async fn undescribed_with_images(db: &SqlitePool, limit: i64) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT n.link_key FROM search_nzb n
+         WHERE NOT EXISTS (SELECT 1 FROM search_nzb_info i WHERE i.link_key = n.link_key)
+           AND EXISTS (SELECT 1 FROM search_image m WHERE m.link_key = n.link_key)
+         ORDER BY n.created_at DESC, n.link_key LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(db)
+    .await
+}
+
 /// Drops a kept NZB that no longer opens (another key, damage), so the indexer is asked again.
 pub async fn nzb_forget(db: &SqlitePool, key: &str) -> Result<(), sqlx::Error> {
     sqlx::query("DELETE FROM search_nzb WHERE link_key = ?").bind(key).execute(db).await?;

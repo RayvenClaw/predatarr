@@ -137,7 +137,7 @@ export function useReleaseImages(releases: readonly FoundRelease[]) {
 
 export type Pictures = ReturnType<typeof useReleaseImages>;
 
-const pictureUrl = (p: Picture) => `${baseUrl()}${p.url}`;
+export const pictureUrl = (p: Picture) => `${baseUrl()}${p.url}`;
 
 /** A release's pictures as one large picture at a time, the others a step away. */
 function PictureDialog({

@@ -603,8 +603,17 @@ span.toggle {
   margin-bottom: var(--sp-3);
 }
 
-.find input {
+.find input[type="search"] {
   flex: 1 1 14rem;
+}
+
+/* The release filters: their own row under the name field. */
+.findFilters {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
 }
 
 .findEmpty {
@@ -641,6 +650,12 @@ span.toggle {
   display: inline-flex;
   align-items: center;
   min-height: 24px;
+}
+
+/* The pictures the search loaded from the NZB, under the row. */
+.findPictures {
+  grid-column: 1 / -1;
+  min-width: 0;
 }
 
 .findActions {
@@ -686,4 +701,112 @@ span.toggle {
   .treeHint {
     display: none;
   }
+}
+
+/* The gallery view: a grid of pictures, and the viewer that steps through them. */
+.hintLine {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: var(--sp-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.tile {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  overflow: hidden;
+  cursor: zoom-in;
+  text-align: left;
+}
+
+.tile:hover {
+  border-color: var(--accent);
+}
+
+.tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+}
+
+.tile span {
+  padding: var(--sp-1);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--sp-2);
+  background: var(--surface);
+}
+
+.viewer:fullscreen {
+  height: 100dvh;
+  padding: var(--sp-2);
+  background: #000;
+  color: #fff;
+}
+
+.viewerBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.viewerName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.viewerName small {
+  color: var(--text-muted);
+}
+
+.viewerButtons,
+.viewerNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.viewerNav {
+  justify-content: center;
+}
+
+.viewerStage {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  touch-action: pan-y;
+}
+
+.viewerStage img {
+  max-width: 100%;
+  max-height: 65dvh;
+  object-fit: contain;
+  user-select: none;
+}
+
+.viewer:fullscreen .viewerStage img {
+  max-height: 100%;
 }

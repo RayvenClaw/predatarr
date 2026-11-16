@@ -144,6 +144,29 @@ export function saveSaved(s: Saved): void {
   }
 }
 
+const SCROLL_KEY = "predatarr.manual-search.scroll.v1";
+
+/** How far the page was scrolled when it was left, so coming back finds the same rows. */
+export function saveScroll(y: number): void {
+  try {
+    sessionStorage.setItem(SCROLL_KEY, String(Math.max(0, Math.round(y))));
+  } catch {
+    // Not kept: the page starts at the top, as before.
+  }
+}
+
+/** The scroll position saved by saveScroll, once; null when there is none. */
+export function takeScroll(): number | null {
+  try {
+    const raw = sessionStorage.getItem(SCROLL_KEY);
+    sessionStorage.removeItem(SCROLL_KEY);
+    const y = Number(raw);
+    return raw !== null && Number.isFinite(y) && y >= 0 && y < 1e7 ? y : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The kept settings: how many rows a page has and which columns show. */
 export interface Prefs {
   limit: number;

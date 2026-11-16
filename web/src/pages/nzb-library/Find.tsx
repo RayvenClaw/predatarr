@@ -10,19 +10,34 @@ import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
 import {
   Button,
   buttonClass,
+  Checkbox,
   Chip,
   ErrorState,
   ErrorText,
   Loading,
   Modal,
   RelTime,
+  Select,
   ui,
 } from "../../components/ui";
+import { PictureStrip } from "../indexers/releaseImages";
 import { formatBytes, formatCount, plural } from "../../lib/format";
+import {
+  CODEC_ORDER,
+  factsOf,
+  inSize,
+  present,
+  RESOLUTION_ORDER,
+  SIZES,
+  SOURCE_ORDER,
+  type SizeId,
+} from "./facts";
+import { Gallery } from "./Gallery";
 import { named, pathTo, type NzbEntry, type NzbFolder } from "./model";
 import s from "./NzbLibrary.module.css";
 
 export type KeptNzb = Schemas["KeptNzb"];
+type Picture = Schemas["ReleaseImage"];
 
 export const KEPT_NZBS_KEY = ["kept-nzbs"] as const;
 
@@ -31,25 +46,38 @@ export const FIND_ROWS = 50;
 
 /** One stored NZB: an entry of the library, or one the manual search kept. */
 export type Stored =
-  | { kind: "library"; at: number; name: string; entry: NzbEntry }
-  | { kind: "kept"; at: number; name: string; kept: KeptNzb };
+  | { kind: "library"; at: number; name: string; entry: NzbEntry; images: Picture[] }
+  | { kind: "kept"; at: number; name: string; kept: KeptNzb; images: Picture[] };
 
 /**
  * Everything stored, newest first. A kept NZB that was saved to the library is listed once, as its
- * entry: that one has the folder, the poster and the place.
+ * entry: that one has the folder, the poster and the place, and the pictures the search loaded.
  */
 export function stored(entries: NzbEntry[], kept: KeptNzb[]): Stored[] {
   const ids = new Set(entries.map((e) => e.id));
+  const pictures = new Map<number, Picture[]>();
+  for (const k of kept) {
+    if (k.library_id != null && k.images.length > 0 && !pictures.has(k.library_id)) {
+      pictures.set(k.library_id, k.images);
+    }
+  }
   const all: Stored[] = [
     ...entries.map((entry) => ({
       kind: "library" as const,
       at: entry.saved_at,
       name: entry.name,
       entry,
+      images: pictures.get(entry.id) ?? [],
     })),
     ...kept
       .filter((k) => k.library_id == null || !ids.has(k.library_id))
-      .map((k) => ({ kind: "kept" as const, at: k.kept_at, name: k.name, kept: k })),
+      .map((k) => ({
+        kind: "kept" as const,
+        at: k.kept_at,
+        name: k.name,
+        kept: k,
+        images: k.images,
+      })),
   ];
   return all.sort((a, b) => b.at - a.at);
 }
@@ -70,6 +98,15 @@ export function FindDialog({
   });
   // The words stay in the browser, as the page's own filter does: they are parts of release names.
   const [words, setWords] = useState("");
+  const [source, setSource] = useState<"all" | "library" | "kept">("all");
+  const [withPictures, setWithPictures] = useState(false);
+  // Each filter is "" (any) or one value that exists among the stored NZBs.
+  const [indexer, setIndexer] = useState("");
+  const [resolution, setResolution] = useState("");
+  const [source2, setSource2] = useState("");
+  const [codec, setCodec] = useState("");
+  const [size, setSize] = useState<SizeId | "">("");
+  const [view, setView] = useState<"list" | "gallery">("list");
   const play = useMutation({
     mutationFn: (key: string) =>
       unwrap(api.POST("/api/v1/kept-nzbs/{key}/stream", { params: { path: { key } } })),
@@ -79,7 +116,58 @@ export function FindDialog({
     },
   });
   const all = stored(entries, kept.data ?? []);
-  const found = all.filter((n) => named(n.name, words));
+  const rows = all.map((n) => ({
+    n,
+    facts: factsOf(n.name),
+    indexer: n.kind === "kept" ? n.kept.indexer : n.entry.indexer,
+    bytes: n.kind === "kept" ? n.kept.posted_bytes : n.entry.posted_bytes,
+  }));
+  const found = rows
+    .filter(
+      ({ n, facts, indexer: ix, bytes }) =>
+        named(n.name, words) &&
+        (source === "all" || n.kind === source) &&
+        (!withPictures || n.images.length > 0) &&
+        (!indexer || ix === indexer) &&
+        (!resolution || facts.resolution === resolution) &&
+        (!source2 || facts.source === source2) &&
+        (!codec || facts.codec === codec) &&
+        inSize(bytes, size),
+    )
+    .map((r) => r.n);
+  const narrowed =
+    words.trim() !== "" ||
+    source !== "all" ||
+    withPictures ||
+    !!(indexer || resolution || source2 || codec || size);
+  const reset = () => {
+    setWords("");
+    setSource("all");
+    setWithPictures(false);
+    setIndexer("");
+    setResolution("");
+    setSource2("");
+    setCodec("");
+    setSize("");
+  };
+  const options = {
+    indexers: present(rows.map((r) => r.indexer)),
+    resolutions: present(
+      rows.map((r) => r.facts.resolution),
+      RESOLUTION_ORDER,
+    ),
+    sources: present(
+      rows.map((r) => r.facts.source),
+      SOURCE_ORDER,
+    ),
+    codecs: present(
+      rows.map((r) => r.facts.codec),
+      CODEC_ORDER,
+    ),
+  };
+  const watch = (n: Stored) => {
+    if (n.kind === "kept") play.mutate(n.kept.key);
+  };
   const folderOf = (id: number) =>
     pathTo(folders, id)
       .map((f) => f.name)
@@ -113,10 +201,83 @@ export function FindDialog({
           value={words}
           onChange={(e) => setWords(e.target.value)}
         />
+        <Select
+          aria-label="Show"
+          value={source}
+          onChange={(e) => setSource(e.target.value as typeof source)}
+        >
+          <option value="all">Everything</option>
+          <option value="library">Library entries</option>
+          <option value="kept">From searches</option>
+        </Select>
+        <Select
+          aria-label="View"
+          value={view}
+          onChange={(e) => setView(e.target.value as typeof view)}
+        >
+          <option value="list">List</option>
+          <option value="gallery">Gallery</option>
+        </Select>
+        <Checkbox label="With pictures" checked={withPictures} onChange={setWithPictures} />
+        <div className={s.findFilters}>
+          <Select aria-label="Indexer" value={indexer} onChange={(e) => setIndexer(e.target.value)}>
+            <option value="">Any indexer</option>
+            {options.indexers.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Resolution"
+            value={resolution}
+            onChange={(e) => setResolution(e.target.value)}
+          >
+            <option value="">Any resolution</option>
+            {options.resolutions.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </Select>
+          <Select aria-label="Source" value={source2} onChange={(e) => setSource2(e.target.value)}>
+            <option value="">Any source</option>
+            {options.sources.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </Select>
+          <Select aria-label="Codec" value={codec} onChange={(e) => setCodec(e.target.value)}>
+            <option value="">Any codec</option>
+            {options.codecs.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Size"
+            value={size}
+            onChange={(e) => setSize(e.target.value as SizeId | "")}
+          >
+            <option value="">Any size</option>
+            {SIZES.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </Select>
+          {narrowed && (
+            <Button size="sm" onClick={reset}>
+              Clear filters
+            </Button>
+          )}
+        </div>
         <span className={ui.hint} aria-live="polite">
           {kept.isPending
             ? "Loading…"
-            : words.trim()
+            : narrowed
               ? `${formatCount(found.length)} of ${formatCount(all.length)} NZBs`
               : plural(all.length, "NZB", "NZBs")}
         </span>
@@ -135,8 +296,15 @@ export function FindDialog({
         <p className={s.findEmpty}>
           {all.length === 0
             ? "Nothing is stored yet. Play or download a release from the manual search and it is kept here."
-            : "No stored NZB has all of these words in its name."}
+            : "No stored NZB matches these words and filters."}
         </p>
+      ) : view === "gallery" ? (
+        <Gallery
+          found={found}
+          busyKey={play.isPending ? (play.variables ?? null) : null}
+          onWatch={watch}
+          onClose={onClose}
+        />
       ) : (
         <>
           <ul className={s.findList} aria-label="Stored NZBs">
@@ -195,6 +363,18 @@ export function FindDialog({
                     Download
                   </a>
                 </span>
+                {n.images.length > 0 && (
+                  <span className={s.findPictures}>
+                    <PictureStrip
+                      title={n.name}
+                      state={{
+                        key: n.kind === "kept" ? n.kept.key : `library-${n.entry.id}`,
+                        state: "done",
+                        images: n.images,
+                      }}
+                    />
+                  </span>
+                )}
               </li>
             ))}
           </ul>
