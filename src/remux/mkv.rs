@@ -286,7 +286,12 @@ pub async fn next_cluster_pos(src: &dyn ReadAt, index: &MkvIndex, from: u64) -> 
         if pos >= index.segment_end {
             return Ok(None);
         }
-        let h = head_at(src, pos).await?;
+        let h = match head_at(src, pos).await {
+            Ok(h) => h,
+            // Zeros where an article was missing, or a size that led astray: look for the next cluster.
+            Err(MkvError::Ebml(_) | MkvError::Corrupt(_)) => return find_cluster(src, index, pos).await,
+            Err(e) => return Err(e),
+        };
         if h.id == ebml::CLUSTER {
             return Ok(Some(pos));
         }
@@ -295,6 +300,41 @@ pub async fn next_cluster_pos(src: &dyn ReadAt, index: &MkvIndex, from: u64) -> 
             pos.checked_add(h.head_len as u64).and_then(|p| p.checked_add(size)).ok_or(MkvError::Corrupt("offset"))?;
     }
     Err(MkvError::Corrupt("too many elements between clusters"))
+}
+
+/// How far past damage the next cluster is looked for, and in what pieces.
+const RESYNC_SCAN: u64 = 16 << 20;
+const RESYNC_CHUNK: u64 = 1 << 20;
+
+/// The first position at or after `from` where a Cluster header with a plausible size starts: the
+/// way on past a stretch that is not elements (a gap of missing articles reads as zeros). `None` at
+/// the end of the segment; an error when nothing is found within [`RESYNC_SCAN`].
+async fn find_cluster(src: &dyn ReadAt, index: &MkvIndex, from: u64) -> Result<Option<u64>, MkvError> {
+    let id = ebml::CLUSTER.to_be_bytes();
+    let limit = from.saturating_add(RESYNC_SCAN).min(index.segment_end).min(src.len());
+    let mut at = from;
+    while at < limit {
+        let want = RESYNC_CHUNK.min(limit.saturating_sub(at)).saturating_add(16).min(src.len().saturating_sub(at));
+        let buf = read_vec(src, at, want, RESYNC_CHUNK + 16).await?;
+        let mut i = 0usize;
+        while let Some(rel) = buf.get(i..).and_then(|b| b.windows(id.len()).position(|w| w == id)) {
+            let p = i.saturating_add(rel);
+            let pos = at.saturating_add(p as u64);
+            if pos >= limit {
+                break;
+            }
+            if let Ok(h) = read_head(buf.get(p..).unwrap_or(&[]))
+                && let Some(size) = h.size
+                && size <= MAX_CLUSTER
+                && pos.saturating_add(h.head_len as u64).saturating_add(size) <= index.segment_end
+            {
+                return Ok(Some(pos));
+            }
+            i = p.saturating_add(1);
+        }
+        at = at.saturating_add(RESYNC_CHUNK);
+    }
+    if limit >= index.segment_end { Ok(None) } else { Err(MkvError::Corrupt("no cluster after the damage")) }
 }
 
 /// Atoms nested inside each other are read this deep.
@@ -695,6 +735,25 @@ mod tests {
         for cut in [10, 40, 100, 400, 2000] {
             let _ = open(&MemFile(H264[..cut].to_vec())).await;
         }
+    }
+
+    #[tokio::test]
+    async fn the_next_cluster_is_found_past_a_gap_of_zeros() {
+        let i = index(H264).await;
+        let mut positions: Vec<u64> = i.cues.iter().map(|c| c.cluster_pos).collect();
+        positions.dedup();
+        let (first, second) = (positions[0], positions[1]);
+        // Everything between the two clusters' starts, bar the first header, reads as zeros.
+        let mut bad = H264.to_vec();
+        for b in &mut bad[usize::try_from(first).unwrap() + 20..usize::try_from(second).unwrap()] {
+            *b = 0;
+        }
+        let src = MemFile(bad);
+        assert!(read_cluster(&src, first).await.is_err() || second > first);
+        assert_eq!(next_cluster_pos(&src, &i, first + 20).await.unwrap(), Some(second));
+        // Nothing but zeros up to the end of the segment: no cluster, no error.
+        let zeros = MemFile(vec![0u8; H264.len()]);
+        assert_eq!(next_cluster_pos(&zeros, &i, first + 20).await.unwrap(), None);
     }
 
     #[tokio::test]

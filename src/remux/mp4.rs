@@ -330,14 +330,14 @@ fn parse_stts(b: &[u8]) -> Result<Vec<(u32, u32)>, Mp4Error> {
 
 fn parse_ctts(b: &[u8]) -> Result<Vec<(u32, i32)>, Mp4Error> {
     let mut r = Rd::new(b);
-    let (version, _) = r.full()?;
+    r.full()?;
     let n = count(&mut r, 8)?;
     (0..n)
         .map(|_| {
             let c = r.u32()?;
-            let raw = r.u32()?;
-            // Version 0 offsets are unsigned but in practice never above i32::MAX.
-            Ok((c, if version == 1 { raw as i32 } else { i32::try_from(raw).map_err(|_| bad("composition offset"))? }))
+            // Version 1 offsets are signed. Version 0 are unsigned by the spec, but many muxers write the
+            // negative offsets of B-frame streams there as two's complement, so both read as signed.
+            Ok((c, r.u32()? as i32))
         })
         .collect()
 }
@@ -918,6 +918,27 @@ mod tests {
     use super::*;
     use crate::remux::fixtures::{MOV_H264, MP4_AV1, MP4_H264_END, MP4_H264_FS, MP4_HEVC};
     use crate::vfs::read::MemFile;
+
+    /// A `ctts` body with the given version and (count, offset) entries.
+    fn ctts(version: u8, entries: &[(u32, u32)]) -> Vec<u8> {
+        let mut b = vec![version, 0, 0, 0];
+        b.extend_from_slice(&u32::try_from(entries.len()).unwrap().to_be_bytes());
+        for (c, o) in entries {
+            b.extend_from_slice(&c.to_be_bytes());
+            b.extend_from_slice(&o.to_be_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn negative_composition_offsets_read_in_both_versions() {
+        // Muxers write B-frame streams' negative offsets as two's complement even in version 0.
+        let neg = (-2048i32) as u32;
+        for version in [0, 1] {
+            let got = parse_ctts(&ctts(version, &[(1, 4096), (3, neg)])).unwrap();
+            assert_eq!(got, vec![(1, 4096), (3, -2048)], "version {version}");
+        }
+    }
 
     /// Every fixture with its ffprobe packet lists (pts,dts,duration,size,pos,flags in file order).
     fn fixtures() -> Vec<(&'static str, &'static [u8], &'static str, &'static str)> {

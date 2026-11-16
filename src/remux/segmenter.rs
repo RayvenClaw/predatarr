@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 
 use super::audioconv::{self, Target};
 use super::avistream::AviStream;
-use super::blocks::{Frame, TrackRule, parse_cluster};
+use super::blocks::{Frame, TrackRule, parse_cluster, parse_cluster_salvage};
 use super::codec::{self, CodecError, Entry, VIDEO_TIMESCALE};
 use super::flvstream::FlvStream;
 use super::fmp4::{self, Fragment, Handler, InitTrack, Mp4Error, NON_SYNC, SYNC, Sample};
@@ -364,7 +364,14 @@ impl MkvStream {
             if bytes_read > MAX_SEGMENT_BYTES {
                 return Err(StreamError::TooLarge);
             }
-            for f in parse_cluster(&cluster, &rules)? {
+            let (frames, damaged) = parse_cluster_salvage(&cluster, &rules)?;
+            if damaged {
+                tracing::warn!(
+                    segment = n,
+                    "a cluster is damaged (a gap in the file): its frames up to the damage are used"
+                );
+            }
+            for f in frames {
                 if f.track == self.video.number {
                     let time = u64::try_from(f.time).unwrap_or(0);
                     if !started {
@@ -450,7 +457,8 @@ impl MkvStream {
             if bytes_read > MAX_SEGMENT_BYTES {
                 return Err(StreamError::TooLarge);
             }
-            let found = parse_cluster(&cluster, &rules)?
+            let found = parse_cluster_salvage(&cluster, &rules)?
+                .0
                 .into_iter()
                 .find(|f| f.track == self.video.number && f.keyframe && u64::try_from(f.time).ok() == Some(p.start));
             if let Some(frame) = found {

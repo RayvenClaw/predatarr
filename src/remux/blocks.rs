@@ -38,6 +38,18 @@ pub struct Frame {
 /// Parses one complete cluster element (header included) and returns the frames of the tracks in
 /// `rules`, in file order.
 pub fn parse_cluster(cluster: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>, MkvError> {
+    parse(cluster, rules, false).map(|(frames, _)| frames)
+}
+
+/// Like [`parse_cluster`], but a cluster that is damaged after its timecode (an article nobody had,
+/// read as zeros) gives the frames before the damage, with `true`: one bad block no longer fails the
+/// segment for good, which is a player stuck on the same segment. Nothing readable up front is still
+/// an error.
+pub fn parse_cluster_salvage(cluster: &Bytes, rules: &[TrackRule]) -> Result<(Vec<Frame>, bool), MkvError> {
+    parse(cluster, rules, true)
+}
+
+fn parse(cluster: &Bytes, rules: &[TrackRule], salvage: bool) -> Result<(Vec<Frame>, bool), MkvError> {
     let head = read_head(cluster)?;
     if head.id != ebml::CLUSTER {
         return Err(MkvError::Corrupt("not a cluster"));
@@ -51,22 +63,42 @@ pub fn parse_cluster(cluster: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>,
     let mut copied = 0usize;
     let mut base: i64 = 0;
     let mut out = Vec::new();
+    let mut damaged = false;
+    let mut timed = false;
     for el in children(body) {
-        let el = el?;
+        let el = match el {
+            Ok(el) => el,
+            Err(_) if salvage && timed => {
+                damaged = true;
+                break;
+            }
+            Err(e) => return Err(e.into()),
+        };
         match el.id {
             ebml::TIMECODE => {
+                timed = true;
                 base = i64::try_from(uint(el.body).ok_or(MkvError::Corrupt("cluster timecode"))?)
                     .map_err(|_| MkvError::Corrupt("cluster timecode"))?
             }
-            ebml::SIMPLE_BLOCK => {
-                copied = copied.saturating_add(parse_block(cluster, el.body, base, None, None, rules, &mut out)?);
-            }
+            ebml::SIMPLE_BLOCK => match parse_block(cluster, el.body, base, None, None, rules, &mut out) {
+                Ok(n) => copied = copied.saturating_add(n),
+                Err(_) if salvage && timed => damaged = true,
+                Err(e) => return Err(e),
+            },
             ebml::BLOCK_GROUP => {
                 let mut block = None;
                 let mut duration = None;
                 let mut has_reference = false;
+                let mut group_damaged = false;
                 for g in children(el.body) {
-                    let g = g?;
+                    let g = match g {
+                        Ok(g) => g,
+                        Err(_) if salvage && timed => {
+                            group_damaged = true;
+                            break;
+                        }
+                        Err(e) => return Err(e.into()),
+                    };
                     match g.id {
                         ebml::BLOCK => block = Some(g.body),
                         ebml::BLOCK_DURATION => duration = uint(g.body),
@@ -77,8 +109,13 @@ pub fn parse_cluster(cluster: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>,
                 if let Some(b) = block {
                     // A block that references no other is a keyframe.
                     let keyframe = Some(!has_reference);
-                    copied = copied.saturating_add(parse_block(cluster, b, base, keyframe, duration, rules, &mut out)?);
+                    match parse_block(cluster, b, base, keyframe, duration, rules, &mut out) {
+                        Ok(n) => copied = copied.saturating_add(n),
+                        Err(_) if salvage && timed => damaged = true,
+                        Err(e) => return Err(e),
+                    }
                 }
+                damaged |= group_damaged;
             }
             _ => {}
         }
@@ -86,7 +123,7 @@ pub fn parse_cluster(cluster: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>,
             return Err(MkvError::Unsupported("a cluster that expands too far"));
         }
     }
-    Ok(out)
+    Ok((out, damaged))
 }
 
 /// `keyframe`: `Some` for a `Block` inside a group; a `SimpleBlock` carries the flag itself.
@@ -287,6 +324,22 @@ mod tests {
         let mut odd = vec![1u8];
         odd.extend_from_slice(b"abc");
         assert!(parse_cluster(&cluster(0, &[simple_block(1, 0, 0x04, &odd)]), &[rule(1)]).is_err());
+    }
+
+    #[test]
+    fn a_gap_in_a_cluster_keeps_the_frames_before_it() {
+        let mut body = uint_el(ebml::TIMECODE, 500);
+        body.extend(simple_block(1, 0, 0x80, b"KEY"));
+        body.extend(simple_block(1, 20, 0x00, b"delta"));
+        body.extend(vec![0u8; 300]); // an article nobody had
+        let c = Bytes::from(el(ebml::CLUSTER, &body));
+        assert!(parse_cluster(&c, &[rule(1)]).is_err());
+        let (f, damaged) = parse_cluster_salvage(&c, &[rule(1)]).unwrap();
+        assert!(damaged);
+        assert_eq!(f.iter().map(|x| x.time).collect::<Vec<_>>(), vec![500, 520]);
+        // A whole cluster is not damaged, and one with nothing readable up front is still an error.
+        assert!(!parse_cluster_salvage(&cluster(0, &[simple_block(1, 0, 0x80, b"K")]), &[rule(1)]).unwrap().1);
+        assert!(parse_cluster_salvage(&Bytes::from(el(ebml::CLUSTER, &[0u8; 40])), &[rule(1)]).is_err());
     }
 
     #[test]
