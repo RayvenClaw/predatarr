@@ -552,6 +552,21 @@ async fn kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer(
     assert!(kept[1]["library_id"].is_null());
     assert_eq!((r.nzb_downloads(0).await, r.nzb_downloads(1).await), (1, 1), "one download each, ever");
 
+    // Saved without a stream: from the kept copy, the indexer is not asked, and saving again finds it.
+    let key_b = kept[1]["key"].as_str().unwrap().to_owned();
+    let direct = r.post(&format!("/api/v1/kept-nzbs/{key_b}/save"), json!({})).await;
+    assert_eq!(direct.status, StatusCode::CREATED, "{}", direct.raw);
+    assert_eq!(direct.body["name"], "Some.Movie.2020.1080p.WEB.x264-B");
+    assert_eq!(direct.body["indexer"], "nzb");
+    let again = r.post(&format!("/api/v1/kept-nzbs/{key_b}/save"), json!({})).await;
+    assert_eq!((again.status, &again.body["id"]), (StatusCode::OK, &direct.body["id"]), "{}", again.raw);
+    let one_more = r.post(&format!("/api/v1/kept-nzbs/{key}/save"), json!({})).await;
+    assert_eq!((one_more.status, &one_more.body["id"]), (StatusCode::OK, &saved.body["id"]));
+    assert_eq!(kept_list(&r).await[1]["library_id"], direct.body["id"]);
+    assert_eq!((r.nzb_downloads(0).await, r.nzb_downloads(1).await), (1, 1), "still one download each");
+    let nope = r.post(&format!("/api/v1/kept-nzbs/{}/save", "0".repeat(64)), json!({})).await;
+    assert_eq!(nope.status, StatusCode::NOT_FOUND);
+
     // Only the key of a kept NZB is one.
     for bad in ["x", &"g".repeat(64), &"0".repeat(64), &key.to_uppercase()] {
         let got = r.app.send(get(&format!("/api/v1/kept-nzbs/{bad}/download")).cookie(&r.cookie)).await;

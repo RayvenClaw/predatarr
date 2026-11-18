@@ -3,12 +3,15 @@
  * and a viewer that steps through them (buttons, arrow keys, a swipe on a phone, full screen where the
  * browser allows it). The release a picture belongs to can be watched from there.
  */
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Button, buttonClass } from "../../components/ui";
+import { api, unwrap } from "../../api/client";
+import { Button, buttonClass, ErrorText } from "../../components/ui";
 import { pictureUrl } from "../indexers/releaseImages";
 import { formatCount, plural } from "../../lib/format";
-import type { Stored } from "./Find";
+import { KEPT_NZBS_KEY, type Stored } from "./Find";
+import { NZB_LIBRARY_KEY } from "./model";
 import s from "./NzbLibrary.module.css";
 
 /** Tiles drawn at most; the viewer still steps through all of them. */
@@ -20,10 +23,15 @@ const SWIPE = 50;
 export function Gallery({
   found,
   busyKey,
+  at,
+  setAt,
   onWatch,
   onClose,
 }: {
   found: Stored[];
+  /** The picture open in the viewer, if any; kept by the dialog so it survives a visit to the player. */
+  at: number | null;
+  setAt: (n: number | null) => void;
   /** The NZB whose stream is starting, if any. */
   busyKey: string | null;
   onWatch: (n: Stored) => void;
@@ -31,7 +39,6 @@ export function Gallery({
   onClose: () => void;
 }) {
   const slides = found.flatMap((n) => n.images.map((image, i) => ({ n, image, i })));
-  const [at, setAt] = useState<number | null>(null);
   if (slides.length === 0) {
     return (
       <p className={s.findEmpty}>
@@ -162,6 +169,31 @@ function Viewer({
     if (document.fullscreenElement) void document.exitFullscreen();
     else void box.current?.requestFullscreen?.().catch(() => undefined);
   };
+  const queryClient = useQueryClient();
+  // Once saved, the NZB is listed as its library entry (newest first), so the list moves under `at`:
+  // the picture being looked at is followed to its new place.
+  const following = useRef<number | null>(null);
+  const save = useMutation({
+    mutationFn: (key: string) =>
+      unwrap(api.POST("/api/v1/kept-nzbs/{key}/save", { params: { path: { key } } })),
+    onSuccess: async () => {
+      following.current = now.image.id;
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
+        queryClient.invalidateQueries({ queryKey: KEPT_NZBS_KEY }),
+      ]);
+    },
+  });
+  useEffect(() => {
+    const id = following.current;
+    if (id === null) return;
+    if (now.n.kind === "library" && now.image.id === id) {
+      following.current = null;
+      return;
+    }
+    const k = slides.findIndex((sl) => sl.n.kind === "library" && sl.image.id === id);
+    if (k >= 0) setAt(k);
+  }, [slides, now, setAt]);
   const watching = busyKey === (now.n.kind === "kept" ? now.n.kept.key : null);
 
   return (
@@ -199,6 +231,16 @@ function Viewer({
               Watch
             </Button>
           )}
+          {now.n.kind === "kept" && (
+            <Button
+              size="sm"
+              busy={save.isPending}
+              disabled={save.isPending}
+              onClick={() => save.mutate(now.n.kind === "kept" ? now.n.kept.key : "")}
+            >
+              Save to library
+            </Button>
+          )}
           {canFull && (
             <Button size="sm" onClick={toggleFull}>
               {full ? "Exit full screen" : "Full screen"}
@@ -209,6 +251,7 @@ function Viewer({
           </Button>
         </span>
       </div>
+      {save.error && <ErrorText error={save.error} />}
       <div
         className={s.viewerStage}
         onPointerDown={(e) => (start.current = e.clientX)}

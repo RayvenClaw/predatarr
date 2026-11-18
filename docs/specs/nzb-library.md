@@ -352,6 +352,12 @@ top right of `/nzb-library` opens one list of both, to find by name and to watch
   grab. It is an ordinary stream from there on, so **Save NZB** puts it in the library. One stream per
   kept NZB and user (session key `kept:<key>`); it does not join a stream of the same release started
   from the search, so the per-user limit answers that case.
+- **Save without watching.** `POST /kept-nzbs/{key}/save` puts the kept NZB in the library from its kept
+  copy (201 with the entry; 200 with the existing entry when the same NZB is already saved; 409
+  `library_full`), no stream and no indexer request. The gallery viewer offers it for a kept NZB as
+  **Save to library**; the entry then replaces the kept row in the list and the viewer follows the
+  picture to its new place. After leaving for the player and coming back, the dialog reopens with its
+  words, filters, view and open picture (kept in memory for that history entry, once).
 - **Download.** The entry's download, or `GET /kept-nzbs/{key}/download`: the NZB as the indexer
   delivered it, named by the title with a `{{key}}` where downloaders read it.
 - **API.** `GET /kept-nzbs` answers at most the 5000 newest (`key`, `name`, `indexer`, `indexer_id`,

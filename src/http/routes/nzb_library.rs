@@ -448,7 +448,7 @@ pub async fn save_nzb(
     }
 }
 
-async fn existing(st: &AppState, id: i64) -> Result<(StatusCode, Json<NzbEntry>), ApiError> {
+pub(super) async fn existing(st: &AppState, id: i64) -> Result<(StatusCode, Json<NzbEntry>), ApiError> {
     Ok((StatusCode::OK, Json(entry_of(st, id).await?)))
 }
 

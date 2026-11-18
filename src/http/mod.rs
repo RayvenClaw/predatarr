@@ -403,6 +403,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::kept_nzb::list_kept_nzbs))
         .routes(routes!(routes::kept_nzb::stream_kept_nzb))
         .routes(routes!(routes::kept_nzb::download_kept_nzb))
+        .routes(routes!(routes::kept_nzb::save_kept_nzb))
         .routes(routes!(routes::nzb_replace::replacement_search))
         .routes(routes!(routes::nzb_replace::replacements))
         .routes(routes!(routes::nzb_replace::replace_nzb))

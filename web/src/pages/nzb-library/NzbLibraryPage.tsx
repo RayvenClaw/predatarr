@@ -28,7 +28,7 @@ import {
 import { formatBytes, formatCount, NO_VALUE, plural } from "../../lib/format";
 import { IconDialog, MoveDialog, NameDialog, PosterDialog } from "./Dialogs";
 import { DragProvider, takes, useDragSource, type Dragged } from "./dnd";
-import { FindDialog } from "./Find";
+import { FindDialog, findToResume } from "./Find";
 import { FolderIcon } from "./FolderIcon";
 import { FolderPath, FolderTiles, FolderTree, type Go } from "./Folders";
 import {
@@ -332,7 +332,11 @@ export function NzbLibraryPage() {
     setShown(ROWS);
   };
   const [shown, setShown] = useState(ROWS);
-  const [open, setOpen] = useState<Open | null>(null);
+  // Back from a watch page opened out of "Search all NZBs" reopens it where it was left.
+  const here = useLocation().key;
+  const [open, setOpen] = useState<Open | null>(() =>
+    findToResume(here) ? { what: "find" } : null,
+  );
   const close = () => setOpen(null);
   const { move, run, refresh } = useMoves();
   /** A write, then the list again whatever came of it: a 404 means another tab removed it. */

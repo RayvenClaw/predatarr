@@ -4,8 +4,8 @@
  * the NZBs the manual search kept (indexer-proxy.md §8.8), which no page showed before.
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router";
 import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
 import {
   Button,
@@ -82,6 +82,33 @@ export function stored(entries: NzbEntry[], kept: KeptNzb[]): Stored[] {
   return all.sort((a, b) => b.at - a.at);
 }
 
+/** What the dialog had on screen when a watch page was opened from it. */
+type FindMemory = {
+  /** The page's history entry: Back returns to the same key, a fresh visit never does. */
+  key: string;
+  words: string;
+  source: "all" | "library" | "kept";
+  withPictures: boolean;
+  indexer: string;
+  resolution: string;
+  source2: string;
+  codec: string;
+  size: SizeId | "";
+  view: "list" | "gallery";
+  at: number | null;
+};
+let memory: FindMemory | null = null;
+
+/** True when the dialog should open again: Back from a watch page it was left for. */
+export function findToResume(key: string): boolean {
+  return memory?.key === key;
+}
+
+/** Forgets what a left dialog kept (tests share one history key). */
+export function forgetFind(): void {
+  memory = null;
+}
+
 export function FindDialog({
   entries,
   folders,
@@ -92,25 +119,60 @@ export function FindDialog({
   onClose: () => void;
 }) {
   const navigate = useNavigate();
+  const here = useLocation().key;
+  const back = memory?.key === here ? memory : null;
   const kept = useQuery({
     queryKey: KEPT_NZBS_KEY,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/kept-nzbs", { signal })),
   });
   // The words stay in the browser, as the page's own filter does: they are parts of release names.
-  const [words, setWords] = useState("");
-  const [source, setSource] = useState<"all" | "library" | "kept">("all");
-  const [withPictures, setWithPictures] = useState(false);
+  const [words, setWords] = useState(back?.words ?? "");
+  const [source, setSource] = useState<"all" | "library" | "kept">(back?.source ?? "all");
+  const [withPictures, setWithPictures] = useState(back?.withPictures ?? false);
   // Each filter is "" (any) or one value that exists among the stored NZBs.
-  const [indexer, setIndexer] = useState("");
-  const [resolution, setResolution] = useState("");
-  const [source2, setSource2] = useState("");
-  const [codec, setCodec] = useState("");
-  const [size, setSize] = useState<SizeId | "">("");
-  const [view, setView] = useState<"list" | "gallery">("list");
+  const [indexer, setIndexer] = useState(back?.indexer ?? "");
+  const [resolution, setResolution] = useState(back?.resolution ?? "");
+  const [source2, setSource2] = useState(back?.source2 ?? "");
+  const [codec, setCodec] = useState(back?.codec ?? "");
+  const [size, setSize] = useState<SizeId | "">(back?.size ?? "");
+  const [view, setView] = useState<"list" | "gallery">(back?.view ?? "list");
+  const [at, setAt] = useState<number | null>(back?.at ?? null);
+  // Leaving for a watch page keeps all of this for the way back; any other close forgets it.
+  const latest = useRef<FindMemory | null>(null);
+  useEffect(() => {
+    latest.current = {
+      key: here,
+      words,
+      source,
+      withPictures,
+      indexer,
+      resolution,
+      source2,
+      codec,
+      size,
+      view,
+      at,
+    };
+  });
+  // Used once: opened again, it is the dialog's own state that counts.
+  useEffect(() => {
+    memory = null;
+  }, []);
+  const toWatch = useRef(false);
+  const leaveForWatch = () => {
+    toWatch.current = true;
+  };
+  useEffect(
+    () => () => {
+      memory = toWatch.current ? latest.current : null;
+    },
+    [],
+  );
   const play = useMutation({
     mutationFn: (key: string) =>
       unwrap(api.POST("/api/v1/kept-nzbs/{key}/stream", { params: { path: { key } } })),
     onSuccess: (stream) => {
+      leaveForWatch();
       onClose();
       void navigate(`/watch/${encodeURIComponent(stream.id)}?from=library`);
     },
@@ -302,8 +364,13 @@ export function FindDialog({
         <Gallery
           found={found}
           busyKey={play.isPending ? (play.variables ?? null) : null}
+          at={at}
+          setAt={setAt}
           onWatch={watch}
-          onClose={onClose}
+          onClose={() => {
+            leaveForWatch();
+            onClose();
+          }}
         />
       ) : (
         <>
@@ -334,6 +401,7 @@ export function FindDialog({
                     <Link
                       className={buttonClass("primary", "sm")}
                       to={`/watch/library/${n.entry.id}`}
+                      onClick={leaveForWatch}
                       aria-label={`Watch ${n.name}`}
                     >
                       Watch

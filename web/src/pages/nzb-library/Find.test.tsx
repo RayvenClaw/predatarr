@@ -1,12 +1,16 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
+import { useLocation, useNavigate } from "react-router";
 import { currentLocation, renderPage } from "../../test/render";
-import { FIND_ROWS, stored, type KeptNzb } from "./Find";
+import { FIND_ROWS, forgetFind, stored, type KeptNzb } from "./Find";
 import type { NzbEntry, NzbFolder } from "./model";
 import { factsOf, inSize } from "./facts";
 import { NzbLibraryPage } from "./NzbLibraryPage";
+
+beforeEach(forgetFind);
 
 const KEY_A = "a".repeat(64);
 const KEY_B = "b".repeat(64);
@@ -58,7 +62,12 @@ const folder = (over: Partial<NzbFolder> = {}): NzbFolder => ({
   ...over,
 });
 
-function page(entries: NzbEntry[], keptNzbs: KeptNzb[], more: Parameters<typeof mockApi>[0] = {}) {
+function page(
+  entries: NzbEntry[],
+  keptNzbs: KeptNzb[],
+  more: Parameters<typeof mockApi>[0] = {},
+  node: ReactNode = <NzbLibraryPage />,
+) {
   const api = mockApi({
     "GET /nzb-library/folders": {
       status: 200,
@@ -68,7 +77,7 @@ function page(entries: NzbEntry[], keptNzbs: KeptNzb[], more: Parameters<typeof 
     "GET /kept-nzbs": { status: 200, body: keptNzbs },
     ...more,
   });
-  renderPage(<NzbLibraryPage />, { path: "/nzb-library", route: "/nzb-library" });
+  renderPage(node, { path: "/nzb-library", route: "*" });
   return api;
 }
 
@@ -170,6 +179,68 @@ describe("the gallery view", () => {
     );
     await user.click(within(dialog).getByRole("button", { name: "Watch" }));
     await waitFor(() => expect(api.find("POST", `/kept-nzbs/${KEY_A}/stream`)).toHaveLength(1));
+  });
+
+  it("saves a kept NZB to the library from the viewer, and only a kept one", async () => {
+    const user = userEvent.setup();
+    const api = page(
+      [entry({ id: 7 })],
+      [
+        kept({ images: [picture(11)] }),
+        kept({ key: KEY_B, name: "Saved.One", library_id: 7, images: [picture(21)] }),
+      ],
+      {
+        "POST /kept-nzbs/{key}/save": {
+          status: 201,
+          body: entry({ id: 8, name: "Other.Show.S01E02.720p" }) as never,
+        },
+      },
+    );
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(2));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
+    await user.click(within(dialog).getByRole("button", { name: /Open picture 1 of Some.Movie/ }));
+    expect(within(dialog).queryByRole("button", { name: "Save to library" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Gallery" }));
+    await user.click(
+      within(dialog).getByRole("button", { name: /Open picture 1 of Other.Show.S01E02/ }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save to library" }));
+    await waitFor(() => expect(api.find("POST", `/kept-nzbs/${KEY_A}/save`)).toHaveLength(1));
+  });
+
+  it("comes back to the picture that was open after watching it", async () => {
+    const user = userEvent.setup();
+    function Host() {
+      const nav = useNavigate();
+      return useLocation().pathname.startsWith("/watch") ? (
+        <button type="button" onClick={() => void nav(-1)}>
+          Back
+        </button>
+      ) : (
+        <NzbLibraryPage />
+      );
+    }
+    page(
+      [entry({ id: 7 })],
+      [kept({ library_id: 7, images: [picture(11), picture(12)] })],
+      {},
+      <Host />,
+    );
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(1));
+    await user.type(within(dialog).getByRole("searchbox"), "Movie");
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
+    await user.click(within(dialog).getByRole("button", { name: /Open picture 2 of/ }));
+    expect(within(dialog).getByRole("group", { name: /Picture 2 of/ })).toBeTruthy();
+    await user.click(within(dialog).getByRole("link", { name: "Watch" }));
+    await user.click(await screen.findByRole("button", { name: "Back" }));
+    const again = await screen.findByRole("dialog", { name: "Search all NZBs" });
+    expect(within(again).getByRole("group", { name: /Picture 2 of/ })).toBeTruthy();
+    expect((within(again).getByRole("searchbox") as HTMLInputElement).value).toBe("Movie");
+    // Closing it for good forgets it.
+    await user.click(within(again).getAllByRole("button", { name: "Close" }).at(-1) as HTMLElement);
+    expect(screen.queryByRole("dialog", { name: "Search all NZBs" })).toBeNull();
   });
 
   it("stays in full screen while stepping to the next picture", async () => {

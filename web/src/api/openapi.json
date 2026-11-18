@@ -7249,6 +7249,65 @@
         }
       }
     },
+    "/api/v1/kept-nzbs/{key}/save": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Saves a kept NZB to the NZB Library without starting a stream. Saving the same NZB again answers\nwith its entry.",
+        "operationId": "save_kept_nzb",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This NZB was already saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The library is full",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/kept-nzbs/{key}/stream": {
       "post": {
         "tags": [
