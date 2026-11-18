@@ -546,11 +546,23 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
     if tv && has("hr") {
         return Err(Unparsed::Marker("hr"));
     }
+    // Sonarr files a CAM or TELESYNC that shows 720p or 1080p as HDTV at that resolution (corpus:
+    // `1080p.CAM`, `1080p.HDCAM`, `720p.TS`); without one it is SDTV or Unknown.
+    if kind == ArrKind::Sonarr
+        && matches!(source, Source::Cam | Source::Telesync)
+        && let Some(r @ (720 | 1080)) = resolution
+    {
+        return Ok(Quality { source: Source::Hdtv, resolution: r });
+    }
     let shown = match source {
         // DVD at any resolution (`720p.DVDRip`, `DVD 576p`); Radarr's DVD has none.
         Source::Dvd if has("uhd") => None,
         Source::Dvd => Some(if kind == ArrKind::Radarr { 0 } else { 480 }),
         Source::Cam | Source::Telesync if kind == ArrKind::Radarr && resolution.is_none() => Some(0),
+        // Radarr names every CAM release CAM whatever resolution it shows (corpus: `1080p.CAM`,
+        // `1080p.HDCAM`, `1080p.CAM.V2`). Other resolutions and TELESYNC with one stay unprobed.
+        Source::Cam if kind == ArrKind::Radarr && resolution == Some(1080) => Some(0),
+        Source::Telesync if kind == ArrKind::Radarr && resolution.is_none() => Some(0),
         Source::Cam | Source::Telesync => return Err(Unparsed::CamOrTelesync),
         Source::Remux => resolution.filter(|r| matches!(r, 1080 | 2160)),
         Source::Bluray if disk_codec => return Err(Unparsed::BlurayDiskCodec),
@@ -781,6 +793,9 @@ mod tests {
             ("Movie.2020.720p.HDTV.x264-GRP", Some("HDTV-720p"), Some("HDTV-720p")),
             ("Movie.2020.HDCAM.x264-GRP", Some("CAM"), None),
             ("Movie.2020.TS.XViD-GRP", Some("TELESYNC"), None),
+            ("Movie.2020.1080p.HDCAM.x264-GRP", Some("CAM"), Some("HDTV-1080p")),
+            ("Movie.2020.1080p.CAM.V2.HEVC-GRP", Some("CAM"), Some("HDTV-1080p")),
+            ("Movie.2020.720p.TS.x264-GRP", None, Some("HDTV-720p")),
         ] {
             assert_eq!(q(title, R), radarr, "{title} (Radarr)");
             assert_eq!(q(title, S), sonarr, "{title} (Sonarr)");
@@ -799,7 +814,6 @@ mod tests {
             "Movie.2020.720p.1080p.BluRay.x264-GRP",   // two resolutions
             "Movie.2020.R5.LiNE.XviD-GRP",
             "Movie.2020.DVD9.XviD-GRP",
-            "Movie.2020.1080p.HDCAM.x264-GRP",
             "Movie_2020_1080p_BluRay_x264-GRP",
             "Movie.2020.4K.x265-GRP", // no source, no plain resolution
             "Movie.2020.XviD-GRP",    // the *arr's Unknown, which predatarr does not claim
@@ -839,6 +853,9 @@ mod tests {
             ("Show - 03 1080p BD", S, "lone_bd"),
             ("Show.S01E01.BD.1080p.WEB-DL.x264-GRP", S, "bd_beside_source"),
             ("Movie.2020.HDCAM.x264-GRP", S, "cam_or_telesync"),
+            ("Movie.2020.720p.HDCAM.x264-GRP", R, "cam_or_telesync"),
+            ("Movie.2020.1080p.TS.x264-GRP", R, "cam_or_telesync"),
+            ("Movie.2020.2160p.HDCAM.x264-GRP", S, "cam_or_telesync"),
             ("Movie.2020.1080p.BluRay.AVC-GRP", R, "bluray_disk_codec"),
             ("Movie.2020.2160p.BluRay.HEVC-GRP", R, "bluray_disk_codec"),
             ("Movie.2020.BDRip.576p.x264-GRP", R, "not_paired:Bluray:576p"),

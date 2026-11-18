@@ -119,13 +119,23 @@ fn unique(records: impl IntoIterator<Item = QueueRecord>) -> Vec<QueueRecord> {
     records.into_iter().filter(|r| ids.insert(r.id)).collect()
 }
 
-/// Bytes still to download over `records`, leaving out the downloads in `left` (by group key).
+/// Bytes still to download over `records`, each download once, leaving out the downloads in
+/// `left` (by group key). Sonarr lists a season pack as one record per episode, and every one of
+/// them carries the whole download's size: summed per record, a 70 GB pack of 20 episodes read as
+/// 1.4 TB. Records of one download should agree; the largest is taken in case one lags.
 pub(crate) fn bytes_waiting(records: &[QueueRecord], left: &HashSet<String>) -> i64 {
-    records
-        .iter()
-        .filter(|r| left.is_empty() || !left.contains(&r.group_key()))
-        .filter_map(QueueRecord::bytes_left)
-        .fold(0_i64, i64::saturating_add)
+    let mut per_download: HashMap<String, i64> = HashMap::new();
+    for r in records {
+        let key = r.group_key();
+        if left.contains(&key) {
+            continue;
+        }
+        if let Some(bytes) = r.bytes_left() {
+            let b = per_download.entry(key).or_insert(0);
+            *b = (*b).max(bytes);
+        }
+    }
+    per_download.into_values().fold(0_i64, i64::saturating_add)
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -1326,6 +1336,27 @@ fn import_result<'a>(statuses: impl Iterator<Item = &'a str>) -> Value {
 mod tests {
     use super::*;
     use crate::arr::models::StatusMessage;
+
+    fn waiting(id: i64, download: Option<&str>, size: f64, sizeleft: f64) -> QueueRecord {
+        QueueRecord { id, download_id: download.map(Into::into), size, sizeleft, ..QueueRecord::default() }
+    }
+
+    #[test]
+    fn a_season_pack_listed_per_episode_counts_its_bytes_once() {
+        const GB: f64 = 1e9;
+        // Sonarr: one record per episode of a 70 GB pack, each with the whole download's sizes.
+        let mut records: Vec<_> = (1..=20).map(|id| waiting(id, Some("PACK"), 70.0 * GB, 40.0 * GB)).collect();
+        records.push(waiting(21, Some("MOVIE"), 8.0 * GB, 3.0 * GB));
+        // Records without a download id are each their own download.
+        records.push(waiting(22, None, 2.0 * GB, 1.0 * GB));
+        records.push(waiting(23, Some(""), 2.0 * GB, 1.0 * GB));
+        // A record that lags behind its siblings does not lower the pack's figure.
+        records.push(waiting(24, Some("PACK"), 70.0 * GB, 39.0 * GB));
+        assert_eq!(bytes_waiting(&records, &HashSet::new()), (45.0 * GB) as i64);
+        // A pack left alone drops out whole.
+        let left = HashSet::from(["d:PACK".to_owned()]);
+        assert_eq!(bytes_waiting(&records, &left), (5.0 * GB) as i64);
+    }
 
     #[test]
     fn the_arrs_messages_leave_out_blank_lines_and_the_titles_they_are_filed_under() {

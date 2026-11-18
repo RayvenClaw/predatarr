@@ -192,8 +192,8 @@ order; multi-token markers (`WEB-DL`, `Blu-Ray`, `HD-TS`) are matched on consecu
 | `HDTV`, `HDTVRiP` | HDTV | 720p, 1080p, 2160p; **none, 480p, 540p, 576p are `SDTV`** | `HDTV-<res>` | `HDTV-<res>` |
 | `PDTV`, `DSR`, `SDTV`, `TVRip` | HDTV (SD TV) | 720p, 1080p; **none, 480p, 540p, 576p are `SDTV`**; `HR` beside it unknown (Sonarr: `HR.WS.PDTV` is HDTV-720p, `HR.PDTV` SDTV), 2160p not probed | `SDTV`, `HDTV-<res>` | `SDTV`, `HDTV-<res>` |
 | `DVD`, `DVDRip`; `DVD-Rip` in Sonarr (Radarr: Unknown) | DVD | any, ignored (`720p.DVDRip`, `DVD 576p`); `UHD` unknown | `DVD` (resolution 0) | `DVD` (resolution 480) |
-| `CAM`, `HDCAM`, `CAMRip` | CAM | none | `CAM` | *unknown* (Sonarr reads these as `SDTV` or `Unknown`) |
-| `TS` (followed by `.`, `-` or a space), `TELESYNC`, `HDTS` | TELESYNC | none | `TELESYNC` | *unknown* |
+| `CAM`, `HDCAM`, `CAMRip` | CAM | none | `CAM` | *unknown* without a resolution (Sonarr: `SDTV` or `Unknown`); with `720p` or `1080p` Sonarr files them as `HDTV-<res>`; Radarr names `1080p.CAM` CAM (corpus) |
+| `TS` (followed by `.`, `-` or a space), `TELESYNC`, `HDTS` | TELESYNC | none | `TELESYNC` | *unknown*; Sonarr with `720p` or `1080p`: `HDTV-<res>` |
 | no source marker at all | HDTV | 480p, 540p, 576p, 720p, 1080p, 2160p | `SDTV` (480p to 576p), `HDTV-<res>` | `SDTV` (480p to 576p), `HDTV-<res>` |
 | no source and no resolution, `x264` in the name | HDTV | none | `SDTV` | `SDTV` |
 | no source, ends in `.mkv` (nothing behind it) | file extension | 480p (`540p`, `576p` too), 720p, 1080p, 2160p; **none is 720p**, `x264` alone `SDTV` | `WEBDL-<res>` (`WEBDL-480p` for SD) | `HDTV-<res>`, `SDTV` for SD |

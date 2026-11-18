@@ -734,8 +734,9 @@ impl QualityProfile {
 }
 
 impl QualityProfile {
-    /// Position of a quality in the profile (0 = lowest) and whether the
-    /// profile allows it. `None` if the profile doesn't list the quality.
+    /// Rank of a quality in the profile (0 = lowest) and whether the profile allows it. All
+    /// members of a group share one rank, as in the *arr: it tells them apart by custom-format
+    /// score only. `None` if the profile doesn't list the quality.
     pub fn place(&self, name: &str) -> Option<(usize, bool)> {
         fn walk(items: &[ProfileItem], name: &str, pos: &mut usize, parent_allowed: bool) -> Option<(usize, bool)> {
             for item in items {
@@ -744,9 +745,11 @@ impl QualityProfile {
                     Some(q) if q.name.eq_ignore_ascii_case(name) => return Some((*pos, allowed)),
                     Some(_) => *pos += 1,
                     None => {
-                        if let Some(hit) = walk(&item.items, name, pos, allowed) {
-                            return Some(hit);
+                        let rank = *pos;
+                        if let Some((_, allowed)) = walk(&item.items, name, &mut 0, allowed) {
+                            return Some((rank, allowed));
                         }
+                        *pos += 1;
                     }
                 }
             }
@@ -1324,6 +1327,27 @@ pub struct QueueStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qualities_of_one_group_share_a_rank() {
+        let p: QualityProfile = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "HD", "upgradeAllowed": true, "cutoff": 1000,
+            "items": [
+                {"quality": {"id": 4, "name": "HDTV-720p", "resolution": 720}, "items": [], "allowed": true},
+                {"id": 1000, "name": "WEB 1080p", "allowed": true, "items": [
+                    {"quality": {"id": 15, "name": "WEBRip-1080p", "resolution": 1080}, "items": [], "allowed": true},
+                    {"quality": {"id": 3, "name": "WEBDL-1080p", "resolution": 1080}, "items": [], "allowed": true}
+                ]},
+                {"quality": {"id": 7, "name": "Bluray-1080p", "resolution": 1080}, "items": [], "allowed": true}
+            ]
+        }))
+        .unwrap();
+        assert_eq!(p.place("HDTV-720p"), Some((0, true)));
+        assert_eq!(p.place("WEBRip-1080p"), Some((1, true)));
+        assert_eq!(p.place("WEBDL-1080p"), Some((1, true)));
+        assert_eq!(p.place("Bluray-1080p"), Some((2, true)));
+        assert_eq!(p.place("Remux-1080p"), None);
+    }
 
     #[test]
     fn release_groups() {

@@ -422,6 +422,29 @@ mod tests {
         assert_eq!(v.improves, ["quality"]);
     }
 
+    /// The *arr ranks the members of a quality group equal, so inside one group only the score
+    /// decides: a lower score is no upgrade, whatever the order of the members.
+    #[test]
+    fn a_lower_score_in_the_same_quality_group_is_no_arr_upgrade() {
+        let p: QualityProfile = serde_json::from_value(serde_json::json!({
+            "id": 1, "name": "HD", "upgradeAllowed": true, "cutoff": 1000,
+            "items": [
+                {"id": 1000, "name": "WEB 1080p", "allowed": true, "items": [
+                    {"quality": {"id": 15, "name": "WEBRip-1080p", "resolution": 1080}, "items": [], "allowed": true},
+                    {"quality": {"id": 3, "name": "WEBDL-1080p", "resolution": 1080}, "items": [], "allowed": true}
+                ]}
+            ]
+        }))
+        .unwrap();
+        let mut cur = current("jpn", q("WEBRip-1080p", 1080), true);
+        cur.cf_score = 10;
+        let mut cand = download(&["Japanese"], q("WEBDL-1080p", 1080));
+        cand.cf_score = 9;
+        assert!(!arr_upgrade(Some(&p), &cur, &cand));
+        cand.cf_score = 10 + p.min_upgrade_format_score.max(1);
+        assert!(arr_upgrade(Some(&p), &cur, &cand));
+    }
+
     #[test]
     fn a_lower_custom_format_score_blocks() {
         let mut cur = current("eng", q("WEBDL-1080p", 1080), false);
