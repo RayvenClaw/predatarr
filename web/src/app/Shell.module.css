@@ -101,34 +101,20 @@
   color: var(--text);
 }
 
-/* The current page reads as a raised tab: the surface, a hairline and the accent icon. */
+/* The current page: a tint of the accent behind its name, no frame. */
 .active {
-  background: var(--surface);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 550;
-  box-shadow:
-    var(--shadow-xs),
-    0 0 0 1px var(--border);
 }
 
 .active:hover {
-  background: var(--surface);
-  color: var(--text);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .active .navIcon {
-  color: var(--accent);
-}
-
-.active::before {
-  content: "";
-  position: absolute;
-  left: calc(var(--sp-1) * -1 - 1px);
-  top: 25%;
-  bottom: 25%;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--accent);
+  color: var(--accent-text);
 }
 
 .navCount {
@@ -180,7 +166,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
 }
 
 .userError {
@@ -217,8 +202,8 @@
   width: 1.75rem;
   height: 1.75rem;
   border-radius: 50%;
-  background: linear-gradient(135deg, var(--brand-a), var(--brand-b));
-  color: #ffffff;
+  background: var(--accent);
+  color: var(--accent-contrast);
   font-weight: 650;
   font-size: var(--fs-sm);
   flex: none;
@@ -238,8 +223,6 @@
   min-width: 0;
   padding: var(--sp-6) clamp(var(--sp-5), 3vw, 2.75rem) var(--sp-6);
   outline: none;
-  /* A faint wash of the accent behind the page title, gone a screen down. */
-  background: radial-gradient(70rem 22rem at 30% -8rem, var(--glow), transparent 70%) no-repeat;
 }
 
 .fill {

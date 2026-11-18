@@ -246,7 +246,7 @@
   gap: 0.35rem;
   padding: 0.2rem var(--sp-2);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text);
   text-decoration: none;
@@ -264,7 +264,7 @@
 }
 
 .zero {
-  border-style: dashed;
+  background: transparent;
 }
 
 .zero .countValue,

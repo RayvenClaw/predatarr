@@ -16,7 +16,7 @@ export function loadTheme(): ThemePref {
 }
 
 /** The page background of each theme (--bg in styles.css): what a phone paints its status bar with. */
-export const BAR_COLORS = { light: "#f7f7fa", dark: "#0d0d12" };
+export const BAR_COLORS = { light: "#f6f7f9", dark: "#0f1115" };
 
 export function applyTheme(pref: ThemePref): void {
   const root = document.documentElement;

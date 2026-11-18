@@ -1,9 +1,9 @@
-/* Series colors: the brand violet first, then orange and teal, stepped per mode and checked
+/* Series colors: the brand blue first, then orange and teal, stepped per mode and checked
    with the dataviz palette validator (lightness band, chroma, CVD and normal-vision separation,
    3:1 on the card surface) in both modes. Fixed per entity, never by rank; a line chart's
    series differ by dash pattern too. */
 .chart {
-  --viz-1: #6d5bff;
+  --viz-1: #2f63e0;
   --viz-2: #e8663a;
   --viz-3: #12a37a;
   /* The quiet series behind the others (items checked, errors): still a step off the card. The
@@ -16,14 +16,14 @@
 
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .chart {
-    --viz-1: #8b7cff;
+    --viz-1: #5b8cf5;
     --viz-2: #d95926;
     --viz-3: #199e70;
   }
 }
 
 :root[data-theme="dark"] .chart {
-  --viz-1: #8b7cff;
+  --viz-1: #5b8cf5;
   --viz-2: #d95926;
   --viz-3: #199e70;
 }

@@ -1,17 +1,10 @@
-/* The sign-in sits on the brand's own light: two soft glows in the brand colours. */
+/* The sign-in: the box alone on the page's own background. */
 .page {
   min-height: 100dvh;
   display: grid;
   place-items: center;
   padding: var(--sp-4);
-  background:
-    radial-gradient(40rem 26rem at 50% 18%, var(--glow), transparent 70%),
-    radial-gradient(
-      30rem 20rem at 72% 85%,
-      color-mix(in srgb, var(--brand-b) 8%, transparent),
-      transparent 70%
-    ),
-    var(--bg);
+  background: var(--bg);
 }
 
 .box {
@@ -20,7 +13,7 @@
   gap: var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius-lg) + 4px);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg), var(--edge-light);
   padding: var(--sp-6) var(--sp-5) var(--sp-5);
 }

@@ -19,7 +19,7 @@
   width: 100%;
   min-height: 3rem;
   padding-left: 2.75rem;
-  border-radius: 999px;
+  border-radius: var(--radius);
   font-size: var(--fs-lg);
 }
 
@@ -38,7 +38,7 @@
   position: relative;
   min-height: 3rem;
   padding-inline: var(--sp-5);
-  border-radius: 999px;
+  border-radius: var(--radius);
 }
 
 .goIcon {
@@ -72,7 +72,7 @@
   padding: 2px;
   min-width: 0;
   border: 1px solid var(--border-control);
-  border-radius: 999px;
+  border-radius: var(--radius);
   background: var(--surface-2);
 }
 
@@ -84,7 +84,7 @@
 .kind span {
   display: block;
   padding: 0 var(--sp-3);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   font-size: var(--fs-sm);
   line-height: calc(var(--control-h-sm) - 6px);
@@ -391,7 +391,7 @@
   min-height: 1.75rem;
   padding: 0 var(--sp-2);
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--radius);
   background: var(--accent-soft);
   color: var(--accent-text);
   font: inherit;
