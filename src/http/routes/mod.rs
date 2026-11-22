@@ -33,6 +33,7 @@ pub mod outcomes;
 pub mod overrides;
 pub mod passkeys;
 pub mod positions;
+pub mod propers;
 pub mod prowlarr;
 pub mod proxies;
 pub mod queue;

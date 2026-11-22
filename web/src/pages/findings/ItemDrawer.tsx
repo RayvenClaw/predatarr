@@ -1,3 +1,4 @@
+import { PropersFix } from "../instances/PropersFix";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -474,6 +475,9 @@ function Body({ detail }: { detail: ItemDetail }) {
           {detail.warnings.map((w) => (
             <Alert key={w} tone="info" icon="i">
               <span>{WARNING_LABEL[w] ?? label(BLOCKED_LABEL, w)}</span>
+              {w === "file_revision" && (
+                <PropersFix instanceId={item.instance_id} name={item.instance_name} />
+              )}
             </Alert>
           ))}
         </Section>

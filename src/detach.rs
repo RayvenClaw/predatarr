@@ -18,7 +18,7 @@ use crate::settings::{ArrWriteMode, InstanceSettings};
 /// One kind of thing predatarr writes to the *arr.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct DetachPart {
-    /// `indexers`, `webhook`, `formats`, `delay` or `extra_files` (Radarr only).
+    /// `indexers`, `webhook`, `formats`, `delay`, `propers` or `extra_files` (Radarr only).
     pub part: String,
     /// What is (or was) removed or put back, in fixed words with counts, entry or field names.
     pub items: Vec<String>,
@@ -102,6 +102,16 @@ pub async fn detach(st: &AppState, inst: &InstanceRow, apply: bool, actor: &str)
     parts.push(part("formats", formats.map_err(|e| e.code().to_owned())));
     let delay = arrcfg::delay_profiles(deps, inst, run, actor).await.map(|r| delay_items(&r.plan));
     parts.push(part("delay", delay.map_err(|e| e.code().to_owned())));
+
+    let propers = match arrcfg::propers_recorded(deps, inst.id).await {
+        Ok(true) if apply => arrcfg::propers_undo(deps, inst, actor)
+            .await
+            .map(|(_, left)| if left { vec![] } else { vec!["Propers and Repacks put back".to_owned()] }),
+        Ok(true) => Ok(vec!["Propers and Repacks put back".to_owned()]),
+        Ok(false) => Ok(vec![]),
+        Err(e) => Err(e),
+    };
+    parts.push(part("propers", propers.map_err(|e| e.code().to_owned())));
 
     if inst.kind == "radarr" {
         let extra = match arrcfg::extra_files_recorded(deps, inst.id).await {

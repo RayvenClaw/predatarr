@@ -12,6 +12,7 @@ const PART: Record<string, string> = {
   formats: "Language formats",
   delay: "Delay profile",
   extra_files: "Extra-file settings",
+  propers: "Propers and Repacks",
 };
 
 function Parts({ report }: { report: Report }) {

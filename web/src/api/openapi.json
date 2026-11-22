@@ -5251,6 +5251,169 @@
         }
       }
     },
+    "/api/v1/instances/{id}/propers": {
+      "get": {
+        "tags": [
+          "propers"
+        ],
+        "operationId": "get_propers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropersOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/propers/fix": {
+      "post": {
+        "tags": [
+          "propers"
+        ],
+        "operationId": "fix_propers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PropersFix"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropersOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/instances/{id}/propers/undo": {
+      "post": {
+        "tags": [
+          "propers"
+        ],
+        "operationId": "undo_propers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PropersOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/instances/{id}/proxy-key": {
       "get": {
         "tags": [
@@ -18339,7 +18502,7 @@
           },
           "part": {
             "type": "string",
-            "description": "`indexers`, `webhook`, `formats`, `delay` or `extra_files` (Radarr only)."
+            "description": "`indexers`, `webhook`, `formats`, `delay`, `propers` or `extra_files` (Radarr only)."
           }
         }
       },
@@ -27904,6 +28067,53 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "PropersFix": {
+        "type": "object",
+        "required": [
+          "expected"
+        ],
+        "properties": {
+          "expected": {
+            "type": "string",
+            "description": "The value the dialog showed as current."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PropersOut": {
+        "type": "object",
+        "required": [
+          "left"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "When predatarr last changed it, while Undo can still put it back."
+          },
+          "current": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`preferAndUpgrade`, `doNotUpgrade` or `doNotPrefer`; absent when the *arr does not say."
+          },
+          "left": {
+            "type": "boolean",
+            "description": "Undo left the setting because someone changed it since."
+          },
+          "proposed": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the fix would set; absent when nothing needs to change."
           }
         }
       },

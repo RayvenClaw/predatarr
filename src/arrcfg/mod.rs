@@ -18,6 +18,7 @@ pub mod delay;
 pub mod extra_files;
 pub mod formats;
 pub mod health;
+pub mod propers;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -415,6 +416,118 @@ pub async fn extra_files_undo(
         refresh(deps, inst, &client).await?;
     }
     Ok((extra_state(deps, inst, &media(&client).await?).await?, left))
+}
+
+// ---- propers and repacks -----------------------------------------------------------------------
+
+/// "Propers and Repacks", as it is now and as the fix would leave it.
+#[derive(Debug, Clone)]
+pub struct Propers {
+    /// `preferAndUpgrade`, `doNotUpgrade` or `doNotPrefer`; `None` when the *arr does not say.
+    pub current: Option<String>,
+    pub proposed: Option<&'static str>,
+    /// When predatarr last changed it, while it can still put it back.
+    pub changed_at: Option<i64>,
+}
+
+async fn propers_state(deps: &Deps, inst: &InstanceRow, mm: &Value) -> Result<Propers, Error> {
+    let current = propers::of(mm);
+    let changes = db::changes(&deps.db, inst.id, propers::FEATURE).await?;
+    Ok(Propers {
+        proposed: propers::fixed(current.as_deref()),
+        current,
+        changed_at: changes.iter().map(|c| c.changed_at).max(),
+    })
+}
+
+/// The setting, read live from the *arr.
+pub async fn propers(deps: &Deps, inst: &InstanceRow) -> Result<Propers, Error> {
+    let client = crate::hunt::sync::client_for(deps, inst)?;
+    propers_state(deps, inst, &media(&client).await?).await
+}
+
+/// Set "Do not Prefer", if the *arr still holds `expected`; `PlanChanged` when someone changed it.
+pub async fn propers_fix(deps: &Deps, inst: &InstanceRow, expected: &str, actor: &str) -> Result<Propers, Error> {
+    let client = crate::hunt::sync::client_for(deps, inst)?;
+    let mm = media(&client).await?;
+    let current = propers::of(&mm);
+    if current.as_deref() != Some(expected) {
+        return Err(Error::PlanChanged);
+    }
+    let Some(to) = propers::fixed(current.as_deref()) else { return propers_state(deps, inst, &mm).await };
+    let id = mm.get("id").and_then(Value::as_i64).filter(|&i| i > 0).ok_or(Error::Arr("arr_invalid_response"))?;
+    write(&client, Method::PUT, &format!("/api/v3/config/mediamanagement/{id}"), &propers::with(&mm, to)).await?;
+    let now = crate::now();
+    db::record_change(
+        &deps.db,
+        inst.id,
+        propers::OBJECT,
+        propers::FIELD,
+        propers::FEATURE,
+        &json!(expected).to_string(),
+        &json!(to).to_string(),
+        now,
+    )
+    .await?;
+    crate::db::auth::audit(
+        &deps.db,
+        now,
+        actor,
+        "propers_fixed",
+        Some(&format!("instance:{}", inst.id)),
+        json!({ "before": expected, "after": to }),
+    )
+    .await?;
+    refresh(deps, inst, &client).await?;
+    propers_state(deps, inst, &media(&client).await?).await
+}
+
+/// Whether predatarr changed the setting and has recorded it (an undo would put it back).
+pub async fn propers_recorded(deps: &Deps, instance_id: i64) -> Result<bool, Error> {
+    Ok(!db::changes(&deps.db, instance_id, propers::FEATURE).await?.is_empty())
+}
+
+/// Put the setting back when it still holds what predatarr set; `true` when someone changed it
+/// since and it was left as it is.
+pub async fn propers_undo(deps: &Deps, inst: &InstanceRow, actor: &str) -> Result<(Propers, bool), Error> {
+    let client = crate::hunt::sync::client_for(deps, inst)?;
+    let mm = media(&client).await?;
+    let changes = db::changes(&deps.db, inst.id, propers::FEATURE).await?;
+    let mut put_back = false;
+    let mut left = false;
+    for c in &changes {
+        let after: Value = serde_json::from_str(&c.after_json).unwrap_or(Value::Null);
+        let before: Value = serde_json::from_str(&c.before_json).unwrap_or(Value::Null);
+        match before.as_str().filter(|b| propers::valid(b)) {
+            Some(b) if mm.get(propers::FIELD) == Some(&after) => {
+                let id = mm
+                    .get("id")
+                    .and_then(Value::as_i64)
+                    .filter(|&i| i > 0)
+                    .ok_or(Error::Arr("arr_invalid_response"))?;
+                write(&client, Method::PUT, &format!("/api/v3/config/mediamanagement/{id}"), &propers::with(&mm, b))
+                    .await?;
+                put_back = true;
+            }
+            _ => left = true,
+        }
+    }
+    for c in &changes {
+        db::forget_change(&deps.db, inst.id, propers::OBJECT, &c.field).await?;
+    }
+    crate::db::auth::audit(
+        &deps.db,
+        crate::now(),
+        actor,
+        "propers_undone",
+        Some(&format!("instance:{}", inst.id)),
+        json!({ "put_back": put_back, "left": left }),
+    )
+    .await?;
+    if put_back {
+        refresh(deps, inst, &client).await?;
+    }
+    Ok((propers_state(deps, inst, &media(&client).await?).await?, left))
 }
 
 // ---- delay profiles ----------------------------------------------------------------------------

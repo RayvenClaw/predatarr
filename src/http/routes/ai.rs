@@ -177,6 +177,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Radarr's extra-file import settings, read live, and the fix predatarr proposes.",
     ),
     (
+        "/instances/{id}/propers",
+        "",
+        "The *arr's \"Propers and Repacks\" setting, read live, and the fix predatarr proposes.",
+    ),
+    (
         "/instances/{id}/indexer-sync/preview",
         "",
         "What an indexer sync would create, update or delete in the *arr (live read; nothing is written).",
@@ -420,6 +425,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/instances/{{id}}/release-filter/diagnostics"), get(super::filter::filter_diagnostics))
         .route(&format!("{BASE}/instances/{{id}}/delay"), get(super::delay::get_delay))
         .route(&format!("{BASE}/instances/{{id}}/extra-files"), get(super::extra_files::get_extra_files))
+        .route(&format!("{BASE}/instances/{{id}}/propers"), get(super::propers::get_propers))
         .route(&format!("{BASE}/instances/{{id}}/indexer-sync/preview"), get(indexers::sync_preview))
         .route(&format!("{BASE}/instances/{{id}}/webhook/preview"), get(super::webhook::webhook_preview))
         .route(&format!("{BASE}/targets"), get(targets::list_targets))
@@ -683,7 +689,7 @@ async fn index(principal: Principal) -> Json<Value> {
         "key": key,
         "auth": "Authorization: Bearer <ai key>  (or X-Api-Key: <ai key>). Create keys in Settings, AI keys.",
         "notes": [
-            "Every endpoint is GET and nothing here changes state. These read live from the *arr with its stored key (and answer 502 when it can't be reached): /instances/{id}/preflight, /tags, /formats, /health, /delay, /extra-files, /indexer-sync/preview, /webhook/preview, /discovery/sonarr/{id}/options, /discovery/radarr/{id}/options, /discovery/candidates/{id}/tvdb-suggestions and /discovery/candidates/{id}/tmdb-suggestions.",
+            "Every endpoint is GET and nothing here changes state. These read live from the *arr with its stored key (and answer 502 when it can't be reached): /instances/{id}/preflight, /tags, /formats, /health, /delay, /extra-files, /propers, /indexer-sync/preview, /webhook/preview, /discovery/sonarr/{id}/options, /discovery/radarr/{id}/options, /discovery/candidates/{id}/tvdb-suggestions and /discovery/candidates/{id}/tmdb-suggestions.",
             "Previews (/targets/{id}/preview, /discovery/rules/{id}/preview, /titles/match) run the GUI's dry runs against stored definitions; they never apply anything.",
             "Stored credentials (*arr, Bazarr and indexer API keys, outbound proxy URLs, passwords, session tokens) are never returned; only `*_set` flags. Anything that looks like a credential in a log line or error text is replaced by [redacted].",
             "Streaming: /streams* show the native NZB streaming flow (the internal failure detail, the phase timeline, what the NZB and the release contained) and /usenet/runtime the provider pools; none of them plays or changes anything.",

@@ -17,6 +17,7 @@ import {
 import { BLOCKED_LABEL, formatCount, label, plural, WARNING_LABEL } from "../../lib/format";
 import { DelayPanel } from "./DelayPanel";
 import { ExtraFilesFix } from "./ExtraFilesFix";
+import { PropersFix } from "./PropersFix";
 import { FormatsPanel } from "./FormatsPanel";
 import s from "./Instances.module.css";
 
@@ -66,10 +67,13 @@ export function PreflightTab({ inst }: { inst: Instance }) {
             <strong>{label(BLOCKED_LABEL, w)}</strong>
             <span>{WARNING_LABEL[w] ?? w}</span>
             {w === "propers_preferred" && (
-              <span>
-                {plural(report.held_by_revision, "item")} with the wrong audio{" "}
-                {report.held_by_revision === 1 ? "waits" : "wait"} behind such a file now.
-              </span>
+              <>
+                <span>
+                  {plural(report.held_by_revision, "item")} with the wrong audio{" "}
+                  {report.held_by_revision === 1 ? "waits" : "wait"} behind such a file now.
+                </span>
+                <PropersFix instanceId={inst.id} name={inst.name} />
+              </>
             )}
             {w === "extras_not_imported" && <ExtraFilesFix inst={inst} />}
           </Alert>
