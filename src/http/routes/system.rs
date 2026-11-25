@@ -124,6 +124,17 @@ pub async fn status(State(st): State<AppState>, _: Principal) -> Result<Json<Sys
     }))
 }
 
+/// One report at a time: the table sizes read every page of the file.
+static STORAGE_BUSY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// What each kind of data takes, its limit and what happens at the limit (Settings → Database).
+#[utoipa::path(get, path = "/api/v1/system/storage", tag = "system", responses((status = 200, body = crate::storage::Storage)))]
+pub async fn storage(State(st): State<AppState>, _: Principal) -> Result<Json<crate::storage::Storage>, ApiError> {
+    let _one = STORAGE_BUSY.lock().await;
+    st.flush_indexers_for_read().await;
+    Ok(Json(crate::storage::report(&st.db, &st.cfg.data_dir).await?))
+}
+
 // ---- readiness ----------------------------------------------------------------------------------
 
 #[derive(Serialize, ToSchema)]

@@ -63,6 +63,11 @@ const NotificationsCard = lazy(() =>
 
 const UsersCard = lazy(() => import("./UsersCard").then((m) => ({ default: m.UsersCard })));
 
+// The Database page's two cards load with that page, in a chunk of their own.
+const loadDatabase = () => import("./DatabaseCards");
+const StorageCard = lazy(() => loadDatabase().then((m) => ({ default: m.StorageCard })));
+const PartsCard = lazy(() => loadDatabase().then((m) => ({ default: m.PartsCard })));
+
 const PW_MIN = 12;
 const KEY_NAME_MAX = 64;
 const AUDIT_PAGE = 50;
@@ -856,10 +861,12 @@ const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
     { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
     { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
   ],
-  data: [
-    { id: "backup", title: "Backup", render: () => <BackupCard /> },
-    { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
+  data: [{ id: "backup", title: "Backup", render: () => <BackupCard /> }],
+  database: [
+    { id: "storage", title: "Storage", render: () => <StorageCard /> },
+    { id: "parts", title: "What uses the space", render: () => <PartsCard /> },
     { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
+    { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
   ],
   system: [
     { id: "status", title: "Status", render: () => <StatusCard /> },

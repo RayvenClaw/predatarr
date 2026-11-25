@@ -13462,6 +13462,26 @@
         }
       }
     },
+    "/api/v1/system/storage": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "What each kind of data takes, its limit and what happens at the limit (Settings → Database).",
+        "operationId": "storage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Storage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/targets": {
       "get": {
         "tags": [
@@ -27039,6 +27059,80 @@
           }
         }
       },
+      "Part": {
+        "type": "object",
+        "description": "One kind of data and what it takes.",
+        "required": [
+          "id",
+          "label",
+          "what",
+          "place",
+          "bytes",
+          "limit",
+          "when_full"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the part takes on disk, indexes included."
+          },
+          "counted_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The size the byte limit counts, when that differs from `bytes` (cached answers count their\nown size, not the pages around them)."
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "string",
+            "description": "The limit in words, with how it is changed; `No limit of its own.` when there is none."
+          },
+          "limit_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The limit in bytes, if there is one."
+          },
+          "limit_rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The limit in rows or entries, if there is one."
+          },
+          "place": {
+            "type": "string",
+            "description": "`database` (inside the database file) or `files` (on the data volume, beside it)."
+          },
+          "rows": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Rows of the part's main table; `null` for files."
+          },
+          "what": {
+            "type": "string",
+            "description": "What is stored here, one sentence."
+          },
+          "when_full": {
+            "type": "string",
+            "description": "What happens when the limit (or the disk) is reached."
+          }
+        }
+      },
       "PartialDate": {
         "type": "object",
         "description": "A date where month and day may be unknown (\"2027\", \"Jan 2027\").",
@@ -32399,6 +32493,54 @@
           "unknown",
           "ok"
         ]
+      },
+      "Storage": {
+        "type": "object",
+        "required": [
+          "database_bytes",
+          "reusable_bytes",
+          "total_bytes",
+          "when_disk_full",
+          "parts"
+        ],
+        "properties": {
+          "database_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The database file (its pages) and its write-ahead log."
+          },
+          "disk": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Disk",
+                "description": "The data volume; `null` when the system does not say."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            }
+          },
+          "reusable_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pages of the file kept for reuse: no data, given back to the disk in steps."
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Everything predatarr keeps in the data directory: the database and every file part."
+          },
+          "when_disk_full": {
+            "type": "string",
+            "description": "What happens when the whole volume runs out of room."
+          }
+        }
       },
       "Stored": {
         "type": "object",

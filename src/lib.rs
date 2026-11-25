@@ -35,6 +35,7 @@ pub mod runs;
 pub mod secrets;
 pub mod sendto;
 pub mod settings;
+pub mod storage;
 pub mod stream;
 pub mod suggest;
 pub mod sysmon;

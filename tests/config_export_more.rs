@@ -107,29 +107,21 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
         json!({ "gb": 500, "days": 30, "retention_days": 4000 }),
     )
     .await;
-    // The library the ignores and languages point into.
+    // The library the ignores and languages point into: the mocks' own titles, synced now. Rows
+    // inserted by hand would race the instance's background sync, which deletes what the *arr
+    // does not report (the restore then finds no episodes to ignore).
     let db = &c.app.state.db;
-    for (instance, kind, arr_id, series) in
-        [(movies, "movie", 7_000_007, None), (shows, "episode", 7_000_001, Some(42))]
-    {
-        sqlx::query(
-            "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, title, sort_title, monitored, available, synced_at)
-             VALUES (?, ?, ?, ?, 'T', 't', 1, 1, 1)",
-        )
-        .bind(instance)
-        .bind(kind)
-        .bind(arr_id)
-        .bind(series)
-        .execute(db)
-        .await
-        .unwrap();
+    for id in [movies, shows] {
+        let inst = predatarr::db::library::get_instance(db, id).await.unwrap().unwrap();
+        c.app.state.hunt.sync_now(&inst).await.unwrap();
     }
-    c.send(Method::PUT, &format!("/api/v1/instances/{shows}/series/42/ignore"), json!({ "reason": "dead show" })).await;
-    let movie_item: i64 = sqlx::query_scalar("SELECT id FROM item WHERE instance_id = ? AND arr_id = 7000007")
-        .bind(movies)
-        .fetch_one(db)
-        .await
-        .unwrap();
+    let (movie_item, movie_arr): (i64, i64) =
+        sqlx::query_as("SELECT id, arr_id FROM item WHERE instance_id = ? AND kind = 'movie' ORDER BY arr_id LIMIT 1")
+            .bind(movies)
+            .fetch_one(db)
+            .await
+            .unwrap();
+    c.send(Method::PUT, &format!("/api/v1/instances/{shows}/series/1/ignore"), json!({ "reason": "dead show" })).await;
     c.send(Method::PUT, &format!("/api/v1/items/{movie_item}/original-language"), json!({ "language": "fra" })).await;
 
     let export = c.get("/api/v1/backup/config").await;
@@ -152,10 +144,10 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
     assert_eq!(b["usenet_providers"][0]["quota_gb"], 500);
     assert_eq!(b["usenet_providers"][0]["retention_days"], 4000);
     let sonarr_out = b["instances"].as_array().unwrap().iter().find(|i| i["name"] == "sonarr").unwrap();
-    assert_eq!(sonarr_out["series_ignores"][0]["series_arr_id"], 42);
+    assert_eq!(sonarr_out["series_ignores"][0]["series_arr_id"], 1);
     assert_eq!(sonarr_out["series_ignores"][0]["reason"], "dead show");
     let radarr_out = b["instances"].as_array().unwrap().iter().find(|i| i["name"] == "radarr").unwrap();
-    assert_eq!(radarr_out["original_languages"], json!([{ "kind": "movie", "arr_id": 7_000_007, "lang": "fra" }]));
+    assert_eq!(radarr_out["original_languages"], json!([{ "kind": "movie", "arr_id": movie_arr, "lang": "fra" }]));
 
     // Change all of it, then restore: the file wins.
     c.send(Method::PUT, &format!("/api/v1/indexers/{ix}"), json!({ "name": "NZBs", "protocol": "usenet", "base_url": "https://nzbs.example.com", "queries_unit": "day", "grabs_unit": "day", "use_reported_limits": false })).await;
@@ -179,7 +171,7 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
         json!({ "gb": 0, "days": 30, "retention_days": 0 }),
     )
     .await;
-    c.send(Method::DELETE, &format!("/api/v1/instances/{shows}/series/42/ignore"), json!({})).await;
+    c.send(Method::DELETE, &format!("/api/v1/instances/{shows}/series/1/ignore"), json!({})).await;
     c.send(Method::PUT, &format!("/api/v1/items/{movie_item}/original-language"), json!({ "language": null })).await;
 
     let dry = c.send(Method::POST, "/api/v1/backup/config?dry_run=true", export.body.clone()).await;
@@ -207,12 +199,13 @@ async fn own_table_settings_are_exported_without_keys_and_restored() {
     assert_eq!(c.get("/api/v1/usenet/settings").await.body["download_limit_mbps"], 400);
     let providers = c.get("/api/v1/usenet/providers").await.body;
     assert_eq!((providers[0]["quota_gb"].as_i64(), providers[0]["retention_days"].as_i64()), (Some(500), Some(4000)));
-    let ignored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM series_ignore WHERE series_arr_id = 42")
+    let ignored: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM series_ignore WHERE series_arr_id = 1")
         .fetch_one(&c.app.state.db)
         .await
         .unwrap();
     assert_eq!(ignored, 1);
-    let lang: String = sqlx::query_scalar("SELECT original_lang FROM title_original WHERE arr_id = 7000007")
+    let lang: String = sqlx::query_scalar("SELECT original_lang FROM title_original WHERE arr_id = ?")
+        .bind(movie_arr)
         .fetch_one(&c.app.state.db)
         .await
         .unwrap();

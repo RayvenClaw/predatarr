@@ -3983,6 +3983,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What each kind of data takes, its limit and what happens at the limit (Settings → Database). */
+        get: operations["storage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/targets": {
         parameters: {
             query?: never;
@@ -9230,6 +9247,45 @@ export interface components {
             /** Format: int32 */
             year?: number | null;
         };
+        /** @description One kind of data and what it takes. */
+        Part: {
+            /**
+             * Format: int64
+             * @description What the part takes on disk, indexes included.
+             */
+            bytes: number;
+            /**
+             * Format: int64
+             * @description The size the byte limit counts, when that differs from `bytes` (cached answers count their
+             *     own size, not the pages around them).
+             */
+            counted_bytes?: number | null;
+            id: string;
+            label: string;
+            /** @description The limit in words, with how it is changed; `No limit of its own.` when there is none. */
+            limit: string;
+            /**
+             * Format: int64
+             * @description The limit in bytes, if there is one.
+             */
+            limit_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The limit in rows or entries, if there is one.
+             */
+            limit_rows?: number | null;
+            /** @description `database` (inside the database file) or `files` (on the data volume, beside it). */
+            place: string;
+            /**
+             * Format: int64
+             * @description Rows of the part's main table; `null` for files.
+             */
+            rows?: number | null;
+            /** @description What is stored here, one sentence. */
+            what: string;
+            /** @description What happens when the limit (or the disk) is reached. */
+            when_full: string;
+        };
         /** @description A date where month and day may be unknown ("2027", "Jan 2027"). */
         PartialDate: {
             /** Format: int32 */
@@ -11329,6 +11385,27 @@ export interface components {
         };
         /** @enum {string} */
         Status: "excluded" | "missing" | "violation" | "unknown" | "ok";
+        Storage: {
+            /**
+             * Format: int64
+             * @description The database file (its pages) and its write-ahead log.
+             */
+            database_bytes: number;
+            disk?: components["schemas"]["Disk"] | null;
+            parts: components["schemas"]["Part"][];
+            /**
+             * Format: int64
+             * @description Pages of the file kept for reuse: no data, given back to the disk in steps.
+             */
+            reusable_bytes: number;
+            /**
+             * Format: int64
+             * @description Everything predatarr keeps in the data directory: the database and every file part.
+             */
+            total_bytes: number;
+            /** @description What happens when the whole volume runs out of room. */
+            when_disk_full: string;
+        };
         /** @description A stored snapshot. */
         Stored: {
             /** Format: int64 */
@@ -22280,6 +22357,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemStatus"];
+                };
+            };
+        };
+    };
+    storage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Storage"];
                 };
             };
         };

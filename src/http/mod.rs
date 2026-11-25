@@ -285,6 +285,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::passkeys::passkey_register))
         .routes(routes!(routes::passkeys::rename_passkey, routes::passkeys::delete_passkey))
         .routes(routes!(routes::system::status))
+        .routes(routes!(routes::system::storage))
         .routes(routes!(routes::system::problems))
         .routes(routes!(routes::logs::download))
         .routes(routes!(routes::logs::stored))

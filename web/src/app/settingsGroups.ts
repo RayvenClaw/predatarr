@@ -22,7 +22,13 @@ export const SETTINGS_GROUPS = [
   {
     id: "data",
     title: "Data",
-    description: "Backups, restores, scheduled snapshots and how long records are kept.",
+    description: "Backups and restores of the database.",
+  },
+  {
+    id: "database",
+    title: "Database",
+    description:
+      "How much space the database and its files take, what uses it, each part's limit and what happens when it is full, how long records are kept, and the snapshot schedule.",
   },
   {
     id: "system",

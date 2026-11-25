@@ -121,3 +121,32 @@ async fn the_ai_api_shows_problems_too() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(r.body, json!([]));
 }
+
+#[tokio::test]
+async fn storage_names_each_part_with_its_limit_and_what_happens_when_full() {
+    let (app, cookie, d) = ctx().await;
+    assert_eq!(app.send(get("/api/v1/system/storage")).await.status, StatusCode::UNAUTHORIZED);
+    let covers = d.path().join("library-images").join("1");
+    std::fs::create_dir_all(&covers).unwrap();
+    std::fs::write(covers.join("m1-poster-1"), vec![0u8; 10_000]).unwrap();
+
+    let r = app.send(get("/api/v1/system/storage").cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let parts = r.body["parts"].as_array().unwrap();
+    let part = |id: &str| parts.iter().find(|p| p["id"] == id).unwrap_or_else(|| panic!("no part {id}: {}", r.raw));
+    for p in parts {
+        assert!(!p["limit"].as_str().unwrap().is_empty() && !p["when_full"].as_str().unwrap().is_empty(), "{p}");
+    }
+    assert_ne!(parts.last().unwrap()["id"], "other_tables", "a table no group lists: {}", r.raw);
+    assert!(parts.iter().all(|p| p["id"] != "other_tables"), "{}", r.raw);
+    assert_eq!(part("covers")["bytes"], 10_000);
+    assert_eq!(part("covers")["place"], "files");
+    assert_eq!(part("indexer_cache")["limit_bytes"], 1 << 30);
+    assert_eq!(part("search_pictures")["limit_bytes"], 2i64 << 30);
+    assert_eq!(part("nzb_library")["limit_rows"], 5000);
+    assert_eq!(part("logs")["limit_rows"], 20_000);
+    assert!(part("settings")["bytes"].as_i64().unwrap() > 0);
+    assert!(r.body["database_bytes"].as_i64().unwrap() > 0);
+    assert!(r.body["total_bytes"].as_i64().unwrap() >= r.body["database_bytes"].as_i64().unwrap() + 10_000);
+    assert!(r.body["when_disk_full"].as_str().unwrap().contains("disk low"));
+}

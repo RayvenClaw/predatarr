@@ -370,7 +370,7 @@ pub fn explain(grabs: &[NoFix], total: i64, wanted: &Wanted) -> (String, Option<
         parts.push(counted.join(", "));
     }
     let group = shared(grabs.iter().map(|g| g.release_group.as_deref()).collect(), complete, "from the group");
-    parts.extend(group.clone());
+    parts.extend(group);
     parts.extend(shared(grabs.iter().map(|g| Some(g.indexer.as_str())).collect(), complete, "via"));
     let summary = format!("{head}: {}.", parts.join(", "));
 

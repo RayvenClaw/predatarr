@@ -858,7 +858,7 @@ impl Archive {
                 }
             }
         }
-        let folder = f.clone();
+        let folder = f;
         let src = Arc::clone(src);
         let make = move |handle: Handle| -> std::result::Result<Box<dyn Producer>, ReadError> {
             let bytes = BlockingSource::new(handle, Arc::clone(&src), folder.pack_off, folder.pack_size);

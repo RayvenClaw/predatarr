@@ -120,6 +120,17 @@ function server(extra = {}) {
     "GET /api-keys": { status: 200, body: [] },
     "GET /ai-keys": { status: 200, body: [] },
     "GET /retention": { status: 200, body: RETENTION },
+    "GET /system/storage": {
+      status: 200,
+      body: {
+        disk: null,
+        database_bytes: 0,
+        reusable_bytes: 0,
+        total_bytes: 0,
+        when_disk_full: "",
+        parts: [],
+      },
+    },
     "GET /backup/schedule": { status: 200, body: SCHEDULE },
     "GET /audit": (c) => ({
       status: 200,
@@ -695,7 +706,7 @@ describe("settings page", () => {
         body: { settings: c.body, removed: 1234 },
       }),
     });
-    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
     const form = await screen.findByRole("form", { name: "Data retention" });
     const hunts = within(form).getByLabelText("Hunts (days)") as HTMLInputElement;
     expect(hunts.value).toBe("");
@@ -736,7 +747,7 @@ describe("settings page", () => {
         body: { ...SCHEDULE, settings: c.body },
       }),
     });
-    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
     const form = await screen.findByRole("form", { name: "Snapshot schedule" });
     const cron = within(form).getByLabelText("When (cron)") as HTMLInputElement;
     expect(cron.value).toBe("17 3 * * *");
@@ -781,7 +792,7 @@ describe("settings page", () => {
       "POST /backup/snapshots": { status: 202, body: { ...SCHEDULE, running: true } },
       "DELETE /backup/snapshots/predatarr-20261029-031700Z.db": { status: 204 },
     });
-    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
     const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
     const table = await within(card).findByRole("table", { name: "Snapshots" });
     expect(within(table).getByText(SNAPSHOT.name)).toBeTruthy();
@@ -819,7 +830,7 @@ describe("settings page", () => {
         },
       },
     });
-    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
     const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
     expect(
       await within(card).findByText("The last snapshot failed: the disk is full."),
@@ -1100,7 +1111,6 @@ describe("settings page", () => {
     expect(api.find("POST", "/backup/config")[0]?.url.searchParams.get("dry_run")).toBe("true");
     expect(api.find("POST", "/backup/config")[0]?.body).toEqual(doc);
 
-    const loads = api.find("GET", "/retention").length;
     fireEvent.click(within(plan).getByRole("button", { name: "Apply this backup" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Apply this backup?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply backup" }));
@@ -1121,8 +1131,6 @@ describe("settings page", () => {
     expect(applied?.url.searchParams.has("dry_run")).toBe(false);
     expect(applied?.body).toEqual(doc);
     expect(within(card).queryByRole("button", { name: "Apply this backup" })).toBeNull();
-    // Whatever the page shows may have changed.
-    await waitFor(() => expect(api.find("GET", "/retention").length).toBeGreaterThan(loads));
   });
 
   it("refuses a restore file that is too large, not JSON or not a backup, sending nothing", async () => {
@@ -1390,7 +1398,7 @@ describe("settings navigation", () => {
     onTestFinished(() => {
       Element.prototype.scrollIntoView = original;
     });
-    renderApp("/settings/data");
+    renderApp("/settings/database");
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     const link = within(nav).getByRole("link", { name: "Data retention" });
     expect(link.getAttribute("aria-current")).toBeNull();

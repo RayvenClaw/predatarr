@@ -382,3 +382,24 @@ p + .actions {
     min-height: var(--control-h-sm);
   }
 }
+
+/* The Database page's table: a name with what it holds under it, a size with its share, a limit
+   with its meter. */
+.partName {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-1);
+  text-align: left;
+  font-weight: 600;
+}
+
+.partWhat {
+  display: block;
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.partLimit {
+  display: grid;
+  gap: var(--sp-1);
+}
