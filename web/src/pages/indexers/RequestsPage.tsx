@@ -1,3 +1,4 @@
+import { RelatedPages } from "../../components/RelatedPages";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { LoadMore } from "../../components/LoadMore";
 import { InstanceSelect } from "../../components/InstanceSelect";
@@ -319,6 +320,7 @@ export function RequestsPage() {
         title="Request log"
         description="Every request that reached an indexer through predatarr, from Radarr and Sonarr, other tools with a client key, the RSS prefetch and manual search, newest first: where the answer came from and how long it took. Open a request to see each release it brought and what predatarr did with it."
       />
+      <RelatedPages current="/indexers/requests" />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <SearchBox
           id="request-release"

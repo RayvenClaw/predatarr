@@ -1,3 +1,4 @@
+import { ConnectionFailure } from "../../components/ConnectionFailure";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -52,7 +53,7 @@ type Tab = (typeof TABS)[number];
 
 /** What the latest connection action came to. */
 type Outcome =
-  | { kind: "connected" | "refused" | "note"; text: string }
+  | { kind: "connected" | "refused" | "note"; text: string; code?: string | null }
   | { kind: "error"; error: unknown };
 
 /** Every exhausted item of the instance gets another chance at once, however large the library. */
@@ -133,7 +134,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
       setOutcome(
         r.ok
           ? { kind: "connected", text: `Connected${r.version ? ` · version ${r.version}` : ""}` }
-          : { kind: "refused", text: r.message ?? testErrorText(r.code) },
+          : { kind: "refused", text: r.message ?? testErrorText(r.code), code: r.code },
       );
       void qc.invalidateQueries({ queryKey: keys.instances });
     },
@@ -307,10 +308,7 @@ function Overview({ inst, onEdit }: { inst: Instance; onEdit: () => void }) {
             )}
             {outcome?.kind === "note" && <span className={ui.hint}>{outcome.text}</span>}
             {outcome?.kind === "refused" && (
-              <Alert tone="danger" icon="✕">
-                <strong>Connection failed</strong>
-                <span>{outcome.text}</span>
-              </Alert>
+              <ConnectionFailure text={outcome.text} code={outcome.code} />
             )}
           </div>
           <ErrorText error={outcome?.kind === "error" ? outcome.error : null} />

@@ -1,3 +1,4 @@
+import { ConnectionFailure } from "./ConnectionFailure";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -136,10 +137,11 @@ export function InstanceAlerts({ inst, linkToEdit }: { inst: Instance; linkToEdi
         </Alert>
       )}
       {inst.last_sync.ok === false && inst.paused_reason !== "auth_failed" && (
-        <Alert tone="danger" icon="!">
-          <strong>Last sync failed</strong>
-          <span>{syncErrorText(inst.last_sync.error)}</span>
-        </Alert>
+        <ConnectionFailure
+          title="Last sync failed"
+          text={syncErrorText(inst.last_sync.error)}
+          code={inst.last_sync.error}
+        />
       )}
       <HeldLibrary inst={inst} />
       {inst.health.errors + inst.health.warnings > 0 && (

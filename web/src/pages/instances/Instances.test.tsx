@@ -2943,3 +2943,29 @@ describe("Health from the *arr", () => {
     expect(screen.getByText("Radarr reports 1 error, 1 warning")).toBeTruthy();
   });
 });
+
+describe("what to try after a failed connection", () => {
+  it("adds the cure for the code under the failure, and none for a code without one", async () => {
+    mockApi({
+      "GET /instances": { status: 200, body: [INST] },
+      "POST /instances/{id}/test": {
+        status: 200,
+        body: { ok: false, code: "instance_auth_failed", message: null },
+      },
+    });
+    renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
+    const card = (await screen.findByRole("heading", { name: "Connection" }))
+      .parentElement as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Test connection" }));
+    expect(await within(card).findByText(/Copy the key again from Settings/)).toBeTruthy();
+  });
+
+  it("lets the typed API key be shown before testing", async () => {
+    mockApi({});
+    renderPage(<InstanceForm open onOpenChange={() => {}} />);
+    const key = screen.getByLabelText("API key");
+    expect(key).toHaveProperty("type", "password");
+    fireEvent.click(screen.getByRole("button", { name: "Show the typed value" }));
+    expect(key).toHaveProperty("type", "text");
+  });
+});

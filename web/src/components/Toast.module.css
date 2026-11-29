@@ -1,0 +1,31 @@
+.region {
+  position: fixed;
+  z-index: 40;
+  right: var(--sp-4);
+  bottom: calc(var(--dock-h) + var(--sp-4));
+  display: grid;
+  gap: var(--sp-2);
+  width: min(24rem, calc(100vw - 2 * var(--sp-4)));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  pointer-events: none;
+}
+
+.region:empty {
+  display: none;
+}
+
+.item {
+  position: relative;
+  pointer-events: auto;
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.dismiss {
+  position: absolute;
+  top: var(--sp-1);
+  right: var(--sp-1);
+}

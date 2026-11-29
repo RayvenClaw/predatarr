@@ -1,3 +1,4 @@
+import { RelatedPages } from "../../components/RelatedPages";
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Menu, MenuItem } from "../../components/Menu";
 import { Segmented } from "../../components/RangePicker";
@@ -412,6 +413,7 @@ function StoredLogs() {
         title="Logs"
         description={`${plural(lines.length, "line")} · warnings and errors kept across restarts`}
       />
+      <RelatedPages current="/logs" />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <SourceSwitch stored onChange={(v) => setParam("source", v, "live")} />
         <SearchBox
@@ -657,6 +659,7 @@ function LiveLogs() {
           </>
         }
       />
+      <RelatedPages current="/logs" />
 
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <SourceSwitch stored={false} onChange={(v) => setParam("source", v, "live")} />

@@ -449,3 +449,18 @@ describe("Release filter page", () => {
     ]);
   });
 });
+
+describe("the release filter page's help", () => {
+  it("says there is no rule order and when a release is removed", async () => {
+    mockApi({ "GET /instances": { status: 200, body: [] } });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const details = (await screen.findByText("How this page works")).closest(
+      "details",
+    ) as HTMLDetailsElement;
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+    expect(screen.getByText("Nothing to order")).toBeTruthy();
+    expect(screen.getByText(/only a definite no removes a release/)).toBeTruthy();
+    expect(screen.getByText(/Log mode/)).toBeTruthy();
+  });
+});

@@ -13,8 +13,11 @@ import { Menu, MenuItem, MenuLabel } from "../components/Menu";
 import { Button, cx, Dialog, ui } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
 import { saveTheme, useThemePref, type ThemePref } from "../lib/theme";
+import { ChevronRight, Search, X } from "lucide-react";
+import { NAV_ICONS, THEME_ICONS, type NavIconName } from "../components/icons";
 import { formatCount } from "../lib/format";
 import { useMediaQuery } from "../lib/hooks";
+import { ConnectionHealth } from "./ConnectionHealth";
 import { useLogout, type Me } from "./auth";
 import { NAV_GROUPS, type NavGroup, type NavItem } from "./nav";
 import { useNavCounts, type NavCounts } from "./navCounts";
@@ -22,22 +25,10 @@ import { QuickJump, shortcutLabel, usePageSearchShortcut, useQuickJumpShortcut }
 import { TrustNotice } from "./TrustNotice";
 import qj from "./QuickJump.module.css";
 
-const SEARCH_ICON = "M21 21l-4.3-4.3M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z";
-
 function JumpButton({ onOpen }: { onOpen: () => void }) {
   return (
     <button type="button" className={qj.trigger} onClick={onOpen}>
-      <svg
-        className={qj.triggerIcon}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        aria-hidden="true"
-      >
-        <path d={SEARCH_ICON} />
-      </svg>
+      <Search className={qj.triggerIcon} size={16} aria-hidden="true" />
       Go to…
       <kbd className={qj.shortcut} aria-hidden="true">
         {shortcutLabel()}
@@ -47,21 +38,9 @@ function JumpButton({ onOpen }: { onOpen: () => void }) {
 }
 import s from "./Shell.module.css";
 
-function Icon({ d }: { d: string }) {
-  return (
-    <svg
-      className={s.navIcon}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d={d} />
-    </svg>
-  );
+function Icon({ name }: { name: NavIconName }) {
+  const Glyph = NAV_ICONS[name];
+  return <Glyph className={s.navIcon} size={18} strokeWidth={1.75} aria-hidden="true" />;
 }
 
 /** Which badge a route carries, and what its number means to a screen reader. */
@@ -144,7 +123,7 @@ function NavLinks({
             onClick={onNavigate}
             className={({ isActive }) => cx(s.navLink, isActive && s.active)}
           >
-            <Icon d={n.icon} />
+            <Icon name={n.icon} />
             {n.label}
             <Badge to={n.to} counts={counts} />
           </NavLink>
@@ -186,18 +165,11 @@ function MoreLinks({
         disabled={here}
         onClick={toggle}
       >
-        <svg
+        <ChevronRight
           className={cx(s.chevron, open && s.chevronOpen)}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+          size={14}
           aria-hidden="true"
-        >
-          <path d="m9 6 6 6-6 6" />
-        </svg>
+        />
         {more.label}
       </button>
       {open && (
@@ -232,6 +204,7 @@ const THEME_LABEL: Record<ThemePref, string> = { system: "System", light: "Light
 
 function ThemeMenu() {
   const theme = useThemePref();
+  const ThemeIcon = THEME_ICONS[theme];
   return (
     <Menu
       align="end"
@@ -242,7 +215,7 @@ function ThemeMenu() {
         "aria-label": `Theme: ${THEME_LABEL[theme]}`,
         children: (
           <>
-            <span aria-hidden="true">{theme === "dark" ? "☾" : theme === "light" ? "☀" : "◐"}</span>
+            <ThemeIcon size={16} aria-hidden="true" />
             <span>{THEME_LABEL[theme]}</span>
           </>
         ),
@@ -349,7 +322,7 @@ function Dock({ counts, children }: { counts: NavCounts; children: ReactNode }) 
             <span className="visually-hidden">{badgeText(n.to, counts)}</span>
           </span>
           <span className={s.dockIcon} aria-hidden="true">
-            <Icon d={n.icon} />
+            <Icon name={n.icon} />
             <Badge to={n.to} counts={counts} />
           </span>
         </NavLink>
@@ -423,9 +396,12 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
         Skip to content
       </a>
       <aside className={s.sidebar}>
-        <p className={s.brand}>
-          <Logo />
-        </p>
+        <div className={s.brandRow}>
+          <p className={s.brand}>
+            <Logo />
+          </p>
+          <ConnectionHealth compact />
+        </div>
         <JumpButton onOpen={openJump} />
         <Nav />
         <UserBox me={me} />
@@ -438,17 +414,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           <Logo />
         </p>
         <Button variant="ghost" icon aria-label="Go to" onClick={openJump}>
-          <svg
-            className={s.navIcon}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d={SEARCH_ICON} />
-          </svg>
+          <Search className={s.navIcon} size={18} aria-hidden="true" />
         </Button>
       </header>
       {menuOpen && (
@@ -458,10 +424,11 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
               <Logo />
             </h2>
             <Button variant="ghost" icon aria-label="Close menu" onClick={() => setMenuOpen(false)}>
-              ✕
+              <X size={18} aria-hidden="true" />
             </Button>
           </div>
           <Nav onNavigate={() => setMenuOpen(false)} />
+          <ConnectionHealth onNavigate={() => setMenuOpen(false)} />
           <UserBox me={me} />
         </Dialog>
       )}
@@ -483,7 +450,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
           >
             <span aria-hidden="true">Menu</span>
             <span className={s.dockIcon} aria-hidden="true">
-              <Icon d="M4 6h16M4 12h16M4 18h16" />
+              <Icon name="menu" />
               {others > 0 && <span className={s.menuDot} />}
             </span>
           </button>

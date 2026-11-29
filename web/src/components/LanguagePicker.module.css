@@ -62,7 +62,7 @@
   background: transparent;
   color: inherit;
   cursor: pointer;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
 }
 
 .remove:hover {
@@ -94,7 +94,7 @@
   .remove {
     width: 2.25rem;
     height: var(--control-h-sm);
-    font-size: 0.8rem;
+    font-size: var(--fs-sm);
   }
 
   .chip {

@@ -1,3 +1,4 @@
+import { SecretInput } from "../../components/SecretInput";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Schemas } from "../../api/client";
@@ -293,13 +294,9 @@ function ProviderModal({
           error={serverError?.field === "password" ? serverError.text : show("password")}
         >
           {(p) => (
-            <input
+            <SecretInput
               {...p}
-              className={ui.input}
-              type="password"
               name="usenet_password"
-              autoComplete="new-password"
-              spellCheck={false}
               placeholder={editing?.has_password ? "unchanged" : ""}
               value={draft.password}
               onChange={(ev) => set({ password: ev.target.value })}

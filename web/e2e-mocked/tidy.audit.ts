@@ -101,7 +101,7 @@ test("stacked banners start their sentences at one edge, whatever their mark", a
       .filter((e) => e.parentElement!.parentElement === els[0]!.parentElement!.parentElement)
       .map((e) => ({
         left: e.getBoundingClientRect().left,
-        mark: e.previousElementSibling?.textContent ?? "",
+        mark: e.previousElementSibling?.querySelector("svg")?.getAttribute("class") ?? "",
       })),
   );
   expect(new Set(m.map((x) => x.mark)).size).toBeGreaterThan(1);
@@ -165,7 +165,8 @@ test("sessions: this session's row carries no stand-in for a button", async ({ p
 });
 
 test("snapshots: a row's buttons end at the table's edge", async ({ page }) => {
-  await open(page, "/settings/data");
+  // The snapshot list moved from the Data page to the Database page, under Scheduled snapshots.
+  await open(page, "/settings/database");
   const del = page.getByRole("button", { name: /^Delete / }).first();
   await expect(del).toBeVisible();
   const gap = await del.evaluate(

@@ -60,7 +60,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
   /* The eyebrow (ui.eyebrow), as the "By status" and "Hunting" labels above it. */
-  font-size: 0.6875rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.07em;

@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import type { Language } from "../../api/queries";
 import { LanguagePicker } from "../../components/LanguagePicker";
@@ -188,7 +189,7 @@ export function AlternativeEditor({
             aria-label={`Remove alternative ${n}`}
             onClick={onRemove}
           >
-            ✕ Remove
+            <X size={14} aria-hidden="true" /> Remove
           </Button>
         </span>
       </div>

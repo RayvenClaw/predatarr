@@ -93,7 +93,7 @@
 
 .kind input:checked + span {
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
   color: var(--text);
   font-weight: 600;
 }
@@ -233,7 +233,7 @@
   min-width: 0;
   padding: var(--sp-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: var(--surface);
 }
 
@@ -456,9 +456,9 @@
   max-height: 75vh;
   container-type: inline-size;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-sm), var(--edge-light);
+  box-shadow: var(--shadow-sm);
 }
 
 .tableScroll[aria-busy="true"] {
@@ -558,7 +558,7 @@
   position: absolute;
   left: 100%;
   margin-left: 2px;
-  font-size: 0.625rem;
+  font-size: var(--fs-xs);
 }
 
 .numHead .arrow {
@@ -684,7 +684,7 @@
   padding: 0 var(--sp-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  font-size: 0.6875rem;
+  font-size: var(--fs-xs);
   font-weight: 400;
   line-height: 1.35;
   color: var(--text-muted);
@@ -788,9 +788,9 @@
     gap: var(--sp-1) var(--sp-3);
     padding: var(--sp-3);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius);
     background: var(--surface);
-    box-shadow: var(--shadow-sm), var(--edge-light);
+    box-shadow: var(--shadow-sm);
   }
 
   .tableScroll .table tbody td,

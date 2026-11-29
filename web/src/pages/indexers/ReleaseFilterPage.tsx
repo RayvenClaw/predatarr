@@ -10,8 +10,10 @@ import {
   Chip,
   EmptyState,
   ErrorState,
+  HelpTerms,
   Loading,
   PageHeader,
+  PageHelp,
   RelTime,
   Tile,
   Tiles,
@@ -256,6 +258,28 @@ export function ReleaseFilterPage() {
         title="Release filter"
         description="Releases each instance would reject anyway are removed before they reach it. Only releases predatarr is sure about are removed."
       />
+      <PageHelp>
+        <HelpTerms
+          terms={[
+            [
+              "Nothing to order",
+              "The filter has no rule list to arrange. Each check answers yes, no or unknown, and only a definite no removes a release.",
+            ],
+            [
+              "Sure or unsure",
+              "A release is removed only when predatarr is sure the instance would reject it. One profile that surely wants it keeps it, whatever the others cannot decide.",
+            ],
+            [
+              "Log mode",
+              "The instance only records. The counts show what would have been removed, and nothing is.",
+            ],
+            [
+              "Try a title",
+              "Under each instance, paste a release name to see which profile allowed or refused it, and why.",
+            ],
+          ]}
+        />
+      </PageHelp>
       {/* The range only picks what the charts of a running filter show. */}
       {instances.data?.some((i) => i.settings.filter_mode !== "off") && (
         <div className={ui.toolbar} role="toolbar" aria-label="Filters">

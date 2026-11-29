@@ -97,6 +97,7 @@ describe("navigation", () => {
       "NZB library",
       "Index sync",
       "Indexer statistics",
+      "Release filter",
     ]);
     expect(names(setup)).toEqual(["Instances", "Targets", "Settings", "Streams", "Logs"]);
 
@@ -111,10 +112,10 @@ describe("navigation", () => {
       "NZB library",
       "Index sync",
       "Indexer statistics",
+      "Release filter",
       "Smart indexing flow",
       "Answer statistics",
       "Cache and health",
-      "Release filter",
       "Language titles",
     ]);
   });

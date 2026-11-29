@@ -508,7 +508,7 @@
 .posterPlaceholder {
   display: grid;
   place-items: center;
-  font-size: 2rem;
+  font-size: var(--fs-3xl);
   color: var(--text-muted);
 }
 

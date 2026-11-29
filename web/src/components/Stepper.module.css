@@ -1,0 +1,52 @@
+.steps {
+  list-style: none;
+  margin: 0 0 var(--sp-3);
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+  color: var(--text-muted);
+}
+
+.steps li {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  gap: var(--sp-1);
+  align-items: baseline;
+}
+
+/* The marks differ in width: centred in their column they line up. */
+.steps li > :first-child {
+  justify-self: center;
+  align-self: center;
+}
+
+.steps li[data-state="now"] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.steps li[data-state="done"] {
+  color: var(--text-muted);
+}
+
+.steps li[data-state="failed"] {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+/* What a step is doing or found, on its own line under the step. */
+.detail {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.time {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-family: var(--mono);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}

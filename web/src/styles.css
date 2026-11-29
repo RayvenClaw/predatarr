@@ -35,16 +35,16 @@
   --overlay: rgb(12 12 20 / 45%);
   /* --overlay laid over --bg, opaque: the page's background as a modal's backdrop dims it. */
   --overlay-over-bg: #8d8d92;
-  /* The brand tile's gradient, and the faint glow at the top of every page. */
-  --brand-a: #2f63e0;
-  --brand-b: #1f4bb8;
-  --glow: transparent;
-  --shadow-xs: 0 1px 1px rgb(16 24 40 / 5%);
+  /* The brand tile, and the apps' own colours behind their marks (white on each: 4.3:1 or more). */
+  --brand: #2f63e0;
+  --kind-radarr: #b86a08;
+  --kind-sonarr: #2477d9;
+  /* Chart series: the brand blue first, then orange and teal; fixed per entity, never by rank. */
+  --viz-1: #2f63e0;
+  --viz-2: #e8663a;
+  --viz-3: #12a37a;
   --shadow-sm: 0 1px 2px rgb(16 24 40 / 5%);
-  --shadow-md: 0 4px 12px -2px rgb(16 24 40 / 12%), 0 1px 3px rgb(16 24 40 / 6%);
   --shadow-lg: 0 20px 40px -12px rgb(16 24 40 / 28%), 0 4px 10px -2px rgb(16 24 40 / 8%);
-  /* A raised edge's top light; dark surfaces need it to read as raised at all. */
-  --edge-light: 0 0 0 0 transparent;
 
   --font: "Geist Variable", Geist, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono:
@@ -55,6 +55,7 @@
   --fs-lg: 1rem;
   --fs-xl: 1.25rem;
   --fs-2xl: 1.5rem;
+  --fs-3xl: 1.75rem;
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
   --sp-3: 0.75rem;
@@ -62,8 +63,7 @@
   --sp-5: 1.5rem;
   --sp-6: 2rem;
   --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 8px;
+  --radius: 8px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
   --control-h: 2.25rem;
@@ -127,14 +127,12 @@
     --info-bg: #11303c;
     --overlay: rgb(0 0 0 / 60%);
     --overlay-over-bg: #060708;
-    --brand-a: #4f84f5;
-    --brand-b: #2f63e0;
-    --glow: transparent;
-    --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
+    --brand: #4f84f5;
+    --viz-1: #5b8cf5;
+    --viz-2: #d95926;
+    --viz-3: #199e70;
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px -2px rgb(0 0 0 / 35%);
-    --shadow-md: 0 6px 20px -6px rgb(0 0 0 / 60%), 0 1px 3px rgb(0 0 0 / 40%);
     --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 70%), 0 4px 12px rgb(0 0 0 / 40%);
-    --edge-light: 0 0 0 0 transparent;
     color-scheme: dark;
   }
 }
@@ -167,14 +165,12 @@
   --info-bg: #11303c;
   --overlay: rgb(0 0 0 / 60%);
   --overlay-over-bg: #060708;
-  --brand-a: #4f84f5;
-  --brand-b: #2f63e0;
-  --glow: transparent;
-  --shadow-xs: 0 1px 2px rgb(0 0 0 / 40%);
+  --brand: #4f84f5;
+  --viz-1: #5b8cf5;
+  --viz-2: #d95926;
+  --viz-3: #199e70;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px -2px rgb(0 0 0 / 35%);
-  --shadow-md: 0 6px 20px -6px rgb(0 0 0 / 60%), 0 1px 3px rgb(0 0 0 / 40%);
   --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 70%), 0 4px 12px rgb(0 0 0 / 40%);
-  --edge-light: 0 0 0 0 transparent;
   color-scheme: dark;
 }
 

@@ -1,31 +1,13 @@
-/* Series colors: the brand blue first, then orange and teal, stepped per mode and checked
-   with the dataviz palette validator (lightness band, chroma, CVD and normal-vision separation,
-   3:1 on the card surface) in both modes. Fixed per entity, never by rank; a line chart's
-   series differ by dash pattern too. */
+/* Series colors are the --viz-1..3 tokens in styles.css (checked with the dataviz palette
+   validator: lightness band, chroma, CVD and normal-vision separation, 3:1 on the card surface,
+   both modes). Fixed per entity, never by rank; a line chart's series differ by dash pattern too. */
 .chart {
-  --viz-1: #2f63e0;
-  --viz-2: #e8663a;
-  --viz-3: #12a37a;
   /* The quiet series behind the others (items checked, errors): still a step off the card. The
      border colour it used was all but gone on the dark card, legend swatch included. */
   --viz-context: color-mix(in srgb, var(--text-muted) 55%, var(--surface));
   display: grid;
   gap: var(--sp-2);
   min-width: 0;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .chart {
-    --viz-1: #5b8cf5;
-    --viz-2: #d95926;
-    --viz-3: #199e70;
-  }
-}
-
-:root[data-theme="dark"] .chart {
-  --viz-1: #5b8cf5;
-  --viz-2: #d95926;
-  --viz-3: #199e70;
 }
 
 .s1 {
@@ -116,7 +98,7 @@
 
 .tick {
   fill: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-family: var(--font);
 }
 

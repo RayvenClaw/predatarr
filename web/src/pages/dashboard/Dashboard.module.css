@@ -148,7 +148,7 @@
   height: 1.75rem;
   padding: 0;
   border: 0;
-  border-radius: 0 0 var(--radius-lg) 0;
+  border-radius: 0 0 var(--radius) 0;
   background: linear-gradient(
     135deg,
     transparent 50%,

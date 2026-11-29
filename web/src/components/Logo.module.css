@@ -5,24 +5,21 @@
 }
 
 .mark {
+  color: #fff;
   width: 1.75rem;
   height: 1.75rem;
   flex: none;
-  border-radius: 7px;
+  border-radius: var(--radius);
 }
 
 .logo[data-size="lg"] .mark {
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: 10px;
+  border-radius: var(--radius);
 }
 
-.from {
-  stop-color: var(--brand-a);
-}
-
-.to {
-  stop-color: var(--brand-b);
+.tile {
+  fill: var(--brand);
 }
 
 .name {

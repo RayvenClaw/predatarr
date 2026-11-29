@@ -343,9 +343,9 @@ describe("indexer statistics page", () => {
     const nzbs = within(first)
       .getAllByRole("cell")
       .map((c) => c.textContent);
-    // The state chip carries its glyph, as on the indexer list.
+    // The state chip draws its icon beside the word, as on the indexer list.
     expect(nzbs).toEqual([
-      "✓Working",
+      "Working",
       "30",
       "90%",
       "640 ms",
@@ -359,7 +359,7 @@ describe("indexer statistics page", () => {
     const tracker = within(second)
       .getAllByRole("cell")
       .map((c) => c.textContent);
-    expect(tracker).toEqual(["!Backing off", "0", "—", "—", "—", "—", "0", "—", "—", "—"]);
+    expect(tracker).toEqual(["Backing off", "0", "—", "—", "—", "—", "0", "—", "—", "—"]);
     const tiles = screen.getByRole("list", { name: "Indexer totals" });
     expect(within(tiles).getByText("3 failed (10%).")).toBeTruthy();
     expect(api.calls.find((c) => c.path === "/indexers/stats")?.url.searchParams.get("days")).toBe(
@@ -467,7 +467,7 @@ describe("indexer statistics page", () => {
     renderPage(<StatsPage />, { path: "/indexers/stats?indexer=3" });
     const status = await screen.findByRole("region", { name: "Indexer status" });
     const chip = within(status).getByText("Off");
-    expect(chip.querySelector("[aria-hidden='true']")?.textContent).toBe("–");
+    expect(chip.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   });
 
   it("tells the response time lines apart without colour", async () => {

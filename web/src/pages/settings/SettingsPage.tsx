@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoadMore } from "../../components/LoadMore";
 import {
@@ -514,7 +515,7 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
           disabled={create.isPending}
           onClick={requestClose}
         >
-          ✕
+          <X size={16} aria-hidden="true" />
         </Button>
       </div>
       {created ? (

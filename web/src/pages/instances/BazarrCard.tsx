@@ -1,3 +1,4 @@
+import { SecretInput } from "../../components/SecretInput";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap } from "../../api/client";
@@ -192,14 +193,10 @@ function BazarrForm({
           error={serverKeyError ?? (touched ? keyError : undefined)}
         >
           {(p) => (
-            <input
+            <SecretInput
               {...p}
               ref={keyInput}
-              className={ui.input}
               name="bazarr_api_key"
-              type="password"
-              autoComplete="new-password"
-              spellCheck={false}
               maxLength={KEY_MAX}
               value={draft.key}
               onChange={(e) => set({ key: e.target.value })}

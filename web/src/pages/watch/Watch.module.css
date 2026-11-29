@@ -1,55 +1,3 @@
-.phases {
-  list-style: none;
-  margin: 0 0 var(--sp-3);
-  padding: 0;
-  display: grid;
-  gap: var(--sp-1);
-  color: var(--text-muted);
-}
-
-.phases li {
-  display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
-  gap: var(--sp-1);
-  align-items: baseline;
-}
-
-/* The marks differ in width (✓ · … ✕): centred in their column they line up. */
-.phases li > :first-child {
-  justify-self: center;
-}
-
-.phases li[data-state="now"] {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.phases li[data-state="done"] {
-  color: var(--text-muted);
-}
-
-.phases li[data-state="failed"] {
-  color: var(--danger);
-  font-weight: 600;
-}
-
-/* What a step is doing or found, on its own line under the step. */
-.stepDetail {
-  display: block;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  font-weight: 400;
-  overflow-wrap: anywhere;
-}
-
-.stepTime {
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  font-family: var(--mono);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-
 /* Padded at the sides like a card, so the text of the boxes and cards stacked on this page
    starts at one edge. */
 .panel {
@@ -142,7 +90,7 @@
   aspect-ratio: 16 / 9;
   max-height: 80vh;
   background: #000;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   --media-accent-color: var(--accent);
   /* A flat tint instead of the skin's blur: over a playing video a browser's GPU compositor left
      stretches of the control bar unblurred, with hard edges through it. */
@@ -651,7 +599,7 @@ dialog .password {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.25rem;
-  border-radius: 0.75rem;
+  border-radius: var(--radius);
   /* Denser than the skin's short menus: lines of text over a moving film. */
   background: rgb(18 18 20 / 0.95);
   color: var(--media-popover-foreground, #fff);
@@ -726,7 +674,7 @@ dialog .password {
 
 .barGroupName {
   padding: 0.25rem 0.5rem 0.125rem;
-  font-size: 0.6875rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;

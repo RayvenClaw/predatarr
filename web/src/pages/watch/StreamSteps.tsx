@@ -8,25 +8,11 @@ import {
   NO_VALUE,
   plural,
 } from "../../lib/format";
+import { Stepper } from "../../components/Stepper";
 import { audioLabel, videoFamily } from "./codec";
-import { containerName, packingText, stepsOf, stuckNote, type Browser, type Step } from "./steps";
+import { containerName, packingText, stepsOf, stuckNote, type Browser } from "./steps";
 import type { StreamInfo } from "./stream";
 import s from "./Watch.module.css";
-
-const MARK = { done: "✓", now: "…", next: "·", failed: "✕" } as const;
-
-function StepRow({ step }: { step: Step }) {
-  return (
-    <li aria-current={step.state === "now" ? "step" : undefined} data-state={step.state}>
-      <span aria-hidden="true">{MARK[step.state]}</span>
-      <span>
-        {step.label}
-        {step.detail && <span className={s.stepDetail}>{step.detail}</span>}
-      </span>
-      {step.ms !== null && <span className={s.stepTime}>{formatMs(step.ms)}</span>}
-    </li>
-  );
-}
 
 export function StreamSteps({
   info,
@@ -40,11 +26,16 @@ export function StreamSteps({
   const note = stuckNote(info, browser.canPlay);
   return (
     <>
-      <ol className={s.phases} aria-label="Getting the stream ready">
-        {stepsOf(info, { library, browser }).map((step) => (
-          <StepRow key={step.key} step={step} />
-        ))}
-      </ol>
+      <Stepper
+        label="Getting the stream ready"
+        steps={stepsOf(info, { library, browser }).map((step) => ({
+          key: step.key,
+          label: step.label,
+          state: step.state,
+          detail: step.detail ?? undefined,
+          time: step.ms !== null ? formatMs(step.ms) : undefined,
+        }))}
+      />
       {note && (
         <p role="status" className={s.banner}>
           {note}

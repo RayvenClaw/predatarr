@@ -30,7 +30,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
 }
 
@@ -172,5 +172,12 @@
     top: calc(var(--sp-2) + env(safe-area-inset-top, 0px));
     width: calc(100% - 1rem);
     max-height: calc(100dvh - 2 * var(--sp-2));
+  }
+}
+
+/* Laptop screens: the sidebar's Go to button gives its height to the page links below it. */
+@media (min-width: 768px) and (max-height: 900px) {
+  .trigger {
+    min-height: var(--control-h-sm);
   }
 }

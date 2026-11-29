@@ -39,7 +39,7 @@
   /* A card of its own, as the folder list beside it: bare rows read as an unfinished page. */
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
 }
 
 .listWrap tbody tr:last-child > * {
@@ -177,7 +177,7 @@
   padding: var(--sp-3);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
 }
 
 .sideHead {

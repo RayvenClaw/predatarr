@@ -89,7 +89,10 @@ export function synth(
     if (depth > 9) return {};
     const out: Record<string, unknown> = {};
     const props = (s.properties ?? {}) as Record<string, Schema>;
-    for (const [k, v] of Object.entries(props)) out[k] = synth(v, k, i, depth + 1, seen);
+    // A page's cursor is null: a synthesized one always pointed at one more page, and a list that
+    // loads the next page by itself (Findings) then asked for it without end.
+    for (const [k, v] of Object.entries(props))
+      out[k] = /cursor$/.test(k) ? null : synth(v, k, i, depth + 1, seen);
     if (
       s.additionalProperties &&
       typeof s.additionalProperties === "object" &&

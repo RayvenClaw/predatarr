@@ -1,3 +1,4 @@
+import { RelatedPages } from "../../components/RelatedPages";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { LoadMore } from "../../components/LoadMore";
 import { InstanceSelect } from "../../components/InstanceSelect";
@@ -160,6 +161,7 @@ export function ActivityPage() {
         title="Activity"
         description="Every search and rescan predatarr sent, newest first."
       />
+      <RelatedPages current="/activity" />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <label className={ui.inline}>
           <span>Instance</span>

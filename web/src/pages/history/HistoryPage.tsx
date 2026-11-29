@@ -1,3 +1,4 @@
+import { RelatedPages } from "../../components/RelatedPages";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { InstanceSelect } from "../../components/InstanceSelect";
 import { useEffect, useState } from "react";
@@ -253,6 +254,7 @@ export function HistoryPage() {
         title="History"
         description="How findings, hunts and downloads changed over time. Days and hours are UTC."
       />
+      <RelatedPages current="/history" />
       <div className={ui.toolbar} role="toolbar" aria-label="Filters">
         <Segmented
           label="Resolution"

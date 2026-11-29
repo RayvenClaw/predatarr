@@ -1,3 +1,5 @@
+import { SecretInput } from "../../components/SecretInput";
+import { ConnectionFailure } from "../../components/ConnectionFailure";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, unwrap, type Schemas } from "../../api/client";
@@ -289,14 +291,10 @@ export function InstanceForm({
           error={keyError}
         >
           {(p) => (
-            <input
+            <SecretInput
               {...p}
               ref={keyInput}
-              className={ui.input}
               name="api_key"
-              type="password"
-              autoComplete="new-password"
-              spellCheck={false}
               maxLength={KEY_MAX}
               value={draft.api_key}
               onChange={(e) => set("api_key", e.target.value)}
@@ -331,10 +329,10 @@ export function InstanceForm({
           </Chip>
         )}
         {test.data && !test.data.ok && (
-          <Alert tone="danger" icon="✕">
-            <strong>Connection failed</strong>
-            <span>{test.data.message ?? testErrorText(test.data.code)}</span>
-          </Alert>
+          <ConnectionFailure
+            text={test.data.message ?? testErrorText(test.data.code)}
+            code={test.data.code}
+          />
         )}
         <ErrorText error={test.error} />
       </div>

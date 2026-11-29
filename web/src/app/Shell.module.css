@@ -164,7 +164,7 @@
   gap: var(--sp-1);
   padding: var(--sp-2);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: var(--surface);
 }
 
@@ -278,8 +278,8 @@
 /* Laptop screens (768–900 px tall): every page in the sidebar fits without scrolling it. */
 @media (min-width: 768px) and (max-height: 900px) {
   .sidebar {
-    gap: var(--sp-2);
-    padding-block: var(--sp-3) var(--sp-2);
+    gap: var(--sp-1);
+    padding-block: var(--sp-2) var(--sp-2);
   }
 
   .brand {
@@ -310,6 +310,15 @@
   .user {
     padding: var(--sp-1) var(--sp-2);
     gap: 0;
+  }
+
+  .userName {
+    padding-bottom: 0;
+  }
+
+  .avatar {
+    width: 1.5rem;
+    height: 1.5rem;
   }
 }
 
@@ -387,7 +396,7 @@
     border: 0;
     background: none;
     color: var(--text-muted);
-    font-size: 0.6875rem;
+    font-size: var(--fs-xs);
     font-weight: 500;
     line-height: 1.2;
     text-decoration: none;
@@ -454,7 +463,7 @@
 }
 
 .live > :first-child {
-  font-size: 0.6rem;
+  font-size: var(--fs-xs);
 }
 
 .liveOn > :first-child {
@@ -510,4 +519,63 @@
   .moreToggle {
     min-height: 2.75rem;
   }
+}
+
+/* The connection line above the user box: tone in the icon and the text, a hairline frame. */
+.connections {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+
+.connections:hover {
+  background: var(--surface-hover);
+}
+
+.connections svg {
+  flex: none;
+}
+
+.connections-ok svg {
+  color: var(--ok);
+}
+
+.connections-warn svg {
+  color: var(--warn);
+}
+
+.connections-danger svg {
+  color: var(--danger);
+}
+
+.connections-neutral svg {
+  color: var(--neutral);
+}
+
+/* The brand with the connection icon at the end of its row. */
+.brandRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: var(--sp-2);
+}
+
+.connectionsCompact {
+  margin-top: 0;
+  padding: var(--sp-1);
+  border-color: transparent;
+  background: none;
+}
+
+.connectionsCompact:hover,
+.connectionsCompact:focus-visible {
+  border-color: var(--border);
 }

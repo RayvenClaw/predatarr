@@ -4,11 +4,8 @@
   flex: none;
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: 10px;
-  color: #ffffff;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 22%),
-    0 2px 6px -2px rgb(0 0 0 / 25%);
+  border-radius: var(--radius);
+  color: #fff;
 }
 
 .mark svg {
@@ -16,11 +13,11 @@
   height: 1.15rem;
 }
 
-/* The apps' own colours: Radarr's amber, Sonarr's sky blue. */
+/* The apps' own colours: Radarr's amber, Sonarr's blue, flat. */
 .mark[data-kind="radarr"] {
-  background: linear-gradient(135deg, #f5b331, #e08a12);
+  background: var(--kind-radarr);
 }
 
 .mark[data-kind="sonarr"] {
-  background: linear-gradient(135deg, #38bdf8, #2477d9);
+  background: var(--kind-sonarr);
 }

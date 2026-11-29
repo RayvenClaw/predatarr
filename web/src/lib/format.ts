@@ -366,6 +366,23 @@ export const SYNC_ERROR_LABEL: Record<string, string> = {
   internal: "An internal error stopped this. See the Logs page.",
 };
 
+/** What to try for a failure code from a connection test or a sync; none for a code with no cure. */
+export const CONNECTION_FIX: Record<string, string> = {
+  instance_unreachable:
+    "Check the address and port, that the *arr is running, and the certificate if the address starts with https. From inside Docker, use the container's name, not localhost.",
+  instance_auth_failed: "Copy the key again from Settings → General → API Key in the *arr.",
+  instance_redirected:
+    "Use the address the redirect leads to, often the https one or one with the URL base.",
+  instance_error:
+    "Check that the address includes the *arr's URL base (Settings → General → URL Base), and read the *arr's own log.",
+  instance_invalid_response:
+    "The address may lead to something other than the *arr, such as a proxy's page. Open it in a browser to see.",
+  unsupported_version: "Update the *arr, then test again.",
+};
+
+export const connectionFix = (code: string | null | undefined) =>
+  code ? CONNECTION_FIX[code] : undefined;
+
 export function syncErrorText(code: string | null | undefined): string {
   if (!code) return "The last sync failed.";
   return SYNC_ERROR_LABEL[code] ?? `The last sync failed (${code}).`;

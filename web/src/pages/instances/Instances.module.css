@@ -53,7 +53,7 @@
 
 .group {
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: var(--surface);
   padding: var(--sp-4);
   margin: 0;
@@ -127,7 +127,7 @@
   padding: var(--sp-3) var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
   z-index: 5;
 }

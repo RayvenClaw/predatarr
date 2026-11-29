@@ -1,24 +1,7 @@
 /* The first three series colors of TimeChart.module.css, and like there a dash pattern too. */
 .spark {
-  --viz-1: #2f63e0;
-  --viz-2: #e8663a;
-  --viz-3: #12a37a;
   flex: none;
   overflow: visible;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .spark {
-    --viz-1: #5b8cf5;
-    --viz-2: #d95926;
-    --viz-3: #199e70;
-  }
-}
-
-:root[data-theme="dark"] .spark {
-  --viz-1: #5b8cf5;
-  --viz-2: #d95926;
-  --viz-3: #199e70;
 }
 
 /* 2px: at 1.5 the dashed and dotted series all but vanished on the dark card. */

@@ -12,7 +12,7 @@
   padding: var(--sp-3) var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
   /* Load more adds up: the browser lays out only those near the view. */
   content-visibility: auto;

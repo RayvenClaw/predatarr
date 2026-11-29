@@ -54,7 +54,7 @@
 
 .card:hover .coverBox {
   transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .card:focus-visible .coverBox {
@@ -160,7 +160,7 @@
   /* Its own width decides the layout: beside the sidebar a tablet leaves it phone-narrow. */
   container-type: inline-size;
   overflow: hidden;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
@@ -191,7 +191,7 @@
   object-fit: cover;
   border-radius: var(--radius);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-sm);
 }
 
 .heroText {
@@ -337,7 +337,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: var(--shadow-xs);
+  box-shadow: none;
 }
 
 .season > summary {
@@ -504,7 +504,7 @@
 .formatBar {
   display: block;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background: var(--surface-2);
   overflow: hidden;
 }

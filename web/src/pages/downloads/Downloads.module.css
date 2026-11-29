@@ -33,7 +33,7 @@
   padding: var(--sp-3) var(--sp-4);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
   /* Up to 250 cards per load: the ones off screen skip layout and paint. */
   content-visibility: auto;
@@ -275,7 +275,7 @@
   padding: var(--sp-2) var(--sp-3);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
 }
 
 /* A finger needs a bigger target than the native box. */

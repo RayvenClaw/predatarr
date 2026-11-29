@@ -1,3 +1,4 @@
+import { SecretInput } from "../../components/SecretInput";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
@@ -378,13 +379,9 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
               error={show("password")}
             >
               {(p) => (
-                <input
+                <SecretInput
                   {...p}
-                  className={ui.input}
-                  type="password"
                   name="proxy_password"
-                  autoComplete="new-password"
-                  spellCheck={false}
                   placeholder={editing?.has_password ? "unchanged" : ""}
                   value={draft.password}
                   onChange={(ev) => set({ password: ev.target.value })}
