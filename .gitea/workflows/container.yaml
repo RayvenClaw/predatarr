@@ -83,10 +83,14 @@ jobs:
       # `tar -m` stamps every file with the extraction time. With the commit
       # time from git archive, an older tag built after a newer one would look
       # up to date to cargo, which would then reuse the newer build.
+      # The tests keep their databases under /tmp and make thousands of small commits, which a
+      # runner with a slow disk turns into minutes of syncing. In memory, a sync costs nothing; the
+      # build output stays in the /target volume.
       - name: clippy, tests
         run: |
           git archive HEAD | docker run --rm -i \
             --cap-drop ALL --security-opt no-new-privileges $RUST_CACHE \
+            --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=2g \
             predatarr-dev:ci-${{ gitea.run_id }} \
             sh -euc 'mkdir /tmp/src && tar -x -m -C /tmp/src && cd /tmp/src && sh docker/check-rust.sh build'
       # The test executables are ~20 GB and relinked by every run anyway (the crate changes with

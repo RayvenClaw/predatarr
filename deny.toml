@@ -12,6 +12,13 @@ ignore = [
     # directory): restore copies a snapshot alone and deletes `-wal`/`-shm` first, and snapshots
     # are read `immutable`, which ignores a WAL (src/db/snapshot.rs). Drop this once sqlx takes 0.39.
     { id = "RUSTSEC-2026-0459", reason = "no upgrade path in sqlx 0.9.0; predatarr opens only its own WAL" },
+    # curve25519-dalek 4.1.3 computes wrong scalar multiplications on its AVX-512 backend, which a
+    # 4.0-4.1 build gets only on nightly rustc with avx512ifma+avx512vl present at run time. The fix
+    # (>= 5.1.0) cannot be had: boringtun 0.7.1 -> x25519-dalek 2.0.1 requires curve25519-dalek 4,
+    # and only x-only X25519 is used here, which the advisory names as unaffected. predatarr builds
+    # on stable (no nightly, no target-cpu flags), so the backend is never compiled in. Drop this
+    # once boringtun takes x25519-dalek 3 / curve25519-dalek >= 5.1.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend needs nightly; stable build, X25519-only use; boringtun pins dalek 4" },
 ]
 
 [licenses]

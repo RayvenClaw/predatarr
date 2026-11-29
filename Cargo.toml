@@ -59,6 +59,11 @@ http-body-util = "0.1"
 proptest = { version = "1", default-features = false, features = ["std"] }
 wiremock = "0.6"
 
+# Line tables keep file:line in panics and backtraces. Full debug info only fed a debugger nobody
+# attaches inside the containers, and made each of the ~120 test executables much slower to link.
+[profile.dev]
+debug = "line-tables-only"
+
 # Password hashing is far too slow unoptimised; tests hash dozens of times.
 [profile.dev.package.argon2]
 opt-level = 3

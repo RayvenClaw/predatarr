@@ -1,7 +1,7 @@
 // Fails when the built GUI outgrows its size budget (scripts/bundle-budget.json), so a heavy
 // dependency or an accidental import into the entry chunk shows up in the gate, not as a slow first
 // load. Sizes are gzip, what the browser downloads. Node's own zlib only, no dependency. Runs after
-// `vite build` (`pnpm run budget`):
+// `vite build` (`pnpm run budget`, which leaves the type check to `pnpm run typecheck`):
 //
 //   node scripts/bundle-budget.mjs dist scripts/bundle-budget.json
 

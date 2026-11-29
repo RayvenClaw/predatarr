@@ -10,7 +10,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint && oxfmt --check",
-    "budget": "pnpm run build && node scripts/bundle-budget.mjs dist scripts/bundle-budget.json"
+    "budget": "vite build && node scripts/bundle-budget.mjs dist scripts/bundle-budget.json"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.0",

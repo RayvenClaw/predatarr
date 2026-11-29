@@ -9,6 +9,11 @@ use predatarr::testutil::tempdir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_predatarr");
 
+/// How long a test waits for `serve` to answer its healthcheck. A fresh database runs a VACUUM and
+/// every migration first; on a loaded CI runner with a slow disk that took about 20 s, while the
+/// tests run beside each other. The wait ends as soon as the server answers.
+const STARTUP: Duration = Duration::from_secs(90);
+
 fn run(args: &[&str], envs: &[(&str, &Path)], stdin: &str) -> Output {
     let mut child = Command::new(BIN)
         .args(args)
@@ -139,7 +144,7 @@ async fn serve_bootstraps_the_admin_and_passes_healthcheck() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + STARTUP;
     let healthy = loop {
         if run(&["healthcheck"], &env, "").status.success() {
             break true;
@@ -202,7 +207,7 @@ fn plain_request_to_tls_server(extra: &[(&str, &str)], path: &str) -> Vec<u8> {
         .spawn()
         .unwrap();
     let healthcheck_env: Vec<(&str, &Path)> = env.to_vec();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + STARTUP;
     let healthy = loop {
         if run(&["healthcheck"], &healthcheck_env, "").status.success() {
             break true;
@@ -212,14 +217,18 @@ fn plain_request_to_tls_server(extra: &[(&str, &str)], path: &str) -> Vec<u8> {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    if !healthy {
+        server.kill().unwrap();
+        let out = server.wait_with_output().unwrap();
+        panic!("server never became healthy over TLS: {}", String::from_utf8_lossy(&out.stderr));
+    }
     let mut plain = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
     plain.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     plain.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
     let mut reply = Vec::new();
     let _ = plain.read_to_end(&mut reply);
     server.kill().unwrap();
-    let out = server.wait_with_output().unwrap();
-    assert!(healthy, "server never became healthy over TLS: {}", String::from_utf8_lossy(&out.stderr));
+    server.wait().unwrap();
     reply
 }
 
@@ -306,7 +315,7 @@ async fn serve_takes_secrets_from_env_and_generates_its_own_certificate() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + STARTUP;
     let healthy = loop {
         if run(&["healthcheck"], &env, "").status.success() {
             break true;
