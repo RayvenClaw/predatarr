@@ -72,7 +72,7 @@ const SONARR: &[(i64, Lang)] = &[
     (-2, ORIGINAL),
 ];
 
-/// Radarr 6.4's `Language` ids.
+/// Radarr 7.0's `Language` ids (6.4's, and Irish).
 const RADARR: &[(i64, Lang)] = &[
     (0, UNKNOWN),
     (1, "English"),
@@ -132,6 +132,7 @@ const RADARR: &[(i64, Lang)] = &[
     (55, "Romansh"),
     (56, "Mongolian"),
     (57, "Georgian"),
+    (58, "Irish"),
     (-1, ANY),
     (-2, ORIGINAL),
 ];
@@ -278,6 +279,7 @@ const GROUPS: &[(&str, Lang)] = &[
     ("romansh", "Romansh"),
     ("mongolian", "Mongolian"),
     ("georgian", "Georgian"),
+    ("irish", "Irish"),
     ("original", ORIGINAL),
 ];
 
@@ -327,7 +329,7 @@ static RADARR_PARSER: LazyLock<Parser> = LazyLock::new(|| Parser {
         r"(?<ukrainian>(?:(?:\dx)?UKR))|(?<spanish>\b(?:español|castellano)\b)|(?<catalan>\b(?:catalan?|catalán|català)\b)|",
         r"(?<latvian>\b(?:lat|lav|lv)\b)|(?<telugu>\btel\b)|(?<vietnamese>\bVIE\b)|(?<japanese>\bJAP\b)|(?<korean>\bKOR\b)|",
         r"(?<urdu>\burdu\b)|(?<romansh>\b(?:romansh|rumantsch|romansch)\b)|(?<mongolian>\b(?:mongolian|khalkha)\b)|",
-        r"(?<georgian>\b(?:georgian|geo|ka|kat)\b)|(?<original>\b(?:orig|original)\b)"
+        r"(?<georgian>\b(?:georgian|geo|ka|kat)\b)|(?<irish>\b(?:irish|gaeilge)\b)|(?<original>\b(?:orig|original)\b)"
     )),
     groups: GROUPS,
 });
@@ -507,7 +509,7 @@ fn readings(i: &Inputs<'_>) -> Vec<String> {
 
 static EPISODE_MARK: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"(?i)(?:\bS\d{1,4}(?:[-_. ]?E\d{1,4})+|\b\d{1,2}x\d{2,4}(?:[-_.]\d{1,2}x\d{2,4})*|\bS\d{1,4}\b|\s-\s\d{1,4}(?:v\d)?\b)",
+        r"(?i)(?:\bS\d{1,4}(?:[-_. ]?E\d{1,4})+|\b\d{1,2}x\d{2,4}(?:[-_.]\d{1,2}x\d{2,4})*|\bS\d{1,4}\b|\s-\s\d{1,4}(?:v\d)?\b|[\s._]-[\s._]\d{2,4}(?:v\d)?(?:\b|(?=_)))",
     )
 });
 
@@ -768,6 +770,39 @@ mod tests {
         assert_eq!(decide_why(&i), Err(Unsure::EpisodeTitles));
         assert_eq!(episode_end("[SubsPlease] Frieren - 12 (1080p) [A1B2C3D4]"), Some(25));
         assert_eq!(episode_end("Show.Name.1080p"), None);
+    }
+
+    #[test]
+    fn radarr_7_reads_irish_as_a_word() {
+        // Radarr 7.0.3 (probe round 6): `irish` and `gaeilge` as words; not `GLE`, `Irishman` or a group.
+        let en = MediaFacts { title: "Dune Part Two".into(), year: Some(2024), original: Some("English") };
+        let r = |t| decide(&inputs(ArrKind::Radarr, t, Some(&en)));
+        assert_eq!(r("Dune.Part.Two.2024.Irish.1080p.WEB.h264-GRP"), Some(vec!["Irish"]));
+        assert_eq!(r("Dune.Part.Two.2024.GAEILGE.1080p.WEB.h264-GRP"), Some(vec!["Irish"]));
+        assert_eq!(r("Dune.Part.Two.2024.Irish-Gaelic.1080p.WEB.h264-GRP"), Some(vec!["Irish"]));
+        assert_eq!(r("Dune.Part.Two.2024.Irish.German.1080p.WEB.h264-GRP"), Some(vec!["Irish", "German"]));
+        assert_eq!(r("Dune.Part.Two.2024.Irishman.1080p.WEB.h264-GRP"), Some(vec!["English"]));
+        assert_eq!(r("Dune.Part.Two.2024.GLE.1080p.WEB.h264-GRP"), Some(vec!["English"]));
+        assert_eq!(by_name(ArrKind::Radarr, "irish"), Some("Irish"));
+        assert_eq!(by_name(ArrKind::Sonarr, "Irish"), None, "Sonarr 4.0.20 has no Irish");
+    }
+
+    #[test]
+    fn an_absolute_number_between_dots_or_underscores_is_an_episode() {
+        // Sonarr 4.0.20 (probe round 6): `Show.-.05.German` reads German after the number, a language
+        // word before it or between underscores is not read, and a single digit is no episode.
+        let en = MediaFacts { title: "Show".into(), year: None, original: Some("English") };
+        let s = |t| decide(&inputs(ArrKind::Sonarr, t, Some(&en)));
+        assert_eq!(s("Show.-.05.German.1080p.WEB.h264-GRP"), Some(vec!["German"]));
+        assert_eq!(s("Show.-.05v2.German.1080p.WEB.h264-GRP"), Some(vec!["German"]));
+        assert_eq!(s("Show.-.105.German.1080p.WEB.h264-GRP"), Some(vec!["German"]));
+        assert_eq!(s("Show.-.05.-.German.1080p.WEB.h264-GRP"), Some(vec!["German"]));
+        assert_eq!(s("[Group].Show.-.05.[German][1080p]"), Some(vec!["German"]));
+        // the two readings (whole title, from the number) disagree about a word before it: unknown
+        assert_eq!(s("Show.German.-.05.1080p.WEB.h264-GRP"), None);
+        assert_eq!(s("Show_-_05_German_1080p_WEB_h264-GRP"), Some(vec!["English"]));
+        assert_eq!(s("Show.-.5.German.1080p.WEB.h264-GRP"), None);
+        assert_eq!(episode_end("Show.-.05.1920x1080.HEVC2.AAC"), Some(9));
     }
 
     #[test]

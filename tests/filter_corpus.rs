@@ -1,4 +1,4 @@
-//! The release filter's parser and custom-format engine against what the real Radarr 6.4.4 and
+//! The release filter's parser and custom-format engine against what the real Radarr 7.0.3 and
 //! Sonarr 4.0.20 said about the same titles (docs/specs/release-filter.md §11). Recorded by
 //! `docs/specs/release-filter-probe/probe.sh` into `tests/fixtures/filter-corpus.json`.
 //!

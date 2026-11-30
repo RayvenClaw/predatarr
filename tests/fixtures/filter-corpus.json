@@ -5591,6 +5591,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -5988,6 +5994,12 @@
           "name": "Indonesian",
           "order": 0,
           "value": 44
+         },
+         {
+          "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
          },
          {
           "dividerAfter": false,
@@ -6391,6 +6403,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -6788,6 +6806,12 @@
           "name": "Indonesian",
           "order": 0,
           "value": 44
+         },
+         {
+          "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
          },
          {
           "dividerAfter": false,
@@ -7191,6 +7215,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -7588,6 +7618,12 @@
           "name": "Indonesian",
           "order": 0,
           "value": 44
+         },
+         {
+          "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
          },
          {
           "dividerAfter": false,
@@ -7991,6 +8027,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -8388,6 +8430,12 @@
           "name": "Indonesian",
           "order": 0,
           "value": 44
+         },
+         {
+          "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
          },
          {
           "dividerAfter": false,
@@ -8791,6 +8839,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -9191,6 +9245,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -9581,6 +9641,12 @@
           "name": "Indonesian",
           "order": 0,
           "value": 44
+         },
+         {
+          "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
          },
          {
           "dividerAfter": false,
@@ -9984,6 +10050,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -10374,6 +10446,12 @@
           "name": "Indonesian",
           "order": 0,
           "value": 44
+         },
+         {
+          "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
          },
          {
           "dividerAfter": false,
@@ -10774,6 +10852,12 @@
           "name": "Indonesian",
           "order": 0,
           "value": 44
+         },
+         {
+          "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
          },
          {
           "dividerAfter": false,
@@ -12194,6 +12278,12 @@
          },
          {
           "dividerAfter": false,
+          "name": "Irish",
+          "order": 0,
+          "value": 58
+         },
+         {
+          "dividerAfter": false,
           "name": "Italian",
           "order": 0,
           "value": 5
@@ -12599,6 +12689,7 @@
     "hungarian": 22,
     "icelandic": 9,
     "indonesian": 44,
+    "irish": 58,
     "italian": 5,
     "japanese": 8,
     "kannada": 49,
@@ -89349,6 +89440,1558 @@
     "edition": "",
     "formats": [
      5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.1080p.WEB.German.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05.1080p.WEB.German.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     28,
+     31,
+     32,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German",
+     "Original"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German",
+     "Original"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.GERMAN.DL.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05.GERMAN.DL.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     23,
+     27,
+     28,
+     29,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "French"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "French"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.French.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05.French.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.MULTi.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05.MULTi.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.1920x1080.HEVC2.AAC",
+    "title": "Dune.Part.Two.2024.-.05.1920x1080.HEVC2.AAC",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Global",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.-.1080p.WEB.HEVC.-NanDesuKa.B-Global",
+    "title": "Dune.Part.Two.2024.-.05.-.1080p.WEB.HEVC.-NanDesuKa.B-Global",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.-.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05.-.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05v2.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05v2.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.105.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.105.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.5.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.5.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.German.-.05.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.German.-.05.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.Subbed.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.-.05.Subbed.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024_-_05_German_1080p_WEB_h264-GRP",
+    "title": "Dune.Part.Two.2024_-_05_German_1080p_WEB_h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024_-_05_1080p_WEB_h264-GRP",
+    "title": "Dune.Part.Two.2024_-_05_1080p_WEB_h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     22,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "English"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "English"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group].A.Movie.2024.-.05.[ESP-ENG][1080p][ABCD1234].mkv-xpost",
+    "title": "[Group].Dune.Part.Two.2024.-.05.[ESP-ENG][1080p][ABCD1234].mkv-xpost",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group].A.Movie.2024.-.05.[German][1080p]",
+    "title": "[Group].Dune.Part.Two.2024.-.05.[German][1080p]",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group]_A.Movie.2024_-_05_[German][1080p]",
+    "title": "[Group]_Dune.Part.Two.2024_-_05_[German][1080p]",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group].A.Movie.2024.-.05.[1080p][ABCD1234]",
+    "title": "[Group].Dune.Part.Two.2024.-.05.[1080p][ABCD1234]",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Season.1.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Season.1.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Season.1.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Season.1.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A Movie (2024) Season 1 German 1080p WEB h264-GRP",
+    "title": "Dune Part Two (2024) Season 1 German 1080p WEB h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05.German",
+    "title": "Dune.Part.Two.2024.-.05.German",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.-.05",
+    "title": "Dune.Part.Two.2024.-.05",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Irish.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Irish.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.IRISH.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.IRISH.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.GLE.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.GLE.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Gaeilge.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Gaeilge.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Irish.DUBBED.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Irish.DUBBED.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.WEB.h264.Irish-GRP",
+    "title": "Dune.Part.Two.2024.1080p.WEB.h264.Irish-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Irish.Subbed.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Irish.Subbed.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Irishman.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Irishman.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.IrishTown.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.IrishTown.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.GAEILGE.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.GAEILGE.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Gaelic.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Gaelic.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Irish-Gaelic.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Irish-Gaelic.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "IrishGRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.WEB.h264-IrishGRP",
+    "title": "Dune.Part.Two.2024.1080p.WEB.h264-IrishGRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Irish",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.1080p.WEB.h264-Irish",
+    "title": "Dune.Part.Two.2024.1080p.WEB.h264-Irish",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish",
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Irish",
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.Irish.German.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.Irish.German.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     32,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German",
+     "Irish"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German",
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.2024.GER.Irish.DL.1080p.WEB.h264-GRP",
+    "title": "Dune.Part.Two.2024.GER.Irish.DL.1080p.WEB.h264-GRP",
+    "year": 2024
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
      21,
      26,
      27,
@@ -122495,9 +124138,1764 @@
     "simple": "A.Movie.1981.iNTERNAL.DVDRip.x264-GRP",
     "title": "Das.Boot.1981.iNTERNAL.DVDRip.x264-GRP",
     "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.05.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.1080p.WEB.German.h264-GRP",
+    "title": "Das.Boot.1981.-.05.1080p.WEB.German.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     25,
+     26,
+     27,
+     28,
+     31,
+     32,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German",
+     "Unknown"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German",
+     "Original"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.GERMAN.DL.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.05.GERMAN.DL.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     23,
+     27,
+     28,
+     29,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "French"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "French"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.French.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.05.French.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.MULTi.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.05.MULTi.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.1920x1080.HEVC2.AAC",
+    "title": "Das.Boot.1981.-.05.1920x1080.HEVC2.AAC",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     2,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Global",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.-.1080p.WEB.HEVC.-NanDesuKa.B-Global",
+    "title": "Das.Boot.1981.-.05.-.1080p.WEB.HEVC.-NanDesuKa.B-Global",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.-.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.05.-.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05v2.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.05v2.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.105.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.105.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.5.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.5.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.German.-.05.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.German.-.05.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.Subbed.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.-.05.Subbed.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981_-_05_German_1080p_WEB_h264-GRP",
+    "title": "Das.Boot.1981_-_05_German_1080p_WEB_h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981_-_05_1080p_WEB_h264-GRP",
+    "title": "Das.Boot.1981_-_05_1080p_WEB_h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     22,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "English"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "English"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group].A.Movie.1981.-.05.[ESP-ENG][1080p][ABCD1234].mkv-xpost",
+    "title": "[Group].Das.Boot.1981.-.05.[ESP-ENG][1080p][ABCD1234].mkv-xpost",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group].A.Movie.1981.-.05.[German][1080p]",
+    "title": "[Group].Das.Boot.1981.-.05.[German][1080p]",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group]_A.Movie.1981_-_05_[German][1080p]",
+    "title": "[Group]_Das.Boot.1981_-_05_[German][1080p]",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "modifier": "none",
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "tv"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "[Group].A.Movie.1981.-.05.[1080p][ABCD1234]",
+    "title": "[Group].Das.Boot.1981.-.05.[1080p][ABCD1234]",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Season.1.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Season.1.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Season.1.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Season.1.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A Movie 1981 Season 1 German 1080p WEB h264-GRP",
+    "title": "Das Boot 1981 Season 1 German 1080p WEB h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05.German",
+    "title": "Das.Boot.1981.-.05.German",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "modifier": "none",
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.-.05",
+    "title": "Das.Boot.1981.-.05",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Irish.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Irish.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.IRISH.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.IRISH.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.GLE.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.GLE.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Gaeilge.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Gaeilge.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Irish.DUBBED.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Irish.DUBBED.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.WEB.h264.Irish-GRP",
+    "title": "Das.Boot.1981.1080p.WEB.h264.Irish-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Irish.Subbed.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Irish.Subbed.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Irishman.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Irishman.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.IrishTown.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.IrishTown.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.GAEILGE.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.GAEILGE.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Gaelic.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Gaelic.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     27,
+     28,
+     29,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Irish-Gaelic.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Irish-Gaelic.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "IrishGRP",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.WEB.h264-IrishGRP",
+    "title": "Das.Boot.1981.1080p.WEB.h264-IrishGRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     31,
+     48,
+     49
+    ],
+    "group": "Irish",
+    "languages": [
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.1080p.WEB.h264-Irish",
+    "title": "Das.Boot.1981.1080p.WEB.h264-Irish",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     28,
+     31,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "Irish",
+     "German"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "Irish",
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.Irish.German.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.Irish.German.1080p.WEB.h264-GRP",
+    "year": 1981
+   },
+   {
+    "edition": "",
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     28,
+     31,
+     32,
+     48,
+     49
+    ],
+    "group": "GRP",
+    "languages": [
+     "German",
+     "Irish"
+    ],
+    "media": {
+     "episodes": [],
+     "original_language": "German",
+     "title": "Das Boot",
+     "year": 1981
+    },
+    "parsed_languages": [
+     "German",
+     "Irish"
+    ],
+    "quality": {
+     "id": 3,
+     "modifier": "none",
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "webdl"
+    },
+    "release_type": null,
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": "A.Movie.1981.GER.Irish.DL.1080p.WEB.h264-GRP",
+    "title": "Das.Boot.1981.GER.Irish.DL.1080p.WEB.h264-GRP",
+    "year": 1981
    }
   ],
-  "version": "6.4.4.10685"
+  "version": "7.0.3.10918"
  },
  "sonarr": {
   "custom_formats": [
@@ -212890,6 +216288,1462 @@
     "edition": null,
     "formats": [
      5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.1080p.WEB.German.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     28,
+     31,
+     32,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German",
+     "Original"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German",
+     "Original"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.GERMAN.DL.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     23,
+     27,
+     28,
+     29,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "French"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "French"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.French.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.MULTi.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.1920x1080.HEVC2.AAC",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Global",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.-.1080p.WEB.HEVC.-NanDesuKa.B-Global",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.-.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05v2.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.105.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [],
+    "group": null,
+    "languages": [],
+    "media": null,
+    "parsed_languages": [],
+    "quality": null,
+    "release_type": null,
+    "revision": null,
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.5.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.German.-.05.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.Subbed.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren_-_05_German_1080p_WEB_h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren_-_05_1080p_WEB_h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     22,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "Spanish",
+     "English"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Spanish",
+     "English"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group].Frieren.-.05.[ESP-ENG][1080p][ABCD1234].mkv-xpost",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group].Frieren.-.05.[German][1080p]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group]_Frieren_-_05_[German][1080p]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group].Frieren.-.05.[1080p][ABCD1234]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     45
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "seasonPack",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.Season.1.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     45
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "seasonPack",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.Season.1.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     45
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "seasonPack",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren Season 1 German 1080p WEB h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 0,
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05.German",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.-.05",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Irish.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.IRISH.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.GLE.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Gaeilge.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Irish.DUBBED.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.WEB.h264.Irish-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Irish.Subbed.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Irishman.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.IrishTown.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.GAEILGE.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Gaelic.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Irish-Gaelic.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "IrishGRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.WEB.h264-IrishGRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Irish",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.1080p.WEB.h264-Irish",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.Irish.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Frieren.S01E05.GER.Irish.DL.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
      25,
      27,
      28,
@@ -240157,6 +245011,1462 @@
     "score": 0,
     "simple": null,
     "title": "Glass.Moth.S01E05.iNTERNAL.DVDRip.x264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.1080p.WEB.German.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     26,
+     27,
+     28,
+     31,
+     32,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German",
+     "Original"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German",
+     "Original"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.GERMAN.DL.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     23,
+     27,
+     28,
+     29,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "French"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "French"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.French.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.MULTi.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.1920x1080.HEVC2.AAC",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     2,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Global",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.-.1080p.WEB.HEVC.-NanDesuKa.B-Global",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.-.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 2
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05v2.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.105.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [],
+    "group": null,
+    "languages": [],
+    "media": null,
+    "parsed_languages": [],
+    "quality": null,
+    "release_type": null,
+    "revision": null,
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.5.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.German.-.05.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.Subbed.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth_-_05_German_1080p_WEB_h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth_-_05_1080p_WEB_h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     22,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "Spanish",
+     "English"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Spanish",
+     "English"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group].Glass.Moth.-.05.[ESP-ENG][1080p][ABCD1234].mkv-xpost",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group].Glass.Moth.-.05.[German][1080p]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group]_Glass.Moth_-_05_[German][1080p]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Group",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 9,
+     "name": "HDTV-1080p",
+     "resolution": 1080,
+     "source": "television"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "[Group].Glass.Moth.-.05.[1080p][ABCD1234]",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     45
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "seasonPack",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.Season.1.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     45
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "seasonPack",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.Season.1.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     45
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "seasonPack",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass Moth Season 1 German 1080p WEB h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 0,
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05.German",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": null,
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 0,
+     "name": "Unknown",
+     "resolution": 0,
+     "source": "unknown"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.-.05",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Irish.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.IRISH.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.GLE.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Gaeilge.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Irish.DUBBED.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.WEB.h264.Irish-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Irish.Subbed.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Irishman.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.IrishTown.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.GAEILGE.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Gaelic.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Irish-Gaelic.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "IrishGRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.WEB.h264-IrishGRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "Irish",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.1080p.WEB.h264-Irish",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     21,
+     27,
+     28,
+     31,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "German"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "German"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.Irish.German.1080p.WEB.h264-GRP",
+    "year": null
+   },
+   {
+    "edition": null,
+    "formats": [
+     5,
+     15,
+     18,
+     25,
+     27,
+     28,
+     29,
+     43
+    ],
+    "group": "GRP",
+    "languages": [
+     "Unknown"
+    ],
+    "media": null,
+    "parsed_languages": [
+     "Unknown"
+    ],
+    "quality": {
+     "id": 3,
+     "name": "WEBDL-1080p",
+     "resolution": 1080,
+     "source": "web"
+    },
+    "release_type": "singleEpisode",
+    "revision": {
+     "isRepack": false,
+     "real": 0,
+     "version": 1
+    },
+    "score": 0,
+    "simple": null,
+    "title": "Glass.Moth.S01E05.GER.Irish.DL.1080p.WEB.h264-GRP",
     "year": null
    }
   ],

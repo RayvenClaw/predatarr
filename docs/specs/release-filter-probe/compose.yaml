@@ -13,7 +13,7 @@ services:
     read_only: true
     tmpfs: ["/tmp:uid=65532,gid=65532"]
   radarr:
-    image: linuxserver/radarr:version-6.4.4.10685@sha256:ea6822c956d26db648b237919f41340318f32e5b7dcc4ba702cf256a0f5f3c12
+    image: linuxserver/radarr:version-7.0.3.10918@sha256:77dff080a4596fc5d13ed3af0753aa34747d7b600b8d7b831b6f5bb9e1cbeb9b
     networks: [probe, egress]
     environment: &arrenv
       PUID: "1000"
