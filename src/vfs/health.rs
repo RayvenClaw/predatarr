@@ -117,37 +117,38 @@ pub async fn still_there<D: Dialer>(
     answers.iter().all(|(has, _)| *has).then_some(ids.len())
 }
 
-/// Checks `targets` against the providers behind `fetcher`.
-pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>]) -> Health {
-    check_with(fetcher, targets, &Progress::default()).await
+/// One question of the check: (file number, part, id or `None` for a part the NZB lacks, is_end).
+type Question<'a> = (usize, u32, Option<&'a str>, bool);
+
+/// The answers to a list of questions, in order.
+type Answers = Vec<(bool, Option<FetchError>)>;
+
+/// What the answers say: the missing and unreachable counts, whether an end of a file is among
+/// them, and the reasons.
+struct Judged {
+    missing: usize,
+    critical: bool,
+    reasons: Vec<String>,
 }
 
-/// [`check`], reporting how far it has come.
-pub async fn check_with<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>], progress: &Progress) -> Health {
-    let mut reasons = Vec::new();
-    let mut critical = false;
-    // (file number, part, id or None for a part the NZB lacks, is_end)
-    let mut questions: Vec<(usize, u32, Option<&str>, bool)> = Vec::new();
-    for (k, t) in targets.iter().enumerate() {
-        let parts = t.layout.parts();
-        for n in sample_parts(parts) {
-            questions.push((k.saturating_add(1), n, t.layout.id(n), n == 1 || n == parts));
-        }
-    }
-    let sampled = questions.len();
-    progress.enter(Stage::Articles, sampled);
-
-    // In chunks, not a buffered stream: a closure over borrowed items makes the future unusable in a
-    // spawned task ("FnOnce is not general enough").
+/// Asks every question, [`PARALLEL`] at a time. In chunks, not a buffered stream: a closure over
+/// borrowed items makes the future unusable in a spawned task ("FnOnce is not general enough").
+async fn ask_all<D: Dialer>(fetcher: &Arc<Fetcher<D>>, questions: &[Question<'_>], progress: &Progress) -> Answers {
+    progress.enter(Stage::Articles, questions.len());
     let ids: Vec<Option<&str>> = questions.iter().map(|q| q.2).collect();
-    let mut answers: Vec<(bool, Option<FetchError>)> = Vec::with_capacity(ids.len());
+    let mut answers: Answers = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(PARALLEL) {
         answers.extend(join_all(chunk.iter().map(|id| ask(fetcher, *id, progress))).await);
     }
+    answers
+}
 
+fn judge(questions: &[Question<'_>], answers: &Answers) -> Judged {
+    let mut reasons = Vec::new();
+    let mut critical = false;
     let mut missing = 0usize;
     let mut unavailable = 0usize;
-    for ((file, part, id, is_end), (has, err)) in questions.iter().zip(&answers) {
+    for ((file, part, id, is_end), (has, err)) in questions.iter().zip(answers) {
         if *has {
             continue;
         }
@@ -174,26 +175,100 @@ pub async fn check_with<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<
         reasons.push(format!("{unavailable} article(s) could not be checked because a provider was unreachable"));
     }
     if missing > 0 {
-        reasons.push(format!("{missing} of {sampled} sampled articles are missing"));
+        reasons.push(format!("{missing} of {} sampled articles are missing", questions.len()));
     }
+    Judged { missing, critical, reasons }
+}
+
+fn verdict_of(j: &Judged, sampled: usize, probe_failed: bool) -> Verdict {
+    if j.critical || j.missing.saturating_mul(10) > sampled {
+        Verdict::Failed
+    } else if j.missing > 0 || probe_failed {
+        Verdict::Degraded
+    } else {
+        Verdict::Ok
+    }
+}
+
+/// Where the [`QUICK_SAMPLE`] spread falls among `total` articles in a row (0-based, sorted).
+fn spread_places(total: u64) -> Vec<u64> {
+    let steps = QUICK_SAMPLE.min(total).saturating_sub(1).max(1);
+    let mut places: Vec<u64> =
+        (0..=steps).map(|i| total.saturating_sub(1).saturating_mul(i).checked_div(steps).unwrap_or(0)).collect();
+    places.dedup();
+    places
+}
+
+/// The parts [`first_look`] asks about for a release of one file of `parts` parts.
+pub fn first_look_parts(parts: u32) -> Vec<u32> {
+    let mut out: Vec<u32> = vec![1, parts];
+    out.extend(spread_places(u64::from(parts)).into_iter().filter_map(|p| u32::try_from(p).ok()?.checked_add(1)));
+    out.retain(|n| *n >= 1 && *n <= parts);
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The first look at a release that has not been played before: both ends of every media file and
+/// a spread of [`QUICK_SAMPLE`] articles over all of them, asked at once, and no download. It
+/// fails what is plainly gone (an end missing, or over a tenth of the spread). The rest of the
+/// sample and the speed come from [`check_with`], which the caller runs after playback has begun.
+pub async fn first_look<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>], progress: &Progress) -> Health {
+    let mut questions: Vec<Question<'_>> = Vec::new();
+    let total = targets.iter().fold(0u64, |n, t| n.saturating_add(u64::from(t.layout.parts())));
+    let spread = spread_places(total);
+    let mut before = 0u64;
+    for (k, t) in targets.iter().enumerate() {
+        let parts = t.layout.parts();
+        let mut wanted: Vec<u32> = vec![1, parts];
+        for p in &spread {
+            if let Some(n) = p.checked_sub(before).filter(|n| *n < u64::from(parts)).and_then(|n| u32::try_from(n).ok())
+            {
+                wanted.push(n.saturating_add(1));
+            }
+        }
+        wanted.retain(|n| *n >= 1);
+        wanted.sort_unstable();
+        wanted.dedup();
+        for n in wanted {
+            questions.push((k.saturating_add(1), n, t.layout.id(n), n == 1 || n == parts));
+        }
+        before = before.saturating_add(u64::from(parts));
+    }
+    let answers = ask_all(fetcher, &questions, progress).await;
+    let judged = judge(&questions, &answers);
+    let sampled = questions.len();
+    let verdict = verdict_of(&judged, sampled, false);
+    Health { verdict, missing: judged.missing, sampled, mbps: 0.0, reasons: judged.reasons }
+}
+
+/// Checks `targets` against the providers behind `fetcher`.
+pub async fn check<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>]) -> Health {
+    check_with(fetcher, targets, &Progress::default()).await
+}
+
+/// [`check`], reporting how far it has come.
+pub async fn check_with<D: Dialer>(fetcher: &Arc<Fetcher<D>>, targets: &[Target<'_>], progress: &Progress) -> Health {
+    let mut questions: Vec<Question<'_>> = Vec::new();
+    for (k, t) in targets.iter().enumerate() {
+        let parts = t.layout.parts();
+        for n in sample_parts(parts) {
+            questions.push((k.saturating_add(1), n, t.layout.id(n), n == 1 || n == parts));
+        }
+    }
+    let sampled = questions.len();
+    let answers = ask_all(fetcher, &questions, progress).await;
+    let mut judged = judge(&questions, &answers);
 
     progress.enter(Stage::Speed, 0);
     let mbps = probe(fetcher, targets).await;
     let mut probe_failed = false;
     if mbps <= 0.0 && !targets.is_empty() {
         probe_failed = true;
-        reasons.push("a test download did not complete".to_owned());
+        judged.reasons.push("a test download did not complete".to_owned());
     }
-
-    let too_many = missing.saturating_mul(10) > sampled;
-    let verdict = if critical || too_many {
-        Verdict::Failed
-    } else if missing > 0 || probe_failed {
-        Verdict::Degraded
-    } else {
-        Verdict::Ok
-    };
-    Health { verdict, missing, sampled, mbps, reasons }
+    let verdict = verdict_of(&judged, sampled, probe_failed);
+    Health { verdict, missing: judged.missing, sampled, mbps, reasons: judged.reasons }
 }
 
 /// Downloads [`PROBE_ARTICLES`] consecutive articles from the middle of the largest file.

@@ -311,6 +311,17 @@ articles from the middle). The result is `ok`, `degraded` (gaps present, listing
 `failed` (a critical piece missing: first/last article of a media volume, or the share of missing
 sampled articles over 10 %), plus the measured MB/s, which the UI compares to the bitrate.
 
+**Two steps (2026-11-30).** For a release played for the first time the check took longer than
+everything else before the first picture, opening the index included, so such a release is only
+looked at before it starts: `first_look` asks about both
+ends of every media file and a spread of 16 articles, all at once, and fails what is plainly gone
+(an end missing, or over a tenth of those asked). The stream is ready at once. The full sample and
+the speed test (`check_with`) then run beside it and replace the health when done. What they find
+can only lower it: a release over the 10 % limit is shown as `degraded` with the reason "found after
+the stream had begun", because it is already playing and gaps are handled where they are read. Until
+the speed is measured `mbps` is 0 (no speed shown, no slow warning). A remembered start is
+unchanged (§ nzb-library "A faster start"), and its speed is the stored one.
+
 ### 7.6 Release assembly (`vfs::release`, `vfs::detect`)
 
 Input: an `Nzb` and a `Fetcher`. Output: one `ReadAt` over the media file plus what is known about

@@ -35,6 +35,7 @@ use crate::vfs::contents::{Class, Contents, OpenError};
 use crate::vfs::detect::Image;
 use crate::vfs::epub::{Epub, EpubChapter, EpubError, EpubInfo};
 use crate::vfs::health::{self, Health, Target, Verdict};
+use crate::vfs::layout::FileLayout;
 use crate::vfs::progress::{Counted, Progress, Stage, Work};
 use crate::vfs::read::{ReadAt, aside};
 use crate::vfs::recall::{Recall, Taped};
@@ -251,7 +252,8 @@ struct Ready {
     release_name: String,
     file_bytes: u64,
     gaps: Vec<Arc<Gaps>>,
-    health: Health,
+    /// What the first look found, then what the full check found once it was done.
+    health: Mutex<Health>,
     /// Text tracks that convert to WebVTT.
     subs: Vec<Track>,
     /// Image subtitle tracks (PGS, VobSub), decoded to pictures (docs/specs/streaming.md §25).
@@ -294,6 +296,8 @@ pub struct Session {
     nzb_summary: Mutex<Option<NzbSummary>>,
     release_summary: Mutex<Option<ReleaseSummary>>,
     health_summary: Mutex<Option<HealthSummary>>,
+    /// The rest of the health check, running beside a ready stream.
+    late: Mutex<Option<AbortHandle>>,
     /// The NZB as it arrived, for saving it to the library.
     source: Mutex<Option<Arc<NzbSource>>>,
     progress: Arc<Progress>,
@@ -782,15 +786,16 @@ impl Session {
             Phase::Ready(r) => {
                 let v = r.stream.video().video.as_ref();
                 let bitrate = r.file_bytes as f64 / (r.stream.duration_ms().max(1) as f64 / 1000.0) / 1_000_000.0;
+                let h = lock(&r.health).clone();
                 info.ready = Some(StreamReady {
                     health: StreamHealth {
-                        verdict: if r.health.verdict == Verdict::Ok { "ok" } else { "degraded" },
-                        missing: r.health.missing,
-                        sampled: r.health.sampled,
-                        mbps: r.health.mbps,
+                        verdict: if h.verdict == Verdict::Ok { "ok" } else { "degraded" },
+                        missing: h.missing,
+                        sampled: h.sampled,
+                        mbps: h.mbps,
                         bitrate_mbps: bitrate,
                         // Some headroom: a stream that only just keeps up stalls on any hiccup.
-                        slow: r.health.mbps > 0.0 && r.health.mbps < bitrate * 1.2,
+                        slow: h.mbps > 0.0 && h.mbps < bitrate * 1.2,
                     },
                     subtitles: r
                         .subs
@@ -1452,6 +1457,7 @@ impl<D: Dialer> Sessions<D> {
             nzb_summary: Mutex::new(None),
             release_summary: Mutex::new(None),
             health_summary: Mutex::new(None),
+            late: Mutex::new(None),
             source: Mutex::new(None),
             progress: Arc::new(Progress::default()),
             file: Mutex::new(None),
@@ -1781,6 +1787,9 @@ fn stop(s: &Session) {
     if let Some(h) = lock(&s.worker).take() {
         h.abort();
     }
+    if let Some(h) = lock(&s.late).take() {
+        h.abort();
+    }
     s.ended.store(true, Ordering::Relaxed);
     s.cache.clear();
     *lock(&s.source) = None;
@@ -1881,6 +1890,27 @@ async fn attempt<D: Dialer>(
     }
 }
 
+/// The rest of the health check, run beside a stream that is already playing: the full sample and
+/// the speed test. It only ever adds to what the first look said: a release found to be missing
+/// too much now is shown as degraded (it is playing, and a gap is handled where it is read).
+fn finish_check<D: Dialer>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, layouts: Vec<FileLayout>, ready: &Arc<Ready>) {
+    let (session, fetcher, ready) = (Arc::clone(s), Arc::clone(fetcher), Arc::clone(ready));
+    let job = tokio::spawn(crate::panics::catch_async(async move {
+        let targets: Vec<Target<'_>> = layouts.iter().map(|layout| Target { layout }).collect();
+        let mut full = health::check_with(&fetcher, &targets, &Progress::default()).await;
+        if full.verdict == Verdict::Failed {
+            full.verdict = Verdict::Degraded;
+            full.reasons.push("found after the stream had begun".to_owned());
+        }
+        if let Some(recall) = session.recall() {
+            recall.set_mbps(full.mbps);
+        }
+        *lock(&session.health_summary) = Some(HealthSummary::of(&full));
+        *lock(&ready.health) = full;
+    }));
+    *lock(&s.late) = Some(job.abort_handle());
+}
+
 /// How opening a release's video ended.
 enum Opening {
     Ready,
@@ -1919,12 +1949,11 @@ async fn open_release<D: Dialer>(
     };
     let health = match quick {
         Some(sampled) => Health { verdict: Verdict::Ok, missing: 0, sampled, mbps: recall.mbps(), reasons: Vec::new() },
-        None => {
-            let full = health::check_with(fetcher, &targets, &s.progress).await;
-            recall.set_mbps(full.mbps);
-            full
-        }
+        // A release not played before is looked at, not checked through: the rest of the sample and
+        // the speed test run beside the stream (below), not in front of it.
+        None => health::first_look(fetcher, &targets, &s.progress).await,
     };
+    let late = quick.is_none() && health.verdict != Verdict::Failed;
     *lock(&s.health_summary) = Some(HealthSummary::of(&health));
     if health.verdict == Verdict::Failed {
         tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
@@ -1957,18 +1986,23 @@ async fn open_release<D: Dialer>(
             if clean && remember {
                 *lock(&s.recall) = Some(recall);
             }
-            s.set(Phase::Ready(Arc::new(Ready {
+            let layouts: Vec<FileLayout> = release.media_files.iter().map(|m| m.layout.clone()).collect();
+            let ready = Arc::new(Ready {
                 stream: Arc::new(stream),
                 media: release.media,
                 release_name: release.name,
                 file_bytes,
                 gaps: release.gaps,
-                health,
+                health: Mutex::new(health),
                 subs,
                 pictures,
                 side,
                 chapters,
-            })));
+            });
+            s.set(Phase::Ready(Arc::clone(&ready)));
+            if late {
+                finish_check(s, fetcher, layouts, &ready);
+            }
             Opening::Ready
         }
         Err(e) => {
@@ -2044,6 +2078,19 @@ mod tests {
 
     fn film_nzb(s: &Arc<MockServer>, prefix: &str) -> Nzb {
         Nzb::new(vec![post_file(s, prefix, "Film.2020.mkv", H264, 20_000)])
+    }
+
+    /// The ready stream once the full health check, which runs beside it, has finished.
+    async fn wait_checked(s: &Session) -> StreamReady {
+        for _ in 0..400 {
+            if let Some(r) = s.info().ready
+                && r.health.mbps > 0.0
+            {
+                return r;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the full check never finished");
     }
 
     async fn wait_ready(s: &Session) -> StreamInfo {
@@ -2692,7 +2739,8 @@ mod tests {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
         let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
-        let r = wait_ready(&s).await.ready.unwrap();
+        wait_ready(&s).await;
+        let r = wait_checked(&s).await;
         assert_eq!(r.health.verdict, "ok");
         assert!(r.health.sampled >= 8 && r.health.missing == 0, "{:?}", r.health);
         assert!(r.health.mbps > 0.0 && r.health.bitrate_mbps > 0.0);
@@ -2787,6 +2835,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_release_missing_its_end_never_becomes_playable_and_costs_no_speed_test() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let parts = nzb.files[0].segments.len() as u32;
+        srv.fault(&format!("f-{parts}@t"), crate::usenet::mock::Fault::Missing);
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let i = wait_ready(&s).await;
+        assert_eq!(i.phase, "failed");
+        assert_eq!(i.failure.unwrap().code, "incomplete");
+        assert_eq!(i.progress.checked.as_ref().map(|c| c.mbps), Some(0.0), "no download for a release that is gone");
+    }
+
+    #[tokio::test]
+    async fn a_release_missing_articles_the_first_look_skips_plays_and_is_then_flagged() {
+        let (srv, sessions) = rig(Limits::default());
+        // Many small parts, so that the first look asks about only some of them.
+        let nzb = Nzb::new(vec![post_file(&srv, "f-", "Film.2020.mkv", H264, 1_000)]);
+        let parts = nzb.files[0].segments.len() as u32;
+        let looked: Vec<u32> = crate::vfs::health::first_look_parts(parts);
+        let hidden: Vec<u32> = crate::vfs::health::sample_parts(parts)
+            .into_iter()
+            // Away from the head and the tail, which opening the file reads anyway.
+            .filter(|n| !looked.contains(n) && *n > parts / 4 && *n < parts - parts / 4)
+            .collect();
+        let sample = crate::vfs::health::sample_parts(parts).len();
+        assert!(hidden.len() * 10 > sample, "the first look sees too much for this test: {hidden:?} of {sample}");
+        for n in &hidden {
+            srv.fault(&format!("f-{n}@t"), crate::usenet::mock::Fault::Missing);
+        }
+        let s = sessions.create("u", 1, "k", async move { Ok(nzb) }).unwrap();
+        let first = wait_ready(&s).await;
+        assert_eq!(first.phase, "ready", "{:?}", first.failure);
+        let r = wait_checked(&s).await;
+        assert_eq!(r.health.verdict, "degraded");
+        assert_eq!(r.health.missing, hidden.len());
+    }
+
+    #[tokio::test]
     async fn a_release_that_fails_the_health_check_never_becomes_playable() {
         let (srv, sessions) = rig(Limits::default());
         let nzb = film_nzb(&srv, "f-");
@@ -2810,7 +2896,7 @@ mod tests {
         assert_eq!(phases, ["fetching_nzb", "probing", "checking", "failed"]);
         assert_eq!(p.checked.as_ref().map(|c| (c.verdict, c.missing)), Some(("failed", 3)));
         assert_eq!(p.file.as_ref().map(|f| f.container.as_str()), Some("ebml"));
-        assert_eq!(p.work.map(|w| w.what), Some("speed"));
+        assert_eq!(p.work.map(|w| w.what), Some("articles"));
     }
 
     #[tokio::test]
