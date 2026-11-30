@@ -8417,6 +8417,211 @@
         }
       }
     },
+    "/api/v1/lookup": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "lookup_titles",
+        "parameters": [
+          {
+            "name": "term",
+            "in": "query",
+            "description": "A name, or `tmdb:603`, `tvdb:81189`, `imdb:tt0133093`; 2–200 characters.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`movie` (Radarr) or `series` (Sonarr); both when left out.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookupOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lookup/add": {
+      "post": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "lookup_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupAddIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LookupAddOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lookup/cover": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "lookup_cover",
+        "parameters": [
+          {
+            "name": "u",
+            "in": "query",
+            "description": "The poster address a lookup named.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lookup/search": {
+      "post": {
+        "tags": [
+          "titles"
+        ],
+        "operationId": "lookup_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LookupSearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "tags": [
@@ -15094,6 +15299,14 @@
             "minimum": 0
           }
         }
+      },
+      "AddSeriesType": {
+        "type": "string",
+        "enum": [
+          "standard",
+          "anime",
+          "daily"
+        ]
       },
       "AiringStatus": {
         "type": "string",
@@ -25933,6 +26146,322 @@
           }
         },
         "additionalProperties": false
+      },
+      "LookupAddIn": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "root_folder",
+          "quality_profile_id"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minimum_availability": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MinimumAvailability",
+                "description": "Movies: `announced`, `inCinemas` or `released` (default)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "monitor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Monitor",
+                "description": "Series: which episodes to monitor. Default `all`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quality_profile_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "root_folder": {
+            "type": "string",
+            "description": "A root folder of the instance, as `GET /discovery/{radarr|sonarr}/{id}/options` lists it."
+          },
+          "search_on_add": {
+            "type": "boolean",
+            "description": "Ask the instance to search for the title right after adding it."
+          },
+          "season_folder": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Series: one folder per season. Default on."
+          },
+          "series_type": {
+            "$ref": "#/components/schemas/AddSeriesType",
+            "description": "Series: `standard`, `anime` or `daily`."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tag labels (`a-z`, `0-9`, `-`; at most 5); missing ones are created."
+          },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A film's TMDB id (Radarr instances)."
+          },
+          "tvdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "A series' TVDB id (Sonarr instances)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "LookupAddOut": {
+        "type": "object",
+        "required": [
+          "arr_id",
+          "added"
+        ],
+        "properties": {
+          "added": {
+            "type": "boolean",
+            "description": "False: the instance had the title already, and nothing was added."
+          },
+          "arr_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The id of the title's page in predatarr's library, once synced (a moment after adding)."
+          }
+        }
+      },
+      "LookupInstance": {
+        "type": "object",
+        "description": "One instance's view of a title.",
+        "required": [
+          "instance_id",
+          "name"
+        ],
+        "properties": {
+          "arr_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The title's id in this instance when it is in its library already."
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The id of its page in predatarr's library, once the library has synced it."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LookupOut": {
+        "type": "object",
+        "required": [
+          "results",
+          "problems",
+          "asked"
+        ],
+        "properties": {
+          "asked": {
+            "type": "integer",
+            "description": "How many enabled instances were asked.",
+            "minimum": 0
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupProblem"
+            },
+            "description": "Instances that could not answer; the rest still did."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupTitle"
+            }
+          }
+        }
+      },
+      "LookupProblem": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "name",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "LookupSearchIn": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "arr_id"
+        ],
+        "properties": {
+          "arr_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The title's id in that instance (`LookupInstance::arr_id`)."
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LookupTitle": {
+        "type": "object",
+        "required": [
+          "kind",
+          "title",
+          "genres",
+          "instances"
+        ],
+        "properties": {
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "imdb_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupInstance"
+            },
+            "description": "Every enabled instance of this kind, with whether it has the title."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "poster": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A poster address on a fixed image host; `GET /lookup/cover?u=` serves it."
+          },
+          "rating": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "0–10."
+          },
+          "runtime": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes."
+          },
+          "seasons": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Regular seasons of a series."
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "studio": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A film's studio or a series' network."
+          },
+          "title": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "tvdb_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
       },
       "LoopImport": {
         "type": "object",

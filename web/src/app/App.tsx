@@ -133,6 +133,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "add",
+    ...page(
+      () => import("../pages/add/AddTitlePage"),
+      (m) => m.AddTitlePage,
+    ),
+  },
+  {
     path: "upcoming",
     ...page(
       () => import("../pages/discovery/UpcomingPage"),

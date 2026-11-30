@@ -539,6 +539,10 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::discover::tvdb_suggestions))
         .routes(routes!(routes::discover::tmdb_suggestions))
         .routes(routes!(routes::discover::actions))
+        .routes(routes!(routes::lookup::lookup))
+        .routes(routes!(routes::lookup::lookup_cover))
+        .routes(routes!(routes::lookup::lookup_add))
+        .routes(routes!(routes::lookup::lookup_search))
         .split_for_parts();
     let mut doc = ApiDoc::openapi();
     doc.merge(public_doc);

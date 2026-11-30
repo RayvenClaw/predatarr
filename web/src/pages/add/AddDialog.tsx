@@ -1,0 +1,244 @@
+import { useState } from "react";
+import { Link } from "react-router";
+import { useArrOptions } from "../discovery/queries";
+import {
+  Button,
+  buttonClass,
+  Checkbox,
+  ErrorText,
+  Field,
+  Modal,
+  Select,
+  ui,
+} from "../../components/ui";
+import { releasesLink, useAddTitle, type LookupAddIn, type LookupTitle } from "./queries";
+import s from "./Add.module.css";
+
+const MONITOR = [
+  { value: "all", label: "All episodes" },
+  { value: "future", label: "Future episodes" },
+  { value: "firstSeason", label: "First season" },
+  { value: "latestSeason", label: "Latest season" },
+  { value: "none", label: "Nothing" },
+] as const;
+
+const AVAILABILITY = [
+  { value: "announced", label: "Announced" },
+  { value: "inCinemas", label: "In cinemas" },
+  { value: "released", label: "Released" },
+] as const;
+
+const SERIES_TYPES = [
+  { value: "standard", label: "Standard" },
+  { value: "anime", label: "Anime" },
+  { value: "daily", label: "Daily" },
+] as const;
+
+/** Where the title goes and how: an instance that lacks it, a root folder, a quality profile. */
+export function AddDialog({ title, onClose }: { title: LookupTitle; onClose: () => void }) {
+  const movie = title.kind === "movie";
+  const targets = title.instances.filter((i) => !i.arr_id);
+  const [instanceId, setInstanceId] = useState(targets[0]?.instance_id ?? 0);
+  const options = useArrOptions(movie ? "radarr" : "sonarr", instanceId);
+  const [root, setRoot] = useState("");
+  const [profile, setProfile] = useState(0);
+  const [monitor, setMonitor] = useState<LookupAddIn["monitor"]>("all");
+  const [availability, setAvailability] = useState<LookupAddIn["minimum_availability"]>("released");
+  const [seriesType, setSeriesType] = useState<LookupAddIn["series_type"]>("standard");
+  const [seasonFolder, setSeasonFolder] = useState(true);
+  const [search, setSearch] = useState(true);
+  const add = useAddTitle();
+  // The first of each until one is chosen, and again when another instance is picked.
+  const rootFolder = options.data?.root_folders.includes(root)
+    ? root
+    : (options.data?.root_folders[0] ?? "");
+  const profileId = options.data?.quality_profiles.some((q) => q.id === profile)
+    ? profile
+    : (options.data?.quality_profiles[0]?.id ?? 0);
+  const done = add.data;
+  const where = title.instances.find((i) => i.instance_id === instanceId)?.name ?? "";
+
+  const submit = () => {
+    if (!rootFolder || !profileId) return;
+    add.mutate({
+      instance_id: instanceId,
+      ...(movie ? { tmdb_id: title.tmdb_id } : { tvdb_id: title.tvdb_id }),
+      root_folder: rootFolder,
+      quality_profile_id: profileId,
+      search_on_add: search,
+      ...(movie
+        ? { minimum_availability: availability }
+        : { monitor, series_type: seriesType, season_folder: seasonFolder }),
+    });
+  };
+
+  return (
+    <Modal
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={done ? (done.added ? "Added" : "Already there") : `Add ${title.title}`}
+      description={
+        done
+          ? undefined
+          : movie
+            ? "The film goes to the Radarr you choose."
+            : "The series goes to the Sonarr you choose."
+      }
+      busy={add.isPending}
+      footer={
+        done ? (
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        ) : (
+          <>
+            <Button disabled={add.isPending} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              busy={add.isPending}
+              disabled={!rootFolder || !profileId || add.isPending}
+              onClick={submit}
+            >
+              {search ? "Add and search" : "Add"}
+            </Button>
+          </>
+        )
+      }
+    >
+      {done ? (
+        <div className={s.doneBox}>
+          <p role="status">
+            {done.added
+              ? `${title.title} was added to ${where}.${search ? " It searches for releases now." : ""}`
+              : `${where} has ${title.title} already.`}
+          </p>
+          <div className={s.actions}>
+            {done.library_id ? (
+              <Link className={buttonClass("secondary", "sm")} to={`/library/${done.library_id}`}>
+                Open in the library
+              </Link>
+            ) : (
+              <span className={ui.hint}>It shows in the library in a moment.</span>
+            )}
+            <Link className={buttonClass("secondary", "sm")} to={releasesLink(title)}>
+              Find releases yourself
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className={s.dialogForm}>
+          {targets.length > 1 && (
+            <Field label={movie ? "Radarr" : "Sonarr"}>
+              {(p) => (
+                <Select
+                  {...p}
+                  value={instanceId}
+                  onChange={(e) => setInstanceId(Number(e.target.value))}
+                >
+                  {targets.map((i) => (
+                    <option key={i.instance_id} value={i.instance_id}>
+                      {i.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+          <Field label="Root folder">
+            {(p) => (
+              <Select {...p} value={rootFolder} onChange={(e) => setRoot(e.target.value)}>
+                {options.data?.root_folders.length ? null : <option value="">Loading…</option>}
+                {options.data?.root_folders.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Quality profile">
+            {(p) => (
+              <Select
+                {...p}
+                value={profileId || ""}
+                onChange={(e) => setProfile(Number(e.target.value))}
+              >
+                {options.data?.quality_profiles.length ? null : <option value="">Loading…</option>}
+                {options.data?.quality_profiles.map((q) => (
+                  <option key={q.id} value={q.id}>
+                    {q.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <ErrorText error={options.error} />
+          {movie ? (
+            <Field label="Available when" hint="When Radarr starts to look for it.">
+              {(p) => (
+                <Select
+                  {...p}
+                  value={availability ?? "released"}
+                  onChange={(e) => setAvailability(e.target.value as typeof availability)}
+                >
+                  {AVAILABILITY.map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          ) : (
+            <>
+              <Field label="Monitor">
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={monitor ?? "all"}
+                    onChange={(e) => setMonitor(e.target.value as typeof monitor)}
+                  >
+                    {MONITOR.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <Field label="Series type">
+                {(p) => (
+                  <Select
+                    {...p}
+                    value={seriesType}
+                    onChange={(e) => setSeriesType(e.target.value as typeof seriesType)}
+                  >
+                    {SERIES_TYPES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+              <Checkbox
+                label="One folder per season"
+                checked={seasonFolder}
+                onChange={setSeasonFolder}
+              />
+            </>
+          )}
+          <Checkbox
+            label="Search for it right away"
+            hint="The instance looks for releases as soon as it has the title."
+            checked={search}
+            onChange={setSearch}
+          />
+          <ErrorText error={add.error} />
+        </div>
+      )}
+    </Modal>
+  );
+}

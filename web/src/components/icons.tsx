@@ -19,6 +19,7 @@ import {
   Monitor,
   Pause,
   Moon,
+  Plus,
   RefreshCw,
   RotateCw,
   Rss,
@@ -65,6 +66,7 @@ export const NAV_ICONS = {
   play: SquarePlay,
   settings: Settings,
   menu: Menu,
+  plus: Plus,
 } satisfies Record<string, LucideIcon>;
 
 export type NavIconName = keyof typeof NAV_ICONS;

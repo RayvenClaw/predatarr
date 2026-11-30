@@ -2393,6 +2393,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lookup_titles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lookup/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["lookup_add"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lookup/cover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["lookup_cover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lookup/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["lookup_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -4516,6 +4580,8 @@ export interface components {
             /** Format: int64 */
             affected: number;
         };
+        /** @enum {string} */
+        AddSeriesType: "standard" | "anime" | "daily";
         /**
          * @description AniList `MediaStatus` (version 2).
          * @enum {string}
@@ -8789,6 +8855,119 @@ export interface components {
         LoginRequest: {
             password: string;
             username: string;
+        };
+        LookupAddIn: {
+            /** Format: int64 */
+            instance_id: number;
+            minimum_availability?: components["schemas"]["MinimumAvailability"] | null;
+            monitor?: components["schemas"]["Monitor"] | null;
+            /** Format: int64 */
+            quality_profile_id: number;
+            /** @description A root folder of the instance, as `GET /discovery/{radarr|sonarr}/{id}/options` lists it. */
+            root_folder: string;
+            /** @description Ask the instance to search for the title right after adding it. */
+            search_on_add?: boolean;
+            /** @description Series: one folder per season. Default on. */
+            season_folder?: boolean | null;
+            /** @description Series: `standard`, `anime` or `daily`. */
+            series_type?: components["schemas"]["AddSeriesType"];
+            /** @description Tag labels (`a-z`, `0-9`, `-`; at most 5); missing ones are created. */
+            tags?: string[];
+            /**
+             * Format: int64
+             * @description A film's TMDB id (Radarr instances).
+             */
+            tmdb_id?: number | null;
+            /**
+             * Format: int64
+             * @description A series' TVDB id (Sonarr instances).
+             */
+            tvdb_id?: number | null;
+        };
+        LookupAddOut: {
+            /** @description False: the instance had the title already, and nothing was added. */
+            added: boolean;
+            /** Format: int64 */
+            arr_id: number;
+            /**
+             * Format: int64
+             * @description The id of the title's page in predatarr's library, once synced (a moment after adding).
+             */
+            library_id?: number | null;
+        };
+        /** @description One instance's view of a title. */
+        LookupInstance: {
+            /**
+             * Format: int64
+             * @description The title's id in this instance when it is in its library already.
+             */
+            arr_id?: number | null;
+            /** Format: int64 */
+            instance_id: number;
+            /**
+             * Format: int64
+             * @description The id of its page in predatarr's library, once the library has synced it.
+             */
+            library_id?: number | null;
+            name: string;
+        };
+        LookupOut: {
+            /** @description How many enabled instances were asked. */
+            asked: number;
+            /** @description Instances that could not answer; the rest still did. */
+            problems: components["schemas"]["LookupProblem"][];
+            results: components["schemas"]["LookupTitle"][];
+        };
+        LookupProblem: {
+            code: string;
+            /** Format: int64 */
+            instance_id: number;
+            name: string;
+        };
+        LookupSearchIn: {
+            /**
+             * Format: int64
+             * @description The title's id in that instance (`LookupInstance::arr_id`).
+             */
+            arr_id: number;
+            /** Format: int64 */
+            instance_id: number;
+        };
+        LookupTitle: {
+            genres: string[];
+            imdb_id?: string | null;
+            /** @description Every enabled instance of this kind, with whether it has the title. */
+            instances: components["schemas"]["LookupInstance"][];
+            /** @description `movie` or `series`. */
+            kind: string;
+            overview?: string | null;
+            /** @description A poster address on a fixed image host; `GET /lookup/cover?u=` serves it. */
+            poster?: string | null;
+            /**
+             * Format: double
+             * @description 0–10.
+             */
+            rating?: number | null;
+            /**
+             * Format: int64
+             * @description Minutes.
+             */
+            runtime?: number | null;
+            /**
+             * Format: int64
+             * @description Regular seasons of a series.
+             */
+            seasons?: number | null;
+            status?: string | null;
+            /** @description A film's studio or a series' network. */
+            studio?: string | null;
+            title: string;
+            /** Format: int64 */
+            tmdb_id?: number | null;
+            /** Format: int64 */
+            tvdb_id?: number | null;
+            /** Format: int64 */
+            year?: number | null;
         };
         /** @description One import that did not fix the item. */
         LoopImport: {
@@ -18568,6 +18747,176 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    lookup_titles: {
+        parameters: {
+            query: {
+                /** @description A name, or `tmdb:603`, `tvdb:81189`, `imdb:tt0133093`; 2–200 characters. */
+                term: string;
+                /** @description `movie` (Radarr) or `series` (Sonarr); both when left out. */
+                kind?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookupOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    lookup_add: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupAddIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookupAddOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    lookup_cover: {
+        parameters: {
+            query: {
+                /** @description The poster address a lookup named. */
+                u: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    lookup_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LookupSearchIn"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

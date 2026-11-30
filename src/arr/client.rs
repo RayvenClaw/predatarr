@@ -600,8 +600,16 @@ fn map_reqwest(e: reqwest::Error) -> ArrError {
 /// delete nothing; `ManualImport` hands a finished download to the *arr (which,
 /// as for any upgrade, moves the file it replaces to its own recycle bin or
 /// removes it), and is only accepted for files inside a tracked download.
-const ALLOWED_COMMANDS: &[&str] =
-    &["MoviesSearch", "EpisodeSearch", "SeasonSearch", "RescanMovie", "RescanSeries", "ManualImport"];
+const ALLOWED_COMMANDS: &[&str] = &[
+    "MoviesSearch",
+    "EpisodeSearch",
+    "SeasonSearch",
+    // Add a title: search a whole series at once (docs/specs/add-titles.md).
+    "SeriesSearch",
+    "RescanMovie",
+    "RescanSeries",
+    "ManualImport",
+];
 
 /// Query keys `DELETE /api/v3/queue/{id}` may carry. `deleteFiles` is not one.
 const QUEUE_REMOVAL_PARAMS: &[&str] = &["removefromclient", "blocklist", "skipredownload", "changecategory"];

@@ -90,7 +90,7 @@ describe("navigation", () => {
         .map((l) => l.textContent);
     expect(names(hunting)).toEqual(["Findings", "Activity", "History"]);
     expect(names(screen.getByRole("group", { name: "Download manager" }))).toEqual(["Downloads"]);
-    expect(names(adding)).toEqual(["Upcoming", "Discovery"]);
+    expect(names(adding)).toEqual(["Add a title", "Upcoming", "Discovery"]);
     expect(names(indexers)).toEqual([
       "Indexers",
       "Manual search",

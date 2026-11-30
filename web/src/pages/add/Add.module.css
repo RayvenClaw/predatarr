@@ -1,0 +1,120 @@
+/* The Add title page: a search row, then one card per title, poster first. */
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+}
+
+.query {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 28rem), 1fr));
+  gap: var(--sp-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.card {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.poster,
+.noPoster {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.poster {
+  display: block;
+  object-fit: cover;
+}
+
+.noPoster {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.name {
+  margin: 0;
+  font-size: var(--fs-md);
+  overflow-wrap: anywhere;
+}
+
+.name small {
+  color: var(--text-muted);
+  font-weight: normal;
+}
+
+.facts {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.overview {
+  margin: var(--sp-1) 0 0;
+  font-size: var(--fs-sm);
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: auto;
+  padding-top: var(--sp-2);
+}
+
+.haveActions {
+  display: contents;
+}
+
+.dialogForm {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+.doneBox {
+  display: grid;
+  gap: var(--sp-3);
+}
+
+@media (max-width: 479px) {
+  .card {
+    grid-template-columns: 5rem minmax(0, 1fr);
+  }
+}

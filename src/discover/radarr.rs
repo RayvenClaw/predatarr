@@ -158,7 +158,7 @@ const POSTER_SIZE: &str = "w342";
 
 /// The TMDB poster behind a lookup image, cut to `POSTER_SIZE`; None for any other host, port or
 /// path shape, since this address is fetched by the cover proxy.
-fn poster_url(raw: &str) -> Option<String> {
+pub fn poster_url(raw: &str) -> Option<String> {
     let url = reqwest::Url::parse(raw).ok()?;
     let (size, name) = url.path().strip_prefix("/t/p/")?.split_once('/')?;
     let sized = size == "original"

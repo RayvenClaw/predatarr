@@ -8,6 +8,12 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- Add a title: search a movie or series by name through Radarr's and Sonarr's own metadata, with
+  posters and facts, add it to the instance you choose and start a search, without opening either
+  ([spec](docs/specs/add-titles.md)).
+- The Settings overview: every group and card in one place, a finder that knows other names for
+  each setting ("2fa", "wireguard") and leads to the settings of other pages, and the cards in
+  Go to. The Database group moved into Data and backups.
 - A picture of the moment under the pointer on the watch page's seek bar, made in the browser from
   one keyframe ([spec §44](docs/specs/streaming.md)).
 - Passkeys (WebAuthn): add your device under Settings → Account and sign in with its fingerprint,
@@ -35,6 +41,8 @@ All notable changes are listed here, newest first. The format follows
 
 ### Changed
 
+- Search all NZBs uses most of a wide screen. Its gallery shows one tile per NZB, opens all
+  pictures of the upload together, and keeps its frame and buttons the same size for every picture.
 - `predatarr serve` refuses to start twice on one data directory.
 - A release run takes about half as long: the image is built and smoke-tested while the Rust and
   web gates run, the Rust build cache stays below its limit between runs, and tests copy one

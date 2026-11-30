@@ -222,6 +222,8 @@ pub struct FakeSonarr {
     pub known: HashMap<i64, (String, Vec<i64>)>,
     pub tags: Vec<(i64, String)>,
     pub posts: Vec<Value>,
+    /// Commands sent to `POST /command`.
+    pub commands: Vec<Value>,
     pub puts: Vec<(i64, Value)>,
     pub post_mode: PostMode,
     /// How long a series lookup by TVDB id takes to answer.
@@ -239,6 +241,7 @@ impl Default for FakeSonarr {
             known: HashMap::new(),
             tags: vec![(1, "anime".into())],
             posts: vec![],
+            commands: vec![],
             puts: vec![],
             post_mode: PostMode::Ok,
             lookup_delay: std::time::Duration::ZERO,
@@ -328,6 +331,10 @@ impl Respond for SonarrResponder {
                         ok(json!(found))
                     }
                 }
+            }
+            ("POST", "/api/v3/command") => {
+                s.commands.push(serde_json::from_slice(&req.body).unwrap());
+                ResponseTemplate::new(201).set_body_json(json!({ "id": 1 }))
             }
             ("POST", "/api/v3/series") => {
                 let body: Value = serde_json::from_slice(&req.body).unwrap();
@@ -419,6 +426,8 @@ pub struct FakeRadarr {
     pub lookups: Vec<i64>,
     pub tags: Vec<(i64, String)>,
     pub posts: Vec<Value>,
+    /// Commands sent to `POST /command`.
+    pub commands: Vec<Value>,
     pub post_mode: PostMode,
     next_id: i64,
 }
@@ -433,6 +442,7 @@ impl Default for FakeRadarr {
             lookups: vec![],
             tags: vec![],
             posts: vec![],
+            commands: vec![],
             post_mode: PostMode::Ok,
             next_id: 500,
         }
@@ -523,6 +533,10 @@ impl Respond for RadarrResponder {
                             .collect::<Vec<_>>()
                     )),
                 }
+            }
+            ("POST", "/api/v3/command") => {
+                s.commands.push(serde_json::from_slice(&req.body).unwrap());
+                ResponseTemplate::new(201).set_body_json(json!({ "id": 1 }))
             }
             ("POST", "/api/v3/movie") => {
                 let body: Value = serde_json::from_slice(&req.body).unwrap();

@@ -49,6 +49,7 @@ const ICON = {
   logs: "logs",
   play: "play",
   settings: "settings",
+  plus: "plus",
 } as const satisfies Record<string, NavIconName>;
 
 /**
@@ -118,6 +119,13 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     label: "Adding titles",
     items: [
+      {
+        to: "/add",
+        label: "Add a title",
+        hint: "Search a movie or series by name and add it to Radarr or Sonarr, with its poster.",
+        icon: ICON.plus,
+        end: false,
+      },
       {
         to: "/upcoming",
         label: "Upcoming",

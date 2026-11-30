@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router";
 import { OwnNzbButton } from "../watch/OwnNzb";
 import { CheckMenu } from "../../components/CheckMenu";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
@@ -200,10 +201,19 @@ export function SearchPage() {
   const indexers = useIndexers();
   const enabled = (indexers.data ?? []).filter((ix) => ix.enabled);
   // The page as it was left (a stream opened, another page visited): see savedSearch.ts.
-  const [saved] = useState(loadSaved);
+  // A link from Add a title names the text and the kind: it starts that search, whatever was left.
+  const [params] = useSearchParams();
+  const [linked] = useState(() => {
+    const text = (params.get("q") ?? "").trim().slice(0, TEXT_MAX);
+    const k = params.get("kind");
+    return text
+      ? { q: text, kind: (k === "movie" || k === "tv" ? k : "search") as SearchIn["kind"] }
+      : null;
+  });
+  const [saved] = useState(() => (linked ? null : loadSaved()));
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
-  const [q, setQ] = useState(saved?.q ?? "");
-  const [kind, setKind] = useState<SearchIn["kind"]>(saved?.kind ?? "search");
+  const [q, setQ] = useState(saved?.q ?? linked?.q ?? "");
+  const [kind, setKind] = useState<SearchIn["kind"]>(saved?.kind ?? linked?.kind ?? "search");
   const [season, setSeason] = useState(saved?.season ?? "");
   const [ep, setEp] = useState(saved?.ep ?? "");
   const [chosen, setChosen] = useState<string[]>(saved?.chosen ?? []);
@@ -250,6 +260,14 @@ export function SearchPage() {
     const body = saved?.request && !saved.searchId ? refit(saved.request) : null;
     if (body) startSearch(body, false);
   }, [saved, startSearch, indexers.isPending]);
+
+  const linkedStart = useRef(false);
+  useEffect(() => {
+    if (!linked || linkedStart.current || indexers.isPending) return;
+    linkedStart.current = true;
+    const body = refit({ q: linked.q, kind: linked.kind, categories: [], indexers: [] });
+    if (body) startSearch(body);
+  }, [linked, startSearch, indexers.isPending]);
 
   // Back from a stream (or another page) lands on the rows that were scrolled to, not the top.
   const scrolled = useRef(0);
