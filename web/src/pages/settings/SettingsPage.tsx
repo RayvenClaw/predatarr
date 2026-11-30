@@ -14,6 +14,7 @@ import {
 import { api, ApiError, unwrap, type Result, type Schemas } from "../../api/client";
 import { PW_INPUT_MAX, PW_MAX, useMe } from "../../app/auth";
 import { SETTINGS_GROUPS, type SettingsGroup } from "../../app/settingsGroups";
+import { findSettings, SETTINGS_ELSEWHERE, SETTINGS_SECTIONS, type SettingsHit } from "./index";
 import {
   Alert,
   Button,
@@ -825,56 +826,32 @@ function PasswordSection({ kind, name }: { kind: string | undefined; name: strin
   );
 }
 
-interface Section {
-  id: string;
-  /** Its card's heading. */
-  title: string;
-  render: (kind: string | undefined, name: string) => ReactNode;
-  /** Only for local users: a proxy user or an API key has no second factor here. */
-  localOnly?: boolean;
-}
-
-/** The cards of each group, in order. */
-const SECTIONS: Record<SettingsGroup["id"], Section[]> = {
-  account: [
-    {
-      id: "password",
-      title: "Password",
-      render: (kind, name) => <PasswordSection kind={kind} name={name} />,
-    },
-    {
-      id: "two-factor",
-      title: "Two-factor sign-in",
-      render: () => <TwoFactorCard />,
-      localOnly: true,
-    },
-    { id: "passkeys", title: "Passkeys", render: () => <PasskeysCard />, localOnly: true },
-    { id: "sessions", title: "Sessions", render: () => <SessionsCard /> },
-  ],
-  connections: [
-    { id: "usenet", title: "Usenet providers", render: () => <UsenetCard /> },
-    { id: "proxies", title: "Proxies", render: () => <ProxiesCard /> },
-    { id: "download-clients", title: "Download clients", render: () => <DownloadClientsCard /> },
-    { id: "notifications", title: "Notifications", render: () => <NotificationsCard /> },
-  ],
-  access: [
-    { id: "users", title: "Users", render: () => <UsersCard />, localOnly: true },
-    { id: "api-keys", title: API_KEYS.plural, render: () => <KeysCard kind={API_KEYS} /> },
-    { id: "ai-keys", title: AI_KEYS.plural, render: () => <KeysCard kind={AI_KEYS} /> },
-  ],
-  data: [{ id: "backup", title: "Backup", render: () => <BackupCard /> }],
-  database: [
-    { id: "storage", title: "Storage", render: () => <StorageCard /> },
-    { id: "parts", title: "What uses the space", render: () => <PartsCard /> },
-    { id: "retention", title: "Data retention", render: () => <RetentionCard /> },
-    { id: "snapshots", title: "Scheduled snapshots", render: () => <SnapshotScheduleCard /> },
-  ],
-  system: [
-    { id: "status", title: "Status", render: () => <StatusCard /> },
-    { id: "install", title: "Install as an app", render: () => <InstallCard /> },
-    { id: "audit", title: "Audit log", render: () => <AuditCard /> },
-  ],
+/** How each card is drawn; what it is called and where it sits is in app/settingsGroups.ts. */
+const RENDER: Record<string, (kind: string | undefined, name: string) => ReactNode> = {
+  password: (kind, name) => <PasswordSection kind={kind} name={name} />,
+  "two-factor": () => <TwoFactorCard />,
+  passkeys: () => <PasskeysCard />,
+  sessions: () => <SessionsCard />,
+  usenet: () => <UsenetCard />,
+  proxies: () => <ProxiesCard />,
+  "download-clients": () => <DownloadClientsCard />,
+  notifications: () => <NotificationsCard />,
+  users: () => <UsersCard />,
+  "api-keys": () => <KeysCard kind={API_KEYS} />,
+  "ai-keys": () => <KeysCard kind={AI_KEYS} />,
+  backup: () => <BackupCard />,
+  storage: () => <StorageCard />,
+  parts: () => <PartsCard />,
+  retention: () => <RetentionCard />,
+  snapshots: () => <SnapshotScheduleCard />,
+  status: () => <StatusCard />,
+  install: () => <InstallCard />,
+  audit: () => <AuditCard />,
 };
+
+/** The cards of a group, in order, without those this kind of sign-in has no use for. */
+const sectionsOf = (group: SettingsGroup["id"], kind: string | undefined) =>
+  SETTINGS_SECTIONS.filter((x) => x.group === group && (!x.localOnly || kind === "user"));
 
 /**
  * Goes to the section in the address. It sits inside the cards' Suspense boundary, so it runs once
@@ -896,11 +873,74 @@ function JumpToSection({ group }: { group: SettingsGroup["id"] }) {
   return null;
 }
 
+/** A box that finds a setting by what it is called or does, on every Settings page. */
+function Finder({
+  local,
+  query,
+  setQuery,
+}: {
+  local: boolean;
+  query: string;
+  setQuery: (q: string) => void;
+}) {
+  const hits = findSettings(query, { local });
+  const typed = query.trim() !== "";
+  return (
+    <div className={s.finder} role="search" aria-label="Find a setting">
+      <label className="visually-hidden" htmlFor="settings-find">
+        Find a setting
+      </label>
+      <input
+        id="settings-find"
+        className={ui.input}
+        type="search"
+        autoComplete="off"
+        placeholder="Find a setting: 2fa, backup, proxy, API key…"
+        maxLength={100}
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {typed && (
+        <Card className={s.found}>
+          {hits.length === 0 ? (
+            <p className={ui.hint} role="status">
+              Nothing is called that. Try another word, or browse the pages on the left.
+            </p>
+          ) : (
+            <>
+              <p className={ui.hint} role="status">
+                {plural(hits.length, "setting", "settings")} found.
+              </p>
+              <ul className={s.hits} aria-label="Matching settings">
+                {hits.map((h) => (
+                  <HitRow key={h.to} hit={h} onGo={() => setQuery("")} />
+                ))}
+              </ul>
+            </>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function HitRow({ hit, onGo }: { hit: SettingsHit; onGo: () => void }) {
+  return (
+    <li>
+      <Link to={hit.to} onClick={onGo}>
+        {hit.title}
+      </Link>
+      <span className={s.hitWhere}>{hit.where}</span>
+      <span className={s.hitText}>{hit.description}</span>
+    </li>
+  );
+}
+
 function SettingsGroupPage({ group }: { group: SettingsGroup }) {
   const me = useMe();
   const { hash } = useLocation();
   const kind = me.data?.kind;
-  const shown = (section: Section) => !section.localOnly || kind === "user";
+  const [query, setQuery] = useState("");
   // On a phone the groups are one row that scrolls sideways: bring the open one into it.
   const nav = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -914,8 +954,13 @@ function SettingsGroupPage({ group }: { group: SettingsGroup }) {
 
   return (
     <>
-      <PageHeader title="Settings" description={group.description} />
+      <PageHeader
+        title={group.title}
+        description={group.description}
+        crumbs={[{ label: "Settings", to: "/settings" }]}
+      />
       <div className={s.frame}>
+        <Finder local={kind === "user"} query={query} setQuery={setQuery} />
         <div className={s.layout}>
           <nav
             aria-label="Settings sections"
@@ -935,7 +980,7 @@ function SettingsGroupPage({ group }: { group: SettingsGroup }) {
                   {g.title}
                 </Link>
                 <ul className={s.navSections}>
-                  {SECTIONS[g.id].filter(shown).map((section) => (
+                  {sectionsOf(g.id, kind).map((section) => (
                     <li key={section.id}>
                       <Link
                         to={`/settings/${g.id}#settings-${section.id}`}
@@ -955,9 +1000,9 @@ function SettingsGroupPage({ group }: { group: SettingsGroup }) {
           </nav>
           <div className={s.grid}>
             <Suspense fallback={<Loading />}>
-              {SECTIONS[group.id].filter(shown).map(({ id, render }) => (
+              {sectionsOf(group.id, kind).map(({ id }) => (
                 <div key={id} id={`settings-${id}`} className={s.anchor} tabIndex={-1}>
-                  {render(kind, me.data?.name ?? "")}
+                  {RENDER[id]?.(kind, me.data?.name ?? "")}
                 </div>
               ))}
               <JumpToSection group={group.id} />
@@ -969,10 +1014,66 @@ function SettingsGroupPage({ group }: { group: SettingsGroup }) {
   );
 }
 
-/** Every Settings page has its own address, so `/settings` and an unknown one lead to the first. */
+/** The first page of Settings: every group with what is in it, and the settings of other pages. */
+function SettingsOverview() {
+  const me = useMe();
+  const kind = me.data?.kind;
+  const [query, setQuery] = useState("");
+  return (
+    <>
+      <PageHeader
+        title="Settings"
+        description="Everything that can be set, in one place. Search by name, or pick a group."
+      />
+      <div className={s.frame}>
+        <Finder local={kind === "user"} query={query} setQuery={setQuery} />
+        <div className={s.overview}>
+          {SETTINGS_GROUPS.map((g) => (
+            <Card key={g.id} aria-labelledby={`ov-${g.id}`}>
+              <h2 id={`ov-${g.id}`} className={ui.cardTitle}>
+                <Link to={`/settings/${g.id}`}>{g.title}</Link>
+              </h2>
+              <p className={ui.hint}>{g.description}</p>
+              <ul className={s.hits}>
+                {sectionsOf(g.id, kind).map((x) => (
+                  <li key={x.id}>
+                    <Link to={`/settings/${g.id}#settings-${x.id}`}>{x.title}</Link>
+                    <span className={s.hitText}>{x.description}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ))}
+          <Card aria-labelledby="ov-elsewhere">
+            <h2 id="ov-elsewhere" className={ui.cardTitle}>
+              On their own pages
+            </h2>
+            <p className={ui.hint}>
+              These are set where they are used, not here: the settings of your instances, indexers
+              and rules.
+            </p>
+            <ul className={s.hits}>
+              {SETTINGS_ELSEWHERE.map((e) => (
+                <li key={e.to}>
+                  <Link to={e.to}>{e.title}</Link>
+                  <span className={s.hitText}>{e.description}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** Every Settings page has its own address; `/settings` is the overview of them. */
 export function SettingsPage() {
   const { group: wanted } = useParams();
+  if (wanted === undefined) return <SettingsOverview />;
+  // The Database page's cards moved in with the backups.
+  if (wanted === "database") return <Navigate to="/settings/data" replace />;
   const group = SETTINGS_GROUPS.find((g) => g.id === wanted);
-  if (!group) return <Navigate to={`/settings/${SETTINGS_GROUPS[0].id}`} replace />;
+  if (!group) return <Navigate to="/settings" replace />;
   return <SettingsGroupPage group={group} />;
 }

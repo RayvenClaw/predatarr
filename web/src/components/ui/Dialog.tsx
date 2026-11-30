@@ -283,6 +283,7 @@ export function Modal({
   children,
   footer,
   wide = false,
+  full = false,
   dismissable = true,
   dirty = false,
   discardQuestion = DISCARD_MESSAGE,
@@ -296,6 +297,8 @@ export function Modal({
   children?: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** Most of a desktop screen, for a list of long names (Search all NZBs). */
+  full?: boolean;
   /** False: a click beside it (on the backdrop) does nothing. Escape and ✕ still close it. */
   dismissable?: boolean;
   /** It holds unsaved input: the backdrop does nothing and Escape or ✕ ask before discarding. */
@@ -327,7 +330,7 @@ export function Modal({
       // Unsaved input only: while a save runs the browser's close is followed and the result is
       // reported where the dialog was opened.
       guarded={dirty && !busy}
-      className={cx(s.dialog, wide && s.dialogWide)}
+      className={cx(s.dialog, wide && s.dialogWide, full && s.dialogFull)}
       aria-labelledby={`${id}-title`}
       aria-describedby={description ? `${id}-desc` : undefined}
     >

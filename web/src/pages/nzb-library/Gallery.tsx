@@ -1,7 +1,8 @@
 /**
- * The gallery view of "Search all NZBs": the pictures of every NZB the filters leave, one tile each,
- * and a viewer that steps through them (buttons, arrow keys, a swipe on a phone, full screen where the
- * browser allows it). The release a picture belongs to can be watched from there.
+ * The gallery view of "Search all NZBs": one tile per NZB the filters leave (the first of its
+ * pictures and how many it has), and a viewer that shows all pictures of one NZB together in a frame
+ * of a fixed size and steps from NZB to NZB (buttons, arrow keys, a swipe on a phone, full screen
+ * where the browser allows it). The release the pictures belong to can be watched from there.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -38,7 +39,7 @@ export function Gallery({
   /** Leaves the dialog (the viewer's own link to a library entry). */
   onClose: () => void;
 }) {
-  const slides = found.flatMap((n) => n.images.map((image, i) => ({ n, image, i })));
+  const slides: Slide[] = found.filter((n) => n.images.length > 0).map((n) => ({ n }));
   if (slides.length === 0) {
     return (
       <p className={s.findEmpty}>
@@ -63,19 +64,29 @@ export function Gallery({
   return (
     <>
       <p className={s.hintLine}>
-        {plural(slides.length, "picture", "pictures")} from{" "}
-        {plural(new Set(slides.map((sl) => sl.n)).size, "NZB", "NZBs")}.
+        {plural(
+          slides.reduce((sum, sl) => sum + sl.n.images.length, 0),
+          "picture",
+          "pictures",
+        )}{" "}
+        from {plural(slides.length, "NZB", "NZBs")}.
       </p>
       <ul className={s.tiles} aria-label="Pictures">
         {slides.slice(0, TILES).map((sl, k) => (
-          <li key={sl.image.id}>
+          <li key={sl.n.kind === "library" ? `l${sl.n.entry.id}` : sl.n.kept.key}>
             <button
               type="button"
               className={s.tile}
               onClick={() => setAt(k)}
-              aria-label={`Open picture ${sl.i + 1} of ${sl.n.name}`}
+              aria-label={`Open ${plural(sl.n.images.length, "picture", "pictures")} of ${sl.n.name}`}
             >
-              <img src={pictureUrl(sl.image)} alt="" loading="lazy" decoding="async" />
+              <img
+                src={pictureUrl(sl.n.images[0] as Picture)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+              />
+              {sl.n.images.length > 1 && <b className={s.tileCount}>{sl.n.images.length}</b>}
               <span>{sl.n.name}</span>
             </button>
           </li>
@@ -100,7 +111,8 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-type Slide = { n: Stored; image: Stored["images"][number]; i: number };
+type Picture = Stored["images"][number];
+type Slide = { n: Stored };
 
 function Viewer({
   slides,
@@ -122,7 +134,7 @@ function Viewer({
   const box = useRef<HTMLDivElement>(null);
   const start = useRef<number | null>(null);
   const [full, setFull] = useState(false);
-  const [failed, setFailed] = useState<number | null>(null);
+  const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
   const last = slides.length - 1;
   const now = slides[at] as Slide;
   const go = (to: number) => setAt(Math.max(0, Math.min(last, to)));
@@ -173,11 +185,12 @@ function Viewer({
   // Once saved, the NZB is listed as its library entry (newest first), so the list moves under `at`:
   // the picture being looked at is followed to its new place.
   const following = useRef<number | null>(null);
+  const firstId = now.n.images[0]?.id ?? 0;
   const save = useMutation({
     mutationFn: (key: string) =>
       unwrap(api.POST("/api/v1/kept-nzbs/{key}/save", { params: { path: { key } } })),
     onSuccess: async () => {
-      following.current = now.image.id;
+      following.current = firstId;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
         queryClient.invalidateQueries({ queryKey: KEPT_NZBS_KEY }),
@@ -187,11 +200,11 @@ function Viewer({
   useEffect(() => {
     const id = following.current;
     if (id === null) return;
-    if (now.n.kind === "library" && now.image.id === id) {
+    if (now.n.kind === "library" && now.n.images[0]?.id === id) {
       following.current = null;
       return;
     }
-    const k = slides.findIndex((sl) => sl.n.kind === "library" && sl.image.id === id);
+    const k = slides.findIndex((sl) => sl.n.kind === "library" && sl.n.images[0]?.id === id);
     if (k >= 0) setAt(k);
   }, [slides, now, setAt]);
   const watching = busyKey === (now.n.kind === "kept" ? now.n.kept.key : null);
@@ -201,14 +214,14 @@ function Viewer({
       ref={box}
       className={s.viewer}
       role="group"
-      aria-label={`Picture ${at + 1} of ${slides.length}`}
+      aria-label={`NZB ${at + 1} of ${slides.length}`}
     >
       <div className={s.viewerBar}>
         <span className={s.viewerName}>
           {now.n.name}
           <small>
             {" "}
-            · picture {now.i + 1} of {now.n.images.length} · {at + 1} of {slides.length} overall
+            · {plural(now.n.images.length, "picture", "pictures")} · {at + 1} of {slides.length}
           </small>
         </span>
         <span className={s.viewerButtons}>
@@ -265,19 +278,31 @@ function Viewer({
         }}
         onPointerCancel={() => (start.current = null)}
       >
-        {failed === now.image.id ? (
-          <p role="alert" className={s.findEmpty}>
-            This picture is no longer cached. Load the pictures again in the manual search.
-          </p>
-        ) : (
-          <img
-            key={now.image.id}
-            src={pictureUrl(now.image)}
-            alt={`Picture ${now.i + 1} of ${now.n.name}`}
-            draggable={false}
-            onError={() => setFailed(now.image.id)}
-          />
-        )}
+        <div className={s.frame} data-count={Math.min(now.n.images.length, 9)}>
+          {now.n.images.map((image, i) =>
+            failed.has(image.id) ? (
+              <p key={image.id} role="alert" className={s.frameGone}>
+                This picture is no longer cached. Load the pictures again in the manual search.
+              </p>
+            ) : (
+              <a
+                key={image.id}
+                href={pictureUrl(image)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={s.framePicture}
+                aria-label={`Open picture ${i + 1} of ${now.n.name} in its own tab`}
+              >
+                <img
+                  src={pictureUrl(image)}
+                  alt={`Picture ${i + 1} of ${now.n.name}`}
+                  draggable={false}
+                  onError={() => setFailed((f) => new Set(f).add(image.id))}
+                />
+              </a>
+            ),
+          )}
+        </div>
       </div>
       <div className={s.viewerNav}>
         <Button disabled={at === 0} onClick={() => go(at - 1)}>

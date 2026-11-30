@@ -590,6 +590,10 @@ textarea.input {
   width: min(44rem, calc(100% - 2rem));
 }
 
+.dialogFull {
+  width: min(96rem, calc(100% - 4rem));
+}
+
 .sheet {
   position: fixed;
   top: 0;
@@ -633,7 +637,8 @@ textarea.input {
   }
 
   .dialog,
-  .dialogWide {
+  .dialogWide,
+  .dialogFull {
     width: calc(100% - 1rem);
     max-height: calc(100dvh - 1rem);
   }

@@ -238,6 +238,7 @@ export function FindDialog({
     <Modal
       open
       wide
+      full
       onOpenChange={(open) => !open && onClose()}
       title="Search all NZBs"
       description="Everything predatarr holds: the library's entries in every folder, and the NZBs your manual searches fetched."

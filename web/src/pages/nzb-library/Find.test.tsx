@@ -157,25 +157,32 @@ describe("the gallery view", () => {
     const dialog = await openSearch(user);
     await waitFor(() => expect(names(dialog)).toHaveLength(3));
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
-    expect(within(dialog).getByRole("list", { name: "Pictures" }).children).toHaveLength(3);
+    expect(within(dialog).getByRole("list", { name: "Pictures" }).children).toHaveLength(2);
     expect(within(dialog).getByText(/3 pictures from 2 NZBs/)).toBeTruthy();
     await user.click(
-      within(dialog).getByRole("button", { name: "Open picture 1 of Other.Show.S01E02.720p" }),
+      within(dialog).getByRole("button", { name: "Open 2 pictures of Other.Show.S01E02.720p" }),
     );
-    const viewer = within(dialog).getByRole("group", { name: "Picture 1 of 3" });
-    expect(within(viewer).getByRole("img").getAttribute("src")).toMatch(/images\/11$/);
+    // Every picture of the upload is in the one frame.
+    const viewer = within(dialog).getByRole("group", { name: "NZB 1 of 2" });
+    const srcs = within(viewer)
+      .getAllByRole("img")
+      .map((i) => i.getAttribute("src"));
+    expect(srcs).toHaveLength(2);
+    expect(srcs[0]).toMatch(/images\/11$/);
+    expect(srcs[1]).toMatch(/images\/12$/);
     await user.click(within(dialog).getByRole("button", { name: "Next" }));
-    expect(within(dialog).getByRole("img").getAttribute("src")).toMatch(/images\/12$/);
-    await user.keyboard("{ArrowRight}");
-    expect(within(dialog).getByRole("group", { name: "Picture 3 of 3" })).toBeTruthy();
+    expect(within(dialog).getAllByRole("img")).toHaveLength(1);
+    expect(within(dialog).getByRole("img").getAttribute("src")).toMatch(/images\/21$/);
+    await user.keyboard("{ArrowLeft}{ArrowRight}");
+    expect(within(dialog).getByRole("group", { name: "NZB 2 of 2" })).toBeTruthy();
     expect(within(dialog).getByRole("link", { name: "Watch" }).getAttribute("href")).toBe(
       "/watch/library/7",
     );
-    await user.keyboard("{ArrowLeft}{ArrowLeft}");
+    await user.keyboard("{ArrowLeft}");
     await user.click(within(dialog).getByRole("button", { name: "Gallery" }));
     expect(within(dialog).getByRole("list", { name: "Pictures" })).toBeTruthy();
     await user.click(
-      within(dialog).getAllByRole("button", { name: /Open picture 1 of Other/ })[0] as HTMLElement,
+      within(dialog).getAllByRole("button", { name: /Open 2 pictures of Other/ })[0] as HTMLElement,
     );
     await user.click(within(dialog).getByRole("button", { name: "Watch" }));
     await waitFor(() => expect(api.find("POST", `/kept-nzbs/${KEY_A}/stream`)).toHaveLength(1));
@@ -199,11 +206,11 @@ describe("the gallery view", () => {
     const dialog = await openSearch(user);
     await waitFor(() => expect(names(dialog)).toHaveLength(2));
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
-    await user.click(within(dialog).getByRole("button", { name: /Open picture 1 of Some.Movie/ }));
+    await user.click(within(dialog).getByRole("button", { name: /Open 1 picture of Some.Movie/ }));
     expect(within(dialog).queryByRole("button", { name: "Save to library" })).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Gallery" }));
     await user.click(
-      within(dialog).getByRole("button", { name: /Open picture 1 of Other.Show.S01E02/ }),
+      within(dialog).getByRole("button", { name: /Open 1 picture of Other.Show.S01E02/ }),
     );
     await user.click(within(dialog).getByRole("button", { name: "Save to library" }));
     await waitFor(() => expect(api.find("POST", `/kept-nzbs/${KEY_A}/save`)).toHaveLength(1));
@@ -231,12 +238,12 @@ describe("the gallery view", () => {
     await waitFor(() => expect(names(dialog)).toHaveLength(1));
     await user.type(within(dialog).getByRole("searchbox"), "Movie");
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
-    await user.click(within(dialog).getByRole("button", { name: /Open picture 2 of/ }));
-    expect(within(dialog).getByRole("group", { name: /Picture 2 of/ })).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: /Open 2 pictures of/ }));
+    expect(within(dialog).getByRole("group", { name: /NZB 1 of 1/ })).toBeTruthy();
     await user.click(within(dialog).getByRole("link", { name: "Watch" }));
     await user.click(await screen.findByRole("button", { name: "Back" }));
     const again = await screen.findByRole("dialog", { name: "Search all NZBs" });
-    expect(within(again).getByRole("group", { name: /Picture 2 of/ })).toBeTruthy();
+    expect(within(again).getByRole("group", { name: /NZB 1 of 1/ })).toBeTruthy();
     expect((within(again).getByRole("searchbox") as HTMLInputElement).value).toBe("Movie");
     // Closing it for good forgets it.
     await user.click(within(again).getAllByRole("button", { name: "Close" }).at(-1) as HTMLElement);
@@ -245,17 +252,26 @@ describe("the gallery view", () => {
 
   it("stays in full screen while stepping to the next picture", async () => {
     const user = userEvent.setup();
-    page([entry()], [kept({ images: [picture(11), picture(12)] })]);
+    page(
+      [entry()],
+      [
+        kept({ images: [picture(11)] }),
+        kept({ key: KEY_B, name: "Two.Kept", images: [picture(12)] }),
+      ],
+    );
     const dialog = await openSearch(user);
-    await waitFor(() => expect(names(dialog)).toHaveLength(2));
+    await waitFor(() => expect(names(dialog)).toHaveLength(3));
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
     const exit = vi.fn(() => Promise.resolve());
     let full: Element | null = null;
     Object.defineProperty(document, "fullscreenEnabled", { value: true, configurable: true });
     Object.defineProperty(document, "fullscreenElement", { get: () => full, configurable: true });
     Object.defineProperty(document, "exitFullscreen", { value: exit, configurable: true });
-    await user.click(within(dialog).getByRole("button", { name: /Open picture 1 of/ }));
-    const viewer = within(dialog).getByRole("group", { name: "Picture 1 of 2" });
+    await user.click(
+      within(dialog).getAllByRole("button", { name: /Open 1 picture of/ })[0] as HTMLElement,
+    );
+    const viewer = within(dialog).getByRole("group", { name: "NZB 1 of 2" });
+    const first = within(dialog).getByRole("img").getAttribute("src");
     viewer.requestFullscreen = () => {
       full = viewer;
       document.dispatchEvent(new Event("fullscreenchange"));
@@ -265,7 +281,7 @@ describe("the gallery view", () => {
       await user.click(within(dialog).getByRole("button", { name: "Full screen" }));
       await user.click(within(dialog).getByRole("button", { name: "Next" }));
       await user.keyboard("{ArrowLeft}");
-      expect(within(dialog).getByRole("img").getAttribute("src")).toMatch(/images\/11$/);
+      expect(within(dialog).getByRole("img").getAttribute("src")).toBe(first);
       expect(exit).not.toHaveBeenCalled();
       expect(within(dialog).getByRole("button", { name: "Exit full screen" })).toBeTruthy();
     } finally {

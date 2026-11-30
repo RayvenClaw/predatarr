@@ -720,6 +720,7 @@ span.toggle {
 }
 
 .tile {
+  position: relative;
   display: grid;
   width: 100%;
   padding: 0;
@@ -734,6 +735,17 @@ span.toggle {
 
 .tile:hover {
   border-color: var(--accent);
+}
+
+.tileCount {
+  position: absolute;
+  top: var(--sp-1);
+  right: var(--sp-1);
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-sm);
+  background: var(--overlay);
+  color: #fff;
+  font-size: var(--fs-xs);
 }
 
 .tile img {
@@ -774,8 +786,11 @@ span.toggle {
 }
 
 .viewerName {
+  flex: 1 1 12rem;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .viewerName small {
@@ -793,20 +808,62 @@ span.toggle {
   justify-content: center;
 }
 
+/* The frame is the same size for every NZB and every picture, so the buttons never move. */
 .viewerStage {
-  display: grid;
-  place-items: center;
+  height: min(65dvh, 38rem);
   min-height: 0;
   touch-action: pan-y;
 }
 
-.viewerStage img {
-  max-width: 100%;
-  max-height: 65dvh;
+.viewer:fullscreen .viewerStage {
+  height: 100%;
+}
+
+.frame {
+  display: grid;
+  grid-auto-rows: 1fr;
+  grid-template-columns: 1fr;
+  gap: var(--sp-1);
+  width: 100%;
+  height: 100%;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.frame[data-count="2"],
+.frame[data-count="3"],
+.frame[data-count="4"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.frame[data-count="5"],
+.frame[data-count="6"],
+.frame[data-count="7"],
+.frame[data-count="8"],
+.frame[data-count="9"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.framePicture {
+  display: block;
+  min-width: 0;
+  min-height: 0;
+}
+
+.framePicture img,
+.frameGone {
+  width: 100%;
+  height: 100%;
+}
+
+.framePicture img {
+  display: block;
   object-fit: contain;
   user-select: none;
 }
 
-.viewer:fullscreen .viewerStage img {
-  max-height: 100%;
+.frameGone {
+  margin: 0;
+  padding: var(--sp-2);
+  color: var(--text-muted);
 }

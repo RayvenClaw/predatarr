@@ -403,3 +403,53 @@ p + .actions {
   display: grid;
   gap: var(--sp-1);
 }
+
+/* The finder above every Settings page, and its answers under it. */
+.finder {
+  display: grid;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  max-width: 36rem;
+}
+
+.found {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+/* Settings found, and a group's sections on the overview: a link, then what it is for under it. */
+.hits {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hits li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--sp-3);
+}
+
+.hits a {
+  font-weight: 500;
+}
+
+.hitWhere {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.hitText {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: var(--sp-4);
+  align-items: start;
+}

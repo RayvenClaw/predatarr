@@ -57,7 +57,7 @@ const STORAGE = {
 const ME = { kind: "user", name: "admin" };
 
 function render() {
-  return renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
+  return renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
 }
 
 describe("Settings → Database", () => {

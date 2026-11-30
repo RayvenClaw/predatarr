@@ -152,7 +152,7 @@ function server(extra = {}) {
 describe("settings page", () => {
   it("names the password card when there is no password to change", async () => {
     server({ "GET /auth/me": { status: 200, body: { kind: "proxy", name: "admin" } } });
-    renderApp("/settings");
+    renderApp("/settings/account");
     const card = await screen.findByRole("region", { name: "Password" });
     expect(within(card).getByText(/through the reverse proxy/)).toBeTruthy();
     expect(within(card).queryByLabelText("Current password")).toBeNull();
@@ -169,7 +169,7 @@ describe("settings page", () => {
 
   it("validates the new password and posts the change", async () => {
     const api = server({ "POST /auth/password": { status: 204 } });
-    renderApp("/settings");
+    renderApp("/settings/account");
     fireEvent.change(await screen.findByLabelText("Current password"), {
       target: { value: "old password 1" },
     });
@@ -198,7 +198,7 @@ describe("settings page", () => {
 
   it("counts a new password's characters as the server does", async () => {
     const api = server({ "POST /auth/password": { status: 204 } });
-    renderApp("/settings");
+    renderApp("/settings/account");
     fireEvent.change(await screen.findByLabelText("Current password"), {
       target: { value: "old password 1" },
     });
@@ -223,7 +223,7 @@ describe("settings page", () => {
 
   it("names the account for password managers", async () => {
     server();
-    renderApp("/settings");
+    renderApp("/settings/account");
     const form = (await screen.findByLabelText("Current password")).closest("form");
     const user = form?.querySelector<HTMLInputElement>('input[autocomplete="username"]');
     expect(user?.value).toBe("admin");
@@ -232,7 +232,7 @@ describe("settings page", () => {
   it("clears the current password only when it was wrong", async () => {
     let reply = { status: 400, body: apiError("invalid", "Password must be 12–256 characters.") };
     server({ "POST /auth/password": () => reply });
-    renderApp("/settings");
+    renderApp("/settings/account");
     const current = await screen.findByLabelText<HTMLInputElement>("Current password");
     const fill = () => {
       fireEvent.change(current, { target: { value: "old password 1" } });
@@ -579,7 +579,7 @@ describe("settings page", () => {
       "DELETE /sessions/{id}": (_c: Call, p: Record<string, string>) =>
         p.id === "3" ? { status: 404, body: apiError("not_found") } : { status: 204 },
     });
-    renderApp("/settings");
+    renderApp("/settings/account");
     const table = (await screen.findByText("This session")).closest("table") as HTMLElement;
     // This browser first.
     expect(within(table).getAllByRole("row")[1]?.textContent).toContain("This session");
@@ -614,7 +614,7 @@ describe("settings page", () => {
       "DELETE /sessions/{id}": { status: 404, body: apiError("not_found", "Not found.") },
       "DELETE /api-keys/{id}": { status: 404, body: apiError("not_found", "Not found.") },
     });
-    const account = renderApp("/settings");
+    const account = renderApp("/settings/account");
     await screen.findByText("This session");
     const sessionLoads = api.find("GET", "/sessions").length;
     fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
@@ -651,7 +651,7 @@ describe("settings page", () => {
       "GET /sessions": { status: 200, body: [mine(1, true), mine(2), mine(3)] },
       "POST /sessions/revoke-others": { status: 200, body: { revoked: 2 } },
     });
-    renderApp("/settings");
+    renderApp("/settings/account");
     await screen.findByText("This session");
     // With only your own sessions there, the action for everyone would do the same.
     expect(screen.queryByRole("button", { name: /Sign out everyone else/ })).toBeNull();
@@ -687,7 +687,7 @@ describe("settings page", () => {
           ? { status: 500, body: apiError("internal", "Something went wrong.", "req-9") }
           : { status: 204 },
     });
-    renderApp("/settings");
+    renderApp("/settings/account");
     await screen.findByText("This session");
     const loads = api.find("GET", "/retention").length;
     fireEvent.click(screen.getByRole("button", { name: "Sign out everyone else (3)" }));
@@ -706,7 +706,7 @@ describe("settings page", () => {
         body: { settings: c.body, removed: 1234 },
       }),
     });
-    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const form = await screen.findByRole("form", { name: "Data retention" });
     const hunts = within(form).getByLabelText("Hunts (days)") as HTMLInputElement;
     expect(hunts.value).toBe("");
@@ -747,7 +747,7 @@ describe("settings page", () => {
         body: { ...SCHEDULE, settings: c.body },
       }),
     });
-    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const form = await screen.findByRole("form", { name: "Snapshot schedule" });
     const cron = within(form).getByLabelText("When (cron)") as HTMLInputElement;
     expect(cron.value).toBe("17 3 * * *");
@@ -792,7 +792,7 @@ describe("settings page", () => {
       "POST /backup/snapshots": { status: 202, body: { ...SCHEDULE, running: true } },
       "DELETE /backup/snapshots/predatarr-20261029-031700Z.db": { status: 204 },
     });
-    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
     const table = await within(card).findByRole("table", { name: "Snapshots" });
     expect(within(table).getByText(SNAPSHOT.name)).toBeTruthy();
@@ -830,7 +830,7 @@ describe("settings page", () => {
         },
       },
     });
-    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group" });
+    renderPage(<SettingsPage />, { path: "/settings/data", route: "/settings/:group" });
     const card = await screen.findByRole("region", { name: "Scheduled snapshots" });
     expect(
       await within(card).findByText("The last snapshot failed: the disk is full."),
@@ -841,7 +841,7 @@ describe("settings page", () => {
 
   it("marks the current session", async () => {
     server();
-    renderApp("/settings");
+    renderApp("/settings/account");
     expect(await screen.findByText("This session")).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Revoke" })).toHaveLength(1);
   });
@@ -1325,7 +1325,7 @@ describe("settings page", () => {
         ],
       },
     });
-    const view = renderApp("/settings");
+    const view = renderApp("/settings/account");
     const sessions = (await screen.findByText("This session")).closest("table") as HTMLElement;
     const seen = within(sessions).getAllByRole("row")[1]?.querySelector("time");
     expect(seen?.getAttribute("title")).toBe(formatDateTime(2));
@@ -1365,12 +1365,12 @@ describe("settings navigation", () => {
     server();
     renderApp("/settings/access");
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    for (const name of ["Account", "Connections", "API access", "Data", "System"]) {
+    for (const name of ["Account", "Connections", "Users and keys", "Data and backups", "System"]) {
       expect(within(nav).getByRole("link", { name })).toBeTruthy();
     }
-    expect(within(nav).getByRole("link", { name: "API access" }).getAttribute("aria-current")).toBe(
-      "page",
-    );
+    expect(
+      within(nav).getByRole("link", { name: "Users and keys" }).getAttribute("aria-current"),
+    ).toBe("page");
     expect(await screen.findByRole("region", { name: "API keys" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Password" })).toBeNull();
 
@@ -1380,15 +1380,35 @@ describe("settings navigation", () => {
     expect(await screen.findByRole("region", { name: "Two-factor sign-in" })).toBeTruthy();
   });
 
-  it.each(["/settings", "/settings/nonsense"])(
-    "sends %s to the account's address",
-    async (path) => {
-      server();
-      renderPage(<SettingsPage />, { path, route: "/settings/:group?" });
-      expect(await screen.findByRole("region", { name: "Password" })).toBeTruthy();
-      expect(currentLocation()).toBe("/settings/account");
-    },
-  );
+  it("opens the overview at /settings, with every group and the settings of other pages", async () => {
+    server();
+    renderPage(<SettingsPage />, { path: "/settings", route: "/settings/:group?" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    for (const name of ["Account", "Connections", "Users and keys", "Data and backups", "System"]) {
+      expect(screen.getByRole("region", { name })).toBeTruthy();
+    }
+    const elsewhere = screen.getByRole("region", { name: "On their own pages" });
+    expect(within(elsewhere).getByRole("link", { name: "Targets" }).getAttribute("href")).toBe(
+      "/targets",
+    );
+    expect(screen.getByRole("link", { name: "Scheduled snapshots" }).getAttribute("href")).toBe(
+      "/settings/data#settings-snapshots",
+    );
+  });
+
+  it("sends an unknown group to the overview and the retired database page to data", async () => {
+    server();
+    renderPage(<SettingsPage />, { path: "/settings/nonsense", route: "/settings/:group?" });
+    expect(await screen.findByRole("region", { name: "Connections" })).toBeTruthy();
+    expect(currentLocation()).toBe("/settings");
+  });
+
+  it("sends the old database address to the data page", async () => {
+    server();
+    renderPage(<SettingsPage />, { path: "/settings/database", route: "/settings/:group?" });
+    expect(await screen.findByRole("region", { name: "Storage" })).toBeTruthy();
+    expect(currentLocation()).toBe("/settings/data");
+  });
 
   it("marks the section it jumped to, and jumps again when clicked again", async () => {
     server();
@@ -1398,7 +1418,7 @@ describe("settings navigation", () => {
     onTestFinished(() => {
       Element.prototype.scrollIntoView = original;
     });
-    renderApp("/settings/database");
+    renderApp("/settings/data");
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     const link = within(nav).getByRole("link", { name: "Data retention" });
     expect(link.getAttribute("aria-current")).toBeNull();
@@ -1454,7 +1474,7 @@ describe("settings navigation", () => {
 
   it("offers no second factor to who has no password here", async () => {
     server({ "GET /auth/me": { status: 200, body: { kind: "proxy", name: "admin" } } });
-    renderApp("/settings");
+    renderApp("/settings/account");
     await screen.findByRole("region", { name: "Password" });
     expect(screen.queryByRole("link", { name: "Two-factor sign-in" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Two-factor sign-in" })).toBeNull();
