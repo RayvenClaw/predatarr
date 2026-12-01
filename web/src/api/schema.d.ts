@@ -2457,6 +2457,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/media-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every media server. */
+        get: operations["list_servers"];
+        put?: never;
+        /** Adds a media server. */
+        post: operations["create_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/media-servers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Changes a media server. Without `config` the stored one stays, and must still pass under the
+         *     new `allow_http`.
+         */
+        put: operations["update_server"];
+        post?: never;
+        delete: operations["delete_server"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/media-servers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Asks the server something that needs the key, also when it is switched off. */
+        post: operations["test_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -9202,6 +9257,47 @@ export interface components {
             kind: components["schemas"]["PrincipalKind"];
             name: string;
         };
+        MediaServerIn: {
+            /** @description Allow an `http://` address (a server on your own network). Off: https only. */
+            allow_http?: boolean;
+            config?: components["schemas"]["ServerConfig"] | null;
+            enabled?: boolean;
+            kind: components["schemas"]["ServerKind"];
+            name: string;
+        };
+        MediaServerOut: {
+            allow_http: boolean;
+            /** Format: int64 */
+            created_at: number;
+            enabled: boolean;
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["ServerKind"];
+            /** @description The last round's failure code, until one goes through. */
+            last_error?: string | null;
+            /** Format: int64 */
+            last_error_at?: number | null;
+            /** Format: int64 */
+            last_ok_at?: number | null;
+            name: string;
+            /** Format: int64 */
+            not_found: number;
+            /**
+             * Format: int64
+             * @description Titles it was told to refresh, and titles it did not know.
+             */
+            refreshed: number;
+            /** @description The host it is reached at, without port, path or key. */
+            summary: string;
+            /** Format: int64 */
+            updated_at: number;
+        };
+        MediaServerTest: {
+            code?: string | null;
+            /** @description What happened, in words that are safe to show. */
+            message: string;
+            ok: boolean;
+        };
         /**
          * @description When Radarr considers an added movie available (Radarr `MovieStatusType`).
          * @enum {string}
@@ -11399,6 +11495,15 @@ export interface components {
          * @enum {string}
          */
         SeriesType: "standard" | "daily" | "anime";
+        /** @description Where a server is and how it is let in. Sealed in the database, write-only in the API. */
+        ServerConfig: {
+            /** @description An API key (Jellyfin and Emby: Dashboard → API keys) or a Plex token. */
+            token: string;
+            /** @description `https://jellyfin.lan:8920`, or `http://…` where the server allows it. No path, no login. */
+            url: string;
+        };
+        /** @enum {string} */
+        ServerKind: "jellyfin" | "emby" | "plex";
         SessionInfo: {
             /** Format: int64 */
             created_at: number;
@@ -19038,6 +19143,169 @@ export interface operations {
                 };
             };
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_servers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaServerOut"][];
+                };
+            };
+        };
+    };
+    create_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaServerIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaServerOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MediaServerIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaServerOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_server: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MediaServerTest"];
+                };
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -62,6 +62,9 @@ const DownloadClientsCard = lazy(() =>
 const NotificationsCard = lazy(() =>
   loadConnections().then((m) => ({ default: m.NotificationsCard })),
 );
+const MediaServersCard = lazy(() =>
+  loadConnections().then((m) => ({ default: m.MediaServersCard })),
+);
 
 const UsersCard = lazy(() => import("./UsersCard").then((m) => ({ default: m.UsersCard })));
 
@@ -836,6 +839,7 @@ const RENDER: Record<string, (kind: string | undefined, name: string) => ReactNo
   proxies: () => <ProxiesCard />,
   "download-clients": () => <DownloadClientsCard />,
   notifications: () => <NotificationsCard />,
+  "media-servers": () => <MediaServersCard />,
   users: () => <UsersCard />,
   "api-keys": () => <KeysCard kind={API_KEYS} />,
   "ai-keys": () => <KeysCard kind={AI_KEYS} />,

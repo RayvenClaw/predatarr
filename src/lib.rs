@@ -23,6 +23,7 @@ pub mod listener;
 pub mod logger;
 pub mod logs;
 pub mod media;
+pub mod mediaserver;
 pub mod notify;
 pub mod panics;
 pub mod proxy;

@@ -363,6 +363,7 @@ async fn serve() -> Result<()> {
     predatarr::accounts::start(state.db.clone());
     predatarr::backup::start(state.db.clone(), state.cfg.data_dir.clone());
     predatarr::notify::start(predatarr::http::routes::notify::sender(&state));
+    predatarr::mediaserver::start(predatarr::http::routes::media_servers::sender(&state));
     // Which release ran since when, for the marks of the compliance trend.
     if let Err(e) = predatarr::db::history::note_version(
         &state.db,

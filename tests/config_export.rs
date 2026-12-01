@@ -299,6 +299,7 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("proxy_key", "secret or sign-in state, never exported"),
     ("arr_webhook", "secret or sign-in state, never exported"),
     ("bazarr", "secret or sign-in state, never exported"),
+    ("media_server", "secret or sign-in state, never exported"),
     ("proxy_server", "secret or sign-in state, never exported"),
     (
         "dub_override",

@@ -367,6 +367,14 @@ pub async fn track(
     //    `unverified` until a later evaluation can tell (below), and the item cools down without
     //    an attempt counted.
     let imported: Vec<i64> = imported.into_iter().collect();
+    // The file of these items just changed: media servers look at the title again, so what they show
+    // (audio tracks, subtitles) is the new file's. A worker does the asking; the cycle does not wait.
+    if !imported.is_empty() {
+        match crate::db::mediaserver::titles_of(&deps.db, &imported).await {
+            Ok(titles) => crate::mediaserver::refresh(titles),
+            Err(e) => tracing::warn!(error = %e, "could not read the titles to refresh on media servers"),
+        }
+    }
     for (item, status) in hdb::statuses(&deps.db, &imported).await? {
         match status.as_str() {
             "violation" | "missing" => {

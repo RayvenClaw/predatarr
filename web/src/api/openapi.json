@@ -8622,6 +8622,212 @@
         }
       }
     },
+    "/api/v1/media-servers": {
+      "get": {
+        "tags": [
+          "media servers"
+        ],
+        "summary": "Every media server.",
+        "operationId": "list_servers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MediaServerOut"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "media servers"
+        ],
+        "summary": "Adds a media server.",
+        "operationId": "create_server",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaServerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaServerOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media-servers/{id}": {
+      "put": {
+        "tags": [
+          "media servers"
+        ],
+        "summary": "Changes a media server. Without `config` the stored one stays, and must still pass under the\nnew `allow_http`.",
+        "operationId": "update_server",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaServerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaServerOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "media servers"
+        ],
+        "operationId": "delete_server",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media-servers/{id}/test": {
+      "post": {
+        "tags": [
+          "media servers"
+        ],
+        "summary": "Asks the server something that needs the key, also when it is switched off.",
+        "operationId": "test_server",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaServerTest"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "tags": [
@@ -27059,6 +27265,137 @@
           }
         }
       },
+      "MediaServerIn": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean",
+            "description": "Allow an `http://` address (a server on your own network). Off: https only."
+          },
+          "config": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ServerConfig",
+                "description": "Write-only. Required for a new server; omit to keep the stored one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServerKind"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MediaServerOut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "summary",
+          "enabled",
+          "allow_http",
+          "refreshed",
+          "not_found",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "allow_http": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ServerKind"
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last round's failure code, until one goes through."
+          },
+          "last_error_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "last_ok_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "not_found": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "refreshed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Titles it was told to refresh, and titles it did not know."
+          },
+          "summary": {
+            "type": "string",
+            "description": "The host it is reached at, without port, path or key."
+          },
+          "updated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "MediaServerTest": {
+        "type": "object",
+        "required": [
+          "ok",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "What happened, in words that are safe to show."
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        }
+      },
       "MinimumAvailability": {
         "type": "string",
         "description": "When Radarr considers an added movie available (Radarr `MovieStatusType`).",
@@ -32708,6 +33045,33 @@
           "standard",
           "daily",
           "anime"
+        ]
+      },
+      "ServerConfig": {
+        "type": "object",
+        "description": "Where a server is and how it is let in. Sealed in the database, write-only in the API.",
+        "required": [
+          "url",
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "An API key (Jellyfin and Emby: Dashboard → API keys) or a Plex token."
+          },
+          "url": {
+            "type": "string",
+            "description": "`https://jellyfin.lan:8920`, or `http://…` where the server allows it. No path, no login."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ServerKind": {
+        "type": "string",
+        "enum": [
+          "jellyfin",
+          "emby",
+          "plex"
         ]
       },
       "SessionInfo": {

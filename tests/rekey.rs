@@ -119,6 +119,18 @@ async fn seed(
     );
     sqlx::query("INSERT INTO notify_channel (id, name, kind, config_enc, summary, created_at, updated_at) VALUES (1, 'N', 'ntfy', ?, 'ntfy.sh', ?, ?)").bind(sealed).bind(NOW).bind(NOW).execute(db).await.unwrap();
 
+    let aad = db::mediaserver::config_aad(1);
+    let sealed = add(
+        "media_server",
+        "id",
+        1,
+        "config_enc",
+        br#"{"url":"https://jelly.example","token":"k"}"#,
+        aad.clone(),
+        k.encrypt(br#"{"url":"https://jelly.example","token":"k"}"#, &aad),
+    );
+    sqlx::query("INSERT INTO media_server (id, name, kind, config_enc, summary, created_at, updated_at) VALUES (1, 'M', 'jellyfin', ?, 'jelly.example', ?, ?)").bind(sealed).bind(NOW).bind(NOW).execute(db).await.unwrap();
+
     let aad = db::download_client::secret_aad(1);
     let sealed = add("download_client", "id", 1, "secret_enc", b"sab-key", aad.clone(), k.encrypt(b"sab-key", &aad));
     sqlx::query("INSERT INTO download_client (id, name, kind, base_url, secret_enc, created_at, updated_at) VALUES (1, 'D', 'sabnzbd', 'https://sab.example', ?, ?, ?)").bind(sealed).bind(NOW).bind(NOW).execute(db).await.unwrap();

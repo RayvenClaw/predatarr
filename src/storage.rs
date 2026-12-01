@@ -239,6 +239,7 @@ const GROUPS: &[Group] = &[
             "usenet_provider",
             "download_client",
             "notify_channel",
+            "media_server",
             "target",
             "group_block",
             "series_ignore",

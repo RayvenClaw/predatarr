@@ -2930,3 +2930,78 @@ async fn a_row_and_its_drawer_agree_that_an_old_check_is_out_of_date() {
     let d = h.app.send(common::get(&format!("/api/v1/items/{french}")).cookie(&cookie)).await.body;
     assert_eq!(d["item"]["release_check"]["current"], json!(true));
 }
+
+#[tokio::test]
+async fn an_import_tells_the_media_servers_to_look_at_the_title_again() {
+    let mut h = Hunt::new(json!({})).await;
+    h.tick(true).await;
+    let jelly = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/Items"))
+        .and(wiremock::matchers::header("X-Emby-Token", "key-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "Items": [
+            { "Id": "wrong", "ProviderIds": { "Tmdb": "1" } },
+            { "Id": "abc123", "ProviderIds": { "Tmdb": "603" } },
+        ] })))
+        .mount(&jelly)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/Items/abc123/Refresh"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&jelly)
+        .await;
+    let cfg = predatarr::mediaserver::ServerConfig { url: jelly.uri(), token: "key-1".into() };
+    let new = predatarr::db::mediaserver::NewServer {
+        name: "Jelly",
+        kind: "jellyfin",
+        summary: "127.0.0.1",
+        enabled: true,
+        allow_http: true,
+    };
+    let key = h.app.state.key.clone();
+    predatarr::db::mediaserver::insert(
+        &h.app.state.db,
+        &new,
+        5,
+        |id| key.encrypt(&cfg.to_json(), &predatarr::db::mediaserver::config_aad(id)),
+        1,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    predatarr::mediaserver::start(predatarr::http::routes::media_servers::sender(&h.app.state));
+
+    let mut fixed = fixture("radarr", "movie").as_array().unwrap().iter().find(|m| m["id"] == 8).unwrap().clone();
+    fixed["movieFile"]["id"] = json!(208);
+    fixed["movieFile"]["mediaInfo"]["audioLanguages"] = json!("ger");
+    // The refetched movie carries the id the media server knows it by.
+    fixed["tmdbId"] = json!(603);
+    Mock::given(method("GET"))
+        .and(path("/api/v3/movie/8"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(fixed))
+        .with_priority(1)
+        .mount(&h.server)
+        .await;
+    let now = rfc3339(predatarr::now() + 1);
+    h.arr.set(|s| {
+        s.status = "completed";
+        s.history = vec![
+            json!({ "eventType": "grabbed", "date": now, "movieId": 8, "data": { "indexer": "NZBdemo" } }),
+            json!({ "eventType": "downloadFolderImported", "date": now, "movieId": 8 }),
+        ];
+    });
+    h.tick(false).await;
+    // The worker gathers a wave for a few seconds, then asks.
+    let mut refreshed = 0;
+    for _ in 0..40 {
+        refreshed = sqlx::query_scalar("SELECT refreshed FROM media_server").fetch_one(&h.app.state.db).await.unwrap();
+        if refreshed > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(refreshed >= 1, "the server was told to refresh the title");
+    let calls = jelly.received_requests().await.unwrap();
+    assert!(calls.iter().any(|r| r.method.as_str() == "POST" && r.url.path() == "/Items/abc123/Refresh"));
+    assert!(calls.iter().all(|r| r.url.path() != "/Items/wrong/Refresh"), "only the item whose provider id matches");
+}

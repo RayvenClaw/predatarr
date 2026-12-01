@@ -83,6 +83,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     keywords: "alerts ntfy webhook email smtp push messages",
   },
   {
+    group: "connections",
+    id: "media-servers",
+    title: "Media servers",
+    description:
+      "The Jellyfin, Emby and Plex servers told to look at a title again after a hunt replaced its file.",
+    keywords: "jellyfin emby plex refresh scan library media server",
+  },
+  {
     group: "access",
     id: "users",
     title: "Users",
