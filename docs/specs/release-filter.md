@@ -177,7 +177,9 @@ markers below.
 ### 5.1 Tokens
 
 The title is split on `.`, ` `, `_`, `-`, `[`, `]`, `(`, `)` into case-insensitive tokens, keeping their
-order; multi-token markers (`WEB-DL`, `Blu-Ray`, `HD-TS`) are matched on consecutive tokens. Titles over
+order; multi-token markers (`WEB-DL`, `Blu-Ray`, `HD-TS`) are matched on consecutive tokens. Both *arr
+turn `_` into a space before they read a quality (§13 P15), so `_` splits like the others, except
+that `Blu_Ray` is a Blu-ray to Radarr and no source to Sonarr (*unknown*). Titles over
 512 bytes, or with control characters, parse as *unknown*.
 
 ### 5.2 Source × resolution → quality
@@ -257,6 +259,13 @@ A group of two parts (`Goki-TAoE`: Sonarr both, Radarr the second) and `WEB-DL`/
 tails are *unknown*. Otherwise *unknown*: `BR-DISK-NOGRP` is group `DISK-NOGRP` to the *arr. Radarr
 refuses language words (`-GER`), Sonarr takes them. Checked against the *arr's `releaseGroup` in the corpus.
 
+**A group the parser does not name** is not *unknown* for a format whose pattern no reading matches. In a
+title with no bracket and only ASCII characters the *arr's group is none, a word of the title or two
+words joined by one dash (every non-null group of the corpus, 2 150 Radarr and 2 296 Sonarr titles
+without a bracket, is one of those): a `ReleaseGroupSpecification` whose pattern matches none of them
+fails, as it does for no group; if one matches, the answer is *unknown* (diagnostics reason
+`group_may_match`). A bracket, a character outside ASCII or more than 120 words keep it *unknown*
+(`no_group`).
 ## 6. Custom formats
 
 `src/filter/formats.rs`. Built once per instance from `arr_cache.custom_formats_json` and rebuilt when
@@ -280,7 +289,7 @@ it *yes*; else an unknown spec makes it *unknown*; else *no*. A format is *yes* 
 | `ResolutionSpecification` | the parsed resolution | the resolution is *unknown* |
 | `QualityModifierSpecification` (Radarr) | `REMUX` modifier for Remux, none for the others | the quality is *unknown* |
 | `SizeSpecification` | the release size against `min`/`max` (GB, as the *arr defines them) | the size is 0 |
-| `ReleaseGroupSpecification` | regex on the parsed group (§5.4) | no group, or the regex is unusable |
+| `ReleaseGroupSpecification` | regex on the parsed group (§5.4) | a group the parser did not name when a word of the title could be it (§5.4), or the regex is unusable |
 | `LanguageSpecification` | the release's languages (§6.5) contain the value; `exceptLanguage`: contain another; `Original` (-2) is the item's original language | the languages are *unknown*; `Original` without a known item; a language id the table lacks |
 | `IndexerFlagSpecification` | the flag bits of the release (§6.5) | — (always known: from the feed the proxy passes on) |
 | `ReleaseTypeSpecification` (Sonarr) | single episode, multi-episode or season pack from the title (§6.5) | a numbering predatarr does not read for sure |
@@ -398,7 +407,7 @@ examples of one key at a time.
 | `only` | releases with exactly one route: deciding that one would decide them |
 | `quality_unparsed` | why the parser gave up (`Parsed::unparsed`): `marker:<token>` (a conflict marker of §5.2), `bare_web`, `lone_4k`, `lone_bd`, `bd_beside_source`, `many_sources`, `many_resolutions`, `no_source_no_resolution`, `cam_or_telesync`, `bluray_disk_codec`, `not_paired:<source>:<resolution>`, `regional`, `too_long`, `control_character` |
 | `quality_not_listed` | parsed qualities a judging profile does not list |
-| `formats` | each scored format left unknown in a straddling score: how often, how often it was the only thing left (`only`), and its unknown conditions as `Implementation 'name': why` (`no_group`, `no_single_year`, `name_changes_match`, `pattern_limit`, `quality_unknown:<reason>`, `no_size`, `size_at_limit`, `languages:<reason>`, `original_language_unknown`, `edition_unknown`, `year_unknown`, `release_type_unknown`, and for conditions never evaluated `not_supported`, `invalid`, `unknown_language_id`, `over_spec_budget`) |
+| `formats` | each scored format left unknown in a straddling score: how often, how often it was the only thing left (`only`), and its unknown conditions as `Implementation 'name': why` (`no_group`, `group_may_match`, `no_single_year`, `name_changes_match`, `pattern_limit`, `quality_unknown:<reason>`, `no_size`, `size_at_limit`, `languages:<reason>`, `original_language_unknown`, `edition_unknown`, `year_unknown`, `release_type_unknown`, and for conditions never evaluated `not_supported`, `invalid`, `unknown_language_id`, `over_spec_budget`) |
 | `languages_unknown` | why the languages were unknown (`language::Unsure`): `multi_setting_unknown`, `no_text`, `readings_disagree`, `movie_name_language`, `episode_titles_unknown`, `episode_title_language`, `no_item`, `original_unknown` |
 | `upgrade`, `profiles` | upgrade-rule reasons; unsure releases per profile |
 | `sample_keys`, `samples`, `recent` | up to 5 examples per key (`route:`, `quality:`, `not_listed:`, `format:<id>`, `languages:`; at most 300 keys) and the last 50: title, scope, indexer, item and file, quality and its reason, group, languages and their reason, and every profile's answer with its unknown formats and conditions. `samples=` picks the keys by prefix |
@@ -498,6 +507,7 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P12 | Does a first release replace a file that is a PROPER, and what does "Propers and Repacks" change? | Probed 2026-11-12 with Radarr 6.4.4 and Sonarr 4.0.20 (`release-filter-probe/revision/probe.sh`: a real 1080p file named `…PROPER.1080p.BluRay…` per *arr, which both store as `Bluray-1080p`, `revision.version` 2; a Newznab mock; the *arr's own interactive search read back). With `preferAndUpgrade` and with `doNotUpgrade`: a first release of the same quality is rejected in both, "Existing file on disk is of equal or higher revision: v2", although its custom format score is 500 against the file's 0; a `PROPER` and a `REPACK` of the same quality (both version 2) are accepted. With `doNotPrefer`: the first release with the score is accepted, the one without it rejected for its score. A lower quality is rejected for the quality in every setting |
 | P13 | Does Sonarr read an absolute episode number between dots or underscores (`Show.-.05.German`)? | Probed 2026-11-30 with Radarr 6.4.4 and Sonarr 4.0.20 (round 6 of `GAP_SHAPES`, 48 new titles per *arr; every earlier entry byte-identical). `.-.05`, `.-.05v2`, `.-.105`, `_-_05_` and `[Group].Show.-.05.[…]` are single episodes, as the spaced ` - 05` is; a language word *after* the number is read (`German`, `French`, `[ESP-ENG]`; `MULTi` is `Unknown`), one before it (`Show.German.-.05`) or between underscores (`_German_`) is not; `.-.5.` (one digit) is no episode at all |
 | P14 | Has Radarr 7.0.3 (the probe ran 6.4.4) changed the language or quality parser? | Probed 2026-11-30 (the probe now pins Radarr 7.0.3; every earlier entry of both *arr byte-identical, so no quality, group, language or format answer changed). The only difference: `LanguageSpecification` lists `Irish` (id 58), and Radarr reads the words `irish` and `gaeilge` as Irish (`Irish-Gaelic`, `Irish.German` in title order), not `GLE`, `Gaelic`, `Irishman`, `IrishTown` or a group named `Irish` (18 + 14 new titles per *arr). Sonarr 4.0.20 reads none of them |
+| P15 | How do the two *arr read underscores in a quality, and which group do they name behind a word such as `MSubs-` or a tail like `-GRP-FTP`? | Probed 2026-12-01 (round 7 of `GAP_SHAPES`, about 120 new titles per *arr, Radarr 7.0.3 and Sonarr 4.0.20, every earlier entry byte-identical; four group formats added at the end of the probe's list). **Underscores**: both turn `_` into a space before they read a quality, so `Show_-_05_1080p_WEB-DL_AAC2.0_H.264-GRP` is `WEBDL-1080p`, `_HDTV_` and `_480p_x264_GRP` read as with dots; `WEB_DL`, `WEB_Rip` and `DTS_HD` are read as with dashes; the only difference is `Blu_Ray` (Radarr Blu-ray, Sonarr no source: `HDTV-1080p`). **Groups**: Sonarr and Radarr read `H264-GRP-FTP` as `GRP-FTP`, `x264-GRP-Raws (VOSTFR, …)` as `GRP-Raws`, `MSubs-GRP` as `GRP`, `-GRP-NLsubs-Retail` as `Retail`, and no group in a title ending in `WEB-DL` or with the group in front without brackets (`Erai-raws Show - 05 1080p …`, `SubsPlease Show - 05 …`). Every group in the corpus is one word of the title or two joined by a dash | 
 
 ## 14. Open decisions
 
@@ -522,3 +532,4 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | F8 **[built]** | Parser gaps of the filter's diagnostics, round 2 (§5.2, §13 P11): a trailing `.mkv` read per *arr, SD TV markers, DVD | **Met 2026-11-05**: zero disagreements on the re-recorded corpus (2 649 Radarr and 2 940 Sonarr titles) |
 | F9 **[built]** | Parser gaps of the filter's diagnostics, round 3 (§6.5, §13 P13): an absolute episode number between dots or underscores ends the text Sonarr reads languages from | **Met 2026-11-30**: zero disagreements on the re-recorded corpus (2 697 Radarr and 2 988 Sonarr titles) |
 | F10 **[built]** | Radarr 7.0.3 (§13 P14): the Irish language and its words | **Met 2026-11-30**: zero disagreements on the re-recorded corpus (2 729 Radarr and 3 020 Sonarr titles, Radarr 7.0.3). The probe now runs Radarr 7.0.3 |
+| F11 **[built]** | Parser gaps of the filter's diagnostics, round 4 (§5.1, §5.4, §13 P15): underscores split words, and a group format no possible group matches fails | **Met 2026-12-01**: zero disagreements on the re-recorded corpus (2 853 Radarr and 3 142 Sonarr titles) |

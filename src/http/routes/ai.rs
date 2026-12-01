@@ -60,8 +60,8 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ),
     (
         "/logs/summary",
-        "source=memory|stored (memory), level=error|warn|info|debug|trace (warn), q=<text>, target=<module prefixes>, skip_target=<module prefixes>, since=<unix s>, until=<unix s>, limit=1-200 kinds (50)",
-        "The log folded by kind (level, module, message, code field): count, first and last time, the newest entry's seq and fields, most frequent first; and entries per UTC hour, to spot bursts.",
+        "source=memory|stored (memory), level=error|warn|info|debug|trace (warn), q=<text>, target=<module prefixes>, skip_target=<module prefixes>, since=<unix s>, until=<unix s>, limit=1-200 kinds (50), include_own_slow=true|false (false)",
+        "The log folded by kind (level, module, message, code field): count, first and last time, the newest entry's seq and fields, most frequent first; and entries per UTC hour, to spot bursts. Slow-statement warnings of this API's own queries (/database) are left out and counted in own_slow_statements_skipped.",
     ),
     (
         "/audit",
@@ -1550,6 +1550,8 @@ struct LogSummaryQuery {
     since: Option<i64>,
     until: Option<i64>,
     limit: Option<usize>,
+    /// Keep the slow statements this API ran itself (`/database`), which the summary leaves out.
+    include_own_slow: Option<bool>,
 }
 
 /// The rows `/logs/summary?source=stored` reads at most: every row the table keeps.
@@ -1643,12 +1645,22 @@ async fn log_summary(State(st): State<AppState>, Query(q): Query<LogSummaryQuery
         }
         _ => return Err(ApiError::invalid("source must be memory or stored.")),
     };
+    // The slow-statement warning of `/database`'s own `dbstat` pass says nothing about the installation
+    // and, read from a cold cache, can be the commonest kind of a day's warnings.
+    let before = entries.len();
+    let entries: Vec<_> = if q.include_own_slow.unwrap_or(false) {
+        entries
+    } else {
+        entries.into_iter().filter(|e| !own_slow_statement(e)).collect()
+    };
+    let own_skipped = before - entries.len();
     let entries_count = entries.len();
     let (from_ts, to_ts) = (entries.first().map(|e| e.ts), entries.last().map(|e| e.ts));
     let (kinds, kinds_total, hours) = summarize_logs(entries, limit);
     Ok(Json(json!({
         "source": source,
         "entries": entries_count,
+        "own_slow_statements_skipped": own_skipped,
         "from_ts": from_ts,
         "to_ts": to_ts,
         "kinds_total": kinds_total,

@@ -326,14 +326,14 @@ fn is_sep(c: char) -> bool {
     matches!(c, '.' | ' ' | '-' | '[' | ']' | '(' | ')')
 }
 
-/// Split on the separators the *arr's word boundaries see. `_` is a word character in its regexes,
-/// so `_HDTV_` is not a marker to it, and not split here.
+/// Split on the separators the *arr's word boundaries see. Both *arr turn `_` into a space before they
+/// read a quality, so `_1080p_WEB-DL_` reads as `.1080p.WEB-DL.` (spec §13 P15).
 fn tokens(title: &str) -> Vec<Token> {
     let mut out = Vec::new();
     let mut before = '\0';
     let mut cur = String::new();
     for c in title.chars() {
-        if is_sep(c) {
+        if is_sep(c) || c == '_' {
             if !cur.is_empty() {
                 out.push(Token { text: std::mem::take(&mut cur), before, after: c });
             }
@@ -415,6 +415,8 @@ fn quality(t: &[Token], kind: ArrKind) -> Result<Quality, Unparsed> {
                 add(Source::Bluray);
                 rip = true;
             }
+            // `Blu_Ray`: Radarr reads a Blu-ray, Sonarr no source (spec §13 P15).
+            "blu" if x.after == '_' && at(i + 1) == Some("ray") => return Err(Unparsed::Marker("blu_ray")),
             "blu" if at(i + 1) == Some("ray") => {
                 add(Source::Bluray);
                 disc = true;
@@ -775,6 +777,27 @@ mod tests {
         parse(title, kind).quality.map(|q| q.name(kind))
     }
 
+    /// Both *arr turn `_` into a space before they read a quality (spec §13 P15, recorded titles).
+    #[test]
+    fn underscores_separate_words_as_spaces_do() {
+        for (title, quality) in [
+            ("Frieren_-_05_1080p_WEB-DL_AAC2.0_H.264-GRP", "WEBDL-1080p"),
+            ("Frieren_-_05_720p_HDTV_x264-GRP", "HDTV-720p"),
+            ("Frieren_-_05_1080p_WEBRip_x265-GRP", "WEBRip-1080p"),
+            ("Frieren_-_05_2160p_WEB_H265-GRP", "WEBDL-2160p"),
+            ("Frieren_-_05_1080p_x265-GRP", "HDTV-1080p"),
+            ("Frieren_-_05_HDTV-GRP", "SDTV"),
+            ("Frieren_-_05_1080p_ATVP_WEB-DL_DDP5_1_Atmos_H_264-GP-TV-NLsubs-Retail", "WEBDL-1080p"),
+            ("Frieren__2025__-_05_1080p___WEBDL_H264_AAC__GRP", "WEBDL-1080p"),
+        ] {
+            for kind in [ArrKind::Radarr, ArrKind::Sonarr] {
+                assert_eq!(q(title, kind), Some(quality), "{title} ({kind:?})");
+            }
+        }
+        // A name that is one word in the *arr's eyes still has no quality of its own.
+        assert_eq!(q("Some_Show_Name_Without_Markers", ArrKind::Sonarr), None);
+    }
+
     #[test]
     fn table_rows() {
         use ArrKind::{Radarr as R, Sonarr as S};
@@ -814,9 +837,9 @@ mod tests {
             "Movie.2020.720p.1080p.BluRay.x264-GRP",   // two resolutions
             "Movie.2020.R5.LiNE.XviD-GRP",
             "Movie.2020.DVD9.XviD-GRP",
-            "Movie_2020_1080p_BluRay_x264-GRP",
-            "Movie.2020.4K.x265-GRP", // no source, no plain resolution
-            "Movie.2020.XviD-GRP",    // the *arr's Unknown, which predatarr does not claim
+            "Movie.2020.1080p.Blu_Ray.x264-GRP", // Radarr Bluray-1080p, Sonarr HDTV-1080p
+            "Movie.2020.4K.x265-GRP",            // no source, no plain resolution
+            "Movie.2020.XviD-GRP",               // the *arr's Unknown, which predatarr does not claim
             "Movie.2020.x264.h264-GRP",
             "Movie.2020.720p50.HDTV.x264-GRP", // a resolution this table does not know
             "Movie.2020.WEB-DL.4320p.x265-GRP",

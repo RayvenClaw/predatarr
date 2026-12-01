@@ -110,6 +110,14 @@ def formats(app, enums):
     else:
         for name, value in enums["ReleaseTypeSpecification"].items():
             cfs.append((f"Release type {name}", [spec("ReleaseTypeSpecification", value)]))
+    # Round 7: group patterns as a user writes them (unanchored words, anchored lists, a negation), the
+    # ones a Sonarr may hold, to check which group the filter may rule out without parsing it.
+    cfs += [
+        ("Group word Raws", [spec(group, r"raws")]),
+        ("Group word Subs", [spec(group, r"Subs")]),
+        ("Group list anchored", [spec(group, r"^(MSubs|GRP-FTP|GRP-Raws|ToonsHub)$")]),
+        ("Not group GRP", [spec(group, r"^GRP$", negate=True)]),
+    ]
     out = []
     for name, specs in cfs:
         s, r = call(app, "POST", "/api/v3/customformat", {"name": name, "includeCustomFormatWhenRenaming": False, "specifications": specs})

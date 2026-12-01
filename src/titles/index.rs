@@ -321,9 +321,23 @@ impl TitleIndex {
         let text = &release[start..];
         normalize::tokenize(text, sc);
         let n = sc.len();
+        let mut only_series = Vec::new();
         for k in (1..=self.max_tokens.min(n)).rev() {
             let Some(cands) = keys.get(sc.prefix(k)) else {
                 continue;
+            };
+            // "Season", "Episode", "Staffel"…: a film's title goes on there (`Dragon.Ball.Episode.of.
+            // Bardock.2011` is not the film `Dragon Ball`), so only a series can end at such a word.
+            let cands = if k < n && SERIES_WORDS.contains(&sc.token(k)) {
+                only_series.clear();
+                only_series
+                    .extend(cands.iter().copied().filter(|c| self.items[c.0 as usize].kind == MediaKind::Series));
+                if only_series.is_empty() {
+                    continue;
+                }
+                only_series.as_slice()
+            } else {
+                cands
             };
             if k < n
                 && !ends_title(sc.token(k), (k + 1 < n).then(|| sc.token(k + 1)))
@@ -333,7 +347,11 @@ impl TitleIndex {
             }
             let year = if k < n { release_year(sc.token(k)) } else { None };
             let late_year = if year.is_none() { year_after_tags(sc, k) } else { None };
-            return self.decide(cands, year, late_year, ctx, (start, start + sc.orig_end(k - 1)), sc.prefix(k));
+            // The name begins at its first word: what stands before it (a quote around a Usenet
+            // subject's file name, `"Title.mkv"`) stays in a renamed release, or its closing mate
+            // would be left alone. A leading `&` is the word "and", so it counts as the start.
+            let lead = text.find(char::is_alphanumeric).filter(|at| !text[..*at].contains('&')).unwrap_or(0);
+            return self.decide(cands, year, late_year, ctx, (start + lead, start + sc.orig_end(k - 1)), sc.prefix(k));
         }
         Verdict::NoMatch
     }
@@ -520,6 +538,28 @@ fn year_after_tags(sc: &Scratch, k: usize) -> Option<i32> {
 fn release_year(t: &str) -> Option<i32> {
     (t.len() == 4 && (t.starts_with("19") || t.starts_with("20"))).then(|| t.parse().ok()).flatten()
 }
+
+/// Words that mark a season or an episode in many languages; only a series ends its title there.
+const SERIES_WORDS: &[&str] = &[
+    "staffel",
+    "season",
+    "saison",
+    "temporada",
+    "stagione",
+    "sezon",
+    "sezona",
+    "seizoen",
+    "sasong",
+    "säsong",
+    "sesong",
+    "saeson",
+    "kausi",
+    "folge",
+    "episode",
+    "episodio",
+    "capitulo",
+    "odcinek",
+];
 
 const TAGS: &[&str] = &[
     "german",
@@ -1012,6 +1052,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn what_stands_before_the_name_stays_in_a_renamed_release() {
+        let idx = lib();
+        assert_eq!(
+            renamed(&idx, "\"Der.Pate.1972.German.DL.1080p.mkv\"").as_deref(),
+            Some("\"The.Godfather.1972.German.DL.1080p.mkv\""),
+            "a Usenet subject keeps both quotes"
+        );
+        assert_eq!(
+            renamed(&idx, "(????) [02/30] - \"Der Pate 1972 German.nfo\"").as_deref(),
+            Some("(????) [02/30] - \"The Godfather 1972 German.nfo\"")
+        );
+    }
+
     fn parrain() -> TitleIndex {
         TitleIndex::build(vec![media(
             1,
@@ -1042,7 +1096,15 @@ mod tests {
 
     #[test]
     fn season_words_of_other_languages_end_a_title() {
-        let idx = parrain();
+        // Only a series ends its title at such a word.
+        let idx = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Series,
+            "The Godfather",
+            Some(1972),
+            vec![alias("Le Parrain", "imdb", "official", Some("FR"))],
+        )])
+        .finish();
         for (word, release) in [
             ("saison", "Le.Parrain.Saison.1.FRENCH"),
             ("temporada", "Le.Parrain.Temporada.1"),
@@ -1230,6 +1292,25 @@ mod tests {
             renamed(&idx, "Raumschiff.Enterprise.COMPLETE.German.1969.DVDRip").as_deref(),
             Some("Star.Trek.COMPLETE.German.1969.DVDRip")
         );
+    }
+
+    #[test]
+    fn only_a_series_ends_its_title_at_a_season_or_episode_word() {
+        let idx = lib();
+        // A film's name goes on after "Episode": another film, nothing to rename.
+        for release in ["Der.Pate.Episode.of.Michael.2011.1080p.BluRay", "Der Pate Season of Violence 2011 German"] {
+            assert_eq!(find(&idx, release), Verdict::NoMatch, "{release}");
+        }
+        // A series still ends there, and the film's own year after its name is not touched.
+        assert_eq!(
+            renamed(&idx, "Raumschiff.Enterprise.Staffel.1.German.DL.1080p").as_deref(),
+            Some("Star.Trek.Staffel.1.German.DL.1080p")
+        );
+        assert_eq!(
+            renamed(&idx, "Raumschiff.Enterprise.Episode.5.German").as_deref(),
+            Some("Star.Trek.Episode.5.German")
+        );
+        assert!(renamed(&idx, "Der.Pate.1972.German.DL.1080p.BluRay.x264-GROUP").is_some());
     }
 
     #[test]

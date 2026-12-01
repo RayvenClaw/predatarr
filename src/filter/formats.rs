@@ -77,6 +77,39 @@ pub struct Release<'a> {
     pub facts: &'a Facts,
 }
 
+/// At most this many words are tried as a group.
+const GROUP_WINDOWS_MAX: usize = 120;
+
+/// Every text the *arr could have read as the release group of a title without a bracket: a word
+/// (letters and digits) or two words joined by one dash, from any word of the title. `None` for a
+/// title with a bracket (an anime group is read in more ways) or with a character outside ASCII,
+/// and for one with more words than are worth trying.
+fn group_windows(title: &str) -> Option<Vec<&str>> {
+    if !title.is_ascii() || title.contains(['[', ']']) {
+        return None;
+    }
+    let b = title.as_bytes();
+    let word_end = |from: usize| from + b[from..].iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if !b[i].is_ascii_alphanumeric() {
+            i += 1;
+            continue;
+        }
+        let end = word_end(i);
+        out.push(&title[i..end]);
+        if b.get(end) == Some(&b'-') && b.get(end + 1).is_some_and(u8::is_ascii_alphanumeric) {
+            out.push(&title[i..word_end(end + 1)]);
+        }
+        if out.len() > GROUP_WINDOWS_MAX {
+            return None;
+        }
+        i = end;
+    }
+    Some(out)
+}
+
 /// The custom formats of one instance, compiled.
 pub struct Formats {
     kind: ArrKind,
@@ -227,6 +260,25 @@ impl Formats {
         r
     }
 
+    /// A group the parser would not name, judged by every group the *arr could have read: the *arr's
+    /// group is `None` or one or two words of the title joined by a dash (spec §5.4, checked on every
+    /// title of the corpus), and a pattern none of those matches fails for sure, as a missing group
+    /// does. `None` where the reading does not apply (a bracket, which the *arr read in more ways,
+    /// or text outside ASCII).
+    fn group_by_windows(&self, p: &Pattern, title: &str) -> Option<Tri> {
+        let words = group_windows(title)?;
+        let mut all = Tri::Fail;
+        for w in words {
+            all = all.or(self.pattern(p, w));
+            if all != Tri::Fail {
+                break;
+            }
+        }
+        // A pattern that matches a possible group does not make the release match: the *arr may have
+        // read none.
+        Some(if all == Tri::Fail { Tri::Fail } else { Tri::Unknown })
+    }
+
     fn spec(&self, s: &Spec, r: &Release<'_>, simple: Option<&str>) -> Tri {
         let q = r.parsed.quality;
         let raw = match &s.check {
@@ -245,7 +297,7 @@ impl Formats {
             },
             Check::Group(p) => match &r.parsed.group {
                 Some(g) => self.pattern(p, g),
-                None => Tri::Unknown,
+                None => self.group_by_windows(p, r.title).unwrap_or(Tri::Unknown),
             },
             Check::Source(v) => q.map_or(Tri::Unknown, |q| tri(q.source_value(self.kind) == *v)),
             Check::Resolution(v) => q.map_or(Tri::Unknown, |q| tri(i64::from(q.resolution) == *v)),
@@ -416,7 +468,10 @@ impl Formats {
                 None if self.kind == ArrKind::Radarr => "no_single_year".to_owned(),
                 _ => "name_changes_match".to_owned(),
             }),
-            Check::Group(p) => limit(p).unwrap_or_else(|| "no_group".to_owned()),
+            Check::Group(p) => limit(p).unwrap_or_else(|| {
+                // Without a bracket the possible groups are known; one of them matches the pattern.
+                if group_windows(r.title).is_some() { "group_may_match" } else { "no_group" }.to_owned()
+            }),
             Check::Edition(p) => limit(p).unwrap_or_else(|| "edition_unknown".to_owned()),
             Check::Source(_) | Check::Resolution(_) | Check::Modifier(_) => match r.parsed.unparsed {
                 Some(u) => format!("quality_unknown:{u}"),
@@ -594,10 +649,17 @@ mod tests {
             got,
             vec![
                 (1, vec![d("SourceSpecification ''", "quality_unknown:marker:dvd9")]),
-                (3, vec![d("ReleaseGroupSpecification ''", "no_group"), d("FutureSpecification ''", "not_supported")]),
+                // No word of the title is `GRP`: the group format fails, whatever group the *arr read.
                 (4, vec![d("LanguageSpecification ''", "languages:no_item")]),
             ]
         );
+        // A bracket is read in more ways: the group stays unknown.
+        let bracketed = "[Group][Second] Show S01E01 DVD9 XviD";
+        let parsed = quality::parse(bracketed, ArrKind::Sonarr);
+        let r = Release { title: bracketed, size: 0, parsed: &parsed, facts: &facts };
+        let got: Vec<_> =
+            f.doubts(&r).iter().map(|(id, d)| (*id, d.iter().map(|s| s.why.clone()).collect::<Vec<_>>())).collect();
+        assert!(got.contains(&(3, vec!["no_group".to_owned(), "not_supported".to_owned()])), "{got:?}");
         // remembered: the same answer again
         assert!(Arc::ptr_eq(&f.doubts(&r), &f.doubts(&r)));
     }
@@ -671,10 +733,57 @@ mod tests {
         ];
         // no resolution: quality unknown
         let got = eval(ArrKind::Sonarr, &formats, "Show.S01E01.DVD9.x264-", 0);
-        assert_eq!(got, vec![Tri::Unknown, Tri::Unknown, Tri::Pass, Tri::Unknown, Tri::Unknown, Tri::Unknown]);
+        assert_eq!(got, vec![Tri::Unknown, Tri::Unknown, Tri::Pass, Tri::Unknown, Tri::Unknown, Tri::Fail]);
+        // (no word of the title is `GRP`, so the group cannot be it, whatever the *arr read)
         let f = Formats::build(ArrKind::Sonarr, &formats);
         assert_eq!(f.broken, vec!["cf3", "cf4", "cf5"]);
         assert!(f.unsupported.iter().any(|(n, c)| n == "FutureSpecification" && *c == 1));
+    }
+
+    #[test]
+    fn the_groups_an_arr_could_read_are_words_or_two_joined_by_a_dash() {
+        assert_eq!(
+            group_windows("Show.-.05.1080p.WEB.H264-GRP-FTP").unwrap(),
+            ["Show", "05", "1080p", "WEB", "H264", "H264-GRP", "GRP", "GRP-FTP", "FTP"]
+        );
+        assert_eq!(group_windows("A.B-").unwrap(), ["A", "B"]);
+        assert_eq!(group_windows("").unwrap(), Vec::<&str>::new());
+        // Brackets are read in more ways, and the engine does not know what a non-ASCII letter is to the *arr.
+        assert!(group_windows("[Group] Show - 05").is_none());
+        assert!(group_windows("Show.S01E05.Amélie-GRP").is_none());
+        assert!(group_windows(&format!("{}-GRP", "ab.".repeat(200))).is_none());
+    }
+
+    #[test]
+    fn a_group_the_parser_cannot_name_is_ruled_out_when_no_reading_matches() {
+        let anchored = |id, g: &str, negate| {
+            cf(id, serde_json::json!([spec("ReleaseGroupSpecification", g.into(), false, negate)]))
+        };
+        let formats = [
+            anchored(1, "^SubsPlease$", false),
+            anchored(2, "raws", false),
+            anchored(3, "^SubsPlease$", true),
+            anchored(4, "^(MSubs|GRP-FTP)$", false),
+        ];
+        let sonarr = |t| eval(ArrKind::Sonarr, &formats, t, 0);
+        // `H264-GRP-FTP` and `MSubs-GRP` are groups of two parts to the *arr, or just the last: no
+        // reading is `SubsPlease` or holds `raws`, so those formats fail, whichever the *arr reads.
+        assert_eq!(sonarr("Show.-.05.720p.WEB.H264-GRP-FTP"), [Tri::Fail, Tri::Fail, Tri::Pass, Tri::Unknown]);
+        // ... a word that is one of the readings keeps the answer open (the *arr may read none).
+        assert_eq!(sonarr("Show.-.05.1080p.WEB.x264-GRP-Raws"), [Tri::Fail, Tri::Unknown, Tri::Pass, Tri::Fail]);
+        assert_eq!(sonarr("SubsPlease.Show.-.05.1080p.WEB"), [Tri::Unknown, Tri::Fail, Tri::Unknown, Tri::Fail]);
+        // A title ending in `WEB-DL` has no group; a bracket or a non-ASCII letter stays unknown.
+        assert_eq!(sonarr("Show.-.05.1080p.WEB-DL"), [Tri::Fail, Tri::Fail, Tri::Pass, Tri::Fail]);
+        assert_eq!(sonarr("[Group][Second] Show - 05 1080p"), [Tri::Unknown; 4]);
+        assert_eq!(sonarr("Show.-.05.1080p.WEB.H264.Amélie-GRP"), [Tri::Unknown; 4]);
+        // The diagnostics name why a reading still matches.
+        let f = Formats::build(ArrKind::Sonarr, &formats);
+        let parsed = quality::parse("Show.-.05.1080p.WEB.x264-GRP-Raws", ArrKind::Sonarr);
+        let facts = Facts::default();
+        let release = Release { title: "Show.-.05.1080p.WEB.x264-GRP-Raws", size: 0, parsed: &parsed, facts: &facts };
+        let doubts = f.doubts(&release);
+        let why: Vec<_> = doubts.iter().flat_map(|(_, specs)| specs.iter().map(|s| s.why.as_str())).collect();
+        assert_eq!(why, ["group_may_match"]);
     }
 
     #[test]

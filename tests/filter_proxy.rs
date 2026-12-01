@@ -597,14 +597,17 @@ async fn rules_and_explain_show_how_a_release_is_judged() {
     assert_eq!(e.body["file"]["quality"], "Bluray-1080p");
 
     // Nothing to go by: kept, unsure.
-    let e = explain("Some.Thing", None).await;
+    let e = explain("Some.Thing-LQ-Raws", None).await;
     assert_eq!(e.body["verdict"], "keep_unsure", "{}", e.raw);
     assert!(e.body["quality"].is_null());
     assert_eq!(e.body["profiles"][0]["quality"], "unknown");
-    // ... and why: no source, no resolution, no group for the LQ format
+    // ... and why: no source, no resolution, and the LQ format may match a group of two parts (`LQ-Raws`)
     assert_eq!(e.body["quality_unparsed"], "no_source_no_resolution");
     assert_eq!(e.body["profiles"][0]["doubts"], json!(["quality_unparsed", "score"]));
-    assert_eq!(e.body["profiles"][0]["formats"][0]["unknown"], json!(["ReleaseGroupSpecification '': no_group"]));
+    assert_eq!(
+        e.body["profiles"][0]["formats"][0]["unknown"],
+        json!(["ReleaseGroupSpecification '': group_may_match"])
+    );
 
     let long = "x".repeat(513);
     for bad in [format!("{base}/explain?title="), format!("{base}/explain?title={long}"), format!("{base}/explain")] {
@@ -666,7 +669,7 @@ async fn the_page_walk_stops_after_a_few_pages_or_when_nothing_new_comes() {
 async fn diagnostics_say_why_releases_stayed_unsure() {
     let s = setup().await;
     mount_mixed(&s).await;
-    let dvd = "The.Godfather.1972.DVD9.XviD";
+    let dvd = "The.Godfather.1972.DVD9.XviD-LQ-Raws";
     answer(&s.upstream, &[("q", "Godfather")], &[rel(&s.upstream.uri(), "t1", dvd)]).await;
     enable(&s, FilterMode::Log, true).await;
     let r = s.app.send(post("/api/v1/ai-keys", json!({ "name": "debugger" })).cookie(&s.cookie)).await;
@@ -677,8 +680,8 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
     assert_eq!(ai("").await.status, StatusCode::NOT_FOUND, "nothing judged yet");
 
     // The movie search: the source-less 1080p is no quality the profile lists, so neither R1 nor
-    // the upgrade rule can decide. A text search: the DVD9 parses as nothing and has no group
-    // for the LQ format.
+    // the upgrade rule can decide. A text search: the DVD9 parses as nothing and its two-part
+    // group may be the LQ format's.
     s.api(SEARCH).await;
     let r = s.api("t=movie&cat=2000,2040&extended=1&offset=0&limit=100&q=Godfather").await;
     assert_eq!(titles_of(&r), [dvd]);
@@ -704,7 +707,7 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
     assert_eq!(
         b["formats"],
         json!([{ "id": 1, "name": "LQ", "unknown": 1, "only": 0,
-                 "conditions": [{ "key": "ReleaseGroupSpecification '': no_group", "count": 1 }] }])
+                 "conditions": [{ "key": "ReleaseGroupSpecification '': group_may_match", "count": 1 }] }])
     );
     assert_eq!(b["profiles"], json!([{ "id": 1, "name": "HD-1080p", "unsure": 2 }]));
     // Examples: only the keys asked for, with the profile's answer in full.
@@ -715,7 +718,7 @@ async fn diagnostics_say_why_releases_stayed_unsure() {
     assert_eq!((ex["title"].as_str(), ex["scope"].as_str()), (Some(dvd), Some("text_search")));
     assert_eq!(ex["quality_unparsed"], "marker:dvd9");
     assert_eq!(ex["profiles"][0]["doubts"], json!(["quality_unparsed", "score"]));
-    assert_eq!(ex["profiles"][0]["formats"][0]["unknown"], json!(["ReleaseGroupSpecification '': no_group"]));
+    assert_eq!(ex["profiles"][0]["formats"][0]["unknown"], json!(["ReleaseGroupSpecification '': group_may_match"]));
     let recent: Vec<&str> = b["recent"].as_array().unwrap().iter().filter_map(|r| r["title"].as_str()).collect();
     assert_eq!(recent, [dvd, "The.Godfather.1972.1080p.x264-GRP"], "newest first");
     assert_eq!(b["recent"][1]["file"]["quality"], "Bluray-1080p");

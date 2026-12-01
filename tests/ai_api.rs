@@ -400,6 +400,49 @@ async fn overview_reports_queue_discovery_and_title_source_problems() {
 }
 
 #[tokio::test]
+async fn the_log_summary_leaves_out_the_slow_statements_of_this_apis_own_queries() {
+    let app = app_with_user(&[]).await;
+    let cookie = app.login().await;
+    let (_, key) = ai_key(&app, &cookie).await;
+    let slow = |ts: i64, path: &str| LogEntry {
+        seq: 0,
+        ts,
+        level: "warn".into(),
+        target: "sqlx::query".into(),
+        message: "slow statement: ownslowmarker".into(),
+        fields: serde_json::Map::from_iter([("path".to_owned(), json!(path))]),
+    };
+    let rows = vec![
+        slow(1_800_100_000_001, "/api/v1/ai/database"),
+        slow(1_800_100_000_002, "/api/v1/ai/database"),
+        slow(1_800_100_000_003, "/api/v1/items"),
+    ];
+    predatarr::db::logs::insert_batch(&app.state.db, &rows).await.unwrap();
+    for e in &rows {
+        LogBuffer::global().push(e.clone());
+    }
+    for source in ["memory", "stored"] {
+        let base = format!("/api/v1/ai/logs/summary?source={source}&q=ownslowmarker");
+        let r = app.send(bearer(&base, &key)).await;
+        assert_eq!(r.status, StatusCode::OK, "{source}: {}", r.raw);
+        assert_eq!(
+            (r.body["entries"].as_u64(), r.body["own_slow_statements_skipped"].as_u64()),
+            (Some(1), Some(2)),
+            "{source}: {}",
+            r.raw
+        );
+        assert_eq!(r.body["kinds"][0]["last_fields"]["path"], "/api/v1/items", "{source}: {}", r.raw);
+        let r = app.send(bearer(&format!("{base}&include_own_slow=true"), &key)).await;
+        assert_eq!(
+            (r.body["entries"].as_u64(), r.body["own_slow_statements_skipped"].as_u64()),
+            (Some(3), Some(0)),
+            "{source}: {}",
+            r.raw
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_log_summary_folds_kinds_scrubbed_from_memory_and_storage() {
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;
