@@ -41,8 +41,8 @@ async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
 }
 
 for (const [name, viewport] of [
@@ -181,7 +181,7 @@ test("no shared table scrolls sideways on a phone: its rows are cards", async ({
 test("Settings' section links jump to their card", async ({ page }) => {
   await page.setViewportSize({ width: 1400, height: 500 });
   await signIn(page);
-  await page.goto("/settings");
+  await page.goto("/settings/system");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   await nav.getByRole("link", { name: "Audit log" }).click();
   await expect(page.getByRole("heading", { name: "Audit log" })).toBeInViewport();

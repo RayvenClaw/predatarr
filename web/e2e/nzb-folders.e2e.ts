@@ -74,7 +74,7 @@ test("NZBs and folders move by dragging, and folders take icons and images", asy
   await page.goto("/nzb-library");
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(row(page)).toBeVisible();
 
   await newFolder(page, "Alpha");

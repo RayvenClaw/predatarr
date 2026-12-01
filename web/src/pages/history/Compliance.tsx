@@ -167,7 +167,7 @@ export function ComplianceSection({ days, instance }: { days: number; instance: 
           )}
           {lines.length > 0 && (
             <div className={ui.tableWrap}>
-              <Table aria-label="Share per instance and target">
+              <Table aria-label="Shares of files meeting their target">
                 <thead>
                   <tr>
                     <th scope="col">Name</th>

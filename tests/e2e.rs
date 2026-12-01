@@ -258,9 +258,10 @@ impl Predatarr {
                 "/instances",
                 // Neither *arr has an indexer, and the M2 check below wants predatarr to hunt anyway:
                 // without this the *arr's IndexerSearchCheck holds every automatic search back
-                // (docs/specs/arr-health.md §4).
+                // (docs/specs/arr-health.md §4). Neither has a download client either, which holds them
+                // back as well unless that gate is off too.
                 json!({ "kind": kind, "name": kind, "base_url": url, "api_key": secret("arr_key"), "allow_http": true,
-                        "settings": { "health_gate": false } }),
+                        "settings": { "health_gate": false, "download_client_gate": false } }),
             )
             .await;
         let id = inst["id"].as_i64().unwrap();

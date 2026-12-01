@@ -13,25 +13,25 @@ async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
 }
 
 test("a wrong password gets a generic error and no session", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password").fill("not-the-password");
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("alert")).not.toContainText(/argon|sql|hash|stack/i);
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   await page.goto("/settings");
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 });
 
 test("settings forms validate before they send", async ({ page }) => {
   await signIn(page);
-  await page.goto("/settings");
+  await page.goto("/settings/account");
   await page.getByLabel("Current password").fill(password);
   await page.getByLabel("New password", { exact: true }).fill("short");
   await page.getByLabel("Confirm new password").fill("different");
@@ -39,7 +39,7 @@ test("settings forms validate before they send", async ({ page }) => {
   await expect(page.getByText(/12/).first()).toBeVisible();
   // Still signed in, password unchanged.
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await expect(page.getByLabel("Current password")).toBeVisible();
 });
 
 test("API keys: create shows the secret once, revoke removes it", async ({ page }) => {
@@ -104,6 +104,7 @@ test("AI keys: an agent reads everything and sees no credential", async ({ page 
     "/tvdb-suggestions": "?instance_id=2",
     "/tmdb-suggestions": "?instance_id=1",
     "/titles/match": "?instance=1&release=Der.Pate.1972.German.1080p.BluRay-GRP",
+    "/items/loops": "?instance=1",
   };
   // Instance 1 is Radarr, 2 is Sonarr: Sonarr-only endpoints get 2.
   for (const path of paths.map((p) => p.replace("{id}", p.includes("/sonarr/") ? "2" : "1"))) {
@@ -205,18 +206,16 @@ test("an edited target asks before a link leaves it", async ({ page }) => {
   await page.getByRole("main").getByRole("link", { name: "German household" }).click();
   const name = page.getByLabel("Name");
   await name.fill(`${await name.inputValue()} (edited)`);
-  let asked = "";
-  page.once("dialog", (d) => {
-    asked = d.message();
-    void d.dismiss();
-  });
+  // The app asks in its own dialog, not the browser's.
   await nav(page).getByRole("link", { name: "Findings" }).click();
-  expect(asked).toContain("Leave without saving");
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("Leave without saving");
+  await ask.getByRole("button", { name: "Stay" }).click();
   await expect(page).toHaveURL(/\/targets\/\d+$/);
   await expect(name).toHaveValue(/\(edited\)$/);
   // Going anyway discards the edit.
-  page.once("dialog", (d) => void d.accept());
   await nav(page).getByRole("link", { name: "Findings" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Leave" }).click();
   await expect(page).toHaveURL(/\/findings/);
 });
 
@@ -422,7 +421,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
 test("sign out ends the session", async ({ page }) => {
   await signIn(page);
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   await page.goto("/findings");
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
 });

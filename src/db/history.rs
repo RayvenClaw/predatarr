@@ -60,10 +60,16 @@ impl Counts {
 
 /// The instance's counts now, in the shape of the dashboard.
 pub async fn current_counts(db: &SqlitePool, instance_id: i64, now: i64) -> Result<Counts, sqlx::Error> {
+    let rows = items::stats_of(db, now, Some(instance_id)).await?;
+    Ok(counts_of(rows.iter().map(|(_, status, k, blocked, n)| (status.as_str(), *k, *blocked, *n))))
+}
+
+/// Counts from `(status, kinds, blocked, items)` rows.
+fn counts_of<'a>(rows: impl Iterator<Item = (&'a str, i64, i64, i64)>) -> Counts {
     let mut c = Counts::default();
-    for (_, status, k, blocked, n) in items::stats_of(db, now, Some(instance_id)).await? {
+    for (status, k, blocked, n) in rows {
         c.total += n;
-        match status.as_str() {
+        match status {
             "violation" => c.violation += n,
             "missing" => c.missing += n,
             "unknown" => c.unknown += n,
@@ -86,16 +92,18 @@ pub async fn current_counts(db: &SqlitePool, instance_id: i64, now: i64) -> Resu
             }
         }
     }
-    Ok(c)
+    c
 }
 
 /// Record the instance's counts for today and this hour (the last one of each wins) and drop
 /// hourly snapshots past `KEEP_HOURS` (daily ones: `retention`).
 pub async fn snapshot(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(), sqlx::Error> {
-    let c = current_counts(db, instance_id, now).await?;
+    // One scan of the library gives both the counts and the counts per target.
+    let rows = items::stats_with_target(db, now, instance_id).await?;
+    let c = counts_of(rows.iter().map(|(status, k, blocked, _, n)| (status.as_str(), *k, *blocked, *n)));
     let day = now / DAY_SECS;
     write_snapshot(db, DAILY, instance_id, day, now, &c).await?;
-    write_target_snapshot(db, instance_id, day, now).await?;
+    write_target_snapshot(db, instance_id, day, now, &rows).await?;
     let hour = now / HOUR_SECS;
     write_snapshot(db, HOURLY, instance_id, hour, now, &c).await?;
     // Each instance keeps its newest hour, however old: the hourly view carries it forward, as the
@@ -352,15 +360,21 @@ mod tests {
 
 /// Today's counts per target of the instance (the last write of the day wins). A target the
 /// instance no longer uses loses today's row, so it stops showing as if it still counted.
-async fn write_target_snapshot(db: &SqlitePool, instance_id: i64, day: i64, now: i64) -> Result<(), sqlx::Error> {
-    let rows = items::stats_by_target(db, now, instance_id).await?;
+async fn write_target_snapshot(
+    db: &SqlitePool,
+    instance_id: i64,
+    day: i64,
+    now: i64,
+    rows: &[items::SnapshotRow],
+) -> Result<(), sqlx::Error> {
     let mut per: BTreeMap<i64, (i64, i64, i64)> = BTreeMap::new();
-    for (target, status, n) in rows {
-        let e = per.entry(target).or_default();
+    for (status, _, _, target, n) in rows {
+        let Some(target) = target else { continue };
         match status.as_str() {
-            "ok" => e.0 += n,
-            "violation" => e.1 += n,
-            _ => e.2 += n,
+            "ok" => per.entry(*target).or_default().0 += n,
+            "violation" => per.entry(*target).or_default().1 += n,
+            "missing" => per.entry(*target).or_default().2 += n,
+            _ => {}
         }
     }
     let mut tx = super::begin_write(db).await?;

@@ -450,7 +450,9 @@
   font-size: var(--fs-sm);
 }
 
-.targetMeta a {
+/* Links and buttons stay above the name link that covers the row. */
+.targetMeta a,
+.targetMeta button {
   position: relative;
   z-index: 1;
 }

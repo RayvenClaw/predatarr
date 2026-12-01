@@ -584,19 +584,21 @@ pub async fn stats_of(
     qb.build_query_as().fetch_all(db).await
 }
 
-/// Findings per target and status for one instance: `(target id, status, count)`, ok, violation and
-/// missing only. The status follows [`stats_of`], so an ignored item is left out as there. A target
-/// that no longer exists has no row.
-pub async fn stats_by_target(db: &SqlitePool, now: i64, instance: i64) -> Result<Vec<(i64, String, i64)>, sqlx::Error> {
-    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT f.target_id, ");
+/// One row of [`stats_with_target`]: status, kinds, blocked, target, items.
+pub type SnapshotRow = (String, i64, i64, Option<i64>, i64);
+
+/// What a snapshot of an instance needs, in one scan of its library: items per status (an ignored
+/// item is told apart as in [`stats_of`]), violation kinds, whether blocked, and the target that
+/// judged them. The counts per target come from the same rows, so the library is read once.
+pub async fn stats_with_target(db: &SqlitePool, now: i64, instance: i64) -> Result<Vec<SnapshotRow>, sqlx::Error> {
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT ");
     push_status(&mut qb, now);
     qb.push(
-        " AS s, COUNT(*) FROM item i JOIN finding f ON f.item_id = i.id \
-         JOIN target t ON t.id = f.target_id LEFT JOIN item_hunt h ON h.item_id = i.id \
-         WHERE i.instance_id = ",
+        " AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, f.target_id, COUNT(*) FROM item i \
+         LEFT JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id WHERE i.instance_id = ",
     );
     qb.push_bind(instance);
-    qb.push(" GROUP BY f.target_id, s HAVING s IN ('ok', 'violation', 'missing')");
+    qb.push(" GROUP BY s, k, b, f.target_id");
     qb.build_query_as().fetch_all(db).await
 }
 

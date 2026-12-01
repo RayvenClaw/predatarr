@@ -10,8 +10,8 @@ async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("Username").fill("admin");
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Sign in", exact: true })).toHaveCount(0);
 }
 
 function series(n: number) {
@@ -73,7 +73,7 @@ test("the real server's history renders, filters and shows a table", async ({ pa
     "aria-pressed",
     "true",
   );
-  await page.getByLabel("Instance").selectOption({ label: "radarr" });
+  await page.getByRole("combobox", { name: "Instance" }).selectOption({ label: "radarr" });
   await expect(page).toHaveURL(/instance=\d+/);
   await page.getByRole("button", { name: "Show as table" }).click();
   const rows = page.getByRole("table", { name: /Every value in the charts/ }).getByRole("row");

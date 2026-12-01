@@ -58,7 +58,7 @@ describe("Compliance section", () => {
     const changes = screen.getByRole("list", { name: "Changes in this period" });
     expect(within(changes).getByText(/Target “German dub” changed/)).toBeTruthy();
     expect(within(changes).getByText(/Version 4.9.0/)).toBeTruthy();
-    const table = screen.getByRole("table", { name: "Share per instance and target" });
+    const table = screen.getByRole("table", { name: "Shares of files meeting their target" });
     const row = (name: string) => within(table).getByText(name).closest("tr") as HTMLElement;
     expect(within(row("Radarr")).getByText("95.0 %")).toBeTruthy();
     expect(within(row("Radarr")).getByText("+5.0 points")).toBeTruthy();

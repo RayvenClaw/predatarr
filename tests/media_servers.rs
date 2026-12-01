@@ -274,13 +274,8 @@ async fn failures_are_fixed_codes() {
             .await;
         let config = ServerConfig { url: server.uri(), token: KEY.into() };
         let s = Server { kind: ServerKind::Jellyfin, config: &config, http: &http };
-        // The plain client follows no redirect here either way: it is the hardened one in use.
-        let r = s.check().await;
-        if status != 302 {
-            assert_eq!(r, Err(code), "{status}");
-        } else {
-            assert!(r.is_err());
-        }
+        // The shared client follows no redirect, and the answer is never passed on.
+        assert_eq!(s.check().await, Err(code), "{status}");
     }
     let down = ServerConfig { url: "http://127.0.0.1:9".into(), token: KEY.into() };
     let s = Server { kind: ServerKind::Emby, config: &down, http: &http };
