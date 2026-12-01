@@ -20,7 +20,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)), sending one release the user picked to a download client or an *arr's release push, opt-in and off by default (§6.3, [feature spec](specs/nzb-library.md#sending-a-release-on)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases on its own (§6.3) |
 | Auth | local users (all admin), optional TOTP with recovery codes, passkeys (WebAuthn), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
+| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), shareable target presets ([feature spec](specs/target-presets.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime, series and movies → Sonarr and Radarr ([anime](specs/anime-discovery.md), [series and movies](specs/discovery-catalogs.md)) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
@@ -777,6 +777,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /instances/{id}/preflight` · `/tags` · `GET, PUT /instances/{id}/assignments` | |
 | `GET, POST /targets` · `GET, PUT, DELETE /targets/{id}` | |
 | `POST /targets/preview` | Dry-run of a target definition: counts + 50 sample items. Writes nothing. |
+| `GET /targets/export?ids=` · `POST /targets/import` | A preset file of targets with no id, instance or key, and taking one in, all or none ([feature spec](specs/target-presets.md)). |
 | `GET /items` | Filters: `instance`, `status`, `kind`, `audio_has`, `audio_lacks`, `sub_has`, `sub_lacks`, `quality`, `target`, `hunt_state`, `q` (≤ 200 chars). `sort`. Keyset `cursor`. `limit` ≤ 500. |
 | `GET /items/facets` | counts for the same filters |
 | `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history, last release check |

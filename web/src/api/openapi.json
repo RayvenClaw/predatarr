@@ -13754,6 +13754,97 @@
         }
       }
     },
+    "/api/v1/targets/export": {
+      "get": {
+        "tags": [
+          "targets"
+        ],
+        "summary": "Targets as a preset file, to save and pass on.",
+        "operationId": "export_targets",
+        "parameters": [
+          {
+            "name": "ids",
+            "in": "query",
+            "description": "Comma-separated target ids. Absent: every target.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetFile"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/targets/import": {
+      "post": {
+        "tags": [
+          "targets"
+        ],
+        "summary": "Takes a preset file in: every target is checked as a saved one is, then all are created, under\na free name where the file's is taken. Nothing is assigned to an instance.",
+        "operationId": "import_targets",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/targets/preview": {
       "post": {
         "tags": [
@@ -22622,6 +22713,59 @@
           }
         }
       },
+      "ImportOut": {
+        "type": "object",
+        "required": [
+          "imported",
+          "targets"
+        ],
+        "properties": {
+          "imported": {
+            "type": "boolean",
+            "description": "Whether the targets were created. All or none: one invalid entry refuses the file."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportedTarget"
+            }
+          }
+        }
+      },
+      "ImportedTarget": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the entry is not valid; safe to show."
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The target created, or `None` when the file was refused."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name in the file."
+          },
+          "saved_as": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name it was saved under when the file's was taken (`\"name (2)\"`)."
+          }
+        }
+      },
       "IncExc": {
         "type": "object",
         "properties": {
@@ -28399,6 +28543,32 @@
             "format": "int64"
           }
         }
+      },
+      "PresetFile": {
+        "type": "object",
+        "description": "The file: `{\"format\":\"predatarr-target-preset\",\"version\":1,\"targets\":[…]}`.",
+        "required": [
+          "format",
+          "version",
+          "targets"
+        ],
+        "properties": {
+          "format": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetDef"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "PreviewOut": {
         "type": "object",

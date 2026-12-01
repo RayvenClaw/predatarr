@@ -264,6 +264,59 @@ pub async fn insert_target(
     Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
 }
 
+/// A target of an imported preset: the name it asked for, the name it got, the row.
+pub struct Imported {
+    pub id: i64,
+    pub name: String,
+}
+
+/// Adds the targets in one transaction, each under its own name or, when that is taken (by a stored
+/// target or an earlier one of the batch), "name (2)", "name (3)"…. `None` when they do not all fit
+/// under [`MAX_TARGETS`]; nothing is written then.
+pub async fn insert_targets(
+    db: &SqlitePool,
+    defs: &[(String, String)],
+    now: i64,
+) -> Result<Option<Vec<Imported>>, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let have: Vec<String> = sqlx::query_scalar("SELECT name FROM target").fetch_all(&mut *tx).await?;
+    if i64::try_from(have.len() + defs.len()).map_or(true, |n| n > MAX_TARGETS) {
+        return Ok(None);
+    }
+    let mut taken: std::collections::HashSet<String> = have.iter().map(|n| n.to_lowercase()).collect();
+    let mut out = Vec::with_capacity(defs.len());
+    for (name, json) in defs {
+        let name = free_name(name, &taken);
+        taken.insert(name.to_lowercase());
+        let id: i64 =
+            sqlx::query_scalar("INSERT INTO target (name, definition_json, updated_at) VALUES (?, ?, ?) RETURNING id")
+                .bind(&name)
+                .bind(json)
+                .bind(now)
+                .fetch_one(&mut *tx)
+                .await?;
+        out.push(Imported { id, name });
+    }
+    tx.commit().await?;
+    Ok(Some(out))
+}
+
+/// `name`, or the first "name (n)" (n from 2) that is not in `taken` (lower case), cut so the whole
+/// stays within [`crate::rules::NAME_MAX`] characters.
+fn free_name(name: &str, taken: &std::collections::HashSet<String>) -> String {
+    if !taken.contains(&name.to_lowercase()) {
+        return name.to_owned();
+    }
+    (2..)
+        .map(|n| {
+            let suffix = format!(" ({n})");
+            let room = crate::rules::NAME_MAX - suffix.chars().count();
+            format!("{}{suffix}", name.chars().take(room).collect::<String>().trim_end())
+        })
+        .find(|c| !taken.contains(&c.to_lowercase()))
+        .unwrap_or_default()
+}
+
 pub enum Update {
     Done,
     NotFound,

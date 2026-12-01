@@ -1,11 +1,14 @@
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router";
 import { languageName, useLanguages, useTargets, type Language } from "../../api/queries";
 import {
+  Button,
   buttonClass,
   Card,
   Chip,
   EmptyState,
   ErrorState,
+  ErrorText,
   PageHeader,
   RelTime,
   Skeleton,
@@ -16,6 +19,11 @@ import type { TargetDef } from "./model";
 import { UsedBy } from "./UsedBy";
 import s from "./Targets.module.css";
 import { HELP } from "../../app/help";
+import { exportTargets, MAX_IN_FILE } from "./presets";
+
+const PresetImport = lazy(() =>
+  import("./PresetImport").then((m) => ({ default: m.PresetImport })),
+);
 
 type Rule = { any_of?: string[] | null; all_of?: string[] | null };
 
@@ -62,9 +70,33 @@ function qualityNotes(def: TargetDef): string[] {
   return notes;
 }
 
+/** Saves a preset file of the targets (all when `ids` is empty); a failure is shown beside. */
+function ExportButton({ ids, name, label }: { ids: number[]; name?: string; label: string }) {
+  const [state, setState] = useState<{ busy: boolean; error?: unknown }>({ busy: false });
+  return (
+    <>
+      <Button
+        size="sm"
+        busy={state.busy}
+        onClick={() => {
+          setState({ busy: true });
+          exportTargets(ids, name).then(
+            () => setState({ busy: false }),
+            (error: unknown) => setState({ busy: false, error }),
+          );
+        }}
+      >
+        {label}
+      </Button>
+      {state.error !== undefined && <ErrorText error={state.error} />}
+    </>
+  );
+}
+
 export function TargetsPage() {
   const targets = useTargets();
   const languages = useLanguages();
+  const [importing, setImporting] = useState(false);
 
   return (
     <>
@@ -73,11 +105,22 @@ export function TargetsPage() {
         help={HELP.targets}
         description="What a file must have: audio and subtitle languages, and quality."
         actions={
-          <Link className={buttonClass("primary")} to="/targets/new">
-            <span aria-hidden="true">+</span> New target
-          </Link>
+          <>
+            <Button onClick={() => setImporting(true)}>Import preset</Button>
+            {targets.data && targets.data.length > 0 && targets.data.length <= MAX_IN_FILE && (
+              <ExportButton ids={[]} label="Export all" />
+            )}
+            <Link className={buttonClass("primary")} to="/targets/new">
+              <span aria-hidden="true">+</span> New target
+            </Link>
+          </>
         }
       />
+      {importing && (
+        <Suspense fallback={null}>
+          <PresetImport onClose={() => setImporting(false)} />
+        </Suspense>
+      )}
       {targets.isPending && (
         <Skeletons className={ui.list}>
           <Skeleton height="3rem" />
@@ -128,6 +171,7 @@ export function TargetsPage() {
                     <span>
                       Updated <RelTime at={t.updated_at} />
                     </span>
+                    <ExportButton ids={[t.id]} name={t.name} label="Export" />
                   </div>
                 </li>
               );

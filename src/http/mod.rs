@@ -480,6 +480,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::targets::list_targets, routes::targets::create_target))
         .routes(routes!(routes::targets::get_target, routes::targets::update_target, routes::targets::delete_target))
         .routes(routes!(routes::targets::preview_target))
+        .routes(routes!(routes::target_presets::export_targets))
+        .routes(routes!(routes::target_presets::import_targets))
         .routes(routes!(routes::targets::languages))
         .routes(routes!(routes::items::list_items))
         .routes(routes!(routes::items::item_facets))

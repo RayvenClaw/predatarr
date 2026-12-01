@@ -4080,6 +4080,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/targets/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Targets as a preset file, to save and pass on. */
+        get: operations["export_targets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/targets/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Takes a preset file in: every target is checked as a saved one is, then all are created, under
+         *     a free name where the file's is taken. Nothing is assigned to an instance.
+         */
+        post: operations["import_targets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/targets/preview": {
         parameters: {
             query?: never;
@@ -7213,6 +7250,24 @@ export interface components {
             /** @description In the order asked for. */
             releases: components["schemas"]["ReleaseImages"][];
         };
+        ImportOut: {
+            /** @description Whether the targets were created. All or none: one invalid entry refuses the file. */
+            imported: boolean;
+            targets: components["schemas"]["ImportedTarget"][];
+        };
+        ImportedTarget: {
+            /** @description Why the entry is not valid; safe to show. */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description The target created, or `None` when the file was refused.
+             */
+            id?: number | null;
+            /** @description The name in the file. */
+            name: string;
+            /** @description The name it was saved under when the file's was taken (`"name (2)"`). */
+            saved_as?: string | null;
+        };
         IncExc: {
             /** @default [] */
             exclude_any: string[];
@@ -9730,6 +9785,13 @@ export interface components {
             season?: number | null;
             /** Format: int64 */
             tvdb_id: number;
+        };
+        /** @description The file: `{"format":"predatarr-target-preset","version":1,"targets":[…]}`. */
+        PresetFile: {
+            format: string;
+            targets: components["schemas"]["TargetDef"][];
+            /** Format: int32 */
+            version: number;
         };
         PreviewOut: {
             kinds: components["schemas"]["Count"][];
@@ -22778,6 +22840,75 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    export_targets: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated target ids. Absent: every target. */
+                ids?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresetFile"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_targets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PresetFile"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

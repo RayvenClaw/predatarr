@@ -8,6 +8,9 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- Target presets: export one target or all as a small file with no id, instance or key, and import one
+  (Targets). A name that is taken is saved under a free one; nothing is assigned
+  ([spec](docs/specs/target-presets.md)).
 - Add a title: search a movie or series by name through Radarr's and Sonarr's own metadata, with
   posters and facts, add it to the instance you choose and start a search, without opening either
   ([spec](docs/specs/add-titles.md)).

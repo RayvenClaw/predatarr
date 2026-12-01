@@ -51,6 +51,7 @@ pub mod stream_own;
 pub mod stream_status;
 pub mod stream_subs;
 pub mod system;
+pub mod target_presets;
 pub mod targets;
 pub mod titles;
 pub mod torznab;
