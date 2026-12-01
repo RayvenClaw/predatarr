@@ -571,3 +571,26 @@ async fn short_refusals_that_repeat_hold_the_indexer_back_longer() {
     assert_eq!(s.api(&q(2)).await.headers["x-predatarr-cache"], "error");
     assert_eq!(searches(&s.upstream).await, 2);
 }
+
+/// One long run of text searches (a long anime's absolute episode numbers under six aliases) spent a
+/// whole rolling day and left the RSS polls with nothing for hours: a fifth of the limit is theirs.
+#[tokio::test]
+async fn searches_stop_a_fifth_short_of_the_limit_and_leave_it_to_the_rss_polls() {
+    let s = setup().await;
+    edit(&s, json!({ "queries_per_day": 10, "queries_unit": "rolling" })).await;
+    // Ten searches: the first eight reach the indexer, the last two are refused locally.
+    for n in 1..=10 {
+        s.api(&q(n)).await;
+    }
+    assert_eq!(searches(&s.upstream).await, 8, "the searches keep to four fifths");
+    let refused = s.api(&q(11)).await;
+    assert_eq!(refused.headers["x-predatarr-cache"], "error", "{}", refused.raw);
+    let ix = s.app.send(get(&format!("/api/v1/indexers/{}", s.indexer)).cookie(&s.cookie)).await;
+    assert_eq!(ix.body["limited"], json!("window_limit_reached"), "{}", ix.raw);
+    // An RSS poll (no ids, no text) still gets through, twice, then the whole limit is spent.
+    let rss = |n: u32| format!("t=movie&cat=2000,2040,{n}&extended=1&offset=0&limit=100");
+    for n in 1..=3 {
+        s.api(&rss(n)).await;
+    }
+    assert_eq!(searches(&s.upstream).await, 10, "RSS used the reserve and stopped at the limit");
+}

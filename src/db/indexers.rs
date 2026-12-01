@@ -68,6 +68,15 @@ impl IndexerRow {
         }
     }
 
+    /// The part of [`Self::query_limit`] a search may use: all but a fifth, which only the *arr's RSS
+    /// polls and caps can spend (spec §8.2). One long search run (a long anime's absolute episode
+    /// numbers under six aliases) spent a whole rolling day and left the RSS feeds with nothing for
+    /// hours. The share is the one client keys and title expansion already leave alone.
+    pub fn search_limit(&self) -> (Option<i64>, LimitUnit) {
+        let (limit, unit) = self.query_limit();
+        (limit.map(|l| l - l / 5), unit)
+    }
+
     /// Whether the learned limit is the one that binds today.
     pub fn learned_binds(&self) -> bool {
         let (limit, unit) = self.query_limit();
@@ -79,7 +88,7 @@ impl IndexerRow {
     /// (the learned one), `window_limit_reached` (a rolling or hourly limit, which gets room again
     /// as its hours pass). `None` while it has room.
     pub fn spent(&self, used: i64) -> Option<&'static str> {
-        let (limit, unit) = self.query_limit();
+        let (limit, unit) = self.search_limit();
         if limit.is_none_or(|l| used < l) {
             return None;
         }
@@ -1336,7 +1345,8 @@ pub async fn usage_day(db: &SqlitePool, id: i64, day: i64) -> Result<UsageRow, s
 }
 
 /// True if the instance has linked, enabled indexers and none of them can take a search now: each
-/// has spent its day's query limit, is backing off, or had its credentials refused. The *arr never
+/// has spent the part of its day's query limit a search may use (all but a fifth, kept for RSS:
+/// [`IndexerRow::search_limit`]), is backing off, or had its credentials refused. The *arr never
 /// learns this (the proxy answers it with empty pages), so the hunt must not search into it.
 pub async fn all_linked_unavailable(db: &SqlitePool, instance_id: i64, now: i64) -> Result<bool, sqlx::Error> {
     let (total, out): (i64, i64) = sqlx::query_as(
@@ -1345,7 +1355,7 @@ pub async fn all_linked_unavailable(db: &SqlitePool, instance_id: i64, now: i64)
                 AND COALESCE(CASE i.queries_unit WHEN 'day' THEN u.queries ELSE
                   (SELECT SUM(h.queries) FROM indexer_take_hour h WHERE h.indexer_id = i.id
                      AND h.hour > ? - CASE i.queries_unit WHEN 'hour' THEN 1 ELSE 24 END AND h.hour <= ?) END, 0)
-                    >= i.queries_per_day)
+                    >= i.queries_per_day - i.queries_per_day / 5)
                 OR COALESCE(i.backoff_until, 0) > ? THEN 1 ELSE 0 END), 0)
          FROM indexer_link l JOIN indexer i ON i.id = l.indexer_id
          LEFT JOIN indexer_usage u ON u.indexer_id = i.id AND u.day = ?

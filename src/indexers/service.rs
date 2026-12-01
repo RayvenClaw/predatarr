@@ -950,7 +950,8 @@ impl Indexers {
         if let Some(e) = self.backing_off(ix.id, crate::now()) {
             return Err(e);
         }
-        let (limit, unit) = ix.query_limit();
+        // A search stops a fifth short of the limit; RSS polls and caps use the rest.
+        let (limit, unit) = if job.kind == Kind::Search { ix.search_limit() } else { ix.query_limit() };
         if !db::take_in(&self.db, ix.id, now, "queries", limit, unit).await? {
             return Err(ProxyError::Spent { retry_after: unit.retry_secs(now) });
         }

@@ -2462,6 +2462,15 @@ async fn a_search_is_held_back_while_every_linked_indexer_has_spent_its_day() {
     sqlx::query("UPDATE indexer SET queries_per_day = 10").execute(&db).await.unwrap();
     h.tick(true).await;
     assert_eq!(h.arr.posts().len(), 1);
+
+    // A fifth of a limit is kept for RSS: with 10 a search can use 8, and the hunt stops there.
+    let day = idx::day_of(predatarr::now());
+    for _ in 0..6 {
+        assert!(idx::take_query(&db, ix, day, Some(10)).await.unwrap());
+    }
+    assert!(!idx::all_linked_unavailable(&db, h.id, predatarr::now()).await.unwrap(), "7 of 8 used");
+    assert!(idx::take_query(&db, ix, day, Some(10)).await.unwrap());
+    assert!(idx::all_linked_unavailable(&db, h.id, predatarr::now()).await.unwrap(), "8 of 8 used");
 }
 
 #[tokio::test]

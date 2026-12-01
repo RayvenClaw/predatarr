@@ -690,6 +690,15 @@ Only indexers with such a unit write the hour table, and its history starts when
 first hours after a switch under-count). A refusal says to retry at the next full hour. The forecast reads an
 hourly limit as 24 times itself per day.
 
+**A fifth for RSS (2026-12-01).** The *arr's searches (anything with text or ids) never use the last fifth of
+the query limit (`IndexerRow::search_limit`: `limit - limit / 5`); RSS polls and caps may spend all of it.
+One Sonarr run over a long anime (absolute episode numbers, six aliases: about 600 text searches in under
+two hours) spent a whole 2 000-query rolling day on one indexer, and its RSS polls were then refused with
+`query_limit_reached` for hours: new releases of every series went unseen there. `limited`, the
+`indexer_limited` problem and the hunt's all-indexers-spent gate (`all_linked_unavailable`) read the search
+share, since that is what stops answering. The same fifth client keys and title expansion already leave alone
+(§5.11, language-titles §7.2). Test: `searches_stop_a_fifth_short_of_the_limit_and_leave_it_to_the_rss_polls`.
+
 **Limits the indexer reports.** Caps may carry `apimax` and `grabmax` on `<limits>` (any letter
 case; whole numbers 1 to 10 million, else ignored): API hits and release downloads per day. Answers
 may carry `X-RateLimit-Limit`, `-Remaining` and `-Reset` (or the standard `RateLimit-*`): the
