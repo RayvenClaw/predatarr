@@ -3412,6 +3412,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stats/compliance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The share of files that meet their target, per day. */
+        get: operations["compliance"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/stats/forecast": {
         parameters: {
             query?: never;
@@ -5574,6 +5591,48 @@ export interface components {
             requests_per_minute: number;
             /** Format: int64 */
             rotated_at?: number | null;
+        };
+        /** @description Where something changed that can move the line. */
+        ComplianceMark: {
+            /** Format: int64 */
+            at: number;
+            /** @description The UTC day the mark falls on, as in `days`. */
+            date: string;
+            /** @description `rule` (a target or its assignment changed) or `version`. */
+            kind: string;
+            /** @description What changed, safe to show: a target's name, or a version number. */
+            label: string;
+        };
+        ComplianceOut: {
+            /** @description The UTC days, oldest first, as `YYYY-MM-DD`. */
+            days: string[];
+            instances: components["schemas"]["ComplianceSeries"][];
+            marks: components["schemas"]["ComplianceMark"][];
+            /**
+             * @description Per target, from the first day predatarr recorded targets (it did not before). Absent
+             *     targets, and days without a count, are `null`.
+             */
+            targets: components["schemas"]["ComplianceSeries"][];
+            total: components["schemas"]["ComplianceSeries"];
+        };
+        /** @description One day of one series: files that meet their target, are below it, or have no file. */
+        CompliancePoint: {
+            /** Format: int64 */
+            missing: number;
+            /** Format: int64 */
+            ok: number;
+            /** Format: int64 */
+            violation: number;
+        };
+        /** @description A line of the chart: one point per day of the answer, `null` where nothing is known. */
+        ComplianceSeries: {
+            /**
+             * Format: int64
+             * @description The instance or target id; absent for the total.
+             */
+            id?: number | null;
+            name: string;
+            points: (components["schemas"]["CompliancePoint"] | null)[];
         };
         /** @enum {string} */
         Confidence: "confirmed" | "inferred" | "conflict" | "unmapped";
@@ -21298,6 +21357,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceStats"][];
+                };
+            };
+        };
+    };
+    compliance: {
+        parameters: {
+            query?: {
+                /** @description Days to cover, ending today (UTC): 1–365, default 90. */
+                days?: number;
+                /** @description Only this instance; default all. */
+                instance?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

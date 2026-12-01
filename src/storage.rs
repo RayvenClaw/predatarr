@@ -112,6 +112,8 @@ const GROUPS: &[Group] = &[
         tables: &[
             "stats_snapshot",
             "stats_snapshot_hour",
+            "stats_snapshot_target",
+            "version_seen",
             "filter_day",
             "title_stat",
             "title_yield",

@@ -44,3 +44,19 @@
   font-size: var(--fs-xl);
   white-space: nowrap;
 }
+
+/* What changed in the period, under the compliance chart: the dashed lines' words. */
+.marks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+
+.marks span {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}

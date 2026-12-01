@@ -506,6 +506,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::library::library_image))
         .routes(routes!(routes::library::refresh_library_title))
         .routes(routes!(routes::history::history))
+        .routes(routes!(routes::compliance::compliance))
         .routes(routes!(routes::outcomes::outcomes))
         .routes(routes!(routes::forecast::forecast))
         .routes(routes!(routes::keys::list_audit))

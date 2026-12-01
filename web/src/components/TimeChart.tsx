@@ -94,6 +94,10 @@ interface Props<D extends ChartDay> {
   format?: (v: number) => string;
   /** What one bucket spans, for the keyboard help. */
   unit?: "day" | "hour";
+  /** A line chart's value axis, instead of 0 up to the largest value (a share near 100 %). */
+  range?: { min: number; max: number };
+  /** Days something happened on, drawn as a dashed vertical line and named in the tooltip. */
+  marks?: readonly { date: string; label: string }[];
 }
 
 /** The keyboard help: an arrow moves one bucket, Page Up and Page Down seven. */
@@ -110,6 +114,8 @@ export function TimeChart<D extends ChartDay>({
   dimmed = false,
   format = formatCount,
   unit = "day",
+  range,
+  marks = [],
 }: Props<D>) {
   const [wrap, width] = useWidth();
   const [active, setActive] = useState<number | null>(null);
@@ -131,9 +137,13 @@ export function TimeChart<D extends ChartDay>({
         : Math.max(...row.map((v) => v ?? 0)),
     ),
   );
-  const axis = ticks(top);
+  const axis = range
+    ? Array.from({ length: 5 }, (_, i) => range.min + ((range.max - range.min) * i) / 4)
+    : ticks(top);
   const max = axis.at(-1) ?? 1;
-  const yAt = (v: number) => M.t + plotH - (v / max) * plotH;
+  const min = range?.min ?? 0;
+  const yAt = (v: number) => M.t + plotH - ((v - min) / (max - min || 1)) * plotH;
+  const markAt = (date: string) => days.findIndex((d) => d.date === date);
   const labelled = labelIndexes(n, Math.floor(plotW / 72));
 
   function pick(e: PointerEvent<SVGSVGElement>) {
@@ -236,6 +246,13 @@ export function TimeChart<D extends ChartDay>({
               {dayLabel(days[i]?.date ?? "")}
             </text>
           ))}
+
+          {marks.map((m, k) => {
+            const i = markAt(m.date);
+            return i < 0 ? null : (
+              <line key={k} className={s.mark} x1={xAt(i)} x2={xAt(i)} y1={M.t} y2={M.t + plotH} />
+            );
+          })}
 
           {active !== null && kind !== "line" && (
             <rect
@@ -356,6 +373,13 @@ export function TimeChart<D extends ChartDay>({
                 <span>{sr.label}</span>
               </div>
             ))}
+            {marks
+              .filter((m) => m.date === tip.date)
+              .map((m, k) => (
+                <div className={s.tipMark} key={k}>
+                  {m.label}
+                </div>
+              ))}
           </div>
         )}
         <span id={descId} className="visually-hidden" aria-live="polite">

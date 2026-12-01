@@ -12,10 +12,21 @@ import {
   type Outcomes,
 } from "../../api/queries";
 import { instance } from "../../test/fixtures";
-import { apiError, mockApi, type Call } from "../../test/mockApi";
+import { apiError, mockApi as baseMockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { HistoryPage } from "./HistoryPage";
 import { daysOf } from "./model";
+
+/** The trend card asks for its own data; most tests here are about something else, so it gets none. */
+const NO_TREND = {
+  days: [],
+  total: { id: null, name: "All", points: [] },
+  instances: [],
+  targets: [],
+  marks: [],
+};
+const mockApi: typeof baseMockApi = (routes) =>
+  baseMockApi({ "GET /stats/compliance": { status: 200, body: NO_TREND }, ...routes });
 
 function days(n: number, over: (i: number) => Partial<HistoryDay> = () => ({})): HistoryDay[] {
   return Array.from({ length: n }, (_, i) => ({

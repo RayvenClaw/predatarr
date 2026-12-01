@@ -134,6 +134,13 @@ pub async fn apply(db: &SqlitePool, r: &Retention, now: i64) -> Result<u64, sqlx
     }
     if let Some(day) = before_day(r.history_days) {
         n += sqlx::query("DELETE FROM stats_snapshot WHERE day < ?").bind(day).execute(db).await?.rows_affected();
+        n +=
+            sqlx::query("DELETE FROM stats_snapshot_target WHERE day < ?").bind(day).execute(db).await?.rows_affected();
+        n += sqlx::query("DELETE FROM version_seen WHERE first_seen_at < ? AND first_seen_at < (SELECT MAX(first_seen_at) FROM version_seen)")
+            .bind(day * 86_400)
+            .execute(db)
+            .await?
+            .rows_affected();
     }
     if let Some(at) = before(r.outcome_days) {
         n += delete(

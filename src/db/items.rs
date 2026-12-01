@@ -584,6 +584,22 @@ pub async fn stats_of(
     qb.build_query_as().fetch_all(db).await
 }
 
+/// Findings per target and status for one instance: `(target id, status, count)`, ok, violation and
+/// missing only. The status follows [`stats_of`], so an ignored item is left out as there. A target
+/// that no longer exists has no row.
+pub async fn stats_by_target(db: &SqlitePool, now: i64, instance: i64) -> Result<Vec<(i64, String, i64)>, sqlx::Error> {
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT f.target_id, ");
+    push_status(&mut qb, now);
+    qb.push(
+        " AS s, COUNT(*) FROM item i JOIN finding f ON f.item_id = i.id \
+         JOIN target t ON t.id = f.target_id LEFT JOIN item_hunt h ON h.item_id = i.id \
+         WHERE i.instance_id = ",
+    );
+    qb.push_bind(instance);
+    qb.push(" GROUP BY f.target_id, s HAVING s IN ('ok', 'violation', 'missing')");
+    qb.build_query_as().fetch_all(db).await
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PreviewRow {
     pub id: i64,

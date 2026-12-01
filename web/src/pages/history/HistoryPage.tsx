@@ -20,6 +20,7 @@ import {
   Table,
 } from "../../components/ui";
 import { ChartCard } from "./cards";
+import { ComplianceSection } from "./Compliance";
 import { ForecastSection } from "./Forecast";
 import s from "./History.module.css";
 import { OutcomesSection } from "./Outcomes";
@@ -380,6 +381,7 @@ export function HistoryPage() {
           )}
         </div>
       )}
+      {f.hours === null && <ComplianceSection days={f.days} instance={f.instance} />}
       {/* Outside the history block: its own request starts at once, and shows even when the
           history fails. */}
       <ForecastSection instance={f.instance} />

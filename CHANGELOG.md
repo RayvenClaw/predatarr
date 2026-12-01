@@ -8,6 +8,9 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- "Files meeting their target" on History: the share of files that meet their target over time, per
+  instance and target, with marks where a target changed or a new version took over
+  ([spec](docs/specs/compliance-trend.md)). Per target it starts at this version.
 - Target presets: export one target or all as a small file with no id, instance or key, and import one
   (Targets). A name that is taken is saved under a free one; nothing is assigned
   ([spec](docs/specs/target-presets.md)).

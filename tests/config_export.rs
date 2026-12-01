@@ -375,6 +375,8 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("release_check", "history, statistics and logs"),
     ("stats_snapshot", "history, statistics and logs"),
     ("stats_snapshot_hour", "history, statistics and logs"),
+    ("stats_snapshot_target", "history, statistics and logs"),
+    ("version_seen", "history, statistics and logs"),
     ("title_rename_log", "history, statistics and logs"),
     ("title_stat", "history, statistics and logs"),
     ("title_yield", "history, statistics and logs"),

@@ -363,6 +363,17 @@ async fn serve() -> Result<()> {
     predatarr::accounts::start(state.db.clone());
     predatarr::backup::start(state.db.clone(), state.cfg.data_dir.clone());
     predatarr::notify::start(predatarr::http::routes::notify::sender(&state));
+    // Which release ran since when, for the marks of the compliance trend.
+    if let Err(e) = predatarr::db::history::note_version(
+        &state.db,
+        predatarr::version::VERSION,
+        predatarr::version::COMMIT,
+        predatarr::now(),
+    )
+    .await
+    {
+        tracing::warn!(error = %e, "could not record the running version");
+    }
     predatarr::db::start_maintenance(state.db.clone());
     predatarr::logs::start_store(state.db.clone());
     predatarr::runs::report();

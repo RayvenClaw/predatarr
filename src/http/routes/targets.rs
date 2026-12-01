@@ -204,10 +204,12 @@ pub async fn delete_target(
             "An instance still uses this target. Change its assignments first.",
         ));
     }
+    let name = db::get_target(&st.db, id).await?.map(|t| t.name);
     if !db::delete_target(&st.db, id).await? {
         return Err(ApiError::NOT_FOUND);
     }
-    audit(&st, &principal, "target_deleted", id, json!({})).await?;
+    // The name, so the compliance trend can still say which rule went.
+    audit(&st, &principal, "target_deleted", id, json!({ "name": name })).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

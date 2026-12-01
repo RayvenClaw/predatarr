@@ -11730,6 +11730,66 @@
         }
       }
     },
+    "/api/v1/stats/compliance": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The share of files that meet their target, per day.",
+        "operationId": "compliance",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "description": "Days to cover, ending today (UTC): 1–365, default 90.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/stats/forecast": {
       "get": {
         "tags": [
@@ -18154,6 +18214,132 @@
               "null"
             ],
             "format": "int64"
+          }
+        }
+      },
+      "ComplianceMark": {
+        "type": "object",
+        "description": "Where something changed that can move the line.",
+        "required": [
+          "at",
+          "date",
+          "kind",
+          "label"
+        ],
+        "properties": {
+          "at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": "string",
+            "description": "The UTC day the mark falls on, as in `days`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`rule` (a target or its assignment changed) or `version`."
+          },
+          "label": {
+            "type": "string",
+            "description": "What changed, safe to show: a target's name, or a version number."
+          }
+        }
+      },
+      "ComplianceOut": {
+        "type": "object",
+        "required": [
+          "days",
+          "total",
+          "instances",
+          "targets",
+          "marks"
+        ],
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The UTC days, oldest first, as `YYYY-MM-DD`."
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplianceSeries"
+            }
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplianceMark"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComplianceSeries"
+            },
+            "description": "Per target, from the first day predatarr recorded targets (it did not before). Absent\ntargets, and days without a count, are `null`."
+          },
+          "total": {
+            "$ref": "#/components/schemas/ComplianceSeries"
+          }
+        }
+      },
+      "CompliancePoint": {
+        "type": "object",
+        "description": "One day of one series: files that meet their target, are below it, or have no file.",
+        "required": [
+          "ok",
+          "violation",
+          "missing"
+        ],
+        "properties": {
+          "missing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ok": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "violation": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ComplianceSeries": {
+        "type": "object",
+        "description": "A line of the chart: one point per day of the answer, `null` where nothing is known.",
+        "required": [
+          "name",
+          "points"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The instance or target id; absent for the total."
+          },
+          "name": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/CompliancePoint"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
           }
         }
       },

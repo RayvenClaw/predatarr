@@ -95,6 +95,7 @@ pub async fn snapshot(db: &SqlitePool, instance_id: i64, now: i64) -> Result<(),
     let c = current_counts(db, instance_id, now).await?;
     let day = now / DAY_SECS;
     write_snapshot(db, DAILY, instance_id, day, now, &c).await?;
+    write_target_snapshot(db, instance_id, day, now).await?;
     let hour = now / HOUR_SECS;
     write_snapshot(db, HOURLY, instance_id, hour, now, &c).await?;
     // Each instance keeps its newest hour, however old: the hourly view carries it forward, as the
@@ -347,4 +348,147 @@ mod tests {
         assert_eq!(last_days(last * DAY_SECS, 1).1, last);
         assert_eq!(last_days(last * DAY_SECS - 1, 1).1, last - 1);
     }
+}
+
+/// Today's counts per target of the instance (the last write of the day wins). A target the
+/// instance no longer uses loses today's row, so it stops showing as if it still counted.
+async fn write_target_snapshot(db: &SqlitePool, instance_id: i64, day: i64, now: i64) -> Result<(), sqlx::Error> {
+    let rows = items::stats_by_target(db, now, instance_id).await?;
+    let mut per: BTreeMap<i64, (i64, i64, i64)> = BTreeMap::new();
+    for (target, status, n) in rows {
+        let e = per.entry(target).or_default();
+        match status.as_str() {
+            "ok" => e.0 += n,
+            "violation" => e.1 += n,
+            _ => e.2 += n,
+        }
+    }
+    let mut tx = super::begin_write(db).await?;
+    sqlx::query("DELETE FROM stats_snapshot_target WHERE instance_id = ? AND day = ?")
+        .bind(instance_id)
+        .bind(day)
+        .execute(&mut *tx)
+        .await?;
+    for (target, (ok, violation, missing)) in per {
+        sqlx::query(
+            "INSERT INTO stats_snapshot_target (instance_id, target_id, day, taken_at, ok, violation, missing)
+             SELECT ?, id, ?, ?, ?, ?, ? FROM target WHERE id = ?",
+        )
+        .bind(instance_id)
+        .bind(day)
+        .bind(now)
+        .bind(ok)
+        .bind(violation)
+        .bind(missing)
+        .bind(target)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+/// How many days a target's last snapshot is carried forward over days without one (an instance
+/// that was paused or unreachable). Longer, and the target shows a gap rather than a stale share.
+pub const TARGET_CARRY_DAYS: i64 = 3;
+
+/// What a day of one series counts: files meeting their target, below it, and without a file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Share {
+    pub ok: i64,
+    pub violation: i64,
+    pub missing: i64,
+}
+
+/// Per target and day in `first..=last`, summed over the instances (or one), each (instance,
+/// target) carried forward at most [`TARGET_CARRY_DAYS`] days. Days where nothing is known have no
+/// entry.
+pub async fn target_days(
+    db: &SqlitePool,
+    first: i64,
+    last: i64,
+    instance: Option<i64>,
+) -> Result<BTreeMap<i64, BTreeMap<i64, Share>>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT instance_id, target_id, day, ok, violation, missing FROM stats_snapshot_target
+         WHERE day BETWEEN ?1 - ?3 AND ?2 AND (?4 IS NULL OR instance_id = ?4) ORDER BY day",
+    )
+    .bind(first)
+    .bind(last)
+    .bind(TARGET_CARRY_DAYS)
+    .bind(instance)
+    .fetch_all(db)
+    .await?;
+    // (instance, target) to its rows by day.
+    let mut by_series: BTreeMap<(i64, i64), BTreeMap<i64, Share>> = BTreeMap::new();
+    for (i, t, day, ok, violation, missing) in rows {
+        by_series.entry((i, t)).or_default().insert(day, Share { ok, violation, missing });
+    }
+    let mut out: BTreeMap<i64, BTreeMap<i64, Share>> = BTreeMap::new();
+    for ((_, target), days) in by_series {
+        for day in first..=last {
+            let known = days.range(day - TARGET_CARRY_DAYS..=day).next_back().map(|(_, s)| *s);
+            if let Some(s) = known {
+                let sum = out.entry(target).or_default().entry(day).or_default();
+                sum.ok += s.ok;
+                sum.violation += s.violation;
+                sum.missing += s.missing;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Records the running version when it differs from the newest one seen, so the trend can mark
+/// the day a release took over. Called once at start.
+pub async fn note_version(db: &SqlitePool, version: &str, commit: Option<&str>, now: i64) -> Result<(), sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let last: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT version, commit_id FROM version_seen ORDER BY first_seen_at DESC LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
+    if last.as_ref().is_none_or(|(v, c)| v != version || c.as_deref() != commit) {
+        sqlx::query("INSERT OR REPLACE INTO version_seen (first_seen_at, version, commit_id) VALUES (?, ?, ?)")
+            .bind(now)
+            .bind(version)
+            .bind(commit)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await
+}
+
+/// The versions that took over within `from..=to` (Unix seconds), oldest first.
+pub async fn versions_between(
+    db: &SqlitePool,
+    from: i64,
+    to: i64,
+) -> Result<Vec<(i64, String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT first_seen_at, version, commit_id FROM version_seen WHERE first_seen_at BETWEEN ? AND ?
+         ORDER BY first_seen_at",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(db)
+    .await
+}
+
+/// Rule changes in `from..=to` (Unix seconds), oldest first: `(at, action, target name)` from the
+/// audit trail. A name comes from what the entry recorded then, so a deleted or renamed target
+/// keeps the name it had.
+pub async fn rule_changes(
+    db: &SqlitePool,
+    from: i64,
+    to: i64,
+) -> Result<Vec<(i64, String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT at, action, json_extract(detail_json, '$.name') FROM audit
+         WHERE at BETWEEN ? AND ?
+           AND action IN ('target_created', 'target_updated', 'target_deleted', 'target_imported', 'assignments_updated')
+         ORDER BY at, id LIMIT 500",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(db)
+    .await
 }

@@ -170,3 +170,18 @@
 .dimmed {
   opacity: 0.6;
 }
+
+/* Where something changed that can move a line: a rule, a version. Dashed and quiet, so a line is
+   never mistaken for data. */
+.mark {
+  stroke: var(--text-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.7;
+}
+
+.tipMark {
+  margin-top: var(--sp-1);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
