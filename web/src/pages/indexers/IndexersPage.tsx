@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { Menu, MenuItem } from "../../components/Menu";
+import { useMediaQuery } from "../../lib/hooks";
 import { api, unwrap } from "../../api/client";
 import {
   Button,
@@ -175,6 +177,8 @@ function IndexerRow({
 }
 
 export function IndexersPage() {
+  const phone = useMediaQuery("(max-width: 767px)");
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const list = useIndexers({ poll: true });
   const week = useIndexerWeek();
@@ -200,6 +204,11 @@ export function IndexersPage() {
     setTestingAll(false);
   }
   // Rows deleted since stay out of the choice.
+  const add = (
+    <Button variant="primary" onClick={() => setEditing("new")}>
+      <span aria-hidden="true">+</span> Add indexer
+    </Button>
+  );
   const picked = (list.data ?? []).filter((i) => chosen.has(i.id));
   const choose = (id: number, on: boolean) =>
     setChosen((c) => {
@@ -216,25 +225,42 @@ export function IndexersPage() {
         help={HELP.indexers}
         description="The Newznab and Torznab indexers predatarr proxies and caches for your instances."
         actions={
-          <>
-            {list.data && list.data.length > 0 && (
-              <Button onClick={() => void testAll()} disabled={testingAll}>
-                {testingAll ? "Testing…" : "Test all"}
-              </Button>
-            )}
-            <Link className={buttonClass()} to="/indexers/requests">
-              Request log
-            </Link>
-            <Link className={buttonClass()} to="/indexers/clients">
-              Client keys
-            </Link>
-            <Link className={buttonClass()} to="/indexers/import">
-              Import from Prowlarr
-            </Link>
-            <Button variant="primary" onClick={() => setEditing("new")}>
-              <span aria-hidden="true">+</span> Add indexer
-            </Button>
-          </>
+          phone ? (
+            // One main action in reach, the rest behind a menu: four buttons filled two rows.
+            <>
+              {add}
+              <Menu button={{ children: "More" }} align="end">
+                {list.data && list.data.length > 0 && (
+                  <MenuItem onSelect={() => void testAll()}>
+                    {testingAll ? "Testing…" : "Test all"}
+                  </MenuItem>
+                )}
+                <MenuItem onSelect={() => navigate("/indexers/requests")}>Request log</MenuItem>
+                <MenuItem onSelect={() => navigate("/indexers/clients")}>Client keys</MenuItem>
+                <MenuItem onSelect={() => navigate("/indexers/import")}>
+                  Import from Prowlarr
+                </MenuItem>
+              </Menu>
+            </>
+          ) : (
+            <>
+              {list.data && list.data.length > 0 && (
+                <Button onClick={() => void testAll()} disabled={testingAll}>
+                  {testingAll ? "Testing…" : "Test all"}
+                </Button>
+              )}
+              <Link className={buttonClass()} to="/indexers/requests">
+                Request log
+              </Link>
+              <Link className={buttonClass()} to="/indexers/clients">
+                Client keys
+              </Link>
+              <Link className={buttonClass()} to="/indexers/import">
+                Import from Prowlarr
+              </Link>
+              {add}
+            </>
+          )
         }
       />
       {list.isPending && <Loading />}
@@ -244,14 +270,7 @@ export function IndexersPage() {
       )}
       {list.data?.length === 0 && (
         <Card>
-          <EmptyState
-            title="No indexers yet"
-            action={
-              <Button variant="primary" onClick={() => setEditing("new")}>
-                <span aria-hidden="true">+</span> Add indexer
-              </Button>
-            }
-          >
+          <EmptyState title="No indexers yet" action={add}>
             Add one, link it to an instance, then let the{" "}
             <Link to="/indexers/sync">Index sync page</Link> put it there.
           </EmptyState>

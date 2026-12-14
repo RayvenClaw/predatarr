@@ -20,3 +20,18 @@
 .answers {
   color: var(--text-muted);
 }
+
+/* On a phone the three links make one row; what each answers is in the page's own help. */
+@media (max-width: 767px) {
+  .answers {
+    display: none;
+  }
+}
+
+/* A finger needs more than the text's height. */
+@media (pointer: coarse) {
+  .related a {
+    display: inline-block;
+    padding-block: 0.6rem;
+  }
+}

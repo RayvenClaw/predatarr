@@ -1,0 +1,24 @@
+.toggle {
+  flex: 0 0 auto;
+}
+
+/* In a toolbar's flex row, the folded filters take a row of their own. */
+.body {
+  flex-basis: 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+/* Loose selects share a row two to a line, equal in width. */
+.body > select {
+  flex: 1 1 calc(50% - var(--sp-3));
+  width: auto;
+  min-width: 0;
+}
+
+/* Three loose selects: the first takes a row, the other two share the next, not two and one. */
+.body > select:first-child:nth-last-child(3) {
+  flex-basis: 100%;
+}

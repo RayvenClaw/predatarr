@@ -1,3 +1,4 @@
+import { PhoneFold } from "../../components/PhoneFold";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -19,6 +20,7 @@ import {
 import {
   FILES,
   SORTS,
+  activeFilters,
   anyFilter,
   imageUrl,
   progress,
@@ -338,62 +340,64 @@ export function LibraryPage() {
             options={SORTS}
           />
         </div>
-        <div className={ui.filterGrid}>
-          <FilterSelect
-            label="Type"
-            value={f.media}
-            onChange={(v) => set("media", v)}
-            options={[
-              ["", "Any type"],
-              ["movie", `Movies${fc ? ` (${formatCount(fc.movies)})` : ""}`],
-              ["series", `Series${fc ? ` (${formatCount(fc.series)})` : ""}`],
-            ]}
-          />
-          {instanceOptions.length > 2 && (
+        <PhoneFold active={activeFilters(f)}>
+          <div className={ui.filterGrid}>
             <FilterSelect
-              label="Instance"
-              value={f.instance ? String(f.instance) : ""}
-              onChange={(v) => set("instance", v)}
-              options={instanceOptions}
+              label="Type"
+              value={f.media}
+              onChange={(v) => set("media", v)}
+              options={[
+                ["", "Any type"],
+                ["movie", `Movies${fc ? ` (${formatCount(fc.movies)})` : ""}`],
+                ["series", `Series${fc ? ` (${formatCount(fc.series)})` : ""}`],
+              ]}
             />
-          )}
-          {profileInstance !== null && (profileOptions.length > 1 || f.profile !== null) && (
+            {instanceOptions.length > 2 && (
+              <FilterSelect
+                label="Instance"
+                value={f.instance ? String(f.instance) : ""}
+                onChange={(v) => set("instance", v)}
+                options={instanceOptions}
+              />
+            )}
+            {profileInstance !== null && (profileOptions.length > 1 || f.profile !== null) && (
+              <FilterSelect
+                label="Quality profile"
+                value={f.profile ? String(f.profile) : ""}
+                onChange={setProfile}
+                options={profileOptions}
+              />
+            )}
             <FilterSelect
-              label="Quality profile"
-              value={f.profile ? String(f.profile) : ""}
-              onChange={setProfile}
-              options={profileOptions}
+              label="Files"
+              value={f.files}
+              onChange={(v) => set("files", v)}
+              options={FILES}
             />
-          )}
-          <FilterSelect
-            label="Files"
-            value={f.files}
-            onChange={(v) => set("files", v)}
-            options={FILES}
-          />
-          <FilterSelect
-            label="Release status"
-            value={f.status}
-            onChange={(v) => set("status", v)}
-            options={statusOptions}
-          />
-          <FilterSelect
-            label="Genre"
-            value={f.genre}
-            onChange={(v) => set("genre", v)}
-            options={genreOptions}
-          />
-          <FilterSelect
-            label="Monitored"
-            value={f.monitored}
-            onChange={(v) => set("monitored", v)}
-            options={[
-              ["", "Monitored or not"],
-              ["true", "Monitored"],
-              ["false", "Unmonitored"],
-            ]}
-          />
-        </div>
+            <FilterSelect
+              label="Release status"
+              value={f.status}
+              onChange={(v) => set("status", v)}
+              options={statusOptions}
+            />
+            <FilterSelect
+              label="Genre"
+              value={f.genre}
+              onChange={(v) => set("genre", v)}
+              options={genreOptions}
+            />
+            <FilterSelect
+              label="Monitored"
+              value={f.monitored}
+              onChange={(v) => set("monitored", v)}
+              options={[
+                ["", "Monitored or not"],
+                ["true", "Monitored"],
+                ["false", "Unmonitored"],
+              ]}
+            />
+          </div>
+        </PhoneFold>
       </div>
       {/* Without them the filters offer only "All": say why. */}
       {facets.isError && !facets.data && (

@@ -259,6 +259,8 @@ test("upcoming on a phone: the kind is a filter beside the others, each at its w
   page,
 }) => {
   await open(page, "/upcoming", phone);
+  // The three filters fold behind one button on a phone.
+  await page.getByRole("button", { name: "Filters" }).click();
   const kind = page.getByRole("combobox", { name: "Catalog" });
   await expect(kind).toBeVisible();
   await expect(page.getByRole("group", { name: "Catalog" })).toHaveCount(0);
@@ -372,16 +374,19 @@ test("language titles: the switches stand apart from the table over them", async
   expect(gap).toBeGreaterThanOrEqual(28);
 });
 
-test("library on a phone: the order comes after the filters, at the list's edge", async ({
+test("library on a phone: the filters fold behind a button, the order ends at the list's edge", async ({
   page,
 }) => {
   await open(page, "/library", phone);
   const sort = page.getByRole("combobox", { name: "Sort" });
-  const last = page.getByRole("combobox", { name: "Monitored" });
+  const fold = page.getByRole("button", { name: "Filters" });
   await expect(sort).toBeVisible();
-  const [s, f] = [(await sort.boundingBox())!, (await last.boundingBox())!];
-  expect(s.y).toBeGreaterThan(f.y + f.height - 1);
-  expect(Math.abs(s.x + s.width - (f.x + f.width))).toBeLessThanOrEqual(2);
+  // Folded, the six selects do not push the titles down the screen.
+  await expect(page.getByRole("combobox", { name: "Monitored" })).toHaveCount(0);
+  const [s, b] = [(await sort.boundingBox())!, (await fold.boundingBox())!];
+  expect(Math.abs(s.x + s.width - (b.x + b.width))).toBeLessThanOrEqual(2);
+  await fold.click();
+  await expect(page.getByRole("combobox", { name: "Monitored" })).toBeVisible();
 });
 
 test("sidebar: the page list shades the edge it scrolls under", async ({ page }) => {

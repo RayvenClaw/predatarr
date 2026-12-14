@@ -453,3 +453,14 @@ p + .actions {
   gap: var(--sp-4);
   align-items: start;
 }
+
+/* The overview lists each page by name: the names say what they hold, and the finder above
+   searches the sentences. Under the group's own sentence, a gap sets the list apart. */
+.overview .hits {
+  margin-top: var(--sp-3);
+  gap: var(--sp-2);
+}
+
+.overview .hitText {
+  display: none;
+}

@@ -1,3 +1,4 @@
+import { PhoneFold } from "../../components/PhoneFold";
 import { memo, useEffect, useRef, useState } from "react";
 import { LoadMore } from "../../components/LoadMore";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -318,42 +319,44 @@ export function UpcomingPage() {
           onChange={(v) => setParam("q", v.trim() ? v.slice(0, Q_MAX) : "")}
         />
         {/* What kind of title: beside the other filters, not a second strip above the views. */}
-        <Select
-          aria-label="Catalog"
-          value={catalog ?? ""}
-          onChange={(e) => setParam("catalog", e.target.value)}
-        >
-          <option value="">All kinds</option>
-          {CATALOGS.map((c) => (
-            <option key={c.key} value={c.key}>
-              {c.label}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label="Season"
-          value={season}
-          onChange={(e) => setParam("season", e.target.value)}
-        >
-          <option value="">All seasons</option>
-          {seasons.map((x) => (
-            <option key={x.key} value={x.key}>
-              {x.label}
-            </option>
-          ))}
-        </Select>
-        <Select
-          aria-label="Format"
-          value={format}
-          onChange={(e) => setParam("format", e.target.value)}
-        >
-          <option value="">All formats</option>
-          {FORMATS.map((k) => (
-            <option key={k} value={k}>
-              {FORMAT_LABEL[k]}
-            </option>
-          ))}
-        </Select>
+        <PhoneFold active={[catalog, season, format].filter(Boolean).length}>
+          <Select
+            aria-label="Catalog"
+            value={catalog ?? ""}
+            onChange={(e) => setParam("catalog", e.target.value)}
+          >
+            <option value="">All kinds</option>
+            {CATALOGS.map((c) => (
+              <option key={c.key} value={c.key}>
+                {c.label}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Season"
+            value={season}
+            onChange={(e) => setParam("season", e.target.value)}
+          >
+            <option value="">All seasons</option>
+            {seasons.map((x) => (
+              <option key={x.key} value={x.key}>
+                {x.label}
+              </option>
+            ))}
+          </Select>
+          <Select
+            aria-label="Format"
+            value={format}
+            onChange={(e) => setParam("format", e.target.value)}
+          >
+            <option value="">All formats</option>
+            {FORMATS.map((k) => (
+              <option key={k} value={k}>
+                {FORMAT_LABEL[k]}
+              </option>
+            ))}
+          </Select>
+        </PhoneFold>
       </div>
 
       {picked.length > 0 && (

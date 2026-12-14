@@ -164,10 +164,12 @@ async function holdLinesEven(p: Page) {
   expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(2);
 }
 
-/** Upcoming on a phone: search on its own row, the two selects side by side and equal; the tab
- * strip says it scrolls. */
+/** Upcoming on a phone: search on its own row, the filters folded behind a button and, open, the
+ * two selects side by side and equal; the tab strip says it scrolls. */
 async function upcomingPhoneRows(p: Page) {
   if (!phone(p)) return;
+  // The filters sit behind a button on a phone.
+  await p.getByRole("button", { name: "Filters" }).click();
   const search = await p.getByRole("searchbox", { name: "Search titles" }).boundingBox();
   const season = await p.getByRole("combobox", { name: "Season" }).boundingBox();
   const format = await p.getByRole("combobox", { name: "Format" }).boundingBox();

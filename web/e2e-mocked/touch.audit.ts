@@ -183,6 +183,8 @@ test.describe("touch", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
     await dock.getByRole("button", { name: /Open menu/ }).click();
     const drawer = page.getByRole("dialog");
+    // The drawer folds each task: open Indexing to reach its pages.
+    await drawer.getByRole("button", { name: "Indexing" }).click();
     await expect(drawer.getByRole("link", { name: "Manual search" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);

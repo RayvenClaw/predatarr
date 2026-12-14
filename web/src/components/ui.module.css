@@ -503,9 +503,11 @@ textarea.input {
 
 .pageHeader p {
   color: var(--text-muted);
-  margin-top: var(--sp-2);
-  font-size: var(--fs-md);
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
   line-height: 1.5;
+  /* A readable line length, which also leaves the actions room beside a long intro. */
+  max-width: 44rem;
 }
 
 .crumbs ol {
@@ -1493,44 +1495,36 @@ textarea.input {
   color: var(--text-muted);
 }
 
-/* "How this page works": a quiet tinted panel under the page title, folded to one line. */
+/* "How this page works": under the title one quiet line of text, no box; opened, a rule at its
+   left holds the explanation. */
 .help {
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
-  border-radius: var(--radius);
-  background: var(--surface);
   margin-top: calc(var(--sp-2) * -1);
 }
 
+.help[open] {
+  padding: var(--sp-1) 0 var(--sp-1) var(--sp-3);
+  border-left: 2px solid var(--border-strong);
+}
+
 .helpSummary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--sp-1) 0;
   font-size: var(--fs-sm);
-  font-weight: 500;
-  color: var(--accent-text);
+  font-weight: 450;
+  color: var(--text-muted);
   cursor: pointer;
   list-style: none;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
 }
 
 .helpSummary::-webkit-details-marker {
   display: none;
 }
 
-.helpSummary::after {
-  content: "Show";
-  margin-left: auto;
-  font-weight: 400;
-  color: var(--text-muted);
-}
-
-.help[open] > .helpSummary::after {
-  content: "Hide";
-}
-
 .helpSummary:hover {
-  background: var(--surface-hover);
+  color: var(--accent-text);
 }
 
 .helpIcon {
@@ -1539,10 +1533,9 @@ textarea.input {
   width: 1.25rem;
   height: 1.25rem;
   border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-contrast);
+  border: 1px solid currentColor;
   font-size: var(--fs-xs);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .helpBody {
@@ -1550,7 +1543,7 @@ textarea.input {
   /* The panel runs as wide as the cards below it; its text keeps a readable measure. */
   max-width: 60rem;
   gap: var(--sp-2);
-  padding: 0 var(--sp-3) var(--sp-3) calc(var(--sp-3) + 1.25rem + var(--sp-2));
+  padding: var(--sp-1) 0 var(--sp-2);
   color: var(--text);
   line-height: 1.55;
 }
@@ -1583,18 +1576,11 @@ textarea.input {
   color: var(--text-muted);
 }
 
-@media (max-width: 767px) {
-  .helpBody {
-    padding-left: var(--sp-3);
-  }
-}
-
 /* Phones: figures two by two; an odd last one takes the whole row instead of leaving a hole. */
 @media (max-width: 767px) {
-  /* The page's introduction in the text size: at the title's size it filled a third of the
-     screen before the page began. */
+  /* The page's introduction stays small: pages also put live counts there. */
   .pageHeader p {
-    font-size: var(--fs-md);
+    font-size: var(--fs-sm);
   }
 
   .tiles {

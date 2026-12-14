@@ -169,7 +169,7 @@ export function AddTitlePage() {
             name="q"
             autoComplete="off"
             enterKeyHint="search"
-            placeholder="A title, or tmdb:603, tvdb:81189, imdb:tt0133093"
+            placeholder="Title or id, e.g. tmdb:603"
             maxLength={TERM_MAX}
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -205,8 +205,9 @@ export function AddTitlePage() {
       )}
       {!none && term === "" && (
         <p className={ui.hint}>
-          Type at least {TERM_MIN} characters. predatarr asks every enabled Radarr and Sonarr, so
-          the posters and facts are the ones you would see there.
+          Type at least {TERM_MIN} characters, or an id such as tmdb:603, tvdb:81189 or
+          imdb:tt0133093. predatarr asks every enabled Radarr and Sonarr, so the posters and facts
+          are the ones you would see there.
         </p>
       )}
       {term !== "" && found.isPending && found.fetchStatus !== "idle" && <Loading />}

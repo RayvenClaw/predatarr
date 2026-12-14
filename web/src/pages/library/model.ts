@@ -93,6 +93,10 @@ export function apiQuery(f: Filters) {
   };
 }
 
+/** How many of the filter selects are set (the search text is not one of them). */
+export const activeFilters = (f: Filters) =>
+  [f.media, f.instance, f.profile, f.files, f.status, f.genre, f.monitored].filter(Boolean).length;
+
 export const anyFilter = (f: Filters) =>
   !!(f.q || f.media || f.instance || f.profile || f.files || f.status || f.genre || f.monitored);
 

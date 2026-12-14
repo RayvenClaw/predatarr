@@ -127,7 +127,7 @@ audit("settings", () => ({}), [
   {
     name: "access users keys",
     route: "/settings/access",
-    expect: (p) => expect(p.getByRole("heading", { name: "Users" })).toBeVisible(),
+    expect: (p) => expect(p.getByRole("heading", { name: "Users", exact: true })).toBeVisible(),
   },
   { name: "data", route: "/settings/data" },
   { name: "system", route: "/settings/system" },

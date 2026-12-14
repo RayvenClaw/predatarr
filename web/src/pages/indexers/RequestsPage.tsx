@@ -1,3 +1,4 @@
+import { PhoneFold } from "../../components/PhoneFold";
 import { RelatedPages } from "../../components/RelatedPages";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { LoadMore } from "../../components/LoadMore";
@@ -336,29 +337,43 @@ export function RequestsPage() {
             Clear filters
           </Button>
         )}
-        <div className={cx(ui.filterGrid, ui.filterGridLabelled)}>
-          {select(
-            "Indexer",
-            filters.indexer === null ? "" : String(filters.indexer),
-            "All indexers",
-            named(indexers.data),
-            (v) => update({ ...filters, indexer: id(v) }),
-          )}
-          <label className={ui.inline}>
-            <span>Instance</span>
-            <InstanceSelect
-              value={filters.instance}
-              onChange={(instance) => update({ ...filters, instance })}
-            />
-          </label>
-          {select("Kind", filters.kind, "All kinds", KINDS, (kind) => update({ ...filters, kind }))}
-          {select("Answer", filters.origin, "All answers", ORIGINS, (origin) =>
-            update({ ...filters, origin }),
-          )}
-          {select("Asked by", filters.source, "Anyone", SOURCES, (source) =>
-            update({ ...filters, source }),
-          )}
-        </div>
+        <PhoneFold
+          active={
+            [
+              filters.indexer,
+              filters.instance,
+              filters.kind,
+              filters.origin,
+              filters.source,
+            ].filter((v) => v !== null && v !== "").length
+          }
+        >
+          <div className={cx(ui.filterGrid, ui.filterGridLabelled)}>
+            {select(
+              "Indexer",
+              filters.indexer === null ? "" : String(filters.indexer),
+              "All indexers",
+              named(indexers.data),
+              (v) => update({ ...filters, indexer: id(v) }),
+            )}
+            <label className={ui.inline}>
+              <span>Instance</span>
+              <InstanceSelect
+                value={filters.instance}
+                onChange={(instance) => update({ ...filters, instance })}
+              />
+            </label>
+            {select("Kind", filters.kind, "All kinds", KINDS, (kind) =>
+              update({ ...filters, kind }),
+            )}
+            {select("Answer", filters.origin, "All answers", ORIGINS, (origin) =>
+              update({ ...filters, origin }),
+            )}
+            {select("Asked by", filters.source, "Anyone", SOURCES, (source) =>
+              update({ ...filters, source }),
+            )}
+          </div>
+        </PhoneFold>
       </div>
 
       {log.isPending && (
