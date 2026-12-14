@@ -62,8 +62,20 @@
   gap: var(--sp-2) var(--sp-3);
 }
 
+/* The facts sit in columns on a wide card, so eight short lines do not stack into a wall of text;
+   the address and anything that goes wrong keep a row of their own. */
 .facts {
   margin-top: var(--sp-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--sp-1) var(--sp-4);
+  align-items: start;
+}
+
+.facts > :first-child,
+.facts > [role="alert"],
+.facts > [role="status"] {
+  grid-column: 1 / -1;
 }
 
 .actions {

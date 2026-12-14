@@ -5,7 +5,7 @@ How the web GUI in `web/src` looks and behaves, and the rules a change must keep
 ## Principles
 
 1. **Dense, calm, utilitarian.** Hairline borders, flat fills, no gradients except functional scroll shadows. Plain copy: no marketing language, no exclamation marks.
-2. **Navigate by intent.** The sidebar groups pages by what the user wants to do. Pages that most people never need fold under "More".
+2. **Navigate by intent.** The sidebar lists seven tasks (Dashboard, Media, Upgrades, Downloads, Discover, Indexing, Setup), defined in `app/nav.ts`. A task of several pages is a disclosure button; the one holding the current page starts open and the others stay folded, with the count of what waits inside. A new page goes under the task it serves, not at the top level.
 3. **One primary action per view.** One filled button; everything else is secondary or ghost.
 4. **Labels are verbs and outcomes.** "Test connection", "Save target", not "Submit" or "OK".
 5. **Say what failed and how to fix it.** Error text names the cause (unreachable, 401, TLS, wrong URL base) and the next step. Generic text only where the backend gives no detail.

@@ -73,50 +73,43 @@ const link = (over = {}) => ({
 });
 
 describe("navigation", () => {
-  it("groups pages by task, setup last, smart indexing folded under the indexers", async () => {
+  it("sorts pages into tasks, setup last, and opens the task of the current page", async () => {
     mockApi({
       "GET /auth/me": { status: 200, body: { kind: "user", name: "admin" } },
       "GET /instances": { status: 200, body: [] },
       "GET /stats": { status: 200, body: [] },
     });
-    renderApp("/");
-    const hunting = await screen.findByRole("group", { name: "Hunting for upgrades" });
-    const adding = screen.getByRole("group", { name: "Adding titles" });
-    const indexers = screen.getByRole("group", { name: "Indexers" });
-    const setup = screen.getByRole("group", { name: "Setup" });
+    renderApp("/indexers");
+    const indexing = await screen.findByRole("list", { name: "Indexing" });
     const names = (g: HTMLElement) =>
       within(g)
         .getAllByRole("link")
         .map((l) => l.textContent);
-    expect(names(hunting)).toEqual(["Findings", "Activity", "History"]);
-    expect(names(screen.getByRole("group", { name: "Download manager" }))).toEqual(["Downloads"]);
-    expect(names(adding)).toEqual(["Add a title", "Upcoming", "Discovery"]);
-    expect(names(indexers)).toEqual([
+    expect(names(indexing)).toEqual([
       "Indexers",
       "Manual search",
-      "NZB library",
       "Index sync",
-      "Indexer statistics",
       "Release filter",
-    ]);
-    expect(names(setup)).toEqual(["Instances", "Targets", "Settings", "Streams", "Logs"]);
-
-    // The smart indexing pages are folded under the indexers until opened.
-    const more = within(indexers).getByRole("button", { name: /Smart indexing/ });
-    expect(more.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(more);
-    expect(more.getAttribute("aria-expanded")).toBe("true");
-    expect(names(indexers)).toEqual([
-      "Indexers",
-      "Manual search",
-      "NZB library",
-      "Index sync",
+      "Language titles",
+      "Cache and health",
       "Indexer statistics",
-      "Release filter",
       "Smart indexing flow",
       "Answer statistics",
-      "Cache and health",
-      "Language titles",
+    ]);
+    // The other tasks are folded; Setup is the last of them.
+    const nav = screen.getAllByRole("navigation", { name: "Main" })[0] as HTMLElement;
+    const tasks = within(nav)
+      .getAllByRole("listitem")
+      .filter((li) => li.parentElement === nav.firstElementChild)
+      .map((li) => (li.firstElementChild as HTMLElement).textContent);
+    expect(tasks.at(-1)).toBe("Setup");
+    const setup = within(nav).getByRole("button", { name: "Setup" });
+    expect(setup.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(setup);
+    expect(names(within(nav).getByRole("list", { name: "Setup" }))).toEqual([
+      "Instances",
+      "Settings",
+      "Logs",
     ]);
   });
 });
@@ -289,7 +282,7 @@ describe("indexers page", () => {
       "GET /indexers": { status: 200, body: [] },
     });
     renderApp("/indexers");
-    const sidebar = await screen.findByRole("group", { name: "Indexers" });
+    const sidebar = await screen.findByRole("list", { name: "Indexing" });
     expect(within(sidebar).queryByRole("link", { name: /Prowlarr/ })).toBeNull();
     fireEvent.click(await screen.findByRole("link", { name: "Import from Prowlarr" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Prowlarr import" })).toBeTruthy();

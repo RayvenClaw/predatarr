@@ -301,22 +301,30 @@ describe("sign-in over plain http", () => {
 });
 
 describe("shell", () => {
-  it("groups upgrade hunting apart from adding anime in the nav", async () => {
+  it("sorts the pages into a few tasks and opens only the one you are in", async () => {
     mockApi({
       "GET /auth/me": { status: 200, body: ME },
       "GET /instances": { status: 200, body: [] },
+      "GET /stats": { status: 200, body: [] },
     });
-    renderApp();
+    renderApp("/findings");
     const nav = (await screen.findAllByRole("navigation", { name: "Main" }))[0] as HTMLElement;
-    const hunting = await within(nav).findByRole("group", { name: "Hunting for upgrades" });
-    const adding = within(nav).getByRole("group", { name: "Adding titles" });
-    expect(within(hunting).getByRole("link", { name: "Findings" })).toBeTruthy();
-    expect(within(hunting).queryByRole("link", { name: "Upcoming" })).toBeNull();
-    const downloads = within(nav).getByRole("group", { name: "Download manager" });
-    expect(within(downloads).getByRole("link", { name: "Downloads" })).toBeTruthy();
-    expect(within(hunting).queryByRole("link", { name: "Downloads" })).toBeNull();
-    expect(within(adding).getByRole("link", { name: "Upcoming" })).toBeTruthy();
-    expect(within(adding).getByRole("link", { name: "Discovery" })).toBeTruthy();
+    const upgrades = await within(nav).findByRole("list", { name: "Upgrades" });
+    expect(within(upgrades).getByRole("link", { name: "Findings" })).toBeTruthy();
+    expect(within(upgrades).getByRole("link", { name: "Targets" })).toBeTruthy();
+    // The other tasks are folded: their pages are not in the way.
+    expect(within(nav).queryByRole("link", { name: "Upcoming" })).toBeNull();
+    expect(
+      within(nav).getByRole("button", { name: "Discover" }).getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(within(nav).getByRole("link", { name: "Downloads" })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "Discover" }));
+    const discover = within(nav).getByRole("list", { name: "Discover" });
+    expect(within(discover).getByRole("link", { name: "Upcoming" })).toBeTruthy();
+    expect(within(discover).getByRole("link", { name: "Discovery" })).toBeTruthy();
+    // A task you folded by hand stays folded while you read on.
+    fireEvent.click(within(nav).getByRole("button", { name: "Upgrades" }));
+    expect(within(nav).queryByRole("link", { name: "Targets" })).toBeNull();
   });
 
   it("badges the nav with what waits for the user, and names the tab after the page", async () => {
@@ -335,6 +343,9 @@ describe("shell", () => {
     });
     renderApp();
     const nav = (await screen.findAllByRole("navigation", { name: "Main" }))[0] as HTMLElement;
+    // A folded task adds up what waits in its pages; opened, each page carries its own count.
+    expect(await within(nav).findByRole("button", { name: "Upgrades, 6 waiting" })).toBeTruthy();
+    fireEvent.click(within(nav).getByRole("button", { name: "Upgrades, 6 waiting" }));
     expect(
       await within(nav).findByRole("link", { name: "Findings, 6 need attention" }),
     ).toBeTruthy();
@@ -342,7 +353,7 @@ describe("shell", () => {
       await within(nav).findByRole("link", { name: "Downloads, 2 waiting for your decision" }),
     ).toBeTruthy();
     // Nothing to review: no badge.
-    expect(within(nav).getByRole("link", { name: "Upcoming" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Discover" })).toBeTruthy();
     await waitFor(() => expect(document.title).toBe("Dashboard · predatarr"));
   });
 
@@ -479,6 +490,7 @@ describe("page changes", () => {
     expect(within(top).getAllByRole("button")).toHaveLength(1);
     fireEvent.click(menu);
     const drawer = await screen.findByRole("dialog");
+    fireEvent.click(within(drawer).getByRole("button", { name: "Indexing" }));
     expect(within(drawer).getByRole("link", { name: "Manual search" })).toBeTruthy();
   });
 

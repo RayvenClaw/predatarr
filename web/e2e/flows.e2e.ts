@@ -9,6 +9,16 @@ const password = readFileSync(
 /** The sidebar; a breadcrumb can name the same page. */
 const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
 
+/** Clicks a sidebar link, opening the folded tasks first when it sits in one of them. */
+async function navTo(page: Page, name: string, exact = false) {
+  const link = nav(page).getByRole("link", { name, exact }).first();
+  if (!(await link.isVisible())) {
+    const folded = nav(page).locator('button[aria-expanded="false"]');
+    while (await folded.count()) await folded.first().click();
+  }
+  await link.click();
+}
+
 async function signIn(page: Page) {
   await page.goto("/");
   await page.getByLabel("Username").fill("admin");
@@ -207,14 +217,14 @@ test("an edited target asks before a link leaves it", async ({ page }) => {
   const name = page.getByLabel("Name");
   await name.fill(`${await name.inputValue()} (edited)`);
   // The app asks in its own dialog, not the browser's.
-  await nav(page).getByRole("link", { name: "Findings" }).click();
+  await navTo(page, "Findings");
   const ask = page.getByRole("alertdialog");
   await expect(ask).toContainText("Leave without saving");
   await ask.getByRole("button", { name: "Stay" }).click();
   await expect(page).toHaveURL(/\/targets\/\d+$/);
   await expect(name).toHaveValue(/\(edited\)$/);
   // Going anyway discards the edit.
-  await nav(page).getByRole("link", { name: "Findings" }).click();
+  await navTo(page, "Findings");
   await page.getByRole("alertdialog").getByRole("button", { name: "Leave" }).click();
   await expect(page).toHaveURL(/\/findings/);
 });
@@ -361,7 +371,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
     return ((await r.json()) as { name: string }[]).map((e) => e.name);
   };
   await signIn(page);
-  await nav(page).getByRole("link", { name: "Indexers", exact: true }).click();
+  await navTo(page, "Indexers", true);
   await expect(page.getByRole("heading", { name: "Indexers" })).toBeVisible();
   await page.getByRole("button", { name: "Add indexer" }).first().click();
   const dialog = page.getByRole("dialog");
@@ -384,7 +394,7 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await expect(page.getByRole("dialog").getByRole("button", { name: "Edit radarr" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  await nav(page).getByRole("link", { name: "Index sync" }).click();
+  await navTo(page, "Index sync");
   const card = page.getByLabel("Index sync for radarr");
   await card.getByLabel("Sync level").selectOption("full");
   await card.getByLabel(/Address of predatarr/).fill("http://predatarr:9797");
@@ -407,11 +417,11 @@ test("indexers: add one, link it, sync it into the real Radarr, and clean up", a
   await expect(card.getByText("New key (shown once)")).toBeVisible();
 
   // Cleaning up: deleting the only linked indexer and syncing removes the shared entry.
-  await nav(page).getByRole("link", { name: "Indexers", exact: true }).click();
+  await navTo(page, "Indexers", true);
   await page.getByRole("button", { name: "Delete ui indexer" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete indexer" }).click();
   await expect(page.getByRole("list", { name: "Indexer list" })).toHaveCount(0);
-  await nav(page).getByRole("link", { name: "Index sync" }).click();
+  await navTo(page, "Index sync");
   await page.getByRole("button", { name: "Sync now for radarr" }).click();
   await expect
     .poll(radarrEntries, { timeout: 60_000 })

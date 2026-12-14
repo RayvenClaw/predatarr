@@ -245,11 +245,13 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await signIn(page);
     const nav = page.getByRole("navigation", { name: "Main" });
-    for (const name of ["Dashboard", "Settings", "Logs"]) {
-      await expect(nav.getByRole("link", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    for (const name of [/^Dashboard$/, /^Downloads/]) {
+      await expect(nav.getByRole("link", { name })).toBeInViewport({ ratio: 1 });
     }
-    // The smart indexing pages are folded behind one button, which shows too.
-    await expect(nav.getByRole("button", { name: /Smart indexing/ })).toBeInViewport({ ratio: 1 });
+    // The other tasks are folded behind one button each, which all show.
+    for (const name of ["Media", "Upgrades", "Discover", "Indexing", "Setup"]) {
+      await expect(nav.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+    }
     await expect(page.getByRole("button", { name: "Sign out" })).toBeInViewport({ ratio: 1 });
   });
 }

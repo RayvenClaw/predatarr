@@ -1,6 +1,6 @@
 import type { NavIconName } from "../components/icons";
 
-/** The app's pages as the sidebar groups them; the quick-jump palette lists the same. */
+/** One page of the app as the sidebar lists it; the quick-jump palette lists the same. */
 export interface NavItem {
   to: string;
   label: string;
@@ -15,15 +15,17 @@ export interface NavItem {
   search?: string;
 }
 
-export interface NavGroup {
-  /** Empty for the group above all others, which needs no heading. */
+/**
+ * A task the user comes to do. The sidebar lists the sections; the one holding the current page
+ * opens to show its pages, so the list stays short however many pages the app has.
+ */
+export interface NavSection {
+  /** Stable id: the DOM id of its heading and the key of tests. */
+  id: string;
   label: string;
+  icon: NavIconName;
+  /** The pages of the section, the first being where the section's own link goes. */
   items: NavItem[];
-  /**
-   * Pages most people never need: folded under the group's last item until opened, or while one
-   * of them is the current page.
-   */
-  more?: { label: string; items: NavItem[] };
 }
 
 const ICON = {
@@ -53,12 +55,15 @@ const ICON = {
 } as const satisfies Record<string, NavIconName>;
 
 /**
- * Ordered by how often a page is needed: what waits for you first, then the features one by one,
- * then the setup a new install starts with (the dashboard's guide walks through it).
+ * Sections ordered by how often they are needed: what waits for you, your media, the hunt for
+ * better files, what is downloading, finding new titles, the indexers behind it all, and last the
+ * setup a new install starts with (the dashboard's guide walks through it).
  */
-export const NAV_GROUPS: NavGroup[] = [
+export const NAV_SECTIONS: NavSection[] = [
   {
-    label: "",
+    id: "home",
+    label: "Dashboard",
+    icon: ICON.dashboard,
     items: [
       {
         to: "/",
@@ -67,6 +72,13 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: ICON.dashboard,
         end: true,
       },
+    ],
+  },
+  {
+    id: "media",
+    label: "Media",
+    icon: ICON.library,
+    items: [
       {
         to: "/library",
         label: "Library",
@@ -74,10 +86,26 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: ICON.library,
         end: false,
       },
+      {
+        to: "/nzb-library",
+        label: "NZB library",
+        hint: "Releases you saved from a stream: watch them again, download or rename them.",
+        icon: ICON.bookmark,
+        end: false,
+      },
+      {
+        to: "/streams",
+        label: "Streams",
+        hint: "What is playing, what ended and why, and how your Usenet providers are doing.",
+        icon: ICON.play,
+        end: false,
+      },
     ],
   },
   {
-    label: "Hunting for upgrades",
+    id: "upgrades",
+    label: "Upgrades",
+    icon: ICON.findings,
     items: [
       {
         to: "/findings",
@@ -86,6 +114,13 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Findings",
         hint: "Every movie and episode that misses its target, and why.",
         icon: ICON.findings,
+        end: false,
+      },
+      {
+        to: "/targets",
+        label: "Targets",
+        hint: "What a good file has: audio and subtitle languages, and quality.",
+        icon: ICON.target,
         end: false,
       },
       {
@@ -105,7 +140,9 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: "Download manager",
+    id: "downloads",
+    label: "Downloads",
+    icon: ICON.download,
     items: [
       {
         to: "/downloads",
@@ -117,7 +154,9 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: "Adding titles",
+    id: "discover",
+    label: "Discover",
+    icon: ICON.sparkle,
     items: [
       {
         to: "/add",
@@ -143,7 +182,9 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: "Indexers",
+    id: "indexing",
+    label: "Indexing",
+    icon: ICON.indexers,
     items: [
       {
         to: "/indexers",
@@ -167,17 +208,31 @@ export const NAV_GROUPS: NavGroup[] = [
         end: false,
       },
       {
-        to: "/nzb-library",
-        label: "NZB library",
-        hint: "Releases you saved from a stream: watch them again, download or rename them.",
-        icon: ICON.bookmark,
-        end: false,
-      },
-      {
         to: "/indexers/sync",
         label: "Index sync",
         hint: "Put your indexers into Radarr and Sonarr, pointing at predatarr.",
         icon: ICON.sync,
+        end: false,
+      },
+      {
+        to: "/indexers/filter",
+        label: "Release filter",
+        hint: "Releases removed before Radarr and Sonarr would reject them anyway.",
+        icon: ICON.filter,
+        end: false,
+      },
+      {
+        to: "/titles",
+        label: "Language titles",
+        hint: "English and other titles, so releases named by them are found.",
+        icon: ICON.titles,
+        end: false,
+      },
+      {
+        to: "/indexers/cache",
+        label: "Cache and health",
+        hint: "The stored answers that spare your indexers repeated searches.",
+        icon: ICON.cache,
         end: false,
       },
       {
@@ -188,49 +243,25 @@ export const NAV_GROUPS: NavGroup[] = [
         end: false,
       },
       {
-        to: "/indexers/filter",
-        label: "Release filter",
-        hint: "Releases removed before Radarr and Sonarr would reject them anyway.",
-        icon: ICON.filter,
+        to: "/smart-indexing",
+        label: "Smart indexing flow",
+        hint: "How a search passes through predatarr: cache, language titles, filter.",
+        icon: ICON.flow,
+        end: true,
+      },
+      {
+        to: "/smart-indexing/stats",
+        label: "Answer statistics",
+        hint: "Where predatarr's answers came from and how fast they were.",
+        icon: ICON.line,
         end: false,
       },
     ],
-    more: {
-      label: "Smart indexing",
-      items: [
-        {
-          to: "/smart-indexing",
-          label: "Smart indexing flow",
-          hint: "How a search passes through predatarr: cache, language titles, filter.",
-          icon: ICON.flow,
-          end: true,
-        },
-        {
-          to: "/smart-indexing/stats",
-          label: "Answer statistics",
-          hint: "Where predatarr's answers came from and how fast they were.",
-          icon: ICON.line,
-          end: false,
-        },
-        {
-          to: "/indexers/cache",
-          label: "Cache and health",
-          hint: "The stored answers that spare your indexers repeated searches.",
-          icon: ICON.cache,
-          end: false,
-        },
-        {
-          to: "/titles",
-          label: "Language titles",
-          hint: "English and other titles, so releases named by them are found.",
-          icon: ICON.titles,
-          end: false,
-        },
-      ],
-    },
   },
   {
+    id: "setup",
     label: "Setup",
+    icon: ICON.settings,
     items: [
       {
         to: "/instances",
@@ -240,24 +271,10 @@ export const NAV_GROUPS: NavGroup[] = [
         end: false,
       },
       {
-        to: "/targets",
-        label: "Targets",
-        hint: "What a good file has: audio and subtitle languages, and quality.",
-        icon: ICON.target,
-        end: false,
-      },
-      {
         to: "/settings",
         label: "Settings",
         hint: "Your account, Usenet providers and proxies, API keys, backups and the audit log.",
         icon: ICON.settings,
-        end: false,
-      },
-      {
-        to: "/streams",
-        label: "Streams",
-        hint: "What is playing, what ended and why, and how your Usenet providers are doing.",
-        icon: ICON.play,
         end: false,
       },
       {
@@ -271,8 +288,7 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-/** Every page, the folded ones included, with the group it belongs to. */
-export const NAV_PAGES: (NavItem & { group: string })[] = NAV_GROUPS.flatMap((g) => [
-  ...g.items.map((n) => ({ ...n, group: g.label || "Overview" })),
-  ...(g.more?.items ?? []).map((n) => ({ ...n, group: g.more?.label ?? g.label })),
-]);
+/** Every page with the section it belongs to. */
+export const NAV_PAGES: (NavItem & { group: string })[] = NAV_SECTIONS.flatMap((s) =>
+  s.items.map((n) => ({ ...n, group: s.label })),
+);

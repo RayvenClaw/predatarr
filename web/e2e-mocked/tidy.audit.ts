@@ -388,6 +388,9 @@ test("sidebar: the page list shades the edge it scrolls under", async ({ page })
   await open(page, "/smart-indexing");
   const list = page.getByRole("navigation", { name: "Main" });
   await expect(list).toBeVisible();
+  // Every task open: the list is longer than the screen.
+  const folded = list.locator('button[aria-expanded="false"]');
+  while (await folded.count()) await folded.first().click();
   const m = await list.evaluate((el) => ({
     more: el.scrollHeight - el.clientHeight,
     shades: getComputedStyle(el).backgroundImage.split("linear-gradient").length - 1,

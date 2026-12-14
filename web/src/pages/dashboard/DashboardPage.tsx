@@ -262,8 +262,9 @@ export function DashboardPage() {
         />
       )}
       <ProblemsCard />
-      {!guideHidden && <GettingStarted onHide={hideGuide} />}
+      {/* What waits comes before the setup guide: a returning user comes for it. */}
       {hasCards && <WaitingForYou />}
+      {!guideHidden && <GettingStarted onHide={hideGuide} />}
       {instances.data?.length === 0 && guideHidden && (
         <Card>
           <EmptyState

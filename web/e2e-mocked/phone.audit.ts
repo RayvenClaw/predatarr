@@ -39,6 +39,9 @@ for (const [name, size] of [
     await fitsScreen(drawer);
 
     const nav = drawer.getByRole("navigation", { name: "Main" });
+    // Each task opens by itself; open them all so the list is at its longest.
+    const folded = nav.locator('button[aria-expanded="false"]');
+    while (await folded.count()) await folded.first().click();
     const last = nav.getByRole("link").last();
     // A swipe up the list, as a thumb does it: the list scrolls, not the page behind.
     const box = (await nav.boundingBox())!;

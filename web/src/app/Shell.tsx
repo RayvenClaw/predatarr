@@ -19,7 +19,7 @@ import { formatCount } from "../lib/format";
 import { useMediaQuery } from "../lib/hooks";
 import { ConnectionHealth } from "./ConnectionHealth";
 import { useLogout, type Me } from "./auth";
-import { NAV_GROUPS, type NavGroup, type NavItem } from "./nav";
+import { NAV_SECTIONS, type NavItem, type NavSection } from "./nav";
 import { useNavCounts, type NavCounts } from "./navCounts";
 import { QuickJump, shortcutLabel, usePageSearchShortcut, useQuickJumpShortcut } from "./QuickJump";
 import { TrustNotice } from "./TrustNotice";
@@ -72,49 +72,45 @@ function Badge({ to, counts }: { to: string; counts: NavCounts }) {
   );
 }
 
-/** A DOM id for a group heading; a space would split `aria-labelledby` into two references. */
-const navGroupId = (label: string) => `nav-${label.replace(/\s+/g, "-")}`;
-
-const MORE_KEY = "predatarr.nav.open";
-
-/** Which folded sections the user opened, kept across visits. */
-function readOpen(): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(MORE_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
+/**
+ * Whether the path is one of the section's pages (or lies below one that has no item of its own).
+ */
+function inSection(section: NavSection, pathname: string): boolean {
+  return section.items.some(
+    (n) =>
+      matchPath({ path: n.to, end: n.end }, pathname) ||
+      n.also?.some((p) => matchPath(p, pathname)),
+  );
 }
 
-function saveOpen(open: string[]) {
-  try {
-    localStorage.setItem(MORE_KEY, JSON.stringify(open));
-  } catch {
-    // Private mode or blocked storage: the section just starts folded next time.
-  }
+/** What waits in a section's pages together, for the badge of its folded link. */
+function sectionCount(section: NavSection, counts: NavCounts): number {
+  return section.items.reduce((sum, n) => {
+    const badge = BADGES[n.to];
+    return sum + ((badge && counts[badge[0]]) || 0);
+  }, 0);
 }
 
 function NavLinks({
   items,
   counts,
   onNavigate,
+  label,
   id,
-  nested = false,
 }: {
   items: NavItem[];
+  id?: string;
   counts: NavCounts;
   onNavigate?: () => void;
-  id?: string;
-  /** Folded pages under a group's "more" button, indented below it. */
-  nested?: boolean;
+  /** Names the list when it is the pages of one section. */
+  label?: string;
 }) {
   const { pathname } = useLocation();
   // On one of its `also` pages an `end` item matches below its path, so NavLink marks it current
   // (class and aria-current) as on its own page.
   const end = (n: NavItem) => n.end && !n.also?.some((p) => matchPath(p, pathname));
   return (
-    <ul className={cx(s.nav, nested && s.nested)} id={id}>
+    <ul className={cx(s.nav, label && s.nested)} aria-label={label} id={id}>
       {items.map((n) => (
         <li key={n.to}>
           <NavLink
@@ -133,47 +129,64 @@ function NavLinks({
   );
 }
 
-/** A group's rarely needed pages, behind one button; open while one of them is the current page. */
-function MoreLinks({
-  more,
+/**
+ * One task of the sidebar. A section of one page is that page's link. A longer one is a button
+ * that folds its pages open and shut; it starts open while one of its pages is current, so the
+ * sidebar shows where you are and stays short.
+ */
+function SectionLinks({
+  section,
   counts,
   onNavigate,
 }: {
-  more: NonNullable<NavGroup["more"]>;
+  section: NavSection;
   counts: NavCounts;
   onNavigate?: () => void;
 }) {
   const { pathname } = useLocation();
   const listId = useId();
-  const [opened, setOpened] = useState(() => readOpen().includes(more.label));
-  const here = more.items.some((n) => matchPath({ path: n.to, end: n.end }, pathname));
-  const open = opened || here;
-  const toggle = () => {
-    const next = !open;
-    setOpened(next);
-    const rest = readOpen().filter((l) => l !== more.label);
-    saveOpen(next ? [...rest, more.label] : rest);
-  };
+  const here = inSection(section, pathname);
+  // What the user chose holds only while the current page stays inside or outside the section:
+  // arriving in another section opens that one and folds this one again.
+  const [chosen, setChosen] = useState<{ here: boolean; open: boolean } | null>(null);
+  if (section.items.length === 1) {
+    return <NavLinks items={section.items} counts={counts} onNavigate={onNavigate} />;
+  }
+  const open = chosen && chosen.here === here ? chosen.open : here;
+  const waiting = sectionCount(section, counts);
   return (
     <>
       <button
         type="button"
-        className={s.moreToggle}
+        className={cx(s.navLink, s.section, here && s.sectionHere)}
         aria-expanded={open}
         aria-controls={listId}
-        // While a page in it is open, closing it would hide where you are.
-        disabled={here}
-        onClick={toggle}
+        onClick={() => setChosen({ here, open: !open })}
       >
+        <Icon name={section.icon} />
+        {section.label}
+        {!open && waiting > 0 && (
+          <>
+            <span className="visually-hidden">{`, ${formatCount(waiting)} waiting`}</span>
+            <span className={s.navCount} aria-hidden="true">
+              {waiting > 999 ? "999+" : formatCount(waiting)}
+            </span>
+          </>
+        )}
         <ChevronRight
           className={cx(s.chevron, open && s.chevronOpen)}
           size={14}
           aria-hidden="true"
         />
-        {more.label}
       </button>
       {open && (
-        <NavLinks nested id={listId} items={more.items} counts={counts} onNavigate={onNavigate} />
+        <NavLinks
+          id={listId}
+          label={section.label}
+          items={section.items}
+          counts={counts}
+          onNavigate={onNavigate}
+        />
       )}
     </>
   );
@@ -183,19 +196,13 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
   const counts = useNavCounts();
   return (
     <nav aria-label="Main" className={s.groups}>
-      {NAV_GROUPS.map((g) =>
-        g.label ? (
-          <div key={g.label} role="group" aria-labelledby={navGroupId(g.label)}>
-            <p id={navGroupId(g.label)} className={s.navGroup}>
-              {g.label}
-            </p>
-            <NavLinks items={g.items} counts={counts} onNavigate={onNavigate} />
-            {g.more && <MoreLinks more={g.more} counts={counts} onNavigate={onNavigate} />}
-          </div>
-        ) : (
-          <NavLinks key="top" items={g.items} counts={counts} onNavigate={onNavigate} />
-        ),
-      )}
+      <ul className={s.nav}>
+        {NAV_SECTIONS.map((section) => (
+          <li key={section.id}>
+            <SectionLinks section={section} counts={counts} onNavigate={onNavigate} />
+          </li>
+        ))}
+      </ul>
     </nav>
   );
 }
@@ -299,7 +306,7 @@ const PHONE = "(max-width: 767px)";
 
 /** The pages a phone keeps one tap away, in the bar at the bottom of the screen. */
 const DOCK: NavItem[] = ["/", "/library", "/findings", "/downloads"].flatMap((to) =>
-  NAV_GROUPS.flatMap((g) => g.items).filter((n) => n.to === to),
+  NAV_SECTIONS.flatMap((g) => g.items).filter((n) => n.to === to),
 );
 
 /**
