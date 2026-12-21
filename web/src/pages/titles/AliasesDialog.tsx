@@ -205,7 +205,7 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
           )}
         </Field>
         <ErrorText error={add.error} />
-        <div className={s.actions}>
+        <div className={ui.actions}>
           <Button type="submit" variant="primary" busy={add.isPending} disabled={!text.trim()}>
             Add title
           </Button>

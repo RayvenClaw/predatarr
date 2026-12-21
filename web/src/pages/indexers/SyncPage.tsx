@@ -193,7 +193,7 @@ function Settings({
         </Alert>
       )}
       <ErrorText error={save.error} />
-      <div className={s.actions}>
+      <div className={ui.actions}>
         <Button type="submit" variant="primary" busy={save.isPending}>
           Save settings
         </Button>
@@ -413,7 +413,7 @@ function ProxyKey({ inst, level }: { inst: Instance; level: Level | undefined })
           </span>
         </Alert>
       )}
-      <div className={s.actions}>
+      <div className={ui.actions}>
         <Confirm
           trigger={
             <Button
@@ -582,7 +582,7 @@ function InstanceSync({
                 setUnsavedIn(changed ? formKey : null);
               }}
             />
-            <div className={cx(s.actions, s.section)}>
+            <div className={cx(ui.actions, s.section)}>
               <Button
                 disabled={unsaved}
                 busy={plan.isPending}
@@ -626,7 +626,7 @@ function InstanceSync({
             {preview && <Plan preview={preview} />}
             {/* Only next to the plan the latest preview answered, never an older one. */}
             {needsConfirm && plan.isSuccess && preview && (
-              <div className={s.actions}>
+              <div className={ui.actions}>
                 <Confirm
                   trigger={
                     <Button variant="danger" disabled={unsaved} busy={run.isPending}>

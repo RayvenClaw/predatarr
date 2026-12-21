@@ -219,16 +219,6 @@ export const QUEUE_ARR_BLOCK_LABEL: Record<string, string> = {
   other: "The *arr can't import it",
 };
 
-export const QUEUE_STATES = [
-  "proposed",
-  "approved",
-  "executing",
-  "done",
-  "failed",
-  "dismissed",
-  "expired",
-] as const;
-
 export const QUEUE_STATE_LABEL: Record<string, string> = {
   proposed: "To review",
   approved: "Approved",

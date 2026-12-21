@@ -9,9 +9,10 @@ import {
 } from "react";
 import { matchPath, NavLink, useLocation, useNavigationType } from "react-router";
 import { Logo } from "../components/Logo";
-import { Menu, MenuItem, MenuLabel } from "../components/Menu";
+import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/Menu";
 import { Button, cx, Dialog, ui } from "../components/ui";
 import { useLiveStatus } from "../lib/events";
+import { saveDensity, useDensityPref, type DensityPref } from "../lib/density";
 import { saveTheme, useThemePref, type ThemePref } from "../lib/theme";
 import { ChevronRight, Search, X } from "lucide-react";
 import { NAV_ICONS, THEME_ICONS, type NavIconName } from "../components/icons";
@@ -208,9 +209,14 @@ function Nav({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 const THEME_LABEL: Record<ThemePref, string> = { system: "System", light: "Light", dark: "Dark" };
+const DENSITY_LABEL: Record<DensityPref, string> = {
+  comfortable: "Comfortable",
+  compact: "Compact",
+};
 
 function ThemeMenu() {
   const theme = useThemePref();
+  const density = useDensityPref();
   const ThemeIcon = THEME_ICONS[theme];
   return (
     <Menu
@@ -232,6 +238,13 @@ function ThemeMenu() {
       {(Object.keys(THEME_LABEL) as ThemePref[]).map((t) => (
         <MenuItem key={t} type="radio" checked={t === theme} onSelect={() => saveTheme(t)}>
           {THEME_LABEL[t]}
+        </MenuItem>
+      ))}
+      <MenuSeparator />
+      <MenuLabel>Density</MenuLabel>
+      {(Object.keys(DENSITY_LABEL) as DensityPref[]).map((d) => (
+        <MenuItem key={d} type="radio" checked={d === density} onSelect={() => saveDensity(d)}>
+          {DENSITY_LABEL[d]}
         </MenuItem>
       ))}
     </Menu>

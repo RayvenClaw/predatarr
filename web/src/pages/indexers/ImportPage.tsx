@@ -119,7 +119,7 @@ export function ImportPage() {
             </Alert>
           )}
           <ErrorText error={list.error} />
-          <div className={s.actions}>
+          <div className={ui.actions}>
             <Button type="submit" variant="primary" busy={list.isPending}>
               List Prowlarr's indexers
             </Button>

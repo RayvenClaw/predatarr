@@ -5,7 +5,10 @@
   width: 2.25rem;
   height: 2.25rem;
   border-radius: var(--radius);
-  color: #fff;
+  /* A neutral tile: the accent is never an app's colour, so the app is told by its icon. */
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
 }
 
 .mark svg {
@@ -13,11 +16,10 @@
   height: 1.15rem;
 }
 
-/* The apps' own colours: Radarr's amber, Sonarr's blue, flat. */
 .mark[data-kind="radarr"] {
-  background: var(--kind-radarr);
+  color: var(--kind-radarr);
 }
 
 .mark[data-kind="sonarr"] {
-  background: var(--kind-sonarr);
+  color: var(--kind-sonarr);
 }

@@ -4,7 +4,7 @@ How the web GUI in `web/src` looks and behaves, and the rules a change must keep
 
 ## Principles
 
-1. **Dense, calm, utilitarian.** Hairline borders, flat fills, no gradients except functional scroll shadows. Plain copy: no marketing language, no exclamation marks.
+1. **Dense, calm, utilitarian.** Tone before border: hairlines are faint and only where two same-tone areas touch or on controls; flat fills, no gradients except functional scroll shadows. Plain copy: no marketing language, no exclamation marks.
 2. **Navigate by intent.** The sidebar lists seven tasks (Dashboard, Media, Upgrades, Downloads, Discover, Indexing, Setup), defined in `app/nav.ts`. A task of several pages is a disclosure button; the one holding the current page starts open and the others stay folded, with the count of what waits inside. A new page goes under the task it serves, not at the top level.
 3. **One primary action per view.** One filled button; everything else is secondary or ghost.
 4. **Labels are verbs and outcomes.** "Test connection", "Save target", not "Submit" or "OK".
@@ -19,7 +19,7 @@ How the web GUI in `web/src` looks and behaves, and the rules a change must keep
 
 ### Colour
 
-Neutral slate scale plus one accent (blue), and four semantic tones. Each tone has a foreground (`--ok`, `--warn`, `--danger`, `--info`, `--neutral`) and a tinted background (`--*-bg`). Dark is the default under `prefers-color-scheme: dark`; `data-theme` on `<html>` forces light or dark. Contrast (WCAG AA 4.5:1 text, 3:1 control edges) is asserted for every theme in `tokens.test.ts` (test).
+Warm paper neutrals (Stone) plus one deep teal accent, and the semantic tones. The palette is called Stone and Teal: regions are told apart by tone (page, section, card) before they are by a border, and the accent is never an app's colour (the Radarr and Sonarr marks are neutral tiles told apart by their icons). Each tone has a foreground (`--ok`, `--warn`, `--danger`, `--info`, `--neutral`) and a tinted background (`--*-bg`). Dark is the default under `prefers-color-scheme: dark`; `data-theme` on `<html>` forces light or dark. Contrast (WCAG AA 4.5:1 text, 3:1 control edges) is asserted for every theme in `tokens.test.ts` (test).
 
 | Role | Tokens |
 |---|---|
@@ -42,18 +42,18 @@ Geist (variable, self-hosted) for text, Geist Mono for URLs, keys, regex, releas
 | `--fs-md` | 0.875rem | body |
 | `--fs-lg` | 1rem | subheadings |
 | `--fs-xl` | 1.25rem | card titles |
-| `--fs-2xl` | 1.5rem | page titles |
-| `--fs-3xl` | 1.75rem | big numbers (tiles) |
+| `--fs-2xl` | 1.625rem | page titles |
+| `--fs-3xl` | 2rem | big numbers (tiles) |
 
 No `font-size` below 0.75rem (test); sizes come from the scale, `em` inside text, or the player's own variables (test).
 
 ### Space, shape, elevation, motion
 
 - Spacing: `--sp-1` to `--sp-6` (4, 8, 12, 16, 24, 32 px).
-- Radius: two tokens, `--radius-sm` (4px: chips, inline marks) and `--radius` (8px: everything else). Round shapes (`50%`, `999px`) are for dots and progress tracks only (test).
+- Radius: three tokens, `--radius-sm` (6px: controls, chips, inline marks), `--radius` (10px: cards and panels) and `--radius-lg` (14px: dialogs and sheets). Round shapes (`50%`, `999px`) are for dots and progress tracks only (test).
 - Elevation: borders first. Two shadows: `--shadow-sm` (menus, popovers) and `--shadow-lg` (dialogs, drawers). `--ring` is the focus ring (test).
 - Motion: 150ms with `--ease`; nothing longer than 300ms; honoured `prefers-reduced-motion`.
-- Controls: `--control-h` 36px, `--control-h-sm` 30px; 44px and 40px on coarse pointers.
+- Controls: `--control-h` 36px, `--control-h-sm` 30px; 44px and 40px on coarse pointers. Compact density (`data-density="compact"`, a choice in the Theme menu) lowers them to 32px and 26px and trims rows, cards and the page gap, for a fine pointer only.
 
 ### Icons
 

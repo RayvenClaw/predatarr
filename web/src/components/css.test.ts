@@ -186,7 +186,8 @@ describe("sticky save bars", () => {
     // until measured, is what the scroll leaves clear, with room for the focus ring on top.
     expect(block(css, bar)).toContain("position: sticky;");
     expect(block(css, bar)).toContain("padding: var(--sp-3) var(--sp-4);");
-    expect(block(css, bar)).toContain("border: 1px solid var(--border);");
+    // The border is the shared panel's (ui.module.css `.panel`: a 1px solid var(--border) edge).
+    expect(block(css, bar)).toMatch(/border: 1px solid var\(--border\);|composes: panel /);
     // On the controls the bar can cover, its parent's, but not its own: Chromium scrolls the
     // page by half a screen whenever one of those inside a reserved strip takes focus.
     const fields = block(

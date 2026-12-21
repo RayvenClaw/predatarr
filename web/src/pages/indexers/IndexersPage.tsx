@@ -113,7 +113,7 @@ function IndexerRow({
               <span className={ui.hint}>Used by {plural(used, "instance")}</span>
             </span>
           </div>
-          <div className={s.actions}>
+          <div className={ui.actions}>
             <Button
               onClick={onTest}
               disabled={test?.state === "running"}

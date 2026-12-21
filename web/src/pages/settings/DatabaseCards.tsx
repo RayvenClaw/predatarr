@@ -111,7 +111,7 @@ function StorageFacts({
       )}
       <h3 className={s.subTitle}>When the volume is full</h3>
       <p className={ui.hint}>{d.when_disk_full}</p>
-      <div className={s.actions}>
+      <div className={ui.actions}>
         <Button size="sm" onClick={onRefresh} busy={refreshing}>
           Measure again
         </Button>

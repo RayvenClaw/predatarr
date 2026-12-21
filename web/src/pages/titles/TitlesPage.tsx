@@ -223,7 +223,7 @@ function Tester() {
                 )}
               </Field>
             </div>
-            <div className={s.actions}>
+            <div className={ui.actions}>
               <Button type="submit" busy={check.isPending} disabled={!release.trim() || !chosen}>
                 Check
               </Button>

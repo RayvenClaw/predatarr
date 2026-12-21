@@ -36,18 +36,6 @@ export function segmentStarts(playlist: string): number[] {
   return starts;
 }
 
-/** The segment that holds second `t`: the last one that starts at or before it. */
-export function segmentAt(starts: readonly number[], t: number): number {
-  let lo = 0;
-  let hi = Math.max(0, starts.length - 2);
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if ((starts[mid] ?? Infinity) <= t) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
-}
-
 /** The newest `limit` pictures by use. */
 export class Kept<T> {
   private map = new Map<number, T>();

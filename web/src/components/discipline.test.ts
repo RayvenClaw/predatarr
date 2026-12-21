@@ -26,10 +26,10 @@ function values(property: string) {
 describe("the stylesheets", () => {
   it("find the files", () => expect(files.length).toBeGreaterThan(20));
 
-  it("use two radii, plus round shapes", () => {
+  it("use three radii (marks, panels, dialogs), plus round shapes", () => {
     // Corner lists like `0 0 var(--radius) 0` pass; 1px and 2px are marks (chart bars), not corners.
     const allowed =
-      /^((var\(--radius(-sm)?\)|0) ?)+$|^(50%|999px|1px|2px|inherit|var\(--media-[\w-]+, [^)]+\))$/;
+      /^((var\(--radius(-sm|-lg)?\)|0) ?)+$|^(50%|999px|1px|2px|inherit|var\(--media-[\w-]+, [^)]+\))$/;
     const stray = values("border-radius").filter((v) => !allowed.test(v.value));
     expect(stray).toEqual([]);
   });

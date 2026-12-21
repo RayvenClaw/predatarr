@@ -358,7 +358,7 @@ function ClientRow({
             </span>
             <ErrorText error={rotate.error ?? remove.error} />
           </div>
-          <div className={s.actions}>
+          <div className={ui.actions}>
             <Button onClick={onEdit} aria-label={`Edit ${c.name}`}>
               Edit
             </Button>

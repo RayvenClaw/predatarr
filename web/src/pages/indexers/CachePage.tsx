@@ -90,7 +90,7 @@ function MaxAge({ current }: { current: number | null }) {
             )}
           </Field>
         </div>
-        <div className={s.actions}>
+        <div className={ui.actions}>
           <Button type="submit" variant="primary" busy={save.isPending}>
             Save maximum age
           </Button>
@@ -196,7 +196,7 @@ export function CachePage() {
               )}
             </Field>
           </div>
-          <div className={s.actions}>
+          <div className={ui.actions}>
             <Confirm
               trigger={<Button variant="danger">Empty selection</Button>}
               title={everything ? "Empty every cached answer?" : `Empty ${whose} ${what}?`}

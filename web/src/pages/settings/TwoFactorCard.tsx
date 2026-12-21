@@ -351,7 +351,7 @@ function Status({
           Few recovery codes are left. Make new ones before you run out.
         </Alert>
       )}
-      <div className={s.actions}>
+      <div className={ui.actions}>
         <Button onClick={() => onChange("regenerate")}>New recovery codes</Button>
         <Button variant="danger" onClick={() => onChange("disable")}>
           Turn off
@@ -395,7 +395,7 @@ export function TwoFactorCard() {
               Asks for a code from an authenticator app after your password, so a stolen password
               alone does not sign anyone in.
             </p>
-            <div className={s.actions}>
+            <div className={ui.actions}>
               <Button onClick={() => setSetting(true)}>Turn on</Button>
             </div>
           </>

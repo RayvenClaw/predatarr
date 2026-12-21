@@ -130,3 +130,24 @@
   display: block;
   color: var(--text-muted);
 }
+
+/* Rows share one panel and are told apart by a rule, not each boxed (docs/specs/gui-visual-redesign.md). */
+.list:has(> .row) {
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.list > .row {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.list > .row:first-child {
+  border-top: 0;
+}

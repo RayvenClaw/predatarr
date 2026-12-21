@@ -5,6 +5,7 @@ import { basePath } from "./api/client";
 import { App, appPath, makeQueryClient, preloadRoute } from "./app/App";
 import { installBackGuard } from "./lib/hooks";
 import { startInstallSupport } from "./lib/install";
+import { applyDensity, followDensityChanges, loadDensity } from "./lib/density";
 import { applyTheme, followThemeChanges, loadTheme } from "./lib/theme";
 // Self-hosted (the CSP allows only this origin): bundled into /assets with the rest.
 import "@fontsource-variable/geist";
@@ -13,6 +14,8 @@ import "./styles.css";
 
 applyTheme(loadTheme());
 followThemeChanges();
+applyDensity(loadDensity());
+followDensityChanges();
 startInstallSupport();
 // Before the router mounts: its popstate listener must come second (see installBackGuard).
 installBackGuard();

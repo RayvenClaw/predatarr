@@ -80,7 +80,7 @@ export function InstallCard() {
       ) : offered ? (
         <>
           <p className={ui.hint}>Opens predatarr from your home screen in its own window.</p>
-          <div className={cx(s.actions, s.install)}>
+          <div className={cx(ui.actions, s.install)}>
             <Button variant="primary" onClick={() => void install()}>
               Install predatarr
             </Button>

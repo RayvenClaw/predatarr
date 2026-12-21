@@ -70,6 +70,35 @@ describe.each(Object.entries(THEMES))("%s tokens", (_, theme) => {
       expect(contrast(token("--text-muted"), token(surface))).toBeGreaterThanOrEqual(4.5);
     }
   });
+
+  it("keep the accent readable as text, as a button and on its own tint", () => {
+    for (const surface of ["--surface", "--bg", "--accent-soft"]) {
+      expect(contrast(token("--accent-text"), token(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(token("--accent-contrast"), token("--accent"))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token("--accent-contrast"), token("--accent-hover"))).toBeGreaterThanOrEqual(
+      4.5,
+    );
+  });
+
+  it("keep every status tone readable on its tint and on the surface", () => {
+    for (const tone of ["ok", "warn", "danger", "info", "neutral"]) {
+      expect(
+        contrast(token(`--${tone}`), token(`--${tone}-bg`)),
+        `${tone} on its tint`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrast(token(`--${tone}`), token("--surface")),
+        `${tone} on the surface`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("tell the page, a card and a field apart by tone", () => {
+    // Not a WCAG pair, a design rule: the steps stay visible without a border.
+    expect(luminance(token("--surface")) - luminance(token("--bg"))).not.toBe(0);
+    expect(luminance(token("--surface-2")) - luminance(token("--surface"))).not.toBe(0);
+  });
 });
 
 it("sets the same dark theme whether the OS asks for it or the user picks it", () => {

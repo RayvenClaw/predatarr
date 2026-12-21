@@ -252,7 +252,7 @@ function SessionsCard() {
             Browsers signed in to predatarr. Revoke any you do not recognise.
           </p>
         </div>
-        <div className={s.actions}>
+        <div className={ui.actions}>
           {mine.length > 0 && (
             <Confirm
               trigger={<Button variant="danger">Sign out my other sessions ({mine.length})</Button>}

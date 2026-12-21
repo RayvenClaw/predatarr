@@ -2,49 +2,51 @@
  * Design tokens. Light by default; dark from the OS preference unless the user picked a
  * theme (data-theme on <html>). Components consume these through CSS Modules.
  *
- * The look: cool slate neutrals with one blue accent, Geist for text and Geist Mono for codes,
- * a sidebar tinted apart from the page, hairline borders instead of shadows and tight radii.
+ * The look (docs/design/DESIGN.md): warm paper neutrals and one deep teal accent,
+ * Geist for text and Geist Mono for codes. Regions are told apart by tone (page, section, card)
+ * before they are by a border; soft shadows only on what floats; radii 6 / 10 / 14.
  */
 :root {
-  --bg: #f6f7f9;
-  --sidebar-bg: #eff1f4;
+  --bg: #f7f6f3;
+  --sidebar-bg: #f0eee9;
   --surface: #ffffff;
-  --surface-2: #f2f4f7;
-  --surface-hover: #e8ebf0;
-  --border: #e1e4e9;
-  --border-strong: #cbd0d8;
+  --surface-2: #f2f0eb;
+  --surface-hover: #e9e6e0;
+  --border: #e7e4dd;
+  --border-strong: #d4d0c7;
   /* Edges of text fields and selects: 3:1 on every surface they sit on (WCAG 1.4.11). */
-  --border-control: #858c99;
-  --text: #14171c;
-  --text-muted: #566070;
-  --accent: #2a5bd7;
-  --accent-hover: #1f4bb8;
+  --border-control: #86817a;
+  --text: #1c1b19;
+  --text-muted: #5f5b53;
+  --accent: #0b6e6a;
+  --accent-hover: #085a57;
   --accent-contrast: #ffffff;
-  --accent-soft: #e8eefc;
-  --accent-text: #2350b8;
-  --ok: #14703f;
-  --ok-bg: #e5f5eb;
-  --warn: #8a5300;
-  --warn-bg: #fcf1da;
-  --danger: #c0262d;
-  --danger-bg: #fdeceb;
-  --neutral: #444c59;
-  --neutral-bg: #eceff3;
-  --info: #0f6b8f;
-  --info-bg: #e3f2f8;
-  --overlay: rgb(12 12 20 / 45%);
+  --accent-soft: #e2f0ee;
+  --accent-text: #0b6e6a;
+  --ok: #1f6b3a;
+  --ok-bg: #e5f1e9;
+  --warn: #86570a;
+  --warn-bg: #f7efdb;
+  --danger: #b4232c;
+  --danger-bg: #fbe9e8;
+  --neutral: #4a463f;
+  --neutral-bg: #ebe9e3;
+  --info: #2d5f9a;
+  --info-bg: #e5edf7;
+  --overlay: rgb(20 18 14 / 45%);
   /* --overlay laid over --bg, opaque: the page's background as a modal's backdrop dims it. */
-  --overlay-over-bg: #8d8d92;
-  /* The brand tile, and the apps' own colours behind their marks (white on each: 4.3:1 or more). */
-  --brand: #2f63e0;
-  --kind-radarr: #b86a08;
-  --kind-sonarr: #2477d9;
-  /* Chart series: the brand blue first, then orange and teal; fixed per entity, never by rank. */
-  --viz-1: #2f63e0;
-  --viz-2: #e8663a;
-  --viz-3: #12a37a;
-  --shadow-sm: 0 1px 2px rgb(16 24 40 / 5%);
-  --shadow-lg: 0 20px 40px -12px rgb(16 24 40 / 28%), 0 4px 10px -2px rgb(16 24 40 / 8%);
+  --overlay-over-bg: #918f8c;
+  /* The brand tile; the apps' marks are neutral tiles so the accent is never an app's colour. */
+  --brand: #0b6e6a;
+  --kind-radarr: #5f5b53;
+  --kind-sonarr: #5f5b53;
+  /* Chart series: the accent teal, copper and a blue-violet, apart for every kind of colour
+     vision; fixed per entity, never by rank. */
+  --viz-1: #0b6e6a;
+  --viz-2: #c4622d;
+  --viz-3: #5b6bb8;
+  --shadow-sm: 0 1px 2px rgb(40 32 20 / 6%), 0 4px 14px -4px rgb(40 32 20 / 10%);
+  --shadow-lg: 0 24px 48px -16px rgb(40 32 20 / 32%), 0 6px 14px -4px rgb(40 32 20 / 10%);
 
   --font: "Geist Variable", Geist, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono:
@@ -54,18 +56,20 @@
   --fs-md: 0.875rem;
   --fs-lg: 1rem;
   --fs-xl: 1.25rem;
-  --fs-2xl: 1.5rem;
-  --fs-3xl: 1.75rem;
+  --fs-2xl: 1.625rem;
+  --fs-3xl: 2rem;
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
   --sp-3: 0.75rem;
   --sp-4: 1rem;
   --sp-5: 1.5rem;
   --sp-6: 2rem;
-  --radius-sm: 4px;
-  --radius: 8px;
+  /* Controls and marks, cards and panels, dialogs and sheets. */
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
-  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
   --control-h: 2.25rem;
   --control-h-sm: 1.875rem;
   --sidebar-w: 15rem;
@@ -75,8 +79,24 @@
   --dock-h: 0px;
   /* The side padding of cards, dialogs and sheets: less on a phone, where width is scarce. */
   --pad-x: var(--sp-5);
+  /* What Compact density trims (data-density on <html>, src/lib/density.ts). */
+  --cell-y: var(--sp-2);
+  --card-y: var(--sp-4);
+  --page-gap: var(--sp-4);
 
   color-scheme: light;
+}
+
+/* Compact: tighter rows, cards and controls, for a pointer only. A touch screen keeps the finger-sized
+   targets above, whatever the choice. */
+@media (pointer: fine) {
+  :root[data-density="compact"] {
+    --control-h: 2rem;
+    --control-h-sm: 1.625rem;
+    --cell-y: 0.25rem;
+    --card-y: var(--sp-3);
+    --page-gap: var(--sp-3);
+  }
 }
 
 /* A finger needs a larger target than a pointer: 44px, as phone systems ask for, and 40px for
@@ -100,77 +120,81 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f1115;
-    --sidebar-bg: #0b0d10;
-    --surface: #161920;
-    --surface-2: #1d2129;
-    --surface-hover: #262b35;
-    --border: #2a2f3a;
-    --border-strong: #3d4452;
-    --border-control: #6f7788;
-    --text: #e8eaee;
-    --text-muted: #9ba3b1;
-    --accent: #6c9bff;
-    --accent-hover: #8cb2ff;
-    --accent-contrast: #0b0f1a;
-    --accent-soft: #16233f;
-    --accent-text: #9dbcff;
-    --ok: #5fd99a;
-    --ok-bg: #10291c;
-    --warn: #f3c062;
-    --warn-bg: #2f240c;
-    --danger: #ff8a8a;
-    --danger-bg: #361518;
-    --neutral: #c2c8d2;
-    --neutral-bg: #262b35;
-    --info: #6fd0ee;
-    --info-bg: #11303c;
+    --bg: #121311;
+    --sidebar-bg: #0d0e0c;
+    --surface: #1a1c19;
+    --surface-2: #222420;
+    --surface-hover: #2b2d29;
+    --border: #2b2d28;
+    --border-strong: #3e413b;
+    --border-control: #77746b;
+    --text: #ecebe6;
+    --text-muted: #a4a198;
+    --accent: #4fb5ad;
+    --accent-hover: #6cc7bf;
+    --accent-contrast: #0a1413;
+    --accent-soft: #12302d;
+    --accent-text: #6cc7bf;
+    --ok: #6fcf8f;
+    --ok-bg: #11271a;
+    --warn: #e0b35a;
+    --warn-bg: #2b230e;
+    --danger: #ef8a8f;
+    --danger-bg: #331719;
+    --neutral: #c4c1b8;
+    --neutral-bg: #2b2d29;
+    --info: #8db4e8;
+    --info-bg: #14233a;
     --overlay: rgb(0 0 0 / 60%);
-    --overlay-over-bg: #060708;
-    --brand: #4f84f5;
-    --viz-1: #5b8cf5;
-    --viz-2: #d95926;
-    --viz-3: #199e70;
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px -2px rgb(0 0 0 / 35%);
-    --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 70%), 0 4px 12px rgb(0 0 0 / 40%);
+    --overlay-over-bg: #070807;
+    --brand: #4fb5ad;
+    --kind-radarr: #a4a198;
+    --kind-sonarr: #a4a198;
+    --viz-1: #4fb5ad;
+    --viz-2: #e0925a;
+    --viz-3: #8b9ef0;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px -4px rgb(0 0 0 / 45%);
+    --shadow-lg: 0 28px 56px -16px rgb(0 0 0 / 75%), 0 6px 14px rgb(0 0 0 / 40%);
     color-scheme: dark;
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #0f1115;
-  --sidebar-bg: #0b0d10;
-  --surface: #161920;
-  --surface-2: #1d2129;
-  --surface-hover: #262b35;
-  --border: #2a2f3a;
-  --border-strong: #3d4452;
-  --border-control: #6f7788;
-  --text: #e8eaee;
-  --text-muted: #9ba3b1;
-  --accent: #6c9bff;
-  --accent-hover: #8cb2ff;
-  --accent-contrast: #0b0f1a;
-  --accent-soft: #16233f;
-  --accent-text: #9dbcff;
-  --ok: #5fd99a;
-  --ok-bg: #10291c;
-  --warn: #f3c062;
-  --warn-bg: #2f240c;
-  --danger: #ff8a8a;
-  --danger-bg: #361518;
-  --neutral: #c2c8d2;
-  --neutral-bg: #262b35;
-  --info: #6fd0ee;
-  --info-bg: #11303c;
+  --bg: #121311;
+  --sidebar-bg: #0d0e0c;
+  --surface: #1a1c19;
+  --surface-2: #222420;
+  --surface-hover: #2b2d29;
+  --border: #2b2d28;
+  --border-strong: #3e413b;
+  --border-control: #77746b;
+  --text: #ecebe6;
+  --text-muted: #a4a198;
+  --accent: #4fb5ad;
+  --accent-hover: #6cc7bf;
+  --accent-contrast: #0a1413;
+  --accent-soft: #12302d;
+  --accent-text: #6cc7bf;
+  --ok: #6fcf8f;
+  --ok-bg: #11271a;
+  --warn: #e0b35a;
+  --warn-bg: #2b230e;
+  --danger: #ef8a8f;
+  --danger-bg: #331719;
+  --neutral: #c4c1b8;
+  --neutral-bg: #2b2d29;
+  --info: #8db4e8;
+  --info-bg: #14233a;
   --overlay: rgb(0 0 0 / 60%);
-  --overlay-over-bg: #060708;
-  --brand: #4f84f5;
-  --viz-1: #5b8cf5;
-  --viz-2: #d95926;
-  --viz-3: #199e70;
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 2px 8px -2px rgb(0 0 0 / 35%);
-  --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 70%), 0 4px 12px rgb(0 0 0 / 40%);
+  --overlay-over-bg: #070807;
+  --brand: #4fb5ad;
+  --kind-radarr: #a4a198;
+  --kind-sonarr: #a4a198;
+  --viz-1: #4fb5ad;
+  --viz-2: #e0925a;
+  --viz-3: #8b9ef0;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px -4px rgb(0 0 0 / 45%);
+  --shadow-lg: 0 28px 56px -16px rgb(0 0 0 / 75%), 0 6px 14px rgb(0 0 0 / 40%);
   color-scheme: dark;
 }
 
@@ -212,7 +236,7 @@ html {
   /* What scrolls into view (a focused field, a jump target) stops clear of the phone's bars. */
   scroll-padding: var(--topbar-h) 0 var(--dock-h);
   /* A press flashes in the accent, faintly, instead of the browser's grey or blue. */
-  -webkit-tap-highlight-color: rgb(42 91 215 / 14%);
+  -webkit-tap-highlight-color: rgb(11 110 106 / 14%);
 }
 
 /* No wait for a second tap and no zoom by double tap on a control; pinch zoom stays. */

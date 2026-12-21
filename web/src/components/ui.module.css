@@ -110,10 +110,10 @@
 
 .card {
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   border-radius: var(--radius);
   box-shadow: none;
-  padding: var(--sp-4) var(--pad-x);
+  padding: var(--card-y) var(--pad-x);
   min-width: 0;
 }
 
@@ -435,7 +435,7 @@ textarea.input {
   border-radius: var(--radius);
   /* A faint edge in the tone's colour: stacked banners are the loudest thing on a page, so the
      tint and the mark carry the tone and the frame only separates. */
-  border: 1px solid color-mix(in srgb, currentcolor 22%, transparent);
+  border: 1px solid color-mix(in srgb, currentcolor 12%, transparent);
   font-size: var(--fs-md);
 }
 
@@ -581,7 +581,7 @@ textarea.input {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   padding: var(--pad-x);
   display: grid;
@@ -673,7 +673,7 @@ textarea.input {
 .table th,
 .table td {
   text-align: left;
-  padding: var(--sp-2) var(--sp-3);
+  padding: var(--cell-y) var(--sp-3);
   border-bottom: 1px solid var(--border);
   vertical-align: top;
 }
@@ -905,7 +905,7 @@ textarea.input {
   gap: var(--sp-1);
   padding: var(--sp-4);
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
 }
@@ -919,7 +919,7 @@ textarea.input {
 /* Proportional figures: tabular digits are for columns. */
 .tileValue {
   font-size: var(--fs-3xl);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.03em;
   line-height: 1.15;
   font-variant-numeric: proportional-nums;

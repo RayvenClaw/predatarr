@@ -19,14 +19,6 @@
   font-size: var(--fs-lg);
 }
 
-.list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: var(--sp-3);
-}
-
 .row {
   display: grid;
   gap: var(--sp-2);
@@ -141,7 +133,7 @@
   z-index: 2;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-muted);
   min-height: 2.5rem;
@@ -284,4 +276,25 @@
     width: 1.5rem;
     height: 1.5rem;
   }
+}
+
+/* Rows share one panel and are told apart by a rule, not each boxed (docs/specs/gui-visual-redesign.md). */
+.rows {
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.rows > .row {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.rows > .row:first-child {
+  border-top: 0;
 }

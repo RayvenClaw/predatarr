@@ -24,7 +24,7 @@ import {
   useDiscoverySettings,
   useDiscoveryStatus,
   useRules,
-  useSonarrOptions,
+  useArrOptions,
   useSuggestions,
 } from "./queries";
 import { DiscoveryPage } from "./DiscoveryPage";
@@ -237,7 +237,7 @@ describe("discovery queries", () => {
       useCandidate(1);
       useRules();
       useDiscoverySettings();
-      useSonarrOptions(2);
+      useArrOptions("sonarr", 2);
       useSuggestions(1, 2, true);
       return null;
     }

@@ -9,13 +9,6 @@
   gap: var(--sp-3);
 }
 
-.actions {
-  display: flex;
-  gap: var(--sp-2);
-  flex-wrap: wrap;
-  align-items: center;
-}
-
 /* Refetching keeps the frame: the previous render stays, dimmed. */
 .dimmed {
   opacity: 0.6;

@@ -209,8 +209,10 @@
   /* Every page is a column of sections with one rhythm between them. */
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
-  max-width: 100%;
+  gap: var(--page-gap);
+  width: 100%;
+  max-width: 100rem;
+  margin-inline: auto;
   min-width: 0;
   padding: var(--sp-6) clamp(var(--sp-5), 3vw, 2.75rem) var(--sp-6);
   outline: none;

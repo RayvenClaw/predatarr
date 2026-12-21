@@ -139,7 +139,7 @@
   z-index: 2;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-muted);
   min-height: 2.5rem;

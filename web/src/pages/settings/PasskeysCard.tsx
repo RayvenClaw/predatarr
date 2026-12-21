@@ -228,7 +228,7 @@ function Row({ p, onRename }: { p: Passkey; onRename: () => void }) {
   return (
     <tr>
       <th scope="row">
-        <div className={s.actions}>
+        <div className={ui.actions}>
           {p.name}
           {p.backed_up && <Chip tone="outline">Synced</Chip>}
           {elsewhere && <span className={ui.hint}>Works at {p.rp_id}</span>}
@@ -237,7 +237,7 @@ function Row({ p, onRename }: { p: Passkey; onRename: () => void }) {
       <td>{formatDateTime(p.created_at)}</td>
       <td>{p.last_used_at ? formatDateTime(p.last_used_at) : NO_VALUE}</td>
       <td>
-        <div className={s.actions}>
+        <div className={ui.actions}>
           <Button size="sm" onClick={onRename} aria-label={`Rename ${p.name}`}>
             Rename
           </Button>
@@ -323,7 +323,7 @@ export function PasskeysCard() {
             {blocker}
           </Alert>
         ) : (
-          <div className={s.actions}>
+          <div className={ui.actions}>
             <Button onClick={() => setAdding(true)} disabled={twoFactor.isPending}>
               Add a passkey
             </Button>

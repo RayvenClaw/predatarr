@@ -159,7 +159,7 @@ function RetentionForm({ current }: { current: Retention }) {
         ))}
       </div>
       <ErrorText error={save.error} />
-      <div className={s.actions}>
+      <div className={ui.actions}>
         <Button type="submit" variant="primary" busy={save.isPending}>
           Save retention
         </Button>

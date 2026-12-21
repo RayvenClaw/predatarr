@@ -67,10 +67,6 @@ export function useDiscoverySettings() {
   });
 }
 
-export function useSonarrOptions(instanceId: number) {
-  return useArrOptions("sonarr", instanceId);
-}
-
 /** Root folders, quality profiles and tags of the Sonarr or Radarr a rule points at. */
 export function useArrOptions(kind: DestKind, instanceId: number) {
   return useQuery({

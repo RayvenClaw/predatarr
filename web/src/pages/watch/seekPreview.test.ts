@@ -6,7 +6,6 @@ import {
   canPreview,
   cueSegment,
   cueText,
-  segmentAt,
   segmentStarts,
   type Decoder,
   type Loader,
@@ -34,18 +33,6 @@ describe("where the segments start", () => {
   it("ignores lines that are no duration", () => {
     expect(segmentStarts("#EXTINF:abc,\n#EXTINF:-3,\n#EXTINF:0,\nnonsense")).toEqual([0]);
     expect(segmentStarts("")).toEqual([0]);
-  });
-
-  it("finds the segment that holds a moment", () => {
-    const starts = segmentStarts(PLAYLIST);
-    expect(segmentAt(starts, 0)).toBe(0);
-    expect(segmentAt(starts, 6)).toBe(0);
-    expect(segmentAt(starts, 6.006)).toBe(1);
-    expect(segmentAt(starts, 10.6)).toBe(2);
-    // Before the start and past the end: the first and the last segment.
-    expect(segmentAt(starts, -5)).toBe(0);
-    expect(segmentAt(starts, 9_999)).toBe(2);
-    expect(segmentAt([0], 3)).toBe(0);
   });
 });
 

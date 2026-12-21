@@ -396,7 +396,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
   return (
     <>
       <Card aria-label="Indexer status">
-        <div className={s.actions}>
+        <div className={ui.actions}>
           <h2 className={cx(ui.cardTitle, ui.flush)}>{i.name}</h2>
           <HealthChip ix={i} />
           <span className={ui.muted}>

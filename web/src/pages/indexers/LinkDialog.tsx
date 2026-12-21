@@ -235,7 +235,7 @@ function LinkForm({
         {catsError && <p className={ui.errorText}>{catsError}</p>}
       </fieldset>
       <ErrorText error={save.error} />
-      <div className={s.actions}>
+      <div className={ui.actions}>
         <Button onClick={back} disabled={busy}>
           Back
         </Button>
