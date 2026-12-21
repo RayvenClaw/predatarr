@@ -1,7 +1,7 @@
 //! The configuration backup carries the user's own title aliases and blocks, never the fetched ones
 //! (docs/specs/language-titles.md §4).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

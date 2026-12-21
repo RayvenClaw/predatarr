@@ -2,7 +2,7 @@
 //! tag, for the assignment tags whose target wants another language, bypassed by the language
 //! score; the user's default profile only with its own switch, and put back when that goes.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

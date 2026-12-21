@@ -1,6 +1,6 @@
 //! SPEC §7.11: saved proxies, from the form to what may use them.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

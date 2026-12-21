@@ -1,6 +1,6 @@
 //! Serving the GUI: base href rewrite, the strict CSP, SPA fallback, compression and caching.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

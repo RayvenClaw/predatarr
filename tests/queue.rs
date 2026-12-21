@@ -1,6 +1,6 @@
 //! Queue automation against a stateful mock Radarr (docs/specs/queue-automation.md).
 
-mod common;
+use crate::common;
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};

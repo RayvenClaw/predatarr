@@ -2,7 +2,7 @@
 //! wanted language, scores it in the profiles whose items want it, raises what would stop it from
 //! working, writes only what the plan showed, and takes it all back on Remove.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

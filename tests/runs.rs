@@ -1,7 +1,7 @@
 //! The run journal (`predatarr::runs`) as the API shows it. Alone in its binary, and keep it so: a
 //! process has one journal, and every other test of the status and the problems expects none.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

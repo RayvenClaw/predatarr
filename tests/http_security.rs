@@ -1,7 +1,7 @@
 //! SPEC §11 "HTTP security": deny by default, CSRF, lockout, proxy header,
 //! session lifecycle, API keys, error envelope and headers.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

@@ -1,7 +1,7 @@
 //! Media servers: the settings API and what a refresh asks of Jellyfin, Emby and Plex
 //! (docs/specs/media-servers.md).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::{get, post, req};

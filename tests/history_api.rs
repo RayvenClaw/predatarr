@@ -1,7 +1,7 @@
 //! `GET /api/v1/stats/history`: snapshots carried forward, hunts and queue
 //! actions rolled up per UTC day, validation and auth.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

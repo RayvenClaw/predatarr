@@ -1,7 +1,7 @@
 //! Every documented endpoint, called as a signed-in user: none may answer 5xx, and
 //! every `GET …/{id}` answers 404 for an id that can't exist.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

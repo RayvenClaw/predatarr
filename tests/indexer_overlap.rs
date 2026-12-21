@@ -2,7 +2,7 @@
 //! recorded with the other indexers that offered the same release, and `GET /indexers/overlap`
 //! counts them per indexer with the hunts' fixes.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::{CAPS, UPSTREAM_KEY, xml};

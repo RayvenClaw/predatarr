@@ -1,7 +1,7 @@
 //! Discovery of series and movies beside anime (docs/specs/discovery-catalogs.md), against mock
 //! sources, a fake Sonarr and a fake Radarr.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::discover::{self as d};

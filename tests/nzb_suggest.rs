@@ -1,7 +1,7 @@
 //! Suggested names, folders and posters for saved NZBs (docs/specs/nzb-library.md, Suggestions).
 //! Entries are stored directly: the rest of the chain is covered by `nzb_library_api.rs`.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

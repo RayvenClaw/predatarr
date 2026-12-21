@@ -1,6 +1,6 @@
 //! The human-readable API reference: signed-in only, built from the OpenAPI document.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

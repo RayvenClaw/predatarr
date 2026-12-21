@@ -4,8 +4,90 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
+autotests = false
 description = "Language-aware hunting for Radarr and Sonarr"
 license = "GPL-3.0-only"
+
+# One binary for the tests that can share a process (tests/it/main.rs); these stay apart.
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "bazarr_live"
+path = "tests/bazarr_live.rs"
+
+[[test]]
+name = "bench"
+path = "tests/bench.rs"
+
+[[test]]
+name = "bench_titles"
+path = "tests/bench_titles.rs"
+
+[[test]]
+name = "discover_catalogs_live"
+path = "tests/discover_catalogs_live.rs"
+
+[[test]]
+name = "e2e"
+path = "tests/e2e.rs"
+
+[[test]]
+name = "e2e_discover"
+path = "tests/e2e_discover.rs"
+
+[[test]]
+name = "e2e_indexers"
+path = "tests/e2e_indexers.rs"
+
+[[test]]
+name = "e2e_titles"
+path = "tests/e2e_titles.rs"
+
+[[test]]
+name = "media_servers_live"
+path = "tests/media_servers_live.rs"
+
+[[test]]
+name = "notify_live"
+path = "tests/notify_live.rs"
+
+[[test]]
+name = "proxy_live"
+path = "tests/proxy_live.rs"
+
+[[test]]
+name = "titles_imdb_live"
+path = "tests/titles_imdb_live.rs"
+
+[[test]]
+name = "vpn_live"
+path = "tests/vpn_live.rs"
+
+[[test]]
+name = "panics"
+path = "tests/panics.rs"
+
+[[test]]
+name = "api_library"
+path = "tests/api_library.rs"
+
+[[test]]
+name = "hunt"
+path = "tests/hunt.rs"
+
+[[test]]
+name = "log_level"
+path = "tests/log_level.rs"
+
+[[test]]
+name = "logs_api"
+path = "tests/logs_api.rs"
+
+[[test]]
+name = "system_api"
+path = "tests/system_api.rs"
 
 [dependencies]
 nix = { version = "0.31", default-features = false, features = ["fs", "term"] }

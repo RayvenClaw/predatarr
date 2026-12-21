@@ -1,7 +1,7 @@
 //! Sending a release on (docs/specs/nzb-library.md, "Sending a release on"): download clients
 //! (SABnzbd, NZBGet through mock HTTP APIs) and the push to an *arr (a mock release push endpoint).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

@@ -1,7 +1,7 @@
 //! Detach (SPEC §7.15): one step takes back what predatarr wrote into the *arr, only that, and
 //! pauses the instance. Against the stateful mock of the *arr's indexer API.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::arr_indexers;

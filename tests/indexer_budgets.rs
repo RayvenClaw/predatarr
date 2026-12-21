@@ -1,7 +1,7 @@
 //! Indexer budgets, the release-file cache, content checks and the outbound proxy
 //! (docs/specs/indexer-proxy.md §8, §5.4, §9.3).
 
-mod common;
+use crate::common;
 
 use std::time::{Duration, Instant};
 

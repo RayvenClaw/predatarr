@@ -1,7 +1,7 @@
 //! `POST /api/v1/instances/{id}/reset-exhausted`: every exhausted item of one instance, however
 //! large the library, gets another chance at once.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::arr;

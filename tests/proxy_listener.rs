@@ -1,7 +1,7 @@
 //! One port, https and plain http (docs/specs/indexer-proxy.md §9.4): a real listener with the
 //! sniffing acceptor, spoken to over both protocols.
 
-mod common;
+use crate::common;
 
 use std::net::SocketAddr;
 use std::sync::Arc;

@@ -2,7 +2,7 @@
 //! docs/specs/anime-discovery.md §10.1, source failure handling (§9) and
 //! the id-list guards (§7.2).
 
-mod common;
+use crate::common;
 
 use common::discover::{self as d, PostMode, media, series, with_prequel};
 use common::*;

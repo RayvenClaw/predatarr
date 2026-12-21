@@ -1,7 +1,7 @@
 //! `GET /api/v1/stats/outcomes`: outcomes opened and closed by evaluation, and the
 //! report built from them (SPEC §7.10).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

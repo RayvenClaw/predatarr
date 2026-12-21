@@ -1,7 +1,7 @@
 //! Radarr's extra-file import (docs/specs/arr-extra-files.md): a person-approved fix that changes
 //! "Import Extra Files" and the extension list and nothing else, and an undo.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

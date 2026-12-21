@@ -1,6 +1,6 @@
 //! Full sync + evaluation against mock *arrs (SPEC §5.1, §4.3, §6.2).
 
-mod common;
+use crate::common;
 
 use common::arr::{self, Row};
 use predatarr::db::library as lib;

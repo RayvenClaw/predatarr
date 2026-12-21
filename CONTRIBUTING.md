@@ -19,7 +19,7 @@ docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm run ty
 
 If a checkout is owned by root, set `PREDATARR_DEV_UID=0 PREDATARR_DEV_GID=0` for those commands.
 Run only the test binaries for what you changed while you work
-(`cargo test --test accounts_api`, `pnpm exec vitest run src/pages/settings`) and the whole gates
+(`cargo test --test it accounts_api::`, `pnpm exec vitest run src/pages/settings`) and the whole gates
 before you commit: CI runs the same gates on a release tag.
 
 The end-to-end stack (real Radarr and Sonarr, a browser) is `compose.test.yaml`; its header says how.
@@ -71,3 +71,13 @@ By contributing you agree that your contribution is published under the same lic
 
 Code or tables taken from another project need a license that allows use under GPL-3.0, a note in the
 file and an entry in [THIRD-PARTY.md](THIRD-PARTY.md).
+
+## Test binaries
+
+Most integration tests are one binary, `it` (`tests/it/main.rs` includes each `tests/<name>.rs` by
+path): `cargo test --test it accounts_api::` runs one file, `cargo test --test it` all of them. The
+rest stay apart because they need the network or a stack (`*_live`, `e2e*`), are release-mode
+benchmarks, or own process-wide state (`panics`, `api_library`, `hunt`, `log_level`, `logs_api`,
+`system_api`: the panic hook, the global log subscriber and level). A new test file goes into `it`
+(add its `mod` line) unless it needs one of those; if it does, add a `[[test]]` entry to
+`Cargo.toml`, because `autotests` is off. Inside `it`, `mod common;` becomes `use crate::common;`.

@@ -2,7 +2,7 @@
 //! connection per instance, touches no other, and a call with the instance's secret wakes the
 //! worker, while everything else is refused alike.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

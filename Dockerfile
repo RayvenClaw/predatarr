@@ -33,7 +33,14 @@ COPY src src
 ARG VERSION=
 ARG COMMIT=
 # musl targets link statically, so the binary needs nothing from the image it runs in.
-RUN PREDATARR_VERSION="$VERSION" PREDATARR_COMMIT="$COMMIT" cargo build --release --locked \
+# The registry, git checkouts and build output are BuildKit cache mounts: an edit to src/ recompiles
+# predatarr only, not the crates it depends on, as long as the builder keeps its cache. The binary is
+# copied out of the cache mount in the same step, since the mount is not part of the layer.
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    --mount=type=cache,target=/src/target,sharing=locked \
+    PREDATARR_VERSION="$VERSION" PREDATARR_COMMIT="$COMMIT" cargo build --release --locked \
+ && install -D target/release/predatarr /out/predatarr \
  && mkdir /data
 # A child of what is copied, because COPY gives the directory it is told to create default modes.
 RUN mkdir -p -m 755 /image && mkdir -m 1777 /image/tmp
@@ -47,7 +54,7 @@ ARG COMMIT=
 LABEL org.opencontainers.image.title="predatarr" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$COMMIT"
-COPY --from=build /src/target/release/predatarr /predatarr
+COPY --from=build /out/predatarr /predatarr
 COPY --from=web /web/dist /web
 # An empty /data owned by the runtime user; named volumes inherit it.
 COPY --from=build --chown=65532:65532 /data /data

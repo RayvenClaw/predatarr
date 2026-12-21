@@ -2,7 +2,7 @@
 //! both user flows (auto-add and pick-from-the-list), actions, previews,
 //! listing, the cover proxy and input limits.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::arr::ARR_KEY;

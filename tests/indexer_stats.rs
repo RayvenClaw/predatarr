@@ -1,7 +1,7 @@
 //! Indexer statistics (docs/specs/indexer-proxy.md §8.3): every upstream call is counted with its
 //! kind, outcome and response time, and `GET /api/v1/indexers/stats` summarises them per indexer.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

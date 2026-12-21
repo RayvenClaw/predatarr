@@ -1,7 +1,7 @@
 //! Season searches (SPEC §5.2, §6.4): a release check of one episode cannot rule out a season pack,
 //! and a person can hunt a whole season or series from the Findings group rows.
 
-mod common;
+use crate::common;
 
 use common::arr;
 use predatarr::db::hunts as hdb;

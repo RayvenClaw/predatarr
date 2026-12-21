@@ -1,7 +1,7 @@
 //! `/api/v1/notifications` (docs/specs/notifications.md): channels keep their secrets, refuse plain
 //! http unless allowed, and the Test button sends a real message, signed for a webhook.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

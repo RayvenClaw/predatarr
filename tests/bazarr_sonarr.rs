@@ -1,7 +1,7 @@
 //! Subtitles through Bazarr for Sonarr episodes: Bazarr is asked per episode and
 //! language, and Sonarr needs no rescan because predatarr reads the folder.
 
-mod common;
+use crate::common;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

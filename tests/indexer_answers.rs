@@ -2,7 +2,7 @@
 //! *arr on its Torznab endpoint is counted per hour with where it came from and how long it took,
 //! and `GET /api/v1/indexers/answers` summarises them.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

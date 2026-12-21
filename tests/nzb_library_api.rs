@@ -1,7 +1,7 @@
 //! `/api/v1/nzb-library` (docs/specs/nzb-library.md). The chain is real: a mock Newznab indexer, a mock
 //! news server behind TLS, the search token, the session, then saving and playing the saved NZB.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::time::Duration;

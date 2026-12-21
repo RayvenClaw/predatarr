@@ -1,6 +1,6 @@
 //! SPEC §8.1: TOTP and recovery codes, from the setup to the sign-in.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

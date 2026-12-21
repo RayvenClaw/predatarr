@@ -1,7 +1,7 @@
 //! `/api/v1/titles`: listing, the user's aliases and blocks, the dry-run matcher
 //! (docs/specs/language-titles.md §8).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

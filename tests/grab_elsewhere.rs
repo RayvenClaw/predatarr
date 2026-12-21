@@ -1,7 +1,7 @@
 //! A grab refused for an indexer's download limit is served by another linked indexer that has the
 //! same release (indexer-proxy spec §5.9).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::{CAPS, UPSTREAM_KEY, xml};

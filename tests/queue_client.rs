@@ -2,7 +2,7 @@
 //! downloads in the queue view, and a paused client holds automatic searches back
 //! (docs/specs/queue-automation.md §5.10). Against a mock SABnzbd answering as its API documents.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

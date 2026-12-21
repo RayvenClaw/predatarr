@@ -2,7 +2,7 @@
 //! Sonarr poll on its own timer, so their polls are answered from the cache and the indexer sees
 //! one fetch per feed and interval however many instances poll it.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::*;

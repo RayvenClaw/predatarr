@@ -1,6 +1,6 @@
 //! The Wikidata gap filler against a mock query service (docs/specs/language-titles.md §5.3).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

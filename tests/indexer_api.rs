@@ -1,7 +1,7 @@
 //! Managing indexers, links, proxy keys and the cache over the JSON API
 //! (docs/specs/indexer-proxy.md §10): auth, validation, write-only keys, audit.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::*;

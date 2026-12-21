@@ -1,6 +1,6 @@
 //! `/api/v1/usenet/*`: provider settings and the connection guide (docs/specs/streaming.md §6.4).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

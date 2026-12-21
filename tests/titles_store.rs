@@ -1,6 +1,6 @@
 //! The library sync feeds the title store (docs/specs/language-titles.md §5.1).
 
-mod common;
+use crate::common;
 
 use common::arr;
 use predatarr::db::library as lib;

@@ -1,6 +1,6 @@
 //! `/api/v1/queue/*`: listing, approving and dismissing queue actions.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

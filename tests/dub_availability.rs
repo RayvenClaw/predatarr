@@ -1,7 +1,7 @@
 //! Dub availability through the proxy: what counts as evidence, what leaves the hunt and what
 //! brings it back (docs/specs/dub-availability.md).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::*;

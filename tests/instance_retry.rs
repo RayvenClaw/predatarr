@@ -1,7 +1,7 @@
 //! An instance paused because the *arr refused the key is tried again on a timer (1 h, 6 h, 24 h),
 //! resumes on a good answer, and a pause by hand is never touched (SPEC §7.6).
 
-mod common;
+use crate::common;
 
 use common::arr;
 use predatarr::db::library as lib;

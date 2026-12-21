@@ -1,6 +1,6 @@
 //! `/api/v1/ai`: a read-only view for AI agents, behind keys of its own.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::arr::ARR_KEY;

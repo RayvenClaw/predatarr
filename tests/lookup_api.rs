@@ -2,7 +2,7 @@
 //! connected Radarr and Sonarr, added to one of them, searched, and its poster fetched only from
 //! the two fixed image hosts.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::arr::ARR_KEY;

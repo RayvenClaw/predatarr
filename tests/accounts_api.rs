@@ -1,6 +1,6 @@
 //! User management, API key expiry and scope, and the session list (SPEC §8.1).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

@@ -1,6 +1,6 @@
 //! Refusing a grab that cannot improve its item, opt-in (docs/specs/queue-automation.md §11).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::*;

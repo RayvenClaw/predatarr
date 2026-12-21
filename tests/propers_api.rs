@@ -1,7 +1,7 @@
 //! "Propers and Repacks" (the `file_revision` warning's fix): a person-approved write that sets
 //! it to "Do not Prefer" and changes nothing else, and an undo.
 
-mod common;
+use crate::common;
 
 use std::sync::{Arc, Mutex};
 

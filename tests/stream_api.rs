@@ -2,7 +2,7 @@
 //! (docs/specs/streaming.md §9.3). The chain is real: a mock Newznab indexer, a mock news server
 //! behind TLS, the provider settings, the search token, the session, then the HLS routes.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

@@ -1,7 +1,7 @@
 //! `GET /api/v1/stats/forecast`: what waits, what is held, and the estimate built from what the
 //! database holds (SPEC §7.12). The arithmetic is tested in `src/hunt/forecast.rs`.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

@@ -2,7 +2,7 @@
 //! is real: a mock Newznab indexer, a mock news server behind TLS, the search token, the background
 //! loader, the sealed files on disk and the routes that show them.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

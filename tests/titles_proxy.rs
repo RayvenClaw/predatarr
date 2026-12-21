@@ -1,7 +1,7 @@
 //! Language titles in the indexer proxy: expansion, renaming, switches and budgets
 //! (docs/specs/language-titles.md §6, §7).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::indexer::*;

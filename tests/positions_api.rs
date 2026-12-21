@@ -1,7 +1,7 @@
 //! `/api/v1/positions`: the place in a release travels between a viewer's devices
 //! (docs/specs/streaming.md §24), and stays that viewer's.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

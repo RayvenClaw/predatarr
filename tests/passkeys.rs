@@ -1,7 +1,7 @@
 //! SPEC §8.1, passkeys: added with the password, used to sign in without it, and refused in every
 //! way an answer can be wrong. The authenticator is `testutil::passkey`, which signs for real.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

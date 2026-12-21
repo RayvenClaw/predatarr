@@ -2,7 +2,7 @@
 //! that point back at predatarr, and touches nothing it did not create
 //! (docs/specs/indexer-proxy.md §6).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::arr_indexers::{self, MockArr, field};

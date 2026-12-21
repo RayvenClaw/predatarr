@@ -2,7 +2,7 @@
 //! Usenet provider, returned with it, listed as a problem once it is near, and kept in the
 //! configuration file. The reminders themselves are `accounts::tests`.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::{CAPS, UPSTREAM_KEY, xml};

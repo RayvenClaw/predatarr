@@ -1,7 +1,7 @@
 //! Hunt policy per target (SPEC §5.7): one instance hunts quality for one target and not for
 //! another, and sends subtitles to another way, while the instance's settings stay the default.
 
-mod common;
+use crate::common;
 
 use common::arr;
 use predatarr::db::library as lib;

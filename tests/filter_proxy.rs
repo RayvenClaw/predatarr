@@ -1,7 +1,7 @@
 //! The release filter in the indexer proxy: modes, rules, paging and the RSS guards
 //! (docs/specs/release-filter.md §3, §4, §7).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::indexer::*;

@@ -1,7 +1,7 @@
 //! The compliance trend: per-target snapshots, the series and the marks
 //! (docs/specs/compliance-trend.md).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::{arr, get};

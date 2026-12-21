@@ -1,7 +1,7 @@
 //! The combined entry (docs/specs/indexer-proxy.md §5.6): the *arr has one indexer per protocol,
 //! `/torznab/<instance>/torrent`, and predatarr asks every linked indexer behind it.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::*;

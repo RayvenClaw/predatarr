@@ -1,7 +1,7 @@
 //! The /torznab proxy: who may call it, what it caches and what it never lets through
 //! (docs/specs/indexer-proxy.md §5, §7, §8.2).
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

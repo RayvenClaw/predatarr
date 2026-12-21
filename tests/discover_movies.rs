@@ -1,7 +1,7 @@
 //! Anime movies → Radarr (docs/specs/anime-discovery.md §5.3, §6.5, §10.1
 //! movie rows) against mock sources, a fake Radarr and a fake Sonarr.
 
-mod common;
+use crate::common;
 
 use common::discover::{self as d, PostMode, film, movie, series, with_prequel};
 use common::*;

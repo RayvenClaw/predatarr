@@ -1,6 +1,6 @@
 //! The IMDb pass against a mock dataset host (docs/specs/language-titles.md §5.2).
 
-mod common;
+use crate::common;
 
 use std::io::Write;
 

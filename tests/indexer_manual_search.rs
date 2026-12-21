@@ -3,7 +3,7 @@
 //! filtered, faceted, paginated) are read from `/api/v1/search/{id}`, and a release file is fetched
 //! through predatarr without the indexer's key.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

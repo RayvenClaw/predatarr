@@ -1,7 +1,7 @@
 //! The library browser: what a sync stores, the grid's filters, the detail page and the image
 //! cache (docs/specs/library-browser.md).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::arr;

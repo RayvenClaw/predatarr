@@ -2,7 +2,7 @@
 //! subscriber, and a parallel test without one reaching the same `warn!` first caches "never" for
 //! that callsite across the process, which drops this test's line.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::*;

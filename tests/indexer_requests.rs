@@ -2,7 +2,7 @@
 //! Torznab endpoint and every grab is logged with where it came from and how long it took, and
 //! `GET /api/v1/indexers/requests` lists them, newest first.
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::indexer::*;

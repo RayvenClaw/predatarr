@@ -1,7 +1,7 @@
 //! The Bazarr connection of an instance: the API around it, its guards, and
 //! that its key never leaves predatarr (docs/specs/bazarr.md).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::bazarr::{self, KEY};

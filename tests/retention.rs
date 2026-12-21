@@ -1,6 +1,6 @@
 //! How long records are kept (`/api/v1/retention`, `predatarr::retention`).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::*;

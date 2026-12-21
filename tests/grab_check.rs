@@ -2,7 +2,7 @@
 //! real chain of a mock Newznab indexer, a mock news server behind TLS, a provider, a linked
 //! instance and its `/dl` links.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::{CAPS, UPSTREAM_KEY, xml};

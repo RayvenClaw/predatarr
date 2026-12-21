@@ -1,6 +1,6 @@
 //! Indexer bulk actions and the timed retry of a refused key (indexer-proxy spec §8.2, §10).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::indexer::*;

@@ -1,7 +1,7 @@
 //! Which Sonarr upgrades a cycle picks first (SPEC §5.2): the last episodes of a series that
 //! mostly meets its target go ahead of series that are far from it.
 
-mod common;
+use crate::common;
 
 use common::arr;
 use predatarr::db::library as lib;

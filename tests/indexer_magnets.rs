@@ -2,7 +2,7 @@
 //! sees one beside a release, so every grab passes predatarr, and `/dl` hands one out when that is
 //! all there is.
 
-mod common;
+use crate::common;
 
 use axum::http::{StatusCode, header};
 use common::indexer::*;

@@ -1,6 +1,6 @@
 //! Keys for tools other than Radarr and Sonarr (indexer-proxy spec §5.11).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::*;

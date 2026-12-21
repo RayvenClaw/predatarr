@@ -3,7 +3,7 @@
 //! search switches, the cache age, stream limits, provider quotas, ignored series and original
 //! languages. The schema test in `tests/config_export.rs` keeps new settings from being forgotten.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::arr::{self, ARR_KEY};

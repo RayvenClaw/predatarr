@@ -1,6 +1,6 @@
 //! `/backup`: the secret-free configuration export and restore, and the database snapshot.
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::arr::{self, ARR_KEY};

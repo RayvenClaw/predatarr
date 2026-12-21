@@ -1,6 +1,6 @@
 //! Hourly and rolling limits, and the limits an indexer reports itself (indexer-proxy spec §8.1).
 
-mod common;
+use crate::common;
 
 use axum::http::{Method, StatusCode};
 use common::indexer::*;

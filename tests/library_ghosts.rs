@@ -1,7 +1,7 @@
 //! A title removed from the *arr and added again keeps its ignores, notes, hunt state and outcome
 //! history (SPEC §5.1), found by its external id.
 
-mod common;
+use crate::common;
 
 use common::arr;
 use predatarr::db::library::{self as lib, ExtIds, ItemRecord};

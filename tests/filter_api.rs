@@ -1,6 +1,6 @@
 //! The release filter's settings and report (docs/specs/release-filter.md §7, §8).
 
-mod common;
+use crate::common;
 
 use axum::http::StatusCode;
 use common::indexer::*;
