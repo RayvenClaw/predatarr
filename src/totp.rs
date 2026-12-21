@@ -1,11 +1,8 @@
 //! TOTP (RFC 6238 over RFC 4226: HMAC-SHA-1, 30 seconds, 6 digits, what every authenticator app
 //! does by default) and recovery codes (SPEC §8.1).
 
-use hmac::{Hmac, KeyInit, Mac};
 use qrcode::QrCode;
 use qrcode::types::Color;
-use sha1::Sha1;
-use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::secrets::random_bytes;
@@ -67,9 +64,10 @@ pub fn qr_rows(uri: &str) -> Option<Vec<String>> {
 
 /// The code for a time step, as a zero-padded string.
 fn code_at(secret: &[u8], step: i64) -> Zeroizing<String> {
-    let mut mac = Hmac::<Sha1>::new_from_slice(secret).expect("HMAC takes a key of any length");
-    mac.update(&step.to_be_bytes());
-    let digest = mac.finalize().into_bytes();
+    let mut mac = crate::hash::Hmac::sha1(secret);
+    mac.update(step.to_be_bytes());
+    let tag = mac.finalize();
+    let digest = tag.as_ref();
     let offset = usize::from(digest[digest.len() - 1] & 0x0f);
     let word = u32::from_be_bytes([digest[offset], digest[offset + 1], digest[offset + 2], digest[offset + 3]]);
     Zeroizing::new(format!("{:0width$}", (word & 0x7fff_ffff) % 1_000_000, width = DIGITS))
@@ -90,7 +88,7 @@ pub fn matching_step(secret: &[u8], input: &str, now: i64, last_step: i64) -> Op
     let current = step_of(now);
     let mut found = None;
     for step in current - 1..=current + 1 {
-        let same: bool = code_at(secret, step).as_bytes().ct_eq(input.as_bytes()).into();
+        let same = crate::hash::ct_eq(code_at(secret, step).as_bytes(), input.as_bytes());
         if same && step > last_step {
             found = Some(step);
         }

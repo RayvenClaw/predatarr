@@ -8,7 +8,6 @@ use std::time::Duration;
 use reqwest::Method;
 use serde::Serialize;
 use serde_json::Value;
-use sha2::Digest;
 
 use super::service::Indexers;
 use super::sync::{self, Action, Existing, Level, Plan, Spec};
@@ -105,7 +104,7 @@ pub struct ProxyKey {
 
 /// Identifies a stored proxy key without revealing it: changes whenever the key does.
 fn key_version(key_enc: &[u8]) -> String {
-    hex::encode(&sha2::Sha256::digest(key_enc)[..12])
+    hex::encode(&crate::hash::Sha256::digest(key_enc)[..12])
 }
 
 impl Indexers {

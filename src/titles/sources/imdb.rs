@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read};
 
-use sha2::{Digest, Sha256};
+use crate::hash::Sha256;
 
 use crate::db::titles::FoundAlias;
 use crate::hex;

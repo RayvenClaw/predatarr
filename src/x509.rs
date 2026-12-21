@@ -7,6 +7,7 @@
 
 use std::net::IpAddr;
 
+use crate::hash::Sha256;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ring::rand::SystemRandom;
@@ -14,7 +15,6 @@ use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::pki_types::pem::PemObject;
-use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::date::{Date, DateTime};

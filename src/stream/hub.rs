@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use sha2::{Digest, Sha256};
+use crate::hash::Sha256;
 use tokio::sync::Mutex;
 
 use serde::Serialize;
@@ -95,7 +95,7 @@ fn fingerprint(providers: &[ProviderConfig]) -> [u8; 32] {
         // Whether there is a quota, not its size: a changed size is taken live.
         h.update([u8::from(p.quota.is_some())]);
     }
-    h.finalize().into()
+    h.finalize()
 }
 
 async fn write_usage(db: &sqlx::SqlitePool, usage: Vec<(String, u64, i64)>) {

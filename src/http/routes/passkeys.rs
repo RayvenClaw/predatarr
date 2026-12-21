@@ -11,7 +11,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use subtle::ConstantTimeEq;
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
@@ -125,7 +124,7 @@ fn challenge_end(key: &SecretKey, challenge: &[u8], purpose: Purpose, now: i64) 
     let (end, mac) = rest.split_at(8);
     let expires = i64::from_be_bytes(end.try_into().ok()?);
     let want = challenge_mac(key, random, expires, purpose);
-    (bool::from(want.ct_eq(mac)) && expires > now).then_some(expires)
+    (crate::hash::ct_eq(&want, mac) && expires > now).then_some(expires)
 }
 
 /// The user handle an authenticator stores with a credential: the user's id, no name.

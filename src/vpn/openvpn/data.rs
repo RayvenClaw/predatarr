@@ -1,10 +1,9 @@
 //! The data channel: AEAD only, as OpenVPN 2.4+ negotiates it, and the key material behind it.
 
-use hmac::{Hmac, KeyInit, Mac};
-use md5::Md5;
 use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
-use sha1::Sha1;
 use zeroize::Zeroizing;
+
+use crate::hash::Hmac;
 
 pub const OP_DATA_V1: u8 = 6;
 pub const OP_DATA_V2: u8 = 9;
@@ -295,30 +294,31 @@ pub fn tls1_prf(secret: &[u8], seed: &[u8], out: &mut [u8]) {
     let (first, _) = secret.split_at(half);
     let (_, second) = secret.split_at(secret.len().saturating_sub(half));
     out.fill(0);
-    p_hash::<Hmac<Md5>>(first, seed, out);
-    p_hash::<Hmac<Sha1>>(second, seed, out);
+    p_hash(Hmac::md5, first, seed, out);
+    p_hash(Hmac::sha1, second, seed, out);
 }
 
-fn p_hash<M: Mac + KeyInit + Clone>(secret: &[u8], seed: &[u8], out: &mut [u8]) {
-    let Ok(base) = <M as KeyInit>::new_from_slice(secret) else { return };
+fn p_hash(keyed: fn(&[u8]) -> Hmac, secret: &[u8], seed: &[u8], out: &mut [u8]) {
+    let base = keyed(secret);
     let mut a = {
         let mut mac = base.clone();
         mac.update(seed);
-        mac.finalize().into_bytes().to_vec()
+        mac.finalize().as_ref().to_vec()
     };
     let mut filled = 0;
     while let Some(rest) = out.get_mut(filled..).filter(|r| !r.is_empty()) {
         let mut mac = base.clone();
         mac.update(&a);
         mac.update(seed);
-        let block = mac.finalize().into_bytes();
+        let block = mac.finalize();
+        let block = block.as_ref();
         for (o, b) in rest.iter_mut().zip(block.iter()) {
             *o ^= *b;
         }
         filled = filled.saturating_add(block.len());
         let mut next = base.clone();
         next.update(&a);
-        a = next.finalize().into_bytes().to_vec();
+        a = next.finalize().as_ref().to_vec();
     }
 }
 

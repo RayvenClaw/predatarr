@@ -17,7 +17,6 @@ use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq;
 use utoipa::ToSchema;
 
 use super::stream::{AudioQuery, not_ready, serve_media, served, session_of};
@@ -137,7 +136,7 @@ async fn check(st: &AppState, sid: &str, exp: &str, given: &str) -> Option<Arc<c
     let sessions = st.streams.current().await?;
     let owner = sessions.owner_of(sid)?;
     let want = tag(st, sid, &owner, exp);
-    if !bool::from(want.as_bytes().ct_eq(given.as_bytes())) {
+    if !crate::hash::ct_eq(want.as_bytes(), given.as_bytes()) {
         return None;
     }
     // The device's requests keep the stream alive like the page's.

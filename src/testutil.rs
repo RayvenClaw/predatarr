@@ -50,9 +50,9 @@ mod tests {
 /// A software authenticator for the passkey tests: it makes a credential and signs like a
 /// platform authenticator with user verification, so the server's checks meet real signatures.
 pub mod passkey {
+    use crate::hash::Sha256;
     use ring::rand::SystemRandom;
     use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
-    use sha2::{Digest, Sha256};
 
     use crate::webauthn::b64;
 

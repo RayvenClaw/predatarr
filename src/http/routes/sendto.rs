@@ -13,7 +13,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use subtle::ConstantTimeEq;
 use url::Url;
 use utoipa::ToSchema;
 
@@ -838,5 +837,5 @@ fn open_link(st: &AppState, instance: i64, token: &str, now: i64) -> Option<i64>
         return None;
     }
     let want = link_tag(st, instance, entry, exp);
-    bool::from(want.as_bytes().ct_eq(given.as_bytes())).then_some(entry)
+    crate::hash::ct_eq(want.as_bytes(), given.as_bytes()).then_some(entry)
 }

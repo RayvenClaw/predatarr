@@ -2,9 +2,7 @@
 //! the shared hardened HTTP client, email through [`super::smtp`]; all of them through the channel's
 //! proxy when it has one, and never directly instead when that proxy cannot be used.
 
-use hmac::{Hmac, KeyInit, Mac};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
-use sha2::Sha256;
 
 use super::channel::Config;
 use super::smtp::{self, Mail, Server};
@@ -92,11 +90,11 @@ fn bearer(token: &str) -> Result<HeaderValue, &'static str> {
 
 /// `sha256=<hex HMAC-SHA256 of "<timestamp>.<body>">`, as the receiver recomputes it.
 pub fn signature(secret: &str, at: i64, body: &[u8]) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC takes a key of any length");
+    let mut mac = crate::hash::Hmac::sha256(secret.as_bytes());
     mac.update(at.to_string().as_bytes());
     mac.update(b".");
     mac.update(body);
-    format!("sha256={}", crate::hex::encode(mac.finalize().into_bytes()))
+    format!("sha256={}", crate::hex::encode(mac.finalize()))
 }
 
 /// A 2xx is delivered; anything else is a stable code, never the receiver's own text.

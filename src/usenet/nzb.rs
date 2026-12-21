@@ -111,8 +111,7 @@ impl std::fmt::Debug for Password {
 
 impl PartialEq for Password {
     fn eq(&self, other: &Self) -> bool {
-        use subtle::ConstantTimeEq;
-        self.0.as_bytes().ct_eq(other.0.as_bytes()).into()
+        crate::hash::ct_eq(self.0.as_bytes(), other.0.as_bytes())
     }
 }
 

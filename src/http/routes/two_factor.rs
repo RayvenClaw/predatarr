@@ -10,7 +10,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use subtle::ConstantTimeEq;
 use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
@@ -162,7 +161,7 @@ async fn accept_code(
     let tag = recovery_tag(&st.key, user_id, &normalized);
     let mut matched = None;
     for (id, stored) in db::recovery_codes(&st.db, user_id).await? {
-        if bool::from(stored.as_bytes().ct_eq(tag.as_bytes())) {
+        if crate::hash::ct_eq(stored.as_bytes(), tag.as_bytes()) {
             matched = Some(id);
         }
     }

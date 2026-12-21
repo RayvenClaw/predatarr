@@ -186,7 +186,7 @@ const SETUP_KEYS: [&str; 7] =
 /// A fingerprint of the setup a search depends on: the quality profiles and custom formats as read,
 /// and which indexers and download clients exist, enabled and in what order. Hex SHA-256.
 fn setup_print(meta: &CacheRow, indexers: &[Value], clients: &[Value]) -> String {
-    use sha2::{Digest, Sha256};
+    use crate::hash::Sha256;
     fn project(raw: &[Value]) -> Vec<Value> {
         let mut rows: Vec<(i64, Value)> = raw
             .iter()

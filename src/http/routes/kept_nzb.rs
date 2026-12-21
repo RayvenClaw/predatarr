@@ -44,11 +44,11 @@ const NZB_TYPE: &str = "application/x-nzb";
 
 /// The key of the release behind `url` on indexer `indexer_id`: the same link, the same key.
 pub fn link_key(indexer_id: i64, url: &str) -> String {
-    let mut h = <sha2::Sha256 as sha2::Digest>::new();
-    sha2::Digest::update(&mut h, b"search-nzb");
-    sha2::Digest::update(&mut h, indexer_id.to_be_bytes());
-    sha2::Digest::update(&mut h, url.as_bytes());
-    crate::hex::encode(sha2::Digest::finalize(h))
+    let mut h = crate::hash::Sha256::new();
+    h.update(b"search-nzb");
+    h.update(indexer_id.to_be_bytes());
+    h.update(url.as_bytes());
+    crate::hex::encode(h.finalize())
 }
 
 /// Whether `s` has the shape of a [`link_key`].

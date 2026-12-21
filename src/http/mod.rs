@@ -15,13 +15,10 @@ use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
+use layers::{Gzip, gzip, header_if_absent, header_overriding};
 use sqlx::SqlitePool;
 use tokio::sync::watch;
 use tower::ServiceExt;
-use tower_http::compression::CompressionLayer;
-use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
-use tower_http::limit::RequestBodyLimitLayer;
-use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::Instrument;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
 use utoipa::openapi::{OpenApi as OpenApiDoc, SecurityRequirement};
@@ -38,6 +35,8 @@ pub mod auth;
 pub mod counts;
 pub mod dub_checks;
 pub(crate) mod error;
+mod files;
+mod layers;
 pub mod routes;
 pub mod search_images;
 pub mod search_store;
@@ -608,21 +607,15 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .merge(protected)
         .layer(from_fn_with_state(state.clone(), auth::csrf_guard))
         // API responses are never cached, unless a handler says otherwise (posters).
-        .layer(SetResponseHeaderLayer::if_not_present(CACHE_CONTROL, HeaderValue::from_static("no-store")))
+        .layer(header_if_absent(CACHE_CONTROL, HeaderValue::from_static("no-store")))
         // JSON lists shrink about tenfold, which phones on Wi-Fi or a VPN notice. Left out: small
         // answers, which gain nothing, images (posters) and the event stream, whose events must
         // not wait in a compressor's buffer; a database download keeps its length.
-        .layer(
-            CompressionLayer::new().compress_when(
-                SizeAbove::new(COMPRESS_FROM)
-                    .and(NotForContentType::GRPC)
-                    .and(NotForContentType::IMAGES)
-                    .and(NotForContentType::SSE)
-                    .and(NotForContentType::const_new("application/octet-stream"))
-                    // Media segments are already compressed; gzip would only cost CPU.
-                    .and(NotForContentType::const_new("video/")),
-            ),
-        )
+        .layer(from_fn_with_state(
+            // Media segments are already compressed; gzip would only cost CPU.
+            Gzip { min_size: COMPRESS_FROM, skip_types: &["application/octet-stream", "video/"] },
+            gzip,
+        ))
         .with_state(state.clone());
 
     if let Some(dir) = web_dir {
@@ -649,30 +642,24 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         Router::new().nest(base, app).route_service(&format!("{base}/"), root)
     };
 
-    app.layer(SetResponseHeaderLayer::overriding(
-        HeaderName::from_static("content-security-policy"),
-        HeaderValue::from_static(CSP),
-    ))
-    .layer(SetResponseHeaderLayer::overriding(
-        HeaderName::from_static("x-content-type-options"),
-        HeaderValue::from_static("nosniff"),
-    ))
-    .layer(SetResponseHeaderLayer::overriding(
-        HeaderName::from_static("referrer-policy"),
-        HeaderValue::from_static("no-referrer"),
-    ))
-    // A site that opened the GUI in a new window keeps no handle to it, so it can't later point
-    // that tab at a look-alike sign-in page. The GUI opens no window that needs its opener.
-    .layer(SetResponseHeaderLayer::overriding(
-        HeaderName::from_static("cross-origin-opener-policy"),
-        HeaderValue::from_static("same-origin"),
-    ))
-    // No Strict-Transport-Security, on purpose (SPEC §8.2).
-    .layer(from_fn_with_state(state.clone(), timeout_except_streams))
-    .layer(from_fn_with_state(state.clone(), body_limit))
-    .layer(from_fn_with_state(state.clone(), plain_guard))
-    .layer(from_fn(catch_panics))
-    .layer(from_fn(request_context))
+    app.layer(header_overriding(HeaderName::from_static("content-security-policy"), HeaderValue::from_static(CSP)))
+        .layer(header_overriding(
+            HeaderName::from_static("x-content-type-options"),
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(header_overriding(HeaderName::from_static("referrer-policy"), HeaderValue::from_static("no-referrer")))
+        // A site that opened the GUI in a new window keeps no handle to it, so it can't later point
+        // that tab at a look-alike sign-in page. The GUI opens no window that needs its opener.
+        .layer(header_overriding(
+            HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin"),
+        ))
+        // No Strict-Transport-Security, on purpose (SPEC §8.2).
+        .layer(from_fn_with_state(state.clone(), timeout_except_streams))
+        .layer(from_fn_with_state(state.clone(), body_limit))
+        .layer(from_fn_with_state(state.clone(), plain_guard))
+        .layer(from_fn(catch_panics))
+        .layer(from_fn(request_context))
 }
 
 /// Whether a request arrived over plain http on the shared port.
@@ -828,24 +815,17 @@ async fn body_limit(State(st): State<AppState>, req: Request, next: Next) -> Res
         Some(p) if (post || put) && p.starts_with("/api/v1/proxies") => PROXY_MAX_BYTES,
         _ => MAX_BODY_BYTES,
     };
-    let limited = tower::ServiceBuilder::new()
-        .layer(RequestBodyLimitLayer::new(limit))
-        .map_request(axum_body)
-        .layer(DefaultBodyLimit::max(limit))
-        .service(next);
+    // Refused unread when the client says it is too long; otherwise the body stops at the cap as it is read.
+    let declared = req.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > limit as u64) {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    }
+    let req = req.map(|body| Body::new(http_body_util::Limited::new(body, limit)));
+    let limited = tower::ServiceBuilder::new().layer(DefaultBodyLimit::max(limit)).service(next);
     match limited.oneshot(req).await {
         Ok(resp) => resp.map(Body::new),
         Err(never) => match never {},
     }
-}
-
-/// `RequestBodyLimit` hands on its own body type; the stack behind it takes axum's.
-fn axum_body<B>(req: axum::http::Request<B>) -> Request
-where
-    B: axum::body::HttpBody<Data = axum::body::Bytes> + Send + 'static,
-    B::Error: Into<axum::BoxError>,
-{
-    req.map(Body::new)
 }
 
 /// A panic while answering fails only this request, with a generic 500 (`crate::panics`).
@@ -994,7 +974,7 @@ mod tests {
         }
         let app = Router::new()
             .route("/q", get(|_: axum::extract::Query<Q>| async { "ok" }))
-            .layer(CompressionLayer::new())
+            .layer(from_fn_with_state(Gzip::DEFAULT, gzip))
             .layer(from_fn(request_context));
         let req =
             axum::http::Request::builder().uri("/q").header("accept-encoding", "gzip").body(Body::empty()).unwrap();

@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use sha2::{Digest, Sha256};
+use crate::hash::Sha256;
 
 use super::{Frame, Mpeg4Decoder};
 use crate::remux::avi;

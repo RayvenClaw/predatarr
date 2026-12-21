@@ -9,11 +9,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use hmac::{Hmac, KeyInit, Mac};
-use sha1::{Digest, Sha1};
-use sha2::Sha256;
 use zeroize::Zeroizing;
 
+use crate::hash::{Hmac, Sha1, Sha256};
 use crate::usenet::nzb::Password;
 
 /// The largest RAR 5 iteration count accepted, as a power of two. WinRAR writes 15 (32768
@@ -41,11 +39,11 @@ pub fn derive5(password: &[u8], salt: &[u8; 16], log2: u8) -> Option<Key5> {
     if log2 > MAX_KDF_LOG2 {
         return None;
     }
-    let mac = Hmac::<Sha256>::new_from_slice(password).ok()?;
+    let mac = Hmac::sha256(password);
     let mut first = mac.clone();
     first.update(salt);
-    first.update(&[0, 0, 0, 1]);
-    let mut u: Zeroizing<[u8; 32]> = Zeroizing::new(first.finalize().into_bytes().into());
+    first.update([0, 0, 0, 1]);
+    let mut u: Zeroizing<[u8; 32]> = Zeroizing::new(<[u8; 32]>::try_from(first.finalize().as_ref()).ok()?);
     let mut t: Zeroizing<[u8; 32]> = Zeroizing::new(*u);
     let n = 1u64 << log2;
     let mut key: Zeroizing<[u8; 32]> = Zeroizing::new([0; 32]);
@@ -61,8 +59,8 @@ pub fn derive5(password: &[u8], salt: &[u8; 16], log2: u8) -> Option<Key5> {
             break;
         }
         let mut m = mac.clone();
-        m.update(&*u);
-        *u = m.finalize().into_bytes().into();
+        m.update(u.as_slice());
+        *u = <[u8; 32]>::try_from(m.finalize().as_ref()).ok()?;
         for (a, b) in t.iter_mut().zip(u.iter()) {
             *a ^= *b;
         }

@@ -4,7 +4,7 @@
 //! real decoder reproduces the encoder's reconstruction byte for byte.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
-use sha2::{Digest, Sha256};
+use crate::hash::Sha256;
 
 use super::*;
 

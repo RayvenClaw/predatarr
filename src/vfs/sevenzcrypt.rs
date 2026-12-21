@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use sha2::{Digest, Sha256};
+use crate::hash::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::sevenz::SevenZipError;

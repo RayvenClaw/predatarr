@@ -1483,7 +1483,7 @@ mod tests {
     use std::collections::HashMap;
     use std::io::Cursor;
 
-    use sha2::{Digest, Sha256};
+    use crate::hash::Sha256;
 
     use super::*;
     use crate::vfs::rar::{Format, read_volume};

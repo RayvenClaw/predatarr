@@ -11,7 +11,6 @@ use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::Response;
-use subtle::ConstantTimeEq;
 use tracing::Instrument;
 
 use crate::config::{AuthMode, Config, canonical_ip};
@@ -226,7 +225,7 @@ async fn verify_api_key(st: &AppState, value: &HeaderValue) -> Result<Option<(i6
     };
     // Checked after the secret, so an expired key and a wrong one answer alike.
     let live =
-        bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])) && expires_at.is_none_or(|at| at > crate::now());
+        crate::hash::ct_eq(&sha256(secret.as_bytes()), &stored[..]) && expires_at.is_none_or(|at| at > crate::now());
     Ok(live.then_some((id, name, scope == "read")))
 }
 
@@ -298,7 +297,7 @@ pub async fn require_ai_key(State(st): State<AppState>, mut req: Request, next: 
     let Some((name, stored)) = db::ai_key_hash(&st.db, id).await? else {
         return Err(ApiError::UNAUTHORIZED);
     };
-    if !bool::from(sha256(secret.as_bytes())[..].ct_eq(&stored[..])) {
+    if !crate::hash::ct_eq(&sha256(secret.as_bytes()), &stored[..]) {
         return Err(ApiError::UNAUTHORIZED);
     }
     if !matches!(*req.method(), Method::GET | Method::HEAD) {

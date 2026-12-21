@@ -4,9 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::hash::Sha256;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::arr::ArrKind;
 use crate::arr::models::{LANGUAGE_ANY, LanguageRef};

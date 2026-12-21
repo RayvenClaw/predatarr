@@ -8,12 +8,11 @@
 //! Attestation is not checked (the options ask for `none`): the statement inside the attestation
 //! object is skipped, only the authenticator data is read.
 
+use crate::hash::Sha256;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::signature::{self, UnparsedPublicKey};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 
 /// Random bytes in a challenge.
 pub const CHALLENGE_LEN: usize = 32;
@@ -77,7 +76,7 @@ pub fn unb64(text: &str, max: usize) -> Option<Vec<u8>> {
 }
 
 pub fn sha256(bytes: &[u8]) -> [u8; 32] {
-    Sha256::digest(bytes).into()
+    Sha256::digest(bytes)
 }
 
 // ---- client data ----------------------------------------------------------------------------
@@ -141,7 +140,7 @@ impl ClientData {
 
 /// Whether `a` and `b` are the same challenge, compared in constant time.
 pub fn same_challenge(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && bool::from(a.ct_eq(b))
+    crate::hash::ct_eq(a, b)
 }
 
 // ---- CBOR -----------------------------------------------------------------------------------
@@ -434,7 +433,7 @@ impl AuthData {
 
     /// For this relying party, with someone present who was verified.
     fn check(&self, rp_id: &str) -> Result<(), Error> {
-        if !bool::from(self.rp_id_hash.ct_eq(&sha256(rp_id.as_bytes()))) {
+        if !crate::hash::ct_eq(&self.rp_id_hash, &sha256(rp_id.as_bytes())) {
             return Err(Error::RpId);
         }
         if self.flags & FLAG_USER_PRESENT == 0 {

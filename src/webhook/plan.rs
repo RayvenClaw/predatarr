@@ -1,8 +1,8 @@
 //! The `Webhook (predatarr)` entry (docs/specs/arr-webhook.md §6): what it should be, whether an
 //! *arr notification is predatarr's, and what to do. Pure: no I/O.
 
+use crate::hash::Sha256;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::arr::ArrKind;
 use crate::hex;

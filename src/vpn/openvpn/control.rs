@@ -16,7 +16,6 @@ use rustls::pki_types::{
     CertificateDer, PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer, ServerName, UnixTime,
 };
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme};
-use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use super::config::{Config, ControlKey, Digest, Direction, NameCheck};
@@ -164,7 +163,7 @@ impl Wrap {
                 ctx.update(pid);
                 ctx.update(head);
                 ctx.update(body);
-                bool::from(ctx.sign().as_ref().ct_eq(mac)).then_some(())?;
+                crate::hash::ct_eq(ctx.sign().as_ref(), mac).then_some(())?;
                 Some(body.to_vec())
             }
             Self::Crypt { open_cipher, open, .. } => {
@@ -176,7 +175,7 @@ impl Wrap {
                 ctx.update(head);
                 ctx.update(pid);
                 ctx.update(&body);
-                bool::from(ctx.sign().as_ref().ct_eq(tag)).then_some(())?;
+                crate::hash::ct_eq(ctx.sign().as_ref(), tag).then_some(())?;
                 Some(body)
             }
         }

@@ -12,7 +12,6 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, HOST,
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use subtle::ConstantTimeEq;
 
 use crate::db::indexers::{self as db, ArrRequestAdd, IndexerRow, LinkRow, ReleaseAdd, RequestAdd};
 use crate::dub::WHOLE_TITLE;
@@ -123,7 +122,7 @@ fn fallback_caps(ix: &IndexerRow, allowed: &[u32]) -> xml::Caps {
 fn key_matches(entry: Option<&crate::indexers::service::AuthEntry>, presented: &str) -> bool {
     let dummy = [0u8; 64];
     let exp: &[u8] = entry.map_or(&dummy[..], |e| e.key.as_slice());
-    let equal: bool = exp.ct_eq(presented.as_bytes()).into();
+    let equal = crate::hash::ct_eq(exp, presented.as_bytes());
     equal && entry.is_some()
 }
 
@@ -1402,7 +1401,7 @@ async fn client_authorize(
     let plain = client.as_ref().and_then(|c| st.key.decrypt(&c.key_enc, &crate::db::clients::key_aad(c.id)).ok());
     let dummy = [0u8; 64];
     let exp: &[u8] = plain.as_ref().map_or(&dummy[..], |k| k.as_slice());
-    let same: bool = exp.ct_eq(presented.unwrap_or("").as_bytes()).into();
+    let same = crate::hash::ct_eq(exp, presented.unwrap_or("").as_bytes());
     let Some(client) = client.filter(|c| same && plain.is_some() && c.usable()) else {
         return Err(client_denied(st, client_id, ip));
     };
@@ -1643,10 +1642,10 @@ async fn checked_whole(st: &AppState, ix: &IndexerRow, key: [u8; 32], body: &[u8
 
 /// The file cache's key of the release file behind `url` on indexer `id`.
 pub(crate) fn file_key(id: i64, url: &str) -> [u8; 32] {
-    let mut h = <sha2::Sha256 as sha2::Digest>::new();
-    sha2::Digest::update(&mut h, id.to_be_bytes());
-    sha2::Digest::update(&mut h, url.as_bytes());
-    sha2::Digest::finalize(h).into()
+    let mut h = crate::hash::Sha256::new();
+    h.update(id.to_be_bytes());
+    h.update(url.as_bytes());
+    h.finalize()
 }
 
 /// A release file, from the file cache or the indexer. With [`MAGNET_TYPE`], the magnet URI.

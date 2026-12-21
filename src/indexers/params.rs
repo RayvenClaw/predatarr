@@ -4,7 +4,7 @@
 //! Nothing here is forwarded as received: `upstream_pairs` rebuilds the upstream query from the
 //! validated fields, so an unknown or malformed parameter never reaches an indexer.
 
-use sha2::{Digest, Sha256};
+use crate::hash::Sha256;
 
 pub const DEFAULT_LIMIT: u32 = 100;
 pub const MAX_LIMIT: u32 = 100;
@@ -274,7 +274,7 @@ impl Query {
         let mut h = Sha256::new();
         h.update(indexer_id.to_be_bytes());
         h.update(self.canonical().as_bytes());
-        h.finalize().into()
+        h.finalize()
     }
 
     /// Restrict `cat` to `allowed` (empty = no restriction). `None` when nothing is left, i.e.

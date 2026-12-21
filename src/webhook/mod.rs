@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use reqwest::Method;
 use serde_json::{Value, json};
-use sha2::Digest;
 use sqlx::SqlitePool;
-use subtle::ConstantTimeEq;
 
 use crate::arr::{ArrClient, ArrError, ArrKind, HttpClient, validate_base_url};
 use crate::db::indexers as ixdb;
@@ -93,7 +91,7 @@ pub struct Webhooks {
 
 /// Identifies a stored secret without revealing it: changes whenever the secret does.
 fn version(enc: &[u8]) -> String {
-    crate::hex::encode(&sha2::Sha256::digest(enc)[..12])
+    crate::hex::encode(&crate::hash::Sha256::digest(enc)[..12])
 }
 
 /// Standard base64 with padding, for the Basic credentials the *arr sends.
@@ -164,10 +162,10 @@ impl Webhooks {
         if candidates.is_empty() {
             // Compare anyway, so the answer takes as long for an id that does not exist.
             candidates.push(basic_token(&"0".repeat(64)));
-            let _: bool = candidates[0].as_bytes().ct_eq(presented.as_bytes()).into();
+            let _ = crate::hash::ct_eq(candidates[0].as_bytes(), presented.as_bytes());
             return false;
         }
-        candidates.iter().fold(false, |ok, c| ok | bool::from(c.as_bytes().ct_eq(presented.as_bytes())))
+        candidates.iter().fold(false, |ok, c| ok | crate::hash::ct_eq(c.as_bytes(), presented.as_bytes()))
     }
 
     /// The current secret and its version, made when there is none. A secret stored meanwhile by

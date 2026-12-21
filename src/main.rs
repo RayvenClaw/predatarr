@@ -713,8 +713,8 @@ async fn user_command(command: UserCommand) -> Result<()> {
 /// On a terminal: prompt twice without echo. Otherwise: the first stdin line.
 fn read_new_password() -> Result<Zeroizing<String>> {
     if std::io::stdin().is_terminal() {
-        let first = Zeroizing::new(rpassword::prompt_password("Password (12–256 characters): ")?);
-        let second = Zeroizing::new(rpassword::prompt_password("Repeat password: ")?);
+        let first = predatarr::tty::prompt_secret("Password (12–256 characters): ", users::PASSWORD_MAX * 4 + 2)?;
+        let second = predatarr::tty::prompt_secret("Repeat password: ", users::PASSWORD_MAX * 4 + 2)?;
         if *first != *second {
             return Err("the passwords do not match".into());
         }

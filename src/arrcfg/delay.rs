@@ -5,9 +5,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::hash::Sha256;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 pub const FEATURE: &str = "delay";
 /// The tag that marks predatarr's delay profile. No item carries it.

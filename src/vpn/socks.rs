@@ -4,7 +4,6 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Duration;
 
-use subtle::ConstantTimeEq;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -65,8 +64,8 @@ async fn logged_in(tcp: &mut TcpStream, login: &(SecretString, SecretString)) ->
     tcp.read_exact(&mut user).await?;
     let mut pass = vec![0u8; usize::from(tcp.read_u8().await?)];
     tcp.read_exact(&mut pass).await?;
-    let same = user.ct_eq(login.0.expose_secret().as_bytes()) & pass.ct_eq(login.1.expose_secret().as_bytes());
-    let ok = bool::from(same);
+    let ok = crate::hash::ct_eq(&user, login.0.expose_secret().as_bytes())
+        & crate::hash::ct_eq(&pass, login.1.expose_secret().as_bytes());
     tcp.write_all(&[1, u8::from(!ok)]).await?;
     Ok(ok)
 }

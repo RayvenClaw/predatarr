@@ -4,15 +4,12 @@ use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use chacha20poly1305::{Key, XChaCha20Poly1305, XNonce};
-use hmac::{Hmac, Mac};
-use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::hash::{Hmac, Sha256};
 use crate::hex;
 
-const NONCE_LEN: usize = 24;
+const NONCE_LEN: usize = crate::xchacha::NONCE_LEN;
 /// A key file is 64 hex chars plus a line ending; anything much larger is wrong.
 const MAX_KEY_FILE_LEN: u64 = 128;
 
@@ -118,21 +115,18 @@ impl SecretKey {
     /// A keyed digest of `data` for `purpose`, in hex: stable across restarts, and without the key
     /// it says nothing about `data`, not even by guessing it.
     pub fn tag(&self, purpose: &str, data: &[u8]) -> String {
-        let mut mac = Hmac::<Sha256>::new_from_slice(self.0.expose_secret()).expect("HMAC takes a key of any length");
+        let mut mac = Hmac::sha256(self.0.expose_secret());
         mac.update(purpose.as_bytes());
-        mac.update(&[0]);
+        mac.update([0]);
         mac.update(data);
-        hex::encode(mac.finalize().into_bytes())
+        hex::encode(mac.finalize())
     }
 
     /// Encrypt `plaintext` with XChaCha20-Poly1305. `aad` binds the ciphertext
     /// to its use (e.g. `instance:3:api_key`) so it cannot be moved to another row.
     pub fn encrypt(&self, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
         let nonce: [u8; NONCE_LEN] = random_bytes();
-        let ciphertext = self
-            .cipher(&self.0)
-            .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad })
-            .expect("XChaCha20-Poly1305 encryption cannot fail for in-memory input");
+        let ciphertext = crate::xchacha::seal(self.0.expose_secret(), &nonce, aad, plaintext);
         let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ciphertext);
@@ -144,31 +138,22 @@ impl SecretKey {
             return Err(DecryptError);
         }
         let (nonce, ciphertext) = blob.split_at(NONCE_LEN);
-        let nonce: &XNonce = nonce.try_into().map_err(|_| DecryptError)?;
-        let payload = Payload { msg: ciphertext, aad };
-        let opened = self.cipher(&self.0).decrypt(nonce, payload);
+        let nonce: &[u8; NONCE_LEN] = nonce.try_into().map_err(|_| DecryptError)?;
+        let opened = crate::xchacha::open(self.0.expose_secret(), nonce, aad, ciphertext);
         match (opened, &self.1) {
-            (Ok(plain), _) => Ok(Zeroizing::new(plain)),
-            (Err(_), Some(previous)) => self
-                .cipher(previous)
-                .decrypt(nonce, Payload { msg: ciphertext, aad })
-                .map(Zeroizing::new)
-                .map_err(|_| DecryptError),
-            (Err(_), None) => Err(DecryptError),
+            (Some(plain), _) => Ok(plain),
+            (None, Some(previous)) => {
+                crate::xchacha::open(previous.expose_secret(), nonce, aad, ciphertext).ok_or(DecryptError)
+            }
+            (None, None) => Err(DecryptError),
         }
-    }
-
-    /// The cipher keyed by reference, so the key is not copied out of its zeroizing box.
-    fn cipher(&self, key: &Secret<[u8; 32]>) -> XChaCha20Poly1305 {
-        let key: &Key = key.expose_secret().as_slice().try_into().expect("a SecretKey holds 32 bytes");
-        XChaCha20Poly1305::new(key)
     }
 }
 
 /// Fill an array from the OS RNG. Panics only if the OS has no RNG at all.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut buf = [0u8; N];
-    getrandom::fill(&mut buf).expect("the OS random number generator is unavailable");
+    crate::hash::fill_random(&mut buf);
     buf
 }
 
@@ -183,7 +168,7 @@ pub fn random_token() -> String {
 }
 
 pub fn sha256(data: &[u8]) -> [u8; 32] {
-    Sha256::digest(data).into()
+    Sha256::digest(data)
 }
 
 pub fn is_lower_hex(s: &str, len: usize) -> bool {
