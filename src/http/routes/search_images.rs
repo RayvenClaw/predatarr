@@ -1,6 +1,6 @@
 //! `/search/images`: the pictures posted in the NZB of a release found with the manual search
 //! (docs/specs/indexer-proxy.md §8.8). Asked for one release or many, they are downloaded in the
-//! background (only the pictures, nothing else of the release), kept sealed on disk under a 2 GiB
+//! background (only the pictures, nothing else of the release), kept sealed on disk under a 5 GiB
 //! cap, and shown with the release in every later search. No log line names a release or a picture.
 
 use std::collections::HashMap;
@@ -33,7 +33,6 @@ use crate::usenet::fetch::{FetchError, Fetcher};
 use crate::usenet::nzb::{self, NzbFile};
 use crate::usenet::pool::Priority;
 use crate::vfs::contents::Contents;
-use crate::vfs::detect::Image;
 use crate::vfs::progress::Progress;
 use crate::vfs::recall::Recall;
 use crate::vfs::release::{self, Outcome};
@@ -364,7 +363,7 @@ async fn load(st: &AppState, key: &str, ix: &IndexerRow, url: &str, title: Optio
         }
         let Some(f) = parsed.files.get(pick.index) else { continue };
         match fetch_picture(&fetcher, f).await {
-            Ok(Some((bytes, kind))) => set.keep(st, bytes, kind).await,
+            Ok(Some(bytes)) => set.keep(st, bytes).await,
             Ok(None) | Err(FetchError::Missing) => {}
             Err(FetchError::Unavailable) => unavailable = true,
         }
@@ -403,8 +402,8 @@ async fn load(st: &AppState, key: &str, ix: &IndexerRow, url: &str, title: Optio
                 if set.full() {
                     break;
                 }
-                if let Some((bytes, kind)) = read_packed(&contents, id).await {
-                    set.keep(st, bytes, kind).await;
+                if let Some(bytes) = read_packed(&contents, id).await {
+                    set.keep(st, bytes).await;
                 }
                 done = done.saturating_add(1);
                 images.set(key, Work::Loading { done, total });
@@ -448,9 +447,14 @@ impl Collected {
         self.stored.len() >= MAX_IMAGES
     }
 
-    /// Seals and writes a picture, unless the set would grow past [`MAX_SET_BYTES`].
-    async fn keep(&mut self, st: &AppState, bytes: Vec<u8>, kind: Image) {
-        if self.full() || self.taken.saturating_add(bytes.len() as u64) > MAX_SET_BYTES {
+    /// Re-encodes, seals and writes a picture, unless the set would grow past [`MAX_SET_BYTES`].
+    async fn keep(&mut self, st: &AppState, bytes: Vec<u8>) {
+        if self.full() {
+            return;
+        }
+        let bytes = st.search_images.shrink(bytes).await;
+        let Some(kind) = picture_kind(&bytes) else { return };
+        if self.taken.saturating_add(bytes.len() as u64) > MAX_SET_BYTES {
             return;
         }
         let (writer, secret) = (Arc::clone(&st.search_images), Arc::clone(&st.key));
@@ -468,7 +472,7 @@ impl Collected {
 /// Entry `id` of an opened release, whole, when it is a picture this takes. `None` when it is too
 /// large, does not read, is not a picture by its bytes, or has a part no provider had (zeros stand in
 /// for those, so a picture with a gap is never kept).
-async fn read_packed(contents: &Contents, id: usize) -> Option<(Vec<u8>, Image)> {
+async fn read_packed(contents: &Contents, id: usize) -> Option<Vec<u8>> {
     let opened = tokio::time::timeout(PICTURE_LIMIT, contents.open(id)).await.ok()?.ok()?;
     let len = opened.reader.len();
     if len == 0 || len > MAX_IMAGE_BYTES {
@@ -480,13 +484,13 @@ async fn read_packed(contents: &Contents, id: usize) -> Option<(Vec<u8>, Image)>
     if read != bytes.len() || opened.gap_bytes() != before {
         return None;
     }
-    let kind = picture_kind(&bytes)?;
-    Some((bytes, kind))
+    picture_kind(&bytes)?;
+    Some(bytes)
 }
 
 /// A posted file, whole, when it is a picture this takes. `Ok(None)`: not a picture, too large, or
 /// incomplete on every provider. `Err`: a provider could not be asked.
-async fn fetch_picture(fetcher: &Arc<Fetcher<TlsDialer>>, f: &NzbFile) -> Result<Option<(Vec<u8>, Image)>, FetchError> {
+async fn fetch_picture(fetcher: &Arc<Fetcher<TlsDialer>>, f: &NzbFile) -> Result<Option<Vec<u8>>, FetchError> {
     let Some(first) = f.segments.first() else { return Ok(None) };
     let head = match fetcher.article(&first.id, Priority::Readahead).await {
         Ok(a) => a,
@@ -497,7 +501,9 @@ async fn fetch_picture(fetcher: &Arc<Fetcher<TlsDialer>>, f: &NzbFile) -> Result
     if head.begin != 0 {
         return Ok(None);
     }
-    let Some(kind) = picture_kind(&head.data) else { return Ok(None) };
+    if picture_kind(&head.data).is_none() {
+        return Ok(None);
+    }
     let Some(mut file) = Assembly::new(head.file_size) else { return Ok(None) };
     if !file.place(head.begin, &head.data) {
         return Ok(None);
@@ -517,5 +523,5 @@ async fn fetch_picture(fetcher: &Arc<Fetcher<TlsDialer>>, f: &NzbFile) -> Result
             Err(e) => return Err(e),
         }
     }
-    Ok(file.finish().map(|b| (b, kind)))
+    Ok(file.finish())
 }

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import { apiError, mockApi } from "../../test/mockApi";
 import { useLocation, useNavigate } from "react-router";
 import { currentLocation, renderPage } from "../../test/render";
 import { FIND_ROWS, forgetFind, stored, type KeptNzb } from "./Find";
+import { PAGE } from "./Gallery";
 import type { NzbEntry, NzbFolder } from "./model";
 import { factsOf, inSize } from "./facts";
 import { NzbLibraryPage } from "./NzbLibraryPage";
@@ -157,8 +158,10 @@ describe("the gallery view", () => {
     const dialog = await openSearch(user);
     await waitFor(() => expect(names(dialog)).toHaveLength(3));
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
-    expect(within(dialog).getByRole("list", { name: "Pictures" }).children).toHaveLength(2);
-    expect(within(dialog).getByText(/3 pictures from 2 NZBs/)).toBeTruthy();
+    expect(within(dialog).getByRole("list", { name: "NZB gallery" }).children).toHaveLength(3);
+    expect(within(dialog).getByText("3 NZBs, 3 pictures.")).toBeTruthy();
+    await user.click(within(dialog).getByRole("checkbox", { name: "With pictures" }));
+    expect(within(dialog).getByRole("list", { name: "NZB gallery" }).children).toHaveLength(2);
     await user.click(
       within(dialog).getByRole("button", { name: "Open 2 pictures of Other.Show.S01E02.720p" }),
     );
@@ -180,7 +183,7 @@ describe("the gallery view", () => {
     );
     await user.keyboard("{ArrowLeft}");
     await user.click(within(dialog).getByRole("button", { name: "Gallery" }));
-    expect(within(dialog).getByRole("list", { name: "Pictures" })).toBeTruthy();
+    expect(within(dialog).getByRole("list", { name: "NZB gallery" })).toBeTruthy();
     await user.click(
       within(dialog).getAllByRole("button", { name: /Open 2 pictures of Other/ })[0] as HTMLElement,
     );
@@ -270,7 +273,7 @@ describe("the gallery view", () => {
     await user.click(
       within(dialog).getAllByRole("button", { name: /Open 1 picture of/ })[0] as HTMLElement,
     );
-    const viewer = within(dialog).getByRole("group", { name: "NZB 1 of 2" });
+    const viewer = within(dialog).getByRole("group", { name: "NZB 1 of 3" });
     const first = within(dialog).getByRole("img").getAttribute("src");
     viewer.requestFullscreen = () => {
       full = viewer;
@@ -292,13 +295,59 @@ describe("the gallery view", () => {
     }
   });
 
-  it("says so when no NZB left has pictures", async () => {
+  it("shows an NZB without pictures too, and steps round past either end", async () => {
     const user = userEvent.setup();
-    page([entry()], []);
+    page([entry()], [kept({ images: [picture(11)] })]);
     const dialog = await openSearch(user);
-    await waitFor(() => expect(names(dialog)).toHaveLength(1));
+    await waitFor(() => expect(names(dialog)).toHaveLength(2));
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
-    expect(within(dialog).getByText(/No stored NZB with pictures/)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Open Some.Movie.2020.1080p" }));
+    expect(within(dialog).getByRole("group", { name: "NZB 2 of 2" })).toBeTruthy();
+    expect(within(dialog).getByText(/No pictures of this NZB are cached/)).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByRole("group", { name: "NZB 1 of 2" })).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Previous" }));
+    expect(within(dialog).getByRole("group", { name: "NZB 2 of 2" })).toBeTruthy();
+    await user.keyboard("{ArrowRight}");
+    expect(within(dialog).getByRole("group", { name: "NZB 1 of 2" })).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Gallery" }));
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Open 1 picture of Other.Show.S01E02.720p",
+    );
+  });
+
+  it("adds tiles as the end of the grid comes near, or on request", async () => {
+    const reach: (() => void)[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private seen: (e: { isIntersecting: boolean }[]) => void) {}
+        observe() {
+          reach.push(() => this.seen([{ isIntersecting: true }]));
+        }
+        disconnect() {}
+      },
+    );
+    const user = userEvent.setup();
+    const many = Array.from({ length: PAGE * 2 + 5 }, (_, i) =>
+      kept({
+        key: i.toString(16).padStart(64, "0"),
+        name: `Kept.${i}`,
+        kept_at: 1_800_000_000 - i,
+      }),
+    );
+    page([], many);
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(rowsOf(dialog).length).toBeGreaterThan(0));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
+    const tiles = () => within(dialog).getByRole("list", { name: "NZB gallery" }).children.length;
+    expect(tiles()).toBe(PAGE);
+    act(() => reach.at(-1)?.());
+    expect(tiles()).toBe(PAGE * 2);
+    await user.click(within(dialog).getByRole("button", { name: "Show more" }));
+    expect(tiles()).toBe(PAGE * 2 + 5);
+    expect(within(dialog).queryByRole("button", { name: "Show more" })).toBeNull();
+    vi.unstubAllGlobals();
   });
 });
 

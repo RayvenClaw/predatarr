@@ -18,7 +18,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const UPSTREAM_KEY: &str = "UPSTREAMKEY123";
 const PART: usize = 20_000;
 
-/// A PNG's first bytes and enough after them to take two articles. Never decoded, only recognised.
+/// A PNG's first bytes and enough after them to take two articles. It does not decode, so it is kept
+/// as posted.
 fn png() -> Vec<u8> {
     let mut b = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     b.extend((0..30_000u32).map(|i| (i % 251) as u8));
@@ -343,8 +344,37 @@ async fn bad_requests_are_refused_and_expired_links_named() {
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
 }
 
+#[tokio::test]
+async fn a_posted_picture_is_kept_as_a_smaller_avif() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_fn(640, 360, |x, y| image::Rgb([(x / 3) as u8, (y / 2) as u8, ((x ^ y) % 61) as u8]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let png = png.into_inner();
+    let news = News::new();
+    let upstream = newznab(vec![nzb(&[post_file(&news, "shot-", r#"[1/1] "shot.png""#, "shot.png", &png)])]).await;
+    let r = rig_on(news, upstream, true).await;
+    let found = r.search().await;
+    let loaded = r.load(&[&found[0]]).await;
+    let key = loaded.body["releases"][0]["key"].as_str().unwrap().to_owned();
+    let done = r.settle(std::slice::from_ref(&key)).await;
+    let kept = pictures(&r, &done[0]).await;
+    assert_eq!(kept.len(), 1, "{done:?}");
+    assert_eq!(kept[0].0, "image/avif");
+    assert!(kept[0].1.len() < png.len());
+    assert!(done[0]["images"][0]["bytes"].as_i64().unwrap() < i64::try_from(png.len()).unwrap());
+}
+
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+/// What the cache holds of a posted picture: (content type, bytes).
+fn cached(mime: &str, posted: Vec<u8>) -> (String, Vec<u8>) {
+    match predatarr::http::picture::shrink(&posted) {
+        Some(small) => ("image/avif".to_owned(), small),
+        None => (mime.to_owned(), posted),
+    }
 }
 
 /// The pictures of a `done` release, fetched: (content type, bytes) in the order given.
@@ -406,19 +436,19 @@ async fn pictures_packed_in_archives_are_read_with_the_indexers_passwords() {
     let rar_pictures = pictures(&r, &done[0]).await;
     assert_eq!(
         rar_pictures,
-        [("image/png".to_owned(), fixture("images/demo.png")), ("image/jpeg".to_owned(), fixture("images/sample.jpg"))],
+        [cached("image/png", fixture("images/demo.png")), cached("image/jpeg", fixture("images/sample.jpg"))],
         "both screenshots, in name order, and nothing else of the set"
     );
     assert_eq!(
         pictures(&r, &done[1]).await,
         [
-            ("image/jpeg".to_owned(), jpeg()),
-            ("image/webp".to_owned(), fixture("images/sample.webp")),
-            ("image/gif".to_owned(), fixture("images/sample.gif"))
+            cached("image/jpeg", jpeg()),
+            cached("image/webp", fixture("images/sample.webp")),
+            cached("image/gif", fixture("images/sample.gif"))
         ],
         "the posted picture first, then the archive's"
     );
-    assert_eq!(pictures(&r, &done[2]).await, [("image/bmp".to_owned(), fixture("images/sample.bmp"))], "no SVG");
+    assert_eq!(pictures(&r, &done[2]).await, [cached("image/bmp", fixture("images/sample.bmp"))], "no SVG");
     assert_eq!(
         (done[3]["state"].as_str(), done[3]["error"].as_str()),
         (Some("failed"), Some("needs_password")),

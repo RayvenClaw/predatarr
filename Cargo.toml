@@ -128,6 +128,12 @@ base64 = "0.22"
 boringtun = { version = "0.7", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "proto-dns", "socket-tcp", "socket-udp", "socket-dns", "async", "assembler-max-segment-count-32", "dns-max-server-count-4", "dns-max-result-count-8"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+# Release pictures: decoded in Rust and re-encoded as AVIF (src/http/picture.rs). No `threading`, so
+# the encoder stays on the thread that catches a panic.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+ravif = { version = "0.13", default-features = false, features = ["asm"] }
+rgb = "0.8"
+moxcms = "0.8"
 
 [dev-dependencies]
 # Independent implementations: the oracle for src/hash.rs's own MD5 and HMAC, and for the TOTP
@@ -155,6 +161,16 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.aes]
+opt-level = 3
+
+# Encoding and decoding pictures unoptimised takes seconds per picture.
+[profile.dev.package.rav1e]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.png]
 opt-level = 3
 
 [profile.release]

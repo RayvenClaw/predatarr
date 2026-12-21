@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::Semaphore;
 
+use crate::http::picture;
 use crate::secrets::SecretKey;
 use crate::usenet::nzb::{Nzb, NzbFile};
 use crate::vfs::contents::{Class, Contents};
@@ -16,7 +17,7 @@ use crate::vfs::detect::{self, Image};
 use crate::vfs::release::{Packing, ReleaseError};
 
 /// What the pictures take on disk together, at most.
-pub const CACHE_CAP: i64 = 2 << 30;
+pub const CACHE_CAP: i64 = 5 << 30;
 /// Pictures kept per release.
 pub const MAX_IMAGES: usize = 20;
 /// The largest picture taken.
@@ -184,6 +185,8 @@ pub struct SearchImages {
     root: PathBuf,
     work: Mutex<HashMap<String, Work>>,
     gate: Arc<Semaphore>,
+    /// One picture is re-encoded at a time: it takes a core and, for a large one, much memory.
+    encoder: Semaphore,
 }
 
 fn file_aad(file: &str) -> Vec<u8> {
@@ -201,6 +204,7 @@ impl SearchImages {
             root: data_dir.join("search-images"),
             work: Mutex::default(),
             gate: Arc::new(Semaphore::new(AT_ONCE)),
+            encoder: Semaphore::new(1),
         })
     }
 
@@ -244,17 +248,77 @@ impl SearchImages {
         Arc::clone(&self.gate).acquire_owned().await.ok()
     }
 
+    /// The picture as it is to be kept: smaller AVIF where [`picture::shrink`] makes one.
+    pub async fn shrink(&self, bytes: Vec<u8>) -> Vec<u8> {
+        let _turn = self.encoder.acquire().await;
+        let bytes = Arc::new(bytes);
+        let input = Arc::clone(&bytes);
+        match crate::panics::blocking(move || picture::shrink(&input)).await.flatten() {
+            Some(small) => small,
+            None => Arc::unwrap_or_clone(bytes),
+        }
+    }
+
     /// Seals and writes a picture: its new file name and the bytes it takes on disk.
     pub fn write(&self, secret: &SecretKey, bytes: &[u8]) -> std::io::Result<(String, u64)> {
-        std::fs::create_dir_all(&self.root)?;
         let name = crate::hex::encode(crate::secrets::random_bytes::<16>());
-        let sealed = secret.encrypt(bytes, &file_aad(&name));
+        let size = self.write_as(secret, &name, bytes)?;
+        Ok((name, size))
+    }
+
+    /// Seals `bytes` into the file `name`, replacing it in one step: the bytes it takes on disk.
+    fn write_as(&self, secret: &SecretKey, name: &str, bytes: &[u8]) -> std::io::Result<u64> {
+        std::fs::create_dir_all(&self.root)?;
+        let sealed = secret.encrypt(bytes, &file_aad(name));
         let tmp = self.root.join(format!(".tmp-{name}"));
-        let written = std::fs::write(&tmp, &sealed).and_then(|()| std::fs::rename(&tmp, self.root.join(&name)));
+        let written = std::fs::write(&tmp, &sealed).and_then(|()| std::fs::rename(&tmp, self.root.join(name)));
         if written.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
-        written.map(|()| (name, sealed.len() as u64))
+        written.map(|()| sealed.len() as u64)
+    }
+
+    /// Re-encodes the pictures stored before pictures were re-encoded, one at a time and each once;
+    /// a stop halfway goes on at the next start. Returns how many got smaller.
+    pub async fn recompress(&self, db: &sqlx::SqlitePool, secret: &Arc<SecretKey>) -> Result<usize, sqlx::Error> {
+        let mut smaller = 0;
+        loop {
+            let batch = crate::db::search_images::unchecked(db, 32).await?;
+            if batch.is_empty() {
+                return Ok(smaller);
+            }
+            for (id, file) in batch {
+                let new = match self.read(secret, &file) {
+                    Some(bytes) => self.replace(secret, &file, bytes).await,
+                    // Gone or not opening: showing it drops its release.
+                    None => None,
+                };
+                smaller += usize::from(new.is_some_and(|n| n.2));
+                let stored = new.map(|(mime, size, _)| (mime, size));
+                if !crate::db::search_images::set_checked(db, id, stored).await? {
+                    // The release was evicted meanwhile.
+                    self.remove(std::slice::from_ref(&file));
+                }
+            }
+        }
+    }
+
+    /// One stored picture through [`Self::shrink`]: what its file holds now (type, bytes on disk,
+    /// whether it got smaller), `None` to leave its row as it is.
+    async fn replace(&self, secret: &SecretKey, file: &str, bytes: Vec<u8>) -> Option<(&'static str, i64, bool)> {
+        let before = bytes.len();
+        let kept = self.shrink(bytes).await;
+        let mime = picture_kind(&kept)?.mime();
+        let smaller = kept.len() < before;
+        let size = if smaller {
+            self.write_as(secret, file, &kept)
+                .inspect_err(|e| tracing::warn!(error = %e, "rewriting a release picture failed"))
+                .ok()?
+        } else {
+            // Also what a stop between the rewrite and its row left behind.
+            std::fs::metadata(self.root.join(file)).ok()?.len()
+        };
+        Some((mime, i64::try_from(size).unwrap_or(i64::MAX), smaller))
     }
 
     /// The picture in `file`; `None` when it is gone or does not open.
@@ -303,14 +367,19 @@ impl SearchImages {
         Ok((stray.len(), lost.len()))
     }
 
-    /// Sweeps once after start.
-    pub fn start(self: &Arc<Self>, db: sqlx::SqlitePool) {
+    /// Sweeps once after start, then re-encodes what is not yet.
+    pub fn start(self: &Arc<Self>, db: sqlx::SqlitePool, secret: Arc<SecretKey>) {
         let me = Arc::clone(self);
         tokio::spawn(async move {
             match me.sweep(&db).await {
                 Ok((0, 0)) => {}
                 Ok((files, sets)) => tracing::info!(files, sets, "release picture cache tidied"),
                 Err(e) => tracing::warn!(error = %e, "tidying the release picture cache failed"),
+            }
+            match me.recompress(&db, &secret).await {
+                Ok(0) => {}
+                Ok(pictures) => tracing::info!(pictures, "stored release pictures re-encoded"),
+                Err(e) => tracing::warn!(error = %e, "re-encoding stored release pictures failed"),
             }
         });
     }
@@ -416,6 +485,56 @@ mod tests {
         assert!(s.claim("k"));
         s.done("k");
         assert_eq!(s.work("k"), None);
+    }
+
+    #[tokio::test]
+    async fn pictures_stored_before_are_re_encoded_once() {
+        let dir = crate::testutil::tempdir().unwrap();
+        let s = SearchImages::new(dir.path());
+        let secret = Arc::new(SecretKey::from_bytes([5; 32]));
+        let db = crate::db::open_memory().await.unwrap();
+        sqlx::query(
+            "INSERT INTO indexer (id, name, protocol, base_url, api_key_enc, created_at, updated_at)
+             VALUES (1, 'a', 'usenet', 'https://a', x'00', 0, 0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_fn(200, 100, |x, y| image::Rgb([x as u8, y as u8, 7]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let (file, size) = s.write(&secret, png.get_ref()).unwrap();
+        let (other, other_size) = s.write(&secret, b"\xFF\xD8\xFFno JPEG").unwrap();
+        sqlx::query("INSERT INTO search_image_set (link_key, indexer_id, created_at, bytes) VALUES ('k', 1, 0, ?)")
+            .bind(i64::try_from(size + other_size).unwrap())
+            .execute(&db)
+            .await
+            .unwrap();
+        for (position, (mime, bytes, file)) in
+            [("image/png", size, &file), ("image/jpeg", other_size, &other)].into_iter().enumerate()
+        {
+            sqlx::query("INSERT INTO search_image (link_key, position, mime, bytes, file) VALUES ('k', ?, ?, ?, ?)")
+                .bind(i64::try_from(position).unwrap())
+                .bind(mime)
+                .bind(i64::try_from(bytes).unwrap())
+                .bind(file)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(s.recompress(&db, &secret).await.unwrap(), 1);
+        let rows = crate::db::search_images::sets_of(&db, &["k".into()]).await.unwrap().remove("k").unwrap();
+        let small = s.read(&secret, &file).unwrap();
+        assert_eq!(picture_kind(&small), Some(Image::Avif), "under the same name");
+        assert!(rows[0].bytes < i64::try_from(size).unwrap());
+        assert_eq!((rows[0].mime.as_str(), rows[1].mime.as_str()), ("image/avif", "image/jpeg"));
+        assert_eq!(s.read(&secret, &other).unwrap(), b"\xFF\xD8\xFFno JPEG", "what does not decode stays");
+        let (total, _) = crate::db::search_images::usage(&db).await.unwrap();
+        assert_eq!(total, rows[0].bytes + rows[1].bytes);
+        assert!(crate::db::search_images::unchecked(&db, 10).await.unwrap().is_empty());
+        assert_eq!(s.recompress(&db, &secret).await.unwrap(), 0);
     }
 
     #[tokio::test]

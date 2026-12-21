@@ -358,7 +358,7 @@ async fn serve() -> Result<()> {
     state.indexers.start_janitor();
     predatarr::retention::start(state.db.clone());
     predatarr::http::routes::nzb_check::spawn_checker(state.clone());
-    state.search_images.start(state.db.clone());
+    state.search_images.start(state.db.clone(), std::sync::Arc::clone(&state.key));
     predatarr::sysmon::start(state.db.clone(), state.cfg.data_dir.clone());
     predatarr::accounts::start(state.db.clone());
     predatarr::backup::start(state.db.clone(), state.cfg.data_dir.clone());

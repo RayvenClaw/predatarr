@@ -213,17 +213,54 @@ pub async fn put_set(
         .execute(&mut *tx)
         .await?;
     for (position, image) in images.iter().enumerate() {
-        sqlx::query("INSERT INTO search_image (link_key, position, mime, bytes, file) VALUES (?, ?, ?, ?, ?)")
-            .bind(key)
-            .bind(i64::try_from(position).unwrap_or(i64::MAX))
-            .bind(image.mime)
-            .bind(image.bytes)
-            .bind(&image.file)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "INSERT INTO search_image (link_key, position, mime, bytes, file, checked) VALUES (?, ?, ?, ?, ?, 1)",
+        )
+        .bind(key)
+        .bind(i64::try_from(position).unwrap_or(i64::MAX))
+        .bind(image.mime)
+        .bind(image.bytes)
+        .bind(&image.file)
+        .execute(&mut *tx)
+        .await?;
     }
     tx.commit().await?;
     Ok(old)
+}
+
+/// Up to `limit` pictures (id, file) stored before pictures were re-encoded.
+pub async fn unchecked(db: &SqlitePool, limit: i64) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, file FROM search_image WHERE checked = 0 ORDER BY id LIMIT ?")
+        .bind(limit)
+        .fetch_all(db)
+        .await
+}
+
+/// Marks picture `id` as done, with its new type and size on disk if given, and recounts its set.
+/// `false` when the picture is gone.
+pub async fn set_checked(db: &SqlitePool, id: i64, stored: Option<(&str, i64)>) -> Result<bool, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let (mime, bytes) = stored.unzip();
+    let found = sqlx::query(
+        "UPDATE search_image SET checked = 1, mime = COALESCE(?, mime), bytes = COALESCE(?, bytes) WHERE id = ?",
+    )
+    .bind(mime)
+    .bind(bytes)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    sqlx::query(
+        "UPDATE search_image_set
+         SET bytes = (SELECT COALESCE(SUM(bytes), 0) FROM search_image i WHERE i.link_key = search_image_set.link_key)
+         WHERE link_key = (SELECT link_key FROM search_image WHERE id = ?)",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(found)
 }
 
 /// Deletes the set `key` and returns its files.

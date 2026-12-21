@@ -19,6 +19,9 @@ ignore = [
     # on stable (no nightly, no target-cpu flags), so the backend is never compiled in. Drop this
     # once boringtun takes x25519-dalek 3 / curve25519-dalek >= 5.1.
     { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend needs nightly; stable build, X25519-only use; boringtun pins dalek 4" },
+    # `paste` is a build-time macro of rav1e (the AVIF encoder): no code of it runs, and rav1e 0.8.1,
+    # the newest, still uses it. Drop this once rav1e moves off it.
+    { id = "RUSTSEC-2024-0436", reason = "build-time macro of rav1e; unmaintained, no vulnerability" },
 ]
 
 [licenses]
@@ -37,6 +40,11 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+
+# libfuzzer-sys (NCSA, permissive) is named by rav1e for `cfg(fuzzing)` alone and is never compiled here.
+[[licenses.exceptions]]
+name = "libfuzzer-sys"
+allow = ["NCSA"]
 
 [licenses.private]
 # predatarr itself (GPL-3.0-only, publish = false): only dependencies are checked.

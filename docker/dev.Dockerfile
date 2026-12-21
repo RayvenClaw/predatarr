@@ -2,7 +2,7 @@
 # Used through `docker compose run --rm dev <cmd>`; never shipped.
 FROM rust:1.99-alpine3.24@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d
 
-RUN apk add --no-cache musl-dev git \
+RUN apk add --no-cache musl-dev git nasm \
  && rustup component add rustfmt clippy \
  && cargo install --locked cargo-deny@0.20.2 \
  && rm -rf /usr/local/cargo/registry /usr/local/cargo/git

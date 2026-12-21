@@ -1186,7 +1186,15 @@ finding them takes (see "Inside archives").
   `providers_unavailable` or `too_slow`, so it can be asked for again; with a picture found, it is
   `done`.
 - Every picture is checked by its first bytes (PNG, JPEG, GIF, WebP, BMP, AVIF) and served with that
-  type, `nosniff` and a `sandbox` CSP. The server never decodes one.
+  type, `nosniff` and a `sandbox` CSP.
+- **Re-encoding** (2026-12-21). Every picture is kept as AVIF (`ravif`, quality 85, its fastest preset, at
+  its own size) when that is smaller than what was posted: about a third of a JPEG and a twentieth of a
+  PNG screenshot, under a second each. EXIF rotation is applied and another colour profile converted to
+  sRGB. Kept as posted: AVIF, animated GIF/PNG/WebP, what does not decode, more than 16 megapixels, and
+  whatever AVIF would not make smaller. The decoders are Rust, limited in size and memory, and a panic in
+  them keeps the original; one picture is encoded at a time, on one thread. Pictures cached before this
+  are re-encoded once in the background after a start (`search_image.checked`, migration `0127`). WebP
+  was measured and rejected: about 30 % larger than AVIF at the same quality.
 - The work runs in the background, two releases at a time, with the stream providers' pools at
   read-ahead priority (a playing stream comes first). A release in work is `queued` or `loading`; one
   that failed is `failed` with a generic `error` code (`grab_limit`, `nzb_unreachable`, `bad_nzb`,
@@ -1194,7 +1202,7 @@ finding them takes (see "Inside archives").
   for again. Opening archives reads at the stream's start priority, as a stream start does. A release whose NZB
   holds no picture is `done` with none, so it is not fetched again.
 - **The cache.** The pictures are kept sealed on disk under `<data dir>/search-images/` (XChaCha, AAD
-  `search_image:<random file name>`), listed in `search_image_set` / `search_image`. Together they stay under 2 GiB: after
+  `search_image:<random file name>`), listed in `search_image_set` / `search_image`. Together they stay under 5 GiB: after
   every release that adds pictures, the oldest releases' pictures are deleted until the total fits.
   At most 20 000 releases are remembered (those with no pictures cost nothing on disk). A snapshot
   holds no pictures (`search_image_set` is emptied in it), `rekey` empties the cache, and a file that

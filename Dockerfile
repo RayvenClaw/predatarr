@@ -23,7 +23,8 @@ COPY web/ ./
 RUN pnpm run build && node scripts/precompress.mjs dist
 
 FROM rust:1.99-alpine3.24@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d AS build
-RUN apk add --no-cache musl-dev
+# nasm: the assembly of rav1e, the AVIF encoder of the release pictures.
+RUN apk add --no-cache musl-dev nasm
 WORKDIR /src
 COPY .cargo .cargo
 COPY Cargo.toml Cargo.lock ./

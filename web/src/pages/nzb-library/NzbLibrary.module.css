@@ -607,6 +607,18 @@ span.toggle {
   flex: 1 1 14rem;
 }
 
+/* Side by side, not a row each, so what they narrow stays in view. */
+.find select {
+  width: auto;
+  max-width: 100%;
+}
+
+@media (max-width: 639px) {
+  .find select {
+    flex: 1 1 9rem;
+  }
+}
+
 /* The release filters: their own row under the name field. */
 .findFilters {
   flex: 1 1 100%;
@@ -763,8 +775,21 @@ span.toggle {
   white-space: nowrap;
 }
 
+.tileNone {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  font-size: var(--fs-xs);
+  font-style: normal;
+}
+
+.tilesMore {
+  text-align: center;
+}
+
 .viewer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: var(--sp-2);
   background: var(--surface);

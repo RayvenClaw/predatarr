@@ -37,6 +37,7 @@ pub mod dub_checks;
 pub(crate) mod error;
 mod files;
 mod layers;
+pub mod picture;
 pub mod routes;
 pub mod search_images;
 pub mod search_store;

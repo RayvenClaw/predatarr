@@ -352,6 +352,11 @@ top right of `/nzb-library` opens one list of both, to find by name and to watch
   grab. It is an ordinary stream from there on, so **Save NZB** puts it in the library. One stream per
   kept NZB and user (session key `kept:<key>`); it does not join a stream of the same release started
   from the search, so the per-user limit answers that case.
+- **Gallery** (2026-12-21). One tile per NZB the filters leave, with its first picture or *No pictures*,
+  indexer and size; *With pictures* hides the latter. 60 tiles are drawn and 60 more as the end comes
+  near (or by **Show more**), without a cap. The viewer shows one NZB's pictures and steps to the next
+  or previous one without end: past the last comes the first (buttons, arrow keys, swipe). **Gallery**
+  returns to the tile of the NZB looked at last.
 - **Save without watching.** `POST /kept-nzbs/{key}/save` puts the kept NZB in the library from its kept
   copy (201 with the entry; 200 with the existing entry when the same NZB is already saved; 409
   `library_full`), no stream and no indexer request. The gallery viewer offers it for a kept NZB as

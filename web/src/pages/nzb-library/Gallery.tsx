@@ -1,8 +1,9 @@
 /**
  * The gallery view of "Search all NZBs": one tile per NZB the filters leave (the first of its
- * pictures and how many it has), and a viewer that shows all pictures of one NZB together in a frame
- * of a fixed size and steps from NZB to NZB (buttons, arrow keys, a swipe on a phone, full screen
- * where the browser allows it). The release the pictures belong to can be watched from there.
+ * pictures, if it has any), more of them as the end comes near, and a viewer that shows all pictures
+ * of one NZB together in a frame of a fixed size and steps from NZB to NZB without end (buttons,
+ * arrow keys, a swipe on a phone, full screen where the browser allows it). The release can be
+ * watched from there.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -10,13 +11,13 @@ import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { Button, buttonClass, ErrorText } from "../../components/ui";
 import { pictureUrl } from "../indexers/releaseImages";
-import { formatCount, plural } from "../../lib/format";
+import { formatBytes, plural } from "../../lib/format";
 import { KEPT_NZBS_KEY, type Stored } from "./Find";
 import { NZB_LIBRARY_KEY } from "./model";
 import s from "./NzbLibrary.module.css";
 
-/** Tiles drawn at most; the viewer still steps through all of them. */
-export const TILES = 120;
+/** Tiles added each time the end of the grid comes near. */
+export const PAGE = 60;
 
 /** Pixels of sideways travel that make a swipe. */
 const SWIPE = 50;
@@ -30,7 +31,7 @@ export function Gallery({
   onClose,
 }: {
   found: Stored[];
-  /** The picture open in the viewer, if any; kept by the dialog so it survives a visit to the player. */
+  /** The NZB open in the viewer, if any; kept by the dialog so it survives a visit to the player. */
   at: number | null;
   setAt: (n: number | null) => void;
   /** The NZB whose stream is starting, if any. */
@@ -39,67 +40,117 @@ export function Gallery({
   /** Leaves the dialog (the viewer's own link to a library entry). */
   onClose: () => void;
 }) {
-  const slides: Slide[] = found.filter((n) => n.images.length > 0).map((n) => ({ n }));
-  if (slides.length === 0) {
-    return (
-      <p className={s.findEmpty}>
-        No stored NZB with pictures matches these words and filters. Load a release's pictures in
-        the manual search and they show up here.
-      </p>
-    );
-  }
-  if (at !== null && slides[at]) {
+  const [shown, setShown] = useState(PAGE);
+  const list = useRef<HTMLUListElement>(null);
+  const seen = useRef<number | null>(null);
+  const open = at !== null && found[at] !== undefined;
+  // Back from the viewer: the tile of the NZB looked at last is focused, which scrolls to it.
+  useEffect(() => {
+    if (open) {
+      seen.current = at;
+    } else if (seen.current !== null) {
+      list.current?.children[seen.current]?.querySelector("button")?.focus();
+      seen.current = null;
+    }
+  }, [open, at]);
+  if (open) {
     return (
       <Viewer
-        slides={slides}
-        at={at}
+        found={found}
+        at={at as number}
         setAt={setAt}
         busyKey={busyKey}
         onWatch={onWatch}
         onClose={onClose}
-        onBack={() => setAt(null)}
+        onBack={() => {
+          setShown((n) => Math.max(n, (Math.floor((at as number) / PAGE) + 1) * PAGE));
+          setAt(null);
+        }}
       />
     );
   }
+  const more = () => setShown((n) => n + PAGE);
   return (
     <>
       <p className={s.hintLine}>
+        {plural(found.length, "NZB", "NZBs")},{" "}
         {plural(
-          slides.reduce((sum, sl) => sum + sl.n.images.length, 0),
+          found.reduce((sum, n) => sum + n.images.length, 0),
           "picture",
           "pictures",
-        )}{" "}
-        from {plural(slides.length, "NZB", "NZBs")}.
+        )}
+        .
       </p>
-      <ul className={s.tiles} aria-label="Pictures">
-        {slides.slice(0, TILES).map((sl, k) => (
-          <li key={sl.n.kind === "library" ? `l${sl.n.entry.id}` : sl.n.kept.key}>
+      <ul ref={list} className={s.tiles} aria-label="NZB gallery">
+        {found.slice(0, shown).map((n, k) => (
+          <li key={n.kind === "library" ? `l${n.entry.id}` : n.kept.key}>
             <button
               type="button"
               className={s.tile}
               onClick={() => setAt(k)}
-              aria-label={`Open ${plural(sl.n.images.length, "picture", "pictures")} of ${sl.n.name}`}
+              aria-label={
+                n.images.length > 0
+                  ? `Open ${plural(n.images.length, "picture", "pictures")} of ${n.name}`
+                  : `Open ${n.name}`
+              }
             >
-              <img
-                src={pictureUrl(sl.n.images[0] as Picture)}
-                alt=""
-                loading="lazy"
-                decoding="async"
-              />
-              {sl.n.images.length > 1 && <b className={s.tileCount}>{sl.n.images.length}</b>}
-              <span>{sl.n.name}</span>
+              {n.images[0] ? (
+                <img src={pictureUrl(n.images[0])} alt="" loading="lazy" decoding="async" />
+              ) : (
+                <em className={s.tileNone}>No pictures</em>
+              )}
+              {n.images.length > 1 && <b className={s.tileCount}>{n.images.length}</b>}
+              <span>{n.name}</span>
+              <span>{facts(n)}</span>
             </button>
           </li>
         ))}
       </ul>
-      {slides.length > TILES && (
-        <p className={s.hintLine}>
-          {formatCount(TILES)} tiles are drawn. Open one to step through all{" "}
-          {formatCount(slides.length)}, or narrow the filters.
-        </p>
+      {found.length > shown && (
+        <>
+          <NearEnd key={shown} onReach={more} />
+          <p className={s.tilesMore}>
+            <Button size="sm" onClick={more}>
+              Show more
+            </Button>
+          </p>
+        </>
       )}
     </>
   );
+}
+
+/** Calls `onReach` once it is within a screen or so of being scrolled to. */
+function NearEnd({ onReach }: { onReach: () => void }) {
+  const mark = useRef<HTMLDivElement>(null);
+  const reach = useRef(onReach);
+  useEffect(() => {
+    reach.current = onReach;
+  });
+  useEffect(() => {
+    const el = mark.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const watcher = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          watcher.disconnect();
+          reach.current();
+        }
+      },
+      { root: scrollParent(el), rootMargin: "600px" },
+    );
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  }, []);
+  return <div ref={mark} />;
+}
+
+function facts(n: Stored): string {
+  const [indexer, bytes] =
+    n.kind === "kept"
+      ? [n.kept.indexer, n.kept.posted_bytes]
+      : [n.entry.indexer ?? "Library", n.entry.posted_bytes];
+  return `${indexer} · ${formatBytes(bytes)}`;
 }
 
 /** The nearest ancestor that scrolls (the dialog body), if any. */
@@ -111,11 +162,8 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-type Picture = Stored["images"][number];
-type Slide = { n: Stored };
-
 function Viewer({
-  slides,
+  found,
   at,
   setAt,
   busyKey,
@@ -123,7 +171,7 @@ function Viewer({
   onClose,
   onBack,
 }: {
-  slides: Slide[];
+  found: Stored[];
   at: number;
   setAt: (n: number) => void;
   busyKey: string | null;
@@ -135,20 +183,21 @@ function Viewer({
   const start = useRef<number | null>(null);
   const [full, setFull] = useState(false);
   const [failed, setFailed] = useState<ReadonlySet<number>>(new Set());
-  const last = slides.length - 1;
-  const now = slides[at] as Slide;
-  const go = (to: number) => setAt(Math.max(0, Math.min(last, to)));
+  const count = found.length;
+  const now = found[at] as Stored;
+  // Past either end it goes on from the other.
+  const go = (to: number) => setAt((to + count) % count);
   // The element may not be fullscreen-capable (iPhone Safari): the button is left out then.
   const canFull = typeof document !== "undefined" && document.fullscreenEnabled === true;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowLeft") setAt(Math.max(0, at - 1));
-      if (e.key === "ArrowRight") setAt(Math.min(last, at + 1));
+      if (e.key === "ArrowLeft") setAt((at - 1 + count) % count);
+      if (e.key === "ArrowRight") setAt((at + 1) % count);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [at, last, setAt]);
+  }, [at, count, setAt]);
 
   // Registered once: leaving full screen here on every step is what used to drop it on each swipe.
   useEffect(() => {
@@ -183,14 +232,13 @@ function Viewer({
   };
   const queryClient = useQueryClient();
   // Once saved, the NZB is listed as its library entry (newest first), so the list moves under `at`:
-  // the picture being looked at is followed to its new place.
+  // the NZB being looked at is followed to its new place.
   const following = useRef<number | null>(null);
-  const firstId = now.n.images[0]?.id ?? 0;
   const save = useMutation({
     mutationFn: (key: string) =>
       unwrap(api.POST("/api/v1/kept-nzbs/{key}/save", { params: { path: { key } } })),
-    onSuccess: async () => {
-      following.current = firstId;
+    onSuccess: async (saved) => {
+      following.current = saved.id;
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
         queryClient.invalidateQueries({ queryKey: KEPT_NZBS_KEY }),
@@ -200,35 +248,30 @@ function Viewer({
   useEffect(() => {
     const id = following.current;
     if (id === null) return;
-    if (now.n.kind === "library" && now.n.images[0]?.id === id) {
+    if (now.kind === "library" && now.entry.id === id) {
       following.current = null;
       return;
     }
-    const k = slides.findIndex((sl) => sl.n.kind === "library" && sl.n.images[0]?.id === id);
+    const k = found.findIndex((n) => n.kind === "library" && n.entry.id === id);
     if (k >= 0) setAt(k);
-  }, [slides, now, setAt]);
-  const watching = busyKey === (now.n.kind === "kept" ? now.n.kept.key : null);
+  }, [found, now, setAt]);
+  const watching = busyKey === (now.kind === "kept" ? now.kept.key : null);
 
   return (
-    <div
-      ref={box}
-      className={s.viewer}
-      role="group"
-      aria-label={`NZB ${at + 1} of ${slides.length}`}
-    >
+    <div ref={box} className={s.viewer} role="group" aria-label={`NZB ${at + 1} of ${count}`}>
       <div className={s.viewerBar}>
         <span className={s.viewerName}>
-          {now.n.name}
+          {now.name}
           <small>
             {" "}
-            · {plural(now.n.images.length, "picture", "pictures")} · {at + 1} of {slides.length}
+            · {plural(now.images.length, "picture", "pictures")} · {at + 1} of {count}
           </small>
         </span>
         <span className={s.viewerButtons}>
-          {now.n.kind === "library" ? (
+          {now.kind === "library" ? (
             <Link
               className={buttonClass("primary", "sm")}
-              to={`/watch/library/${now.n.entry.id}`}
+              to={`/watch/library/${now.entry.id}`}
               onClick={onClose}
             >
               Watch
@@ -239,17 +282,17 @@ function Viewer({
               size="sm"
               busy={watching}
               disabled={busyKey !== null}
-              onClick={() => onWatch(now.n)}
+              onClick={() => onWatch(now)}
             >
               Watch
             </Button>
           )}
-          {now.n.kind === "kept" && (
+          {now.kind === "kept" && (
             <Button
               size="sm"
               busy={save.isPending}
               disabled={save.isPending}
-              onClick={() => save.mutate(now.n.kind === "kept" ? now.n.kept.key : "")}
+              onClick={() => save.mutate(now.kind === "kept" ? now.kept.key : "")}
             >
               Save to library
             </Button>
@@ -278,8 +321,11 @@ function Viewer({
         }}
         onPointerCancel={() => (start.current = null)}
       >
-        <div className={s.frame} data-count={Math.min(now.n.images.length, 9)}>
-          {now.n.images.map((image, i) =>
+        <div className={s.frame} data-count={Math.min(now.images.length, 9)}>
+          {now.images.length === 0 && (
+            <p className={s.frameGone}>No pictures of this NZB are cached. {facts(now)}</p>
+          )}
+          {now.images.map((image, i) =>
             failed.has(image.id) ? (
               <p key={image.id} role="alert" className={s.frameGone}>
                 This picture is no longer cached. Load the pictures again in the manual search.
@@ -291,11 +337,11 @@ function Viewer({
                 target="_blank"
                 rel="noopener noreferrer"
                 className={s.framePicture}
-                aria-label={`Open picture ${i + 1} of ${now.n.name} in its own tab`}
+                aria-label={`Open picture ${i + 1} of ${now.name} in its own tab`}
               >
                 <img
                   src={pictureUrl(image)}
-                  alt={`Picture ${i + 1} of ${now.n.name}`}
+                  alt={`Picture ${i + 1} of ${now.name}`}
                   draggable={false}
                   onError={() => setFailed((f) => new Set(f).add(image.id))}
                 />
@@ -305,10 +351,10 @@ function Viewer({
         </div>
       </div>
       <div className={s.viewerNav}>
-        <Button disabled={at === 0} onClick={() => go(at - 1)}>
+        <Button disabled={count < 2} onClick={() => go(at - 1)}>
           Previous
         </Button>
-        <Button disabled={at === last} onClick={() => go(at + 1)}>
+        <Button disabled={count < 2} onClick={() => go(at + 1)}>
           Next
         </Button>
       </div>

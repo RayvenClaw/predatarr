@@ -142,7 +142,7 @@ async fn storage_names_each_part_with_its_limit_and_what_happens_when_full() {
     assert_eq!(part("covers")["bytes"], 10_000);
     assert_eq!(part("covers")["place"], "files");
     assert_eq!(part("indexer_cache")["limit_bytes"], 1 << 30);
-    assert_eq!(part("search_pictures")["limit_bytes"], 2i64 << 30);
+    assert_eq!(part("search_pictures")["limit_bytes"], 5i64 << 30);
     assert_eq!(part("nzb_library")["limit_rows"], 5000);
     assert_eq!(part("logs")["limit_rows"], 20_000);
     assert!(part("settings")["bytes"].as_i64().unwrap() > 0);
