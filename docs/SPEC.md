@@ -840,6 +840,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /stats` · `GET /logs` | `/logs` and `/logs/stored` also take `target` and `skip_target`: ≤ 8 comma-separated module prefixes each, and `since` / `until` (Unix seconds; `since` included) (§7.14). |
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
 | `GET /stuck?instance=&cause=&q=&offset=&limit=` | Why findings stay open, by cause and title (§7.12.1). |
+| `GET /library/storage?instance=&media=&quality=&target=&q=&sort=&offset=&limit=` | What fills the disks, by title, quality, target and instance ([feature spec](specs/storage.md)). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
 | `GET /stats/compliance?days=&instance=` | The share of files meeting their target per day, per instance and target, with marks for rule changes and new versions ([feature spec](specs/compliance-trend.md)). |
 | `GET, POST /media-servers` · `PUT, DELETE /media-servers/{id}` · `POST /media-servers/{id}/test` | Jellyfin, Emby and Plex servers told to look at a title again after an import ([feature spec](specs/media-servers.md)); address and key are write-only. |
@@ -1420,6 +1421,7 @@ types are generated from `/openapi.json` by `examples/gen_types` into `web/src/a
 | Targets | Alternatives builder (audio any/all; subtitles any/all + source + forced + SDH), searchable language picker, quality options. **Live preview** via `/targets/preview` before saving. |
 | Instances | Add/edit: kind, name, URL, write-only API key, `allow_http` with a warning. Test connection (shows version). Tag → target assignments. Settings (§5.5). Preflight matrix. Sync now. |
 | Why stuck | Every open finding by the one reason it is still open, the titles behind each, one action per title (§7.12.1) |
+| Storage | What fills the disks: the largest titles, size per hour, space by quality, target and instance ([feature spec](specs/storage.md)) |
 | Activity | Hunts with state, items, search units, outcome; filterable |
 | Logs | Live tail over SSE, level filter, search |
 | Settings | Password, sessions (revoke), API keys (create once / revoke), backup (download the configuration or a database snapshot; restore a configuration after a dry-run preview), scheduled snapshots (schedule, retention, take now, download, delete), audit log, status (version, time running, database size) |

@@ -91,16 +91,19 @@ async fn upsert_file(
     let format = crate::media::formats::FileFormat::of(&f.detail);
     let done = sqlx::query(
         "INSERT INTO library_file (instance_id, kind, title_arr_id, arr_id, detail_json, synced_at, video_codec,
-                                   dynamic_range, resolution, audio_codec, container)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   dynamic_range, resolution, audio_codec, container, size, quality, run_seconds)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
            title_arr_id = excluded.title_arr_id, detail_json = excluded.detail_json, synced_at = excluded.synced_at,
            video_codec = excluded.video_codec, dynamic_range = excluded.dynamic_range,
-           resolution = excluded.resolution, audio_codec = excluded.audio_codec, container = excluded.container
+           resolution = excluded.resolution, audio_codec = excluded.audio_codec, container = excluded.container,
+           size = excluded.size, quality = excluded.quality, run_seconds = excluded.run_seconds
          WHERE (library_file.title_arr_id, library_file.detail_json, library_file.video_codec,
-                library_file.dynamic_range, library_file.resolution, library_file.audio_codec, library_file.container)
+                library_file.dynamic_range, library_file.resolution, library_file.audio_codec, library_file.container,
+                library_file.size, library_file.quality, library_file.run_seconds)
                IS NOT (excluded.title_arr_id, excluded.detail_json, excluded.video_codec, excluded.dynamic_range,
-                       excluded.resolution, excluded.audio_codec, excluded.container)",
+                       excluded.resolution, excluded.audio_codec, excluded.container, excluded.size,
+                       excluded.quality, excluded.run_seconds)",
     )
     .bind(instance_id)
     .bind(f.kind)
@@ -113,6 +116,9 @@ async fn upsert_file(
     .bind(format.resolution)
     .bind(&format.audio_codec)
     .bind(&format.container)
+    .bind(f.detail.size.max(0))
+    .bind(Some(&f.detail.quality).filter(|q| !q.is_empty()))
+    .bind(f.detail.run_time.as_deref().and_then(crate::media::storage::seconds))
     .execute(conn)
     .await?;
     Ok(done.rows_affected() > 0)
@@ -623,6 +629,28 @@ pub async fn format_groups(db: &SqlitePool, instance: Option<i64>) -> Result<Vec
     sqlx::query_as(FORMAT_GROUPS).bind(instance).fetch_all(db).await
 }
 
+/// Every file's size, quality and length, from the covering index `library_file_title` alone.
+pub const STORAGE_FILES: &str = "SELECT instance_id, kind, title_arr_id, quality, size, run_seconds FROM library_file";
+
+/// Every title with the target that judges it. A target is chosen by tag and series type, so all the
+/// episodes of a series have the same one, and the first judged is enough.
+const STORAGE_TITLES: &str = "SELECT t.id, t.instance_id, t.kind, t.arr_id, t.title, t.sort_title, t.year,
+        CASE t.kind
+          WHEN 'series' THEN (SELECT f.target_id FROM item i JOIN finding f ON f.item_id = i.id
+            WHERE i.instance_id = t.instance_id AND i.series_arr_id = t.arr_id AND f.target_id IS NOT NULL LIMIT 1)
+          ELSE (SELECT f.target_id FROM item i JOIN finding f ON f.item_id = i.id
+            WHERE i.instance_id = t.instance_id AND i.kind = 'movie' AND i.arr_id = t.arr_id)
+        END AS target_id
+    FROM library_title t";
+
+/// The rows the Storage page adds up.
+pub async fn storage_rows(
+    db: &SqlitePool,
+) -> Result<(Vec<crate::media::storage::TitleRow>, Vec<crate::media::storage::FileRow>), sqlx::Error> {
+    let titles = sqlx::query_as(STORAGE_TITLES).fetch_all(db).await?;
+    Ok((titles, sqlx::query_as(STORAGE_FILES).fetch_all(db).await?))
+}
+
 #[cfg(test)]
 mod format_tests {
     use super::*;
@@ -639,5 +667,20 @@ mod format_tests {
         let plan: Vec<_> = plan.into_iter().map(|r| r.3).collect();
         assert!(plan.iter().any(|d| d.contains("COVERING INDEX library_file_formats")), "{plan:?}");
         assert!(!plan.iter().any(|d| d.contains("TEMP B-TREE")), "no sort needed: {plan:?}");
+    }
+
+    async fn plan(db: &SqlitePool, sql: &str) -> Vec<String> {
+        let rows: Vec<(i64, i64, i64, String)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}"))).fetch_all(db).await.unwrap();
+        rows.into_iter().map(|r| r.3).collect()
+    }
+
+    #[tokio::test]
+    async fn the_storage_rows_never_read_a_file_document_or_every_item() {
+        let db = crate::db::open_memory().await.unwrap();
+        let files = plan(&db, STORAGE_FILES).await;
+        assert!(files.iter().any(|d| d.contains("COVERING INDEX library_file_title")), "{files:?}");
+        let titles = plan(&db, STORAGE_TITLES).await;
+        assert!(!titles.iter().any(|d| d.starts_with("SCAN i") || d.starts_with("SCAN f")), "{titles:?}");
     }
 }

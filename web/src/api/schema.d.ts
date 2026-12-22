@@ -2257,6 +2257,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What fills the disks: the matching files by instance, quality and target, and the titles that take
+         *     the most.
+         */
+        get: operations["library_storage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/library/{id}": {
         parameters: {
             query?: never;
@@ -12142,6 +12162,74 @@ export interface components {
             /** @description What happens when the whole volume runs out of room. */
             when_disk_full: string;
         };
+        /** @description Files added up under one name. */
+        StorageGroup: {
+            /** Format: int64 */
+            bytes: number;
+            /**
+             * Format: int64
+             * @description Bytes per hour of video, over the files whose length is known.
+             */
+            bytes_per_hour?: number | null;
+            /** Format: int64 */
+            files: number;
+            /**
+             * Format: int64
+             * @description The instance or target; `0` for "no target", absent for a quality.
+             */
+            id?: number | null;
+            name: string;
+        };
+        StorageOut: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            bytes_per_hour?: number | null;
+            /** Format: int64 */
+            files: number;
+            /** @description Each list leaves its own filter out, so it always shows every choice; largest first. */
+            instances: components["schemas"]["StorageGroup"][];
+            next_offset?: number | null;
+            qualities: components["schemas"]["StorageGroup"][];
+            targets: components["schemas"]["StorageGroup"][];
+            titles: components["schemas"]["StorageTitle"][];
+            /** @description Titles that match, in all. */
+            total: number;
+        };
+        StorageTitle: {
+            /** Format: int64 */
+            bytes: number;
+            /** Format: int64 */
+            bytes_per_hour?: number | null;
+            /**
+             * Format: int64
+             * @description Bytes above that usual size, 0 when at or below it.
+             */
+            extra_bytes: number;
+            /** Format: int64 */
+            files: number;
+            /**
+             * Format: int64
+             * @description The title's page in the library.
+             */
+            id: number;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /** @description `movie` or `series`. */
+            media: string;
+            /** @description The qualities of its files, the largest share first. */
+            qualities: string[];
+            /**
+             * Format: double
+             * @description How many times the usual size of files of the same kind, quality and length it is. Absent when
+             *     the length is unknown or fewer than five such files exist.
+             */
+            times_usual?: number | null;
+            title: string;
+            /** Format: int64 */
+            year?: number | null;
+        };
         /** @description A stored snapshot. */
         Stored: {
             /** Format: int64 */
@@ -19000,6 +19088,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LibraryFormats"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    library_storage: {
+        parameters: {
+            query?: {
+                /** @description Only this instance; default all. */
+                instance?: number;
+                /** @description `movie` or `series`. */
+                media?: string;
+                /** @description Only files of this quality, as `qualities` names it. */
+                quality?: string;
+                /** @description Only titles this target judges; `0` for titles without one. */
+                target?: number;
+                /** @description Only titles that contain this text (at most 200 characters). */
+                q?: string;
+                /** @description `size` (default), `rate` (most per hour of video) or `extra` (furthest above the usual size). */
+                sort?: string;
+                /** @description Titles to skip, from `next_offset`. */
+                offset?: number;
+                /** @description Titles per page: 1–200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {

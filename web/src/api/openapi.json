@@ -7819,6 +7819,122 @@
         }
       }
     },
+    "/api/v1/library/storage": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "What fills the disks: the matching files by instance, quality and target, and the titles that take\nthe most.",
+        "operationId": "library_storage",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "media",
+            "in": "query",
+            "description": "`movie` or `series`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "quality",
+            "in": "query",
+            "description": "Only files of this quality, as `qualities` names it.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Only titles this target judges; `0` for titles without one.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only titles that contain this text (at most 200 characters).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`size` (default), `rate` (most per hour of video) or `extra` (furthest above the usual size).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Titles to skip, from `next_offset`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Titles per page: 1–200, default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/library/{id}": {
       "get": {
         "tags": [
@@ -34759,6 +34875,187 @@
           "when_disk_full": {
             "type": "string",
             "description": "What happens when the whole volume runs out of room."
+          }
+        }
+      },
+      "StorageGroup": {
+        "type": "object",
+        "description": "Files added up under one name.",
+        "required": [
+          "name",
+          "files",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytes_per_hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes per hour of video, over the files whose length is known."
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The instance or target; `0` for \"no target\", absent for a quality."
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "StorageOut": {
+        "type": "object",
+        "required": [
+          "files",
+          "bytes",
+          "total",
+          "instances",
+          "qualities",
+          "targets",
+          "titles"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytes_per_hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instances": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageGroup"
+            },
+            "description": "Each list leaves its own filter out, so it always shows every choice; largest first."
+          },
+          "next_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "qualities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageGroup"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageGroup"
+            }
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StorageTitle"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "Titles that match, in all.",
+            "minimum": 0
+          }
+        }
+      },
+      "StorageTitle": {
+        "type": "object",
+        "required": [
+          "id",
+          "instance_id",
+          "instance_name",
+          "media",
+          "title",
+          "qualities",
+          "files",
+          "bytes",
+          "extra_bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "bytes_per_hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "extra_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes above that usual size, 0 when at or below it."
+          },
+          "files": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The title's page in the library."
+          },
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "media": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "qualities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The qualities of its files, the largest share first."
+          },
+          "times_usual": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "How many times the usual size of files of the same kind, quality and length it is. Absent when\nthe length is unknown or fewer than five such files exist."
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
           }
         }
       },

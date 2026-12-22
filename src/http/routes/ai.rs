@@ -272,6 +272,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Library counts: movies, series, monitored, missing, per instance, status, genre, profile.",
     ),
     (
+        "/library/storage",
+        "instance, media=movie|series, quality, target (0: none), q=<title>, sort=size|rate|extra, offset, limit=1-200",
+        "What fills the disks: bytes and bytes per hour by instance, quality and target, and the titles that take the most.",
+    ),
+    (
         "/library/{id}",
         "",
         "One library title: metadata, ids, path, profile, tags, seasons, episodes with file and quality, files, linked item.",
@@ -457,6 +462,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/library"), get(library::list_library))
         .route(&format!("{BASE}/library/facets"), get(library::library_facets))
         .route(&format!("{BASE}/library/formats"), get(library::library_formats))
+        .route(&format!("{BASE}/library/storage"), get(super::storage::library_storage))
         .route(&format!("{BASE}/library/{{id}}"), get(library::get_library_title))
         .route(&format!("{BASE}/library/{{id}}/dubs"), get(dubs::get_dubs))
         .route(&format!("{BASE}/items"), get(items::list_items))

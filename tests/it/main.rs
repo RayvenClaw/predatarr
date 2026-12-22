@@ -183,6 +183,8 @@ mod server_lifetime;
 mod snapshots;
 #[path = "../sqlite_build.rs"]
 mod sqlite_build;
+#[path = "../storage_api.rs"]
+mod storage_api;
 #[path = "../stream_api.rs"]
 mod stream_api;
 #[path = "../stream_props.rs"]

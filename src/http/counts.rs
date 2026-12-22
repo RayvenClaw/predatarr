@@ -1,5 +1,5 @@
 //! The library counts behind `/stats` (the navigation's badges, on every page), `/items/facets`,
-//! `/library/facets` and the Titles page's judged items, kept until what they count changes. Each is a
+//! `/library/facets`, `/library/storage` and the Titles page's judged items, kept until what they count changes. Each is a
 //! pass over a whole table: about 270 ms at 200 000 items, asked again by every tab, every page that
 //! shows them and every filter toggled back.
 //!
@@ -25,6 +25,7 @@ use crate::db::items::Facets;
 use crate::db::titles::{CoverageVersion, MediaListRow};
 use crate::http::routes::library::LibraryFacets;
 use crate::hunt::Event;
+use crate::media::storage::Title as StorageTitle;
 use crate::titles::lang::Langs;
 
 /// The longest an entry is used.
@@ -72,6 +73,7 @@ struct Inner {
     stats: Option<Entry<StatsRows>>,
     facets: HashMap<String, Entry<Facets>>,
     library: Option<Entry<LibraryFacets>>,
+    storage: Option<Entry<Vec<StorageTitle>>>,
     coverage: Option<CoverageEntry>,
 }
 
@@ -88,6 +90,7 @@ impl Counts {
                 stats: None,
                 facets: HashMap::new(),
                 library: None,
+                storage: None,
                 coverage: None,
             }),
         }
@@ -198,6 +201,28 @@ impl Counts {
         let value = Arc::new(compute.await?);
         let mut inner = self.lock();
         inner.library = Some(Entry { generation, at: Instant::now(), value: value.clone() });
+        Ok(value)
+    }
+
+    /// Every title's files added up, from the cache or from `compute`. Follows the library, and the
+    /// items for the target that judges each title.
+    pub async fn storage<E, F>(&self, compute: F) -> Result<Arc<Vec<StorageTitle>>, E>
+    where
+        F: Future<Output = Result<Vec<StorageTitle>, E>>,
+    {
+        let generation = {
+            let mut inner = self.lock();
+            let g = Self::generations(&mut inner);
+            // Both only grow, so their sum moves whenever either does.
+            let generation = g.library + g.stats;
+            if let Some(v) = inner.storage.as_ref().and_then(|e| e.fresh(generation)) {
+                return Ok(v);
+            }
+            generation
+        };
+        let value = Arc::new(compute.await?);
+        let mut inner = self.lock();
+        inner.storage = Some(Entry { generation, at: Instant::now(), value: value.clone() });
         Ok(value)
     }
 }

@@ -3,6 +3,7 @@
 
 pub mod formats;
 pub mod images;
+pub mod storage;
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

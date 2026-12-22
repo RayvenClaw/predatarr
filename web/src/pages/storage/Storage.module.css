@@ -1,0 +1,66 @@
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--sp-4) var(--sp-6);
+}
+
+.stack {
+  display: grid;
+  gap: var(--sp-4);
+  align-content: start;
+}
+
+.groups {
+  /* The bars line up with the heading; a button's own padding hangs outside. */
+  margin: var(--sp-1) calc(-1 * var(--sp-2)) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--sp-2);
+  width: 100%;
+  padding: var(--sp-2);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+}
+
+.group:hover {
+  background: var(--surface-2);
+}
+
+.group.chosen {
+  border-color: var(--accent);
+}
+
+.name {
+  overflow-wrap: anywhere;
+}
+
+.bar {
+  grid-column: 1 / -1;
+  height: 6px;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.meta {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}

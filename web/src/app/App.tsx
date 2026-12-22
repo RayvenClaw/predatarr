@@ -54,6 +54,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "storage",
+    ...page(
+      () => import("../pages/storage/StoragePage"),
+      (m) => m.StoragePage,
+    ),
+  },
+  {
     path: "nzb-library",
     ...page(
       () => import("../pages/nzb-library/NzbLibraryPage"),

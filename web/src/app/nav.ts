@@ -46,6 +46,7 @@ const ICON = {
   line: "line",
   cache: "cache",
   filter: "filter",
+  storage: "storage",
   stuck: "stuck",
   titles: "titles",
   server: "server",
@@ -92,6 +93,13 @@ export const NAV_SECTIONS: NavSection[] = [
         label: "NZB library",
         hint: "Releases you saved from a stream: watch them again, download or rename them.",
         icon: ICON.bookmark,
+        end: false,
+      },
+      {
+        to: "/storage",
+        label: "Storage",
+        hint: "What fills your disks: the largest titles, and the space by quality and target.",
+        icon: ICON.storage,
         end: false,
       },
       {

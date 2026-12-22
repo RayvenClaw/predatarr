@@ -8,6 +8,9 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- Storage (Media → Storage): what fills the disks, by title, quality, target and instance, the size per
+  hour of video, and which titles are far larger than others of their quality
+  ([spec](docs/specs/storage.md)).
 - A title's page in the Library hunts it (a movie, a series or one season), searches its releases and
   names the target that judges it ([spec](docs/specs/library-browser.md)).
 - Check a Usenet release's audio before it is downloaded (an instance's settings → Release filter, off

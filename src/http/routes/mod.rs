@@ -47,6 +47,7 @@ pub mod retention;
 pub mod search;
 pub mod search_images;
 pub mod sendto;
+pub mod storage;
 pub mod stream;
 pub mod stream_another;
 pub mod stream_files;
