@@ -156,6 +156,7 @@ function Settings({
               inputMode="url"
               autoComplete="off"
               spellCheck={false}
+              autoCapitalize="none"
               placeholder="http://predatarr:9797"
               value={url}
               onChange={(e) => setUrl(e.target.value)}

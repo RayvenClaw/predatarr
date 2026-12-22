@@ -187,6 +187,8 @@ export function Login() {
               className={ui.input}
               name="username"
               autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
               required
               maxLength={64}
               value={username}

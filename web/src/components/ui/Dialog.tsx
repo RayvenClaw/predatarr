@@ -22,6 +22,27 @@ import s from "../ui.module.css";
 const FOCUSABLE =
   'button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
 
+/** A field that brings up a phone's keyboard. */
+const TYPED =
+  'input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea';
+
+/**
+ * Focuses the dialog's first field. Not on a touch screen in a form of more than two fields: the
+ * keyboard would come up over the half of it the user has not seen yet; a tap brings it.
+ */
+function focusFirstField(dialog: HTMLElement): boolean {
+  const field = dialog.querySelector<HTMLElement>("[data-autofocus]");
+  if (
+    !field ||
+    (field.matches(TYPED) &&
+      dialog.querySelectorAll(TYPED).length > 2 &&
+      window.matchMedia("(pointer: coarse)").matches)
+  )
+    return false;
+  field.focus();
+  return true;
+}
+
 /** True when a click on a `<dialog>` landed on its backdrop rather than on the dialog. */
 function onBackdrop(e: MouseEvent<HTMLDialogElement>) {
   if (e.target !== e.currentTarget) return false;
@@ -83,7 +104,7 @@ export function Dialog({
     const from = page();
     dialog.showModal();
     // showModal focuses the first focusable element, which in a Modal is its ✕.
-    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    focusFirstField(dialog);
     let unmounting = false;
     const onNativeClose = () => {
       if (unmounting || told.current) return;
@@ -121,9 +142,9 @@ export function Dialog({
         // A dialog still open beneath this one (a Confirm in a Modal) keeps the page inert, so
         // focus goes back into that dialog: its first field, else its first control.
         const beneath = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
+        if (beneath && focusFirstField(beneath)) return;
         const target = beneath
-          ? (beneath.querySelector<HTMLElement>("[data-autofocus]") ??
-            beneath.querySelector<HTMLElement>(FOCUSABLE))
+          ? beneath.querySelector<HTMLElement>(FOCUSABLE)
           : document.getElementById("main");
         target?.focus();
       });

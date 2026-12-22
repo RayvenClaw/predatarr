@@ -254,6 +254,14 @@ p + .actions {
   align-items: start;
 }
 
+/* A phone on its side: the tables beside the links need the width more. */
+@media (max-height: 500px) and (pointer: coarse) {
+  .layout {
+    grid-template-columns: 9rem minmax(0, 1fr);
+    gap: var(--sp-3);
+  }
+}
+
 /* Taller than a low window, it scrolls by itself: stuck in place, its last links would be cut off. */
 .nav {
   position: sticky;

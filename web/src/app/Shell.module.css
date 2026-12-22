@@ -304,7 +304,7 @@
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -344,9 +344,10 @@
       calc(var(--sp-5) + var(--dock-h)) max(var(--page-x), env(safe-area-inset-left, 0px));
   }
 
+  /* The page scrolls, not a box inside it. */
   .fill {
-    height: calc(100dvh - var(--topbar-h) - var(--dock-h));
-    padding-bottom: var(--sp-3);
+    height: auto;
+    padding-bottom: calc(var(--sp-5) + var(--dock-h));
   }
 
   /* Page links at the bottom of the screen, where a thumb holding the phone reaches them. Opaque
@@ -435,6 +436,39 @@
   }
 }
 
+/* A phone on its side: height is what it lacks. The top bar goes with the page, the bottom bar's
+   icons stand beside their names, and the menu scrolls as a whole. */
+@media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  .topbar {
+    position: static;
+  }
+
+  .dockLink {
+    flex-direction: row-reverse;
+    gap: var(--sp-1);
+  }
+
+  .dockIcon {
+    width: 2.25rem;
+  }
+
+  /* On the icon's outer corner: the other one is where the name starts. */
+  .dockIcon .navCount {
+    top: -0.15rem;
+    left: auto;
+    right: 60%;
+  }
+
+  .drawer {
+    overflow-y: auto;
+  }
+
+  .drawer .groups {
+    flex: none;
+    overflow: visible;
+  }
+}
+
 .live {
   display: flex;
   align-items: center;
@@ -502,6 +536,12 @@
 @media (pointer: coarse) {
   .navLink {
     min-height: 2.75rem;
+  }
+
+  .connections.connectionsCompact {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    justify-content: center;
   }
 }
 

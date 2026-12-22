@@ -17,7 +17,7 @@ import { saveTheme, useThemePref, type ThemePref } from "../lib/theme";
 import { ChevronRight, Search, X } from "lucide-react";
 import { NAV_ICONS, THEME_ICONS, type NavIconName } from "../components/icons";
 import { formatCount } from "../lib/format";
-import { useMediaQuery } from "../lib/hooks";
+import { PHONE, useMediaQuery } from "../lib/hooks";
 import { ConnectionHealth } from "./ConnectionHealth";
 import { useLogout, type Me } from "./auth";
 import { NAV_SECTIONS, type NavItem, type NavSection } from "./nav";
@@ -314,9 +314,6 @@ function UserBox({ me }: { me: Me }) {
   );
 }
 
-/** The shell's phone layout: the same width as Shell.module.css's `@media (max-width: 767px)`. */
-const PHONE = "(max-width: 767px)";
-
 /** The pages a phone keeps one tap away, in the bar at the bottom of the screen. */
 const DOCK: NavItem[] = ["/", "/library", "/findings", "/downloads"].flatMap((to) =>
   NAV_SECTIONS.flatMap((g) => g.items).filter((n) => n.to === to),
@@ -401,7 +398,7 @@ export function Shell({ me, children }: { me: Me; children: ReactNode }) {
   const waiting = (counts.findings ?? 0) + (counts.downloads ?? 0) + (counts.upcoming ?? 0);
   const location = useLocation();
   usePageStart(location.pathname);
-  // Findings uses the full viewport height for its virtualized table.
+  // Findings and Logs fill the window's height with their list; on a phone the page scrolls.
   const fill = /^\/(findings|logs)/.test(location.pathname);
   const phone = useMediaQuery(PHONE);
   // The bottom bar shows the counts of its own pages; its menu button marks only the rest.

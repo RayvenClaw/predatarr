@@ -76,6 +76,7 @@ export function Combobox({
         aria-invalid={invalid}
         autoComplete="off"
         spellCheck={false}
+        autoCapitalize="none"
         disabled={disabled}
         placeholder={placeholder}
         value={query ?? picked?.label ?? ""}

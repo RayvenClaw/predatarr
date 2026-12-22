@@ -15,6 +15,14 @@
   overflow: hidden;
 }
 
+/* A phone: the log takes one screen, reached by scrolling past the filters once. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .card {
+    flex: none;
+    height: calc(100dvh - var(--topbar-h) - var(--dock-h) - var(--sp-4));
+  }
+}
+
 .list {
   flex: 1;
   min-height: 0;
@@ -47,8 +55,10 @@
   contain-intrinsic-size: auto 1.6rem;
 }
 
-.line:hover {
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .line:hover {
+    background: var(--surface-hover);
+  }
 }
 
 .time,

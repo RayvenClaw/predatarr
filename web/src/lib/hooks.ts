@@ -10,10 +10,13 @@ export function useDebounced<T>(value: T, ms: number): T {
   return debounced;
 }
 
-/** Whether a media query matches, kept current. */
-/** The phone layout: the same width as the stylesheets' `@media (max-width: 639px)`. */
-export const NARROW = "(max-width: 639px)";
+/**
+ * The phone layout, in either orientation: a narrow window, or a touch screen too low for the
+ * sidebar (a phone on its side). The stylesheets repeat this condition word for word.
+ */
+export const PHONE = "(max-width: 767px), (max-height: 500px) and (pointer: coarse)";
 
+/** Whether a media query matches, kept current. */
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {

@@ -215,6 +215,7 @@ function ServerModal({ editing, onClose }: { editing: Server | undefined; onClos
               className={ui.input}
               autoComplete="off"
               spellCheck={false}
+              autoCapitalize="none"
               placeholder={
                 editing
                   ? "unchanged"
@@ -243,6 +244,7 @@ function ServerModal({ editing, onClose }: { editing: Server | undefined; onClos
               type="password"
               autoComplete="new-password"
               spellCheck={false}
+              autoCapitalize="none"
               placeholder={editing ? "unchanged" : ""}
               value={draft.token}
               onChange={(ev) => set({ token: ev.target.value })}

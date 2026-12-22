@@ -485,7 +485,7 @@
 
 /* A phone: with nothing to save the bar rests at the form's end. Stuck, it covered a tenth of the
    screen to say "No changes"; it sticks again with the first change. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .saveBar[data-idle] {
     position: static;
     box-shadow: none;

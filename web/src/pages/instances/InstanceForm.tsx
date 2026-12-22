@@ -274,6 +274,7 @@ export function InstanceForm({
               inputMode="url"
               autoComplete="off"
               spellCheck={false}
+              autoCapitalize="none"
               maxLength={URL_MAX}
               placeholder="https://radarr.example.com"
               value={draft.base_url}

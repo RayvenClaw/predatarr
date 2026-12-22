@@ -1339,6 +1339,15 @@ types are generated from `/openapi.json` by `examples/gen_types` into `web/src/a
   sticky bar stands on it. An installed app keeps its bars clear of the notch and the home bar.
   A dialog longer than the screen keeps its buttons at its lower edge; the video on the watch page
   runs from one edge of the screen to the other.
+- A phone on its side (a touch screen at most 500 px high) has the same layout, not the sidebar: its
+  top bar scrolls away with the page and its bottom bar is one line of 44 px. The condition is one
+  constant, `PHONE` in `web/src/lib/hooks.ts`, and the stylesheets repeat it word for word.
+- A list on a phone scrolls with the page, never in a box inside it: Findings and the download queue
+  follow the window (`web/src/lib/pageScroll.ts`). The log is the exception, since it follows its own
+  end: it fills the screen between the bars. The actions on ticked rows stay under the top bar.
+- On a touch screen a dialog with more than two text fields opens without focusing the first, so the
+  keyboard does not cover a form nobody has read yet. User names, hosts and addresses are never
+  capitalised, and no hover tint stays on a button or row after a tap.
 - On a touch screen (`pointer: coarse`) a control is at least 40 px high, and 44 px where it is a
   full-size button, field, tab or menu row; a tick box is 22 px, a link that stands by itself
   32 px. Text fields are 16 px there, so iOS does not zoom into them.

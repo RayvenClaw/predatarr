@@ -30,7 +30,7 @@ import {
   QUEUE_CLASS_LABEL,
   QUEUE_NOTE_LABEL,
 } from "../../lib/format";
-import { NARROW, useMediaQuery } from "../../lib/hooks";
+import { PHONE, useMediaQuery } from "../../lib/hooks";
 import s from "./Downloads.module.css";
 import { ActionCard, type Decision } from "./ActionCard";
 import { BulkBar, BulkResult, KindPicker, useBulkDecision } from "./BulkBar";
@@ -197,7 +197,7 @@ const listNames = (insts: Instance[]) => nameList.format(insts.map((i) => i.name
 export function DownloadsPage() {
   const [instance, setInstance] = useInstanceFilter();
   const filter = useQueueFilter();
-  const narrow = useMediaQuery(NARROW);
+  const narrow = useMediaQuery(PHONE);
   const instances = useInstances();
   // An instance that no longer exists (Back, a bookmark) answers empty lists under "The
   // download manager is off", while the select cannot show it. As on History, only a list fetched since

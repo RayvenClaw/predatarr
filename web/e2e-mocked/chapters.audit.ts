@@ -150,6 +150,7 @@ async function press(page: Page, name: string) {
 for (const [size, vp] of [
   ["desktop", { width: 1280, height: 800 }],
   ["phone", { width: 390, height: 844 }],
+  ["small phone", { width: 320, height: 844 }],
 ] as const) {
   test(`chapters ${size}: in the seek bar, named in the control bar, listed from there`, async ({
     page,
@@ -165,6 +166,10 @@ for (const [size, vp] of [
     ];
     await expect.poll(() => seen(page)).toMatchObject({ tracks: 1, mode: "hidden", cues: titles });
     expect((await seen(page)).parts).toEqual(cut);
+    // "Skip intro" lies on no other control: on a phone it covered the Audio button.
+    const skip = (await page.getByRole("button", { name: "Skip intro" }).boundingBox())!;
+    const audio = (await page.getByRole("button", { name: /^Audio/ }).boundingBox())!;
+    expect(audio.y + audio.height <= skip.y || skip.x + skip.width <= audio.x).toBe(true);
     // One control for the chapters, not the old button in the corner as well.
     const button = page.getByRole("button", { name: "Chapters", exact: true });
     await expect(button).toHaveCount(1);
@@ -196,11 +201,11 @@ for (const [size, vp] of [
       inControls: true,
       inside: true,
       level: size === "desktop",
-      above: size === "phone",
+      above: size !== "desktop",
       height: at.gear,
     });
     // The name does not take the seek bar's room.
-    expect(at.seekWidth).toBeGreaterThan(size === "desktop" ? 400 : 120);
+    expect(at.seekWidth).toBeGreaterThan({ desktop: 400, phone: 120, "small phone": 60 }[size]);
 
     // Pointing at the seek bar names the chapter there, as text.
     const slider = page.locator(".media-time-slider");
@@ -240,7 +245,7 @@ for (const [size, vp] of [
       };
     });
     expect(placed).toEqual({
-      sheet: size === "phone",
+      sheet: size !== "desktop",
       inPlayer: size === "desktop",
       onScreen: true,
       clipped: false,

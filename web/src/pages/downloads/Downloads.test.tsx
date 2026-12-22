@@ -7,6 +7,7 @@ import type { QueueAction, QueueEntry } from "../../api/queries";
 import { useNavCounts } from "../../app/navCounts";
 import { connectEvents } from "../../lib/events";
 import { formatDateTime } from "../../lib/format";
+import { PHONE } from "../../lib/hooks";
 import { instance, SETTINGS } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
 import { installEventSource, MockEventSource } from "../../test/mockEventSource";
@@ -1752,7 +1753,7 @@ describe("downloads page", () => {
 
   it("numbers the phone cards from 1, as they have no header row", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(max-width: 639px)",
+      matches: query === PHONE,
       media: query,
       onchange: null,
       addEventListener: () => {},

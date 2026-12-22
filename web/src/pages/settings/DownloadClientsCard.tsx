@@ -223,6 +223,7 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
               {...p}
               className={ui.input}
               spellCheck={false}
+              autoCapitalize="none"
               autoComplete="off"
               placeholder={sab ? "https://sab.lan:8090/sabnzbd" : "https://nzbget.lan:6789"}
               value={draft.url}
@@ -243,6 +244,7 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
                 {...p}
                 className={ui.input}
                 spellCheck={false}
+                autoCapitalize="none"
                 autoComplete="off"
                 placeholder="nzbget"
                 value={draft.username}
@@ -271,6 +273,7 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
               type="password"
               autoComplete="new-password"
               spellCheck={false}
+              autoCapitalize="none"
               placeholder={editing ? "unchanged" : ""}
               value={draft.secret}
               onChange={(ev) => set({ secret: ev.target.value })}
@@ -287,6 +290,7 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
               {...p}
               className={ui.input}
               spellCheck={false}
+              autoCapitalize="none"
               autoComplete="off"
               value={draft.category}
               onChange={(ev) => set({ category: ev.target.value })}

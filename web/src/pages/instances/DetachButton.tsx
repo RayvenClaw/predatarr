@@ -86,7 +86,8 @@ export function DetachButton({ inst }: { inst: Instance }) {
               <ErrorText error={run.error} />
             </>
           )}
-          <div className={ui.actions}>
+          <div className={ui.dialogFooter}>
+            <Button onClick={close}>{done ? "Close" : "Cancel"}</Button>
             {!done && (
               <Button
                 variant="danger"
@@ -97,7 +98,6 @@ export function DetachButton({ inst }: { inst: Instance }) {
                 Detach
               </Button>
             )}
-            <Button onClick={close}>{done ? "Close" : "Cancel"}</Button>
           </div>
         </Dialog>
       )}

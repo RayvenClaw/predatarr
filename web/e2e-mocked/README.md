@@ -27,6 +27,11 @@ another playlist. Its playlists are real and their segments never answer.
 a phone gets each release as a card inside the screen's width with a sort menu, folded indexer
 progress and a button that closes the filters; a desktop keeps the table. Screenshots go to `$SHOTS`.
 
+`mobile.audit.ts` checks what a phone does that a narrow window does not: every page upright and on
+its side (390, 320, 844 and 667 px wide) for sideways overflow, the bottom bar and fields iOS would
+zoom into; Findings and Logs scrolling with the page; dialogs opening without the keyboard.
+`phone.audit.ts` scrolls the menu and the side sheets to their end.
+
 `touch.audit.ts` holds a phone to what a finger needs: on every page a control is at least 40 px
 high on a touch screen, a tick box 22 px and a link that stands by itself 32 px; the bottom bar
 holds the page links and the menu and nothing lies under it; a card's figures stand two to a row.

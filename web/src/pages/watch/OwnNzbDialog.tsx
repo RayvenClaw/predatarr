@@ -159,6 +159,7 @@ export default function OwnNzbDialog({
                 className={ui.input}
                 rows={8}
                 spellCheck={false}
+                autoCapitalize="none"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
               />

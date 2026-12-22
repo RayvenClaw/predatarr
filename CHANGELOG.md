@@ -50,6 +50,10 @@ All notable changes are listed here, newest first. The format follows
 
 ### Changed
 
+- On a phone: the phone layout also when it lies on its side (it had the desktop's sidebar over a
+  third of the screen); Findings and the download queue scroll with the page instead of in a box
+  inside it; a long form opens without the keyboard over it; "Skip intro" no longer covers the
+  player's Audio button; user names and hosts are not capitalised ([spec §9.3](docs/SPEC.md)).
 - Search all NZBs uses most of a wide screen. Its gallery shows one tile per NZB, opens all
   pictures of the upload together, and keeps its frame and buttons the same size for every picture.
 - `predatarr serve` refuses to start twice on one data directory.

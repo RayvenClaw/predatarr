@@ -155,8 +155,10 @@
   cursor: pointer;
 }
 
-.qRow:hover {
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .qRow:hover {
+    background: var(--surface-hover);
+  }
 }
 
 .qRow:focus-visible {
@@ -203,7 +205,12 @@
   overflow-wrap: anywhere;
 }
 
-/* Cards below 640 px */
+/* Cards on a phone. They scroll with the page (lib/pageScroll.ts), not in a box of their own. */
+
+.qScroller.qNarrow {
+  max-height: none;
+  overflow: visible;
+}
 
 .qNarrow .qBody {
   min-width: 0;

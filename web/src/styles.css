@@ -108,13 +108,22 @@
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   :root {
     --topbar-h: calc(var(--control-h) + 2 * var(--sp-2) + 1px + env(safe-area-inset-top, 0px));
     --dock-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
     --pad-x: var(--sp-4);
     /* The page's own side margin (Shell.module.css), for what runs out to the screen's edges. */
     --page-x: var(--sp-3);
+  }
+}
+
+/* A phone on its side has some 340px of height: its top bar scrolls away with the page and the
+   bottom bar is one line (Shell.module.css). */
+@media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  :root {
+    --topbar-h: 0px;
+    --dock-h: calc(2.75rem + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -228,6 +237,8 @@ h3 {
 }
 
 html {
+  /* Tick boxes and radio buttons, wherever they stand; some were the browser's blue. */
+  accent-color: var(--accent);
   scrollbar-gutter: stable;
   scrollbar-color: var(--border-strong) transparent;
   /* A phone turned on its side must not enlarge the text by itself. */
@@ -401,6 +412,14 @@ textarea:focus-visible {
   summary {
     min-height: 2.75rem;
     align-content: center;
+  }
+
+  /* iOS zooms the page into a field with smaller text and leaves it zoomed. Above every class:
+     one field set in a smaller type is enough to do it. */
+  input:not([type="file"]),
+  select,
+  textarea {
+    font-size: max(var(--fs-lg), 16px) !important;
   }
 }
 

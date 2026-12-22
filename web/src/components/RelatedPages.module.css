@@ -22,9 +22,13 @@
 }
 
 /* On a phone the three links make one row; what each answers is in the page's own help. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .answers {
     display: none;
+  }
+
+  .related {
+    margin-block: calc(-1 * var(--sp-2)) 0;
   }
 }
 

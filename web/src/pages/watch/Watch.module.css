@@ -73,7 +73,7 @@
 
 /* A phone: the picture runs from one edge of the screen to the other, as a video app shows it;
    inside the page's margin it gave away 24 of 390 px. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .stage {
     width: auto;
     margin-inline: calc(-1 * var(--page-x));
@@ -81,6 +81,8 @@
 
   .stage .skin {
     border-radius: 0;
+    /* On its side the phone gives the picture all the height above the bottom bar. */
+    max-height: calc(100dvh - var(--dock-h));
   }
 }
 
@@ -401,6 +403,21 @@ dialog .password {
   color: #fff;
   font: inherit;
   cursor: pointer;
+}
+
+/* A phone's player is some 220px high: from there the button lay on the Audio button and took its
+   presses. Between that one and the control bar there is just room for it. */
+@media (max-width: 479px) {
+  .skipBtn {
+    bottom: 3.5rem;
+  }
+}
+
+/* 180px high there is no room between them: beside it. */
+@media (max-width: 359px) {
+  .skipBtn {
+    right: 5rem;
+  }
 }
 
 .skipBtn:hover {

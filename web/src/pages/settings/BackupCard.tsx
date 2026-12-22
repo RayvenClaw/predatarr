@@ -355,6 +355,7 @@ function RestoreSection() {
                       type="password"
                       autoComplete="off"
                       spellCheck={false}
+                      autoCapitalize="none"
                       value={typed[secretKey(n)] ?? ""}
                       onChange={(e) => setTyped((t) => ({ ...t, [secretKey(n)]: e.target.value }))}
                     />

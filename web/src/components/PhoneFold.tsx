@@ -1,10 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
-import { useMediaQuery } from "../lib/hooks";
+import { PHONE, useMediaQuery } from "../lib/hooks";
 import { Button } from "./ui";
 import s from "./PhoneFold.module.css";
-
-/** Under this width the shell shows its phone layout (Shell.module.css, ui.module.css). */
-const PHONE = "(max-width: 767px)";
 
 /**
  * A row of filters that a phone folds behind one button, so a list starts on the first screen

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Link, MemoryRouter, Route, Routes, useNavigate } from "react-router";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { formatCount, formatDateTime } from "../../lib/format";
+import { PHONE } from "../../lib/hooks";
 import { instance, item } from "../../test/fixtures";
 import { apiError, mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -128,7 +129,7 @@ function rowHeights(row = 48) {
 /** A phone-sized screen, where the table shows cards. */
 function narrowScreen() {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 639px)",
+    matches: query === PHONE,
     media: query,
     onchange: null,
     addEventListener: () => {},
@@ -889,11 +890,11 @@ describe("returning to findings", () => {
   }
 
   /** The title in the row at the top of the grid's view, just below its header. */
-  function topRow(g: HTMLElement) {
+  function topRow(g: HTMLElement, scrolled = g.scrollTop) {
     const rows = [...g.querySelectorAll<HTMLElement>('[role="row"][data-index]')];
     const top = rows.find((r) => {
       const y = Number(/translateY\((-?[\d.]+)px\)/.exec(r.style.transform)?.[1]);
-      return y <= g.scrollTop && g.scrollTop < y + r.offsetHeight;
+      return y <= scrolled && scrolled < y + r.offsetHeight;
     });
     return top?.querySelector("a")?.textContent;
   }
@@ -965,15 +966,24 @@ describe("returning to findings", () => {
     server({ "GET /items": { status: 200, body: { items: many, next_cursor: null } } });
     renderWithInstance();
     const before = await grid();
+    // On a phone the page scrolls, not the grid.
+    const scrollPage = (y: number) => {
+      vi.stubGlobal("scrollY", y);
+      fireEvent.scroll(window);
+    };
+    onTestFinished(() => void vi.unstubAllGlobals());
     // The first cards, laid out (and measured) when the list appears, are 200 px each.
-    before.scrollTop = 2000;
-    fireEvent.scroll(before);
-    const top = topRow(before);
+    scrollPage(2000);
+    const top = topRow(before, window.scrollY);
     expect(top).toBe("Movie 11 (2020)");
     fireEvent.click(screen.getByRole("link", { name: "Radarr" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Browser back" }));
+    const back = await screen.findByRole("button", { name: "Browser back" });
+    scrollPage(0);
+    vi.stubGlobal("scrollTo", (to: ScrollToOptions) => scrollPage(to.top ?? 0));
+    fireEvent.click(back);
     const after = await grid();
-    await waitFor(() => expect(topRow(after)).toBe(top));
+    await waitFor(() => expect(topRow(after, window.scrollY)).toBe(top));
+    expect(window.scrollY).toBe(2000);
   });
 });
 

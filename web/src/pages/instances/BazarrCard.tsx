@@ -176,6 +176,7 @@ function BazarrForm({
               inputMode="url"
               autoComplete="off"
               spellCheck={false}
+              autoCapitalize="none"
               maxLength={URL_MAX}
               placeholder="https://bazarr.example.com"
               value={draft.url}

@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { Menu, MenuItem } from "../../components/Menu";
-import { useMediaQuery } from "../../lib/hooks";
+import { PHONE, useMediaQuery } from "../../lib/hooks";
 import { api, unwrap } from "../../api/client";
 import {
   Button,
@@ -177,7 +177,7 @@ function IndexerRow({
 }
 
 export function IndexersPage() {
-  const phone = useMediaQuery("(max-width: 767px)");
+  const phone = useMediaQuery(PHONE);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const list = useIndexers({ poll: true });

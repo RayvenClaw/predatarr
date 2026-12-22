@@ -27,15 +27,11 @@ for (const [name, size] of [
     await page.setViewportSize(size);
     await mount(page);
     await page.goto("/");
-    // On its side the phone is wide enough for the sidebar, which has no menu button.
-    const menu = page.getByRole("button", { name: /Open menu/ });
-    const drawer = size.width < 768 ? page.getByRole("dialog") : page.getByRole("complementary");
-    if (size.width < 768) {
-      await menu.click();
-      await expect(drawer).toBeVisible();
-      // The slide-in has ended once the drawer stands at the left edge.
-      await expect.poll(() => drawer.evaluate((el) => el.getBoundingClientRect().left)).toBe(0);
-    } else await expect(menu).toBeHidden();
+    const drawer = page.getByRole("dialog");
+    await page.getByRole("button", { name: /Open menu/ }).click();
+    await expect(drawer).toBeVisible();
+    // The slide-in has ended once the drawer stands at the left edge.
+    await expect.poll(() => drawer.evaluate((el) => el.getBoundingClientRect().left)).toBe(0);
     await fitsScreen(drawer);
 
     const nav = drawer.getByRole("navigation", { name: "Main" });
@@ -44,20 +40,25 @@ for (const [name, size] of [
     while (await folded.count()) await folded.first().click();
     const last = nav.getByRole("link").last();
     // A swipe up the list, as a thumb does it: the list scrolls, not the page behind.
-    const box = (await nav.boundingBox())!;
+    // On its side the phone is too low for a list between head and account box: the whole menu
+    // scrolls there.
+    const low = size.height < 500;
+    const scroller = low ? drawer : nav;
+    const box = (await scroller.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height - 10);
     await page.mouse.wheel(0, 4000);
     await expect
-      .poll(() => nav.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1))
+      .poll(() => scroller.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1))
       .toBe(true);
-    await expect(last).toBeInViewport();
     // The account box with Sign out stays on screen below the list.
     await expect(drawer.getByRole("button", { name: /sign out/i })).toBeInViewport();
+    if (low) await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
 
     const href = (await last.getAttribute("href"))!;
     await last.click();
     await expect(page).toHaveURL(new RegExp(`${href}$`));
-    if (size.width < 768) await expect(drawer).toBeHidden();
+    await expect(drawer).toBeHidden();
     await page.screenshot({ path: `${process.env.SHOTS ?? "/tmp"}/phone-menu-${size.height}.png` });
   });
 }

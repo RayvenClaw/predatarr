@@ -245,20 +245,20 @@
   justify-self: stretch;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 768px) and (not ((max-height: 500px) and (pointer: coarse))) {
   .filters .filterDone {
     display: none;
   }
 }
 
-@media (min-width: 768px) {
+@media (min-width: 768px) and (not ((max-height: 500px) and (pointer: coarse))) {
   .tools .sortMenu {
     display: none;
   }
 }
 
 /* A narrow page: the buttons share a row, the results' own search box gets the next one. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .tools .refine {
     order: 1;
     flex-basis: 100%;
@@ -755,7 +755,7 @@
 
 /* A narrow page: each release is a card with everything about it in view. A table of a dozen
    columns shows a phone its first one and hides the rest behind a sideways scroll. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .tableScroll {
     overflow: visible;
     max-height: none;
@@ -935,7 +935,7 @@
 /* In the table the flags get room for two or three badges a line: in a cell as narrow as its
    heading they stacked one per line and made their row twice as tall as its title, with the
    column itself scrolled out of view. */
-@media (min-width: 768px) {
+@media (min-width: 768px) and (not ((max-height: 500px) and (pointer: coarse))) {
   .tableScroll .table td.flagsCell:has(.flags) {
     min-width: 15rem;
   }

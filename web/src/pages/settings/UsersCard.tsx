@@ -92,6 +92,8 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
                 {...p}
                 data-autofocus
                 className={ui.input}
+                autoCapitalize="none"
+                spellCheck={false}
                 maxLength={64}
                 value={name}
                 onChange={(e) => setName(e.target.value)}

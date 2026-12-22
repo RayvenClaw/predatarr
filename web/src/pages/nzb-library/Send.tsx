@@ -117,6 +117,7 @@ export function SendDialog({
                 {...p}
                 className={ui.input}
                 spellCheck={false}
+                autoCapitalize="none"
                 value={origin}
                 disabled={run.isPending || done}
                 onChange={(e) => setOrigin(e.target.value)}

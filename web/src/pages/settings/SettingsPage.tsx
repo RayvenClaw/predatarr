@@ -131,6 +131,8 @@ function PasswordCard({ username }: { username: string }) {
           type="text"
           name="username"
           autoComplete="username"
+          autoCapitalize="none"
+          spellCheck={false}
           value={username}
           readOnly
           hidden

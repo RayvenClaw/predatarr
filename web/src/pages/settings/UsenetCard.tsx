@@ -254,6 +254,7 @@ function ProviderModal({
                 className={ui.input}
                 autoComplete="off"
                 spellCheck={false}
+                autoCapitalize="none"
                 placeholder="news.example.com"
                 value={draft.host}
                 onChange={(ev) => set({ host: ev.target.value })}
@@ -279,6 +280,7 @@ function ProviderModal({
               className={ui.input}
               autoComplete="off"
               spellCheck={false}
+              autoCapitalize="none"
               value={draft.username}
               onChange={(ev) => set({ username: ev.target.value })}
             />
@@ -359,6 +361,7 @@ function ProviderModal({
               {...p}
               className={`${ui.input} ${s.pem}`}
               spellCheck={false}
+              autoCapitalize="none"
               value={draft.ca}
               onChange={(ev) => set({ ca: ev.target.value, removeCa: false })}
             />

@@ -311,6 +311,7 @@ export function LanguagePicker({
           aria-invalid={invalid || undefined}
           autoComplete="off"
           spellCheck={false}
+          autoCapitalize="none"
           disabled={full}
           placeholder={full ? `Maximum of ${max} reached` : "Type to search…"}
           value={query}

@@ -85,6 +85,7 @@ export function ImportPage() {
                   inputMode="url"
                   autoComplete="off"
                   spellCheck={false}
+                  autoCapitalize="none"
                   placeholder="http://prowlarr:9696"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
@@ -104,6 +105,7 @@ export function ImportPage() {
                   type="password"
                   autoComplete="new-password"
                   spellCheck={false}
+                  autoCapitalize="none"
                   value={key}
                   onChange={(e) => setKey(e.target.value)}
                 />

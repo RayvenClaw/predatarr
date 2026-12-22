@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PHONE } from "../lib/hooks";
 
 // Rules jsdom never applies (media queries, flex layout), checked in the stylesheets instead.
 // Vitest blanks CSS imports and the project has no Node types, so read them from disk.
@@ -202,23 +203,17 @@ describe("sticky save bars", () => {
 });
 
 describe("fields on touch screens", () => {
-  it("are 16px, so iOS does not zoom into them, the compact toolbar ones too", () => {
-    const at = ui.indexOf("@media (pointer: coarse) {");
-    const [selectors = "", body = ""] = block(ui, "@media (pointer: coarse)").split("{");
-    expect(selectors.split(",").map((sel) => sel.trim())).toEqual(
-      expect.arrayContaining([
-        ".input",
-        ".select",
-        ".toolbar .input",
-        ".toolbar .select",
-        ".inline select",
-      ]),
-    );
-    expect(body).toContain("font-size: 1rem;");
-    // As specific as the compact rules, so it wins only by coming after them.
-    for (const compact of [".toolbar .input,", ".inline select {"]) {
-      expect(ui.indexOf(compact)).toBeLessThan(at);
-    }
+  it("are 16px whatever their class says, so iOS does not zoom into them", () => {
+    const global = fs.readFileSync("src/styles.css", "utf8");
+    const rule = block(global, '  input:not([type="file"]),\n  select,\n  textarea');
+    expect(rule).toContain("font-size: max(var(--fs-lg), 16px) !important;");
+    const at = global.indexOf('  input:not([type="file"]),');
+    expect(
+      global
+        .slice(0, at)
+        .match(/@media[^{]*/g)
+        ?.at(-1),
+    ).toContain("(pointer: coarse)");
   });
 
   it("are 16px in the language picker too, whose search field is a plain input", () => {
@@ -233,7 +228,7 @@ describe("fields on touch screens", () => {
 describe("paint cost", () => {
   it("keeps the phone's sticky top bar opaque instead of blurring the page under every frame", () => {
     const shell = fs.readFileSync("src/app/Shell.module.css", "utf8");
-    const bar = block(block(shell, "@media (max-width: 767px)"), ".topbar");
+    const bar = block(block(shell, `@media ${PHONE}`), ".topbar");
     expect(bar).not.toContain("backdrop-filter");
     expect(bar).toContain("background: var(--surface);");
   });

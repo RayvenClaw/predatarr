@@ -29,9 +29,11 @@
   background: var(--surface-hover);
 }
 
-.button:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--surface-hover);
-  border-color: color-mix(in srgb, var(--border-strong) 70%, var(--text-muted));
+@media (hover: hover) {
+  .button:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--surface-hover);
+    border-color: color-mix(in srgb, var(--border-strong) 70%, var(--text-muted));
+  }
 }
 
 .button:is(:disabled, [aria-disabled="true"]) {
@@ -47,9 +49,11 @@
   box-shadow: none;
 }
 
-.primary:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+@media (hover: hover) {
+  .primary:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
 }
 
 .danger {
@@ -57,9 +61,11 @@
   color: var(--danger);
 }
 
-.danger:hover:not(:disabled, [aria-disabled="true"]) {
-  background: var(--danger-bg);
-  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong));
+@media (hover: hover) {
+  .danger:hover:not(:disabled, [aria-disabled="true"]) {
+    background: var(--danger-bg);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong));
+  }
 }
 
 /* A disabled main or danger action drops its colour instead of fading it: the faded accent left
@@ -87,8 +93,10 @@
   color: var(--accent-text);
 }
 
-.ghost:hover:not(:disabled, [aria-disabled="true"]) {
-  border-color: transparent;
+@media (hover: hover) {
+  .ghost:hover:not(:disabled, [aria-disabled="true"]) {
+    border-color: transparent;
+  }
 }
 
 .sm {
@@ -585,6 +593,7 @@ textarea.input {
   box-shadow: var(--shadow-lg);
   padding: var(--pad-x);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-4);
 }
 
@@ -609,6 +618,9 @@ textarea.input {
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
+  /* An installed app draws to the screen's edges: its ✕ stays clear of the notch. */
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) 0;
 }
 
 .dialogHeader {
@@ -616,6 +628,12 @@ textarea.input {
   justify-content: space-between;
   align-items: flex-start;
   gap: var(--sp-3);
+}
+
+/* A release name has no space to break at: it wraps anywhere rather than push the ✕ out. */
+.dialogHeader > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .dialogDescription {
@@ -648,7 +666,7 @@ textarea.input {
 
 /* A phone: a form longer than the screen keeps its buttons at the dialog's lower edge, in reach
    without scrolling to the end of it. The row covers the dialog's own padding there. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
   .dialog:has(> .dialogFooter) {
     padding-bottom: 0;
   }
@@ -708,8 +726,10 @@ textarea.input {
   }
 }
 
-.table tbody tr:hover > * {
-  background: color-mix(in srgb, var(--surface-hover) 55%, transparent);
+@media (hover: hover) {
+  .table tbody tr:hover > * {
+    background: color-mix(in srgb, var(--surface-hover) 55%, transparent);
+  }
 }
 
 /* A row's heading is a value of that row: the size and spacing of its cells, not of the
@@ -779,6 +799,8 @@ textarea.input {
   .tableCards td {
     padding: 0.15rem 0;
     border-bottom: 0;
+    /* A date kept on one line for its column ran past a 320 px card. */
+    white-space: normal;
   }
 
   .tableCards tbody th {
@@ -1108,16 +1130,6 @@ textarea.input {
 }
 
 /* iOS zooms the page into any focused field under 16px and stays zoomed; touch screens get 16px. */
-@media (pointer: coarse) {
-  .input,
-  .select,
-  .toolbar .input,
-  .toolbar .select,
-  .inline select {
-    font-size: 1rem;
-  }
-}
-
 /* Touch screens: what a finger presses is 44px high (40px for the compact controls, through
    --control-h in styles.css) and a tick box is large enough to hit beside its label. */
 @media (pointer: coarse) {
@@ -1288,7 +1300,7 @@ textarea.input {
 }
 
 /* Wrapped, a phone's sticky rows would take half the screen: one row it scrolls instead. */
-@media (max-width: 639px) {
+@media (max-width: 639px), (max-height: 500px) and (pointer: coarse) {
   .sectionNav {
     flex-wrap: nowrap;
     overflow-x: auto;

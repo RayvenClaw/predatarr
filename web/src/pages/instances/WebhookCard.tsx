@@ -179,6 +179,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
                   inputMode="url"
                   autoComplete="off"
                   spellCheck={false}
+                  autoCapitalize="none"
                   maxLength={URL_MAX + 1}
                   value={address ?? data.address ?? ""}
                   onChange={(e) => setAddress(e.target.value)}

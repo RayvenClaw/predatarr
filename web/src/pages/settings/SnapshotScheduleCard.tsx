@@ -144,6 +144,7 @@ function ScheduleForm({ current }: { current: Schedule }) {
               className={`${ui.input} ${s.mono}`}
               maxLength={CRON_MAX}
               spellCheck={false}
+              autoCapitalize="none"
               autoComplete="off"
               value={draft.cron}
               onChange={(e) => edit({ cron: e.target.value })}
@@ -164,6 +165,7 @@ function ScheduleForm({ current }: { current: Schedule }) {
               {...p}
               className={ui.input}
               spellCheck={false}
+              autoCapitalize="none"
               autoComplete="off"
               value={draft.offset}
               onChange={(e) => edit({ offset: e.target.value })}

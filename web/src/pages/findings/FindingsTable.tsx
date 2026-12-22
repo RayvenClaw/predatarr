@@ -27,6 +27,7 @@ import { StatusChips } from "../../components/StatusChips";
 import { Button, Chip, cx, ErrorText, Lang, RelTime, Spinner } from "../../components/ui";
 import { HuntStateChip } from "../../components/HuntChips";
 import { itemTitle, plural } from "../../lib/format";
+import { PAGE_BARS, pageScroll, usePageTop } from "../../lib/pageScroll";
 import s from "./Findings.module.css";
 
 /** Loaded when a grouped list first shows a header: most lists never group. */
@@ -452,10 +453,14 @@ export function FindingsTable({
   const headRef = useRef<HTMLDivElement>(null);
   // The sticky header sits in the scroller above the rows. The virtualizer counts it in, as a
   // scroll margin, so a row it scrolls to (arrow keys) lands wholly in view below the header.
-  const [head, setHead] = useState(0);
+  const [headHeight, setHead] = useState(0);
   useLayoutEffect(() => {
     setHead(headRef.current?.offsetHeight ?? 0);
   }, [narrow]);
+  // On a phone the rows are part of the page, and the margin is all of the page above them.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const pageTop = usePageTop(bodyRef, narrow);
+  const head = narrow ? pageTop : headHeight;
 
   const activeIndex = useMemo(() => {
     const found = active.key === null ? -1 : entries.findIndex((e) => e.key === active.key);
@@ -489,10 +494,13 @@ export function FindingsTable({
     overscan: OVERSCAN,
     rangeExtractor,
     initialRect: { width: 1024, height: 800 },
-    initialOffset: saved?.offset ?? 0,
+    // The page keeps its place under a new filter; a box starts at its top.
+    initialOffset: () => saved?.offset ?? (narrow ? window.scrollY : 0),
     initialMeasurementsCache: saved?.sizes ?? [],
     scrollMargin: head,
-    scrollPaddingStart: head,
+    scrollPaddingStart: narrow ? PAGE_BARS : head,
+    scrollPaddingEnd: narrow ? PAGE_BARS : 0,
+    ...(narrow && pageScroll),
   });
   const virtualItems = virtualizer.getVirtualItems();
   useEffect(
@@ -522,7 +530,9 @@ export function FindingsTable({
   const tabStop = virtualItems.some((v) => v.index === activeIndex)
     ? activeIndex
     : (virtualItems.find(
-        (v) => v.start >= (virtualizer.scrollOffset ?? 0) + head && entries[v.index],
+        (v) =>
+          v.start >= (virtualizer.scrollOffset ?? 0) + (narrow ? PAGE_BARS : head) &&
+          entries[v.index],
       )?.index ?? activeIndex);
 
   useImperativeHandle(ref, () => ({ focusRow: () => tabStopRow(scrollRef.current)?.focus() }), []);
@@ -623,7 +633,12 @@ export function FindingsTable({
     if (target.closest("dialog")) return;
     if (entry.type !== "item" && target.closest("button") && (e.key === "Enter" || e.key === " "))
       return;
-    const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 480) / 48) - 1);
+    const page = Math.max(
+      1,
+      Math.floor(
+        narrow ? window.innerHeight / 128 : (scrollRef.current?.clientHeight ?? 480) / 48,
+      ) - 1,
+    );
     switch (e.key) {
       case "ArrowDown":
         go(index + 1);
@@ -711,7 +726,7 @@ export function FindingsTable({
           )}
         </div>
       )}
-      <div className={s.body} style={{ height: virtualizer.getTotalSize() }}>
+      <div ref={bodyRef} className={s.body} style={{ height: virtualizer.getTotalSize() }}>
         {virtualItems.map((vi) => {
           const entry = entries[vi.index];
           const common = {

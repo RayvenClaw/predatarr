@@ -1,5 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PHONE } from "../../lib/hooks";
 import { indexer } from "../../test/fixtures";
 import { mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
@@ -9,7 +10,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function phoneScreen() {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 767px)",
+    matches: query === PHONE,
     media: query,
     onchange: null,
     addEventListener: () => {},

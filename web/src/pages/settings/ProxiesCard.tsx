@@ -159,6 +159,7 @@ function VpnConfig({
             {...p}
             className={`${ui.input} ${s.pem}`}
             spellCheck={false}
+            autoCapitalize="none"
             autoComplete="off"
             value={value}
             onChange={(ev) => onChange(ev.target.value)}
@@ -336,6 +337,7 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
                   className={ui.input}
                   autoComplete="off"
                   spellCheck={false}
+                  autoCapitalize="none"
                   placeholder="proxy.example.com"
                   value={draft.host}
                   onChange={(ev) => set({ host: ev.target.value })}
@@ -364,6 +366,7 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
                   className={ui.input}
                   autoComplete="off"
                   spellCheck={false}
+                  autoCapitalize="none"
                   value={draft.username}
                   onChange={(ev) => set({ username: ev.target.value })}
                 />

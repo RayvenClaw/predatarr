@@ -11,6 +11,7 @@ import {
   QUEUE_CLASS_LABEL,
   QUEUE_NOTE_LABEL,
 } from "../../lib/format";
+import { PAGE_BARS, pageScroll, usePageTop } from "../../lib/pageScroll";
 import s from "./Downloads.module.css";
 import { EntryActions } from "./EntryActions";
 
@@ -159,11 +160,15 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
   const headRef = useRef<HTMLDivElement>(null);
   // The sticky header sits in the scroller above the rows. The virtualizer counts it in, as a
   // scroll margin, so a row it scrolls to (arrow keys) lands wholly in view below the header.
-  const [head, setHead] = useState(0);
+  const [headHeight, setHead] = useState(0);
   useLayoutEffect(() => {
     setHead(headRef.current?.offsetHeight ?? 0);
   }, [narrow]);
-  // The cards below 640 px have no header row, so the rows count from 1 there.
+  // On a phone the rows are part of the page, and the margin is all of the page above them.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const pageTop = usePageTop(bodyRef, narrow);
+  const head = narrow ? pageTop : headHeight;
+  // A phone's cards have no header row, so the rows count from 1 there.
   const headRows = narrow ? 0 : 1;
 
   const count = entries.length;
@@ -197,7 +202,9 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
     rangeExtractor,
     initialRect: { width: 1024, height: 800 },
     scrollMargin: head,
-    scrollPaddingStart: head,
+    scrollPaddingStart: narrow ? PAGE_BARS : head,
+    scrollPaddingEnd: narrow ? PAGE_BARS : 0,
+    ...(narrow && pageScroll),
   });
   const virtualItems = virtualizer.getVirtualItems();
 
@@ -238,7 +245,12 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
       target.closest("a, button, input, select, textarea")
     )
       return;
-    const page = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? 480) / 48) - 1);
+    const page = Math.max(
+      1,
+      Math.floor(
+        narrow ? window.innerHeight / 128 : (scrollRef.current?.clientHeight ?? 480) / 48,
+      ) - 1,
+    );
     switch (ev.key) {
       case "ArrowDown":
         go(activeIndex + 1);
@@ -299,7 +311,7 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
           </div>
         </div>
       )}
-      <div className={s.qBody} style={{ height: virtualizer.getTotalSize() }}>
+      <div ref={bodyRef} className={s.qBody} style={{ height: virtualizer.getTotalSize() }}>
         {virtualItems.map((vi) => {
           const e = entries[vi.index];
           if (!e) return null;

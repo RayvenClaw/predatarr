@@ -236,6 +236,7 @@ function Palette({ onDone }: { onDone: () => void }) {
         placeholder="Go to a page, instance, target or title, or search findings…"
         autoComplete="off"
         spellCheck={false}
+        autoCapitalize="none"
         maxLength={200}
         value={query}
         onChange={(e) => {

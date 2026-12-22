@@ -4,6 +4,7 @@ import { lazy, Suspense } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
+import { PHONE } from "../lib/hooks";
 import { saveTheme } from "../lib/theme";
 import { apiError, mockApi } from "../test/mockApi";
 import { installEventSource, MockEventSource } from "../test/mockEventSource";
@@ -17,7 +18,7 @@ const ME = { kind: "user", name: "admin" };
 /** A phone-sized screen, where the shell shows its bottom bar instead of the sidebar. */
 function phoneScreen() {
   vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: query === "(max-width: 767px)",
+    matches: query === PHONE,
     media: query,
     onchange: null,
     addEventListener: () => {},

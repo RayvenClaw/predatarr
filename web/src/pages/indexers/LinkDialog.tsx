@@ -203,6 +203,7 @@ function LinkForm({
             className={ui.input}
             autoComplete="off"
             spellCheck={false}
+            autoCapitalize="none"
             value={tagText}
             onChange={(e) => setTagText(e.target.value)}
           />

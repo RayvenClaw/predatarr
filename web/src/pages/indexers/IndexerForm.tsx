@@ -351,6 +351,7 @@ export function IndexerForm({
               inputMode="url"
               autoComplete="off"
               spellCheck={false}
+              autoCapitalize="none"
               maxLength={URL_MAX}
               placeholder="https://indexer.example.com"
               value={draft.url}
@@ -366,6 +367,7 @@ export function IndexerForm({
                 className={ui.input}
                 autoComplete="off"
                 spellCheck={false}
+                autoCapitalize="none"
                 value={draft.apiPath}
                 onChange={(e) => set({ apiPath: e.target.value })}
               />
@@ -388,6 +390,7 @@ export function IndexerForm({
                 type="password"
                 autoComplete="new-password"
                 spellCheck={false}
+                autoCapitalize="none"
                 maxLength={KEY_MAX}
                 value={draft.key}
                 onChange={(e) => set({ key: e.target.value })}

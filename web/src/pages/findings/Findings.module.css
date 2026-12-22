@@ -170,8 +170,10 @@
   cursor: pointer;
 }
 
-.row:hover {
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .row:hover {
+    background: var(--surface-hover);
+  }
 }
 
 .row:focus-visible,
@@ -622,11 +624,6 @@
     display: none;
   }
 
-  /* Under the filters a phone has little height left; the cards still get most of a screen. */
-  .tableCard {
-    min-height: 70dvh;
-  }
-
   /* The three views fit a 390 px phone without cutting the last one. */
   .view {
     padding-inline: var(--sp-2);
@@ -645,6 +642,48 @@
   .drawerHead {
     padding-left: var(--sp-4);
     padding-right: var(--sp-4);
+  }
+}
+
+/* A phone: the cards scroll with the page, whose window the list follows (lib/pageScroll.ts). A box
+   that scrolls inside the page caught the finger and kept half the screen for the filters. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  .tableCard {
+    flex: none;
+    min-height: 12rem;
+  }
+
+  .scroller.narrow {
+    overflow: visible;
+  }
+
+  .cardHead {
+    position: static;
+  }
+
+  /* What to do with the ticked cards stays in reach while more are ticked further down. */
+  .bulk {
+    position: sticky;
+    top: var(--topbar-h);
+    z-index: 3;
+    gap: var(--sp-1);
+  }
+
+  /* Two lines, not a third of the screen: the count, and the actions in one row that swipes. */
+  .bulkActions {
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .bulkActions > * {
+    flex: none;
+  }
+
+  .bulkActions + span {
+    display: none;
   }
 }
 

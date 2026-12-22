@@ -9,6 +9,7 @@ import {
   plural,
 } from "../../lib/format";
 import { Stepper } from "../../components/Stepper";
+import { PHONE } from "../../lib/hooks";
 import { audioLabel, videoFamily } from "./codec";
 import { containerName, packingText, stepsOf, stuckNote, type Browser } from "./steps";
 import type { StreamInfo } from "./stream";
@@ -58,7 +59,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export function StreamDetails({ info }: { info: StreamInfo }) {
   // Open on a wide screen. On a phone its twenty lines would push the page's controls a screen
   // down, so it starts folded there; after that the viewer's own toggling stands.
-  const [open] = useState(() => !window.matchMedia("(max-width: 767px)").matches);
+  const [open] = useState(() => !window.matchMedia(PHONE).matches);
   const p = info.progress;
   const r = info.ready;
   if (!p.nzb && !p.file && p.providers.length === 0) return null;

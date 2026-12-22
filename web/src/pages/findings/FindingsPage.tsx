@@ -38,6 +38,7 @@ import {
   Skeleton,
   Skeletons,
   PageHeader,
+  trackScrollCue,
   ui,
 } from "../../components/ui";
 import {
@@ -51,7 +52,7 @@ import {
   plural,
 } from "../../lib/format";
 import { liveStaleTime } from "../../lib/events";
-import { NARROW, useMediaQuery } from "../../lib/hooks";
+import { PHONE, useMediaQuery } from "../../lib/hooks";
 import {
   bulkCheckText,
   HUNT_CONFIRM_OVER,
@@ -408,7 +409,7 @@ function BulkBar({ ids, onClear }: { ids: number[]; onClear: () => void }) {
       {ids.length > 0 && (
         <div className={s.bulk} role="region" aria-label="Bulk actions">
           <strong>{formatCount(ids.length)} selected</strong>
-          <div className={ui.actions}>
+          <div className={cx(ui.actions, s.bulkActions)} ref={trackScrollCue}>
             <Button
               size="sm"
               variant="primary"
@@ -566,7 +567,7 @@ function QuickViews({
     return keys.reduce((n, k) => n + (counts[k] ?? 0), 0);
   };
   return (
-    <div className={s.views} role="group" aria-label="Quick views">
+    <div className={s.views} role="group" aria-label="Quick views" ref={trackScrollCue}>
       {VIEWS.map((v) => {
         const n = count(v);
         return (
@@ -591,7 +592,7 @@ export function FindingsPage() {
   const filters = useMemo(() => parseFilters(params), [params]);
   const query = useMemo(() => toQuery(filters), [filters]);
   const queryKey = JSON.stringify(query);
-  const narrow = useMediaQuery(NARROW);
+  const narrow = useMediaQuery(PHONE);
   const instances = useInstances();
   const itemParam = Number(params.get("item"));
   const openItem = Number.isSafeInteger(itemParam) && itemParam > 0 ? itemParam : null;

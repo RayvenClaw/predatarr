@@ -267,6 +267,7 @@ function ChannelModal({ editing, onClose }: { editing: Channel | undefined; onCl
           type={extra.type ?? "text"}
           autoComplete={extra.type === "password" ? "new-password" : "off"}
           spellCheck={false}
+          autoCapitalize="none"
           placeholder={extra.placeholder ?? (editing ? "unchanged" : "")}
           value={draft[key]}
           onChange={(ev) => set({ [key]: ev.target.value })}
@@ -416,6 +417,7 @@ function ChannelModal({ editing, onClose }: { editing: Channel | undefined; onCl
                   className={ui.input}
                   rows={3}
                   spellCheck={false}
+                  autoCapitalize="none"
                   placeholder={editing ? "unchanged" : "me@example.com"}
                   value={draft.to}
                   onChange={(ev) => set({ to: ev.target.value })}
