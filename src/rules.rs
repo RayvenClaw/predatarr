@@ -485,6 +485,32 @@ pub struct FileEvidence {
 }
 
 impl FileEvidence {
+    /// Audio of which the file does not say the language: a track without a tag that names one, or
+    /// no tag on any track (the *arr then reports none).
+    pub fn untagged_audio(&self) -> bool {
+        self.audio.as_ref().is_some_and(|a| a.is_empty() || a.iter().any(|t| t.lang.is_none() || t.declared))
+    }
+
+    /// Take `lang` as the language of the untagged audio, or with `None` go back to what the file
+    /// says. Tracks with a tag are never touched, nor is a file without mediaInfo.
+    pub fn declare_audio(&mut self, lang: Option<Lang>) {
+        let Some(tracks) = &mut self.audio else { return };
+        tracks.retain_mut(|t| {
+            if t.declared {
+                (t.lang, t.declared) = (None, false);
+                return !t.raw.is_empty();
+            }
+            true
+        });
+        let Some(lang) = lang else { return };
+        if tracks.is_empty() {
+            tracks.push(Track { raw: String::new(), lang: None, declared: false });
+        }
+        for t in tracks.iter_mut().filter(|t| t.lang.is_none()) {
+            (t.lang, t.declared) = (Some(lang), true);
+        }
+    }
+
     pub fn audio_langs(&self) -> Vec<Lang> {
         langs_of(self.audio.iter().flatten())
     }
@@ -1444,6 +1470,29 @@ mod tests {
             serde_json::to_value(&t).unwrap()["accept"][0]["audio"]["any_of"],
             serde_json::json!(["deu", "$original"])
         );
+    }
+
+    #[test]
+    fn declared_audio_fills_in_only_what_the_file_does_not_say() {
+        let with = |tags: &str| FileEvidence { audio: Some(parse_track_list(tags)), ..FileEvidence::default() };
+        for (tags, untagged, declared) in
+            [("", true, vec!["deu"]), ("jpn/und", true, vec!["deu", "jpn"]), ("jpn", false, vec!["jpn"])]
+        {
+            let plain = with(tags);
+            assert_eq!(plain.untagged_audio(), untagged, "{tags}");
+            let mut f = plain.clone();
+            f.declare_audio(Some(lang("deu")));
+            f.declare_audio(Some(lang("deu")));
+            assert_eq!(f.audio_langs(), declared.iter().map(|l| lang(l)).collect::<Vec<_>>(), "{tags}");
+            assert_eq!(f.untagged_audio(), untagged, "still offered for a change");
+            let stored: FileEvidence = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
+            assert_eq!(stored, f);
+            f.declare_audio(None);
+            assert_eq!(f, plain, "undone");
+        }
+        let mut unread = FileEvidence::default();
+        unread.declare_audio(Some(lang("deu")));
+        assert_eq!(unread.audio, None, "without mediaInfo nothing is known, so nothing is filled in");
     }
 
     #[test]

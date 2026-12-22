@@ -251,7 +251,11 @@ impl MediaFile {
             release_langs: self
                 .languages
                 .iter()
-                .map(|l| Track { raw: l.name.chars().take(32).collect(), lang: lang::Lang::parse(&l.name) })
+                .map(|l| Track {
+                    raw: l.name.chars().take(32).collect(),
+                    lang: lang::Lang::parse(&l.name),
+                    declared: false,
+                })
                 .collect(),
             quality: QualityInfo {
                 name: self.quality.quality.name.clone(),
@@ -1061,7 +1065,7 @@ impl QueueRecord {
             .map(|n| {
                 let raw: String = n.chars().take(32).collect();
                 let lang = lang::Lang::parse(&raw);
-                Track { raw, lang }
+                Track { raw, lang, declared: false }
             })
             .collect();
         Some(FileEvidence {
@@ -1224,7 +1228,7 @@ impl ManualImportFile {
                 .into_iter()
                 .map(|raw| {
                     let lang = lang::Lang::parse(&raw);
-                    Track { raw, lang }
+                    Track { raw, lang, declared: false }
                 })
                 .collect(),
             quality: QualityInfo {
@@ -1306,7 +1310,7 @@ impl Release {
                 .into_iter()
                 .map(|raw| {
                     let lang = lang::Lang::parse(&raw);
-                    Track { raw, lang }
+                    Track { raw, lang, declared: false }
                 })
                 .collect(),
             quality: QualityInfo {

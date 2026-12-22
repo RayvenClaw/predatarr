@@ -76,6 +76,8 @@ pub struct NewHunt<'a> {
     /// Automatically picked upgrade items searched (the History chart; the
     /// daily_upgrade_cap counts real upgrades, see `outcomes::upgrades_since`).
     pub upgrade_items: i64,
+    /// Search units among `search_units` spent on long shots (SPEC §5.2.1).
+    pub long_shots: i64,
 }
 
 /// Step 1 of a crash-safe dispatch: record the hunt as `dispatching` and mark
@@ -84,8 +86,8 @@ pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i6
     let mut tx = super::begin_write(db).await?;
     let id = sqlx::query(
         "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, series_arr_id, season, search_units, state,
-                           created_at, upgrade_items)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'dispatching', ?, ?)",
+                           created_at, upgrade_items, long_shots)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'dispatching', ?, ?, ?)",
     )
     .bind(h.instance_id)
     .bind(h.command)
@@ -96,6 +98,7 @@ pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i6
     .bind(h.search_units)
     .bind(now)
     .bind(h.upgrade_items)
+    .bind(h.long_shots)
     .execute(&mut *tx)
     .await?
     .last_insert_rowid();
@@ -318,6 +321,42 @@ pub async fn units_since(db: &SqlitePool, instance_id: i64, since: i64) -> Resul
     .await
 }
 
+/// The automatic search units since `since`, and how many of them went to long shots.
+pub async fn long_shots_since(db: &SqlitePool, instance_id: i64, since: i64) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "SELECT COALESCE(SUM(search_units), 0), COALESCE(SUM(long_shots), 0) FROM hunt
+         WHERE instance_id = ? AND created_at > ? AND trigger = 'auto' AND state <> 'dispatch_failed'",
+    )
+    .bind(instance_id)
+    .bind(since)
+    .fetch_one(db)
+    .await
+}
+
+/// What past searches for upgrades brought, per season or movie: outcomes still open, and those
+/// that ended since `since` (one a rule change ended says nothing about its searches' luck, but
+/// they were made and brought nothing).
+pub async fn chance_rows(
+    db: &SqlitePool,
+    instance_id: i64,
+    since: i64,
+) -> Result<Vec<crate::hunt::chance::ChanceRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.series_arr_id, i.season, CASE WHEN i.kind = 'movie' THEN i.id END AS item_id, o.target_id,
+                i.original_lang, COUNT(*) AS items, SUM(o.searches) AS searches,
+                SUM(o.fixed_by IS 'hunt') AS fixes
+         FROM item_outcome o JOIN item i ON i.id = o.item_id
+         WHERE o.instance_id = ?1 AND (o.closed_at IS NULL OR o.closed_at >= ?2) AND (o.kinds & ?3) = 0
+           AND o.searches > 0
+         GROUP BY 1, 2, 3, 4, 5",
+    )
+    .bind(instance_id)
+    .bind(since)
+    .bind(i64::from(crate::rules::kinds::MISSING))
+    .fetch_all(db)
+    .await
+}
+
 /// An item the hunt engine may search for.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Candidate {
@@ -336,11 +375,12 @@ pub struct Candidate {
     pub target_id: Option<i64>,
     /// `season` on a queued item: its season is searched as a whole (Findings group hunt).
     pub queued_scope: Option<String>,
+    pub original_lang: Option<String>,
 }
 
 const CANDIDATE_SELECT: &str = "SELECT i.id AS item_id, i.kind, i.arr_id, i.series_arr_id, i.season, f.kinds, \
     i.added_at, h.last_searched_at, COALESCE(h.state, 'idle') AS hunt_state, i.quality_profile_id, i.file_json, f.target_id, \
-    h.queued_scope \
+    h.queued_scope, i.original_lang \
     FROM item i JOIN finding f ON f.item_id = i.id LEFT JOIN item_hunt h ON h.item_id = i.id \
     WHERE i.instance_id = ";
 

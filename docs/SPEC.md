@@ -254,6 +254,22 @@ and kept across every sync.
     undoes it. Audited; the instance is evaluated again. `GET /items/{id}` shows `waiver` (also in
     the AI API).
 
+### 4.4.1 The language of untagged audio
+
+Some releases carry no language tag on their audio, so a German file reads as no language at all: the
+finding stays open and the hunt fetches the same kind of file until it is an upgrade loop. A person can
+say once, for a movie, a series or one season, which language such audio is
+(`PUT /items/{id}/audio-language`, `{"language": "deu", "scope": "title" | "season"}`; `null` undoes it).
+
+- Table `title_audio` (0130). A season's own language wins over the series'.
+- It fills in only what the file does not say: a track without a usable tag, or a file on which no track
+  has one. A tagged track keeps its tag, also a wrong one, and a file without mediaInfo stays unknown.
+- The sync lays it over the stored evidence (`item.file_json`, the track marked `declared`), so the
+  evaluation, Findings' language filters, the release filter and queue automation all judge by it, for
+  files that arrive later too. Nothing is written to the *arr or the file.
+- What it settles counts as a rule change in the outcomes (§7.10), not as a fix.
+- In the configuration export as `audio_languages` per instance.
+
 ### 4.5 Ignoring a whole series
 
 Ignore is per item (`item_hunt.ignored_until`, SPEC §5.4). A series can be ignored as a whole,
@@ -336,6 +352,7 @@ to SSE.
   episodes don't count) whose finding is `ok`, in whole tenths rounded down: a series at 80 % goes
   before one at 50 %, and series in the same tenth fall through to expected gain. A fresh release
   check that found a grabbable fix (§6.4) still goes first. Radarr ignores the setting.
+- **By chance of success:** see §5.2.1; it comes before the two rankings around this line.
 - **Upgrades, biggest improvement first:** upgrade candidates are then ranked by expected gain,
   compared in this order: resolution steps up to the quality profile's cutoff (480 → 576 → 720 →
   1080 → 2160), then custom-format score still to gain (`cutoffFormatScore` − the file's score),
@@ -367,6 +384,30 @@ to SSE.
   searches that costs) and then queues the not-ignored violating or missing episodes as
   `queued_scope = season`: the cycle sends one `SeasonSearch` per season, one search unit each, however many
   episodes it covers. The limits and the schedule apply as for any manual hunt.
+
+### 5.2.1 Chance of success
+
+Which upgrades a search is likely to fix is learned from the hunt's own past (`src/hunt/chance.rs`,
+`hunt_by_chance`, on by default). Ranking by gain alone spends most searches where they never work: one
+target can take most of a month's searches for few of the fixes.
+
+- **Evidence:** the outcomes of §7.10 for upgrades, open or closed in the last 180 days. Each search of
+  an item is a try, each outcome a hunt fixed a success. Missing items are not ranked this way.
+- **Estimate:** a season's own rate, pulled towards the rate of the rest of its series, which is pulled
+  towards that of all titles with the same target and original language, which is pulled towards the
+  instance's average. A movie goes by itself, then its target and language. The wider group weighs as
+  much as 20 tries, or 2 per item of the narrower one, so one empty season search does not condemn a
+  season. Under 200 tries or 5 fixes on the instance nothing is judged and the order is as before.
+- **Order:** the estimate is compared with the average in steps of a factor of two, ahead of "mostly done
+  series first" and the expected gain, which decide within a step. A grabbable fix found by a release
+  check still goes first of all.
+- **Long shots:** an upgrade less than half as likely as the average. They get `long_shot_share` percent
+  (default 20) of the automatic searches of a sliding 24 h, at least 24 a day, and that share of each
+  batch, longest waiting first, so a dub that turns up late is still found. The share matters more than
+  the order: with roomy limits every item is searched as soon as its cooldown ends, whatever its rank.
+  `0` never searches them, `100` sets no limit. `hunt.long_shots` (0129) counts their search units.
+- Items held back are not charged an attempt and stay eligible. Releases from the RSS feed reach them
+  as always, and a person's hunt ignores all of this. An item's details name its chance (`hunt.chance`).
 
 ### 5.3 Dispatch
 
@@ -510,6 +551,8 @@ before the change are out of date.
 | `monitored_only` / `skip_unreleased` | on / on | bool |
 | `http_concurrency` | 4 | 1 – 16 |
 | `series_stragglers_first` | on | bool; Sonarr only (§5.2) |
+| `hunt_by_chance` | on | bool; upgrades by how likely a search is to fix them (§5.2.1) |
+| `long_shot_share` | 20 | 0 – 100 percent of a day's automatic searches for long shots (§5.2.1) |
 | `download_client_gate` | on | bool; hold automatic searches while the *arr says no download client works ([arr-health](specs/arr-health.md) §4). On because a grab with nowhere to go only burns an attempt |
 | `import_gate` | off | bool; hold automatic searches while the *arr says it cannot import ([arr-health](specs/arr-health.md) §4: a root folder or mount missing or read-only, a remote path mapping that does not fit, completed download handling off). Off by default: one missing root folder of several would stop all hunting |
 | `client_gate` | on | bool; hold automatic searches while the download client linked to the instance is paused or has under 1 GiB free ([queue-automation](specs/queue-automation.md) §5.10). Does nothing without a linked client: linking one is the opt-in |
@@ -718,6 +761,14 @@ default 2) of them. It writes nothing for a new database or when no migration is
 leaves nothing to go back to); the log line names the variable. The copy holds sessions and keys
 like the live file, so it stays in the data directory and is private to the user.
 
+**Older copies are thinner** (`snapshot::thin`). Only the newest scheduled snapshot and the newest copy
+made before a migration hold the whole database. After each snapshot, and once at start, the older ones
+lose `search_nzb` (with `search_nzb_info`) and `nzb_start`: NZBs a manual search kept, which an indexer
+hands out again, and recorded starts, which playing makes again. They can be most
+of the file. Compressing the copies was rejected: those rows are compressed and sealed already, so gzip
+saves next to nothing on them. NZB library entries stay in every copy. The work is done on a second file
+that takes the copy's name at the end; without free space for it twice over, the copy stays whole.
+
 `predatarr restore <snapshot>` puts a snapshot (or a stored backup of `<data dir>/backups`) back
 while predatarr is stopped. `serve` holds an advisory lock on `<data dir>/predatarr.lock` for its
 whole life (a second `serve` on the same directory is refused), and `restore` refuses when it
@@ -788,6 +839,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /hunts` | Filters: `instance`, `item`, `state`, `trigger` (`auto`\|`manual`), `command` (≤ 8 *arr command names), `since` (Unix s), `grabbed` (`true`: grabbed a release; `false`: recorded grabbing none). Keyset `before`, `limit` ≤ 200. |
 | `GET /stats` · `GET /logs` | `/logs` and `/logs/stored` also take `target` and `skip_target`: ≤ 8 comma-separated module prefixes each, and `since` / `until` (Unix seconds; `since` included) (§7.14). |
 | `GET /stats/history?days=&instance=` | Trends, 1–365 days (default 30), one entry per UTC day (§7.9). |
+| `GET /stuck?instance=&cause=&q=&offset=&limit=` | Why findings stay open, by cause and title (§7.12.1). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
 | `GET /stats/compliance?days=&instance=` | The share of files meeting their target per day, per instance and target, with marks for rule changes and new versions ([feature spec](specs/compliance-trend.md)). |
 | `GET, POST /media-servers` · `PUT, DELETE /media-servers/{id}` · `POST /media-servers/{id}/test` | Jellyfin, Emby and Plex servers told to look at a title again after an import ([feature spec](specs/media-servers.md)); address and key are write-only. |
@@ -873,7 +925,9 @@ What hunts achieved cannot be read from current state, so it is recorded as it h
   Time to fix is measured from the first sighting by predatarr: findings that existed before this
   was recorded start at the first evaluation after the upgrade.
 - `grab`: a release the *arr grabbed for an item during a hunt, with the indexer from the *arr's
-  history event, closed as `fixed` (imported and the item then met its target), `no_fix`
+  history event (the *arr names the shared predatarr entry there; within a minute the grab is renamed
+  after the indexer whose download predatarr served for it, §8.3.1 of the indexer proxy spec, matched by
+  name within 15 minutes), closed as `fixed` (imported and the item then met its target), `no_fix`
   (imported, still violating), `unverified` (imported, the file could not be judged yet; settled as
   `fixed` or `no_fix` once a later read can, §5.4), `failed` or `stalled`. One pending grab per item.
 
@@ -1018,6 +1072,28 @@ sync) and is left out. `verdict` is `disagrees` when one says shrinking and the 
 otherwise, and `unknown` with under 7 day-steps or no estimate. The GUI shows "The counts say
 otherwise" (or "Slower than estimated") with both rates under the instance's tiles; the AI API has the
 same `check` (`routes::forecast::tests::the_estimate_is_held_against_the_measured_counts`).
+
+### 7.12.1 Why is this stuck?
+
+`GET /stuck?instance=&cause=&q=&offset=&limit=` and the page **Upgrades → Why stuck** answer for the whole
+backlog what an item's details answer for one item. Every open finding nobody ignored has exactly one
+cause, the first that applies:
+
+| Cause | Meaning | The one action per title |
+|---|---|---|
+| `in_progress` | searched or downloading now | none |
+| a `blocked_reason` (§6.2) | a search cannot fix it | where the fix is: Preflight, or the title's dubs |
+| `looping` | an upgrade loop (§5.4) | set the audio language if the files are untagged (§4.4.1), else try again |
+| `given_up` | `max_attempts` used up | try again |
+| `not_hunted` | hunting is off, or this kind is only reported | the instance's settings |
+| `untagged_audio` | the file has audio that names no language | set the audio language |
+| `no_release` | a fresh release check found nothing usable (§6.4) | ignore |
+| `long_shot` | searches rarely fix its kind (§5.2.1) | ignore |
+| `waiting` / `due` | cooling down / next in line | hunt now |
+
+Without `cause` the answer holds the counts, the titles behind each and the searches spent; with it the
+movies and series, most findings first, each with the item ids `POST /items/actions` takes. Ignoring a
+series there ignores it as a whole (§4.5). Read-only and in the AI API too.
 
 ### 7.13 System status, readiness and problems (`src/sysmon.rs`)
 

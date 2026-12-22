@@ -177,6 +177,63 @@ pub async fn trim(db: &SqlitePool, before: i64) -> Result<u64, sqlx::Error> {
     .await
 }
 
+/// How far back [`attribute`] looks each minute; the first pass after a start looks at everything.
+pub const ATTRIBUTE_SECS: i64 = 86_400;
+
+/// Name the real indexer on the hunts' grabs since `since`. The *arr sees one shared predatarr
+/// entry per protocol, so its history names that entry for every grab; the download predatarr
+/// served for it names the indexer. A grab without such a download keeps the entry's name.
+/// Returns how many grabs were named.
+pub async fn attribute(db: &SqlitePool, since: i64) -> Result<u64, sqlx::Error> {
+    use crate::indexers::overlap::SAME_DOWNLOAD_SECS;
+    let open: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+        "SELECT id, instance_id, grabbed_at, release FROM grab
+         WHERE grabbed_at >= ? AND release IS NOT NULL AND indexer LIKE '%' || ? ORDER BY id DESC LIMIT ?",
+    )
+    .bind(since)
+    .bind(crate::indexers::sync::SUFFIX)
+    .bind(REPORT_ROWS)
+    .fetch_all(db)
+    .await?;
+    if open.is_empty() {
+        return Ok(0);
+    }
+    let from = open.iter().map(|g| g.2).min().unwrap_or(since) - SAME_DOWNLOAD_SECS;
+    let served: Vec<(i64, i64, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT o.instance_id, o.at, o.title, o.sent_title, i.name
+         FROM grab_offer o JOIN indexer i ON i.id = o.indexer_id WHERE o.at >= ?",
+    )
+    .bind(from)
+    .fetch_all(db)
+    .await?;
+    let mut by_name: HashMap<(i64, String), Vec<(i64, &str)>> = HashMap::new();
+    for (instance, at, title, sent, indexer) in &served {
+        for name in [Some(title), sent.as_ref()].into_iter().flatten() {
+            by_name.entry((*instance, words(name))).or_default().push((*at, indexer));
+        }
+    }
+    let named: Vec<(i64, &str)> = open
+        .iter()
+        .filter_map(|(id, instance, at, release)| {
+            let near = by_name.get(&(*instance, words(release)))?;
+            let (_, indexer) = near
+                .iter()
+                .filter(|(served, _)| (served - at).abs() <= SAME_DOWNLOAD_SECS)
+                .min_by_key(|(served, _)| (served - at).abs())?;
+            Some((*id, *indexer))
+        })
+        .collect();
+    if named.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = super::begin_write(db).await?;
+    for (id, indexer) in &named {
+        sqlx::query("UPDATE grab SET indexer = ? WHERE id = ?").bind(indexer).bind(id).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(named.len() as u64)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -302,5 +359,53 @@ mod tests {
         assert_eq!(recorded_since(&db, Some(7)).await.unwrap(), None);
         assert_eq!(trim(&db, 50).await.unwrap(), 0);
         assert_eq!(trim(&db, 51).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_grab_through_the_shared_entry_is_named_after_the_indexer_that_served_it() {
+        let db = crate::db::open_memory().await.unwrap();
+        seed(&db).await;
+        for (id, at, release, indexer) in [
+            (1, 1000, Some("A Film 2020 1080p WEB GRP"), "Usenet indexers (predatarr)"),
+            (2, 1000, Some("B.Film.2020.1080p.WEB-GRP"), "Usenet indexers (predatarr)"),
+            (3, 9000, Some("A.Film.2020.1080p.WEB-GRP"), "Usenet indexers (predatarr)"),
+            (4, 1000, Some("A.Film.2020.1080p.WEB-GRP"), "Prowlarr entry"),
+            (5, 1000, None, "Usenet indexers (predatarr)"),
+        ] {
+            sqlx::query(
+                "INSERT INTO item (id, instance_id, kind, arr_id, title, sort_title, monitored, available, synced_at)
+                 VALUES (?1, 1, 'movie', ?1, 't', 't', 1, 1, 1)",
+            )
+            .bind(id)
+            .execute(&db)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO grab (id, instance_id, item_id, indexer, grabbed_at, release) VALUES (?1, 1, ?1, ?2, ?3, ?4)")
+                .bind(id)
+                .bind(indexer)
+                .bind(at)
+                .bind(release)
+                .execute(&db)
+                .await
+                .unwrap();
+        }
+        let mut conn = db.acquire().await.unwrap();
+        for (at, indexer_id, title, sent) in [
+            (500, 1, "A.Film.2020.1080p.WEB-GRP", None),
+            (990, 2, "Ein.Film.2020.1080p.WEB-GRP", Some("A.Film.2020.1080p.WEB-GRP".to_owned())),
+        ] {
+            let offer =
+                OfferAdd { at, instance_id: 1, indexer_id, title: title.into(), sent_title: sent, others: None };
+            insert(&mut conn, &offer).await.unwrap();
+        }
+        drop(conn);
+        assert_eq!(attribute(&db, 0).await.unwrap(), 1);
+        let names: Vec<String> =
+            sqlx::query_scalar("SELECT indexer FROM grab ORDER BY id").fetch_all(&db).await.unwrap();
+        let shared = "Usenet indexers (predatarr)";
+        // The nearest download by the name the *arr got; no download, one too long ago, another
+        // entry and a grab without a name stay as they are.
+        assert_eq!(names, ["ix2", shared, shared, "Prowlarr entry", shared]);
+        assert_eq!(attribute(&db, 0).await.unwrap(), 0, "nothing left to name");
     }
 }

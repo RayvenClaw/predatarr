@@ -16,6 +16,11 @@ import { Login, Setup, Unreachable } from "./Login";
 import { deepList, LiveEvents, STALE_MS } from "../lib/events";
 import { Shell } from "./Shell";
 
+// Someone who may only watch gets their own small app, and nobody else loads its code.
+const ViewerApp = lazy(() =>
+  import("../pages/viewer/ViewerApp").then((m) => ({ default: m.ViewerApp })),
+);
+
 /**
  * Every page's code is its own chunk (SPEC §7.7), fetched before it is needed: the page at the
  * address loads beside the sign-in check, a link's page when it is pointed at, focused or touched.
@@ -60,6 +65,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ...page(
       () => import("../pages/findings/FindingsPage"),
       (m) => m.FindingsPage,
+    ),
+  },
+  {
+    path: "stuck",
+    ...page(
+      () => import("../pages/stuck/StuckPage"),
+      (m) => m.StuckPage,
     ),
   },
   {
@@ -466,6 +478,17 @@ function AuthGate() {
     return <Unreachable onRetry={() => void me.refetch()} />;
   }
   if (me.data === null) return <Login />;
+  if (me.data.role === "viewer") {
+    return (
+      <PageBoundary resetKey={location.key}>
+        <Suspense fallback={<Loading />}>
+          <ViewerApp me={me.data}>
+            <LeavePrompt />
+          </ViewerApp>
+        </Suspense>
+      </PageBoundary>
+    );
+  }
 
   return (
     <Shell me={me.data}>

@@ -407,8 +407,9 @@ export function SnapshotScheduleCard() {
       </h2>
       <p className={ui.hint}>
         Database snapshots written to the data volume on a schedule, like the download above. After
-        each one, the snapshots past what you keep are deleted. They sit on the same disk as the
-        database: mount another volume at the folder below to survive losing that disk.
+        each one, the snapshots past what you keep are deleted. The newest holds everything; older
+        ones leave out the NZBs kept from manual searches, to save space. They sit on the same disk
+        as the database: mount another volume at the folder below to survive losing that disk.
       </p>
       {q.isPending && <Loading />}
       {q.isError && <ErrorState error={q.error} onRetry={() => void q.refetch()} />}

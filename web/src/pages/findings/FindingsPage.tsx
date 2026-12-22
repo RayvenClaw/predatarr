@@ -82,6 +82,7 @@ import { FindingsTable, type FindingsTableHandle } from "./FindingsTable";
 import { CheckMenu } from "../../components/CheckMenu";
 import { SearchBox } from "../../components/SearchBox";
 import { IgnoreDialog } from "./IgnoreDialog";
+import { ViewsMenu } from "./Views";
 
 import s from "./Findings.module.css";
 import { HELP } from "../../app/help";
@@ -936,6 +937,7 @@ export function FindingsPage() {
           />
         </div>
         <div className={ui.toolbarEnd}>
+          <ViewsMenu query={writeFilters(filters).toString()} />
           <label className={ui.inline}>
             <span>Sort</span>
             <Select

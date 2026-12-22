@@ -87,6 +87,8 @@ export const SETTINGS: Instance["settings"] = {
   release_check_valid_for: 259_200,
   season_pack_threshold: 0.5,
   series_stragglers_first: true,
+  hunt_by_chance: true,
+  long_shot_share: 20,
   skip_unreleased: true,
   subtitle_fix: "report",
   use_release_checks: true,

@@ -1022,6 +1022,7 @@ fn search(instance_id: i64, items: &[i64]) -> hdb::NewHunt<'_> {
         season: None,
         search_units: items.len() as i64,
         upgrade_items: 0,
+        long_shots: 0,
     }
 }
 
@@ -1670,6 +1671,7 @@ async fn an_open_window_hunts_and_a_closed_one_does_not() {
         items: vec![h.item("Missing").await],
         trigger: "auto",
         upgrades: vec![],
+        long_shots: vec![],
     }]);
     h.app.state.hunt.tick(&inst, &closed, &mut plan, false).await.unwrap();
     assert!(plan.is_empty(), "automatic commands are dropped when the window closes");
@@ -2615,6 +2617,7 @@ async fn the_hunt_list_names_each_hunts_items_in_its_order() {
             season: None,
             search_units: items.len() as i64,
             upgrade_items: 0,
+            long_shots: 0,
         };
         hdb::begin_hunt(db, &hunt, predatarr::now()).await.unwrap()
     };

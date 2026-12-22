@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
+import { useIsViewer } from "../../app/viewer";
 import {
   Alert,
   buttonClass,
@@ -433,6 +434,7 @@ function Playable({
   onVideo: (video: HTMLVideoElement | null) => void;
   onFrame: () => void;
 }) {
+  const viewer = useIsViewer();
   const [play, setPlay] = useState<Playability | null>(null);
   const prefs = useMemo(() => loadPrefs(), []);
   // Subtitle timing belongs to the release (another release of the film has its own timing).
@@ -572,7 +574,7 @@ function Playable({
           trying={tryAs !== null}
           onCanPlay={onCanPlay}
           onVideo={onVideo}
-          onFrame={info.saveable || info.library_id != null ? onFrame : undefined}
+          onFrame={!viewer && (info.saveable || info.library_id != null) ? onFrame : undefined}
           waitNote={waitNote(info)}
           libraryId={info.library_id}
         />
@@ -613,6 +615,7 @@ export function WatchPage({
   const q = useStream(id, canPlay);
   useStopOnLeave(id);
   const origin = useOrigin();
+  const viewer = useIsViewer();
   const navigate = useNavigate();
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [taken, setTaken] = useState<Taken | null>(null);
@@ -635,7 +638,8 @@ export function WatchPage({
   // Stopping an entry that has no poster yet is the moment to give it one. An entry with a poster,
   // or a release not saved, leaves at once: trying out releases must not ask each time.
   const onStop = (e: MouseEvent) => {
-    if (!video || info?.library_id == null || info.library_poster || !showsFrame(video)) return;
+    if (viewer || !video || info?.library_id == null) return;
+    if (info.library_poster || !showsFrame(video)) return;
     e.preventDefault();
     void take(true);
   };
@@ -703,8 +707,8 @@ export function WatchPage({
         actions={
           <>
             {info && <BrowseFiles info={info} />}
-            {info && <DownloadVideo info={info} />}
-            {info && <SaveNzb info={info} />}
+            {info && !viewer && <DownloadVideo info={info} />}
+            {info && !viewer && <SaveNzb info={info} />}
             <BackLink label="Stop and go back" onClick={onStop} />
           </>
         }

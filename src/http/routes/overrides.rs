@@ -100,6 +100,110 @@ async fn set_original(
     Ok(Json(OriginalLanguageOut { language, scope: kind.into() }))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioScopeName {
+    /// The movie, or every season of the series.
+    Title,
+    /// The episode's season; it wins over the series.
+    Season,
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioLanguageIn {
+    /// A language code (`deu`, `ja`, `German`…), or `null` to go back to what the files say.
+    pub language: Option<String>,
+    pub scope: AudioScopeName,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct AudioLanguageOut {
+    /// Files whose untagged audio got another language.
+    pub files: usize,
+}
+
+/// What a person set for an item's untagged audio, as `GET /items/{id}` shows it.
+#[derive(Serialize, ToSchema)]
+pub struct AudioLanguageState {
+    /// The file has audio that names no language, so setting one matters.
+    pub untagged: bool,
+    pub title: Option<String>,
+    /// The episode's season's own, over the series'.
+    pub season: Option<String>,
+}
+
+/// The movie or series an item belongs to, by the *arr's id.
+fn title_of(row: &item_db::ItemRow) -> Option<(&'static str, i64)> {
+    let kind = title_kind(&row.kind);
+    Some((kind, if kind == "movie" { row.arr_id } else { row.series_arr_id? }))
+}
+
+pub async fn audio_language_state(
+    st: &AppState,
+    row: &item_db::ItemRow,
+    file: Option<&crate::rules::FileEvidence>,
+) -> Result<AudioLanguageState, ApiError> {
+    let untagged = file.is_some_and(crate::rules::FileEvidence::untagged_audio);
+    let Some((kind, arr_id)) = title_of(row) else {
+        return Ok(AudioLanguageState { untagged, title: None, season: None });
+    };
+    let scope = |season| overrides::AudioScope { instance_id: row.instance_id, kind, arr_id, season };
+    Ok(AudioLanguageState {
+        untagged,
+        title: overrides::declared_audio(&st.db, scope(None)).await?,
+        season: match row.season.filter(|_| kind == "series") {
+            Some(n) => overrides::declared_audio(&st.db, scope(Some(n))).await?,
+            None => None,
+        },
+    })
+}
+
+/// Set or clear the language of audio that carries no language tag, for the item's movie or series or
+/// for its season (SPEC §4.4.1). A tagged track keeps its tag. Stored here only, laid over every sync,
+/// later files included; the *arr is never changed. The instance is evaluated again.
+#[utoipa::path(
+    put, path = "/api/v1/items/{id}/audio-language", tag = "items", params(("id" = i64, Path)),
+    request_body = AudioLanguageIn,
+    responses((status = 200, body = AudioLanguageOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody)),
+)]
+pub async fn put_audio_language(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+    ApiJson(req): ApiJson<AudioLanguageIn>,
+) -> Result<Json<AudioLanguageOut>, ApiError> {
+    let lang = parse_language(req.language.as_deref())?;
+    let now = crate::now();
+    let row = item_db::get(&st.db, valid_id(id)?, now).await?.ok_or(ApiError::NOT_FOUND)?;
+    let (kind, arr_id) = title_of(&row).ok_or(ApiError::NOT_FOUND)?;
+    let season = match (req.scope, kind, row.season) {
+        (AudioScopeName::Title, ..) => None,
+        (AudioScopeName::Season, "series", Some(n)) => Some(n),
+        (AudioScopeName::Season, ..) => return Err(ApiError::invalid("Only an episode has a season.")),
+    };
+    let scope = overrides::AudioScope { instance_id: row.instance_id, kind, arr_id, season };
+    let changed = overrides::declare_audio(&st.db, scope, lang, now).await?.ok_or(ApiError::NOT_FOUND)?;
+    let at = season.map_or_else(String::new, |n| format!(":s{n}"));
+    crate::db::auth::audit(
+        &st.db,
+        now,
+        &principal.actor(),
+        "audio_language_set",
+        Some(&format!("{kind}:{}:{arr_id}{at}", row.instance_id)),
+        json!({ "language": lang.map(|l| l.to_string()), "files": changed.len() }),
+    )
+    .await?;
+    if !changed.is_empty() {
+        match kind {
+            "movie" => crate::filter::items_changed(row.instance_id, [arr_id], []),
+            _ => crate::filter::items_changed(row.instance_id, [], [arr_id]),
+        }
+        st.hunt.evaluate_soon(vec![row.instance_id]).await.map_err(ApiError::internal)?;
+    }
+    Ok(Json(AudioLanguageOut { files: changed.len() }))
+}
+
 #[derive(Serialize, ToSchema)]
 pub struct WaiverOut {
     /// Kinds the hunt leaves alone for good: `quality`, `audio`, `subtitle`.

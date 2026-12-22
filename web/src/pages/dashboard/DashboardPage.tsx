@@ -31,6 +31,7 @@ import s from "./Dashboard.module.css";
 import { DiscoveryCard, useDiscoveryShown } from "./DiscoveryCard";
 import { GettingStarted, useGuideHidden, WaitingForYou } from "./GettingStarted";
 import { ProblemsCard } from "./ProblemsCard";
+import { SavedViewsCard } from "./SavedViews";
 import { CARD_MIN_REM, instanceCard } from "./layout";
 
 /**
@@ -264,6 +265,7 @@ export function DashboardPage() {
       <ProblemsCard />
       {/* What waits comes before the setup guide: a returning user comes for it. */}
       {hasCards && <WaitingForYou />}
+      {hasCards && <SavedViewsCard />}
       {!guideHidden && <GettingStarted onHide={hideGuide} />}
       {instances.data?.length === 0 && guideHidden && (
         <Card>

@@ -271,7 +271,7 @@ fn parse_time(s: Option<&str>) -> Option<i64> {
     crate::date::parse_rfc3339(s?)
 }
 
-fn lang_column(langs: &[Lang]) -> String {
+pub(crate) fn lang_column(langs: &[Lang]) -> String {
     if langs.is_empty() {
         String::new()
     } else {

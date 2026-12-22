@@ -371,6 +371,9 @@ pub struct Track {
     /// `None` = undetermined.
     #[schema(value_type = Option<String>)]
     pub lang: Option<Lang>,
+    /// The file does not say: a person set `lang` for the title's untagged audio (SPEC §4.4.1).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declared: bool,
 }
 
 /// Split a `/`-joined mediaInfo language string (`ger/eng`) into tracks.
@@ -382,8 +385,8 @@ pub fn parse_track_list(joined: &str) -> Vec<Track> {
         .filter(|s| !s.is_empty())
         .filter_map(|raw| match normalize(raw) {
             Norm::NoLinguisticContent => None,
-            Norm::Lang(l) => Some(Track { raw: truncate(raw), lang: Some(l) }),
-            Norm::Undetermined => Some(Track { raw: truncate(raw), lang: None }),
+            Norm::Lang(l) => Some(Track { raw: truncate(raw), lang: Some(l), declared: false }),
+            Norm::Undetermined => Some(Track { raw: truncate(raw), lang: None, declared: false }),
         })
         .take(64)
         .collect()

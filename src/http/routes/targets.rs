@@ -39,6 +39,9 @@ pub struct PreviewRequest {
     pub definition: TargetDef,
     /// Limit the preview to one instance.
     pub instance_id: Option<i64>,
+    /// The saved target being edited: the answer then says what the new definition changes for the
+    /// items that use it (`change`).
+    pub target_id: Option<i64>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -69,6 +72,41 @@ pub struct PreviewOut {
     pub subs_unclear: usize,
     /// Up to 50 items, violations first.
     pub samples: Vec<PreviewSample>,
+    /// What saving would change, against the definition stored now. `null` without `target_id`.
+    pub change: Option<PreviewChange>,
+}
+
+/// The difference between a target's stored and its new definition, over the items that use it.
+#[derive(Default, Serialize, ToSchema)]
+pub struct PreviewChange {
+    /// Items that use the target (of the instance previewed).
+    pub items: usize,
+    /// Need fixing with the new definition, and do not now.
+    pub new_findings: usize,
+    /// Need fixing now, and no longer would.
+    pub cleared: usize,
+    /// Need fixing both ways, but for another reason.
+    pub changed: usize,
+    /// Searches one round over the new findings costs, at most: a season counts once where the hunt
+    /// would search it as a whole. What a profile blocks is not taken off.
+    pub searches_added: usize,
+    /// The same for the findings that go.
+    pub searches_saved: usize,
+    /// Up to 25 new findings, then up to 25 cleared ones.
+    pub samples: Vec<PreviewFlip>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct PreviewFlip {
+    pub item_id: i64,
+    pub title: String,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    pub before: Status,
+    pub after: Status,
+    /// What needs fixing: with the new definition for a new finding, with the old for a cleared one.
+    pub kinds: Vec<String>,
+    pub audio: Vec<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -231,6 +269,13 @@ pub async fn preview_target(
     if let Some(id) = req.instance_id {
         db::get_instance(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
     }
+    let old = match req.target_id {
+        Some(id) => {
+            let row = db::get_target(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+            Some((id, serde_json::from_str::<TargetDef>(&row.definition_json).map_err(ApiError::internal)?))
+        }
+        None => None,
+    };
     let mut policies: HashMap<i64, InstanceRules> = HashMap::new();
     for i in db::list_instances(&st.db).await? {
         let s = InstanceSettings::from_db(&i.settings_json);
@@ -240,22 +285,37 @@ pub async fn preview_target(
             InstanceRules {
                 policy: Policy { monitored_only: s.monitored_only, skip_unreleased: s.skip_unreleased },
                 cutoff_scores: crate::hunt::preflight::Preflight::new(&meta).cutoff_scores(),
+                season_pack: s.season_pack_threshold,
+                hunted: [&def.hunt, &old.as_ref().and_then(|(_, d)| d.hunt.clone())].map(|h| hunted(h.as_ref(), &s)),
             },
         );
     }
-    let (def, policies) = (Arc::new(def), Arc::new(policies));
-    let mut tally = Tally::default();
+    let (def, old, policies) = (Arc::new(def), Arc::new(old), Arc::new(policies));
+    let mut tally = Tally { change: old.is_some().then(Diff::default), ..Tally::default() };
     let mut rows = std::pin::pin!(item_db::preview_rows(&st.db, req.instance_id).chunks(PREVIEW_BATCH));
     while let Some(batch) = rows.next().await {
         let batch = batch.into_iter().collect::<Result<Vec<_>, _>>()?;
-        let (def, policies) = (Arc::clone(&def), Arc::clone(&policies));
+        let (def, old, policies) = (Arc::clone(&def), Arc::clone(&old), Arc::clone(&policies));
         tally = tokio::task::spawn_blocking(move || {
-            tally.add(&def, &batch, &policies);
+            tally.add(&def, old.as_ref().as_ref(), &batch, &policies);
             tally
         })
         .await?;
     }
-    Ok(Json(tally.out()))
+    Ok(Json(tally.out(&policies)))
+}
+
+/// The kinds the hunt searches for on an instance under a target's hunt policy (SPEC §5.7).
+fn hunted(h: Option<&rules::HuntOverrides>, s: &InstanceSettings) -> u8 {
+    if !s.hunting_enabled {
+        return 0;
+    }
+    let on = |set: Option<bool>, own: bool, kind: u8| if set.unwrap_or(own) { kind } else { 0 };
+    let subs = h.and_then(|h| h.subtitle_fix).unwrap_or(s.subtitle_fix) == crate::settings::SubtitleFix::Search;
+    on(h.and_then(|h| h.hunt_missing), s.hunt_missing, kinds::MISSING)
+        | on(h.and_then(|h| h.hunt_quality), s.hunt_quality, kinds::QUALITY)
+        | on(h.and_then(|h| h.hunt_audio), s.hunt_audio, kinds::AUDIO)
+        | on(None, subs, kinds::SUBTITLE)
 }
 
 /// What a preview needs to know of an instance to judge its items.
@@ -263,6 +323,86 @@ struct InstanceRules {
     policy: Policy,
     /// Quality profile id to its cutoff format score (above 0 only).
     cutoff_scores: HashMap<i64, i64>,
+    season_pack: f64,
+    /// Kinds the hunt searches for, with the new definition and with the stored one.
+    hunted: [u8; 2],
+}
+
+/// (instance, series, season) and its findings: what one season search could cover.
+type Seasons = HashMap<(i64, i64, i64), usize>;
+
+/// What a changed definition does, while the library is read.
+#[derive(Default)]
+struct Diff {
+    out: PreviewChange,
+    cleared: Vec<PreviewFlip>,
+    /// Aired, monitored episodes per season.
+    sizes: Seasons,
+    /// Searchable findings that come and go: per season, and movies.
+    added: (Seasons, usize),
+    saved: (Seasons, usize),
+}
+
+/// Flips shown per direction.
+const FLIPS: usize = 25;
+
+impl Diff {
+    fn add(&mut self, row: &item_db::PreviewRow, before: &rules::Finding, after: &rules::Finding, hunted: [u8; 2]) {
+        let open = |f: &rules::Finding| matches!(f.status, Status::Violation | Status::Missing);
+        self.out.items += 1;
+        let season = row.series_arr_id.zip(row.season).map(|(s, n)| (row.instance_id, s, n));
+        if let Some(key) = season.filter(|_| after.status != Status::Excluded) {
+            *self.sizes.entry(key).or_default() += 1;
+        }
+        let (list, lane, f, hunted) = match (open(before), open(after)) {
+            (false, true) => {
+                self.out.new_findings += 1;
+                (&mut self.out.samples, &mut self.added, after, hunted[0])
+            }
+            (true, false) => {
+                self.out.cleared += 1;
+                (&mut self.cleared, &mut self.saved, before, hunted[1])
+            }
+            (true, true) => {
+                self.out.changed += usize::from(before.kinds != after.kinds);
+                return;
+            }
+            (false, false) => return,
+        };
+        if f.kinds & hunted != 0 {
+            match season {
+                Some(key) => *lane.0.entry(key).or_default() += 1,
+                None => lane.1 += 1,
+            }
+        }
+        if list.len() < FLIPS {
+            list.push(PreviewFlip {
+                item_id: row.id,
+                title: row.title.clone(),
+                season: row.season,
+                episode: row.episode,
+                before: before.status,
+                after: after.status,
+                kinds: kinds::names(f.kinds).into_iter().map(str::to_owned).collect(),
+                audio: split_langs(&row.audio_langs),
+            });
+        }
+    }
+
+    fn out(mut self, rules: &HashMap<i64, InstanceRules>) -> PreviewChange {
+        let units = |(seasons, movies): &(Seasons, usize), sizes: &Seasons| {
+            let of = |(key, n): (&(i64, i64, i64), &usize)| {
+                let share = *n as f64 / sizes.get(key).copied().unwrap_or(0).max(1) as f64;
+                let pack = rules.get(&key.0).is_some_and(|r| share >= r.season_pack);
+                if *n >= 2 && pack { 1 } else { *n }
+            };
+            movies + seasons.iter().map(of).sum::<usize>()
+        };
+        self.out.searches_added = units(&self.added, &self.sizes);
+        self.out.searches_saved = units(&self.saved, &self.sizes);
+        self.out.samples.append(&mut self.cleared);
+        self.out
+    }
 }
 
 /// Items judged at a time: a whole library at once held some 60 MB per edit of a target.
@@ -277,11 +417,18 @@ struct Tally {
     kind_counts: HashMap<&'static str, usize>,
     // One bucket per status rank, each capped, so memory stays bounded.
     buckets: [Vec<PreviewSample>; 5],
+    change: Option<Diff>,
 }
 
 impl Tally {
-    fn add(&mut self, def: &TargetDef, rows: &[item_db::PreviewRow], policies: &HashMap<i64, InstanceRules>) {
-        let Self { statuses, kind_counts, buckets, .. } = self;
+    fn add(
+        &mut self,
+        def: &TargetDef,
+        old: Option<&(i64, TargetDef)>,
+        rows: &[item_db::PreviewRow],
+        policies: &HashMap<i64, InstanceRules>,
+    ) {
+        let Self { statuses, kind_counts, buckets, change, .. } = self;
         self.total += rows.len();
         for row in rows {
             let file: Option<FileEvidence> = row.file_json.as_deref().and_then(|j| serde_json::from_str(j).ok());
@@ -305,6 +452,14 @@ impl Tally {
                 file.as_ref(),
             );
             rules::waive(&mut f, waived);
+            // Only the items this target judges now: nothing changes for the others.
+            if let (Some(diff), Some((id, old))) = (change.as_mut(), old)
+                && row.target_id == Some(*id)
+            {
+                let mut before = rules::evaluate(Some(old), &facts, policy);
+                rules::waive(&mut before, waived);
+                diff.add(row, &before, &f, rules_of.map_or([0; 2], |r| r.hunted));
+            }
             self.subs_unclear += usize::from(f.trace.subtitles_unclear && f.status != Status::Ok);
             *statuses.entry(f.status.as_str()).or_default() += 1;
             if matches!(f.status, Status::Violation | Status::Missing) {
@@ -335,8 +490,8 @@ impl Tally {
         }
     }
 
-    fn out(self) -> PreviewOut {
-        let Self { total, subs_unclear, statuses, kind_counts, buckets } = self;
+    fn out(self, rules: &HashMap<i64, InstanceRules>) -> PreviewOut {
+        let Self { total, subs_unclear, statuses, kind_counts, buckets, change } = self;
         let mut statuses: Vec<Count> = statuses.into_iter().map(|(k, v)| Count { key: k.into(), count: v }).collect();
         statuses.sort_by(|a, b| a.key.cmp(&b.key));
         let mut kinds_out: Vec<Count> =
@@ -348,6 +503,7 @@ impl Tally {
             kinds: kinds_out,
             subs_unclear,
             samples: buckets.into_iter().flatten().take(SAMPLES).collect(),
+            change: change.map(|c| c.out(rules)),
         }
     }
 }

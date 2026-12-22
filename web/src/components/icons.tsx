@@ -60,6 +60,7 @@ export const NAV_ICONS = {
   line: ChartLine,
   cache: Database,
   filter: Funnel,
+  stuck: CircleQuestionMark,
   titles: Languages,
   server: Server,
   logs: ScrollText,

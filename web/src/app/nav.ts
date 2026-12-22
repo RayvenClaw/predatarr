@@ -46,6 +46,7 @@ const ICON = {
   line: "line",
   cache: "cache",
   filter: "filter",
+  stuck: "stuck",
   titles: "titles",
   server: "server",
   logs: "logs",
@@ -114,6 +115,13 @@ export const NAV_SECTIONS: NavSection[] = [
         label: "Findings",
         hint: "Every movie and episode that misses its target, and why.",
         icon: ICON.findings,
+        end: false,
+      },
+      {
+        to: "/stuck",
+        label: "Why stuck",
+        hint: "Why findings stay open, by reason, and what helps against each.",
+        icon: ICON.stuck,
         end: false,
       },
       {

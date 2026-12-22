@@ -7,7 +7,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { matchPath, NavLink, useLocation, useNavigationType } from "react-router";
+import { Link, matchPath, NavLink, useLocation, useNavigationType } from "react-router";
 import { Logo } from "../components/Logo";
 import { Menu, MenuItem, MenuLabel, MenuSeparator } from "../components/Menu";
 import { Button, cx, Dialog, ui } from "../components/ui";
@@ -18,6 +18,7 @@ import { ChevronRight, Search, X } from "lucide-react";
 import { NAV_ICONS, THEME_ICONS, type NavIconName } from "../components/icons";
 import { formatCount } from "../lib/format";
 import { PHONE, useMediaQuery } from "../lib/hooks";
+import { shows, useSavedViews } from "../lib/views";
 import { ConnectionHealth } from "./ConnectionHealth";
 import { useLogout, type Me } from "./auth";
 import { NAV_SECTIONS, type NavItem, type NavSection } from "./nav";
@@ -130,6 +131,34 @@ function NavLinks({
   );
 }
 
+/** The Findings views pinned to the sidebar (SPEC §9.2.1), below the pages of Upgrades. */
+function PinnedViews({ onNavigate }: { onNavigate?: () => void }) {
+  const { pathname, search } = useLocation();
+  const views = useSavedViews();
+  const pinned = views.data?.filter((v) => v.sidebar) ?? [];
+  if (pinned.length === 0) return null;
+  return (
+    <ul className={cx(s.nav, s.nested)} aria-label="Saved views">
+      {pinned.map((v) => {
+        const here = pathname === "/findings" && shows(v, search);
+        return (
+          <li key={v.id}>
+            <Link
+              to={`/findings?${v.query}`}
+              className={cx(s.navLink, here && s.active)}
+              aria-current={here ? "page" : undefined}
+              onClick={onNavigate}
+            >
+              <Icon name="bookmark" />
+              <span className={s.viewName}>{v.name}</span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /**
  * One task of the sidebar. A section of one page is that page's link. A longer one is a button
  * that folds its pages open and shut; it starts open while one of its pages is current, so the
@@ -189,6 +218,7 @@ function SectionLinks({
           onNavigate={onNavigate}
         />
       )}
+      {open && section.id === "upgrades" && <PinnedViews onNavigate={onNavigate} />}
     </>
   );
 }

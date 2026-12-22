@@ -26,6 +26,7 @@ import {
   formatBytes,
   formatDateTime,
   formatDuration,
+  formatShare,
   isForever,
   itemTitle,
   label,
@@ -36,6 +37,7 @@ import {
 import { useLiveStatus } from "../../lib/events";
 import { skippedText, useItemAction, type ItemActionName } from "./actions";
 import { HuntTimeline } from "./HuntTimeline";
+import { AudioLanguageDialog } from "../../components/AudioLanguage";
 import { OriginalLanguage } from "../../components/OriginalLanguage";
 import { HuntStateChip } from "../../components/HuntChips";
 import { IgnoreDialog } from "./IgnoreDialog";
@@ -382,6 +384,7 @@ function Body({ detail }: { detail: ItemDetail }) {
             override={detail.original_override}
             series={item.media === "episode"}
           />
+          {detail.audio_language?.untagged && <UntaggedAudio detail={detail} />}
           {/* One wrapping row for the item's buttons and the series' own, which sat alone on a second. */}
           <div className={s.drawerActions}>
             <div className={ui.actions}>
@@ -611,6 +614,16 @@ function Body({ detail }: { detail: ItemDetail }) {
           <dd>
             <RelTime at={hunt.last_searched_at} />
           </dd>
+          {hunt.chance && (
+            <>
+              <dt>Chance</dt>
+              <dd>
+                {hunt.chance.long_shot ? "Long shot" : "Likely enough"}: about{" "}
+                {formatShare(hunt.chance.per_search, 1)} of searches for titles like this bring a
+                fix, on average {formatShare(hunt.chance.average, 1)}
+              </dd>
+            </>
+          )}
           {hunt.empty_searches > 0 && (
             <>
               <dt>Found nothing</dt>
@@ -697,6 +710,42 @@ function Body({ detail }: { detail: ItemDetail }) {
 }
 
 /** The item detail as a side sheet; open state lives in `?item=<id>`. */
+/** Its audio names no language: say which it is, for the movie, the series or the season. */
+function UntaggedAudio({ detail }: { detail: ItemDetail }) {
+  const langs = useLanguages();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const { item, audio_language: set } = detail;
+  const code = set.season ?? set.title;
+  return (
+    <span className={ui.inlineWrap}>
+      <span className={ui.muted}>
+        {code
+          ? `Audio without a language counts as ${languageName(langs.data, code)}, ${set.season ? "for this season" : item.media === "movie" ? "for this movie" : "for the whole series"}.`
+          : "The file does not say which language its audio is."}
+      </span>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+        {code ? "Change" : "Say which it is"}
+      </Button>
+      <span className={ui.hint} role="status">
+        {note}
+      </span>
+      {open && (
+        <AudioLanguageDialog
+          item={item.id}
+          title={item.title}
+          season={item.media === "episode" ? (item.season ?? undefined) : undefined}
+          current={set}
+          onClose={(done) => {
+            setOpen(false);
+            setNote(done ?? "");
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
 export function ItemDrawer({ id, onClose }: { id: number | null; onClose: () => void }) {
   const live = useLiveStatus() === "open";
   const detail = useQuery({

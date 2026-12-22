@@ -15,6 +15,7 @@ const USERS = [
   {
     id: 1,
     username: "admin",
+    role: "admin",
     created_at: 1,
     last_login_at: 1_700_000_000,
     two_factor: true,
@@ -24,6 +25,7 @@ const USERS = [
   {
     id: 2,
     username: "bob",
+    role: "viewer",
     created_at: 1,
     last_login_at: null,
     two_factor: false,
@@ -99,7 +101,24 @@ describe("Users card", () => {
     expect(api.find("POST", "/users")[0]?.body).toEqual({
       username: "carol",
       password: "a long enough password",
+      role: "viewer",
     });
+  });
+
+  it("changes a role after asking, never your own", async () => {
+    const api = mockApi({
+      "GET /users": { status: 200, body: USERS },
+      "PATCH /users/2": { status: 204 },
+    });
+    renderPage(<UsersCard />);
+    const table = await screen.findByRole("table", { name: "Users" });
+    expect(within(rowAt(table, 2)).getByText("Viewer")).toBeTruthy();
+    pick(rowAt(table, 2), "Make an admin…");
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Make an admin" }));
+    await waitFor(() => expect(api.find("PATCH", "/users/2")[0]?.body).toEqual({ role: "admin" }));
+    fireEvent.click(within(rowAt(table, 1)).getByRole("button", { name: /^Manage / }));
+    expect(screen.queryByRole("menuitem", { name: "Make a viewer…" })).toBeNull();
   });
 
   it("renames, resets a password and deletes", async () => {

@@ -310,7 +310,10 @@ mod tests {
     /// A download: release languages only.
     fn download(langs: &[&str], quality: QualityInfo) -> FileEvidence {
         FileEvidence {
-            release_langs: langs.iter().map(|l| Track { raw: (*l).into(), lang: Lang::parse(l) }).collect(),
+            release_langs: langs
+                .iter()
+                .map(|l| Track { raw: (*l).into(), lang: Lang::parse(l), declared: false })
+                .collect(),
             quality,
             ..FileEvidence::default()
         }
@@ -709,8 +712,8 @@ mod tests {
         let german = current("ger", q("WEBDL-1080p", 1080), false);
         let dl = FileEvidence {
             release_langs: vec![
-                Track { raw: "German".into(), lang: Lang::parse("German") },
-                Track { raw: "Original".into(), lang: None },
+                Track { raw: "German".into(), lang: Lang::parse("German"), declared: false },
+                Track { raw: "Original".into(), lang: None, declared: false },
             ],
             quality: q("Bluray-1080p", 1080),
             ..FileEvidence::default()

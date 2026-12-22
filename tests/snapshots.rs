@@ -251,3 +251,92 @@ async fn a_database_still_open_elsewhere_is_read_with_its_write_ahead_log() {
     assert!(snapshot::before_migration(dir.path(), 2).await.unwrap().is_none());
     drop(pool);
 }
+
+/// Put a kept search NZB of about 400 kB into the copy or database at `path`.
+async fn keep_nzb(path: &Path) {
+    let mut c = raw(path).await;
+    for sql in [
+        "INSERT INTO indexer (id, name, protocol, base_url, api_key_enc, created_at, updated_at)
+         VALUES (1, 'ix', 'usenet', 'http://i', x'00', 0, 0)",
+        "INSERT INTO search_nzb (link_key, indexer_id, nzb_bytes, created_at, body_enc)
+         VALUES ('k', 1, 400000, 0, randomblob(400000))",
+        "INSERT INTO search_nzb_info (link_key, indexer_id, digest, files, posted_bytes, nzb_bytes, created_at, name_enc)
+         VALUES ('k', 1, randomblob(32), 1, 1, 1, 0, x'00')",
+    ] {
+        sqlx::query(sql).execute(&mut c).await.unwrap();
+    }
+    c.close().await.unwrap();
+}
+
+async fn count(path: &Path, table: &str) -> i64 {
+    let mut c = raw(path).await;
+    let n = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) FROM {table}"))).fetch_one(&mut c).await;
+    c.close().await.unwrap();
+    n.unwrap()
+}
+
+#[tokio::test]
+async fn an_older_copy_gives_up_the_kept_nzbs_and_stays_restorable() {
+    let dir = tempdir().unwrap();
+    db::open(dir.path()).await.unwrap().close().await;
+    keep_nzb(&dir.path().join(db::DB_FILE)).await;
+    let copy = snapshot::copy_now(dir.path()).await.unwrap();
+    let whole = std::fs::metadata(&copy).unwrap().len();
+
+    let freed = snapshot::thin(&copy).await.unwrap().unwrap();
+    let left = std::fs::metadata(&copy).unwrap();
+    assert!(freed > 390_000 && left.len() + freed == whole, "{whole} -> {} ({freed})", left.len());
+    assert_eq!(left.permissions().mode() & 0o777, 0o600);
+    assert_eq!((count(&copy, "search_nzb").await, count(&copy, "search_nzb_info").await), (0, 0));
+    assert_eq!(count(&copy, "indexer").await, 1, "the rest stays");
+    assert_eq!(snapshot::inspect(&copy).await.unwrap().version, snapshot::build_version());
+    assert_eq!(snapshot::thin(&copy).await.unwrap(), None, "nothing left to take out");
+    assert_eq!(count(&dir.path().join(db::DB_FILE), "search_nzb").await, 1, "the live database is untouched");
+    let names = std::fs::read_dir(copy.parent().unwrap()).unwrap().count();
+    assert_eq!(names, 1, "no second file is left behind");
+}
+
+#[test]
+fn copies_of_the_same_second_keep_their_order() {
+    let dir = tempdir().unwrap();
+    let (stored, upgrades) = (predatarr::backup::dir(dir.path()), dir.path().join(snapshot::DIR));
+    for d in [&stored, &upgrades] {
+        std::fs::create_dir(d).unwrap();
+    }
+    for n in ["", "-2", "-10"] {
+        std::fs::write(stored.join(format!("predatarr-20261222-030000Z{n}.db")), "x").unwrap();
+        std::fs::write(upgrades.join(format!("premigrate-20261222-030000Z-v99{n}.db")), "x").unwrap();
+    }
+    std::fs::write(stored.join("predatarr-20261221-030000Z.db"), "x").unwrap();
+    std::fs::write(upgrades.join("premigrate-20261221-030000Z-v98-3.db"), "x").unwrap();
+    let names: Vec<String> = predatarr::backup::list(dir.path()).unwrap().into_iter().map(|f| f.name).collect();
+    assert_eq!(
+        names,
+        ["222-030000Z-10.db", "222-030000Z-2.db", "222-030000Z.db", "221-030000Z.db"]
+            .map(|n| format!("predatarr-20261{n}"))
+    );
+    assert_eq!(
+        files(dir.path()),
+        ["222-030000Z-v99-10.db", "222-030000Z-v99-2.db", "222-030000Z-v99.db", "221-030000Z-v98-3.db"]
+            .map(|n| format!("premigrate-20261{n}"))
+    );
+}
+
+#[tokio::test]
+async fn only_the_newest_scheduled_snapshot_holds_the_kept_nzbs() {
+    use predatarr::backup;
+    let dir = tempdir().unwrap();
+    let pool = db::open(dir.path()).await.unwrap();
+    keep_nzb(&dir.path().join(db::DB_FILE)).await;
+    // A copy from before an upgrade, and an older one.
+    let (first, second) =
+        (snapshot::copy_now(dir.path()).await.unwrap(), snapshot::copy_now(dir.path()).await.unwrap());
+    let one = backup::run(&pool, dir.path(), backup::begin().unwrap()).await.unwrap();
+    let two = backup::run(&pool, dir.path(), backup::begin().unwrap()).await.unwrap();
+    let at = |name: &str| backup::dir(dir.path()).join(name);
+    assert_eq!(count(&at(&one.name), "search_nzb").await, 0);
+    assert_eq!(count(&at(&two.name), "search_nzb").await, 1);
+    let copies = [count(&first, "search_nzb").await, count(&second, "search_nzb").await];
+    assert_eq!(copies, [0, 1], "the newer copy stays whole");
+    pool.close().await;
+}

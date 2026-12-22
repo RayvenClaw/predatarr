@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { InstanceSelect } from "../../components/InstanceSelect";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { api, errorMessage, unwrap } from "../../api/client";
+import { api, errorMessage, unwrap, type Schemas } from "../../api/client";
 import { KindChips, StatusChip } from "../../components/StatusChips";
 import {
   Card,
@@ -23,8 +23,91 @@ import s from "./Targets.module.css";
 /** Sample rows shown before "Show all": violations come first, so these are the telling ones. */
 export const SAMPLE_SHOWN = 10;
 
+/** What saving changes for the items that use the target: how many flip, and what that costs. */
+function Change({ change: c }: { change: Schemas["PreviewChange"] }) {
+  const nothing = c.new_findings + c.cleared + c.changed === 0;
+  return (
+    <section aria-label="What saving changes" className={s.change}>
+      <h3 className={s.sampleTitle}>What saving changes</h3>
+      {nothing ? (
+        <p className={ui.muted}>
+          Nothing: the {plural(c.items, "item")} using this target keep their status.
+        </p>
+      ) : (
+        <>
+          <ul className={s.countList}>
+            {c.new_findings > 0 && (
+              <li>
+                <Chip tone="danger">Newly need fixing</Chip>{" "}
+                <span>{formatCount(c.new_findings)}</span>
+              </li>
+            )}
+            {c.cleared > 0 && (
+              <li>
+                <Chip tone="ok">No longer need fixing</Chip> <span>{formatCount(c.cleared)}</span>
+              </li>
+            )}
+            {c.changed > 0 && (
+              <li>
+                <Chip tone="neutral">Need fixing for another reason</Chip>{" "}
+                <span>{formatCount(c.changed)}</span>
+              </li>
+            )}
+          </ul>
+          {(c.searches_added > 0 || c.searches_saved > 0) && (
+            <p className={ui.hint}>
+              One round of searches:{" "}
+              {[
+                c.searches_added > 0 && `up to ${formatCount(c.searches_added)} more`,
+                c.searches_saved > 0 && `up to ${formatCount(c.searches_saved)} fewer`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              . Your limits still apply.
+            </p>
+          )}
+          {c.samples.length > 0 && (
+            <details>
+              <summary>Which ones ({plural(c.samples.length, "example")})</summary>
+              <ul className={s.samples}>
+                {c.samples.map((x) => (
+                  <li key={x.item_id} className={s.sample}>
+                    <Link to={`/findings?item=${x.item_id}`} className={s.sampleName}>
+                      {itemTitle({
+                        media: x.season != null ? "episode" : "movie",
+                        title: x.title,
+                        season: x.season,
+                        episode: x.episode,
+                      })}
+                    </Link>
+                    <span className={s.sampleMeta}>
+                      <StatusChip status={x.before} />
+                      <span aria-hidden="true">→</span>
+                      <span className="visually-hidden">becomes</span>
+                      <StatusChip status={x.after} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Dry-run of the current definition, debounced so typing does not flood the server. */
-export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean }) {
+export function PreviewPanel({
+  def,
+  valid,
+  targetId,
+}: {
+  def: TargetDef;
+  valid: boolean;
+  /** The saved target being edited: the preview then says what saving changes. */
+  targetId?: number;
+}) {
   const [instanceId, setInstanceId] = useState<number | null>(null);
   const [allSamples, setAllSamples] = useState(false);
   const titleId = useId();
@@ -36,7 +119,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
   const settled = debounced === live;
 
   const preview = useQuery({
-    queryKey: ["preview", debounced, instanceId],
+    queryKey: ["preview", debounced, instanceId, targetId],
     // A superseded preview (the definition changed again) is cancelled, not run to the end.
     queryFn: ({ signal }) =>
       unwrap(
@@ -44,6 +127,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
           body: {
             definition: JSON.parse(debounced as string) as TargetDef,
             instance_id: instanceId,
+            target_id: targetId,
           },
           signal,
         }),
@@ -92,6 +176,7 @@ export function PreviewPanel({ def, valid }: { def: TargetDef; valid: boolean })
         {valid && preview.isPending && !preview.isError && <Skeleton height="8rem" />}
         {valid && data && !preview.isError && (
           <>
+            {data.change && data.change.items > 0 && <Change change={data.change} />}
             <p className={s.total}>
               <strong>{formatCount(data.total)}</strong> {data.total === 1 ? "item" : "items"}{" "}
               evaluated

@@ -195,6 +195,12 @@ pub struct InstanceSettings {
     /// Sonarr: search the episodes of a series that mostly meets its target before others, so
     /// the last English or Japanese episodes of an otherwise German series are fixed first.
     pub series_stragglers_first: bool,
+    /// Search upgrades by how likely a search is to fix them, from what past searches of the season,
+    /// the series and titles of the same target and original language brought (SPEC §5.2.1).
+    pub hunt_by_chance: bool,
+    /// Percent of a day's automatic searches kept for long shots, upgrades less than half as likely
+    /// as the average (0 – 100; 0 never searches them, 100 sets no limit). Needs `hunt_by_chance`.
+    pub long_shot_share: u32,
     pub queue_mode: QueueMode,
     /// Import finished downloads the *arr would not, when they are verifiably better.
     pub queue_import: bool,
@@ -381,6 +387,8 @@ impl Default for InstanceSettings {
             http_concurrency: 4,
             order: Order::LeastRecentlySearched,
             series_stragglers_first: true,
+            hunt_by_chance: true,
+            long_shot_share: 20,
             queue_mode: QueueMode::Off,
             queue_import: true,
             queue_remove_failed: true,
@@ -461,6 +469,7 @@ impl InstanceSettings {
         range(self.max_queue_gb, 0, 100_000, "max_queue_gb must be 0 – 100 000.")?;
         range(self.item_cooldown, HOUR, 365 * DAY, "item_cooldown must be 1 h – 365 d.")?;
         range(self.cooldown_max, DAY, 365 * DAY, "cooldown_max must be 1 – 365 d.")?;
+        range(self.long_shot_share, 0, 100, "long_shot_share must be 0 – 100 percent.")?;
         range(self.max_attempts, 1, 20, "max_attempts must be 1 – 20.")?;
         range(self.exhausted_retry_after, 0, 365 * DAY, "exhausted_retry_after must be 0 – 365 d.")?;
         range(self.loop_imports, 0, 20, "loop_imports must be 0 – 20.")?;
@@ -821,6 +830,8 @@ mod tests {
             json!({ "release_check_valid_for": 30 * 86_400 + 1 }),
             json!({ "use_release_checks": "yes" }),
             json!({ "series_stragglers_first": 1 }),
+            json!({ "hunt_by_chance": 1 }),
+            json!({ "long_shot_share": 101 }),
             json!({ "bazarr_batch": 51 }),
             json!({ "bazarr_daily_cap": 0 }),
             json!({ "bazarr_daily_cap": 1001 }),

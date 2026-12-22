@@ -279,6 +279,7 @@ async fn send(
             season: None,
             search_units: 0,
             upgrade_items: 0,
+            long_shots: 0,
         },
         now,
     )

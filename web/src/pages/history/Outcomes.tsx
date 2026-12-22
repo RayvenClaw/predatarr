@@ -158,6 +158,15 @@ function Targets({ o }: { o: Outcomes }) {
   );
 }
 
+/**
+ * The *arr knows predatarr's indexers as one entry per protocol. The server names the real one from
+ * its own record of the download; what still carries the entry's name has no such record.
+ */
+const indexerName = (name: string) =>
+  /^(Usenet|Torrent) indexers \(predatarr\)$/.test(name)
+    ? `Not known (${name.split(" ")[0]?.toLowerCase()}, before it was recorded)`
+    : name;
+
 function Indexers({ o }: { o: Outcomes }) {
   if (o.indexers.length === 0) {
     return (
@@ -206,7 +215,7 @@ function Indexers({ o }: { o: Outcomes }) {
         <tbody>
           {o.indexers.map((i) => (
             <tr key={i.indexer}>
-              <th scope="row">{i.indexer}</th>
+              <th scope="row">{indexerName(i.indexer)}</th>
               <td className={ui.num}>{n(i.grabs)}</td>
               <td className={ui.num}>{n(i.fixed)}</td>
               <td className={ui.num}>{n(i.no_fix)}</td>

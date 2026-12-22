@@ -700,6 +700,47 @@ describe("target builder", () => {
     expect(screen.getByText(/r-9/)).toBeTruthy();
   });
 
+  it("says what saving a stored target changes", async () => {
+    const stored = { id: 5 };
+    const api = routes({
+      "GET /targets/{id}": () => ({
+        status: 200,
+        body: { id: 5, name: "German", definition: ENGLISH_HOUSEHOLD, updated_at: 1, used_by: [] },
+      }),
+      "POST /targets/preview": () => ({
+        status: 200,
+        body: {
+          ...PREVIEW,
+          change: {
+            items: 40,
+            new_findings: 12,
+            cleared: 2,
+            changed: 0,
+            searches_added: 5,
+            searches_saved: 2,
+            samples: [
+              {
+                item_id: 9,
+                title: "Alien",
+                before: "ok",
+                after: "violation",
+                kinds: ["audio"],
+                audio: ["eng"],
+              },
+            ],
+          },
+        },
+      }),
+    });
+    renderPage(<TargetEditorPage />, { path: `/targets/${stored.id}`, route: "/targets/:id" });
+    const change = await screen.findByRole("region", { name: "What saving changes" });
+    expect(within(change).getByText("12")).toBeTruthy();
+    expect(within(change).getByText(/up to 5 more, up to 2 fewer/)).toBeTruthy();
+    expect(within(change).getByRole("link", { name: "Alien", hidden: true })).toBeTruthy();
+    const body = api.find("POST", "/targets/preview")[0]?.body as { target_id?: number };
+    expect(body.target_id).toBe(stored.id);
+  });
+
   it("does not re-run the preview when only the name changes", async () => {
     const api = routes();
     renderNew();

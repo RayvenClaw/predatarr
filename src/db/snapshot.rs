@@ -27,6 +27,8 @@ pub const DEFAULT_KEEP: u32 = 2;
 pub const MAX_KEEP: u32 = 20;
 const PREFIX: &str = "premigrate-";
 const SUFFIX: &str = ".db";
+/// Length of `YYYYMMDD-HHMMSSZ`.
+const STAMP: usize = 16;
 const PARTIAL: &str = ".partial-";
 const MAGIC: &[u8; 16] = b"SQLite format 3\0";
 /// The most a snapshot restored through the CLI may be: far past any real database, so a mistyped
@@ -146,7 +148,9 @@ pub fn list(data_dir: &Path) -> std::io::Result<Vec<(String, u64)>> {
             out.push((name, meta.len()));
         }
     }
-    out.sort_by(|a, b| b.0.cmp(&a.0));
+    // By the stamp, then by the `-N` of copies made in the same second (a longer name is newer).
+    let age = |name: &str| (name.get(..PREFIX.len() + STAMP).unwrap_or(name).to_owned(), name.len(), name.to_owned());
+    out.sort_by_cached_key(|(name, _)| std::cmp::Reverse(age(name)));
     Ok(out)
 }
 
@@ -196,6 +200,105 @@ async fn write_copy(data_dir: &Path, from: i64) -> Result<String, Error> {
         let _ = std::fs::remove_file(&partial);
     }
     written
+}
+
+/// What only the newest copy of the database keeps: NZBs a manual search downloaded (an indexer
+/// hands them out again) and the recorded starts of library entries (made again when one is
+/// played). Already compressed and sealed, so compressing a copy would not shrink them, and most
+/// of a large database.
+const ONLY_IN_NEWEST: [&str; 2] = ["search_nzb", "nzb_start"];
+
+/// Take [`ONLY_IN_NEWEST`] out of the copy at `path`. Everything else stays, entries of the NZB
+/// library included. Returns the bytes freed, `None` when there is nothing to take out.
+///
+/// The work happens on a second file that then takes the copy's name, so a crash part way leaves
+/// the copy as it was.
+pub async fn thin(path: &Path) -> Result<Option<u64>, Error> {
+    let mut conn = connect_existing(path, true).await?;
+    let found = full_tables(&mut conn).await;
+    let _ = conn.close().await;
+    let tables = found?;
+    if tables.is_empty() {
+        return Ok(None);
+    }
+    let before = std::fs::metadata(path)?.len();
+    let dir = path.parent().ok_or_else(|| Error::Refused("the copy has no directory".into()))?;
+    // Room for the second file, and as much again left for the live database.
+    if crate::sysmon::disk(dir, 0).is_some_and(|d| d.free_bytes < before.saturating_mul(2)) {
+        return refuse("not enough free space to make an older copy smaller");
+    }
+    let partial = dir.join(format!("{PARTIAL}{}{SUFFIX}", crate::secrets::random_token()));
+    let done = async {
+        let (from, to) = (path.to_owned(), partial.clone());
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let mut to = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
+            std::io::copy(&mut File::open(from)?, &mut to)?;
+            Ok(())
+        })
+        .await
+        .map_err(std::io::Error::other)??;
+        // No journal: the file is thrown away unless all of this works.
+        let mut conn = SqliteConnectOptions::new()
+            .filename(&partial)
+            .create_if_missing(false)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Off)
+            .connect()
+            .await?;
+        for table in &tables {
+            sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table}"))).execute(&mut conn).await?;
+        }
+        let mode: i64 = sqlx::query_scalar("PRAGMA auto_vacuum").fetch_one(&mut conn).await?;
+        let vacuum = if mode == 2 { "PRAGMA incremental_vacuum" } else { "VACUUM" };
+        sqlx::query(vacuum).execute(&mut conn).await?;
+        conn.close().await?;
+        File::open(&partial)?.sync_all()?;
+        let after = std::fs::metadata(&partial)?.len();
+        std::fs::rename(&partial, path)?;
+        File::open(dir)?.sync_all()?;
+        Ok::<_, Error>(before.saturating_sub(after))
+    }
+    .await;
+    if done.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    done.map(Some)
+}
+
+/// Which of [`ONLY_IN_NEWEST`] a copy has rows in. A copy from an older schema may lack a table.
+async fn full_tables(conn: &mut SqliteConnection) -> Result<Vec<&'static str>, sqlx::Error> {
+    let mut out = Vec::new();
+    for table in ONLY_IN_NEWEST {
+        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+            .bind(table)
+            .fetch_optional(&mut *conn)
+            .await?;
+        if exists.is_some() {
+            let rows: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT EXISTS (SELECT 1 FROM {table})")))
+                .fetch_one(&mut *conn)
+                .await?;
+            if rows {
+                out.push(table);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// [`thin`] each of `copies`; one that fails stays as it is and is logged.
+pub async fn thin_all(copies: &[PathBuf]) {
+    for path in copies {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        match thin(path).await {
+            Ok(None) => {}
+            Ok(Some(freed)) => tracing::info!(name, freed, "took the kept search NZBs out of an older database copy"),
+            Err(e) => tracing::warn!(name, error = %e, "making an older database copy smaller failed; it stays whole"),
+        }
+    }
+}
+
+/// The copies made before a migration, all but the newest.
+pub fn older(data_dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(list(data_dir)?.into_iter().skip(1).map(|(name, _)| snapshot_dir(data_dir).join(name)).collect())
 }
 
 /// A copy of the database now, for something about to change it that migrations do not cover (a key

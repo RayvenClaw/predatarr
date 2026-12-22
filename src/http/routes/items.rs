@@ -364,6 +364,20 @@ pub struct HuntInfo {
     pub ignore_reason: Option<String>,
     /// Why the last attempt ended without a fix, as a code (e.g. `bazarr_no_subtitle`).
     pub note: Option<String>,
+    /// How likely a search is to fix this upgrade, from past searches (SPEC §5.2.1). `null` for a
+    /// missing item, one with nothing to fix, while `hunt_by_chance` is off, and while too few
+    /// searches are on record.
+    pub chance: Option<ChanceOut>,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ChanceOut {
+    /// Share of searches expected to fix it, 0 – 1.
+    pub per_search: f64,
+    /// The instance's average.
+    pub average: f64,
+    /// Less than half the average: such items share `long_shot_share` percent of a day's searches.
+    pub long_shot: bool,
 }
 
 /// The result of a release check (SPEC §6.4).
@@ -421,6 +435,8 @@ pub struct ItemDetail {
     pub original_language: LanguageInfo,
     /// The original language set in predatarr for the movie or series, over what the *arr reports.
     pub original_override: Option<String>,
+    /// The language set in predatarr for audio without a language tag (SPEC §4.4.1).
+    pub audio_language: super::overrides::AudioLanguageState,
     /// What the hunt leaves alone for the item, if anything (SPEC §4.4).
     pub waiver: Option<super::overrides::WaiverOut>,
     /// An episode's series is ignored, future episodes included (SPEC §4.5).
@@ -494,6 +510,7 @@ pub async fn get_item(
             raw: row.original_lang_raw.clone(),
         },
         original_override,
+        audio_language: super::overrides::audio_language_state(&st, &row, file.as_ref()).await?,
         waiver: super::overrides::waiver_out(&st, row.id).await?,
         series_ignore: match row.series_arr_id.filter(|_| row.kind == "episode") {
             Some(series) => crate::db::series_ignore::get(&st.db, row.instance_id, series, crate::now())
@@ -515,6 +532,7 @@ pub async fn get_item(
             ignored_until: row.ignored_until,
             ignore_reason: row.ignore_reason.clone(),
             note: row.hunt_note.clone(),
+            chance: chance(&st, &row, &settings).await?,
         },
         release_check: {
             let now = crate::now();
@@ -535,6 +553,26 @@ pub async fn get_item(
         air_date: row.air_date,
         added_at: row.added_at,
         file,
+    }))
+}
+
+async fn chance(st: &AppState, row: &ItemRow, settings: &InstanceSettings) -> Result<Option<ChanceOut>, ApiError> {
+    use crate::hunt::chance::{Chances, Subject, WINDOW};
+    if !settings.hunt_by_chance || row.status != "violation" {
+        return Ok(None);
+    }
+    let rows = crate::db::hunts::chance_rows(&st.db, row.instance_id, crate::now() - WINDOW).await?;
+    let subject = Subject {
+        item_id: row.id,
+        series_arr_id: row.series_arr_id,
+        season: row.season,
+        target_id: row.target_id,
+        original_lang: row.original_lang.as_deref(),
+    };
+    Ok(Chances::new(&rows).of(subject).map(|c| ChanceOut {
+        per_search: c.per_search,
+        average: c.average,
+        long_shot: c.long_shot(),
     }))
 }
 

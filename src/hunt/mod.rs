@@ -21,6 +21,7 @@ use crate::rules::TargetDef;
 use crate::secrets::SecretKey;
 use crate::settings::{InstanceSettings, QueueMode};
 
+pub mod chance;
 pub mod cycle;
 pub mod evaluate;
 pub mod forecast;

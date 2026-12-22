@@ -102,3 +102,82 @@ async fn progress_does_not_count_missing_episodes() {
     }
     assert_eq!(picks(&app, id, json!({})).await, [9, 2, 3]);
 }
+
+/// `n` past searches on every violating episode of a series, `fixed` of them a hunt's fix.
+async fn past(app: &common::TestApp, id: i64, series: i64, searches: i64, fixed: i64) {
+    sqlx::query(
+        "INSERT INTO item_outcome (item_id, instance_id, kinds, opened_at, searches)
+         SELECT i.id, i.instance_id, 4, 1, ?3 FROM item i JOIN finding f ON f.item_id = i.id
+         WHERE i.instance_id = ?1 AND i.series_arr_id = ?2 AND f.status = 'violation'",
+    )
+    .bind(id)
+    .bind(series)
+    .bind(searches)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO item_outcome (item_id, instance_id, kinds, opened_at, closed_at, fixed_by, searches)
+         SELECT i.id, i.instance_id, 4, 1, ?4, 'hunt', 1 FROM item i JOIN finding f ON f.item_id = i.id
+         WHERE i.instance_id = ?1 AND i.series_arr_id = ?2 AND f.status = 'ok' LIMIT ?3",
+    )
+    .bind(id)
+    .bind(series)
+    .bind(fixed)
+    .bind(predatarr::now())
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn upgrades_go_by_how_often_past_searches_fixed_their_series() {
+    // Series 1 (80 % done, items 1–50): 10 left, searched 30 times each, never a fix. Series 2
+    // (40 %, items 51–100): 30 left, searched once each, 20 fixed.
+    let (app, id) = library(&[(1, 40, 10), (2, 20, 30)]).await;
+    let batch = json!({ "batch_upgrade": 5, "daily_upgrade_cap": 1000 });
+    assert_eq!(picks(&app, id, batch.clone()).await, [41, 42, 43, 44, 45], "nothing on record: the mostly done one");
+
+    past(&app, id, 1, 30, 0).await;
+    past(&app, id, 2, 1, 20).await;
+    let got = picks(&app, id, batch.clone()).await;
+    assert_eq!(got.len(), 5);
+    assert_eq!(got.iter().filter(|&&i| i > 50).count(), 4, "the likely series first: {got:?}");
+    assert!(got.contains(&41), "and one place for a long shot: {got:?}");
+
+    let with = |k: &str, v: serde_json::Value| {
+        let mut p = batch.clone();
+        p[k] = v;
+        p
+    };
+    assert!(picks(&app, id, with("long_shot_share", json!(0))).await.iter().all(|&i| i > 50));
+    assert_eq!(picks(&app, id, with("hunt_by_chance", json!(false))).await, [41, 42, 43, 44, 45]);
+
+    // The day's share is spent: 24 long shots went out and little else.
+    sqlx::query(
+        "INSERT INTO hunt (instance_id, command, trigger, item_ids_json, search_units, state, created_at, outcome_json, long_shots)
+         VALUES (?, 'EpisodeSearch', 'auto', '[]', 30, 'completed', ?, '{}', 24)",
+    )
+    .bind(id)
+    .bind(predatarr::now() - 60)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    assert!(picks(&app, id, batch).await.iter().all(|&i| i > 50));
+}
+
+#[tokio::test]
+async fn an_items_details_tell_its_chance() {
+    let (app, id) = library(&[(1, 40, 10), (2, 20, 30)]).await;
+    past(&app, id, 1, 30, 0).await;
+    past(&app, id, 2, 1, 20).await;
+    app.add_user("admin", common::PASSWORD).await;
+    let cookie = app.login().await;
+    let chance = async |item: i64| {
+        app.send(common::get(&format!("/api/v1/items/{item}")).cookie(&cookie)).await.body["hunt"]["chance"].clone()
+    };
+    let (far, likely) = (chance(41).await, chance(71).await);
+    assert_eq!((&far["long_shot"], &likely["long_shot"]), (&json!(true), &json!(false)), "{far} {likely}");
+    assert!(likely["per_search"].as_f64().unwrap() > far["per_search"].as_f64().unwrap());
+    assert_eq!(chance(1).await, json!(null), "nothing to fix");
+}

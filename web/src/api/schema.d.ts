@@ -2018,6 +2018,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/items/{id}/audio-language": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set or clear the language of audio that carries no language tag, for the item's movie or series or
+         *     for its season (SPEC §4.4.1). A tagged track keeps its tag. Stored here only, laid over every sync,
+         *     later files included; the *arr is never changed. The instance is evaluated again.
+         */
+        put: operations["put_audio_language"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/items/{id}/original-language": {
         parameters: {
             query?: never;
@@ -4062,6 +4083,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stuck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Why findings are still open, by cause, and the titles behind one cause. Each finding has one
+         *     cause, the first that applies; ignored ones are left out.
+         */
+        get: operations["stuck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/certificate": {
         parameters: {
             query?: never;
@@ -4613,13 +4654,13 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete a user with their sessions and two-factor data. Not yourself, and never the last user.
+         * Delete a user with their sessions and two-factor data. Not yourself, and never the last admin.
          *     API keys belong to no user, so they stay.
          */
         delete: operations["delete_user"];
         options?: never;
         head?: never;
-        /** Rename a user, reset their password, or both. */
+        /** Rename a user, reset their password, or change their role. */
         patch: operations["update_user"];
         trace?: never;
     };
@@ -4652,6 +4693,41 @@ export interface paths {
         post?: never;
         /** Turn off a user's two-factor sign-in (the way back for someone who lost their codes). */
         delete: operations["reset_user_two_factor"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's saved views, by name. */
+        get: operations["list_views"];
+        put?: never;
+        /** Save a Findings filter under a name, for the caller alone. */
+        post: operations["create_view"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/views/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace one of the caller's views. */
+        put: operations["update_view"];
+        post?: never;
+        delete: operations["delete_view"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4977,10 +5053,29 @@ export interface components {
              */
             type_defaults?: components["schemas"]["TypeDefault"][];
         };
+        AudioLanguageIn: {
+            /** @description A language code (`deu`, `ja`, `German`…), or `null` to go back to what the files say. */
+            language?: string | null;
+            scope: components["schemas"]["AudioScopeName"];
+        };
+        AudioLanguageOut: {
+            /** @description Files whose untagged audio got another language. */
+            files: number;
+        };
+        /** @description What a person set for an item's untagged audio, as `GET /items/{id}` shows it. */
+        AudioLanguageState: {
+            /** @description The episode's season's own, over the series'. */
+            season?: string | null;
+            title?: string | null;
+            /** @description The file has audio that names no language, so setting one matters. */
+            untagged: boolean;
+        };
         AudioRule: {
             all_of?: string[] | null;
             any_of?: string[] | null;
         };
+        /** @enum {string} */
+        AudioScopeName: "title" | "season";
         AuditEntry: {
             action: string;
             actor: string;
@@ -4990,6 +5085,19 @@ export interface components {
             /** Format: int64 */
             id: number;
             target?: string | null;
+        };
+        /** @description A language the user set for a title's or season's untagged audio. */
+        BackupAudio: {
+            /** Format: int64 */
+            arr_id: number;
+            /** @description `movie` or `series`. */
+            kind: string;
+            lang: string;
+            /**
+             * Format: int64
+             * @description Absent: the whole title.
+             */
+            season?: number | null;
         };
         BackupCache: {
             /**
@@ -5082,6 +5190,8 @@ export interface components {
             use_reported_limits?: boolean | null;
         };
         BackupInstance: {
+            /** @description Languages the user set for untagged audio, per title or season. */
+            audio_languages?: components["schemas"]["BackupAudio"][];
             /** @description Informational. Restore never changes the URL or the API key. */
             base_url: string;
             /** @description Target name for items no override matches; `null` excludes them. */
@@ -5450,6 +5560,20 @@ export interface components {
             id: number;
             name: string;
             subs: components["schemas"]["SubCategoryOut"][];
+        };
+        ChanceOut: {
+            /**
+             * Format: double
+             * @description The instance's average.
+             */
+            average: number;
+            /** @description Less than half the average: such items share `long_shot_share` percent of a day's searches. */
+            long_shot: boolean;
+            /**
+             * Format: double
+             * @description Share of searches expected to fix it, 0 – 1.
+             */
+            per_search: number;
         };
         ChannelIn: {
             /** @description Allow an `http://` address (a server on your own network). Off: https only. */
@@ -5843,6 +5967,8 @@ export interface components {
         CreateUser: {
             /** @description 12–256 characters. */
             password: string;
+            /** @description `admin` unless said otherwise. */
+            role?: components["schemas"]["Role"];
             username: string;
         };
         CreatedApiKey: {
@@ -7293,6 +7419,7 @@ export interface components {
         HuntInfo: {
             /** Format: int64 */
             attempts: number;
+            chance?: components["schemas"]["ChanceOut"] | null;
             /** Format: int64 */
             cooldown_until?: number | null;
             /**
@@ -8260,6 +8387,12 @@ export interface components {
             http_concurrency: number;
             /** @default true */
             hunt_audio: boolean;
+            /**
+             * @description Search upgrades by how likely a search is to fix them, from what past searches of the season,
+             *     the series and titles of the same target and original language brought (SPEC §5.2.1).
+             * @default true
+             */
+            hunt_by_chance: boolean;
             /** @default true */
             hunt_missing: boolean;
             /** @default true */
@@ -8289,6 +8422,13 @@ export interface components {
              * @default 604800
              */
             item_cooldown: number;
+            /**
+             * Format: int32
+             * @description Percent of a day's automatic searches kept for long shots, upgrades less than half as likely
+             *     as the average (0 – 100; 0 never searches them, 100 sets no limit). Needs `hunt_by_chance`.
+             * @default 20
+             */
+            long_shot_share: number;
             /**
              * Format: int32
              * @description Days that group stays out (1 – 365).
@@ -8651,6 +8791,8 @@ export interface components {
             added_at?: number | null;
             /** Format: int64 */
             air_date?: number | null;
+            /** @description The language set in predatarr for audio without a language tag (SPEC §4.4.1). */
+            audio_language: components["schemas"]["AudioLanguageState"];
             file?: components["schemas"]["FileEvidence"] | null;
             /** @description How to make a blocked finding fixable. */
             fix?: string | null;
@@ -9352,6 +9494,7 @@ export interface components {
         Me: {
             kind: components["schemas"]["PrincipalKind"];
             name: string;
+            role: components["schemas"]["Role"];
         };
         MediaServerIn: {
             /** @description Allow an `http://` address (a server on your own network). Off: https only. */
@@ -10069,7 +10212,42 @@ export interface components {
             /** Format: int32 */
             version: number;
         };
+        /** @description The difference between a target's stored and its new definition, over the items that use it. */
+        PreviewChange: {
+            /** @description Need fixing both ways, but for another reason. */
+            changed: number;
+            /** @description Need fixing now, and no longer would. */
+            cleared: number;
+            /** @description Items that use the target (of the instance previewed). */
+            items: number;
+            /** @description Need fixing with the new definition, and do not now. */
+            new_findings: number;
+            /** @description Up to 25 new findings, then up to 25 cleared ones. */
+            samples: components["schemas"]["PreviewFlip"][];
+            /**
+             * @description Searches one round over the new findings costs, at most: a season counts once where the hunt
+             *     would search it as a whole. What a profile blocks is not taken off.
+             */
+            searches_added: number;
+            /** @description The same for the findings that go. */
+            searches_saved: number;
+        };
+        PreviewFlip: {
+            after: components["schemas"]["Status"];
+            audio: string[];
+            before: components["schemas"]["Status"];
+            /** Format: int64 */
+            episode?: number | null;
+            /** Format: int64 */
+            item_id: number;
+            /** @description What needs fixing: with the new definition for a new finding, with the old for a cleared one. */
+            kinds: string[];
+            /** Format: int64 */
+            season?: number | null;
+            title: string;
+        };
         PreviewOut: {
+            change?: components["schemas"]["PreviewChange"] | null;
             kinds: components["schemas"]["Count"][];
             /** @description Up to 50 items, violations first. */
             samples: components["schemas"]["PreviewSample"][];
@@ -10085,6 +10263,12 @@ export interface components {
              * @description Limit the preview to one instance.
              */
             instance_id?: number | null;
+            /**
+             * Format: int64
+             * @description The saved target being edited: the answer then says what the new definition changes for the
+             *     items that use it (`change`).
+             */
+            target_id?: number | null;
         };
         PreviewSample: {
             audio: string[];
@@ -10990,6 +11174,8 @@ export interface components {
             affected: number;
         };
         RestoreReport: {
+            audio_languages_restored: number;
+            audio_languages_skipped: number;
             /**
              * @description Instances whose backup chose Bazarr for subtitles but that have no Bazarr connection here;
              *     they were restored with subtitle_fix = report. Connect Bazarr, then set it again.
@@ -11133,6 +11319,11 @@ export interface components {
             /** Format: int64 */
             revoked: number;
         };
+        /**
+         * @description What a signed-in person may do (SPEC §8.1.2).
+         * @enum {string}
+         */
+        Role: "admin" | "viewer";
         RowCheck: {
             /** Format: int64 */
             checked_at: number;
@@ -11255,8 +11446,27 @@ export interface components {
             /** Format: int64 */
             total: number;
         };
+        SaveView: {
+            dashboard?: boolean;
+            /** @description 1–40 characters, one view per name. */
+            name: string;
+            /** @description At most 1000 characters of a query string: letters, digits and `-._~%+=&,:`. */
+            query: string;
+            sidebar?: boolean;
+        };
         SavedSubtitles: {
             subtitles: components["schemas"]["SubtitleFile"][];
+        };
+        SavedView: {
+            /** @description Shown with its count on the dashboard. */
+            dashboard: boolean;
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description The Findings page's query string, without its `?`. */
+            query: string;
+            /** @description Listed in the sidebar. */
+            sidebar: boolean;
         };
         /** @description When snapshots are written and how many are kept. */
         Schedule: {
@@ -12337,6 +12547,56 @@ export interface components {
             /** @description `files`, `volumes`, `password`, `contents`, `articles`, `speed` or `index`. */
             what: string;
         };
+        StuckCause: {
+            /** @description A search cannot fix these: something has to change first. */
+            blocked: boolean;
+            /**
+             * @description `looping`, `given_up`, `untagged_audio`, `no_release`, `long_shot`, `not_hunted`, `waiting`,
+             *     `due`, `in_progress`, or for a finding a search cannot fix its `blocked_reason`.
+             */
+            cause: string;
+            items: number;
+            /**
+             * Format: int64
+             * @description Searches spent on these findings since they opened.
+             */
+            searches: number;
+            /** @description Movies and series. */
+            titles: number;
+        };
+        StuckOut: {
+            /** @description Every cause there is, most findings first. */
+            causes: components["schemas"]["StuckCause"][];
+            next_offset?: number | null;
+            /** @description The titles of the `cause` asked for, most findings first. */
+            titles: components["schemas"]["StuckTitle"][];
+            /** @description Open findings nobody ignored. */
+            total: number;
+        };
+        StuckTitle: {
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /** @description The findings' item ids, at most 1000: what `POST /items/actions` takes. */
+            item_ids: number[];
+            /** @description Findings of the title with this cause. */
+            items: number;
+            /** Format: int64 */
+            last_searched_at?: number | null;
+            /** @description `movie` or `series`. */
+            media: string;
+            /** Format: int64 */
+            searches: number;
+            /** @description Seasons they are in. */
+            seasons: number[];
+            /** Format: int64 */
+            series_arr_id?: number | null;
+            title: string;
+            /** @description Of them, files whose audio names no language (`PUT /items/{id}/audio-language`). */
+            untagged: number;
+            /** Format: int64 */
+            year?: number | null;
+        };
         SubCategoryOut: {
             /** Format: int32 */
             id: number;
@@ -12769,6 +13029,8 @@ export interface components {
         };
         /** @description One raw value plus its meaning, as stored for the UI ("raw tag → normalized"). */
         Track: {
+            /** @description The file does not say: a person set `lang` for the title's untagged audio (SPEC §4.4.1). */
+            declared?: boolean;
             /** @description `None` = undetermined. */
             lang?: string | null;
             raw: string;
@@ -12836,6 +13098,7 @@ export interface components {
         UpdateUser: {
             /** @description A new password (12–256 characters). Every session of the user ends, except the caller's own. */
             password?: string | null;
+            role?: components["schemas"]["Role"] | null;
             /** @description A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`). */
             username?: string | null;
         };
@@ -12962,6 +13225,7 @@ export interface components {
              * @description Passkeys the user can sign in with.
              */
             passkeys: number;
+            role: components["schemas"]["Role"];
             /**
              * Format: int64
              * @description Sessions open now.
@@ -18237,6 +18501,47 @@ export interface operations {
             };
         };
     };
+    put_audio_language: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AudioLanguageIn"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudioLanguageOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     put_original_language: {
         parameters: {
             query?: never;
@@ -23244,6 +23549,52 @@ export interface operations {
             };
         };
     };
+    stuck: {
+        parameters: {
+            query?: {
+                /** @description Only this instance; default all. */
+                instance?: number;
+                /** @description List the titles stuck for this cause (a `cause` of the answer). Without it only the counts. */
+                cause?: string;
+                /** @description Only titles that contain this text (at most 200 characters). */
+                q?: string;
+                /** @description Titles to skip, from `next_offset`. */
+                offset?: number;
+                /** @description Titles per page: 1–200, default 50. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StuckOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     certificate: {
         parameters: {
             query?: never;
@@ -24523,6 +24874,140 @@ export interface operations {
         };
     };
     reset_user_two_factor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_views: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedView"][];
+                };
+            };
+        };
+    };
+    create_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveView"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveView"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedView"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_view: {
         parameters: {
             query?: never;
             header?: never;

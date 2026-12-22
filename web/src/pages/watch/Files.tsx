@@ -17,6 +17,7 @@ import {
   ErrorText,
   Loading,
 } from "../../components/ui";
+import { useIsViewer } from "../../app/viewer";
 import { Book } from "./Book";
 import {
   baseName,
@@ -59,6 +60,7 @@ function Row({
   onOpen: (e: Entry) => void;
   onMark: (e: Entry, watched: boolean) => void;
 }) {
+  const viewer = useIsViewer();
   const kind = kindOf(entry);
   const Icon = ICONS[kind];
   const note = packingNote(entry);
@@ -85,14 +87,18 @@ function Row({
           {entry.watched ? "Unwatched" : "Watched"}
         </Button>
       )}
-      <a
-        className={buttonClass("secondary", "sm")}
-        href={fileUrl(stream, entry.id, "download")}
-        download
-        aria-label={`Download ${label}`}
-      >
-        Download
-      </a>
+      {viewer ? (
+        <span />
+      ) : (
+        <a
+          className={buttonClass("secondary", "sm")}
+          href={fileUrl(stream, entry.id, "download")}
+          download
+          aria-label={`Download ${label}`}
+        >
+          Download
+        </a>
+      )}
       {kind === "other" ? (
         <span />
       ) : (
@@ -162,6 +168,7 @@ function Level({
 
 export function FileBrowser({ info }: { info: StreamInfo }) {
   const queryClient = useQueryClient();
+  const viewer = useIsViewer();
   const files = useQuery({
     queryKey: filesKey(info.id),
     queryFn: ({ signal }) =>
@@ -237,8 +244,9 @@ export function FileBrowser({ info }: { info: StreamInfo }) {
         </div>
         <p className={s.hint}>
           {videos === 0
-            ? "This release has no video this player can open. Pictures and books open here, and any file can be downloaded."
-            : "Pick a video to play. Pictures and books open here, and any file can be downloaded."}
+            ? "This release has no video this player can open. "
+            : "Pick a video to play. "}
+          Pictures and books open here{viewer ? "." : ", and any file can be downloaded."}
         </p>
         {entries.length === 0 ? (
           <EmptyState title="Nothing to list">The release holds no files.</EmptyState>

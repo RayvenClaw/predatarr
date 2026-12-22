@@ -542,7 +542,11 @@ function Editor({ target }: { target?: Target }) {
           </div>
         </form>
 
-        <PreviewPanel def={def} valid={!problems.form && !problems.alts.some(Boolean)} />
+        <PreviewPanel
+          def={def}
+          valid={!problems.form && !problems.alts.some(Boolean)}
+          targetId={target?.id}
+        />
       </div>
     </>
   );

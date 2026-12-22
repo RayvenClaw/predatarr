@@ -4,7 +4,8 @@
 //!
 //! A stored snapshot is written under a hidden temporary name, synced, then renamed, so a file
 //! with a snapshot's name is always complete. Rotation only ever deletes files with that name
-//! pattern, and never the newest one.
+//! pattern, and never the newest one. The newest holds everything; older ones go without the NZBs a
+//! manual search kept.
 
 pub mod cron;
 
@@ -243,7 +244,9 @@ pub fn list(data_dir: &Path) -> std::io::Result<Vec<Stored>> {
             out.push(Stored { name, bytes: meta.len(), created_at });
         }
     }
-    out.sort_by(|a, b| (b.created_at, &b.name).cmp(&(a.created_at, &a.name)));
+    // Of two in the same second the one with the higher `-N` is newer: a longer name, or the same
+    // length and a higher number.
+    out.sort_by(|a, b| (b.created_at, b.name.len(), &b.name).cmp(&(a.created_at, a.name.len(), &a.name)));
     Ok(out)
 }
 
@@ -275,6 +278,18 @@ pub fn rotate(data_dir: &Path, s: &Schedule, now: i64) -> std::io::Result<usize>
         std::fs::remove_file(dir(data_dir).join(name))?;
     }
     Ok(doomed.len())
+}
+
+/// Only the newest snapshot, and the newest copy made before a migration, hold what predatarr can
+/// fetch again; the older ones give that space back (`db::snapshot::thin`).
+async fn thin_older(data_dir: &Path) {
+    let stored = list(data_dir).map(|l| l.into_iter().skip(1).map(|f| dir(data_dir).join(f.name)).collect::<Vec<_>>());
+    for copies in [stored, crate::db::snapshot::older(data_dir)] {
+        match copies {
+            Ok(copies) => crate::db::snapshot::thin_all(&copies).await,
+            Err(e) => tracing::warn!(error = %e, "listing the older database copies failed"),
+        }
+    }
 }
 
 /// Held while a stored snapshot is written; `None` from `begin` when one already is.
@@ -343,6 +358,7 @@ pub async fn run(db: &SqlitePool, data_dir: &Path, _running: Running) -> Result<
                 Ok(n) => tracing::info!(removed = n, "deleted database snapshots past their retention"),
                 Err(e) => tracing::warn!(error = %e, "deleting old database snapshots failed"),
             }
+            thin_older(data_dir).await;
             tracing::info!(name = %s.name, bytes = s.bytes, "wrote a database snapshot");
         }
         Err(e) => {
@@ -391,6 +407,11 @@ async fn write(db: &SqlitePool, data_dir: &Path, at: i64) -> Result<Stored, Fail
 pub fn start(db: SqlitePool, data_dir: PathBuf) {
     let _ = STARTED.set(crate::now());
     tokio::spawn(async move {
+        // Copies from before this was done, and the one an upgrade just made second newest.
+        if let Some(_running) = begin() {
+            let _one_at_a_time = SNAPSHOT.lock().await;
+            thin_older(&data_dir).await;
+        }
         let mut tick = tokio::time::interval(EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

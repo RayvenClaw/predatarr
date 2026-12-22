@@ -14,6 +14,7 @@ import {
   Field,
   Loading,
   RelTime,
+  Select,
   Table,
   ui,
 } from "../../components/ui";
@@ -22,6 +23,8 @@ import { plural } from "../../lib/format";
 import s from "./Settings.module.css";
 
 type User = Schemas["UserInfo"];
+type Role = Schemas["Role"];
+const ROLE_LABEL: Record<Role, string> = { admin: "Admin", viewer: "Viewer" };
 const USERS = ["users"];
 const PW_MIN = 12;
 const PW_MAX = 256;
@@ -34,6 +37,7 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
   const id = useId();
   const [name, setName] = useState(mode.kind === "rename" ? mode.user.username : "");
   const [password, setPassword] = useState("");
+  const [role, setRole] = useState<Role>("viewer");
   const [touched, setTouched] = useState(false);
   const wantsName = mode.kind !== "password";
   const wantsPassword = mode.kind !== "rename";
@@ -49,7 +53,7 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
   const save = useMutation({
     mutationFn: () => {
       if (mode.kind === "add")
-        return unwrap(api.POST("/api/v1/users", { body: { username: name, password } }));
+        return unwrap(api.POST("/api/v1/users", { body: { username: name, password, role } }));
       const path = { params: { path: { id: mode.user.id } } };
       return unwrap(
         api.PATCH("/api/v1/users/{id}", {
@@ -126,6 +130,27 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
             )}
           </Field>
         )}
+        {mode.kind === "add" && (
+          <Field
+            label="Role"
+            hint={
+              role === "viewer"
+                ? "Watches the NZB library and looks after their own sign-in. Nothing else."
+                : "Can see and change everything."
+            }
+          >
+            {(p) => (
+              <Select
+                {...p}
+                value={role}
+                onChange={(e) => setRole(e.target.value === "admin" ? "admin" : "viewer")}
+              >
+                <option value="viewer">Viewer: only watches</option>
+                <option value="admin">Admin: everything</option>
+              </Select>
+            )}
+          </Field>
+        )}
         <ErrorText error={save.error} />
       </form>
       <div className={ui.dialogFooter}>
@@ -146,7 +171,7 @@ export function UsersCard() {
   const [mode, setMode] = useState<Mode | null>(null);
   /** The confirmation a menu item asked for. */
   const [ask, setAsk] = useState<{
-    kind: "two-factor" | "passkeys" | "delete";
+    kind: "two-factor" | "passkeys" | "role" | "delete";
     user: User;
   } | null>(null);
   const q = useQuery({
@@ -166,7 +191,8 @@ export function UsersCard() {
             Users
           </h2>
           <p className={ui.hint}>
-            Everyone here can change everything. You cannot delete yourself or the last user.
+            Admins can change everything; viewers only watch the NZB library. You cannot delete
+            yourself or the last admin.
           </p>
         </div>
         <Button onClick={() => setMode({ kind: "add" })}>
@@ -189,6 +215,7 @@ export function UsersCard() {
             <thead>
               <tr>
                 <th scope="col">User</th>
+                <th scope="col">Role</th>
                 <th scope="col" className={s.nowrap}>
                   Last sign-in
                 </th>
@@ -212,6 +239,7 @@ export function UsersCard() {
                       </Chip>
                     )}
                   </td>
+                  <td>{ROLE_LABEL[u.role]}</td>
                   <td>
                     <RelTime at={u.last_login_at} />
                   </td>
@@ -248,6 +276,9 @@ export function UsersCard() {
                       )}
                       {!u.current && (
                         <>
+                          <MenuItem onSelect={() => setAsk({ kind: "role", user: u })}>
+                            {u.role === "admin" ? "Make a viewer…" : "Make an admin…"}
+                          </MenuItem>
                           <MenuSeparator />
                           <MenuItem onSelect={() => setAsk({ kind: "delete", user: u })}>
                             Delete…
@@ -292,6 +323,32 @@ export function UsersCard() {
             api.DELETE("/api/v1/users/{id}/passkeys", { params: { path: { id: u.id } } }),
           );
           if (u.current) void qc.invalidateQueries({ queryKey: ["passkeys"] });
+          await done();
+        }}
+      />
+      <Confirm
+        shown={ask?.kind === "role"}
+        onHide={() => setAsk(null)}
+        title={
+          ask?.user.role === "admin"
+            ? `Make ${ask.user.username} a viewer?`
+            : `Make ${ask?.user.username ?? ""} an admin?`
+        }
+        description={
+          ask?.user.role === "admin"
+            ? "They can then only watch the NZB library. They are signed out everywhere."
+            : "They can then see and change everything, users and keys included. They are signed out everywhere."
+        }
+        confirmLabel={ask?.user.role === "admin" ? "Make a viewer" : "Make an admin"}
+        onConfirm={async () => {
+          const u = ask?.user;
+          if (!u) return;
+          await unwrap(
+            api.PATCH("/api/v1/users/{id}", {
+              params: { path: { id: u.id } },
+              body: { role: u.role === "admin" ? "viewer" : "admin" },
+            }),
+          );
           await done();
         }}
       />

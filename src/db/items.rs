@@ -626,6 +626,9 @@ pub struct PreviewRow {
     pub instance_id: i64,
     pub quality_profile_id: Option<i64>,
     pub kind: String,
+    /// The target the item is judged against now.
+    pub target_id: Option<i64>,
+    pub series_arr_id: Option<i64>,
     pub title: String,
     pub season: Option<i64>,
     pub episode: Option<i64>,
@@ -648,10 +651,11 @@ pub fn preview_rows(
     instance: Option<i64>,
 ) -> impl futures_util::Stream<Item = Result<PreviewRow, sqlx::Error>> + Send + '_ {
     sqlx::query_as(
-        "SELECT i.id, i.instance_id, i.quality_profile_id, i.kind, i.title, i.season, i.episode, i.monitored, i.available, \
+        "SELECT i.id, i.instance_id, i.quality_profile_id, i.kind, f.target_id, i.series_arr_id, i.title, i.season, i.episode, i.monitored, i.available, \
          i.original_lang, i.file_json, i.audio_langs, i.sub_langs, COALESCE(w.kinds, 0) AS waiver_kinds, \
          w.file_key AS waiver_file_key, COALESCE(w.file_kinds, 0) AS waiver_file_kinds \
-         FROM item i LEFT JOIN item_waiver w ON w.item_id = i.id WHERE (?1 IS NULL OR i.instance_id = ?1) \
+         FROM item i LEFT JOIN item_waiver w ON w.item_id = i.id LEFT JOIN finding f ON f.item_id = i.id \
+         WHERE (?1 IS NULL OR i.instance_id = ?1) \
          ORDER BY i.sort_title, i.season, i.episode, i.id",
     )
     .bind(instance)

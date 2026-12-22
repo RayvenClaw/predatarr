@@ -162,6 +162,7 @@ const GROUPS: &[Group] = &[
             "title_alias",
             "title_gap",
             "title_original",
+            "title_audio",
             "title_rename_log",
             "title_source_state",
             "arr_cache",
@@ -495,8 +496,8 @@ pub async fn report(db: &SqlitePool, data_dir: &Path) -> Result<Storage, sqlx::E
         limit_bytes: None,
         limit_rows: None,
         limit: format!("Keeps {keep}, the newest always. Set in Scheduled snapshots."),
-        when_full: "Each copy is as large as the database, so this part grows by one database per copy. When the \
-            disk has no room for the next copy it fails with \"the disk is full\", you are notified, and the copies \
+        when_full: "The newest copy is as large as the database; older ones leave out the NZBs kept from \
+            manual searches, usually its largest part. When the disk has no room for the next copy it fails with \"the disk is full\", you are notified, and the copies \
             already there stay."
             .to_owned(),
     });

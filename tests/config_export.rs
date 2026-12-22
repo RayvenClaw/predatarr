@@ -257,6 +257,16 @@ const EXPORTED: &[(&str, Columns, Columns)] = &[
         &[("instance_id", "key"), ("updated_at", "state")],
     ),
     (
+        "title_audio",
+        &[
+            ("kind", "BackupAudio.kind"),
+            ("arr_id", "BackupAudio.arr_id"),
+            ("season", "BackupAudio.season"),
+            ("lang", "BackupAudio.lang"),
+        ],
+        &[("instance_id", "key"), ("updated_at", "state")],
+    ),
+    (
         "series_ignore",
         &[
             ("series_arr_id", "BackupSeriesIgnore.series_arr_id"),

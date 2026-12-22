@@ -7112,6 +7112,65 @@
         }
       }
     },
+    "/api/v1/items/{id}/audio-language": {
+      "put": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Set or clear the language of audio that carries no language tag, for the item's movie or series or\nfor its season (SPEC §4.4.1). A tagged track keeps its tag. Stored here only, laid over every sync,\nlater files included; the *arr is never changed. The instance is evaluated again.",
+        "operationId": "put_audio_language",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AudioLanguageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudioLanguageOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/original-language": {
       "put": {
         "tags": [
@@ -13946,6 +14005,94 @@
         }
       }
     },
+    "/api/v1/stuck": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Why findings are still open, by cause, and the titles behind one cause. Each finding has one\ncause, the first that applies; ignored ones are left out.",
+        "operationId": "stuck",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "Only this instance; default all.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "cause",
+            "in": "query",
+            "description": "List the titles stuck for this cause (a `cause` of the answer). Without it only the counts.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only titles that contain this text (at most 200 characters).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Titles to skip, from `next_offset`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Titles per page: 1–200, default 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StuckOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/certificate": {
       "get": {
         "tags": [
@@ -15498,7 +15645,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Delete a user with their sessions and two-factor data. Not yourself, and never the last user.\nAPI keys belong to no user, so they stay.",
+        "summary": "Delete a user with their sessions and two-factor data. Not yourself, and never the last admin.\nAPI keys belong to no user, so they stay.",
         "operationId": "delete_user",
         "parameters": [
           {
@@ -15537,7 +15684,7 @@
         "tags": [
           "users"
         ],
-        "summary": "Rename a user, reset their password, or both.",
+        "summary": "Rename a user, reset their password, or change their role.",
         "operationId": "update_user",
         "parameters": [
           {
@@ -15631,6 +15778,172 @@
         ],
         "summary": "Turn off a user's two-factor sign-in (the way back for someone who lost their codes).",
         "operationId": "reset_user_two_factor",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/views": {
+      "get": {
+        "tags": [
+          "items"
+        ],
+        "summary": "The caller's saved views, by name.",
+        "operationId": "list_views",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedView"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Save a Findings filter under a name, for the caller alone.",
+        "operationId": "create_view",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/views/{id}": {
+      "put": {
+        "tags": [
+          "items"
+        ],
+        "summary": "Replace one of the caller's views.",
+        "operationId": "update_view",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedView"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "items"
+        ],
+        "operationId": "delete_view",
         "parameters": [
           {
             "name": "id",
@@ -16460,6 +16773,64 @@
         },
         "additionalProperties": false
       },
+      "AudioLanguageIn": {
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A language code (`deu`, `ja`, `German`…), or `null` to go back to what the files say."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/AudioScopeName"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AudioLanguageOut": {
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "integer",
+            "description": "Files whose untagged audio got another language.",
+            "minimum": 0
+          }
+        }
+      },
+      "AudioLanguageState": {
+        "type": "object",
+        "description": "What a person set for an item's untagged audio, as `GET /items/{id}` shows it.",
+        "required": [
+          "untagged"
+        ],
+        "properties": {
+          "season": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The episode's season's own, over the series'."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "untagged": {
+            "type": "boolean",
+            "description": "The file has audio that names no language, so setting one matters."
+          }
+        }
+      },
       "AudioRule": {
         "type": "object",
         "properties": {
@@ -16483,6 +16854,13 @@
           }
         },
         "additionalProperties": false
+      },
+      "AudioScopeName": {
+        "type": "string",
+        "enum": [
+          "title",
+          "season"
+        ]
       },
       "AuditEntry": {
         "type": "object",
@@ -16518,6 +16896,37 @@
             ]
           }
         }
+      },
+      "BackupAudio": {
+        "type": "object",
+        "description": "A language the user set for a title's or season's untagged audio.",
+        "required": [
+          "kind",
+          "arr_id",
+          "lang"
+        ],
+        "properties": {
+          "arr_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "lang": {
+            "type": "string"
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Absent: the whole title."
+          }
+        },
+        "additionalProperties": false
       },
       "BackupCache": {
         "type": "object",
@@ -16784,6 +17193,13 @@
           "overrides"
         ],
         "properties": {
+          "audio_languages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackupAudio"
+            },
+            "description": "Languages the user set for untagged audio, per title or season."
+          },
           "base_url": {
             "type": "string",
             "description": "Informational. Restore never changes the URL or the API key."
@@ -17927,6 +18343,30 @@
             "items": {
               "$ref": "#/components/schemas/SubCategoryOut"
             }
+          }
+        }
+      },
+      "ChanceOut": {
+        "type": "object",
+        "required": [
+          "per_search",
+          "average",
+          "long_shot"
+        ],
+        "properties": {
+          "average": {
+            "type": "number",
+            "format": "double",
+            "description": "The instance's average."
+          },
+          "long_shot": {
+            "type": "boolean",
+            "description": "Less than half the average: such items share `long_shot_share` percent of a day's searches."
+          },
+          "per_search": {
+            "type": "number",
+            "format": "double",
+            "description": "Share of searches expected to fix it, 0 – 1."
           }
         }
       },
@@ -19094,6 +19534,10 @@
           "password": {
             "type": "string",
             "description": "12–256 characters."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "`admin` unless said otherwise."
           },
           "username": {
             "type": "string"
@@ -22909,6 +23353,17 @@
             "type": "integer",
             "format": "int64"
           },
+          "chance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChanceOut",
+                "description": "How likely a search is to fix this upgrade, from past searches (SPEC §5.2.1). `null` for a\nmissing item, one with nothing to fix, while `hunt_by_chance` is off, and while too few\nsearches are on record."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cooldown_until": {
             "type": [
               "integer",
@@ -24881,6 +25336,11 @@
             "type": "boolean",
             "default": true
           },
+          "hunt_by_chance": {
+            "type": "boolean",
+            "description": "Search upgrades by how likely a search is to fix them, from what past searches of the season,\nthe series and titles of the same target and original language brought (SPEC §5.2.1).",
+            "default": true
+          },
           "hunt_missing": {
             "type": "boolean",
             "default": true
@@ -24911,6 +25371,13 @@
             "format": "int32",
             "description": "Seconds an item waits after a search (3 600 – 31 536 000).",
             "default": 604800,
+            "minimum": 0
+          },
+          "long_shot_share": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Percent of a day's automatic searches kept for long shots, upgrades less than half as likely\nas the average (0 – 100; 0 never searches them, 100 sets no limit). Needs `hunt_by_chance`.",
+            "default": 20,
             "minimum": 0
           },
           "loop_block_days": {
@@ -25442,6 +25909,7 @@
         "required": [
           "item",
           "original_language",
+          "audio_language",
           "trace",
           "warnings",
           "hunt",
@@ -25462,6 +25930,10 @@
               "null"
             ],
             "format": "int64"
+          },
+          "audio_language": {
+            "$ref": "#/components/schemas/AudioLanguageState",
+            "description": "The language set in predatarr for audio without a language tag (SPEC §4.4.1)."
           },
           "file": {
             "oneOf": [
@@ -27499,7 +27971,8 @@
         "type": "object",
         "required": [
           "kind",
-          "name"
+          "name",
+          "role"
         ],
         "properties": {
           "kind": {
@@ -27507,6 +27980,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
           }
         }
       },
@@ -29391,6 +29867,111 @@
         },
         "additionalProperties": false
       },
+      "PreviewChange": {
+        "type": "object",
+        "description": "The difference between a target's stored and its new definition, over the items that use it.",
+        "required": [
+          "items",
+          "new_findings",
+          "cleared",
+          "changed",
+          "searches_added",
+          "searches_saved",
+          "samples"
+        ],
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "description": "Need fixing both ways, but for another reason.",
+            "minimum": 0
+          },
+          "cleared": {
+            "type": "integer",
+            "description": "Need fixing now, and no longer would.",
+            "minimum": 0
+          },
+          "items": {
+            "type": "integer",
+            "description": "Items that use the target (of the instance previewed).",
+            "minimum": 0
+          },
+          "new_findings": {
+            "type": "integer",
+            "description": "Need fixing with the new definition, and do not now.",
+            "minimum": 0
+          },
+          "samples": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreviewFlip"
+            },
+            "description": "Up to 25 new findings, then up to 25 cleared ones."
+          },
+          "searches_added": {
+            "type": "integer",
+            "description": "Searches one round over the new findings costs, at most: a season counts once where the hunt\nwould search it as a whole. What a profile blocks is not taken off.",
+            "minimum": 0
+          },
+          "searches_saved": {
+            "type": "integer",
+            "description": "The same for the findings that go.",
+            "minimum": 0
+          }
+        }
+      },
+      "PreviewFlip": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "title",
+          "before",
+          "after",
+          "kinds",
+          "audio"
+        ],
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "audio": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "before": {
+            "$ref": "#/components/schemas/Status"
+          },
+          "episode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "item_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What needs fixing: with the new definition for a new finding, with the old for a cleared one."
+          },
+          "season": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
       "PreviewOut": {
         "type": "object",
         "required": [
@@ -29401,6 +29982,17 @@
           "samples"
         ],
         "properties": {
+          "change": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PreviewChange",
+                "description": "What saving would change, against the definition stored now. `null` without `target_id`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kinds": {
             "type": "array",
             "items": {
@@ -29447,6 +30039,14 @@
             ],
             "format": "int64",
             "description": "Limit the preview to one instance."
+          },
+          "target_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The saved target being edited: the answer then says what the new definition changes for the\nitems that use it (`change`)."
           }
         },
         "additionalProperties": false
@@ -31728,9 +32328,19 @@
           "series_ignores_skipped",
           "original_languages_restored",
           "original_languages_skipped",
+          "audio_languages_restored",
+          "audio_languages_skipped",
           "secrets_needed"
         ],
         "properties": {
+          "audio_languages_restored": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "audio_languages_skipped": {
+            "type": "integer",
+            "minimum": 0
+          },
           "bazarr_not_connected": {
             "type": "array",
             "items": {
@@ -32040,6 +32650,14 @@
             "minimum": 0
           }
         }
+      },
+      "Role": {
+        "type": "string",
+        "description": "What a signed-in person may do (SPEC §8.1.2).",
+        "enum": [
+          "admin",
+          "viewer"
+        ]
       },
       "RowCheck": {
         "type": "object",
@@ -32412,6 +33030,30 @@
           }
         }
       },
+      "SaveView": {
+        "type": "object",
+        "required": [
+          "name",
+          "query"
+        ],
+        "properties": {
+          "dashboard": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "description": "1–40 characters, one view per name."
+          },
+          "query": {
+            "type": "string",
+            "description": "At most 1000 characters of a query string: letters, digits and `-._~%+=&,:`."
+          },
+          "sidebar": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "SavedSubtitles": {
         "type": "object",
         "required": [
@@ -32423,6 +33065,37 @@
             "items": {
               "$ref": "#/components/schemas/SubtitleFile"
             }
+          }
+        }
+      },
+      "SavedView": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "query",
+          "sidebar",
+          "dashboard"
+        ],
+        "properties": {
+          "dashboard": {
+            "type": "boolean",
+            "description": "Shown with its count on the dashboard."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "description": "The Findings page's query string, without its `?`."
+          },
+          "sidebar": {
+            "type": "boolean",
+            "description": "Listed in the sidebar."
           }
         }
       },
@@ -35134,6 +35807,157 @@
           }
         }
       },
+      "StuckCause": {
+        "type": "object",
+        "required": [
+          "cause",
+          "blocked",
+          "items",
+          "titles",
+          "searches"
+        ],
+        "properties": {
+          "blocked": {
+            "type": "boolean",
+            "description": "A search cannot fix these: something has to change first."
+          },
+          "cause": {
+            "type": "string",
+            "description": "`looping`, `given_up`, `untagged_audio`, `no_release`, `long_shot`, `not_hunted`, `waiting`,\n`due`, `in_progress`, or for a finding a search cannot fix its `blocked_reason`."
+          },
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "searches": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Searches spent on these findings since they opened."
+          },
+          "titles": {
+            "type": "integer",
+            "description": "Movies and series.",
+            "minimum": 0
+          }
+        }
+      },
+      "StuckOut": {
+        "type": "object",
+        "required": [
+          "total",
+          "causes",
+          "titles"
+        ],
+        "properties": {
+          "causes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StuckCause"
+            },
+            "description": "Every cause there is, most findings first."
+          },
+          "next_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "titles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StuckTitle"
+            },
+            "description": "The titles of the `cause` asked for, most findings first."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Open findings nobody ignored.",
+            "minimum": 0
+          }
+        }
+      },
+      "StuckTitle": {
+        "type": "object",
+        "required": [
+          "instance_id",
+          "instance_name",
+          "media",
+          "title",
+          "items",
+          "seasons",
+          "untagged",
+          "searches",
+          "item_ids"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "instance_name": {
+            "type": "string"
+          },
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The findings' item ids, at most 1000: what `POST /items/actions` takes."
+          },
+          "items": {
+            "type": "integer",
+            "description": "Findings of the title with this cause.",
+            "minimum": 0
+          },
+          "last_searched_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "media": {
+            "type": "string",
+            "description": "`movie` or `series`."
+          },
+          "searches": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "seasons": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Seasons they are in."
+          },
+          "series_arr_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "untagged": {
+            "type": "integer",
+            "description": "Of them, files whose audio names no language (`PUT /items/{id}/audio-language`).",
+            "minimum": 0
+          },
+          "year": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "SubCategoryOut": {
         "type": "object",
         "required": [
@@ -36374,6 +37198,10 @@
           "raw"
         ],
         "properties": {
+          "declared": {
+            "type": "boolean",
+            "description": "The file does not say: a person set `lang` for the title's untagged audio (SPEC §4.4.1)."
+          },
           "lang": {
             "type": [
               "string",
@@ -36578,6 +37406,17 @@
               "null"
             ],
             "description": "A new password (12–256 characters). Every session of the user ends, except the caller's own."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Role",
+                "description": "A new role. Every session of the user ends. Not your own, and never the last admin's."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "username": {
             "type": [
@@ -36839,6 +37678,7 @@
         "required": [
           "id",
           "username",
+          "role",
           "created_at",
           "two_factor",
           "passkeys",
@@ -36870,6 +37710,9 @@
             "type": "integer",
             "format": "int64",
             "description": "Passkeys the user can sign in with."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
           },
           "sessions": {
             "type": "integer",

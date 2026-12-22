@@ -53,6 +53,7 @@ pub mod stream_files;
 pub mod stream_own;
 pub mod stream_status;
 pub mod stream_subs;
+pub mod stuck;
 pub mod system;
 pub mod target_presets;
 pub mod targets;

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use serde_json::{Value, json};
 
+use super::chance::{Chance, Chances, Subject};
 use super::probe::CheckVerdict;
 use super::sync::{
     self, Meta, SyncError, fetch_series, finish, movie_extras, movie_record, parse_each, series_records,
@@ -142,6 +143,8 @@ pub struct Planned {
     pub trigger: &'static str,
     /// The automatically picked upgrade items among `items` (History's upgrade items).
     pub upgrades: Vec<i64>,
+    /// The long shots among `items`, one per search unit spent on them (SPEC §5.2.1).
+    pub long_shots: Vec<i64>,
 }
 
 fn arr_time(ts: i64) -> String {
@@ -740,6 +743,29 @@ enum Pick {
     Season { series: i64, season: i64, items: Vec<i64>, upgrade: bool },
 }
 
+impl Pick {
+    /// The item that stands for the pick's one search unit.
+    fn lead(&self) -> Option<i64> {
+        match self {
+            Self::One(c) => Some(c.item_id),
+            Self::Season { items, .. } => items.first().copied(),
+        }
+    }
+}
+
+/// Upgrade picks in the order the cycle takes them, with long shots held to their share: `room`
+/// of them at most, and `share` percent of the batch kept for them so they are never crowded out.
+/// `picks` come best first; the long ones among them longest waiting first.
+fn share_out(picks: Vec<Pick>, long: &HashSet<i64>, batch: u32, share: u32, room: i64) -> Vec<Pick> {
+    let (mut far, mut likely): (Vec<Pick>, Vec<Pick>) =
+        picks.into_iter().partition(|p| p.lead().is_some_and(|i| long.contains(&i)));
+    far.truncate(usize::try_from(room).unwrap_or(usize::MAX));
+    let kept = if share == 0 { 0 } else { (batch * share / 100).max(1) as usize }.min(far.len());
+    let first = (batch as usize).saturating_sub(kept).min(likely.len());
+    let rest = likely.split_off(first);
+    likely.into_iter().chain(far).chain(rest).collect()
+}
+
 /// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2).
 fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, threshold: f64) -> Vec<Pick> {
     let missing = cands.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING != 0);
@@ -808,7 +834,8 @@ fn queued_picks(kind: ArrKind, queued: Vec<Candidate>) -> Vec<Pick> {
 
 /// Turn picks into commands: one MoviesSearch/EpisodeSearch for singles plus
 /// one SeasonSearch per pack.
-fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Planned> {
+fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str, long: &HashSet<i64>) -> Vec<Planned> {
+    let far = |items: &[i64]| items.iter().copied().filter(|i| long.contains(i)).collect::<Vec<_>>();
     // Only the cycle's own picks count as upgrade items.
     let counts = trigger == "auto";
     let mut singles_items = Vec::new();
@@ -834,19 +861,21 @@ fn commands(kind: ArrKind, picks: Vec<Pick>, trigger: &'static str) -> Vec<Plann
             }
             Pick::Season { series, season, items, upgrade } => {
                 let upgrades = if counts && upgrade { items.clone() } else { vec![] };
-                out.push(Planned { spec: Spec::SeasonSearch { series, season }, items, trigger, upgrades });
+                let long_shots = far(items.get(..1).unwrap_or_default());
+                out.push(Planned { spec: Spec::SeasonSearch { series, season }, items, trigger, upgrades, long_shots });
             }
         }
     }
     // Items after the first `singles_arr.len()` ride along on a search made for another episode of
     // their file: `keep_only` and `trim` rely on that order.
+    let long_shots = far(&singles_items);
     singles_items.extend(riders);
     if !singles_items.is_empty() {
         let spec = match kind {
             ArrKind::Radarr => Spec::MoviesSearch(singles_arr),
             ArrKind::Sonarr => Spec::EpisodeSearch(singles_arr),
         };
-        out.insert(0, Planned { spec, items: singles_items, trigger, upgrades: singles_upgrades });
+        out.insert(0, Planned { spec, items: singles_items, trigger, upgrades: singles_upgrades, long_shots });
     }
     out
 }
@@ -877,6 +906,16 @@ fn pick_units(p: &Pick) -> u32 {
     }
 }
 
+fn subject(c: &Candidate) -> Subject<'_> {
+    Subject {
+        item_id: c.item_id,
+        series_arr_id: c.series_arr_id,
+        season: c.season,
+        target_id: c.target_id,
+        original_lang: c.original_lang.as_deref(),
+    }
+}
+
 /// Plan this cycle's commands: manual requests, rescans, then automatic
 /// candidates within the batch sizes.
 pub async fn plan(
@@ -900,7 +939,7 @@ pub async fn plan(
         .filter(|c| !(policies.via_bazarr(c.target_id, settings) && crate::bazarr::engine::subtitle_only(c.kinds)))
         .collect();
     if !queued.is_empty() {
-        out.extend(commands(kind, queued_picks(kind, queued), "manual"));
+        out.extend(commands(kind, queued_picks(kind, queued), "manual", &HashSet::new()));
     }
 
     // Outside the schedule window only what a person asked for goes out (SPEC §5.6).
@@ -925,7 +964,7 @@ pub async fn plan(
             _ => continue,
         };
         let trigger = if r.requested { "manual" } else { "auto" };
-        out.push(Planned { spec, items: vec![r.item_id], trigger, upgrades: vec![] });
+        out.push(Planned { spec, items: vec![r.item_id], trigger, upgrades: vec![], long_shots: vec![] });
         if out.iter().filter(|p| !p.spec.is_search()).count() >= RESCANS_PER_CYCLE {
             break;
         }
@@ -974,9 +1013,23 @@ pub async fn plan(
         } else {
             HashMap::new()
         };
+    // By how likely a search is to fix them (SPEC §5.2.1), in coarse steps. Long shots keep the
+    // plain order among themselves, so each gets its turn.
+    let chances = if settings.hunt_by_chance && !upgrade.is_empty() {
+        Chances::new(&hdb::chance_rows(&deps.db, inst.id, now - super::chance::WINDOW).await?)
+    } else {
+        Chances::default()
+    };
+    let chance: HashMap<i64, Chance> =
+        upgrade.iter().filter(|c| !fixable(c)).filter_map(|c| Some((c.item_id, chances.of(subject(c))?))).collect();
+    let long: HashSet<i64> = chance.iter().filter(|(_, c)| c.long_shot()).map(|(id, _)| *id).collect();
     upgrade.sort_by_cached_key(|c| {
-        (!fixable(c), std::cmp::Reverse(series_done(c, &progress)), std::cmp::Reverse(gain(c, &profiles)))
+        let step = chance.get(&c.item_id).map_or(0, |c| c.step());
+        let merit = (!long.contains(&c.item_id)).then(|| (step, series_done(c, &progress), gain(c, &profiles)));
+        (!fixable(c), std::cmp::Reverse(merit))
     });
+    let (units, spent) = hdb::long_shots_since(&deps.db, inst.id, now - 86_400).await?;
+    let long_room = super::chance::long_shot_room(settings.long_shot_share, units, spent);
     // Only real upgrades use up the day's limit, plus what a running search may still grab.
     let upgrades_today = outcomes::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
     let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today.reserved()).max(0);
@@ -985,16 +1038,19 @@ pub async fn plan(
     let mut picks = Vec::new();
     let groups = [(missing, settings.batch_missing, i64::MAX), (upgrade, settings.batch_upgrade, upgrade_room)];
     for (group, batch, item_room) in groups {
-        let grouped = match kind {
+        let upgrades = group.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING == 0);
+        let mut grouped = match kind {
             ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold),
             ArrKind::Radarr => group.into_iter().map(Pick::One).collect(),
         };
+        // What a futile release check leaves out takes no place a long shot could have.
+        grouped.retain(|p| !matches!(p, Pick::One(c) if futile(c)));
+        if upgrades && !long.is_empty() {
+            grouped = share_out(grouped, &long, batch, settings.long_shot_share, long_room);
+        }
         let (mut used, mut items) = (0, 0);
         let mut files: HashSet<(i64, i64)> = HashSet::new();
         for p in grouped {
-            if matches!(&p, Pick::One(c) if futile(c)) {
-                continue;
-            }
             // Another episode of a file already picked rides along on that search for free.
             let rides = kind == ArrKind::Sonarr
                 && matches!(&p, Pick::One(c) if shared_file(c).is_some_and(|f| files.contains(&f)));
@@ -1019,7 +1075,7 @@ pub async fn plan(
             picks.push(p);
         }
     }
-    out.extend(commands(kind, picks, "auto"));
+    out.extend(commands(kind, picks, "auto", &long));
     Ok(out)
 }
 
@@ -1198,6 +1254,7 @@ pub async fn dispatch_next(
         season,
         search_units: planned.spec.units(),
         upgrade_items: planned.upgrades.len() as i64,
+        long_shots: planned.long_shots.len() as i64,
     };
     let hunt = hdb::begin_hunt(&deps.db, &new, now).await?;
     if planned.spec.is_search() {
@@ -1260,6 +1317,7 @@ fn keep_only(p: &mut Planned, wanted: &HashMap<i64, i64>) -> bool {
     }
     p.items.retain(|i| wanted.contains_key(i));
     p.upgrades.retain(|i| wanted.contains_key(i));
+    p.long_shots.retain(|i| wanted.contains_key(i));
     let ids = p.items.iter().map(|i| wanted[i]).collect();
     p.spec = match p.spec {
         Spec::MoviesSearch(_) => Spec::MoviesSearch(ids),
@@ -1295,6 +1353,7 @@ fn trim(p: &mut Planned, left: i64) -> bool {
             p.items.truncate(left);
             let kept = &p.items;
             p.upgrades.retain(|u| kept.contains(u));
+            p.long_shots.retain(|u| kept.contains(u));
             true
         }
         _ => false,
@@ -1380,6 +1439,7 @@ mod tests {
             file_json: None,
             target_id: None,
             queued_scope: None,
+            original_lang: None,
         }
     }
 
@@ -1428,7 +1488,8 @@ mod tests {
         ];
         // Season 1: 2 of 4 = 0.5 ≥ 0.5 → pack. Season 2: 2 of 10 → singles.
         let picks = season_packs(cands, &sizes, 0.5);
-        let planned = commands(ArrKind::Sonarr, picks, "auto");
+        let planned = commands(ArrKind::Sonarr, picks, "auto", &HashSet::from([1]));
+        assert_eq!(planned[1].long_shots, [1], "a season search is one unit");
         assert_eq!(planned.len(), 2);
         assert_eq!(planned[0].spec, Spec::EpisodeSearch(vec![30, 40]));
         assert_eq!(planned[1].spec, Spec::SeasonSearch { series: 7, season: 1 });
@@ -1501,12 +1562,28 @@ mod tests {
     }
 
     #[test]
+    fn long_shots_keep_a_place_and_stay_within_their_room() {
+        let picks = |ids: std::ops::Range<i64>| -> Vec<Pick> {
+            ids.map(|i| Pick::One(cand(i, None, None, 4, None, None))).collect()
+        };
+        let long: HashSet<i64> = (6..12).collect();
+        let order = |batch, share, room| -> Vec<i64> {
+            share_out(picks(0..12), &long, batch, share, room).iter().filter_map(Pick::lead).collect()
+        };
+        assert_eq!(order(5, 20, 2), [0, 1, 2, 3, 6, 7, 4, 5], "one of five, though likelier ones wait");
+        assert_eq!(order(5, 20, 0), [0, 1, 2, 3, 4, 5], "their day's share is spent");
+        assert_eq!(order(5, 0, 0), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(order(10, 20, 3), [0, 1, 2, 3, 4, 5, 6, 7, 8], "a free batch does not raise the share");
+    }
+
+    #[test]
     fn trimming_to_the_cap() {
         let mut p = Planned {
             spec: Spec::MoviesSearch(vec![1, 2, 3]),
             items: vec![10, 20, 30],
             trigger: "auto",
             upgrades: vec![10, 30],
+            long_shots: vec![],
         };
         assert!(trim(&mut p, 2));
         assert_eq!((p.spec.units(), p.items.len()), (2, 2));
@@ -1516,6 +1593,7 @@ mod tests {
             items: vec![1],
             trigger: "auto",
             upgrades: vec![],
+            long_shots: vec![],
         };
         assert!(!trim(&mut s, 0));
     }
@@ -1527,6 +1605,7 @@ mod tests {
             items: vec![10, 20, 30],
             trigger: "auto",
             upgrades: vec![10, 20],
+            long_shots: vec![],
         };
         assert!(keep_only(&mut p, &HashMap::from([(10, 1), (20, 2), (30, 3)])));
         assert_eq!(p.spec, Spec::MoviesSearch(vec![1, 2, 3]), "nothing dropped, nothing changed");
@@ -1543,6 +1622,7 @@ mod tests {
             items: vec![1, 2, 3],
             trigger: "manual",
             upgrades: vec![],
+            long_shots: vec![],
         };
         assert!(keep_only(&mut s, &HashMap::from([(1, 11), (3, 33)])));
         assert_eq!((s.spec, s.items), (Spec::EpisodeSearch(vec![11, 33]), vec![1, 3]));

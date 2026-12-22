@@ -285,6 +285,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/stats/history", "days=1-365 | hours=1-168, instance", "Findings, hunts and imports over time."),
     ("/stats/outcomes", "days=1-365, instance", "What hunts achieved."),
     (
+        "/stuck",
+        "instance, cause=<a cause of the answer>, q=<title>, offset, limit=1-200",
+        "Why findings stay open: counts per cause, and with cause= the movies and series behind it.",
+    ),
+    (
         "/stats/forecast",
         "instance",
         "How long the backlog takes, what holds it, what a change would do; `check` holds the estimate against the measured daily counts (verdict agrees, disagrees, slower, unknown).",
@@ -462,6 +467,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/stats"), get(items::stats))
         .route(&format!("{BASE}/stats/history"), get(history::history))
         .route(&format!("{BASE}/stats/outcomes"), get(outcomes::outcomes))
+        .route(&format!("{BASE}/stuck"), get(super::stuck::stuck))
         .route(&format!("{BASE}/stats/forecast"), get(forecast::forecast))
         .route(&format!("{BASE}/hunts"), get(hunts::list_hunts))
         .route(&format!("{BASE}/queue/actions"), get(queue::list_actions))
@@ -1325,7 +1331,7 @@ async fn target_preview(
     Query(q): Query<InstanceFilter>,
 ) -> Result<Json<targets::PreviewOut>, ApiError> {
     let target = targets::get_target(State(st.clone()), principal.clone(), Path(id)).await?.0;
-    let req = targets::PreviewRequest { definition: target.definition, instance_id: q.instance };
+    let req = targets::PreviewRequest { definition: target.definition, instance_id: q.instance, target_id: None };
     targets::preview_target(State(st), principal, ApiJson(req)).await
 }
 

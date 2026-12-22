@@ -17,6 +17,11 @@ written under a hidden name, synced and then renamed, so a file with a snapshot'
 The newest one is never rotated away. A failed snapshot is shown on the Dashboard and in Settings,
 System, and can be sent as a notification.
 
+The newest snapshot, and the newest copy made before an upgrade, hold the whole database. Older ones
+leave out the NZBs that manual searches kept (*Search all NZBs*) and the recorded starts of library
+entries: predatarr can fetch both again, and together they can be most of the file. Your NZB library,
+history and settings are in every copy.
+
 Snapshots live in the same volume as the database. They protect against a damaged database, not a
 lost disk: copy them elsewhere (Download in Settings, or back up the volume).
 

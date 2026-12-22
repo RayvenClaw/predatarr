@@ -6,6 +6,7 @@
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { errorMessage } from "../../api/client";
+import { useIsViewer } from "../../app/viewer";
 import { BarButton, BarCheck, BarHead, BarIcon, useBarMenu } from "./BarControls";
 import {
   ACCEPT,
@@ -28,6 +29,8 @@ export function SubtitleFiles({
   libraryId: number | null | undefined;
   onOpenChange: (open: boolean) => void;
 }) {
+  // A viewer gets the saved files' tracks, and cannot add any.
+  const viewer = useIsViewer();
   const [keep, setKeep] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -107,22 +110,24 @@ export function SubtitleFiles({
   return (
     <>
       <div ref={anchor} hidden />
-      <BarButton
-        slot="subtitles"
-        trigger={trigger}
-        label="Add subtitles"
-        tip="Add subtitles"
-        open={open}
-        controls={menu}
-        onClick={() => toggle(!open)}
-      >
-        {/* A captions box with a plus at its corner. */}
-        <BarIcon>
-          <path d="M13.5 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19h13a2.5 2.5 0 0 0 2.5-2.5V13" />
-          <path d="M6.5 12.5h3.5M12.5 12.5h2M6.5 15.5h8" />
-          <path d="M18.5 3v6M15.5 6h6" />
-        </BarIcon>
-      </BarButton>
+      {!viewer && (
+        <BarButton
+          slot="subtitles"
+          trigger={trigger}
+          label="Add subtitles"
+          tip="Add subtitles"
+          open={open}
+          controls={menu}
+          onClick={() => toggle(!open)}
+        >
+          {/* A captions box with a plus at its corner. */}
+          <BarIcon>
+            <path d="M13.5 5H5.5A2.5 2.5 0 0 0 3 7.5v9A2.5 2.5 0 0 0 5.5 19h13a2.5 2.5 0 0 0 2.5-2.5V13" />
+            <path d="M6.5 12.5h3.5M12.5 12.5h2M6.5 15.5h8" />
+            <path d="M18.5 3v6M15.5 6h6" />
+          </BarIcon>
+        </BarButton>
+      )}
       {open && (
         <div {...menuProps} id={menu} role="menu" aria-label="Add subtitles">
           <BarHead title="Add subtitles" note=".srt, .vtt, .ass" />

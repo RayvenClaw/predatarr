@@ -98,6 +98,19 @@ pub struct BackupOriginal {
     pub lang: String,
 }
 
+/// A language the user set for a title's or season's untagged audio.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BackupAudio {
+    /// `movie` or `series`.
+    pub kind: String,
+    pub arr_id: i64,
+    /// Absent: the whole title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<i64>,
+    pub lang: String,
+}
+
 /// What the restore of these settings did, or would do.
 #[derive(Default)]
 pub struct MoreReport {
@@ -112,6 +125,8 @@ pub struct MoreReport {
     pub series_ignores_skipped: usize,
     pub originals_restored: usize,
     pub originals_skipped: usize,
+    pub audio_restored: usize,
+    pub audio_skipped: usize,
     pub settings_restored: Vec<&'static str>,
 }
 
@@ -120,6 +135,7 @@ struct InstanceExtra {
     kind: ArrKind,
     ignores: Vec<BackupSeriesIgnore>,
     originals: Vec<(String, i64, Lang)>,
+    audio: Vec<(BackupAudio, Lang)>,
 }
 
 struct IndexerLimits {
@@ -207,7 +223,8 @@ impl More {
             let ignores = std::mem::take(&mut inst.series_ignores);
             let originals = std::mem::take(&mut inst.original_languages);
             ignores_total += ignores.len();
-            originals_total += originals.len();
+            let audio_in = std::mem::take(&mut inst.audio_languages);
+            originals_total += originals.len() + audio_in.len();
             if ignores_total > MAX_IGNORES || originals_total > MAX_ORIGINALS {
                 return bad("The backup holds too many ignored series or original languages.");
             }
@@ -230,8 +247,25 @@ impl More {
                     _ => return bad("An original language in the backup is not valid."),
                 }
             }
-            if !ignores.is_empty() || !parsed.is_empty() {
-                instances.push(InstanceExtra { name: inst.name.clone(), kind: inst.kind, ignores, originals: parsed });
+            let mut audio = Vec::with_capacity(audio_in.len());
+            for a in audio_in {
+                let kind_ok = (a.kind == "movie" && inst.kind == ArrKind::Radarr && a.season.is_none())
+                    || (a.kind == "series" && inst.kind == ArrKind::Sonarr);
+                match Lang::parse(&a.lang) {
+                    Some(l) if kind_ok && a.arr_id > 0 && a.season.is_none_or(|n| (0..=10_000).contains(&n)) => {
+                        audio.push((a, l));
+                    }
+                    _ => return bad("An audio language in the backup is not valid."),
+                }
+            }
+            if !ignores.is_empty() || !parsed.is_empty() || !audio.is_empty() {
+                instances.push(InstanceExtra {
+                    name: inst.name.clone(),
+                    kind: inst.kind,
+                    ignores,
+                    originals: parsed,
+                    audio,
+                });
             }
         }
 
@@ -385,6 +419,7 @@ impl More {
             else {
                 out.series_ignores_skipped += extra.ignores.len();
                 out.originals_skipped += extra.originals.len();
+                out.audio_skipped += extra.audio.len();
                 continue;
             };
             for i in &extra.ignores {
@@ -411,8 +446,17 @@ impl More {
                     out.originals_skipped += 1;
                 }
             }
+            for (a, lang) in &extra.audio {
+                let scope =
+                    overrides::AudioScope { instance_id: inst.id, kind: &a.kind, arr_id: a.arr_id, season: a.season };
+                if dry_run || overrides::declare_audio(&st.db, scope, Some(*lang), now).await?.is_some() {
+                    out.audio_restored += 1;
+                } else {
+                    out.audio_skipped += 1;
+                }
+            }
         }
-        if !dry_run && (out.series_ignores_restored > 0 || out.originals_restored > 0) {
+        if !dry_run && (out.series_ignores_restored > 0 || out.originals_restored > 0 || out.audio_restored > 0) {
             for extra in &self.instances {
                 if let Some(inst) = existing.iter().find(|r| same(&r.name, &extra.name)) {
                     // The findings follow the new ignores and languages.
@@ -426,6 +470,7 @@ impl More {
                 || !out.settings_restored.is_empty()
                 || out.series_ignores_restored > 0
                 || out.originals_restored > 0
+                || out.audio_restored > 0
                 || !self.limits.is_empty())
         {
             audit(
@@ -440,6 +485,7 @@ impl More {
                     "indexer_limits": self.limits.len(),
                     "series_ignores": out.series_ignores_restored,
                     "original_languages": out.originals_restored,
+                    "audio_languages": out.audio_restored,
                     "settings": out.settings_restored,
                 }),
             )
@@ -491,10 +537,15 @@ pub async fn export_cache(st: &AppState) -> Result<BackupCache, ApiError> {
     Ok(BackupCache { max_age_minutes: idb::cache_max_age(&st.db).await?.map(|s| s / 60) })
 }
 
-/// Ignored series and original languages by instance id.
-pub async fn export_instance_extras(
-    st: &AppState,
-) -> Result<(HashMap<i64, Vec<BackupSeriesIgnore>>, HashMap<i64, Vec<BackupOriginal>>), ApiError> {
+/// What a person set per title, by instance id.
+#[derive(Default)]
+pub struct InstanceExtras {
+    pub ignores: HashMap<i64, Vec<BackupSeriesIgnore>>,
+    pub originals: HashMap<i64, Vec<BackupOriginal>>,
+    pub audio: HashMap<i64, Vec<BackupAudio>>,
+}
+
+pub async fn export_instance_extras(st: &AppState) -> Result<InstanceExtras, ApiError> {
     let mut ignores: HashMap<i64, Vec<BackupSeriesIgnore>> = HashMap::new();
     for s in series_ignore::list(&st.db, crate::now()).await?.into_iter().take(MAX_IGNORES) {
         ignores.entry(s.instance_id).or_default().push(BackupSeriesIgnore {
@@ -507,7 +558,14 @@ pub async fn export_instance_extras(
     for (instance_id, kind, arr_id, lang) in overrides::list_originals(&st.db).await?.into_iter().take(MAX_ORIGINALS) {
         originals.entry(instance_id).or_default().push(BackupOriginal { kind, arr_id, lang });
     }
-    Ok((ignores, originals))
+    let mut audio: HashMap<i64, Vec<BackupAudio>> = HashMap::new();
+    for (instance_id, kind, arr_id, season, lang) in
+        overrides::list_declared(&st.db).await?.into_iter().take(MAX_ORIGINALS)
+    {
+        let season = (season != overrides::WHOLE_TITLE).then_some(season);
+        audio.entry(instance_id).or_default().push(BackupAudio { kind, arr_id, season, lang });
+    }
+    Ok(InstanceExtras { ignores, originals, audio })
 }
 
 /// Download clients without their addresses and keys.

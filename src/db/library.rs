@@ -617,8 +617,13 @@ pub async fn delete_series_except(
 /// row last changed.
 async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i64) -> Result<ItemChanges, sqlx::Error> {
     let mut changes = ItemChanges::default();
+    // Languages set here for untagged audio win over the file's silence (db::overrides).
+    let declared = super::overrides::Declared::load(db, instance_id).await?;
     let mut bulk = Bulk::new(db);
     for it in items {
+        let laid = declared.lay_over(it);
+        let (file_json, audio_langs) =
+            laid.as_ref().map_or((&it.file_json, &it.audio_langs), |(file, langs)| (file, langs));
         let done = sqlx::query(
             "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
                                sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
@@ -672,11 +677,11 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         .bind(&it.original_lang)
         .bind(&it.original_lang_raw)
         .bind(serde_json::to_string(&it.tags).unwrap_or_else(|_| "[]".into()))
-        .bind(&it.file_json)
+        .bind(file_json)
         .bind(&it.poster_path)
         .bind(it.added_at.unwrap_or(0))
         .bind(it.air_date)
-        .bind(&it.audio_langs)
+        .bind(audio_langs)
         .bind(&it.sub_langs)
         .bind(&it.quality_name)
         .bind(&it.series_type)

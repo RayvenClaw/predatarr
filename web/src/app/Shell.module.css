@@ -603,3 +603,9 @@
 .connectionsCompact:focus-visible {
   border-color: var(--border);
 }
+
+.viewName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

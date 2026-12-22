@@ -121,6 +121,9 @@ pub struct BackupInstance {
     /// Original languages the user set per title.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub original_languages: Vec<BackupOriginal>,
+    /// Languages the user set for untagged audio, per title or season.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_languages: Vec<super::transfer_settings::BackupAudio>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -336,6 +339,8 @@ pub struct RestoreReport {
     pub series_ignores_skipped: usize,
     pub original_languages_restored: usize,
     pub original_languages_skipped: usize,
+    pub audio_languages_restored: usize,
+    pub audio_languages_skipped: usize,
     /// What the file has and this predatarr lacks: give its key or password in `secrets` and it is
     /// created.
     pub secrets_needed: Vec<NeededSecret>,
@@ -358,7 +363,7 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
 
-    let (mut ignores, mut originals) = transfer_settings::export_instance_extras(&st).await?;
+    let mut extras = transfer_settings::export_instance_extras(&st).await?;
     let mut instances = Vec::new();
     for row in db::list_instances(&st.db).await? {
         let rows = db::assignments(&st.db, row.id).await?;
@@ -394,8 +399,9 @@ pub async fn export_config(State(st): State<AppState>, _: Principal) -> Result<J
                 drift_check_hours: r.drift_check_hours,
                 purge_before_hunt: r.purge_before_hunt,
             }),
-            series_ignores: ignores.remove(&row.id).unwrap_or_default(),
-            original_languages: originals.remove(&row.id).unwrap_or_default(),
+            series_ignores: extras.ignores.remove(&row.id).unwrap_or_default(),
+            original_languages: extras.originals.remove(&row.id).unwrap_or_default(),
+            audio_languages: extras.audio.remove(&row.id).unwrap_or_default(),
             name: row.name,
             base_url: row.base_url,
         });
@@ -926,6 +932,8 @@ pub async fn restore_config(
         series_ignores_skipped: 0,
         original_languages_restored: 0,
         original_languages_skipped: 0,
+        audio_languages_restored: 0,
+        audio_languages_skipped: 0,
     };
     if q.dry_run {
         // What a key creates is listed as created, not as left out.
@@ -968,6 +976,8 @@ pub async fn restore_config(
     report.series_ignores_skipped = rest.series_ignores_skipped;
     report.original_languages_restored = rest.originals_restored;
     report.original_languages_skipped = rest.originals_skipped;
+    report.audio_languages_restored = rest.audio_restored;
+    report.audio_languages_skipped = rest.audio_skipped;
     report.settings_restored.extend(rest.settings_restored.into_iter().map(str::to_owned));
     // `_start` starts the created instances here, once they hold their restored settings.
     Ok(Json(report))

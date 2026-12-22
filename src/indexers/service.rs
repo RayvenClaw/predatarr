@@ -492,13 +492,20 @@ impl Indexers {
                 let _ = db::feeds_trim(&me.db, now - FEED_KEEP_SECS).await;
             }
         });
-        // Who else offered what the *arr downloaded (spec §8.3.1), once its answer is written.
+        // Which indexer served a hunt's grab (SPEC §7.10), and who else offered what the *arr
+        // downloaded (spec §8.3.1), once its answer is written.
         let me = self.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(60));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // The first pass names the grabs from before this was done, too.
+            let mut since = 0;
             loop {
                 tick.tick().await;
+                match crate::db::grab_offers::attribute(&me.db, since).await {
+                    Ok(_) => since = crate::now() - crate::db::grab_offers::ATTRIBUTE_SECS,
+                    Err(e) => tracing::warn!(error = %e, "naming the indexer of the hunts' grabs failed"),
+                }
                 if let Err(e) = crate::db::grab_offers::settle(&me.db, crate::now()).await {
                     tracing::warn!(error = %e, "looking up who else offered a download failed");
                 }

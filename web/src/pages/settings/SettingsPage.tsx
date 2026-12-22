@@ -831,6 +831,17 @@ function PasswordSection({ kind, name }: { kind: string | undefined; name: strin
   );
 }
 
+/** A viewer's own sign-in (SPEC §8.1.2): the cards of Account they may use. */
+export function AccountCards({ name }: { name: string }) {
+  return (
+    <>
+      <PasswordCard username={name} />
+      <TwoFactorCard />
+      <PasskeysCard />
+    </>
+  );
+}
+
 /** How each card is drawn; what it is called and where it sits is in app/settingsGroups.ts. */
 const RENDER: Record<string, (kind: string | undefined, name: string) => ReactNode> = {
   password: (kind, name) => <PasswordSection kind={kind} name={name} />,

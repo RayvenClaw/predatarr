@@ -42,6 +42,7 @@ pub mod queue;
 pub mod search_images;
 pub mod series_ignore;
 pub mod snapshot;
+pub mod stuck;
 pub mod titles;
 pub mod usenet;
 pub mod waivers;
