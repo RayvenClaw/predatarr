@@ -640,6 +640,8 @@ mod tests {
             learned_queries_per_day: None,
             learned_at: None,
             account_ends_on: None,
+            identify_as_sonarr: false,
+            sonarr_version: None,
             created_at: 0,
             updated_at: 0,
         };

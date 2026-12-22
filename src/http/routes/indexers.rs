@@ -23,7 +23,7 @@ use crate::indexers::service::{FEED_ACTIVE_SECS, MAX_CACHE_BYTES, PREFETCH_MINUT
 use crate::indexers::stats;
 use crate::indexers::sync::{Action, Level};
 use crate::indexers::syncer::{SyncError, valid_proxy_url};
-use crate::indexers::upstream::{FetchError, Target};
+use crate::indexers::upstream::{Caller, FetchError, Identity, Target};
 use crate::indexers::xml::Caps;
 use crate::secrets::SecretString;
 
@@ -198,6 +198,9 @@ pub struct IndexerOut {
     pub use_reported_limits: bool,
     /// The last day the paid account works (`YYYY-MM-DD`), as typed; `null` = not stated.
     pub account_ends_on: Option<String>,
+    /// Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that
+    /// answers only the programs on its list.
+    pub identify_as_sonarr: bool,
     /// What the indexer says about its own limits, when it does.
     pub reported: ReportedOut,
     /// The daily query limit learned from the indexer's own rate limiting (spec §8.2); `null` when
@@ -249,6 +252,7 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         learned_queries_per_day: r.learned_queries_per_day,
         learned_at: r.learned_at,
         account_ends_on: r.account_ends_on.and_then(crate::accounts::format),
+        identify_as_sonarr: r.identify_as_sonarr,
         limited,
         id: r.id,
         name: r.name,
@@ -392,6 +396,9 @@ pub struct IndexerIn {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<String>)]
     pub account_ends_on: Option<Option<String>>,
+    /// Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that
+    /// answers only the programs on its list. Omit to keep the stored choice (default off).
+    pub identify_as_sonarr: Option<bool>,
 }
 
 /// The date of `account_ends_on` as a day number: `None` keeps the stored one, `Some(None)` removes it.
@@ -568,6 +575,9 @@ pub async fn create_indexer(
     if let Some(day) = ends.flatten() {
         crate::accounts::set(&st.db, crate::accounts::Account::Indexer, id, Some(day)).await?;
     }
+    if let Some(on) = req.identify_as_sonarr {
+        db::set_identify_as_sonarr(&st.db, id, on).await?;
+    }
     if req.link_all {
         let instances = crate::db::library::list_instances(&st.db).await?;
         link_everywhere(&st, id, &instances, crate::now()).await?;
@@ -632,7 +642,9 @@ pub async fn update_indexer(
     };
     // Saved again as it was, a proxy is no new connection: the caps, health and cache stay.
     let proxy_changed = c.proxy.is_some_and(|p| p != row.proxy_id);
-    let connection_changed = moved || enc.is_some() || proxy_changed;
+    // An indexer that refused one name may answer the other: it starts over, as for a new proxy.
+    let renamed = req.identify_as_sonarr.is_some_and(|on| on != row.identify_as_sonarr);
+    let connection_changed = moved || enc.is_some() || proxy_changed || renamed;
     db::update_in(&mut tx, row.id, &new, enc.as_deref(), connection_changed, crate::now()).await?;
     if let Some(proxy) = c.proxy {
         db::set_outbound_proxy(&mut *tx, row.id, proxy).await?;
@@ -648,6 +660,9 @@ pub async fn update_indexer(
     if let Some(day) = ends {
         crate::accounts::set(&mut *tx, crate::accounts::Account::Indexer, row.id, day).await?;
     }
+    if let Some(on) = req.identify_as_sonarr {
+        db::set_identify_as_sonarr(&mut *tx, row.id, on).await?;
+    }
     tx.commit().await?;
     if connection_changed {
         db::connection_changed_after(&st.db, row.id).await;
@@ -661,7 +676,8 @@ pub async fn update_indexer(
         &principal,
         "indexer_updated",
         row.id,
-        json!({ "key_replaced": enc.is_some(), "moved": moved, "proxy_changed": proxy_changed }),
+        json!({ "key_replaced": enc.is_some(), "moved": moved, "proxy_changed": proxy_changed,
+            "identity_changed": renamed }),
     )
     .await?;
     st.indexers.request_sync();
@@ -895,6 +911,8 @@ pub struct IndexerTest {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<i64>)]
     pub proxy_id: Option<Option<i64>>,
+    /// Test under Sonarr's name or predatarr's own; omit to use the choice stored for `indexer_id`.
+    pub identify_as_sonarr: Option<bool>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -967,12 +985,16 @@ pub async fn test_indexer(
         Some(id) => Some(saved_endpoint(&st, id).await?),
         None => None,
     };
-    let client = st
+    let saved_name = existing.as_ref().is_some_and(|r| r.identify_as_sonarr);
+    let as_sonarr = req.identify_as_sonarr.unwrap_or(saved_name);
+    let identity =
+        if as_sonarr { Identity::sonarr(db::sonarr_version(&st.db).await?.as_deref()) } else { Identity::default() };
+    let http = st
         .indexers
         .client_via(endpoint.as_ref().map(|e| e.url()))
         .ok_or_else(|| ApiError::invalid("The proxy is not usable."))?;
     let target = Target {
-        client,
+        client: Caller { http, identity },
         base: url.clone(),
         api_path: req.api_path.clone(),
         key,
@@ -980,9 +1002,10 @@ pub async fn test_indexer(
     };
     Ok(Json(match st.indexers.probe(&target).await {
         Ok(caps) => {
-            // A good answer from the stored connection (saved key, saved proxy) clears its
-            // backoff and a refused key.
+            // A good answer from the stored connection (saved key, saved proxy, saved name) clears
+            // its backoff and a refused key.
             if req.proxy_id.is_none()
+                && as_sonarr == saved_name
                 && let Some(row) = stored.filter(|r| r.base_url == url.as_str() && r.api_path == req.api_path)
             {
                 let now = crate::now();

@@ -203,6 +203,7 @@ export function indexer(over: Partial<Indexer> = {}): Indexer {
     rss_prefetch_minutes: null,
     cache_max_age_minutes: null,
     ignores_ids: false,
+    identify_as_sonarr: false,
     learned_queries_per_day: null,
     learned_at: null,
     limited: null,

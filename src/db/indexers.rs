@@ -51,6 +51,10 @@ pub struct IndexerRow {
     pub learned_at: Option<i64>,
     /// The last day the account works, as a day number (`crate::accounts`); `None` = not stated.
     pub account_ends_on: Option<i64>,
+    /// predatarr names itself Sonarr to this indexer (spec §9.1).
+    pub identify_as_sonarr: bool,
+    /// The version of a connected Sonarr, which that name then carries: see `sonarr_version`.
+    pub sonarr_version: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -136,10 +140,26 @@ pub fn proxy_key_aad(instance_id: i64) -> Vec<u8> {
     format!("proxykey:{instance_id}").into_bytes()
 }
 
-const COLS: &str = "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
+/// The version of the first connected Sonarr that has told one. A query of its own and a column of
+/// every [`IndexerRow`]. A literal, so both use the same text.
+macro_rules! sonarr_version_sql {
+    () => {
+        "SELECT i.version FROM instance i WHERE i.kind = 'sonarr' AND i.version IS NOT NULL ORDER BY i.id LIMIT 1"
+    };
+}
+
+pub async fn sonarr_version(db: &SqlitePool) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(sonarr_version_sql!()).fetch_optional(db).await
+}
+
+const COLS: &str = concat!(
+    "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, auth_retries, backoff_until, last_error, last_ok_at, queries_per_day,
     grabs_per_day, queries_unit, grabs_unit, use_reported_limits, min_interval_ms, max_concurrent, proxy_id,
-    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, learned_queries_per_day, learned_at, account_ends_on, created_at, updated_at";
+    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, learned_queries_per_day, learned_at, account_ends_on, identify_as_sonarr, (",
+    sonarr_version_sql!(),
+    ") AS sonarr_version, created_at, updated_at"
+);
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<IndexerRow>, sqlx::Error> {
     sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLS} FROM indexer ORDER BY name"))).fetch_all(db).await
@@ -405,6 +425,12 @@ pub async fn set_limit_options(
     .bind(id)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Store whether predatarr names itself Sonarr to the indexer (spec §9.1).
+pub async fn set_identify_as_sonarr(db: impl SqliteExecutor<'_>, id: i64, on: bool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE indexer SET identify_as_sonarr = ? WHERE id = ?").bind(on).bind(id).execute(db).await?;
     Ok(())
 }
 

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use reqwest::header::{CONTENT_TYPE, HeaderMap, LOCATION, RETRY_AFTER};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION, RETRY_AFTER, USER_AGENT};
 use reqwest::{StatusCode, Url};
 
 use crate::arr::HttpClient;
@@ -69,10 +69,60 @@ impl FetchError {
     }
 }
 
+/// The Sonarr named when none is connected, or its version is unknown: the current one when this
+/// was written.
+const SONARR_VERSION: &str = "4.0.20.3014";
+/// The system Sonarr names after its version, as its container image sends it.
+const SONARR_SYSTEM: &str = "alpine 3.24.4";
+/// What Sonarr accepts as a feed.
+const SONARR_ACCEPT: &str = "application/rss+xml, text/rss+xml, application/xml, text/xml";
+const FEED_ACCEPT: &str = "application/rss+xml, application/xml, text/xml";
+
+/// Who predatarr says it is to an indexer: itself, or Sonarr for one that answers only the programs
+/// on its list (spec §9.1).
+#[derive(Debug, Clone, Default)]
+pub struct Identity(Option<HeaderValue>);
+
+impl Identity {
+    /// Sonarr, at `version` when that reads as one. It comes from a connected instance and goes into
+    /// a header, so anything but dotted numbers is replaced.
+    pub fn sonarr(version: Option<&str>) -> Self {
+        let dotted = |v: &&str| {
+            v.len() <= 32 && v.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        };
+        let version = version.filter(dotted).unwrap_or(SONARR_VERSION);
+        Self(HeaderValue::from_str(&format!("Sonarr/{version} ({SONARR_SYSTEM})")).ok())
+    }
+
+    /// The identity saved for an indexer.
+    pub fn of(ix: &crate::db::indexers::IndexerRow) -> Self {
+        if ix.identify_as_sonarr { Self::sonarr(ix.sonarr_version.as_deref()) } else { Self::default() }
+    }
+
+    fn accept_feed(&self) -> &'static str {
+        if self.0.is_some() { SONARR_ACCEPT } else { FEED_ACCEPT }
+    }
+
+    /// `req` under this name; as itself, the client's own `User-Agent` stays.
+    fn sign(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match &self.0 {
+            Some(agent) => req.header(USER_AGENT, agent.clone()),
+            None => req,
+        }
+    }
+}
+
+/// The client to call an indexer with, and the name to call it under.
+#[derive(Clone)]
+pub struct Caller {
+    /// The shared hardened client, or one that goes through the indexer's proxy.
+    pub http: HttpClient,
+    pub identity: Identity,
+}
+
 /// Everything needed to call one indexer.
 pub struct Target {
-    /// The client to use: the shared hardened one, or one that goes through the indexer's proxy.
-    pub client: HttpClient,
+    pub client: Caller,
     pub base: Url,
     pub api_path: String,
     pub key: SecretString,
@@ -182,11 +232,10 @@ pub async fn get_xml_rated(
     pairs: &[(&str, String)],
     cap: usize,
 ) -> Result<(Vec<u8>, RateHeaders), FetchError> {
-    let resp = target
-        .client
-        .reqwest()
-        .get(target.url(pairs))
-        .header(reqwest::header::ACCEPT, "application/rss+xml, application/xml, text/xml")
+    let Caller { http, identity } = &target.client;
+    let resp = identity
+        .sign(http.reqwest().get(target.url(pairs)))
+        .header(ACCEPT, identity.accept_feed())
         .timeout(target.timeout)
         .send()
         .await
@@ -293,7 +342,7 @@ fn upgrade_to_https(url: &mut Url, base: &Url) {
 /// public indexer and leads elsewhere, so it must not reach the local network
 /// (`Indexers::download_client`).
 pub async fn download(
-    http: &HttpClient,
+    client: &Caller,
     url: &str,
     base: &Url,
     allow_http: bool,
@@ -317,7 +366,12 @@ pub async fn download(
         if refused_literal(&url, public_only) || (public_only && url.host() != base.host() && local_name(&url)) {
             return Err(FetchError::LinkRefused("it leads to a refused address"));
         }
-        let resp = http.reqwest().get(url.clone()).timeout(timeout).send().await.map_err(map_reqwest)?;
+        let mut req = client.identity.sign(client.http.reqwest().get(url.clone()));
+        // Sonarr asks for a torrent file by type, and for an NZB without one.
+        if client.identity.0.is_some() && rules.magnet {
+            req = req.header(ACCEPT, rules.content_type);
+        }
+        let resp = req.timeout(timeout).send().await.map_err(map_reqwest)?;
         if resp.status().is_redirection() {
             let location = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()).ok_or(FetchError::Invalid)?;
             // Some indexers answer a file link with the release's magnet.
@@ -357,6 +411,20 @@ mod tests {
 
     use super::*;
 
+    fn itself(http: HttpClient) -> Caller {
+        Caller { http, identity: Identity::default() }
+    }
+
+    #[test]
+    fn sonarrs_name_carries_a_version_only_when_it_reads_as_one() {
+        let name = |v| Identity::sonarr(v).0.unwrap().to_str().unwrap().to_owned();
+        assert_eq!(name(Some("4.0.21.3100")), "Sonarr/4.0.21.3100 (alpine 3.24.4)");
+        let long = "1.".repeat(40) + "1";
+        for bad in [None, Some(""), Some("4..1"), Some("4.0-beta"), Some("4.0\r\nX-Evil: 1"), Some(long.as_str())] {
+            assert_eq!(name(bad), "Sonarr/4.0.20.3014 (alpine 3.24.4)", "{bad:?}");
+        }
+    }
+
     #[test]
     fn ip_literal_links_are_checked_on_every_hop() {
         let refused = |u: &str, public_only| refused_literal(&Url::parse(u).unwrap(), public_only);
@@ -375,7 +443,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_link_is_never_requested() {
-        let http = HttpClient::new(None).unwrap();
+        let http = itself(HttpClient::new(None).unwrap());
         let fetch = |u: &'static str, public_only| {
             let http = http.clone();
             let base = Url::parse("https://idx.example/").unwrap();
@@ -427,7 +495,7 @@ mod tests {
 
     /// A TLS server for `localhost` that gives one connection each to `responses` (told its port),
     /// and a client that trusts it. The count is of requests that came through TLS.
-    async fn tls_server(responses: impl FnOnce(u16) -> Vec<String>) -> (HttpClient, u16, Arc<AtomicUsize>) {
+    async fn tls_server(responses: impl FnOnce(u16) -> Vec<String>) -> (Caller, u16, Arc<AtomicUsize>) {
         use rustls::pki_types::pem::PemObject;
         use rustls::pki_types::{CertificateDer, PrivateKeyDer};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -459,7 +527,7 @@ mod tests {
                 let _ = tls.shutdown().await;
             }
         });
-        (HttpClient::new(Some(cert_pem.as_bytes())).unwrap(), port, served)
+        (itself(HttpClient::new(Some(cert_pem.as_bytes())).unwrap()), port, served)
     }
 
     const NZB_ANSWER: &str = "HTTP/1.1 200 OK\r\nContent-Type: application/x-nzb\r\nConnection: close\r\n\
@@ -512,7 +580,7 @@ mod tests {
     #[tokio::test]
     async fn an_http_link_elsewhere_is_refused_without_a_request() {
         let upstream = wiremock::MockServer::start().await;
-        let http = HttpClient::new(None).unwrap();
+        let http = itself(HttpClient::new(None).unwrap());
         let link = format!("{}/dl", upstream.uri());
         // Another port and another host: the indexer's https says nothing of them.
         for base in ["https://127.0.0.1:1/", "https://localhost:1/"] {

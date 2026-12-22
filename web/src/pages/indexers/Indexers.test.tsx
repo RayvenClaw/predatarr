@@ -339,6 +339,7 @@ describe("indexers page", () => {
       rss_prefetch_minutes: null,
       cache_max_age_minutes: null,
       ignores_ids: false,
+      identify_as_sonarr: false,
       account_ends_on: "2027-03-01",
       queries_unit: "day",
       grabs_unit: "day",
@@ -397,6 +398,7 @@ describe("indexers page", () => {
       api_path: "/api",
       allow_http: false,
       timeout_s: 20,
+      identify_as_sonarr: false,
       indexer_id: 1,
     });
 
@@ -2134,6 +2136,31 @@ describe("limits, proxy and tags", () => {
     mockApi({ "GET /indexers": { status: 200, body: [indexer({ ignores_ids: true })] } });
     renderPage(<IndexersPage />);
     expect(await screen.findByText("Searched by title: it ignores ids")).toBeTruthy();
+  });
+
+  it("names itself Sonarr only when switched on, in a test too, and says so on the list", async () => {
+    const api = mockApi({
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "POST /indexers/test": { status: 200, body: { ok: true, caps: null } },
+      "GET /indexers": { status: 200, body: [] },
+    });
+    const { unmount } = renderPage(
+      <IndexerForm indexer={indexer()} open onOpenChange={() => {}} />,
+    );
+    const box = screen.getByLabelText("Identify as Sonarr") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Test indexer" }));
+    await waitFor(() => expect(api.find("POST", "/indexers/test")).toHaveLength(1));
+    expect(api.find("POST", "/indexers/test")[0]?.body).toMatchObject({ identify_as_sonarr: true });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({ identify_as_sonarr: true });
+    unmount();
+
+    mockApi({ "GET /indexers": { status: 200, body: [indexer({ identify_as_sonarr: true })] } });
+    renderPage(<IndexersPage />);
+    expect(await screen.findByText("Identifies as Sonarr")).toBeTruthy();
   });
 
   it("says on the list how often an indexer's RSS is prefetched", async () => {

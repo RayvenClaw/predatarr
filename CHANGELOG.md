@@ -8,6 +8,8 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- An indexer that only lets Sonarr in can be told predatarr is Sonarr (Indexers → Edit → Identify as
+  Sonarr, off by default) ([spec §9.1](docs/specs/indexer-proxy.md)).
 - A series' page in the Library points out episodes that differ from the rest of their season in
   quality, release group or audio languages ([spec §3a](docs/specs/library-browser.md)).
 - Film series (Discover → Film series): the parts missing from the film series in your library, each

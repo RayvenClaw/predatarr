@@ -1308,6 +1308,27 @@ Reuses the hardened `HttpClient` (rustls with verification, redirects off, `Guar
 dropping link-local addresses; `src/arr/client.rs`). Fixed `User-Agent: predatarr/<version>`; no
 cookies; `Accept-Encoding: gzip` (decompressed with a hard output cap).
 
+**Identify as Sonarr** (`indexer.identify_as_sonarr`, off by default, set by hand on the indexer). Some
+indexers answer only the programs on their list. With it on, every request to that indexer (caps, searches,
+RSS, the Test button, release files and their redirects) carries the headers a real Sonarr sends, recorded
+from Sonarr 4.0.20.3014 against a mock on 2026-12-22:
+
+| Request | `User-Agent` | `Accept` |
+|---|---|---|
+| Caps, search, RSS | `Sonarr/4.0.20.3014 (alpine 3.24.4)` | `application/rss+xml, text/rss+xml, application/xml, text/xml` |
+| Torrent file | the same | `application/x-bittorrent` |
+| NZB file | the same | none (predatarr sends `*/*`) |
+
+The version is the one of the first connected Sonarr that told one, so it ages with that Sonarr and not
+with predatarr; without one it is the version above. It is used only when it is dotted numbers. It covers
+Radarr's searches too: they stay `t=movie`, which Sonarr itself never sends. Switching it starts the
+indexer over (caps, health, cache), as a new proxy does, so one that was refused is asked again at once;
+the key is not asked for, since it goes to the same server. Not imitated: Sonarr's `br` in
+`Accept-Encoding` (predatarr could not read such an answer), its `traceparent`, its order of query
+parameters and its TLS handshake. An indexer that checks more than the name can tell the difference. No other
+outbound request (the *arr, title sources, notifications) ever carries it. Test:
+`tests/indexer_identity.rs`.
+
 ### 9.2 URL rules
 
 Same as an *arr connection (`validate_base_url`): `https` unless `allow_http`, no

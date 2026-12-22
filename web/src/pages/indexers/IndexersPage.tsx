@@ -156,6 +156,7 @@ function IndexerRow({
           {week && <WeekLine week={week} />}
           <TestResult result={test} />
           {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
+          {ix.identify_as_sonarr && <span className={ui.hint}>Identifies as Sonarr</span>}
           {ix.cache_max_age_minutes != null && (
             <span className={ui.hint}>
               Cached answers served up to {ix.cache_max_age_minutes} min old

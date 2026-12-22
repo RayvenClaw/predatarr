@@ -25,7 +25,7 @@ use crate::indexers::service::LinkSame;
 use crate::indexers::service::{Answered, LinkRefused};
 use crate::indexers::stats;
 use crate::indexers::sync;
-use crate::indexers::upstream::{self, MAGNET_TYPE, NZB_RULES, TORRENT_RULES};
+use crate::indexers::upstream::{self, Caller, Identity, MAGNET_TYPE, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
 use crate::indexers::{audio, combine, complete, elsewhere};
@@ -1879,9 +1879,10 @@ pub(crate) async fn grab(
     if xml::is_magnet(url) {
         return Ok(keep(MAGNET_TYPE, url.as_bytes().to_vec()).await);
     }
-    let Some((client, public_only)) = st.indexers.download_client(ix, url).await else {
+    let Some((http, public_only)) = st.indexers.download_client(ix, url).await else {
         return Err("internal_error");
     };
+    let client = Caller { http, identity: Identity::of(ix) };
     let Ok(base) = reqwest::Url::parse(&ix.base_url) else { return Err("internal_error") };
     let upstream_started = std::time::Instant::now();
     let fetched = upstream::download(&client, url, &base, ix.allow_http, public_only, timeout, rules).await;

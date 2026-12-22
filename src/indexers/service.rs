@@ -15,7 +15,7 @@ use tokio::sync::OnceCell;
 
 use super::params::{Kind, Mode as QueryMode, Query};
 use super::stats;
-use super::upstream::{self, CAPS_CAP, FetchError, PAGE_CAP, Target};
+use super::upstream::{self, CAPS_CAP, Caller, FetchError, Identity, PAGE_CAP, Target};
 use super::xml::{self, Caps, Page, ParseError};
 use crate::arr::client::local_ip;
 use crate::arr::{HttpClient, validate_base_url};
@@ -534,7 +534,7 @@ impl Indexers {
         let plain = self.key.decrypt(&ix.api_key_enc, &db::api_key_aad(ix.id)).ok()?;
         let key = SecretString::from(String::from_utf8(plain.to_vec()).ok()?);
         Some(Target {
-            client: self.client_for(ix)?,
+            client: Caller { http: self.client_for(ix)?, identity: Identity::of(ix) },
             base,
             api_path: ix.api_path.clone(),
             key,
@@ -2030,6 +2030,8 @@ mod tests {
             learned_queries_per_day: None,
             learned_at: None,
             account_ends_on: None,
+            identify_as_sonarr: false,
+            sonarr_version: None,
             created_at: 0,
             updated_at: 0,
         }

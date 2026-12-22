@@ -103,6 +103,8 @@ mod indexer_budgets;
 mod indexer_bulk;
 #[path = "../indexer_combined.rs"]
 mod indexer_combined;
+#[path = "../indexer_identity.rs"]
+mod indexer_identity;
 #[path = "../indexer_limits.rs"]
 mod indexer_limits;
 #[path = "../indexer_magnets.rs"]

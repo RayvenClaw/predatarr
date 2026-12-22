@@ -20,7 +20,7 @@ Besides targets, instance settings and assignments, indexers and links, title al
 | `snapshot_schedule` | when snapshots are written and how many are kept | — |
 | `stream_settings` | `convert_video`, `grab_check`, `cast_http`, stream limits per user and in all, idle and detach seconds, download and serving caps, saved NZB check days | the Usenet proxy (proxies hold secrets) |
 | `usenet_providers` (more) | quota gigabytes and days, retention days | what was used this period |
-| `indexers` (more) | what the daily query and grab limits count over (`queries_unit`, `grabs_unit`) and `use_reported_limits` | — |
+| `indexers` (more) | what the daily query and grab limits count over (`queries_unit`, `grabs_unit`) and `use_reported_limits`; `identify_as_sonarr` | — |
 | `clients` | name, on/off, the indexers it may use (by name), categories, minimum seeders, requests per minute, grabs per day | the key itself |
 | `title_yield` | the switches on the extra searches of language titles | — |
 | `cache` | the indexer cache's maximum age | — |

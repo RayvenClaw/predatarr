@@ -17590,6 +17590,13 @@
               "null"
             ]
           },
+          "identify_as_sonarr": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether predatarr names itself Sonarr to it. Absent (older backups) keeps what is set here."
+          },
           "ignores_ids": {
             "type": "boolean",
             "description": "Searched by title because it ignores ids; absent (in older backups too) = no."
@@ -24612,6 +24619,13 @@
               "null"
             ]
           },
+          "identify_as_sonarr": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that\nanswers only the programs on its list. Omit to keep the stored choice (default off)."
+          },
           "ignores_ids": {
             "type": "boolean",
             "description": "The indexer ignores the ids it announces (its id searches bring other titles): leave the ids\nout and search it by the library item's title instead. Default `false`."
@@ -24786,6 +24800,7 @@
           "queries_used",
           "grabs_used",
           "use_reported_limits",
+          "identify_as_sonarr",
           "reported",
           "state",
           "failures",
@@ -24879,6 +24894,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "identify_as_sonarr": {
+            "type": "boolean",
+            "description": "Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that\nanswers only the programs on its list."
           },
           "ignores_ids": {
             "type": "boolean",
@@ -25370,6 +25389,13 @@
           },
           "base_url": {
             "type": "string"
+          },
+          "identify_as_sonarr": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Test under Sonarr's name or predatarr's own; omit to use the choice stored for `indexer_id`."
           },
           "indexer_id": {
             "type": [
