@@ -26,6 +26,7 @@ pub mod logs;
 pub mod media;
 pub mod mediaserver;
 pub mod notify;
+pub mod offline;
 pub mod panics;
 pub mod proxy;
 pub mod queue;

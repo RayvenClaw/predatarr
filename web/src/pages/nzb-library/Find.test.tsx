@@ -34,6 +34,7 @@ const entry = (over: Partial<NzbEntry> = {}): NzbEntry => ({
   checked_at: null,
   checked_articles: 0,
   missing_articles: 0,
+  offline: null,
   ...over,
 });
 

@@ -270,12 +270,8 @@ impl SearchImages {
     fn write_as(&self, secret: &SecretKey, name: &str, bytes: &[u8]) -> std::io::Result<u64> {
         std::fs::create_dir_all(&self.root)?;
         let sealed = secret.encrypt(bytes, &file_aad(name));
-        let tmp = self.root.join(format!(".tmp-{name}"));
-        let written = std::fs::write(&tmp, &sealed).and_then(|()| std::fs::rename(&tmp, self.root.join(name)));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-        written.map(|()| sealed.len() as u64)
+        crate::secrets::write_whole(&self.root, name, &sealed)?;
+        Ok(sealed.len() as u64)
     }
 
     /// Re-encodes the pictures stored before pictures were re-encoded, one at a time and each once;

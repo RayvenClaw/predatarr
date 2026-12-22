@@ -30,6 +30,7 @@ pub mod media_servers;
 pub mod notify;
 pub mod nzb_check;
 pub mod nzb_library;
+pub mod nzb_offline;
 pub mod nzb_replace;
 pub mod nzb_suggest;
 pub mod outcomes;

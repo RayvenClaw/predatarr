@@ -144,7 +144,16 @@ struct Inflight {
     abort: AbortHandle,
 }
 
+/// Articles held on this machine (offline copies), read before any provider is asked.
+pub trait LocalArticles: Send + Sync {
+    /// Whether `id` is held, without reading it.
+    fn has(&self, id: &str) -> bool;
+    /// The article, when it is held and reads. Blocks.
+    fn read(&self, id: &str) -> Option<Article>;
+}
+
 pub struct Fetcher<D: Dialer> {
+    local: std::sync::OnceLock<Arc<dyn LocalArticles>>,
     providers: Vec<ProviderSlot<D>>,
     cache: ByteLru<Article>,
     inflight: Mutex<HashMap<String, Inflight>>,
@@ -192,6 +201,7 @@ impl<D: Dialer> Fetcher<D> {
     /// `providers` in the order to try them: primaries first, then backups.
     pub fn new(providers: Vec<ProviderSlot<D>>, cfg: FetchConfig) -> Arc<Self> {
         Arc::new(Fetcher {
+            local: std::sync::OnceLock::new(),
             providers,
             cache: ByteLru::new(cfg.cache_bytes),
             inflight: Mutex::new(HashMap::new()),
@@ -202,6 +212,26 @@ impl<D: Dialer> Fetcher<D> {
             policy: std::sync::OnceLock::new(),
             rotation: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// Where articles held on this machine are. Once, at build.
+    pub fn set_local(&self, local: Arc<dyn LocalArticles>) {
+        let _ = self.local.set(local);
+    }
+
+    /// An article for an offline copy: from the providers at prefetch priority, past the cache,
+    /// which belongs to what is being played.
+    pub async fn download(&self, id: &str) -> Result<Arc<Article>, FetchError> {
+        match self.cache.get(id) {
+            Some(a) => Ok(a),
+            None => self.fetch_uncached(id, Priority::Readahead).await,
+        }
+    }
+
+    async fn read_local(&self, id: &str) -> Option<Arc<Article>> {
+        let local = Arc::clone(self.local.get().filter(|l| l.has(id))?);
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || local.read(&id)).await.ok().flatten().map(Arc::new)
     }
 
     /// Tells the fetcher which providers are backups and what their quotas are. Once, at build.
@@ -320,7 +350,7 @@ impl<D: Dialer> Fetcher<D> {
     /// every provider answered that it has not; a provider that could not be asked and no other
     /// having it is `Unavailable`. A cached article counts as present.
     pub async fn stat(&self, id: &str) -> Result<bool, FetchError> {
-        if self.cache.contains(id) {
+        if self.cache.contains(id) || self.local.get().is_some_and(|l| l.has(id)) {
             return Ok(true);
         }
         self.stat_providers(id).await
@@ -416,10 +446,15 @@ impl<D: Dialer> Fetcher<D> {
         let task_id = id.to_owned();
         let handle = tokio::spawn(async move {
             let _remove = Remove { fetcher: Arc::clone(&me), id: task_id.clone(), generation };
-            let result = me.fetch_uncached(&task_id, prio).await;
+            let (result, local) = match me.read_local(&task_id).await {
+                Some(a) => (Ok(a), true),
+                None => (me.fetch_uncached(&task_id, prio).await, false),
+            };
             match &result {
                 Ok(a) => {
-                    me.stats.fetched.fetch_add(1, Ordering::Relaxed);
+                    if !local {
+                        me.stats.fetched.fetch_add(1, Ordering::Relaxed);
+                    }
                     me.cache.insert(&task_id, Arc::clone(a), a.data.len());
                 }
                 Err(FetchError::Missing) => {

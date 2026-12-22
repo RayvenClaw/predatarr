@@ -2773,6 +2773,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nzb-library/{id}/offline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Downloads an entry to this server, or retries one that failed or lacks articles. */
+        put: operations["keep_offline"];
+        post?: never;
+        /** Removes an entry's copy from this server, stopping its download. The entry stays. */
+        delete: operations["remove_offline"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nzb-library/{id}/poster": {
         parameters: {
             query?: never;
@@ -9393,6 +9411,7 @@ export interface components {
              * @description What the NZB file itself weighs.
              */
             nzb_bytes: number;
+            offline?: components["schemas"]["OfflineCopy"] | null;
             /**
              * Format: int64
              * @description When the oldest file of the NZB was posted (its own `date`), Unix seconds, when known.
@@ -9505,6 +9524,30 @@ export interface components {
             poster_title_id?: number | null;
             /** @description The clean name, only when it differs from the name now. */
             suggested_name?: string | null;
+        };
+        /** @description An entry's download to this server. */
+        OfflineCopy: {
+            /**
+             * Format: int64
+             * @description What the copy takes on disk.
+             */
+            bytes: number;
+            /** Format: int64 */
+            done: number;
+            /**
+             * @description With `failed`: `disk_full`, `write_failed`, `no_provider`, `providers_unavailable`,
+             *     `unreadable` or `files_missing`.
+             */
+            error?: string | null;
+            /** Format: int64 */
+            missing: number;
+            /** @description `queued`, `downloading`, `done` or `failed`. */
+            state: string;
+            /**
+             * Format: int64
+             * @description Articles of the NZB, how many are handled, and how many no provider had.
+             */
+            total: number;
         };
         /** @enum {string} */
         Order: "least_recently_searched" | "random" | "newest" | "oldest";
@@ -20073,6 +20116,62 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NzbEntry"];
                 };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    keep_offline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NzbEntry"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_offline: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: {
                 headers: {

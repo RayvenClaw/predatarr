@@ -18,6 +18,10 @@
 #   PREDATARR_PUBLIC_ORIGIN=https://predatarr.lan:9797  (unset: derived from the Host header)
 #   PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE    (your own certificate; mount it below)
 #   PREDATARR_CONTACT=you@example.org                   (Wikimedia's policy asks for one)
+#
+# Offline copies of NZB Library entries (encrypted videos, so they grow large) have a mount of their
+# own, apart from the database: the volume predatarr-offline, or a directory of the host set in .env:
+#   PREDATARR_OFFLINE_PATH=/mnt/disk/predatarr-offline  (absolute; first: mkdir it, chown 65532:65532)
 services:
   predatarr:
     # Your own build, or a published image (docs/upgrading.md); pin a version tag, not :latest.
@@ -37,8 +41,11 @@ services:
       PREDATARR_PUBLIC_ORIGIN: ${PREDATARR_PUBLIC_ORIGIN:-}
       PREDATARR_TLS_HOSTS: ${PREDATARR_HOST_IP:-}
       PREDATARR_CONTACT: ${PREDATARR_CONTACT:-}
+      PREDATARR_OFFLINE_DIR: /offline
     volumes:
       - predatarr-data:/data
+      - ${PREDATARR_OFFLINE_PATH:-predatarr-offline}:/offline
 
 volumes:
   predatarr-data:
+  predatarr-offline:

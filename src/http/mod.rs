@@ -112,6 +112,9 @@ pub struct AppState {
     pub searches: Arc<search_store::SearchStore>,
     /// Pictures of found releases, downloaded on request (docs/specs/indexer-proxy.md §8.8).
     pub search_images: Arc<search_images::SearchImages>,
+    /// The library's offline copies, and the call that wakes their download.
+    pub offline: Arc<crate::offline::Store>,
+    pub offline_wake: Arc<tokio::sync::Notify>,
     /// Live plain-http connections on the shared port (see `listener`).
     pub plain_conns: Arc<crate::listener::PlainConns>,
     /// How often an open event stream re-checks the credentials it was opened with.
@@ -143,6 +146,8 @@ impl AppState {
         let counts = Arc::new(counts::Counts::new(hunt.events.subscribe()));
         let streams = crate::stream::hub::Hub::new(Default::default(), Default::default());
         streams.set_store(db.clone());
+        let offline = crate::offline::Store::new(cfg.offline_dir.clone(), key.clone());
+        streams.set_local(offline.clone());
         let search_images = search_images::SearchImages::new(&cfg.data_dir);
         Self {
             db,
@@ -161,6 +166,8 @@ impl AppState {
             streams,
             searches: search_store::SearchStore::new(),
             search_images,
+            offline,
+            offline_wake: Arc::default(),
             plain_conns: Arc::default(),
             throttle: Arc::default(),
             key_throttle: Arc::default(),
@@ -407,6 +414,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::nzb_library::rename_saved_nzb, routes::nzb_library::delete_saved_nzb))
         .routes(routes!(routes::nzb_library::download_saved_nzb))
         .routes(routes!(routes::nzb_library::stream_saved_nzb))
+        .routes(routes!(routes::nzb_offline::keep_offline, routes::nzb_offline::remove_offline))
         .routes(routes!(routes::kept_nzb::list_kept_nzbs))
         .routes(routes!(routes::kept_nzb::stream_kept_nzb))
         .routes(routes!(routes::kept_nzb::download_kept_nzb))

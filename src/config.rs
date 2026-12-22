@@ -28,6 +28,8 @@ pub enum LogFormat {
 pub struct Config {
     pub bind: SocketAddr,
     pub data_dir: PathBuf,
+    /// Where the library's offline copies are written; may be a mount of its own.
+    pub offline_dir: PathBuf,
     pub secret_key: SecretSource,
     /// The key that was in use before this one (`PREDATARR_SECRET_KEY_PREVIOUS(_FILE)`): values sealed
     /// under it still open, and `predatarr rekey` moves them to the current key.
@@ -166,6 +168,8 @@ impl Config {
 
         let data_dir = path_var(get("PREDATARR_DATA_DIR"), "PREDATARR_DATA_DIR")?
             .unwrap_or_else(|| PathBuf::from(DEFAULT_DATA_DIR));
+        let offline_dir = path_var(get("PREDATARR_OFFLINE_DIR"), "PREDATARR_OFFLINE_DIR")?
+            .unwrap_or_else(|| data_dir.join("offline"));
         let secret_key = secret_source(&get, "PREDATARR_SECRET_KEY", "PREDATARR_SECRET_KEY_FILE", 64)?.ok_or(err(
             "PREDATARR_SECRET_KEY",
             "or PREDATARR_SECRET_KEY_FILE is required; create a key with `predatarr gen-key`",
@@ -279,6 +283,7 @@ impl Config {
         Ok(Self {
             bind,
             data_dir,
+            offline_dir,
             secret_key,
             previous_secret_key,
             admin_user,

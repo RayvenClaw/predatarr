@@ -12,7 +12,7 @@ use serde::Serialize;
 use super::diag::{History, SessionDiag};
 use super::session::{Limits, Sessions};
 use crate::usenet::dialer::{ProviderConfig, TlsDialer, build_fetcher};
-use crate::usenet::fetch::{FetchConfig, FetchSnapshot, Fetcher};
+use crate::usenet::fetch::{FetchConfig, FetchSnapshot, Fetcher, LocalArticles};
 
 /// Parts prefetched beyond a read (about 8 articles, roughly 6 MB).
 const READAHEAD: u32 = 8;
@@ -43,6 +43,8 @@ pub struct Hub {
     built: Mutex<Option<Built>>,
     /// Where the providers' counted bytes are kept (docs/specs/streaming.md §37).
     store: std::sync::OnceLock<sqlx::SqlitePool>,
+    /// The offline copies every fetcher reads first.
+    local: std::sync::OnceLock<Arc<dyn LocalArticles>>,
     /// Ended sessions; it outlives a rebuild of the registry.
     history: Arc<History>,
 }
@@ -115,6 +117,7 @@ impl Hub {
             serve: crate::usenet::throttle::Throttle::new(),
             built: Mutex::new(None),
             store: std::sync::OnceLock::new(),
+            local: std::sync::OnceLock::new(),
             history: Arc::new(History::default()),
         })
     }
@@ -145,6 +148,9 @@ impl Hub {
         }
         let (fetcher, errors) = build_fetcher(providers, self.fetch);
         fetcher.restore_usage(&carried);
+        if let Some(local) = self.local.get() {
+            fetcher.set_local(Arc::clone(local));
+        }
         self.keep_usage(&fetcher);
         for (name, e) in &errors {
             tracing::warn!(provider = %name, error = %e, "usenet provider skipped");
@@ -182,6 +188,11 @@ impl Hub {
     /// The providers' pools (breakers, counters) without the sessions; `None` before the registry exists.
     pub async fn provider_snapshots(&self) -> Option<Vec<crate::usenet::fetch::ProviderSnapshot>> {
         self.built.lock().await.as_ref().map(|b| b.sessions.fetch_snapshot().providers)
+    }
+
+    /// Where the offline copies are read from. Once, at start.
+    pub fn set_local(&self, local: Arc<dyn LocalArticles>) {
+        let _ = self.local.set(local);
     }
 
     /// Where the providers' counted bytes are stored. Once, at start.

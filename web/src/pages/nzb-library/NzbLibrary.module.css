@@ -20,6 +20,11 @@
   margin-top: var(--sp-1);
 }
 
+/* A long state says all of itself instead of widening the table. */
+.badges > * {
+  white-space: normal;
+}
+
 .badges:empty {
   display: none;
 }

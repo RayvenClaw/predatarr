@@ -317,6 +317,7 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
         "nzb_library",
         "a decision about one title or file, kept in the database (the snapshot holds it), not configuration",
     ),
+    ("nzb_offline", "a copy on this server's disk, fetched from elsewhere; downloaded again where it is wanted"),
     (
         "nzb_poster",
         "a decision about one title or file, kept in the database (the snapshot holds it), not configuration",

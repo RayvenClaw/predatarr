@@ -59,6 +59,9 @@ COPY --from=build /out/predatarr /predatarr
 COPY --from=web /web/dist /web
 # An empty /data owned by the runtime user; named volumes inherit it.
 COPY --from=build --chown=65532:65532 /data /data
+# For a mount of its own for offline copies (PREDATARR_OFFLINE_DIR=/offline): a named volume inherits
+# the owner.
+COPY --from=build --chown=65532:65532 /data /offline
 # Writable when the container is not read-only, as it was on the image before this one.
 COPY --from=build /image /
 ENV PREDATARR_BIND=0.0.0.0:9797 \

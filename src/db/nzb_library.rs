@@ -35,15 +35,25 @@ pub struct EntryRow {
     pub avail_checked_at: Option<i64>,
     pub avail_sampled: i64,
     pub avail_missing: i64,
+    /// The offline copy's columns, all absent without one.
+    pub offline_state: Option<String>,
+    pub offline_total: Option<i64>,
+    pub offline_done: Option<i64>,
+    pub offline_missing: Option<i64>,
+    pub offline_bytes: Option<i64>,
+    pub offline_error: Option<String>,
 }
 
 /// Reads no sealed column and no image: the poster's version and the record's size sit ahead of their bytes.
 const ENTRIES: &str =
     "SELECT l.id, l.name, l.indexer, l.files, l.posted_bytes, l.nzb_bytes, l.created_at, l.last_played_at,
         l.folder_id, p.image_version AS poster_version, s.bytes AS start_bytes,
-        l.posted_at, l.avail_state, l.avail_checked_at, l.avail_sampled, l.avail_missing
+        l.posted_at, l.avail_state, l.avail_checked_at, l.avail_sampled, l.avail_missing,
+        o.state AS offline_state, o.total AS offline_total, o.done AS offline_done, o.missing AS offline_missing,
+        o.bytes AS offline_bytes, o.error AS offline_error
      FROM nzb_library l LEFT JOIN nzb_poster p ON p.entry_id = l.id
-     LEFT JOIN nzb_start s ON s.entry_id = l.id";
+     LEFT JOIN nzb_start s ON s.entry_id = l.id
+     LEFT JOIN nzb_offline o ON o.entry_id = l.id";
 
 /// What a stream or a download needs of an entry.
 #[derive(sqlx::FromRow)]

@@ -85,7 +85,7 @@ const GROUPS: &[Group] = &[
         label: "NZB Library",
         what: "The NZBs you saved, with their folders, posters, subtitles and remembered stream starts.",
         main: Some("nzb_library"),
-        tables: &["nzb_library", "nzb_folder", "nzb_poster", "nzb_start", "nzb_subtitle"],
+        tables: &["nzb_library", "nzb_folder", "nzb_poster", "nzb_start", "nzb_subtitle", "nzb_offline"],
     },
     Group {
         id: "request_log",
@@ -375,16 +375,16 @@ pub async fn report(db: &SqlitePool, data_dir: &Path) -> Result<Storage, sqlx::E
     let dirs = {
         let data_dir = data_dir.to_path_buf();
         tokio::task::spawn_blocking(move || {
-            let (all, [pictures, covers, backups, migration]) = dir_bytes_by_child(
+            let (all, [pictures, covers, backups, migration, offline]) = dir_bytes_by_child(
                 &data_dir,
-                &["search-images", "library-images", crate::backup::DIR, crate::db::snapshot::DIR],
+                &["search-images", "library-images", crate::backup::DIR, crate::db::snapshot::DIR, "offline"],
             );
-            (clamp(pictures), clamp(covers), clamp(backups), clamp(migration), clamp(all))
+            (clamp(pictures), clamp(covers), clamp(backups), clamp(migration), clamp(offline), clamp(all))
         })
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?
     };
-    let (pictures_files, covers, backups, migration, known) = dirs;
+    let (pictures_files, covers, backups, migration, offline_files, known) = dirs;
     let retention = Retention::load(db).await?;
     let schedule = crate::backup::State::load(db).await?.schedule;
     let cache_max_age = crate::db::indexers::cache_max_age(db).await?;
@@ -469,6 +469,20 @@ pub async fn report(db: &SqlitePool, data_dir: &Path) -> Result<Storage, sqlx::E
         when_full: "A cover that cannot be saved is still shown, but fetched from the *arr again every time."
             .to_owned(),
     });
+    let (offline_bytes, offline_entries) = crate::db::nzb_offline::usage(db).await?;
+    parts.push(Part {
+        id: "offline_copies",
+        label: "Offline copies",
+        what: "Library entries downloaded to this server, sealed, in PREDATARR_OFFLINE_DIR.",
+        place: "files",
+        bytes: offline_bytes,
+        rows: Some(offline_entries),
+        counted_bytes: None,
+        limit_bytes: None,
+        limit_rows: None,
+        limit: "No limit of its own: you choose what is downloaded.".to_owned(),
+        when_full: "A download stops while 2 GB of the disk are still free. Nothing is deleted by itself.".to_owned(),
+    });
     parts.push(Part {
         id: "scheduled_copies",
         label: "Scheduled database copies",
@@ -504,7 +518,13 @@ pub async fn report(db: &SqlitePool, data_dir: &Path) -> Result<Storage, sqlx::E
     let files: i64 = parts.iter().filter(|p| p.place == "files").map(|p| p.bytes).sum();
     let total_bytes = known.max(database_bytes.saturating_add(files));
     // What the data directory holds besides the database and the parts above.
-    let named = file_bytes(&data_dir.join(crate::db::DB_FILE)) + wal + covers + backups + migration + pictures_files;
+    let named = file_bytes(&data_dir.join(crate::db::DB_FILE))
+        + wal
+        + covers
+        + backups
+        + migration
+        + pictures_files
+        + offline_files;
     let other = (known - named).max(0);
     if other > 0 {
         parts.push(Part {

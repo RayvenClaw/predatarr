@@ -83,11 +83,15 @@ struct Rig {
 }
 
 async fn rig_with(name: &str, data: &[u8], head: &str, title: &str) -> Rig {
+    rig_env(name, data, head, title, &[]).await
+}
+
+async fn rig_env(name: &str, data: &[u8], head: &str, title: &str, env: &[(&str, &str)]) -> Rig {
     let news = News::new();
     let nzb = post_film(&news, name, data, head);
     let (port, ca) = serve_tls(&news).await;
     let upstream = newznab(&nzb, title).await;
-    let app = app_with_user(&[]).await;
+    let app = app_with_user(env).await;
     let cookie = app.login().await;
     let created = app
         .send(
@@ -760,4 +764,110 @@ async fn a_release_without_video_is_saved_and_shows_its_files_when_opened_again(
     let picture = r.get(&format!("/api/v1/stream/{replay}/files/0/image")).await;
     assert_eq!((picture.status, picture.bytes.as_slice()), (StatusCode::OK, PNG));
     assert_eq!(r.grabs().await, grabs, "a saved release does not touch the indexer");
+}
+
+/// The entry's `offline` once its download is over.
+async fn offline_done(r: &Rig) -> Value {
+    for _ in 0..800 {
+        let listed = r.get("/api/v1/nzb-library").await;
+        let copy = listed.body[0]["offline"].clone();
+        if matches!(copy["state"].as_str(), Some("done" | "failed")) {
+            return copy;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the offline copy did not finish");
+}
+
+#[tokio::test]
+async fn an_offline_copy_plays_without_the_providers_having_anything() {
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let env = [("PREDATARR_OFFLINE_DIR", dir.path().to_str().unwrap())];
+    let r = rig_env("Film.A.mkv", FILM, "", TITLE, &env).await;
+    let news = Arc::clone(&r._news);
+    let articles = FILM.len().div_ceil(PART);
+    let stream = r.watch().await;
+    let id = r.saved(&stream).await;
+    r.app.state.streams.drop_all().await;
+    assert!(r.get("/api/v1/nzb-library").await.body[0]["offline"].is_null());
+    let path = format!("/api/v1/nzb-library/{id}/offline");
+    assert_eq!(r.app.send(req(Method::PUT, &path)).await.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(r.send(Method::PUT, "/api/v1/nzb-library/999/offline", json!({})).await.status, StatusCode::NOT_FOUND);
+
+    // A disk without room: nothing is downloaded, and the entry says why.
+    r.app.state.offline.set_min_free(u64::MAX);
+    predatarr::http::routes::nzb_offline::spawn_worker(r.app.state.clone());
+    r.send(Method::PUT, &path, json!({})).await;
+    let copy = offline_done(&r).await;
+    assert_eq!((&copy["state"], &copy["error"], &copy["done"]), (&json!("failed"), &json!("disk_full"), &json!(0)));
+    r.app.state.offline.set_min_free(0);
+
+    // One article is gone: the rest is kept, and it can be asked for again.
+    news.fault("a-3@t", predatarr::usenet::mock::Fault::Missing);
+    let queued = r.send(Method::PUT, &path, json!({})).await;
+    assert_eq!(queued.status, StatusCode::OK, "{}", queued.raw);
+    let copy = offline_done(&r).await;
+    assert_eq!((&copy["state"], &copy["total"], &copy["missing"]), (&json!("done"), &json!(articles), &json!(1)));
+    news.clear_fault("a-3@t");
+    let before = news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst);
+    r.send(Method::PUT, &path, json!({})).await;
+    let copy = offline_done(&r).await;
+    assert_eq!((&copy["state"], &copy["done"], &copy["missing"]), (&json!("done"), &json!(articles), &json!(0)));
+    assert_eq!(news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst) - before, 1, "only what was lacking");
+    assert!(copy["bytes"].as_i64().unwrap() > FILM.len() as i64);
+
+    // Sealed: neither the film's bytes nor its name are on the disk.
+    let entry = std::fs::read_dir(dir.path()).unwrap().next().unwrap().unwrap().path();
+    let files: Vec<_> = std::fs::read_dir(&entry).unwrap().map(|f| f.unwrap().path()).collect();
+    assert_eq!(files.len(), articles);
+    for file in &files {
+        let on_disk = std::fs::read(file).unwrap();
+        for plain in [&FILM[..16], &b"Film.A"[..]] {
+            assert!(!on_disk.windows(plain.len()).any(|w| w == plain), "sealed");
+        }
+    }
+
+    // The providers lose everything: the entry still plays, asking them for nothing.
+    for n in 1..=articles {
+        news.fault(&format!("a-{n}@t"), predatarr::usenet::mock::Fault::Missing);
+    }
+    r.app.state.streams.drop_all().await;
+    let before = news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst);
+    let started = r.post(&format!("/api/v1/nzb-library/{id}/stream")).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+    let replay = started.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&replay).await["phase"], "ready");
+    let file = r.get(&format!("/api/v1/stream/{replay}/download")).await;
+    assert_eq!((file.status, file.bytes.as_slice()), (StatusCode::OK, FILM));
+    assert_eq!(news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst), before);
+
+    // Removing the copy removes its files; removing it twice is a 404.
+    assert_eq!(r.delete(&path).await.status, StatusCode::NO_CONTENT);
+    assert!(!entry.exists());
+    assert_eq!(r.delete(&path).await.status, StatusCode::NOT_FOUND);
+
+    // A copy whose files are gone says so after a start, and one deleted with its entry leaves nothing.
+    for n in 1..=articles {
+        news.clear_fault(&format!("a-{n}@t"));
+    }
+    r.send(Method::PUT, &path, json!({})).await;
+    assert_eq!(offline_done(&r).await["state"], "done");
+    std::fs::remove_dir_all(&entry).unwrap();
+    predatarr::http::routes::nzb_offline::spawn_worker(r.app.state.clone());
+    for _ in 0..400 {
+        if r.get("/api/v1/nzb-library").await.body[0]["offline"]["state"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(r.get("/api/v1/nzb-library").await.body[0]["offline"]["error"], "files_missing");
+    r.send(Method::PUT, &path, json!({})).await;
+    assert_eq!(offline_done(&r).await["state"], "done");
+    assert_eq!(r.delete(&format!("/api/v1/nzb-library/{id}")).await.status, StatusCode::NO_CONTENT);
+    assert!(!entry.exists());
+
+    let audit = r.app.audit_actions().await;
+    for action in ["nzb_library.offline", "nzb_library.offline_remove"] {
+        assert!(audit.iter().any(|a| a == action), "{action} in {audit:?}");
+    }
 }

@@ -30,6 +30,7 @@ pub mod media;
 pub mod mediaserver;
 pub mod notify;
 pub mod nzb_library;
+pub mod nzb_offline;
 pub mod nzb_subtitle;
 pub mod outcomes;
 pub mod overrides;

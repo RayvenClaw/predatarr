@@ -77,6 +77,24 @@ pub struct NzbEntry {
     /// Articles asked about at the last check, and how many of them were gone.
     pub checked_articles: i64,
     pub missing_articles: i64,
+    /// The copy on this server, when one was asked for.
+    pub offline: Option<OfflineCopy>,
+}
+
+/// An entry's download to this server.
+#[derive(Serialize, ToSchema)]
+pub struct OfflineCopy {
+    /// `queued`, `downloading`, `done` or `failed`.
+    pub state: String,
+    /// Articles of the NZB, how many are handled, and how many no provider had.
+    pub total: i64,
+    pub done: i64,
+    pub missing: i64,
+    /// What the copy takes on disk.
+    pub bytes: i64,
+    /// With `failed`: `disk_full`, `write_failed`, `no_provider`, `providers_unavailable`,
+    /// `unreadable` or `files_missing`.
+    pub error: Option<String>,
 }
 
 impl NzbEntry {
@@ -115,6 +133,14 @@ impl From<EntryRow> for NzbEntry {
             checked_at: r.avail_checked_at,
             checked_articles: r.avail_sampled,
             missing_articles: r.avail_missing,
+            offline: r.offline_state.map(|state| OfflineCopy {
+                state,
+                total: r.offline_total.unwrap_or(0),
+                done: r.offline_done.unwrap_or(0),
+                missing: r.offline_missing.unwrap_or(0),
+                bytes: r.offline_bytes.unwrap_or(0),
+                error: r.offline_error,
+            }),
         }
     }
 }
@@ -364,7 +390,7 @@ pub(super) fn password_store(st: &AppState, digest: [u8; 32]) -> StorePassword {
 }
 
 /// Builds the session's NZB from the row. It runs inside the session, like a grab from the indexer.
-async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
+pub(super) async fn load(st: AppState, id: i64) -> Result<Fetched, StreamFailure> {
     let failure = |detail: &str| {
         StreamFailure::new("library_unreadable", "This entry of the NZB library cannot be read.").with_detail(detail)
     };
@@ -482,8 +508,12 @@ pub async fn delete_saved_nzb(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     let id = valid_id(id)?;
+    let digest = db::digest(&st.db, id).await?;
     if !db::delete(&st.db, id).await? {
         return Err(ApiError::NOT_FOUND);
+    }
+    if let Some(digest) = digest {
+        super::nzb_offline::delete_files(&st, &digest).await?;
     }
     audit(&st.db, crate::now(), &p.actor(), "nzb_library.delete", Some(&id.to_string()), json!({})).await?;
     Ok(StatusCode::NO_CONTENT)

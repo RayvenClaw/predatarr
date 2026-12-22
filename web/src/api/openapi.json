@@ -9825,6 +9825,76 @@
         }
       }
     },
+    "/api/v1/nzb-library/{id}/offline": {
+      "put": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Downloads an entry to this server, or retries one that failed or lacks articles.",
+        "operationId": "keep_offline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NzbEntry"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Removes an entry's copy from this server, stopping its download. The entry stays.",
+        "operationId": "remove_offline",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nzb-library/{id}/poster": {
       "get": {
         "tags": [
@@ -27621,6 +27691,17 @@
             "format": "int64",
             "description": "What the NZB file itself weighs."
           },
+          "offline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OfflineCopy",
+                "description": "The copy on this server, when one was asked for."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "posted_at": {
             "type": [
               "integer",
@@ -27952,6 +28033,48 @@
               "null"
             ],
             "description": "The clean name, only when it differs from the name now."
+          }
+        }
+      },
+      "OfflineCopy": {
+        "type": "object",
+        "description": "An entry's download to this server.",
+        "required": [
+          "state",
+          "total",
+          "done",
+          "missing",
+          "bytes"
+        ],
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "What the copy takes on disk."
+          },
+          "done": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "With `failed`: `disk_full`, `write_failed`, `no_provider`, `providers_unavailable`,\n`unreadable` or `files_missing`."
+          },
+          "missing": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "description": "`queued`, `downloading`, `done` or `failed`."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Articles of the NZB, how many are handled, and how many no provider had."
           }
         }
       },

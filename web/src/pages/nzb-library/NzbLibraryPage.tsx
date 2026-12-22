@@ -96,6 +96,38 @@ function Availability({ entry }: { entry: NzbEntry }) {
   );
 }
 
+const OFFLINE_ERRORS: Record<string, string> = {
+  disk_full: "the disk is full",
+  write_failed: "the folder is not writable",
+  no_provider: "no Usenet provider can be used",
+  providers_unavailable: "the providers could not be asked",
+  unreadable: "the NZB cannot be read",
+  files_missing: "the files are gone",
+};
+
+/** Where the entry's copy on this server stands. */
+function OfflineChip({ copy }: { copy: NonNullable<NzbEntry["offline"]> }) {
+  if (copy.state === "queued") return <Chip>Waiting to download</Chip>;
+  if (copy.state === "downloading") {
+    const percent = copy.total > 0 ? Math.floor((100 * copy.done) / copy.total) : 0;
+    return <Chip>Downloading {percent}%</Chip>;
+  }
+  if (copy.state === "failed") {
+    return (
+      <Chip tone="warn">
+        Download failed: {OFFLINE_ERRORS[copy.error ?? ""] ?? copy.error ?? "unknown"}
+      </Chip>
+    );
+  }
+  return copy.missing > 0 ? (
+    <Chip tone="warn">
+      On this server, {copy.missing} of {copy.total} articles missing
+    </Chip>
+  ) : (
+    <Chip tone="ok">On this server · {formatBytes(copy.bytes)}</Chip>
+  );
+}
+
 function Row({
   entry,
   progress,
@@ -147,6 +179,17 @@ function Row({
   // along, for the way back; the filter stays out of the address.
   const back = search ? `?back=${encodeURIComponent(`${pathname}${search}`)}` : "";
   const watch = `/watch/library/${entry.id}${back}`;
+  // Starts, retries or removes the copy on this server.
+  const offline = useMutation({
+    mutationFn: (keep: boolean) =>
+      keep
+        ? unwrap(api.PUT("/api/v1/nzb-library/{id}/offline", params))
+        : unwrap(api.DELETE("/api/v1/nzb-library/{id}/offline", params)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
+  });
+  const retry =
+    entry.offline?.state === "failed" ||
+    (entry.offline?.state === "done" && entry.offline.missing > 0);
   const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
   // The row is named by the release alone; the chips and the line under it are its content.
   const nameId = useId();
@@ -170,6 +213,7 @@ function Row({
         <span className={s.badges}>
           {progress?.watched && <Chip tone="ok">Watched</Chip>}
           <Availability entry={entry} />
+          {entry.offline && <OfflineChip copy={entry.offline} />}
         </span>
         {/* The columns this replaces are hidden where the table is too narrow for them. */}
         <span className={s.meta}>
@@ -197,6 +241,7 @@ function Row({
       <td className={s.actions}>
         {check.error && <ErrorText error={check.error} />}
         {mark.error && <ErrorText error={mark.error} />}
+        {offline.error && <ErrorText error={offline.error} />}
         <div className={s.actionButtons}>
           <Link
             className={buttonClass("primary", "sm")}
@@ -230,7 +275,7 @@ function Row({
             align="end"
             button={{
               size: "sm",
-              busy: check.isPending || mark.isPending,
+              busy: check.isPending || mark.isPending || offline.isPending,
               "aria-label": `More actions for ${entry.name}`,
               children: "More",
             }}
@@ -239,6 +284,14 @@ function Row({
             <MenuItem onSelect={() => mark.mutate(!progress?.watched)}>
               {progress?.watched ? "Mark unwatched" : "Mark watched"}
             </MenuItem>
+            {(!entry.offline || retry) && (
+              <MenuItem onSelect={() => offline.mutate(true)}>
+                {retry ? "Try the download again" : "Keep on this server"}
+              </MenuItem>
+            )}
+            {entry.offline && (
+              <MenuItem onSelect={() => offline.mutate(false)}>Remove from this server</MenuItem>
+            )}
             <MenuSeparator />
             <MenuItem onSelect={onMove}>Move…</MenuItem>
             <MenuItem onSelect={onRename}>Rename…</MenuItem>
@@ -316,6 +369,13 @@ export function NzbLibraryPage() {
   const q = useQuery({
     queryKey: NZB_LIBRARY_KEY,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/nzb-library", { signal })),
+    // While something downloads, its progress is followed.
+    refetchInterval: (query) =>
+      query.state.data?.some(
+        (e) => e.offline?.state === "queued" || e.offline?.state === "downloading",
+      )
+        ? 2000
+        : false,
   });
   const foldersQuery = useQuery({
     queryKey: NZB_FOLDERS_KEY,

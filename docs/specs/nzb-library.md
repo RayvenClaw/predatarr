@@ -352,6 +352,18 @@ top right of `/nzb-library` opens one list of both, to find by name and to watch
   grab. It is an ordinary stream from there on, so **Save NZB** puts it in the library. One stream per
   kept NZB and user (session key `kept:<key>`); it does not join a stream of the same release started
   from the search, so the per-user limit answers that case.
+- **Offline copies** (2026-12-22). `PUT /nzb-library/{id}/offline` downloads an entry to the server,
+  `DELETE` removes the copy; each entry carries `offline` (state, articles, missing, bytes, error). The
+  copy is the decoded articles of every file but `.par2`, one sealed file each (XChaCha with the secret
+  key, AAD `offline:<dir>/<file>`) under `PREDATARR_OFFLINE_DIR` (default `<data dir>/offline`), with
+  keyed names for the directory and the files. The article fetcher reads them before asking a provider,
+  so playing, archives, subtitles and the file browser work from disk unchanged; an article that is
+  absent or does not open is asked of the providers. A provider must still be configured. One entry
+  downloads at a time, 8 articles at once at prefetch priority, counted against quotas and bandwidth
+  caps; it goes on after a restart and stops while 2 GiB of the disk are still free. `rekey` makes the
+  copies unreadable: the next start deletes them and marks the entries `files_missing`. Deleting an
+  entry deletes its copy; a directory without an entry is deleted at start, except when the library is
+  empty. Two installations must not share one directory.
 - **Gallery** (2026-12-21). One tile per NZB the filters leave, with its first picture or *No pictures*,
   indexer and size; *With pictures* hides the latter. 60 tiles are drawn and 60 more as the end comes
   near (or by **Show more**), without a cap. The viewer shows one NZB's pictures and steps to the next

@@ -38,6 +38,7 @@ const entry = (over: Partial<NzbEntry> = {}): NzbEntry => ({
   checked_at: null,
   checked_articles: 0,
   missing_articles: 0,
+  offline: null,
   ...over,
 });
 
@@ -1005,5 +1006,56 @@ describe("sending a release on", () => {
     expect(within(dialog).getByLabelText("Send to")).toHaveProperty("disabled", false);
     const status = within(dialog).getByRole("status");
     expect(status.className).toMatch(/tone-warn/);
+  });
+});
+
+describe("a copy on this server", () => {
+  const copy = (over: Partial<NonNullable<NzbEntry["offline"]>>) => ({
+    state: "done",
+    total: 100,
+    done: 100,
+    missing: 0,
+    bytes: 4_000_000_000,
+    error: null,
+    ...over,
+  });
+
+  it("is asked for and removed from the entry's menu", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": {
+        status: 200,
+        body: [entry(), entry({ id: 2, name: "Kept.Film", offline: copy({}) })],
+      },
+      "PUT /nzb-library/{id}/offline": { status: 200, body: entry() },
+      "DELETE /nzb-library/{id}/offline": { status: 204 },
+    });
+    expect(await screen.findByText(/^On this server · /)).toBeTruthy();
+    await pick(user, "Some.Movie.2020.1080p", "Keep on this server");
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/1/offline")).toHaveLength(1));
+    await pick(user, "Kept.Film", "Remove from this server");
+    await waitFor(() => expect(api.find("DELETE", "/nzb-library/2/offline")).toHaveLength(1));
+  });
+
+  it("shows how far it is, what it lacks and why it failed, and offers to try again", async () => {
+    const user = userEvent.setup();
+    const api = page({
+      "GET /nzb-library": {
+        status: 200,
+        body: [
+          entry({ id: 1, name: "A", offline: copy({ state: "downloading", done: 42 }) }),
+          entry({ id: 2, name: "B", offline: copy({ state: "queued", done: 0 }) }),
+          entry({ id: 3, name: "C", offline: copy({ missing: 3 }) }),
+          entry({ id: 4, name: "D", offline: copy({ state: "failed", error: "disk_full" }) }),
+        ],
+      },
+      "PUT /nzb-library/{id}/offline": { status: 200, body: entry() },
+    });
+    expect(await screen.findByText("Downloading 42%")).toBeTruthy();
+    expect(screen.getByText("Waiting to download")).toBeTruthy();
+    expect(screen.getByText("On this server, 3 of 100 articles missing")).toBeTruthy();
+    expect(screen.getByText("Download failed: the disk is full")).toBeTruthy();
+    await pick(user, "D", "Try the download again");
+    await waitFor(() => expect(api.find("PUT", "/nzb-library/4/offline")).toHaveLength(1));
   });
 });
