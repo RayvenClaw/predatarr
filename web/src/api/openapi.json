@@ -10424,7 +10424,7 @@
             }
           },
           "400": {
-            "description": "No usable Usenet provider is set up",
+            "description": "No usable Usenet provider is set up, and the entry has no copy on this server",
             "content": {
               "application/json": {
                 "schema": {
@@ -35273,6 +35273,13 @@
               }
             ]
           },
+          "on_disk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the articles come from: `all` are read from an offline copy on this server, `part` of\nthem (the rest from Usenet) or `none`. Absent until the NZB is known. Looked at when the\nstream starts and again once it is ready."
+          },
           "providers": {
             "type": "array",
             "items": {
@@ -35563,6 +35570,13 @@
           "mine": {
             "type": "boolean",
             "description": "Started by whoever asks: only those open in the player, every other answers not found."
+          },
+          "on_disk": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How much is read from an offline copy on this server instead of Usenet: `all`, `part` or\n`none`; absent until the NZB is known."
           },
           "packing": {
             "type": [

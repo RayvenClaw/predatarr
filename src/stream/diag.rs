@@ -215,6 +215,8 @@ pub struct SessionDiag {
     /// Milliseconds since anything moved.
     pub quiet_ms: u64,
     pub nzb: Option<NzbSummary>,
+    /// How much is read from an offline copy instead of Usenet: `all`, `part` or `none`.
+    pub on_disk: Option<&'static str>,
     pub release: Option<ReleaseSummary>,
     /// The files of the release by class, once it is read.
     pub browse: Option<BrowseSummary>,

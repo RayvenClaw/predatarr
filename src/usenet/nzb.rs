@@ -2,6 +2,8 @@
 //! and every message id are bounded, DTDs are refused, and a message id may not hold anything
 //! that could end an NNTP command line.
 
+use std::collections::HashSet;
+
 use quick_xml::Reader;
 use quick_xml::XmlVersion;
 use quick_xml::escape::resolve_predefined_entity;
@@ -143,6 +145,18 @@ impl Nzb {
         if self.passwords.len() < MAX_PASSWORDS && !self.passwords.contains(&p) {
             self.passwords.push(p);
         }
+    }
+
+    /// The message ids of every file but the repair files', which nothing here reads; each id once.
+    pub fn article_ids(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        self.files
+            .iter()
+            .filter(|f| !f.name_from_subject().is_some_and(|n| n.to_ascii_lowercase().ends_with(".par2")))
+            .flat_map(|f| &f.segments)
+            .filter(|s| seen.insert(s.id.as_str()))
+            .map(|s| s.id.clone())
+            .collect()
     }
 }
 

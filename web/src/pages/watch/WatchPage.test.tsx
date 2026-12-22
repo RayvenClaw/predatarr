@@ -326,8 +326,29 @@ describe("preparing and failing", () => {
     expect(screen.getByText(/Nothing has moved for 30 s/).textContent).toContain(
       "providers are not answering",
     );
-    expect(screen.getByText(/0 of 20 connections in use, not answering/)).toBeTruthy();
+    expect(
+      screen.getByText(/0 of 20 connections in use \(whole server\), not answering/),
+    ).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Film.mkv" })).toBeTruthy();
+  });
+
+  it("says a saved film plays from this server, and leaves the providers out", async () => {
+    setup({
+      ...info("ready", ready()),
+      progress: progress({
+        on_disk: "all",
+        nzb: { files: 1, articles: 10, encoded_bytes: 1 },
+        checked: { verdict: "ok", missing: 0, sampled: 10, mbps: 12 },
+        providers: [
+          { name: "news", in_use: 8, max_connections: 20, breaker: "closed", dials_failed: 0 },
+        ],
+      }),
+    });
+    await player();
+    expect(screen.getByText("About this stream, from this server")).toBeTruthy();
+    expect(screen.getByText("This server's disk, nothing from Usenet")).toBeTruthy();
+    expect(screen.queryByText("Provider news")).toBeNull();
+    expect(screen.queryByText("Download speed")).toBeNull();
   });
 
   it("folds the steps away once the film can play, and tells the file's details", async () => {

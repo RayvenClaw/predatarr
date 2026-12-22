@@ -105,6 +105,28 @@ describe("the steps", () => {
     expect(shown(true)).toBe("16 checked, none missing, 6.5 MB/s last time");
   });
 
+  it("says where the articles come from", () => {
+    const checked = { verdict: "ok" as const, missing: 0, sampled: 16, mbps: 6.5 };
+    const texts = (on_disk: Progress["on_disk"]) => {
+      const info = stream("ready", { on_disk, checked, segments_building: 1 });
+      const steps = stepsOf(info, { library: true, browser: nothing });
+      return [steps[0]?.label, steps[1]?.detail, steps[4]?.detail];
+    };
+    expect(texts("all")).toEqual([
+      "Looking at the files on this server",
+      "16 checked, none missing",
+      "Building from this server",
+    ]);
+    expect(texts("part")).toEqual([
+      "Looking at the files on this server and Usenet",
+      "16 checked, none missing, 6.5 MB/s",
+      "Building from this server and Usenet",
+    ]);
+    expect(texts("none")[0]).toBe("Looking at the files on Usenet");
+    // Not known yet: no claim is made.
+    expect(texts(null)[0]).toBe("Looking at the files");
+  });
+
   it("walks through the browser's part once the server is ready", () => {
     const ready = (p: Partial<Progress> = {}) => stream("ready", p);
     const tail = (info: StreamInfo, b: Browser) => states(info, b).slice(4);
@@ -240,6 +262,15 @@ describe("a stuck stream", () => {
     expect(stuckNote(stream("probing", quiet({ providers: both })), false)).toContain(
       "Waiting for an answer",
     );
+  });
+
+  it("blames no provider for a film read from this server", () => {
+    const open = provider({ breaker: "open", retry_in_ms: 12_000 });
+    const saved = quiet({ on_disk: "all", providers: [open] });
+    expect(stuckNote(stream("probing", saved), false)).toBe(
+      "Nothing has moved for 10 s. Waiting for this server's disk.",
+    );
+    expect(waitNote(stream("ready", saved))).toBeNull();
   });
 
   it("watches the first segment, and stops at the first picture or a failure", () => {

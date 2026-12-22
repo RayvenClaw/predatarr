@@ -58,6 +58,13 @@ const PACKING: Record<string, string> = {
   zip: "ZIP",
 };
 
+/** Where a stream's articles are read from, by `on_disk`. */
+const SOURCE: Record<string, string> = {
+  all: "This server",
+  part: "This server and Usenet",
+  none: "Usenet",
+};
+
 function ProviderState({ p }: { p: Provider }) {
   if (p.breaker === "open") {
     const when = p.retry_in_ms != null ? `, next try in ${formatMs(p.retry_in_ms)}` : "";
@@ -233,6 +240,7 @@ function Common({ r }: { r: Row }) {
   return (
     <>
       <td>{r.packing ? (PACKING[r.packing] ?? r.packing) : "Not read"}</td>
+      <td>{r.on_disk ? (SOURCE[r.on_disk] ?? r.on_disk) : "Not known yet"}</td>
       <td>{health ? <Chip tone={health.tone}>{health.label}</Chip> : "Not checked"}</td>
       <td className={ui.num}>{formatBytes(r.bytes_read)}</td>
     </>
@@ -256,6 +264,7 @@ function Running({ rows }: { rows: Row[] }) {
                   <th scope="col" className={s.nowrap}>
                     Posted as
                   </th>
+                  <th scope="col">Streamed from</th>
                   <th scope="col">Articles</th>
                   <th scope="col" className={ui.num}>
                     Read
@@ -309,6 +318,7 @@ function Ended({ rows }: { rows: Row[] }) {
                   <th scope="col" className={s.nowrap}>
                     Posted as
                   </th>
+                  <th scope="col">Streamed from</th>
                   <th scope="col">Articles</th>
                   <th scope="col" className={ui.num}>
                     Read

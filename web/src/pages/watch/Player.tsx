@@ -35,6 +35,7 @@ export function Player({
   onVideo,
   onFrame,
   waitNote,
+  fromDisk,
   libraryId,
 }: {
   id: string;
@@ -53,6 +54,8 @@ export function Player({
   onFrame?: () => void;
   /** Why Usenet is not answering, while it is not. */
   waitNote?: string | null;
+  /** Every article is read from this server, none from Usenet. */
+  fromDisk?: boolean;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
@@ -164,6 +167,7 @@ export function Player({
             onCanPlay={onCanPlay}
             onFrame={onFrame}
             waitNote={waitNote}
+            fromDisk={fromDisk}
             libraryId={libraryId}
             shader={shader}
             onShader={pickShader}

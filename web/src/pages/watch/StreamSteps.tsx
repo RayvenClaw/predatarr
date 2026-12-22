@@ -11,7 +11,15 @@ import {
 import { Stepper } from "../../components/Stepper";
 import { PHONE } from "../../lib/hooks";
 import { audioLabel, videoFamily } from "./codec";
-import { containerName, packingText, stepsOf, stuckNote, type Browser } from "./steps";
+import {
+  containerName,
+  fromDisk,
+  packingText,
+  sourceName,
+  stepsOf,
+  stuckNote,
+  type Browser,
+} from "./steps";
 import type { StreamInfo } from "./stream";
 import s from "./Watch.module.css";
 
@@ -55,6 +63,8 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Everything known about the stream so far: it fills up as the steps finish. */
 export function StreamDetails({ info }: { info: StreamInfo }) {
   // Open on a wide screen. On a phone its twenty lines would push the page's controls a screen
@@ -63,14 +73,20 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
   const p = info.progress;
   const r = info.ready;
   if (!p.nzb && !p.file && p.providers.length === 0) return null;
+  const source = sourceName(p);
   const gaps = r ? r.missing_articles + r.unavailable_articles : 0;
   // The file's own tracks: one the server converted lists under the track it came from.
   const sources = r?.audio.filter((a) => a.converted_from == null) ?? [];
   return (
     <details className={s.panel} open={open}>
-      <summary>About this stream</summary>
+      <summary>About this stream{fromDisk(p) && ", from this server"}</summary>
       <dl className={s.facts}>
         {info.file_name && <Fact label="File">{info.file_name}</Fact>}
+        {source && (
+          <Fact label="Streamed from">
+            {fromDisk(p) ? "This server's disk, nothing from Usenet" : capital(source)}
+          </Fact>
+        )}
         {p.file && (
           <>
             <Fact label="Format">{containerName(p.file.container)}</Fact>
@@ -123,7 +139,7 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
           </>
         )}
         {p.bytes_read > 0 && <Fact label="Read so far">{formatBytes(p.bytes_read)}</Fact>}
-        {p.checked && (
+        {p.checked && !fromDisk(p) && (
           <Fact label="Download speed">
             {p.checked.mbps > 0 ? `${p.checked.mbps.toFixed(1)} MB/s` : NO_VALUE}
           </Fact>
@@ -133,9 +149,9 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
             {plural(gaps, "article")}, {formatBytes(r.gap_bytes)} skipped
           </Fact>
         )}
-        {p.providers.map((v) => (
+        {(fromDisk(p) ? [] : p.providers).map((v) => (
           <Fact key={v.name} label={`Provider ${v.name}`}>
-            {v.in_use} of {v.max_connections} connections in use
+            {v.in_use} of {v.max_connections} connections in use (whole server)
             {v.breaker === "open" && ", not answering"}
             {v.breaker === "half_open" && ", trying again"}
             {v.hold_ms != null && ", new connections on hold (it asked to try later)"}

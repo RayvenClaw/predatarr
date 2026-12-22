@@ -50,7 +50,7 @@ import { SubtitleTuner } from "./SubtitleTuner";
 import { loadDelay, loadLook, saveDelay, saveLook, useSubtitleTuning } from "./subtitleTuning";
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
 import { clock, fetchShared, loadPosition } from "./resume";
-import { waitNote, type Browser } from "./steps";
+import { fromDisk, waitNote, type Browser } from "./steps";
 import { fetchPlayer, keepStarted } from "./start";
 
 import { StreamDetails, StreamSteps } from "./StreamSteps";
@@ -407,7 +407,7 @@ function Banners({ info, ready }: { info: StreamInfo; ready: Ready }) {
           short glitches.
         </p>
       )}
-      {h.slow && (
+      {h.slow && !fromDisk(info.progress) && (
         <p role="status" className={s.banner}>
           Your providers download at {h.mbps.toFixed(1)} MB/s but this video needs about{" "}
           {h.bitrate_mbps.toFixed(1)} MB/s; expect stalls.
@@ -600,6 +600,7 @@ function Playable({
         onVideo={onVideo}
         onFrame={!viewer && (info.saveable || info.library_id != null) ? onFrame : undefined}
         waitNote={waitNote(info)}
+        fromDisk={fromDisk(info.progress)}
         libraryId={info.library_id}
       />
       <NextUp info={info} video={video} />

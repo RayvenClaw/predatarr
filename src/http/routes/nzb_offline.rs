@@ -22,7 +22,7 @@ use crate::http::{ApiError, AppState, ErrorBody};
 use crate::offline::Store;
 use crate::usenet::dialer::TlsDialer;
 use crate::usenet::fetch::{FetchError, Fetcher};
-use crate::usenet::nzb::{self, Nzb};
+use crate::usenet::nzb;
 
 /// Articles fetched at once. Prefetch priority, so what is being played comes first.
 const AT_ONCE: usize = 8;
@@ -126,18 +126,6 @@ pub fn spawn_worker(st: AppState) {
     });
 }
 
-/// The articles of a copy: every file's but the repair files', which nothing here reads.
-fn wanted(nzb: &Nzb) -> Vec<String> {
-    let mut seen = HashSet::new();
-    nzb.files
-        .iter()
-        .filter(|f| !f.name_from_subject().is_some_and(|n| n.to_ascii_lowercase().ends_with(".par2")))
-        .flat_map(|f| &f.segments)
-        .filter(|s| seen.insert(s.id.as_str()))
-        .map(|s| s.id.clone())
-        .collect()
-}
-
 enum Got {
     Stored(u64),
     Missing,
@@ -184,7 +172,7 @@ async fn download(st: &AppState, id: i64) -> Result<(), sqlx::Error> {
         tracing::warn!(error = %e, "the offline directory cannot be written");
         return fail(progress, "write_failed").await;
     }
-    let ids = wanted(&parsed);
+    let ids = parsed.article_ids();
     progress.total = count(ids.len());
     let mut pending = Vec::new();
     for article in ids {

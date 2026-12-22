@@ -12315,6 +12315,12 @@ export interface components {
              */
             last_build_ms: number;
             nzb?: components["schemas"]["StreamNzb"] | null;
+            /**
+             * @description Where the articles come from: `all` are read from an offline copy on this server, `part` of
+             *     them (the rest from Usenet) or `none`. Absent until the NZB is known. Looked at when the
+             *     stream starts and again once it is ready.
+             */
+            on_disk?: string | null;
             providers: components["schemas"]["StreamProvider"][];
             /**
              * Format: int64
@@ -12434,6 +12440,11 @@ export interface components {
             id: string;
             /** @description Started by whoever asks: only those open in the player, every other answers not found. */
             mine: boolean;
+            /**
+             * @description How much is read from an offline copy on this server instead of Usenet: `all`, `part` or
+             *     `none`; absent until the NZB is known.
+             */
+            on_disk?: string | null;
             /** @description How the media is posted: `file`, `split`, `rar`, `7z` or `zip`. */
             packing?: string | null;
             /** @description `fetching_nzb`, `probing`, `checking`, `opening`, `ready`, `browse` or `failed`. */
@@ -20905,7 +20916,7 @@ export interface operations {
                     "application/json": components["schemas"]["StreamInfo"];
                 };
             };
-            /** @description No usable Usenet provider is set up */
+            /** @description No usable Usenet provider is set up, and the entry has no copy on this server */
             400: {
                 headers: {
                     [name: string]: unknown;

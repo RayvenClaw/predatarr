@@ -367,6 +367,8 @@ pub struct Session {
     started: Instant,
     timeline: Mutex<Vec<PhaseStamp>>,
     nzb_summary: Mutex<Option<NzbSummary>>,
+    /// See [`StreamProgress::on_disk`].
+    on_disk: Mutex<Option<&'static str>>,
     release_summary: Mutex<Option<ReleaseSummary>>,
     health_summary: Mutex<Option<HealthSummary>>,
     /// The rest of the health check, running beside a ready stream.
@@ -589,6 +591,10 @@ pub struct StreamProgress {
     /// How long the last segment took, queueing included; 0 before the first.
     pub last_build_ms: u64,
     pub providers: Vec<StreamProvider>,
+    /// Where the articles come from: `all` are read from an offline copy on this server, `part` of
+    /// them (the rest from Usenet) or `none`. Absent until the NZB is known. Looked at when the
+    /// stream starts and again once it is ready.
+    pub on_disk: Option<&'static str>,
     /// Articles the server is fetching right now, for every stream together.
     pub articles_in_flight: usize,
     /// The start used what an earlier one learned, so the speed is the one measured then.
@@ -739,6 +745,7 @@ impl Session {
             bytes_read: self.progress.bytes_read(),
             quiet_ms: self.progress.quiet_ms(),
             nzb: lock(&self.nzb_summary).clone(),
+            on_disk: *lock(&self.on_disk),
             release: lock(&self.release_summary).clone(),
             health: lock(&self.health_summary).clone(),
             ready,
@@ -783,6 +790,7 @@ impl Session {
             segments_building: lock(&self.building).len(),
             last_build_ms: self.last_build_ms.load(Ordering::Relaxed),
             providers: Vec::new(),
+            on_disk: *lock(&self.on_disk),
             articles_in_flight: 0,
             remembered: self.remembered.load(Ordering::Relaxed),
         }
@@ -1603,6 +1611,7 @@ impl<D: Dialer> Sessions<D> {
             started: Instant::now(),
             timeline: Mutex::new(vec![PhaseStamp { phase: "fetching_nzb", at_ms: 0 }]),
             nzb_summary: Mutex::new(None),
+            on_disk: Mutex::new(None),
             release_summary: Mutex::new(None),
             health_summary: Mutex::new(None),
             late: Mutex::new(None),
@@ -1953,6 +1962,15 @@ fn stop(s: &Session) {
     lock(&s.books).clear();
 }
 
+/// Notes beside the stream how much of it is held on this server.
+fn locate<D: Dialer>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, ids: &Arc<Vec<String>>) {
+    let (s, fetcher, ids) = (Arc::clone(s), Arc::clone(fetcher), Arc::clone(ids));
+    tokio::spawn(async move {
+        let found = fetcher.on_disk(ids).await;
+        *lock(&s.on_disk) = Some(found);
+    });
+}
+
 async fn prepare<D: Dialer, F, T>(
     s: &Arc<Session>,
     fetcher: &Arc<Fetcher<D>>,
@@ -1969,6 +1987,14 @@ async fn prepare<D: Dialer, F, T>(
     };
     *lock(&s.source) = source;
     *lock(&s.nzb_summary) = Some(NzbSummary::of(&nzb));
+    let ids = Arc::new(nzb.article_ids());
+    if !fetcher.has_providers() && fetcher.on_disk(Arc::clone(&ids)).await == "none" {
+        return s.set(Phase::Failed(StreamFailure::new(
+            "copy_missing",
+            "The copy of this video on this server cannot be found, and no Usenet provider can be asked for it.",
+        )));
+    }
+    locate(s, fetcher, &ids);
     s.set(Phase::Probing);
     let mut outcome = Err(StreamFailure::new("internal", "Something went wrong preparing the stream."));
     if let Some(known) = recall {
@@ -1994,6 +2020,8 @@ async fn prepare<D: Dialer, F, T>(
         }
         return s.set(Phase::Failed(f));
     }
+    // A copy that was still being downloaded may be whole by now.
+    locate(s, fetcher, &ids);
     if let Some(Unlocked { password, store }) = unlocked {
         s.adopt_password(&password);
         if let Some(store) = store {
@@ -3157,6 +3185,7 @@ mod tests {
         assert_eq!((f.container.as_str(), f.packing, f.size, f.posted_files), ("ebml", "file", size, 1));
         assert!(!f.compressed && !f.encrypted);
         assert_eq!(p.checked.as_ref().map(|c| c.verdict), Some("ok"));
+        assert_eq!(p.on_disk, Some("none"), "nothing is held on this server");
         assert_eq!((p.segments_built, p.segments_failed, p.segments_building), (0, 0, 0));
         let a = &i.ready.as_ref().unwrap().audio[0];
         assert!(a.sample_rate > 0, "{a:?}");

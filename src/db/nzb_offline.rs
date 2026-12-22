@@ -22,6 +22,14 @@ pub async fn remove(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     Ok(done.rows_affected() > 0)
 }
 
+/// Whether the entry's copy is on this server, as far as the providers had it.
+pub async fn is_done(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM nzb_offline WHERE entry_id = ? AND state = 'done')")
+        .bind(id)
+        .fetch_one(db)
+        .await
+}
+
 /// The entry to work on: one a restart interrupted, else the longest queued.
 pub async fn next(db: &SqlitePool) -> Result<Option<i64>, sqlx::Error> {
     sqlx::query_scalar(

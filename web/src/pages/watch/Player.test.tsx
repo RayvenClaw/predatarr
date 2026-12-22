@@ -523,6 +523,12 @@ describe("status, position and lock screen", () => {
     expect(screen.getByRole("status").textContent).toBe("Waiting for Usenet…");
   });
 
+  it("does not blame Usenet while a saved film loads from this server", () => {
+    player.set({ playback: { paused: false, waiting: true } });
+    render(<Player id="s1" ready={ready()} initialAudio={0} startAt={0} fromDisk />);
+    expect(screen.getByRole("status").textContent).toBe("Loading from this server…");
+  });
+
   it("says nothing while paused, even if buffering", () => {
     player.set({ playback: { paused: true, waiting: true } });
     setup();

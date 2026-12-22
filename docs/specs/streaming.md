@@ -1450,6 +1450,12 @@ marked, so "cannot be streamed" says where it stopped. Once the film can play it
   later fails.
 - `segments_built`, `segments_failed`, `segments_building`, `last_build_ms`: the first segment is
   where a stream that passed everything can still hang.
+- `on_disk` (2026-12-22): `all`, `part` or `none` of the release's articles (repair files aside) are
+  read from an offline copy on this server (docs/specs/nzb-library.md); absent until the NZB is known.
+  Looked at when the NZB arrives and again when the stream is ready, so a copy removed or finished
+  while the film plays is not noticed. With `all` the page names this server instead of Usenet and
+  leaves out the providers and the download speed, which say nothing about such a stream. The Streams
+  page shows the same per stream.
 - `providers`: per provider the connections in use against the cap and the breaker state. A pool's
   last error text stays out (users get no error details); the AI API has it.
 

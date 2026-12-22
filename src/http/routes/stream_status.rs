@@ -33,6 +33,9 @@ pub struct StreamRow {
     pub bytes_read: u64,
     /// How the media is posted: `file`, `split`, `rar`, `7z` or `zip`.
     pub packing: Option<String>,
+    /// How much is read from an offline copy on this server instead of Usenet: `all`, `part` or
+    /// `none`; absent until the NZB is known.
+    pub on_disk: Option<String>,
     /// `ok`, `degraded` or `failed`, once the release was checked.
     pub health: Option<String>,
     /// Started by whoever asks: only those open in the player, every other answers not found.
@@ -50,6 +53,7 @@ fn row(s: &SessionDiag, ended: Option<(i64, &str)>, actor: &str) -> StreamRow {
         failure_message: s.failure.as_ref().map(|f| f.message.clone()),
         bytes_read: s.bytes_read,
         packing: s.release.as_ref().map(|r| r.packing.to_owned()),
+        on_disk: s.on_disk.map(str::to_owned),
         health: s.health.as_ref().map(|h| h.verdict.to_owned()),
         mine: s.owner == actor,
     }

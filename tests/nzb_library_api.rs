@@ -766,6 +766,19 @@ async fn a_release_without_video_is_saved_and_shows_its_files_when_opened_again(
     assert_eq!(r.grabs().await, grabs, "a saved release does not touch the indexer");
 }
 
+/// Waits until the stream says that much of it is read from this server; it is found out beside it.
+async fn until_on_disk(r: &Rig, stream: &str, expected: &str) {
+    let mut last = Value::Null;
+    for _ in 0..400 {
+        last = r.get(&format!("/api/v1/stream/{stream}")).await.body["progress"]["on_disk"].clone();
+        if last == expected {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("on_disk is {last}, not {expected}");
+}
+
 /// The entry's `offline` once its download is over.
 async fn offline_done(r: &Rig) -> Value {
     for _ in 0..800 {
@@ -808,6 +821,11 @@ async fn an_offline_copy_plays_without_the_providers_having_anything() {
     assert_eq!(queued.status, StatusCode::OK, "{}", queued.raw);
     let copy = offline_done(&r).await;
     assert_eq!((&copy["state"], &copy["total"], &copy["missing"]), (&json!("done"), &json!(articles), &json!(1)));
+    let started = r.post(&format!("/api/v1/nzb-library/{id}/stream")).await;
+    let partly = started.body["id"].as_str().unwrap().to_owned();
+    r.until_done(&partly).await;
+    until_on_disk(&r, &partly, "part").await;
+    r.app.state.streams.drop_all().await;
     news.clear_fault("a-3@t");
     let before = news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst);
     r.send(Method::PUT, &path, json!({})).await;
@@ -837,14 +855,55 @@ async fn an_offline_copy_plays_without_the_providers_having_anything() {
     assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
     let replay = started.body["id"].as_str().unwrap().to_owned();
     assert_eq!(r.until_done(&replay).await["phase"], "ready");
+    until_on_disk(&r, &replay, "all").await;
+    assert_eq!(r.get("/api/v1/usenet/status").await.body["running"][0]["on_disk"], "all");
     let file = r.get(&format!("/api/v1/stream/{replay}/download")).await;
     assert_eq!((file.status, file.bytes.as_slice()), (StatusCode::OK, FILM));
     assert_eq!(news.stats.bodies.load(std::sync::atomic::Ordering::SeqCst), before);
+
+    // The first start of an entry nothing is remembered of, without a provider set up: it plays, and
+    // no connection is opened, not even to ask whether the articles are there.
+    r.app.state.streams.drop_all().await;
+    sqlx::query("DELETE FROM nzb_start").execute(&r.app.state.db).await.unwrap();
+    let listed = r.get("/api/v1/usenet/providers").await;
+    let provider = listed.body[0]["id"].as_i64().unwrap();
+    let stream = format!("/api/v1/nzb-library/{id}/stream");
+    let dialled = || {
+        let n = |c: &std::sync::atomic::AtomicUsize| c.load(std::sync::atomic::Ordering::SeqCst);
+        (n(&news.stats.accepted), n(&news.stats.bodies))
+    };
+    let before = dialled();
+    assert!(before.0 > 0, "connections are counted");
+    let enable = async |on: bool| {
+        let path = format!("/api/v1/usenet/providers/{provider}");
+        let set = r.send(Method::PATCH, &path, json!({ "enabled": on })).await;
+        assert_eq!(set.status, StatusCode::OK, "{}", set.raw);
+    };
+    for without in [false, true] {
+        if without {
+            enable(false).await;
+            sqlx::query("DELETE FROM nzb_start").execute(&r.app.state.db).await.unwrap();
+        }
+        let started = r.post(&stream).await;
+        assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+        let saved = started.body["id"].as_str().unwrap().to_owned();
+        assert_eq!(r.until_done(&saved).await["phase"], "ready");
+        until_on_disk(&r, &saved, "all").await;
+        let file = r.get(&format!("/api/v1/stream/{saved}/download")).await;
+        assert_eq!((file.status, file.bytes.as_slice()), (StatusCode::OK, FILM));
+    }
+    // The rest of the health check runs a moment after the start.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(dialled(), before, "nothing was asked of Usenet");
+    r.app.state.streams.drop_all().await;
 
     // Removing the copy removes its files; removing it twice is a 404.
     assert_eq!(r.delete(&path).await.status, StatusCode::NO_CONTENT);
     assert!(!entry.exists());
     assert_eq!(r.delete(&path).await.status, StatusCode::NOT_FOUND);
+    // Without a copy a provider is needed again.
+    assert_eq!(r.post(&stream).await.status, StatusCode::BAD_REQUEST);
+    enable(true).await;
 
     // A copy whose files are gone says so after a start, and one deleted with its entry leaves nothing.
     for n in 1..=articles {

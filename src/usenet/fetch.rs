@@ -347,6 +347,28 @@ impl<D: Dialer> Fetcher<D> {
         }
     }
 
+    pub fn has_providers(&self) -> bool {
+        !self.providers.is_empty()
+    }
+
+    /// How much of `ids` is held on this machine: `all`, `part` or `none`. Reads no file.
+    pub async fn on_disk(&self, ids: Arc<Vec<String>>) -> &'static str {
+        let Some(local) = self.local.get().map(Arc::clone) else { return "none" };
+        // Every look hashes the id, and a large film has tens of thousands.
+        let held = tokio::task::spawn_blocking(move || {
+            let mut looks = ids.iter().map(|id| local.has(id));
+            let first = looks.next()?;
+            Some(if looks.any(|has| has != first) {
+                "part"
+            } else if first {
+                "all"
+            } else {
+                "none"
+            })
+        });
+        held.await.ok().flatten().unwrap_or("none")
+    }
+
     async fn read_local(&self, id: &str) -> Option<Arc<Article>> {
         let local = Arc::clone(self.local.get().filter(|l| l.has(id))?);
         let id = id.to_owned();

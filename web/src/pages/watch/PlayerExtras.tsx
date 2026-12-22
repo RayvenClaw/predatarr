@@ -148,6 +148,7 @@ export function PlayerExtras({
   onCanPlay,
   onFrame,
   waitNote,
+  fromDisk = false,
   libraryId,
   shader = SHADER_OFF,
   onShader,
@@ -169,6 +170,8 @@ export function PlayerExtras({
   onFrame?: () => void;
   /** Why Usenet is not answering, while it is not. */
   waitNote?: string | null;
+  /** Every article is read from this server, none from Usenet. */
+  fromDisk?: boolean;
   /** The picture shader in use (§41) and how to pick another; no menu without `onShader`. */
   shader?: Choice;
   onShader?: (choice: Choice) => void;
@@ -459,7 +462,7 @@ export function PlayerExtras({
       )}
       {recovery === "ok" && playback?.waiting && !paused && (
         <p role="status" className={s.waiting}>
-          Waiting for Usenet…
+          {fromDisk ? "Loading from this server…" : "Waiting for Usenet…"}
           {waitNote && <span className={s.waitNote}>{waitNote}</span>}
         </p>
       )}

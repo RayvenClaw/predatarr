@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use zeroize::Zeroizing;
 
 use super::search::file_name;
-use super::stream::{begin, info_of, not_ready, session_of};
+use super::stream::{begin, begin_saved, info_of, not_ready, session_of};
 use super::torznab::served;
 use super::valid_id;
 use crate::db::auth::audit;
@@ -803,7 +803,7 @@ pub async fn get_nzb_poster(
     params(("id" = i64, Path)),
     responses(
         (status = 200, body = StreamInfo),
-        (status = 400, body = ErrorBody, description = "No usable Usenet provider is set up"),
+        (status = 400, body = ErrorBody, description = "No usable Usenet provider is set up, and the entry has no copy on this server"),
         (status = 404, body = ErrorBody),
         (status = 429, body = ErrorBody, description = "The stream limit is reached"),
     ),
@@ -817,7 +817,11 @@ pub async fn stream_saved_nzb(
     let digest = db::digest(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     // One stream per entry and user, as for a release from the search. No indexer is involved: 0.
     let key = format!("library:{}", crate::hex::encode(digest));
-    let session = begin(&st, &p, 0, &key, load(st.clone(), id)).await?;
+    let session = if crate::db::nzb_offline::is_done(&st.db, id).await? {
+        begin_saved(&st, &p, &key, load(st.clone(), id)).await?
+    } else {
+        begin(&st, &p, 0, &key, load(st.clone(), id)).await?
+    };
     db::mark_played(&st.db, id, crate::now()).await?;
     Ok(Json(info_of(&st, &session).await?))
 }

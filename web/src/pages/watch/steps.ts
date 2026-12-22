@@ -32,12 +32,32 @@ export interface Browser {
 /** From this long without any movement a stream counts as stuck rather than slow. */
 export const STUCK_MS = 10_000;
 
-const SERVER_STEPS = [
-  ["fetching_nzb", "Getting the release file from the indexer"],
-  ["probing", "Looking at the files on Usenet"],
-  ["checking", "Checking that the articles are there"],
-  ["opening", "Reading the video"],
-] as const;
+/** Every article is on this server: the providers and their speed play no part. */
+export const fromDisk = (p: Progress) => p.on_disk === "all";
+
+/** Where the articles are read from; null until that is known. */
+export function sourceName(p: Progress): string | null {
+  switch (p.on_disk) {
+    case "all":
+      return "this server";
+    case "part":
+      return "this server and Usenet";
+    case "none":
+      return "Usenet";
+    default:
+      return null;
+  }
+}
+
+function serverSteps(p: Progress): [string, string][] {
+  const source = sourceName(p);
+  return [
+    ["fetching_nzb", "Getting the release file from the indexer"],
+    ["probing", `Looking at the files${source ? ` on ${source}` : ""}`],
+    ["checking", "Checking that the articles are there"],
+    ["opening", "Reading the video"],
+  ];
+}
 
 export function workText(p: Progress): string | null {
   const w = p.work;
@@ -57,7 +77,7 @@ export function workText(p: Progress): string | null {
     case "articles":
       return `${count} articles checked`;
     case "speed":
-      return "Measuring the download speed";
+      return fromDisk(p) ? "Measuring the read speed" : "Measuring the download speed";
     case "index":
       return `${formatBytes(p.bytes_read)} of the file read`;
     default:
@@ -81,7 +101,7 @@ function found(key: string, info: StreamInfo): string | null {
       const c = p.checked;
       const missing = c.missing === 0 ? "none missing" : `${formatCount(c.missing)} missing`;
       const when = p.remembered ? " last time" : "";
-      const speed = c.mbps > 0 ? `, ${c.mbps.toFixed(1)} MB/s${when}` : "";
+      const speed = c.mbps > 0 && !fromDisk(p) ? `, ${c.mbps.toFixed(1)} MB/s${when}` : "";
       return `${formatCount(c.sampled)} checked, ${missing}${speed}`;
     }
     case "opening":
@@ -114,7 +134,9 @@ function current(info: StreamInfo): string {
 function firstSegment(p: Progress): string | null {
   if (p.segments_built > 0) return `Built in ${formatMs(p.last_build_ms)}`;
   const failed = p.segments_failed > 0 ? `, ${formatCount(p.segments_failed)} failed` : "";
-  return p.segments_building > 0 ? `Building from Usenet${failed}` : failed.slice(2) || null;
+  return p.segments_building > 0
+    ? `Building from ${sourceName(p) ?? "Usenet"}${failed}`
+    : failed.slice(2) || null;
 }
 
 export function stepsOf(
@@ -123,7 +145,7 @@ export function stepsOf(
 ): Step[] {
   const p = info.progress;
   // A saved release needs nothing from the indexer.
-  const server = library ? SERVER_STEPS.slice(1) : SERVER_STEPS;
+  const server = serverSteps(p).slice(library ? 1 : 0);
   const failed = info.phase === "failed";
   const ready = info.phase === "ready";
   const at = server.findIndex(([key]) => key === current(info));
@@ -171,10 +193,13 @@ function usenetTrouble(providers: Provider[]): string | null {
   return `Usenet asked predatarr to try later (a connection or rate limit), so it is waiting.${nextTry(held.map((v) => v.hold_ms))}`;
 }
 
-/** What to add to "Waiting for Usenet…" over a stalled picture; null when nothing is known. */
-export const waitNote = (info: StreamInfo) => usenetTrouble(info.progress.providers);
+/** What to add to the waiting note over a stalled picture; null when nothing is known. */
+export const waitNote = ({ progress: p }: StreamInfo) =>
+  fromDisk(p) ? null : usenetTrouble(p.providers);
 
-function waitingFor(providers: Provider[]): string {
+function waitingFor(p: Progress): string {
+  if (fromDisk(p)) return "Waiting for this server's disk.";
+  const { providers } = p;
   const trouble = usenetTrouble(providers);
   if (trouble) return trouble;
   if (providers.length > 0 && providers.every((v) => v.in_use >= v.max_connections)) {
@@ -190,8 +215,7 @@ export function stuckNote(info: StreamInfo, canPlay: boolean): string | null {
   const starting = info.phase === "ready" && !canPlay && p.segments_building > 0;
   if ((!preparing && !starting) || p.quiet_ms < STUCK_MS) return null;
   const quiet = `Nothing has moved for ${formatDuration(p.quiet_ms / 1000)}.`;
-  const why =
-    info.phase === "fetching_nzb" ? "Waiting for the indexer to answer." : waitingFor(p.providers);
+  const why = info.phase === "fetching_nzb" ? "Waiting for the indexer to answer." : waitingFor(p);
   return `${quiet} ${why}`;
 }
 

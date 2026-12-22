@@ -32,6 +32,8 @@ struct Built {
     fetcher: Arc<Fetcher<TlsDialer>>,
     /// The providers it was built from, in the order they are asked.
     names: Vec<String>,
+    /// Some provider can be asked. Without one only what is saved on this server plays.
+    usable: bool,
     built_at: i64,
 }
 
@@ -124,15 +126,26 @@ impl Hub {
 
     /// The session registry for `providers`, built or rebuilt as needed.
     pub async fn sessions(&self, providers: &[ProviderConfig]) -> Result<Arc<Sessions<TlsDialer>>, HubError> {
-        if providers.is_empty() {
-            self.drop_all().await;
-            return Err(HubError::NoProviders);
-        }
+        self.registry(providers, false).await
+    }
+
+    /// The session registry for a stream saved on this server: `providers` may be empty or unusable,
+    /// since it asks none of them.
+    pub async fn saved_sessions(&self, providers: &[ProviderConfig]) -> Result<Arc<Sessions<TlsDialer>>, HubError> {
+        self.registry(providers, true).await
+    }
+
+    async fn registry(&self, providers: &[ProviderConfig], saved: bool) -> Result<Arc<Sessions<TlsDialer>>, HubError> {
+        let lacking = if providers.is_empty() { HubError::NoProviders } else { HubError::Unusable };
         let print = fingerprint(providers);
         let mut built = self.built.lock().await;
         if let Some(b) = built.as_ref()
             && b.fingerprint == print
         {
+            // The saved films playing on it go on: nothing about the providers changed.
+            if !b.usable && !saved {
+                return Err(lacking);
+            }
             for p in providers {
                 if let Some(q) = p.quota {
                     b.fetcher.reconfigure_quota(&p.name, q.limit_bytes, q.period_s);
@@ -146,6 +159,9 @@ impl Hub {
             carried = old.fetcher.usage();
             self.save_usage(&old.fetcher);
         }
+        if providers.is_empty() && !saved {
+            return Err(lacking);
+        }
         let (fetcher, errors) = build_fetcher(providers, self.fetch);
         fetcher.restore_usage(&carried);
         if let Some(local) = self.local.get() {
@@ -155,8 +171,9 @@ impl Hub {
         for (name, e) in &errors {
             tracing::warn!(provider = %name, error = %e, "usenet provider skipped");
         }
-        if errors.len() == providers.len() {
-            return Err(HubError::Unusable);
+        let usable = errors.len() < providers.len();
+        if !usable && !saved {
+            return Err(lacking);
         }
         let sessions = Sessions::new(Arc::clone(&fetcher), self.limits, READAHEAD, Arc::clone(&self.history));
         sessions.spawn_reaper();
@@ -165,6 +182,7 @@ impl Hub {
             sessions: Arc::clone(&sessions),
             fetcher,
             names: providers.iter().map(|p| p.name.clone()).collect(),
+            usable,
             built_at: crate::now(),
         });
         Ok(sessions)
@@ -340,6 +358,33 @@ mod tests {
         let mut bad = provider("broken", "pw");
         bad.ca_pem = Some("not a certificate".into());
         assert!(hub.sessions(&[bad, provider("main", "pw")]).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_saved_film_needs_no_provider_and_outlives_who_asks_for_one() {
+        let hub = Hub::new(Limits::default(), FetchConfig::default());
+        let saved = hub.saved_sessions(&[]).await.unwrap();
+        // What needs a provider is still refused, and does not end the film.
+        assert_eq!(hub.sessions(&[]).await.err(), Some(HubError::NoProviders));
+        assert_eq!(hub.fetcher(&[]).await.err(), Some(HubError::NoProviders));
+        assert!(Arc::ptr_eq(&saved, &hub.saved_sessions(&[]).await.unwrap()));
+
+        // The same with a provider that cannot be used.
+        let bad = || {
+            let mut p = provider("broken", "pw");
+            p.ca_pem = Some("not a certificate".into());
+            [p]
+        };
+        let saved = hub.saved_sessions(&bad()).await.unwrap();
+        assert_eq!(hub.sessions(&bad()).await.err(), Some(HubError::Unusable));
+        assert!(Arc::ptr_eq(&saved, &hub.saved_sessions(&bad()).await.unwrap()));
+
+        // With a working one, everything shares one registry.
+        let all = hub.sessions(&[provider("main", "pw")]).await.unwrap();
+        assert!(Arc::ptr_eq(&all, &hub.saved_sessions(&[provider("main", "pw")]).await.unwrap()));
+        // Its removal ends the streams that used it.
+        assert_eq!(hub.sessions(&[]).await.err(), Some(HubError::NoProviders));
+        assert!(hub.current().await.is_none());
     }
 
     #[test]

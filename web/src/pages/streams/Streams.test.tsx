@@ -33,6 +33,7 @@ const stream = (over = {}) => ({
   failure_message: null,
   bytes_read: 3 * 1024 * 1024,
   packing: "rar",
+  on_disk: "none",
   health: "degraded",
   mine: true,
   ...over,
@@ -186,8 +187,8 @@ describe("streams page", () => {
       status({
         providers: [provider({ name: "main" }), provider({ name: "spare", backup: true })],
         ended: [
-          stream({ id: "a", ended_at: 3, ended_by: "left", packing: "zip" }),
-          stream({ id: "b", ended_at: 2, ended_by: "replaced" }),
+          stream({ id: "a", ended_at: 3, ended_by: "left", packing: "zip", on_disk: "all" }),
+          stream({ id: "b", ended_at: 2, ended_by: "replaced", on_disk: "part" }),
         ],
       }),
     );
@@ -196,6 +197,8 @@ describe("streams page", () => {
     expect(within(ended).getByText("Page closed")).toBeTruthy();
     expect(within(ended).getByText("Page closed, another stream started")).toBeTruthy();
     expect(within(ended).getByText("ZIP")).toBeTruthy();
+    expect(within(ended).getByText("This server")).toBeTruthy();
+    expect(within(ended).getByText("This server and Usenet")).toBeTruthy();
     const providers = screen.getByRole("region", { name: "Usenet providers" });
     const rows = within(providers).getAllByRole("row");
     expect(within(rows[1] as HTMLElement).queryByText("Backup")).toBeNull();

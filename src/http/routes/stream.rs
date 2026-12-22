@@ -186,9 +186,40 @@ where
         HubError::NoProviders => ApiError::invalid("Set up a Usenet provider in the settings first."),
         HubError::Unusable => ApiError::invalid("None of the Usenet providers can be used. Check their settings."),
     })?;
+    start(st, p, &sessions, indexer_id, key, nzb).await
+}
+
+/// [`begin`] for a release whose copy is on this server: it needs no provider, so nothing about
+/// them can keep it from playing.
+pub(super) async fn begin_saved<F>(st: &AppState, p: &Principal, key: &str, nzb: F) -> Result<Arc<Session>, ApiError>
+where
+    F: Future<Output = Result<Fetched, StreamFailure>> + Send + 'static,
+{
+    let sessions = match load_providers(st).await {
+        Ok(providers) => st.streams.saved_sessions(&providers).await,
+        // Settings that cannot be read (a proxy, a password) end no stream that is running.
+        Err(_) => match st.streams.current().await {
+            Some(running) => Ok(running),
+            None => st.streams.saved_sessions(&[]).await,
+        },
+    };
+    start(st, p, &sessions.map_err(|_| ApiError::INTERNAL)?, 0, key, nzb).await
+}
+
+async fn start<F>(
+    st: &AppState,
+    p: &Principal,
+    sessions: &Arc<crate::stream::session::Sessions<crate::usenet::dialer::TlsDialer>>,
+    indexer_id: i64,
+    key: &str,
+    nzb: F,
+) -> Result<Arc<Session>, ApiError>
+where
+    F: Future<Output = Result<Fetched, StreamFailure>> + Send + 'static,
+{
     // The settings are read per stream: changing them needs no restart.
     sessions.set_convert_video(crate::db::usenet::convert_video(&st.db).await?);
-    apply_limits(st, &sessions).await?;
+    apply_limits(st, sessions).await?;
     sessions.create(&p.actor(), indexer_id, key, nzb).map_err(limit_error)
 }
 

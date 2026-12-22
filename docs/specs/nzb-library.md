@@ -358,7 +358,11 @@ top right of `/nzb-library` opens one list of both, to find by name and to watch
   key, AAD `offline:<dir>/<file>`) under `PREDATARR_OFFLINE_DIR` (default `<data dir>/offline`), with
   keyed names for the directory and the files. The article fetcher reads them before asking a provider,
   so playing, archives, subtitles and the file browser work from disk unchanged; an article that is
-  absent or does not open is asked of the providers. A provider must still be configured. One entry
+  absent or does not open is asked of the providers. **An entry whose copy is done plays without a
+  provider** (2026-12-22): none has to be set up, a broken one or its proxy does not matter, and a
+  whole copy opens no connection to Usenet, not for the check of the articles either. The repair files
+  it leaves out are never read. Only an article that is missing or damaged on disk is asked for, if
+  there is a provider; without one it is a gap. A provider is needed to make the copy. One entry
   downloads at a time, 8 articles at once at prefetch priority, counted against quotas and bandwidth
   caps; it goes on after a restart and stops while 2 GiB of the disk are still free. `rekey` makes the
   copies unreadable: the next start deletes them and marks the entries `files_missing`. Deleting an
