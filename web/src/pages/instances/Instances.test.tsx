@@ -342,23 +342,14 @@ describe("instances pages", () => {
       "GET /instances": () =>
         ++lists === 1 ? { status: 200, body: [INST] } : { status: 502, body: apiError("internal") },
     });
-    renderPage(
-      <>
-        <Link to="/elsewhere">Elsewhere</Link>
-        <Link to="/instances">Instances</Link>
-        <Routes>
-          <Route path="/instances" element={<InstancesPage />} />
-          <Route path="/elsewhere" element={<p>Elsewhere</p>} />
-        </Routes>
-      </>,
-      { path: "/instances" },
-    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    renderPage(<InstancesPage />, { path: "/instances" });
     expect(await screen.findByRole("link", { name: "Movies" })).toBeTruthy();
-    // Back on the page, the list refetches and that refresh fails.
-    fireEvent.click(screen.getByRole("link", { name: "Elsewhere" }));
-    fireEvent.click(await screen.findByRole("link", { name: "Instances" }));
-    await waitFor(() => expect(lists).toBe(2));
-    await new Promise((r) => setTimeout(r, 50));
+    // Without live events the list is polled every 10 s; the second poll starts only once the
+    // first has failed.
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(lists).toBe(3);
     expect(screen.getByRole("link", { name: "Movies" })).toBeTruthy();
     expect(screen.queryByText("Could not load this")).toBeNull();
   });

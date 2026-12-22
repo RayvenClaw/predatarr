@@ -37,10 +37,14 @@ ARG COMMIT=
 # The registry, git checkouts and build output are BuildKit cache mounts: an edit to src/ recompiles
 # predatarr only, not the crates it depends on, as long as the builder keeps its cache. The binary is
 # copied out of the cache mount in the same step, since the mount is not part of the layer.
+# `touch`: cargo compares file times, and a source older than the last build in the mount (another
+# tag, another branch) would pass for built. Past 6 GB of old crate versions the output starts over.
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,target=/src/target,sharing=locked \
-    PREDATARR_VERSION="$VERSION" PREDATARR_COMMIT="$COMMIT" cargo build --release --locked \
+    if [ "$(du -sm target | cut -f1)" -gt 6144 ]; then find target -mindepth 1 -delete; fi \
+ && find src migrations -type f -exec touch {} + \
+ && PREDATARR_VERSION="$VERSION" PREDATARR_COMMIT="$COMMIT" cargo build --release --locked \
  && install -D target/release/predatarr /out/predatarr \
  && mkdir /data
 # A child of what is copied, because COPY gives the directory it is told to create default modes.

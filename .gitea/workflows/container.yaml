@@ -31,6 +31,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # The BuildKit that builds the image: a container on the runner host's Docker daemon, kept from
+  # run to run with its cache, so a release compiles predatarr and not the 300 crates below it. Its
+  # name carries the version: a new pin starts a new builder, and the image job removes the old one.
+  # As with the Rust job's volumes, only v* tag pushes, so only maintainers' code, write to it.
+  BUILDER: predatarr-ci-v0.35.2
+  BUILDKIT_IMAGE: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
   # Checkout without a third-party action: the job's token, sent as a header,
   # never written into .git/config.
   CHECKOUT: |
@@ -145,7 +151,6 @@ jobs:
       # Passed to scripts through the environment, never spliced into their text: a tag name may
       # hold `$(...)`, which the shell would run before the format check.
       VERSION: ${{ gitea.ref_name }}
-      BUILDER: predatarr-ci-${{ gitea.run_id }}
       REGISTRY: ${{ vars.REGISTRY }}
     steps:
       - name: Check out
@@ -162,28 +167,24 @@ jobs:
             exit 1
           fi
           printf '%s' "$REGISTRY" | grep -Eq '^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$' || { echo "::error::Repository variable REGISTRY is not set or not a host name"; exit 1; }
-      # A builder outlives its job (publish reuses it, see below), so one a cancelled run never
-      # removed would stay on the host with its cache. Past the longest a run can take (the three
-      # jobs' timeouts) no run still needs it.
-      - name: Remove builders that cancelled runs left behind
+      # Builders of an earlier pin, and the per-run ones of older versions of this workflow. A run
+      # still building an old tag may lose its builder to this; it can be started again.
+      - name: Remove old builders
         run: |
           set -eu
-          cutoff=$(( $(date +%s) - 3 * 3600 ))
-          for c in $(docker ps -aq --filter name=buildx_buildkit_predatarr-ci-); do
-            name=$(docker inspect -f '{{.Name}}' "$c" | sed 's,^/,,')
-            created=$(date -d "$(docker inspect -f '{{.Created}}' "$c")" +%s)
-            if [ "$created" -lt "$cutoff" ]; then
-              docker rm -f "$c" >/dev/null && docker volume rm -f "${name}_state" >/dev/null
-              echo "removed $name"
-            fi
+          for name in $(docker ps -a --filter name=buildx_buildkit_predatarr-ci- --format '{{.Names}}'); do
+            [ "$name" != "buildx_buildkit_${BUILDER}0" ] || continue
+            docker rm -f "$name" >/dev/null && docker volume rm -f "${name}_state" >/dev/null
+            echo "removed $name"
           done
-      # A docker-container builder: its buildkit container and cache live on the runner host's
-      # daemon, under the builder's name, so the publish job's builder of the same name is this one,
-      # cache included, and rebuilds the image that passed the smoke test from it.
+      # `create` only writes this job's client settings: a container of that name on the daemon is used
+      # as it is, cache included. So the publish job's builder is this one too, and it takes the image
+      # that passed the smoke test from the cache.
       - name: Build the runtime image (amd64) for the smoke test
         run: |
           set -eu
-          docker buildx create --name "$BUILDER" --driver docker-container >/dev/null
+          docker buildx create --name "$BUILDER" --driver docker-container \
+            --driver-opt "image=$BUILDKIT_IMAGE" >/dev/null
           docker buildx build --builder "$BUILDER" --pull \
             --platform linux/amd64 --load -t "$LOCAL_TAG" \
             --build-arg "VERSION=${VERSION#v}" --build-arg "COMMIT=${{ gitea.sha }}" \
@@ -208,7 +209,6 @@ jobs:
     timeout-minutes: 30
     env:
       VERSION: ${{ gitea.ref_name }}
-      BUILDER: predatarr-ci-${{ gitea.run_id }}
       # The public host, not gitea.server_url: the runner may reach Gitea over
       # an internal http address, but the registry is served over https on the
       # public name (docker always uses https unless told otherwise).
@@ -249,7 +249,8 @@ jobs:
       - name: Publish the image for amd64
         run: |
           set -eu
-          docker buildx create --name "$BUILDER" --driver docker-container >/dev/null
+          docker buildx create --name "$BUILDER" --driver docker-container \
+            --driver-opt "image=$BUILDKIT_IMAGE" >/dev/null
           image="$REGISTRY/$(printf '%s' "${{ gitea.repository }}" | tr '[:upper:]' '[:lower:]')"
           # Validated in the login step.
           tag_args=""
@@ -264,24 +265,16 @@ jobs:
             --label org.opencontainers.image.source=https://$REGISTRY/${{ gitea.repository }} \
             $tag_args --push .
           echo "pushed $image: $VERSION latest sha-..."
+      # The builder stays; its cache is held to what one release needs, least recently used out first.
+      # Before the logout, which deletes the client settings. A failed prune fails no release.
+      - name: Trim the image build cache
+        if: always()
+        run: |
+          docker buildx prune --builder "$BUILDER" --force --max-used-space 12gb \
+            || echo "::warning::the image build cache was not trimmed"
       - name: Log out of the container registry
         if: always()
         run: |
           [ -d "$DOCKER_CONFIG" ] || exit 0
           docker logout "$REGISTRY" || true
           rm -rf "$DOCKER_CONFIG"
-
-  # Also after a failed or skipped publish (a failed gate skips it), so the builder and its
-  # cache never outlive the run.
-  cleanup:
-    needs: [publish]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      BUILDER: predatarr-ci-${{ gitea.run_id }}
-    steps:
-      - name: Remove the builder
-        run: |
-          docker rm -f "buildx_buildkit_${BUILDER}0" || true
-          docker volume rm -f "buildx_buildkit_${BUILDER}0_state" || true

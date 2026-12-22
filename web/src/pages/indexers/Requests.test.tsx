@@ -1,5 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { act } from "react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { indexer, instance } from "../../test/fixtures";
 import { mockApi } from "../../test/mockApi";
