@@ -1,11 +1,12 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import { useQueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError, mockApi } from "../../test/mockApi";
 import { useLocation, useNavigate } from "react-router";
 import { currentLocation, renderPage } from "../../test/render";
-import { FIND_ROWS, forgetFind, stored, type KeptNzb } from "./Find";
+import { FIND_ROWS, forgetFind, KEPT_NZBS_KEY, stored, type KeptNzb } from "./Find";
 import { PAGE } from "./Gallery";
 import type { NzbEntry, NzbFolder } from "./model";
 import { factsOf, inSize } from "./facts";
@@ -81,6 +82,14 @@ function page(
   });
   renderPage(node, { path: "/nzb-library", route: "*" });
   return api;
+}
+
+/** A live event stand-in: asks for the kept NZBs again. */
+function Refetch() {
+  const qc = useQueryClient();
+  return (
+    <button onClick={() => void qc.invalidateQueries({ queryKey: KEPT_NZBS_KEY })}>refetch</button>
+  );
 }
 
 async function openSearch(user: ReturnType<typeof userEvent.setup>) {
@@ -160,7 +169,7 @@ describe("the gallery view", () => {
     await waitFor(() => expect(names(dialog)).toHaveLength(3));
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
     expect(within(dialog).getByRole("list", { name: "NZB gallery" }).children).toHaveLength(3);
-    expect(within(dialog).getByText("3 NZBs, 3 pictures.")).toBeTruthy();
+    expect(within(dialog).getByText("3 pictures.")).toBeTruthy();
     await user.click(within(dialog).getByRole("checkbox", { name: "With pictures" }));
     expect(within(dialog).getByRole("list", { name: "NZB gallery" }).children).toHaveLength(2);
     await user.click(
@@ -218,6 +227,47 @@ describe("the gallery view", () => {
     );
     await user.click(within(dialog).getByRole("button", { name: "Save to library" }));
     await waitFor(() => expect(api.find("POST", `/kept-nzbs/${KEY_A}/save`)).toHaveLength(1));
+  });
+
+  it("stays on the NZB looked at when the list grows above it, and on it alone says a save failed", async () => {
+    const user = userEvent.setup();
+    let list: KeptNzb[] = [
+      kept({ images: [picture(11)] }),
+      kept({ key: KEY_B, name: "Third.Film", kept_at: 1_700_000_000 }),
+    ];
+    page(
+      [],
+      [],
+      {
+        "GET /kept-nzbs": () => ({ status: 200, body: list }),
+        "POST /kept-nzbs/{key}/save": {
+          status: 500,
+          body: apiError("internal", "Could not save it."),
+        },
+      },
+      <>
+        <Refetch />
+        <NzbLibraryPage />
+      </>,
+    );
+    const dialog = await openSearch(user);
+    await waitFor(() => expect(names(dialog)).toHaveLength(2));
+    await user.selectOptions(within(dialog).getByRole("combobox", { name: "View" }), "gallery");
+    await user.click(within(dialog).getByRole("button", { name: /Open 1 picture of Other.Show/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Save to library" }));
+    expect(await within(dialog).findByText(/Could not save it/)).toBeTruthy();
+    // The next NZB was not the one that failed.
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).getByRole("group", { name: "NZB 2 of 2" })).toBeTruthy();
+    expect(within(dialog).queryByText(/Could not save it/)).toBeNull();
+    // Alt and an arrow is the browser's.
+    await user.keyboard("{Alt>}{ArrowLeft}{/Alt}");
+    expect(within(dialog).getByRole("group", { name: "NZB 2 of 2" })).toBeTruthy();
+    // A search elsewhere kept a newer one: the viewer goes on showing the same NZB.
+    list = [kept({ key: "c".repeat(64), name: "Newest", kept_at: 1_900_000_000 }), ...list];
+    screen.getByText("refetch").click();
+    const viewer = await within(dialog).findByRole("group", { name: "NZB 3 of 3" });
+    expect(viewer.textContent).toContain("Third.Film");
   });
 
   it("comes back to the picture that was open after watching it", async () => {

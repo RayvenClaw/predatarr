@@ -247,39 +247,41 @@ function Running({ rows }: { rows: Row[] }) {
         {rows.length === 0 ? (
           <EmptyState title="Nothing is playing" />
         ) : (
-          <Table aria-label="Streams running now">
-            <thead>
-              <tr>
-                <th scope="col">State</th>
-                <th scope="col">Started</th>
-                <th scope="col" className={s.nowrap}>
-                  Posted as
-                </th>
-                <th scope="col">Articles</th>
-                <th scope="col" className={ui.num}>
-                  Read
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    {/* Another user's stream does not open in this player. */}
-                    {r.mine ? (
-                      <Link to={`/watch/${r.id}`}>{PHASE[r.phase] ?? r.phase}</Link>
-                    ) : (
-                      (PHASE[r.phase] ?? r.phase)
-                    )}
-                  </td>
-                  <td className={s.nowrap}>
-                    <RelTime at={r.created_at} />
-                  </td>
-                  <Common r={r} />
+          <div className={ui.tableWrap}>
+            <Table aria-label="Streams running now">
+              <thead>
+                <tr>
+                  <th scope="col">State</th>
+                  <th scope="col">Started</th>
+                  <th scope="col" className={s.nowrap}>
+                    Posted as
+                  </th>
+                  <th scope="col">Articles</th>
+                  <th scope="col" className={ui.num}>
+                    Read
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      {/* Another user's stream does not open in this player. */}
+                      {r.mine ? (
+                        <Link to={`/watch/${r.id}`}>{PHASE[r.phase] ?? r.phase}</Link>
+                      ) : (
+                        (PHASE[r.phase] ?? r.phase)
+                      )}
+                    </td>
+                    <td className={s.nowrap}>
+                      <RelTime at={r.created_at} />
+                    </td>
+                    <Common r={r} />
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
         )}
       </div>
     </Card>
@@ -298,34 +300,36 @@ function Ended({ rows }: { rows: Row[] }) {
         {rows.length === 0 ? (
           <EmptyState title="No stream has ended yet" />
         ) : (
-          <Table aria-label="Streams that ended">
-            <thead>
-              <tr>
-                <th scope="col">Ended</th>
-                <th scope="col">How</th>
-                <th scope="col" className={s.nowrap}>
-                  Posted as
-                </th>
-                <th scope="col">Articles</th>
-                <th scope="col" className={ui.num}>
-                  Read
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td className={s.nowrap}>
-                    <RelTime at={r.ended_at} />
-                  </td>
-                  <td className={ui.cellLong}>
-                    {r.failure_message ?? ENDED_BY[r.ended_by ?? ""] ?? r.ended_by}
-                  </td>
-                  <Common r={r} />
+          <div className={ui.tableWrap}>
+            <Table aria-label="Streams that ended">
+              <thead>
+                <tr>
+                  <th scope="col">Ended</th>
+                  <th scope="col">How</th>
+                  <th scope="col" className={s.nowrap}>
+                    Posted as
+                  </th>
+                  <th scope="col">Articles</th>
+                  <th scope="col" className={ui.num}>
+                    Read
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td className={s.nowrap}>
+                      <RelTime at={r.ended_at} />
+                    </td>
+                    <td className={ui.cellLong}>
+                      {r.failure_message ?? ENDED_BY[r.ended_by ?? ""] ?? r.ended_by}
+                    </td>
+                    <Common r={r} />
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
         )}
       </div>
     </Card>

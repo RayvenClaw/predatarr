@@ -214,7 +214,7 @@ export function ActivityPage() {
         </Card>
       )}
       {rows.length > 0 && (
-        <ol className={s.list} aria-label="Hunts">
+        <ol className={ui.rows} aria-label="Hunts">
           {rows.map((h) => (
             <HuntRow key={h.id} h={h} />
           ))}

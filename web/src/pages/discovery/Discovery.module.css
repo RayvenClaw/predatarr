@@ -91,16 +91,17 @@
   align-items: start;
   gap: var(--sp-3);
   padding: var(--sp-3);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
   /* Load more adds up: the browser lays out only those near the view. */
   content-visibility: auto;
   contain-intrinsic-size: auto 6rem;
 }
 
 .rowCheck {
-  margin-top: var(--sp-1);
+  margin: var(--sp-1) 0 0;
+}
+
+.selectAll input {
+  margin: 0;
 }
 
 .rowMain {
@@ -378,23 +379,8 @@
   width: 50%;
 }
 
-/* Rows share one panel and are told apart by a rule, not each boxed (docs/specs/gui-visual-redesign.md). */
-.list:has(> .row) {
-  gap: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.list > .row {
-  border: 0;
-  border-top: 1px solid var(--border);
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-}
-
-.list > .row:first-child {
-  border-top: 0;
+/* The id lists under the sources table: clear of its last row, close to each other. */
+.idLists {
+  gap: var(--sp-1);
+  margin-top: var(--sp-3);
 }

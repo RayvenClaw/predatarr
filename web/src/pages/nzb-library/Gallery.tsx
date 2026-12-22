@@ -6,7 +6,7 @@
  * watched from there.
  */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { Button, buttonClass, ErrorText } from "../../components/ui";
@@ -18,6 +18,9 @@ import s from "./NzbLibrary.module.css";
 
 /** Tiles added each time the end of the grid comes near. */
 export const PAGE = 60;
+
+/** One NZB's identity: its place in the list is not one, as the list grows at the top. */
+const keyOf = (n: Stored) => (n.kind === "library" ? `l${n.entry.id}` : n.kept.key);
 
 /** Pixels of sideways travel that make a swipe. */
 const SWIPE = 50;
@@ -73,7 +76,6 @@ export function Gallery({
   return (
     <>
       <p className={s.hintLine}>
-        {plural(found.length, "NZB", "NZBs")},{" "}
         {plural(
           found.reduce((sum, n) => sum + n.images.length, 0),
           "picture",
@@ -83,7 +85,7 @@ export function Gallery({
       </p>
       <ul ref={list} className={s.tiles} aria-label="NZB gallery">
         {found.slice(0, shown).map((n, k) => (
-          <li key={n.kind === "library" ? `l${n.entry.id}` : n.kept.key}>
+          <li key={keyOf(n)}>
             <button
               type="button"
               className={s.tile}
@@ -192,12 +194,18 @@ function Viewer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Alt and an arrow is the browser's Back and Forward.
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (e.key === "ArrowLeft") setAt((at - 1 + count) % count);
       if (e.key === "ArrowRight") setAt((at + 1) % count);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [at, count, setAt]);
+
+  // The dialog's search and filters stand above it: opened, all of the viewer is in view, its
+  // Previous and Next included.
+  useLayoutEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), []);
 
   // Registered once: leaving full screen here on every step is what used to drop it on each swipe.
   useEffect(() => {
@@ -231,30 +239,34 @@ function Viewer({
     else void box.current?.requestFullscreen?.().catch(() => undefined);
   };
   const queryClient = useQueryClient();
-  // Once saved, the NZB is listed as its library entry (newest first), so the list moves under `at`:
-  // the NZB being looked at is followed to its new place.
-  const following = useRef<number | null>(null);
+  // The entry each NZB saved here became.
+  const saved = useRef(new Map<string, string>());
   const save = useMutation({
     mutationFn: (key: string) =>
       unwrap(api.POST("/api/v1/kept-nzbs/{key}/save", { params: { path: { key } } })),
-    onSuccess: async (saved) => {
-      following.current = saved.id;
+    onSuccess: async (entry, key) => {
+      saved.current.set(key, `l${entry.id}`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
         queryClient.invalidateQueries({ queryKey: KEPT_NZBS_KEY }),
       ]);
     },
   });
-  useEffect(() => {
-    const id = following.current;
-    if (id === null) return;
-    if (now.kind === "library" && now.entry.id === id) {
-      following.current = null;
-      return;
-    }
-    const k = found.findIndex((n) => n.kind === "library" && n.entry.id === id);
-    if (k >= 0) setAt(k);
-  }, [found, now, setAt]);
+  // The list moves under `at` when an NZB joins it at the top (one saved here, or fetched by a search
+  // meanwhile): the one being looked at is followed to its new place, as its entry once saved.
+  const key = keyOf(now);
+  const looked = useRef({ at, key });
+  useLayoutEffect(() => {
+    const was = looked.current;
+    looked.current = { at, key };
+    if (was.at !== at || was.key === key) return;
+    const entry = saved.current.get(was.key);
+    const place = (k: string | undefined) => found.findIndex((n) => keyOf(n) === k);
+    const to = place(entry) >= 0 ? place(entry) : place(was.key);
+    if (to >= 0) setAt(to);
+  }, [found, at, key, setAt]);
+  // What saving came to belongs to the NZB it was pressed for, not to the next one looked at.
+  const mine = save.variables === key;
   const watching = busyKey === (now.kind === "kept" ? now.kept.key : null);
 
   return (
@@ -290,7 +302,7 @@ function Viewer({
           {now.kind === "kept" && (
             <Button
               size="sm"
-              busy={save.isPending}
+              busy={save.isPending && mine}
               disabled={save.isPending}
               onClick={() => save.mutate(now.kind === "kept" ? now.kept.key : "")}
             >
@@ -307,7 +319,7 @@ function Viewer({
           </Button>
         </span>
       </div>
-      {save.error && <ErrorText error={save.error} />}
+      {mine && save.error && <ErrorText error={save.error} />}
       <div
         className={s.viewerStage}
         onPointerDown={(e) => (start.current = e.clientX)}

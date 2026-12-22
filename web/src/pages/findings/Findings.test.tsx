@@ -60,8 +60,9 @@ const DETAIL = {
   trace: { accept: "fail", alternatives: [] },
 };
 
-async function grid() {
-  return screen.findByRole("grid", { name: "Findings" });
+/** The table: a tree grid while its rows are grouped and fold. */
+async function grid(role = "grid") {
+  return screen.findByRole(role, { name: "Findings" });
 }
 
 function rowFor(title: string) {
@@ -1818,7 +1819,7 @@ describe("group by series", () => {
       "GET /languages": { status: 200, body: [] },
     });
     renderFindings("/findings?group=series");
-    const table = await grid();
+    const table = await grid("treegrid");
     const show2 = within(table)
       .getAllByRole("row")
       .find((r) => r.getAttribute("aria-level") === "1" && r.textContent?.includes("Show 2"));
@@ -1849,7 +1850,7 @@ describe("group by series", () => {
       "GET /languages": { status: 200, body: [] },
     });
     renderFindings("/findings?group=series");
-    const table = await grid();
+    const table = await grid("treegrid");
     const show2 = within(table)
       .getAllByRole("row")
       .find((r) => r.getAttribute("aria-level") === "1" && r.textContent?.includes("Show 2"));
@@ -1907,7 +1908,7 @@ describe("hunting a whole season or series", () => {
       }),
     });
     renderFindings("/findings?group=series");
-    await grid();
+    await grid("treegrid");
     fireEvent.click(await screen.findByRole("button", { name: "Hunt season 1 of Show 1" }));
     const dialog = await screen.findByRole("alertdialog");
     // Twelve episodes, though only two are loaded.
@@ -1938,7 +1939,7 @@ describe("hunting a whole season or series", () => {
       "POST /items/group-hunt": { status: 200, body: { items: 0, searches: 0, queued: 0 } },
     });
     renderFindings("/findings?group=series");
-    await grid();
+    await grid("treegrid");
     fireEvent.click(await screen.findByRole("button", { name: "Hunt this series of Show 7" }));
     const dialog = await screen.findByRole("alertdialog");
     await within(dialog).findByText(/No episode of this series needs a fix/);

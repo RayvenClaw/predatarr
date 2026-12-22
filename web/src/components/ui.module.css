@@ -346,7 +346,6 @@ textarea.input {
   margin: 0.2rem 0 0;
   width: 1rem;
   height: 1rem;
-  accent-color: var(--accent);
   flex: none;
 }
 
@@ -718,7 +717,7 @@ textarea.input {
 
 /* A row's one button (Revoke, Manage, Run now) stands at the table's right edge, under the
    card's own button, whatever the widths of the columns before it. */
-@media (min-width: 640px) {
+@media (min-width: 640px) and (max-width: 767px), (min-width: 1024px) {
   .table tbody td:last-child:has(> button:first-child) {
     width: 1%;
     text-align: right;
@@ -758,14 +757,21 @@ textarea.input {
       center / 0.75rem 100% no-repeat scroll;
 }
 
-/* On a phone a wide table scrolls sideways instead of squeezing every column to a word. */
+/* A line of help over a table: clear of its headings. */
+.hint + .tableWrap {
+  margin-top: var(--sp-2);
+}
+
+/* A wide table scrolls sideways instead of squeezing every column to a word. */
 .tableWrap > .table {
   min-width: 36rem;
 }
 
-/* A phone: each row a card of label and value, every column in view. A float rather than a grid
-   for the label: a cell can hold several elements, which would each take a grid track. */
-@media (max-width: 639px) {
+/* A phone, and a small tablet, whose sidebar leaves the page no more room: each row a card of label
+   and value, every column in view. A float rather than a grid for the label: a cell can hold
+   several elements, which would each take a grid track. The two ranges are repeated wherever a page
+   styles a table cell for one form or the other. */
+@media (max-width: 639px), (min-width: 768px) and (max-width: 1023px) {
   .tableWrap > .tableCards {
     min-width: 0;
   }
@@ -1118,7 +1124,6 @@ textarea.input {
 }
 
 .inline input[type="checkbox"] {
-  accent-color: var(--accent);
   width: 1rem;
   height: 1rem;
   margin: 0;
@@ -1390,6 +1395,23 @@ textarea.input {
   padding: 0 var(--sp-1);
   font-weight: 600;
   font-size: var(--fs-sm);
+}
+
+/* A list whose rows share one panel, told apart by a rule instead of a box each. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.rows > * + * {
+  border-top: 1px solid var(--border);
 }
 
 /* Lists of cards (instances, targets, indexers): a title block on the left, facts and actions

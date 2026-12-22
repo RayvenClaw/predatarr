@@ -233,6 +233,11 @@
   cursor: pointer;
 }
 
+/* The links under a card's status line. */
+.after {
+  margin-top: var(--sp-2);
+}
+
 .section {
   display: grid;
   gap: var(--sp-3);

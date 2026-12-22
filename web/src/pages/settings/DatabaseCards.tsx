@@ -1,7 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { Link } from "react-router";
-import { Button, Card, Chip, ErrorState, Loading, Progress, Table, ui } from "../../components/ui";
+import {
+  Button,
+  Card,
+  Chip,
+  cx,
+  ErrorState,
+  Loading,
+  Progress,
+  Table,
+  ui,
+} from "../../components/ui";
 import { formatBytes, formatCount, formatShare } from "../../lib/format";
 import s from "./Settings.module.css";
 
@@ -103,15 +113,17 @@ function StorageFacts({
         )}
       </dl>
       {disk && (
-        <Progress
-          label="Data volume in use"
-          value={disk.total_bytes - disk.free_bytes}
-          max={disk.total_bytes}
-        />
+        <div className={s.below}>
+          <Progress
+            label="Data volume in use"
+            value={disk.total_bytes - disk.free_bytes}
+            max={disk.total_bytes}
+          />
+        </div>
       )}
       <h3 className={s.subTitle}>When the volume is full</h3>
       <p className={ui.hint}>{d.when_disk_full}</p>
-      <div className={ui.actions}>
+      <div className={cx(ui.actions, s.below)}>
         <Button size="sm" onClick={onRefresh} busy={refreshing}>
           Measure again
         </Button>
@@ -197,19 +209,21 @@ function PartRow({ p, total }: { p: Part; total: number }) {
           {p.rows != null && ` · ${formatCount(p.rows)} rows`}
         </small>
       </td>
-      <td className={s.partLimit}>
-        {u && (
-          <>
-            <Progress label={`${p.label} against its limit`} value={u.value} max={u.max} />
-            <small className={s.partWhat}>{u.text}</small>
-          </>
-        )}
-        <span>{p.limit}</span>
-        {setIn && (
-          <small className={s.partWhat}>
-            Change it in <Link to={setIn.to}>{setIn.text}</Link>
-          </small>
-        )}
+      <td>
+        <div className={s.partLimit}>
+          {u && (
+            <>
+              <Progress label={`${p.label} against its limit`} value={u.value} max={u.max} />
+              <small className={s.partWhat}>{u.text}</small>
+            </>
+          )}
+          <span>{p.limit}</span>
+          {setIn && (
+            <small className={s.partWhat}>
+              Change it in <Link to={setIn.to}>{setIn.text}</Link>
+            </small>
+          )}
+        </div>
       </td>
       <td>{p.when_full}</td>
     </tr>

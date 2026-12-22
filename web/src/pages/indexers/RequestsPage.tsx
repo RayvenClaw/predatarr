@@ -404,7 +404,7 @@ export function RequestsPage() {
         </Card>
       )}
       {rows.length > 0 && (
-        <ol className={s.list} aria-label="Requests">
+        <ol className={ui.rows} aria-label="Requests">
           {rows.map((r) => (
             <RequestRow key={r.id} r={r} />
           ))}

@@ -684,7 +684,8 @@ export function FindingsTable({
     <div
       ref={scrollRef}
       className={cx(s.scroller, narrow && s.narrow)}
-      role="grid"
+      // Grouped, its series and seasons open and close, which a plain grid's rows may not say.
+      role={group ? "treegrid" : "grid"}
       aria-label="Findings"
       aria-rowcount={count + 1}
       aria-multiselectable="true"

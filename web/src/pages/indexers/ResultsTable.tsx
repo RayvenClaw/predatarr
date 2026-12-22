@@ -467,11 +467,7 @@ function Flags({ r }: { r: FoundRelease }) {
         </Chip>
       )),
   ].filter(Boolean);
-  return shown.length ? (
-    <span className={s.flags}>{shown}</span>
-  ) : (
-    <span className={s.noFlags}>{dash}</span>
-  );
+  return shown.length ? <span className={s.flags}>{shown}</span> : dash;
 }
 
 function aria(

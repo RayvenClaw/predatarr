@@ -41,3 +41,7 @@ dialog's buttons and the watch page's folded details.
 
 A phone scene's picture is taken with the window grown to the page's height: Chromium's own
 full-page capture drops the touch emulation and showed a mouse's control sizes.
+
+`desk.audit.ts` covers a tablet and a desktop: seven pages of tables from 768 to 1200 px (no sideways
+overflow, every row button in view), the gaps in Settings, side-by-side fields in dialogs, the
+laptop sidebar and the NZB viewer.

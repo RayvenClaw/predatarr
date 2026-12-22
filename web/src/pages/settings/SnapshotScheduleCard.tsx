@@ -314,7 +314,7 @@ function Snapshots({ data }: { data: Out }) {
   }
   return (
     <>
-      <div className={cx(ui.actions, s.snapNow)}>
+      <div className={cx(ui.actions, s.below)}>
         <Button busy={take.isPending || data.running} onClick={() => take.mutate()}>
           Take a snapshot now
         </Button>

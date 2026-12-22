@@ -217,24 +217,26 @@ function Plan({ preview }: { preview: SyncPreview }) {
           {preview.in_sync === 1 ? "entry is" : "entries are"} as wanted.
         </p>
       ) : (
-        <Table aria-label="Planned changes">
-          <thead>
-            <tr>
-              <th scope="col">Change</th>
-              <th scope="col">Entry</th>
-            </tr>
-          </thead>
-          <tbody>
-            {preview.actions.map((a) => (
-              <tr key={`${a.action}-${a.name}-${a.arr_id ?? "new"}`}>
-                <td>
-                  {a.action === "create" ? "Add" : a.action === "update" ? "Update" : "Remove"}
-                </td>
-                <td>{a.name}</td>
+        <div className={ui.tableWrap}>
+          <Table aria-label="Planned changes">
+            <thead>
+              <tr>
+                <th scope="col">Change</th>
+                <th scope="col">Entry</th>
               </tr>
-            ))}
-          </tbody>
-        </Table>
+            </thead>
+            <tbody>
+              {preview.actions.map((a) => (
+                <tr key={`${a.action}-${a.name}-${a.arr_id ?? "new"}`}>
+                  <td>
+                    {a.action === "create" ? "Add" : a.action === "update" ? "Update" : "Remove"}
+                  </td>
+                  <td>{a.name}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </div>
       )}
       {preview.level === "off" && (
         <p className={ui.hint}>The level is off: this shows what Full would do.</p>
@@ -668,36 +670,38 @@ function InstanceSync({
             <Link to="/indexers">Indexers page</Link>.
           </p>
         ) : (
-          <Table aria-label={`Indexers linked to ${inst.name}`}>
-            <thead>
-              <tr>
-                <th scope="col">Indexer</th>
-                <th scope="col">In the instance</th>
-                <th scope="col">Last sync</th>
-              </tr>
-            </thead>
-            <tbody>
-              {linked.map(({ ix, l }) => (
-                <tr key={ix.id}>
-                  <td>{ix.name}</td>
-                  <td>
-                    {!l.enabled
-                      ? "Off"
-                      : l.arr_indexer_id
-                        ? `Entry #${l.arr_indexer_id}`
-                        : "Not added yet"}
-                  </td>
-                  <td>
-                    {l.last_sync_error ? (
-                      <span role="status">{syncFailure(l.last_sync_error)}</span>
-                    ) : (
-                      <RelTime at={l.last_synced_at} empty="Never" />
-                    )}
-                  </td>
+          <div className={ui.tableWrap}>
+            <Table aria-label={`Indexers linked to ${inst.name}`}>
+              <thead>
+                <tr>
+                  <th scope="col">Indexer</th>
+                  <th scope="col">In the instance</th>
+                  <th scope="col">Last sync</th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {linked.map(({ ix, l }) => (
+                  <tr key={ix.id}>
+                    <td>{ix.name}</td>
+                    <td>
+                      {!l.enabled
+                        ? "Off"
+                        : l.arr_indexer_id
+                          ? `Entry #${l.arr_indexer_id}`
+                          : "Not added yet"}
+                    </td>
+                    <td>
+                      {l.last_sync_error ? (
+                        <span role="status">{syncFailure(l.last_sync_error)}</span>
+                      ) : (
+                        <RelTime at={l.last_synced_at} empty="Never" />
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
         )}
         <h3 className={cx(ui.eyebrow, s.section)}>predatarr's key for this instance</h3>
         <ProxyKey inst={inst} level={settings.data?.level} />

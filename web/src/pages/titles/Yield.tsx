@@ -181,44 +181,50 @@ export function Yield() {
         )}
         {y.data && rows.length === 0 && <EmptyState title="No extra searches in this period" />}
         {rows.length > 0 && (
-          <Table aria-label="Yield per indexer and title source">
-            <thead>
-              <tr>
-                <th scope="col">Instance</th>
-                <th scope="col">Indexer</th>
-                <th scope="col">Titles from</th>
-                <th scope="col" className={ui.num}>
-                  Searches
-                </th>
-                <th scope="col" className={ui.num}>
-                  New releases
-                </th>
-                <th scope="col" className={ui.num}>
-                  Sent on
-                </th>
-                <th scope="col" className={ui.num}>
-                  Grabbed
-                </th>
-                <th scope="col">State</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={`${r.instance_id}-${r.indexer_id}-${r.source}`}>
-                  <td>{r.instance}</td>
-                  <td>{r.indexer}</td>
-                  <td>{YIELD_SOURCE[r.source] ?? r.source}</td>
-                  <td className={ui.num}>{formatCount(r.queries)}</td>
-                  <td className={ui.num}>{formatCount(r.fresh)}</td>
-                  <td className={ui.num}>{formatCount(r.sent)}</td>
-                  <td className={ui.num}>{formatCount(r.grabs)}</td>
-                  <td>
-                    {r.stopped ? <Chip tone="warn">Stopped</Chip> : <Chip tone="ok">Running</Chip>}
-                  </td>
+          <div className={ui.tableWrap}>
+            <Table aria-label="Yield per indexer and title source">
+              <thead>
+                <tr>
+                  <th scope="col">Instance</th>
+                  <th scope="col">Indexer</th>
+                  <th scope="col">Titles from</th>
+                  <th scope="col" className={ui.num}>
+                    Searches
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    New releases
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Sent on
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Grabbed
+                  </th>
+                  <th scope="col">State</th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.instance_id}-${r.indexer_id}-${r.source}`}>
+                    <td>{r.instance}</td>
+                    <td>{r.indexer}</td>
+                    <td>{YIELD_SOURCE[r.source] ?? r.source}</td>
+                    <td className={ui.num}>{formatCount(r.queries)}</td>
+                    <td className={ui.num}>{formatCount(r.fresh)}</td>
+                    <td className={ui.num}>{formatCount(r.sent)}</td>
+                    <td className={ui.num}>{formatCount(r.grabs)}</td>
+                    <td>
+                      {r.stopped ? (
+                        <Chip tone="warn">Stopped</Chip>
+                      ) : (
+                        <Chip tone="ok">Running</Chip>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
         )}
         {y.data && <Settings saved={y.data.settings} />}
       </div>

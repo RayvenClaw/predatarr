@@ -123,7 +123,7 @@ function Live() {
 
 /** The data rows of the queue grid: not its header, not its "Show more" row. */
 async function queueRows() {
-  const grid = await screen.findByRole("grid", { name: "Queue entries" });
+  const grid = await screen.findByRole("treegrid", { name: "Queue entries" });
   return within(grid)
     .getAllByRole("row")
     .filter((r) => Number(r.getAttribute("aria-rowindex")) > 1 && r.hasAttribute("aria-expanded"));
@@ -640,7 +640,7 @@ describe("downloads page", () => {
     });
     renderDownloads("/downloads?instance=2");
     expect(await queueRows()).toHaveLength(2);
-    const queue = screen.getByRole("grid", { name: "Queue entries" });
+    const queue = screen.getByRole("treegrid", { name: "Queue entries" });
     expect(within(queue).getByText("Waiting for import")).toBeTruthy();
     expect(within(queue).getByText("Not better than the current file")).toBeTruthy();
     expect(within(queue).getByText("Stalled")).toBeTruthy();
@@ -818,7 +818,7 @@ describe("downloads page", () => {
     expect(within(proposed).getByRole("link", { name: "Radarr" }).getAttribute("href")).toBe(
       "/instances/1",
     );
-    const queue = await screen.findByRole("grid", { name: "Queue entries" });
+    const queue = await screen.findByRole("treegrid", { name: "Queue entries" });
     expect(within(queue).getByRole("link", { name: "Sonarr" }).getAttribute("href")).toBe(
       "/instances/2",
     );
@@ -853,7 +853,7 @@ describe("downloads page", () => {
     renderDownloads();
     expect(await screen.findByText("Nothing to do")).toBeTruthy();
     expect(screen.getByText(/2 downloads in the queue are all downloading normally/)).toBeTruthy();
-    expect(screen.queryByRole("grid", { name: "Queue entries" })).toBeNull();
+    expect(screen.queryByRole("treegrid", { name: "Queue entries" })).toBeNull();
     // Counted is not enough: they can be listed.
     fireEvent.click(screen.getByRole("button", { name: "Show them" }));
     await waitFor(() => expect(currentLocation()).toBe("/downloads?show=all"));
@@ -1113,7 +1113,7 @@ describe("downloads page", () => {
     const [first] = (await queueRows()) as [HTMLElement];
     // The whole queue is loaded; only the rows in view are rendered.
     expect(screen.getByText("120 downloads")).toBeTruthy();
-    const grid = screen.getByRole("grid", { name: "Queue entries" });
+    const grid = screen.getByRole("treegrid", { name: "Queue entries" });
     expect(grid.getAttribute("aria-rowcount")).toBe("121");
     expect(within(first).getByText("Release 1")).toBeTruthy();
     expect(within(grid).queryByText("Release 120")).toBeNull();
@@ -1146,7 +1146,7 @@ describe("downloads page", () => {
     onTestFinished(() => height.mockRestore());
     renderDownloads();
     await queueRows();
-    const grid = screen.getByRole("grid", { name: "Queue entries" });
+    const grid = screen.getByRole("treegrid", { name: "Queue entries" });
     Object.defineProperty(grid, "scrollTop", { configurable: true, value: 48 * 90 });
     fireEvent.scroll(grid);
     await waitFor(() => expect(within(grid).getByText("Release 91")).toBeTruthy());
@@ -1174,7 +1174,7 @@ describe("downloads page", () => {
     act(() => MockEventSource.latest().open());
     const rows = await queueRows();
     fireEvent.click(within(rows[2] as HTMLElement).getByText("Release 3"));
-    const grid = screen.getByRole("grid", { name: "Queue entries" });
+    const grid = screen.getByRole("treegrid", { name: "Queue entries" });
     expect(grid.querySelector('[role=row][tabindex="0"]')?.textContent).toContain("Release 3");
 
     queue = [entry(2), entry(3), entry(4)];
@@ -1768,7 +1768,7 @@ describe("downloads page", () => {
       "GET /queue/entries": { status: 200, body: [entry(1), entry(2)] },
     });
     renderDownloads();
-    const grid = await screen.findByRole("grid", { name: "Queue entries" });
+    const grid = await screen.findByRole("treegrid", { name: "Queue entries" });
     await waitFor(() => expect(within(grid).getAllByRole("row")).toHaveLength(2));
     expect(grid.getAttribute("aria-rowcount")).toBe("2");
     const rows = within(grid).getAllByRole("row");

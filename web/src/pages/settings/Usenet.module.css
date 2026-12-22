@@ -61,9 +61,11 @@
 /* In a table a row's buttons stay on one line: wrapping stacked Test, Edit and Delete one per
    line while the address and "used by" columns had room to wrap instead. A phone's row card
    has the width to wrap them. */
-@media (min-width: 640px) {
+@media (min-width: 640px) and (max-width: 767px), (min-width: 1024px) {
   td > .rowActions {
     flex-wrap: nowrap;
+    /* At the table's edge, under the card's own button, as a lone button stands. */
+    justify-content: flex-end;
   }
 }
 
@@ -108,7 +110,7 @@ h3.subHead {
 
 /* Room for an address on a line or two; without a floor the name column shrank to the name and
    broke the address every few letters. A phone's card has its own width. */
-@media (min-width: 640px) {
+@media (min-width: 640px) and (max-width: 767px), (min-width: 1024px) {
   td:has(> .rowAddress) {
     min-width: 10rem;
   }

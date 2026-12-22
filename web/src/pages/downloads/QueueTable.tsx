@@ -284,7 +284,8 @@ export function QueueTable({ entries, narrow }: { entries: QueueEntry[]; narrow:
     <div
       ref={scrollRef}
       className={cx(s.qScroller, narrow && s.qNarrow)}
-      role="grid"
+      // Its rows open: a plain grid's row may not say so.
+      role="treegrid"
       aria-label="Queue entries"
       aria-rowcount={count + headRows}
       onKeyDown={onKeyDown}

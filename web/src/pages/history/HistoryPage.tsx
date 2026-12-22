@@ -162,7 +162,7 @@ function DataTable({ days, unit }: { days: readonly HistoryDay[]; unit: "day" | 
             <tr>
               <th scope="col">{unit === "hour" ? "Hour" : "Day"}</th>
               {COLUMNS.map((c) => (
-                <th key={c.head} scope="col">
+                <th key={c.head} scope="col" className={ui.num}>
                   {c.head}
                 </th>
               ))}
@@ -174,7 +174,11 @@ function DataTable({ days, unit }: { days: readonly HistoryDay[]; unit: "day" | 
                 <th scope="row">{dayLabel(d.date, true)}</th>
                 {COLUMNS.map((c) => {
                   const v = c.value(d);
-                  return <td key={c.head}>{v === null ? NO_VALUE : formatCount(v)}</td>;
+                  return (
+                    <td key={c.head} className={ui.num}>
+                      {v === null ? NO_VALUE : formatCount(v)}
+                    </td>
+                  );
                 })}
               </tr>
             ))}

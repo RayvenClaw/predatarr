@@ -7,6 +7,10 @@
   margin-bottom: var(--sp-4);
 }
 
+.form > select {
+  width: auto;
+}
+
 .query {
   flex: 1 1 18rem;
   min-width: 0;

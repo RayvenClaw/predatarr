@@ -10,6 +10,7 @@ import {
   Field,
   Loading,
   Modal,
+  cx,
   ui,
 } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
@@ -351,7 +352,7 @@ function Status({
           Few recovery codes are left. Make new ones before you run out.
         </Alert>
       )}
-      <div className={ui.actions}>
+      <div className={cx(ui.actions, s.below)}>
         <Button onClick={() => onChange("regenerate")}>New recovery codes</Button>
         <Button variant="danger" onClick={() => onChange("disable")}>
           Turn off
@@ -395,7 +396,7 @@ export function TwoFactorCard() {
               Asks for a code from an authenticator app after your password, so a stolen password
               alone does not sign anyone in.
             </p>
-            <div className={ui.actions}>
+            <div className={cx(ui.actions, s.below)}>
               <Button onClick={() => setSetting(true)}>Turn on</Button>
             </div>
           </>

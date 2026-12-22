@@ -197,7 +197,7 @@ export function WaitingForYou() {
   const known = [counts.findings, counts.downloads, counts.upcoming].every((c) => c !== undefined);
   if (counts.findings === undefined || (items.length === 0 && !known)) return null;
   return (
-    <section aria-labelledby="waiting-title" className={s.waiting}>
+    <section aria-labelledby="waiting-title">
       <h2 id="waiting-title" className="visually-hidden">
         Waiting for you
       </h2>

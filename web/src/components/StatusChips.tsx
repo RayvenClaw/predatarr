@@ -54,7 +54,7 @@ export function StatusChips({
       <StatusChip status={status} />
       <KindChips status={status} kinds={kinds} />
       {blocked && (
-        <Chip tone="warn" icon="⛔" title={label(BLOCKED_LABEL, blocked)}>
+        <Chip tone="warn" icon="!" title={label(BLOCKED_LABEL, blocked)}>
           Blocked
         </Chip>
       )}

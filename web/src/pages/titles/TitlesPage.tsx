@@ -463,42 +463,44 @@ function Activity() {
         )}
         {stats.data && rows.length === 0 && <EmptyState title="Nothing in this period" />}
         {rows.length > 0 && (
-          <Table aria-label="Activity per instance">
-            <thead>
-              <tr>
-                <th scope="col">Instance</th>
-                <th scope="col" className={ui.num}>
-                  Searches widened
-                </th>
-                <th scope="col" className={ui.num}>
-                  Extra queries
-                </th>
-                <th scope="col" className={ui.num}>
-                  Renamed
-                </th>
-                <th scope="col" className={ui.num}>
-                  Would rename
-                </th>
-                <th scope="col" className={ui.num}>
-                  Left, title shared
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(([id, t]) => (
-                <tr key={id}>
-                  <td>
-                    <InstanceLink id={id} names={names} />
-                  </td>
-                  <td className={ui.num}>{formatCount(t.expanded)}</td>
-                  <td className={ui.num}>{formatCount(t.extra_queries)}</td>
-                  <td className={ui.num}>{formatCount(t.renamed)}</td>
-                  <td className={ui.num}>{formatCount(t.would_rename)}</td>
-                  <td className={ui.num}>{formatCount(t.ambiguous)}</td>
+          <div className={ui.tableWrap}>
+            <Table aria-label="Activity per instance">
+              <thead>
+                <tr>
+                  <th scope="col">Instance</th>
+                  <th scope="col" className={ui.num}>
+                    Searches widened
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Extra queries
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Renamed
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Would rename
+                  </th>
+                  <th scope="col" className={ui.num}>
+                    Left, title shared
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {rows.map(([id, t]) => (
+                  <tr key={id}>
+                    <td>
+                      <InstanceLink id={id} names={names} />
+                    </td>
+                    <td className={ui.num}>{formatCount(t.expanded)}</td>
+                    <td className={ui.num}>{formatCount(t.extra_queries)}</td>
+                    <td className={ui.num}>{formatCount(t.renamed)}</td>
+                    <td className={ui.num}>{formatCount(t.would_rename)}</td>
+                    <td className={ui.num}>{formatCount(t.ambiguous)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
         )}
       </div>
     </Card>

@@ -135,36 +135,38 @@ function Summary({ instance, days }: { instance: number | null; days: number }) 
             {rows.length === 0 ? (
               <EmptyState title="Nothing to count yet" />
             ) : (
-              <Table aria-label={`Claims by ${shown?.label ?? ""}`}>
-                <thead>
-                  <tr>
-                    <th scope="col">{shown?.key}</th>
-                    <th scope="col" className={ui.num}>
-                      Files
-                    </th>
-                    <th scope="col" className={ui.num}>
-                      Downloads
-                    </th>
-                    <th scope="col" className={ui.num}>
-                      Lower
-                    </th>
-                    <th scope="col" className={ui.num}>
-                      Agrees
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.key}>
-                      <td>{r.key}</td>
-                      <td className={ui.num}>{formatCount(r.files)}</td>
-                      <td className={ui.num}>{formatCount(r.downloads)}</td>
-                      <td className={ui.num}>{formatCount(r.lower)}</td>
-                      <td className={ui.num}>{formatCount(r.agrees)}</td>
+              <div className={ui.tableWrap}>
+                <Table aria-label={`Claims by ${shown?.label ?? ""}`}>
+                  <thead>
+                    <tr>
+                      <th scope="col">{shown?.key}</th>
+                      <th scope="col" className={ui.num}>
+                        Files
+                      </th>
+                      <th scope="col" className={ui.num}>
+                        Downloads
+                      </th>
+                      <th scope="col" className={ui.num}>
+                        Lower
+                      </th>
+                      <th scope="col" className={ui.num}>
+                        Agrees
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </Table>
+                  </thead>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr key={r.key}>
+                        <td>{r.key}</td>
+                        <td className={ui.num}>{formatCount(r.files)}</td>
+                        <td className={ui.num}>{formatCount(r.downloads)}</td>
+                        <td className={ui.num}>{formatCount(r.lower)}</td>
+                        <td className={ui.num}>{formatCount(r.agrees)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
             )}
           </>
         )}
@@ -248,24 +250,26 @@ function Claims({
   }
   return (
     <>
-      <Table aria-label="Downloaded files">
-        <thead>
-          <tr>
-            <th scope="col">Release</th>
-            <th scope="col">Instance</th>
-            <th scope="col">Result</th>
-            <th scope="col">Name claimed</th>
-            <th scope="col">File is</th>
-            <th scope="col">Why the *arr refused it</th>
-            <th scope="col">Last seen</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((c) => (
-            <Row key={c.id} c={c} />
-          ))}
-        </tbody>
-      </Table>
+      <div className={ui.tableWrap}>
+        <Table aria-label="Downloaded files">
+          <thead>
+            <tr>
+              <th scope="col">Release</th>
+              <th scope="col">Instance</th>
+              <th scope="col">Result</th>
+              <th scope="col">Name claimed</th>
+              <th scope="col">File is</th>
+              <th scope="col">Why the *arr refused it</th>
+              <th scope="col">Last seen</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c) => (
+              <Row key={c.id} c={c} />
+            ))}
+          </tbody>
+        </Table>
+      </div>
       <LoadMore query={list} />
     </>
   );

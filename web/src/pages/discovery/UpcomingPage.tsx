@@ -447,7 +447,7 @@ export function UpcomingPage() {
             />
             Select all shown ({formatCount(items.length)})
           </label>
-          <ul className={s.list}>
+          <ul className={ui.rows}>
             {items.map((c) => (
               <Row
                 key={c.anilist_id}

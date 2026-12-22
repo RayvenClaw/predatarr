@@ -19,7 +19,6 @@ import {
   Skeletons,
   ui,
   buttonClass,
-  cx,
 } from "../../components/ui";
 import { SearchBox } from "../../components/SearchBox";
 import { deepList, useLiveStatus } from "../../lib/events";
@@ -508,7 +507,7 @@ export function DownloadsPage() {
               }}
             />
           )}
-          <ol className={cx(ui.list, s.rows)} aria-label="Proposed actions">
+          <ol className={ui.rows} aria-label="Proposed actions">
             {open.map((a) => (
               <ActionCard
                 key={a.id}
@@ -624,7 +623,7 @@ export function DownloadsPage() {
       {past.length > 0 && (
         <section className={s.section} aria-labelledby="dl-past">
           <h2 id="dl-past">Past actions</h2>
-          <ol className={cx(ui.list, s.rows)} aria-label="Past actions">
+          <ol className={ui.rows} aria-label="Past actions">
             {past.map((a) => (
               <ActionCard key={a.id} a={a} inst={byId.get(a.instance_id)} />
             ))}

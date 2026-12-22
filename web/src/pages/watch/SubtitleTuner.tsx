@@ -1,5 +1,5 @@
 /** Subtitle timing and looks under the player (spec streaming.md §32). */
-import { Button, Field, Select } from "../../components/ui";
+import { Button, Field, Select, ui } from "../../components/ui";
 import {
   BACKGROUNDS,
   clampDelay,
@@ -35,7 +35,7 @@ export function SubtitleTuner({
       <summary>Subtitle timing and looks</summary>
       <div className={s.langs}>
         <div>
-          <span className={s.label}>Delay</span>
+          <span className={ui.label}>Delay</span>
           <div className={s.actions} role="group" aria-label="Subtitle delay">
             <Button size="sm" aria-label="Subtitles 0.5 s earlier" onClick={() => move(-0.5)}>
               −0.5

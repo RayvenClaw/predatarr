@@ -12,6 +12,7 @@ import {
   Confirm,
   EmptyState,
   ErrorState,
+  ErrorText,
   Loading,
   PageHeader,
   RelTime,
@@ -146,6 +147,7 @@ function IndexerRow({
                 into "in 4 minutes", which would be read out again for each backed-off indexer. */}
           <HealthProblem ix={ix} />
           <LimitNote ix={ix} onForget={() => forget.mutate()} forgetting={forget.isPending} />
+          <ErrorText error={forget.error} />
           <AccountEndNote date={ix.account_ends_on} />
           <span className={ui.hint}>
             {usageText(ix)}

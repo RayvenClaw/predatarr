@@ -71,12 +71,22 @@ function qualityNotes(def: TargetDef): string[] {
 }
 
 /** Saves a preset file of the targets (all when `ids` is empty); a failure is shown beside. */
-function ExportButton({ ids, name, label }: { ids: number[]; name?: string; label: string }) {
+function ExportButton({
+  ids,
+  name,
+  label,
+  size,
+}: {
+  ids: number[];
+  name?: string;
+  label: string;
+  size?: "sm";
+}) {
   const [state, setState] = useState<{ busy: boolean; error?: unknown }>({ busy: false });
   return (
     <>
       <Button
-        size="sm"
+        size={size}
         busy={state.busy}
         onClick={() => {
           setState({ busy: true });
@@ -171,7 +181,7 @@ export function TargetsPage() {
                     <span>
                       Updated <RelTime at={t.updated_at} />
                     </span>
-                    <ExportButton ids={[t.id]} name={t.name} label="Export" />
+                    <ExportButton ids={[t.id]} name={t.name} label="Export" size="sm" />
                   </div>
                 </li>
               );

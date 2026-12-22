@@ -271,8 +271,8 @@
 /* Laptop screens (768–900 px tall): the tasks and the open one's pages fit without scrolling. */
 @media (min-width: 768px) and (max-height: 900px) {
   .sidebar {
-    gap: 2px;
-    padding-block: var(--sp-1);
+    gap: var(--sp-2);
+    padding-block: var(--sp-2);
   }
 
   .brand {
@@ -287,9 +287,9 @@
     gap: 0;
   }
 
-  /* Links keep 25 px: the 24 px target size is not given up for height. */
+  /* Links keep 27 px: the 24 px target size is not given up for height. */
   .navLink {
-    padding-block: 0.2rem;
+    padding-block: 0.27rem;
     line-height: 1.3;
   }
 

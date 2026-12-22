@@ -18,7 +18,8 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--sp-3);
-  align-items: end;
+  /* By their labels: a hint under one of a pair must not push the other's field down. */
+  align-items: start;
 }
 
 @media (max-width: 479px) {
@@ -182,8 +183,15 @@
   gap: var(--sp-2);
 }
 
+/* The box starts at the edge the lines under it start at, not the browser's 4px in. */
+.pick input {
+  margin: 0;
+}
+
 /* Cache and health: an indexer's name with its state chip right after it. */
+/* A little air over the bar under it. */
 .healthHead {
+  margin-bottom: var(--sp-1);
   display: flex;
   flex-wrap: wrap;
   align-items: center;

@@ -72,7 +72,7 @@ audit("findings", overrides, [
   {
     name: "group hunt dialog",
     route: "/findings?group=series",
-    expect: (p) => expect(p.getByRole("grid", { name: "Findings" })).toBeVisible(),
+    expect: (p) => expect(p.getByRole("treegrid", { name: "Findings" })).toBeVisible(),
     dialog: {
       open: (p) =>
         p

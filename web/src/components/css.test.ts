@@ -292,7 +292,7 @@ describe("help panels", () => {
 describe("settings", () => {
   it("lays out the retention form its card refers to", () => {
     const css = fs.readFileSync("src/pages/settings/Settings.module.css", "utf8");
-    for (const name of [".retentionFields", ".actions"]) expect(css).toContain(`${name} {`);
+    expect(css).toContain(".retentionFields {");
     expect(css).toMatch(/\.schedule,\n\.retention \{/);
   });
 });

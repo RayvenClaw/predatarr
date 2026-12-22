@@ -18,6 +18,7 @@ import {
   Loading,
   Modal,
   Table,
+  cx,
   ui,
 } from "../../components/ui";
 import { formatDateTime, NO_VALUE } from "../../lib/format";
@@ -237,7 +238,7 @@ function Row({ p, onRename }: { p: Passkey; onRename: () => void }) {
       <td>{formatDateTime(p.created_at)}</td>
       <td>{p.last_used_at ? formatDateTime(p.last_used_at) : NO_VALUE}</td>
       <td>
-        <div className={ui.actions}>
+        <div className={cx(ui.actions, s.rowEnd)}>
           <Button size="sm" onClick={onRename} aria-label={`Rename ${p.name}`}>
             Rename
           </Button>
@@ -319,11 +320,13 @@ export function PasskeysCard() {
       )}
       {list.data &&
         (blocker ? (
-          <Alert tone="info" icon="i">
-            {blocker}
-          </Alert>
+          <div className={s.below}>
+            <Alert tone="info" icon="i">
+              {blocker}
+            </Alert>
+          </div>
         ) : (
-          <div className={ui.actions}>
+          <div className={cx(ui.actions, s.below)}>
             <Button onClick={() => setAdding(true)} disabled={twoFactor.isPending}>
               Add a passkey
             </Button>

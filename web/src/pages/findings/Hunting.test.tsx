@@ -147,7 +147,7 @@ describe("focus after a bulk action", () => {
   /** Focus is on a row of the Findings grid. */
   const onRow = () => {
     const at = document.activeElement;
-    return at?.getAttribute("role") === "row" && !!at.closest('[role="grid"]');
+    return at?.getAttribute("role") === "row" && !!at.closest('[role$="grid"]');
   };
 
   it("returns to the grid when the bar and its button go", async () => {

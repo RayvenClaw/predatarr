@@ -85,6 +85,8 @@
   --page-gap: var(--sp-4);
 
   color-scheme: light;
+  /* Tick boxes and radio buttons, wherever they stand. */
+  accent-color: var(--accent);
 }
 
 /* Compact: tighter rows, cards and controls, for a pointer only. A touch screen keeps the finger-sized

@@ -168,8 +168,8 @@ function ClientForm({
           )}
         </Field>
         <Checkbox label="Use this client" checked={enabled} onChange={setEnabled} />
-        <fieldset className={s.stack}>
-          <legend className={ui.hint}>Indexers it may use (none ticked: all enabled ones)</legend>
+        <fieldset className={ui.fieldset}>
+          <legend>Indexers it may use (none ticked: all enabled ones)</legend>
           {was.deleted > 0 && (
             <p className={ui.hint}>
               {was.live.length === 0

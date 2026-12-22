@@ -51,8 +51,8 @@ td.job {
   overflow-wrap: anywhere;
 }
 
-/* A sentence of status, then what can be done about it. */
-p + .actions {
+/* Under a sentence of status, facts or a table: what can be done about it, parted from it. */
+.below {
   margin-top: var(--sp-3);
 }
 
@@ -220,10 +220,6 @@ p + .actions {
   overflow-wrap: anywhere;
 }
 
-.install {
-  margin-top: var(--sp-3);
-}
-
 /* Fixed size: a scanner needs the modules sharp, and the white ground stays in dark mode. */
 .qr {
   display: block;
@@ -307,7 +303,7 @@ p + .actions {
   display: block;
   padding: 2px var(--sp-2);
   border-radius: var(--radius-sm);
-  color: var(--muted);
+  color: var(--text-muted);
   text-decoration: none;
 }
 
@@ -321,8 +317,9 @@ p + .actions {
   color: var(--accent);
 }
 
-/* Too narrow for two columns: the groups become one row it scrolls, without their sections. */
-@container (max-width: 44rem) {
+/* Too narrow for two columns: the groups become one row it scrolls, without their sections. Up to a
+   1200px window, where a card beside the list was so narrow its tables hid their buttons. */
+@container (max-width: 56rem) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-3);
@@ -357,16 +354,11 @@ p + .actions {
 }
 
 /* A row's buttons at the table's edge, as a lone button already is (ui.module.css). */
-@media (min-width: 640px) {
+@media (min-width: 640px) and (max-width: 767px), (min-width: 1024px) {
   td > .rowEnd {
     justify-content: flex-end;
     flex-wrap: nowrap;
   }
-}
-
-/* The button under the snapshot facts: parted from them, not 4px under "Folder". */
-.snapNow {
-  margin-top: var(--sp-3);
 }
 
 /* Touch screens: a group's link is as high as a tab, a section's link as a menu row. */

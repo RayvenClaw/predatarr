@@ -145,6 +145,11 @@
   min-height: 2.5rem;
 }
 
+/* One size for every heading, whatever its column's cells are set in. */
+.headRow > * {
+  font-size: inherit;
+}
+
 .body {
   position: relative;
   min-width: var(--row-min);
@@ -211,7 +216,6 @@
   width: 1rem;
   height: 1rem;
   margin: 0;
-  accent-color: var(--accent);
   cursor: pointer;
 }
 
@@ -398,7 +402,6 @@
   width: 1rem;
   height: 1rem;
   margin: 0;
-  accent-color: var(--accent);
 }
 
 .narrow .row {

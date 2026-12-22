@@ -2,7 +2,7 @@
  * The share of files that meet their target over time, per instance and per target, with a mark
  * where a rule changed or a version took over (docs/specs/compliance-trend.md).
  */
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { Button, EmptyState, ErrorState, Skeleton, Table, ui } from "../../components/ui";
@@ -29,7 +29,7 @@ export function share(p: Schemas["CompliancePoint"] | null | undefined): number 
   return n > 0 ? (100 * p.ok) / n : null;
 }
 
-const pct = (v: number | null | undefined) => (v == null ? NO_VALUE : `${v.toFixed(1)} %`);
+const pct = (v: number | null | undefined) => (v == null ? NO_VALUE : `${v.toFixed(1)}%`);
 
 /** The first and last known share of a line. */
 export function ends(line: Line): { first: number | null; last: number | null } {
@@ -95,14 +95,17 @@ function Row({
   onShow: () => void;
 }) {
   const { first, last } = ends(line);
-  const change = first !== null && last !== null ? last - first : null;
+  // Rounded before its sign is read: a change of -0.04 is none, not "-0.0".
+  const change = first !== null && last !== null ? Math.round((last - first) * 10) / 10 : null;
   return (
     <tr>
       <td>{line.name}</td>
       <td>{group}</td>
-      <td>{pct(last)}</td>
-      <td>{pct(first)}</td>
-      <td>{change === null ? NO_VALUE : `${change > 0 ? "+" : ""}${change.toFixed(1)} points`}</td>
+      <td className={ui.num}>{pct(last)}</td>
+      <td className={ui.num}>{pct(first)}</td>
+      <td className={ui.num}>
+        {change === null ? NO_VALUE : `${change > 0 ? "+" : ""}${change.toFixed(1)} points`}
+      </td>
       <td>
         <Button size="sm" aria-pressed={shown} onClick={onShow}>
           {shown ? "Hide on chart" : "Show on chart"}
@@ -122,6 +125,8 @@ export function ComplianceSection({ days, instance }: { days: number; instance: 
           signal,
         }),
       ),
+    // As the charts beside it: another range keeps this one until it is here.
+    placeholderData: keepPreviousData,
   });
   const [shown, setShown] = useState<string | null>(null);
   const data = q.data;
@@ -172,9 +177,15 @@ export function ComplianceSection({ days, instance }: { days: number; instance: 
                   <tr>
                     <th scope="col">Name</th>
                     <th scope="col">Kind</th>
-                    <th scope="col">Now</th>
-                    <th scope="col">Start of range</th>
-                    <th scope="col">Change</th>
+                    <th scope="col" className={ui.num}>
+                      Now
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Start of range
+                    </th>
+                    <th scope="col" className={ui.num}>
+                      Change
+                    </th>
                     <th scope="col">
                       <span className="visually-hidden">Chart</span>
                     </th>

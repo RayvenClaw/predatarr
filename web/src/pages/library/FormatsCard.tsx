@@ -65,7 +65,7 @@ export function FormatsCard() {
           <div className={s.formatGrid}>
             {DIMENSIONS.map(([key, title]) => (
               <section key={key} aria-label={title}>
-                <h3 className={ui.eyebrow}>{title}</h3>
+                <h2 className={ui.eyebrow}>{title}</h2>
                 <ul className={s.formatList}>
                   {shown[key].map((c) => (
                     <li key={c.value}>

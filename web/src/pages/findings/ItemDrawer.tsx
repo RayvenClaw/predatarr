@@ -466,7 +466,7 @@ function Body({ detail }: { detail: ItemDetail }) {
       {(item.blocked_reason || detail.fix || detail.warnings.length > 0) && (
         <Section title="Can it be fixed?">
           {item.blocked_reason && (
-            <Alert tone="warn" icon="⛔">
+            <Alert tone="warn" icon="!">
               <strong>Blocked: {label(BLOCKED_LABEL, item.blocked_reason)}</strong>
               {detail.fix && <span>{detail.fix}</span>}
             </Alert>

@@ -23,10 +23,6 @@
   display: grid;
   gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-4);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
   /* Up to 250 cards per load: the ones off screen skip layout and paint. */
   content-visibility: auto;
   contain-intrinsic-size: auto 9rem;
@@ -283,25 +279,4 @@
     width: 1.5rem;
     height: 1.5rem;
   }
-}
-
-/* Rows share one panel and are told apart by a rule, not each boxed (docs/specs/gui-visual-redesign.md). */
-.rows {
-  gap: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.rows > .row {
-  border: 0;
-  border-top: 1px solid var(--border);
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-}
-
-.rows > .row:first-child {
-  border-top: 0;
 }

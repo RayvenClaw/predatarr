@@ -308,8 +308,8 @@ dialog .password {
 
 .nextUp {
   display: grid;
-  gap: var(--space-2, 0.5rem);
-  margin-block: var(--space-3, 0.75rem);
+  gap: var(--sp-2);
+  margin-block: var(--sp-3);
 }
 
 .langs {

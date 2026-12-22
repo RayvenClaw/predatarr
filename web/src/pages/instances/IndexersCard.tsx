@@ -5,6 +5,7 @@ import { api, unwrap } from "../../api/client";
 import type { Instance } from "../../api/queries";
 import { Card, Chip, ErrorText, ui } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
+import s from "./Instances.module.css";
 
 const LEVEL_TEXT = { off: "Off", add_remove: "Add and remove", full: "Full" } as const;
 
@@ -55,7 +56,7 @@ export function IndexersCard({ inst }: { inst: Instance }) {
         )}
       </p>
       <ErrorText error={links.error} />
-      <p>
+      <p className={s.after}>
         <Link to="/indexers">Manage indexers</Link> · <Link to="/indexers/sync">Index sync</Link>
       </p>
     </Card>

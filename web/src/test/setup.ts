@@ -39,7 +39,7 @@ if (typeof window !== "undefined") {
     Object.defineProperty(HTMLElement.prototype, prop, {
       configurable: true,
       get(this: HTMLElement) {
-        return this.getAttribute("role") === "grid" ? size : 0;
+        return this.getAttribute("role")?.endsWith("grid") ? size : 0;
       },
     });
   }

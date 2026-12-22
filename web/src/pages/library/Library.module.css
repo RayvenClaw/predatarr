@@ -91,7 +91,7 @@
   bottom: var(--sp-2);
   padding: 0.1rem 0.4rem;
   border-radius: var(--radius-sm);
-  background: var(--overlay);
+  background: rgb(0 0 0 / 72%);
   color: #fff;
   font-size: var(--fs-xs);
 }
@@ -448,7 +448,7 @@
 .dubLanguages {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1, 0.25rem);
+  gap: var(--sp-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -458,7 +458,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--sp-2);
 }
 
 /* A row's small control, as wide as its text, not the whole column at form height. */
@@ -475,6 +475,7 @@
 }
 
 .formats > summary {
+  margin-bottom: var(--sp-2);
   cursor: pointer;
   font-weight: 600;
 }
@@ -482,14 +483,14 @@
 .formatGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: var(--sp-4);
+  gap: var(--sp-4) var(--sp-6);
   margin-top: var(--sp-3);
 }
 
 .formatList {
   display: grid;
-  gap: 4px;
-  margin: 0;
+  gap: var(--sp-1);
+  margin: var(--sp-1) 0 0;
   padding: 0;
   list-style: none;
 }
