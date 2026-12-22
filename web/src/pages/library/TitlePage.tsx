@@ -44,6 +44,8 @@ import {
   type LibraryFile,
 } from "./model";
 import { DubsPanel } from "./DubsPanel";
+import { GroupHuntButton } from "../findings/GroupHunt";
+import { skippedText, useItemAction } from "../findings/actions";
 import { libraryKeys, refreshTitle, useLibraryTitle } from "./queries";
 import s from "./Library.module.css";
 
@@ -215,6 +217,62 @@ function Season({
   );
 }
 
+/** What a hunt can act on: below its target, or without a file. */
+const needsFix = (status: string | null | undefined) =>
+  status === "violation" || status === "missing";
+
+/** Hunt the title: a movie's own search, or season searches for a series' episodes. */
+function HuntTitle({ d }: { d: LibraryDetail }) {
+  const action = useItemAction();
+  const [note, setNote] = useState("");
+  if (d.media === "series")
+    return d.episodes.some((e) => needsFix(e.status)) ? (
+      <GroupHuntButton
+        instanceId={d.instance_id}
+        seriesArrId={d.arr_id}
+        season={null}
+        title={d.title}
+      />
+    ) : null;
+  const id = d.item_id;
+  if (!id || !needsFix(d.item_status)) return null;
+  return (
+    <>
+      <Button
+        size="sm"
+        variant="primary"
+        busy={action.isPending}
+        title="Manual hunts still obey the search limits."
+        onClick={() => {
+          setNote("");
+          action.mutate(
+            { action: "hunt", ids: [id] },
+            {
+              onSuccess: (n) =>
+                setNote(
+                  n > 0 ? "Hunt queued. It still obeys the search limits." : skippedText("hunt", 1),
+                ),
+            },
+          );
+        }}
+      >
+        Hunt now
+      </Button>
+      <span className={ui.hint} role="status">
+        {note}
+      </span>
+      <ErrorText error={action.error} />
+    </>
+  );
+}
+
+/** The manual search of every indexer for this title; it starts as the page opens. */
+function searchLink(d: LibraryDetail): string {
+  const movie = d.media === "movie";
+  const q = movie && d.year ? `${d.title} ${d.year}` : d.title;
+  return `/indexers/search?${new URLSearchParams({ q, kind: movie ? "movie" : "tv" }).toString()}`;
+}
+
 function Seasons({ d }: { d: LibraryDetail }) {
   const now = useClock() / 1000;
   const files = new Map(d.files.map((f) => [f.id, f]));
@@ -267,30 +325,42 @@ function Seasons({ d }: { d: LibraryDetail }) {
             }
           >
             {() => (
-              <div className={ui.tableWrap}>
-                <table className={cx(ui.table, s.episodes)} aria-label={title}>
-                  <thead>
-                    <tr>
-                      <th scope="col">#</th>
-                      <th scope="col">Title</th>
-                      <th scope="col">Air date</th>
-                      <th scope="col">File</th>
-                      <th scope="col">Size</th>
-                      <th scope="col">Finding</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {episodes.map((e) => (
-                      <EpisodeRow
-                        key={e.arr_id}
-                        e={e}
-                        file={e.file_id != null ? files.get(e.file_id) : undefined}
-                        now={now}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                {episodes.some((e) => needsFix(e.status)) && (
+                  <div className={cx(ui.actions, s.seasonActions)}>
+                    <GroupHuntButton
+                      instanceId={d.instance_id}
+                      seriesArrId={d.arr_id}
+                      season={number}
+                      title={d.title}
+                    />
+                  </div>
+                )}
+                <div className={ui.tableWrap}>
+                  <table className={cx(ui.table, s.episodes)} aria-label={title}>
+                    <thead>
+                      <tr>
+                        <th scope="col">#</th>
+                        <th scope="col">Title</th>
+                        <th scope="col">Air date</th>
+                        <th scope="col">File</th>
+                        <th scope="col">Size</th>
+                        <th scope="col">Finding</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {episodes.map((e) => (
+                        <EpisodeRow
+                          key={e.arr_id}
+                          e={e}
+                          file={e.file_id != null ? files.get(e.file_id) : undefined}
+                          now={now}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </Season>
         );
@@ -435,6 +505,27 @@ function Facts({ d }: { d: LibraryDetail }) {
             <dd>{d.quality_profile.name}</dd>
           </div>
         )}
+        <div>
+          <dt>{d.targets.length > 1 ? "Targets" : "Target"}</dt>
+          <dd>
+            {d.targets.length === 0
+              ? "none"
+              : d.targets.map((t, i) => (
+                  <span key={t.id}>
+                    {i > 0 && ", "}
+                    <Link to={`/targets/${t.id}`}>{t.name}</Link>
+                  </span>
+                ))}
+            {" · "}
+            <Link
+              to={`/instances/${d.instance_id}?tab=assignments`}
+              aria-label="Change which target applies"
+              title={`${app}'s tags decide which target applies.`}
+            >
+              Change
+            </Link>
+          </dd>
+        </div>
         {d.series_type && (
           <div>
             <dt>Series type</dt>
@@ -612,6 +703,10 @@ function Title({ id }: { id: number }) {
         }
         actions={
           <>
+            <HuntTitle d={d} />
+            <Link className={buttonClass("secondary", "sm")} to={searchLink(d)}>
+              Search releases
+            </Link>
             <Button size="sm" busy={refreshing} onClick={refresh}>
               Refresh
             </Button>

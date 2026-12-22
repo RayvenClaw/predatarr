@@ -8,6 +8,9 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- A title's page in the Library hunts it (a movie, a series or one season), searches its releases and
+  names the target that judges it ([spec](docs/specs/library-browser.md)).
+- Findings: filter by why an item is blocked, with the count of each reason (More filters → Blocked).
 - Target presets: export one target or all as a small file with no id, instance or key, and import one
   (Targets). A name that is taken is saved under a free one; nothing is assigned
   ([spec](docs/specs/target-presets.md)).

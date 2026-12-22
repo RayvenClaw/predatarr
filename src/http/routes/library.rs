@@ -391,6 +391,9 @@ pub struct LibraryDetail {
     /// A movie's findings item and its status.
     pub item_id: Option<i64>,
     pub item_status: Option<String>,
+    /// The targets its movie or episodes are judged by: more than one when episodes differ, none
+    /// when no target is assigned.
+    pub targets: Vec<NamedRef>,
     /// The title's page in the *arr.
     pub arr_url: Option<String>,
     /// When this was last read from the *arr: the last full sync, or a read of this title alone.
@@ -425,6 +428,11 @@ pub async fn get_library_title(
         .filter_map(|&t| meta.tags.iter().find(|x| x.id == t).map(|x| NamedRef { id: t, name: x.label.clone() }))
         .collect();
     let files = db::files_of(&st.db, inst.id, &row.kind, row.arr_id).await?;
+    let targets = db::targets_of(&st.db, inst.id, &row.kind, row.arr_id)
+        .await?
+        .into_iter()
+        .map(|(id, name)| NamedRef { id, name })
+        .collect();
     let (episodes, item_id, item_status) = if row.kind == "series" {
         let eps = db::episodes_of(&st.db, inst.id, row.arr_id)
             .await?
@@ -491,6 +499,7 @@ pub async fn get_library_title(
         files,
         item_id,
         item_status,
+        targets,
         arr_url,
         fresh_at,
     }))

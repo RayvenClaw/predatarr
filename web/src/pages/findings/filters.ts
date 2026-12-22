@@ -23,6 +23,18 @@ export const LANG_FILTER_LABEL: Record<LangFilter, string> = {
   sub_lacks: "Subtitles lack",
 };
 
+/** Why a finding can be blocked, as the server names it (src/hunt/preflight.rs). */
+export const BLOCKED_REASONS = [
+  "no_dub",
+  "dub_refused_quality",
+  "dub_refused_score",
+  "dub_refused_upgrade",
+  "upgrades_disabled",
+  "profile_ignores_language",
+  "profile_language_rejects",
+  "cutoff_below_target",
+] as const;
+
 export interface Filters {
   status: string[];
   kind: string[];
@@ -34,6 +46,8 @@ export interface Filters {
   /** A file's quality as the *arr names it (`/items/qualities`). */
   quality: string | null;
   blocked: boolean | null;
+  /** Only findings blocked for this reason; `blocked` is null beside it. */
+  blocked_reason: string | null;
   media: "movie" | "episode" | null;
   audio_has: string | null;
   audio_lacks: string | null;
@@ -55,6 +69,7 @@ export const EMPTY_FILTERS: Filters = {
   target: null,
   quality: null,
   blocked: null,
+  blocked_reason: null,
   media: null,
   audio_has: null,
   audio_lacks: null,
@@ -76,6 +91,7 @@ const KEYS = [
   "target",
   "quality",
   "blocked",
+  "blocked_reason",
   "media",
   ...LANG_FILTERS,
   "q",
@@ -116,6 +132,7 @@ function id(raw: string | null): number | null {
 export function parseFilters(sp: URLSearchParams): Filters {
   const instance = id(sp.get("instance"));
   const blocked = sp.get("blocked");
+  const reason = BLOCKED_REASONS.find((r) => r === sp.get("blocked_reason")) ?? null;
   const media = sp.get("media");
   const sort = sp.get("sort");
   const lang = (k: LangFilter) => {
@@ -130,7 +147,8 @@ export function parseFilters(sp: URLSearchParams): Filters {
     series: instance === null ? null : id(sp.get("series")),
     target: id(sp.get("target")),
     quality: quality(sp.get("quality")),
-    blocked: blocked === "true" ? true : blocked === "false" ? false : null,
+    blocked: reason ? null : blocked === "true" ? true : blocked === "false" ? false : null,
+    blocked_reason: reason,
     media: media === "movie" || media === "episode" ? media : null,
     audio_has: lang("audio_has"),
     audio_lacks: lang("audio_lacks"),
@@ -155,6 +173,7 @@ export function writeFilters(f: Filters, base = new URLSearchParams()): URLSearc
   if (f.target !== null) sp.set("target", String(f.target));
   if (f.quality !== null) sp.set("quality", f.quality);
   if (f.blocked !== null) sp.set("blocked", String(f.blocked));
+  if (f.blocked_reason) sp.set("blocked_reason", f.blocked_reason);
   if (f.media) sp.set("media", f.media);
   for (const k of LANG_FILTERS) {
     const v = f[k];
@@ -176,6 +195,7 @@ export interface ItemQuery {
   target?: number;
   quality?: string;
   blocked?: boolean;
+  blocked_reason?: string;
   media?: string;
   audio_has?: string;
   audio_lacks?: string;
@@ -197,6 +217,7 @@ export function toQuery(f: Filters): ItemQuery {
   if (f.target !== null) q.target = f.target;
   if (f.quality !== null) q.quality = f.quality;
   if (f.blocked !== null) q.blocked = f.blocked;
+  if (f.blocked_reason) q.blocked_reason = f.blocked_reason;
   if (f.media) q.media = f.media;
   for (const k of LANG_FILTERS) {
     const v = f[k];
@@ -223,6 +244,7 @@ export function activeFilterCount(f: Filters): number {
     (f.target !== null ? 1 : 0) +
     (f.quality !== null ? 1 : 0) +
     (f.blocked !== null ? 1 : 0) +
+    (f.blocked_reason ? 1 : 0) +
     (f.media ? 1 : 0) +
     LANG_FILTERS.filter((k) => f[k]).length +
     (f.q.trim() ? 1 : 0) +

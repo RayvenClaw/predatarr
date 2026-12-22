@@ -51,6 +51,18 @@ pub const DUB_REFUSED_QUALITY: &str = "dub_refused_quality";
 pub const DUB_REFUSED_SCORE: &str = "dub_refused_score";
 pub const DUB_REFUSED_UPGRADE: &str = "dub_refused_upgrade";
 
+/// Every reason a finding can be `blocked` for, as the `blocked_reason` filter takes them.
+pub const BLOCKED_REASONS: &[&str] = &[
+    UPGRADES_DISABLED,
+    PROFILE_IGNORES_LANGUAGE,
+    CUTOFF_BELOW_TARGET,
+    PROFILE_LANGUAGE_REJECTS,
+    NO_DUB,
+    DUB_REFUSED_QUALITY,
+    DUB_REFUSED_SCORE,
+    DUB_REFUSED_UPGRADE,
+];
+
 /// The blocked reason for a dub the profile refuses, by the release filter's rule.
 pub fn dub_refused(rule: &str) -> Option<&'static str> {
     match rule {

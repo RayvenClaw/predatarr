@@ -37,6 +37,8 @@ pub struct ItemFilter {
     pub target: Option<i64>,
     pub hunt_states: Vec<&'static str>,
     pub blocked: Option<bool>,
+    /// Only findings blocked for one of these reasons.
+    pub blocked_reasons: Vec<&'static str>,
     pub q: Option<String>,
     pub series: Option<i64>,
     /// Only items whose status unclear subtitle data alone decides.
@@ -185,7 +187,7 @@ pub enum Skip {
     Status,
     Kind,
     Instance,
-    /// These three and `blocked`: the facets apply them per dimension, in Rust (`facets`).
+    /// These three, `blocked` and its reasons: the facets apply them per dimension, in Rust (`facets`).
     Facets,
 }
 
@@ -253,6 +255,14 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, f: &ItemFilter, now: i64, skip: S
             qb.push(" AND f.blocked_reason IS NULL");
         }
         None => {}
+    }
+    if !f.blocked_reasons.is_empty() && skip != Skip::Facets {
+        qb.push(" AND f.blocked_reason IN (");
+        let mut sep = qb.separated(", ");
+        for r in &f.blocked_reasons {
+            sep.push_bind(*r);
+        }
+        sep.push_unseparated(")");
     }
     if let Some(q) = &f.q {
         if q.chars().count() >= 3 {
@@ -423,20 +433,22 @@ pub struct Facets {
     pub kind: Counts,
     pub instance: Counts,
     pub blocked: i64,
+    /// Blocked items per reason, whatever the filter says about `blocked` and its reasons.
+    pub blocked_reasons: Counts,
     pub total: i64,
     /// Items that pass every filter and whose status unclear subtitle data alone decides.
     pub subs_unclear: i64,
 }
 
 /// Every count the facets need, in one pass over the library: the rows are grouped by the three
-/// dimensions a facet leaves its own filter out of (status, kinds, instance) plus `blocked`, with
+/// dimensions a facet leaves its own filter out of (status, kinds, instance) plus the blocked reason, with
 /// every other filter applied. Each facet then sums the groups that pass the other two filters.
 /// (One query per dimension and kind scanned the library eight times.)
 pub async fn facets(db: &SqlitePool, f: &ItemFilter, now: i64) -> Result<Facets, sqlx::Error> {
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new("SELECT i.instance_id, ");
     push_status(&mut qb, now);
     qb.push(
-        " AS s, COALESCE(f.kinds, 0) AS k, (f.blocked_reason IS NOT NULL) AS b, COUNT(*), \
+        " AS s, COALESCE(f.kinds, 0) AS k, f.blocked_reason AS b, COUNT(*), \
          COALESCE(SUM(f.subs_unclear), 0)",
     );
     push_from(&mut qb);
@@ -446,24 +458,28 @@ pub async fn facets(db: &SqlitePool, f: &ItemFilter, now: i64) -> Result<Facets,
     Ok(facets_of(&groups, f))
 }
 
-/// `(instance, status, kinds, blocked, count, of them with unclear subtitle data)`.
-type Group = (i64, String, i64, bool, i64, i64);
+/// `(instance, status, kinds, blocked reason, count, of them with unclear subtitle data)`.
+type Group = (i64, String, i64, Option<String>, i64, i64);
 
 /// The facets from the groups `facets` reads.
 fn facets_of(groups: &[Group], f: &ItemFilter) -> Facets {
     let instance_ok = |id: i64| f.instance.is_none_or(|want| want == id);
     let status_ok = |s: &str| f.statuses.is_empty() || f.statuses.contains(&s);
     let kind_ok = |k: i64| f.kinds == 0 || k & i64::from(f.kinds) != 0;
-    let blocked_ok = |b: bool| f.blocked.is_none_or(|want| want == b);
+    let blocked_ok = |b: Option<&str>| {
+        f.blocked.is_none_or(|want| want == b.is_some())
+            && (f.blocked_reasons.is_empty() || b.is_some_and(|b| f.blocked_reasons.contains(&b)))
+    };
     // A kind only matters while the item is actionable.
     let actionable = |s: &str| s == "violation" || s == "missing";
 
     let mut status = std::collections::BTreeMap::<String, i64>::new();
     let mut kind = [("missing", 1, 0), ("quality", 2, 0), ("audio", 4, 0), ("subtitle", 8, 0)];
     let mut instance = std::collections::BTreeMap::<i64, i64>::new();
+    let mut blocked_reasons = std::collections::BTreeMap::<String, i64>::new();
     let (mut blocked, mut total, mut subs_unclear) = (0, 0, 0);
     for (id, s, k, b, n, u) in groups {
-        let (i_ok, s_ok, k_ok, b_ok) = (instance_ok(*id), status_ok(s), kind_ok(*k), blocked_ok(*b));
+        let (i_ok, s_ok, k_ok, b_ok) = (instance_ok(*id), status_ok(s), kind_ok(*k), blocked_ok(b.as_deref()));
         if i_ok && k_ok && b_ok {
             *status.entry(s.clone()).or_default() += n;
         }
@@ -479,8 +495,9 @@ fn facets_of(groups: &[Group], f: &ItemFilter) -> Facets {
         }
         if i_ok && s_ok && k_ok {
             // What `blocked=true` returns, of any status: an ignored finding stays blocked.
-            if *b {
+            if let Some(reason) = b {
                 blocked += n;
+                *blocked_reasons.entry(reason.clone()).or_default() += n;
             }
             if b_ok {
                 total += n;
@@ -493,6 +510,7 @@ fn facets_of(groups: &[Group], f: &ItemFilter) -> Facets {
         kind: kind.into_iter().map(|(name, _, n)| (name.to_owned(), n)).collect(),
         instance: instance.into_iter().map(|(id, n)| (id.to_string(), n)).collect(),
         blocked,
+        blocked_reasons: blocked_reasons.into_iter().collect(),
         total,
         subs_unclear,
     }
@@ -659,7 +677,7 @@ mod tests {
     use super::*;
 
     fn g(instance: i64, status: &str, kinds: i64, blocked: bool, n: i64) -> Group {
-        (instance, status.to_owned(), kinds, blocked, n, 0)
+        (instance, status.to_owned(), kinds, blocked.then(|| "no_dub".to_owned()), n, 0)
     }
 
     /// A season and episode of NULL must keep sorting as the cursor's -1 in both directions, or a
@@ -870,11 +888,12 @@ mod tests {
             g(2, "violation", 8, false, 7), // subtitle
             g(2, "ignored", 4, false, 5),   // audio, but not actionable
             g(2, "ok", 0, false, 40),
-            (2, "unknown".to_owned(), 0, false, 6, 4), // 4 only for unclear subtitle data
+            (2, "unknown".to_owned(), 0, None, 6, 4), // 4 only for unclear subtitle data
         ];
         let none = facets_of(&groups, &ItemFilter::default());
         assert_eq!(none.total, 123);
         assert_eq!(none.subs_unclear, 4);
+        assert_eq!(none.blocked_reasons, [("no_dub".to_owned(), 2)]);
         assert_eq!(
             none.status,
             [("ignored", 5), ("missing", 3), ("ok", 90), ("unknown", 6), ("violation", 19)]

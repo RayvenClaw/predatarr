@@ -510,6 +510,23 @@ pub async fn files_of(
     Ok(rows.into_iter().filter_map(|(j,)| serde_json::from_str(&j).ok()).collect())
 }
 
+/// The targets that judge a title: its movie's, or those of its episodes.
+pub async fn targets_of(
+    db: &SqlitePool,
+    instance_id: i64,
+    kind: &str,
+    title_arr_id: i64,
+) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    let sql = if kind == "series" {
+        "SELECT DISTINCT t.id, t.name FROM item i JOIN finding f ON f.item_id = i.id JOIN target t ON t.id = f.target_id
+         WHERE i.instance_id = ? AND i.kind = 'episode' AND i.series_arr_id = ? ORDER BY t.name"
+    } else {
+        "SELECT t.id, t.name FROM item i JOIN finding f ON f.item_id = i.id JOIN target t ON t.id = f.target_id
+         WHERE i.instance_id = ? AND i.kind = 'movie' AND i.arr_id = ?"
+    };
+    sqlx::query_as(sql).bind(instance_id).bind(title_arr_id).fetch_all(db).await
+}
+
 /// An episode of a series as the hunt's `item` table has it, with its finding.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct EpisodeRow {

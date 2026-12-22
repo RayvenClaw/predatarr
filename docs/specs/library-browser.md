@@ -45,7 +45,7 @@ All behind a session (or API key), like every other `/api/v1` route.
 | `GET /library`                           | A page of titles. Filters: `instance`, `media` (`movie`/`series`), `q`, `monitored`, `status` (comma list), `genre`, `files` (`complete`, `missing`, `none`), `profile`. `sort` = `title`, `added`, `year`, `released`, `size`, `rating`, `-` reverses; `match` puts titles that start with `q` first, then by title, and has no reverse. `offset`, `limit` (1–500). Answers `total`. |
 | `GET /library/facets`                    | Counts over the whole library for the filter menus: per instance, status, genre, quality profile; monitored and missing totals. |
 | `GET /library/formats`                   | File counts per video codec, HDR type, resolution, audio codec and container, for each instance and in total (`?instance=` for one; 404 for an unknown one). See §5a. |
-| `GET /library/{id}`                      | One title: everything above, its seasons, episodes (from `item`, with the finding status), files, the profile and tag names, the *arr page URL. |
+| `GET /library/{id}`                      | One title: everything above, its seasons, episodes (from `item`, with the finding status), files, the profile and tag names, the targets that judge it, the *arr page URL. |
 | `GET /library/{id}/images/{cover}`       | `poster`, `fanart`, `banner` or `clearlogo`, from the image cache. |
 | `POST /library/{id}/refresh`             | Ask the instance's worker to read the title again (the webhook path, with its rate limit). 409 when the instance is paused. |
 
@@ -68,6 +68,13 @@ a series one section per season (newest first) with its episodes: number, title,
 monitored, the file's quality and size, and the finding status linking to Findings. Each file opens
 to its media info. The page refreshes the title from the *arr when what it shows is older than ten
 minutes, and on demand.
+
+Its actions, so that nobody has to look the title up in Findings first: *Hunt now* for a movie below
+its target or without a file, *Hunt series* and *Hunt season* (the season searches of Findings, with
+their confirmation and count) where an episode needs one; *Search releases*, the manual search for
+the title's name (and a movie's year); and the target that judges it, with a link to the instance's
+assignments, where the *arr's tags decide which one applies. A title with nothing to fix offers no
+hunt.
 
 Live events (`item.updated`) invalidate the library queries, throttled like the Findings list.
 

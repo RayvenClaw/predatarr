@@ -24,7 +24,7 @@ use crate::db::probes::{self, CheckRow};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody};
 use crate::hunt::loops::{self, LoopImport, UpgradeLoop, Wanted};
-use crate::hunt::preflight::fix_text;
+use crate::hunt::preflight::{BLOCKED_REASONS, fix_text};
 use crate::hunt::probe::{self, CheckError, CheckVerdict, Detail, RejectionCount, ReleaseBrief};
 use crate::hunt::{Control, Event, Resolved, Resolver, SeriesType};
 use crate::lang::Lang;
@@ -56,6 +56,10 @@ pub struct ItemQuery {
     pub target: Option<i64>,
     pub hunt_state: Option<String>,
     pub blocked: Option<bool>,
+    /// Comma-separated reasons a finding is blocked for: upgrades_disabled, profile_ignores_language,
+    /// cutoff_below_target, profile_language_rejects, no_dub, dub_refused_quality, dub_refused_score,
+    /// dub_refused_upgrade.
+    pub blocked_reason: Option<String>,
     /// Title search, at most 200 characters.
     pub q: Option<String>,
     /// Sonarr series id (with `instance`).
@@ -117,6 +121,7 @@ impl ItemQuery {
             target: self.target,
             hunt_states: list_of(&self.hunt_state, HUNT_STATES, "Unknown hunt state.")?,
             blocked: self.blocked,
+            blocked_reasons: list_of(&self.blocked_reason, BLOCKED_REASONS, "Unknown blocked reason.")?,
             q: q.map(str::to_owned),
             series: self.series,
             subs_unclear: self.subs_unclear.unwrap_or(false),
@@ -269,6 +274,8 @@ pub struct Facets {
     /// Counts per instance id (ignoring the `instance` filter).
     pub instance: BTreeMap<String, i64>,
     pub blocked: i64,
+    /// Blocked items per reason (ignoring the `blocked` and `blocked_reason` filters).
+    pub blocked_reasons: BTreeMap<String, i64>,
     /// Items that pass every filter and whose status unclear subtitle data alone decides.
     pub subs_unclear: i64,
 }
@@ -290,6 +297,7 @@ pub async fn item_facets(
         kind: f.kind.iter().cloned().collect(),
         instance: f.instance.iter().cloned().collect(),
         blocked: f.blocked,
+        blocked_reasons: f.blocked_reasons.iter().cloned().collect(),
         subs_unclear: f.subs_unclear,
     }))
 }

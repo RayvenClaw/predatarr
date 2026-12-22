@@ -12,6 +12,10 @@
   gap: 16px;
 }
 
+.seasonActions {
+  padding: 8px 12px;
+}
+
 /* Rows are placed by the virtualizer; each is a grid of cards. */
 .grid {
   position: relative;

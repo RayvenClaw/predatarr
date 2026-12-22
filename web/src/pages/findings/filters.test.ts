@@ -9,7 +9,8 @@ const FULL: Filters = {
   series: 12,
   target: 4,
   quality: "WEBDL-1080p",
-  blocked: true,
+  blocked: null,
+  blocked_reason: "no_dub",
   media: "episode",
   audio_has: "eng",
   audio_lacks: "deu",
@@ -47,6 +48,16 @@ describe("findings URL filter state", () => {
     expect(f).toEqual({ ...EMPTY_FILTERS, status: ["violation", "ok"] });
   });
 
+  it("takes one known blocked reason, which stands instead of the plain blocked filter", () => {
+    const f = parseFilters(new URLSearchParams("blocked=false&blocked_reason=dub_refused_quality"));
+    expect(f).toEqual({ ...EMPTY_FILTERS, blocked_reason: "dub_refused_quality" });
+    expect(toQuery(f)).toEqual({ blocked_reason: "dub_refused_quality" });
+    expect(parseFilters(new URLSearchParams("blocked=true&blocked_reason=nope"))).toEqual({
+      ...EMPTY_FILTERS,
+      blocked: true,
+    });
+  });
+
   it("keeps a series only with its instance, as the server needs both", () => {
     const f = parseFilters(new URLSearchParams("series=12&target=0"));
     expect(f).toEqual(EMPTY_FILTERS);
@@ -77,7 +88,7 @@ describe("findings URL filter state", () => {
       series: 12,
       target: 4,
       quality: "WEBDL-1080p",
-      blocked: true,
+      blocked_reason: "no_dub",
       media: "episode",
       audio_has: "eng",
       audio_lacks: "deu",

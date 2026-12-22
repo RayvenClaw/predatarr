@@ -259,6 +259,7 @@ async fn findings_browsing_end_to_end() {
         "cursor=zz",
         "media=x",
         "bogus=1",
+        "blocked_reason=nope",
     ] {
         assert_eq!(c.get(&format!("/api/v1/items?{bad}")).await.status, StatusCode::BAD_REQUEST, "{bad}");
     }
@@ -342,6 +343,14 @@ async fn findings_browsing_end_to_end() {
             assert_eq!(f["blocked"], listed("blocked=true").await, "{filter}");
             assert_eq!(f["total"], listed(filter).await, "{filter}");
         }
+    }
+    // By reason: the list, the total and the other facets follow it; the reasons' own counts do not.
+    assert_eq!(titles(&c.get("/api/v1/items?blocked_reason=no_dub,upgrades_disabled").await.body), ["French Frozen"]);
+    assert_eq!(listed("blocked_reason=no_dub").await, 0);
+    for (filter, total) in [("blocked_reason=upgrades_disabled", 1), ("blocked_reason=no_dub", 0)] {
+        let f = c.get(&format!("/api/v1/items/facets?{filter}")).await.body;
+        assert_eq!(f["total"], total, "{filter}");
+        assert_eq!(f["blocked_reasons"], json!({ "upgrades_disabled": 1 }), "{filter}");
     }
     let by_status = c.get("/api/v1/items/facets?blocked=false").await.body;
     assert_eq!(by_status["status"]["ok"], 4, "the other facets keep the blocked filter");

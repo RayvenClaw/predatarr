@@ -6621,6 +6621,15 @@
             }
           },
           {
+            "name": "blocked_reason",
+            "in": "query",
+            "description": "Comma-separated reasons a finding is blocked for: upgrades_disabled, profile_ignores_language,\ncutoff_below_target, profile_language_rejects, no_dub, dub_refused_quality, dub_refused_score,\ndub_refused_upgrade.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "description": "Title search, at most 200 characters.",
@@ -6843,6 +6852,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "blocked_reason",
+            "in": "query",
+            "description": "Comma-separated reasons a finding is blocked for: upgrades_disabled, profile_ignores_language,\ncutoff_below_target, profile_language_rejects, no_dub, dub_refused_quality, dub_refused_score,\ndub_refused_upgrade.",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -20574,12 +20592,24 @@
           "kind",
           "instance",
           "blocked",
+          "blocked_reasons",
           "subs_unclear"
         ],
         "properties": {
           "blocked": {
             "type": "integer",
             "format": "int64"
+          },
+          "blocked_reasons": {
+            "type": "object",
+            "description": "Blocked items per reason (ignoring the `blocked` and `blocked_reason` filters).",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "instance": {
             "type": "object",
@@ -25966,7 +25996,8 @@
               "tags",
               "seasons",
               "episodes",
-              "files"
+              "files",
+              "targets"
             ],
             "properties": {
               "alternate_titles": {
@@ -26159,6 +26190,13 @@
                 "items": {
                   "$ref": "#/components/schemas/NamedRef"
                 }
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/NamedRef"
+                },
+                "description": "The targets its movie or episodes are judged by: more than one when episodes differ, none\nwhen no target is assigned."
               },
               "tmdb_id": {
                 "type": [

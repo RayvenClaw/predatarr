@@ -104,6 +104,7 @@ async fn the_library_lists_filters_and_details_every_title() {
     let d = app.send(get(&format!("/api/v1/library/{eng}")).cookie(&cookie)).await;
     assert_eq!(d.body["files"][0]["relative_path"], "Eng Only (2020).mkv");
     assert_eq!(d.body["item_status"], "violation");
+    assert_eq!(d.body["targets"].as_array().map(Vec::len), Some(1), "{}", d.raw);
     assert!(d.body["episodes"].as_array().unwrap().is_empty());
 
     for bad in ["/api/v1/library/0", "/api/v1/library/999999"] {

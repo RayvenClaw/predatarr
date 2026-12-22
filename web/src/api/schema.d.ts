@@ -6364,6 +6364,10 @@ export interface components {
         Facets: {
             /** Format: int64 */
             blocked: number;
+            /** @description Blocked items per reason (ignoring the `blocked` and `blocked_reason` filters). */
+            blocked_reasons: {
+                [key: string]: number;
+            };
             /** @description Counts per instance id (ignoring the `instance` filter). */
             instance: {
                 [key: string]: number;
@@ -8823,6 +8827,11 @@ export interface components {
             /** @description Radarr's studio or Sonarr's network. */
             studio?: string | null;
             tags: components["schemas"]["NamedRef"][];
+            /**
+             * @description The targets its movie or episodes are judged by: more than one when episodes differ, none
+             *     when no target is assigned.
+             */
+            targets: components["schemas"]["NamedRef"][];
             /** Format: int64 */
             tmdb_id?: number | null;
             /** Format: int64 */
@@ -17897,6 +17906,12 @@ export interface operations {
                 target?: number;
                 hunt_state?: string;
                 blocked?: boolean;
+                /**
+                 * @description Comma-separated reasons a finding is blocked for: upgrades_disabled, profile_ignores_language,
+                 *     cutoff_below_target, profile_language_rejects, no_dub, dub_refused_quality, dub_refused_score,
+                 *     dub_refused_upgrade.
+                 */
+                blocked_reason?: string;
                 /** @description Title search, at most 200 characters. */
                 q?: string;
                 /** @description Sonarr series id (with `instance`). */
@@ -17982,6 +17997,12 @@ export interface operations {
                 target?: number;
                 hunt_state?: string;
                 blocked?: boolean;
+                /**
+                 * @description Comma-separated reasons a finding is blocked for: upgrades_disabled, profile_ignores_language,
+                 *     cutoff_below_target, profile_language_rejects, no_dub, dub_refused_quality, dub_refused_score,
+                 *     dub_refused_upgrade.
+                 */
+                blocked_reason?: string;
                 /** @description Title search, at most 200 characters. */
                 q?: string;
                 /** @description Sonarr series id (with `instance`). */

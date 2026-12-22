@@ -311,6 +311,7 @@ const detail = (over: Partial<LibraryDetail> = {}): LibraryDetail => ({
   ],
   item_id: null,
   item_status: null,
+  targets: [{ id: 4, name: "German household" }],
   arr_url: "http://sonarr.lan/series/the-show",
   fresh_at: now,
   ...over,
@@ -352,6 +353,73 @@ describe("title page", () => {
     expect(within(season).getByText("EAC3 · 5.1 · eng")).toBeTruthy();
     // Fresh: nothing is read again from Sonarr.
     expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("hunts a series or one season, and leads to the search and the target", async () => {
+    const api = mockApi({
+      "GET /library/2": { status: 200, body: detail() },
+      "POST /items/group-hunt": { status: 200, body: { items: 1, searches: 1, queued: 0 } },
+    });
+    renderTitle();
+    await screen.findByRole("button", { name: "Hunt this series of The Show" });
+    expect(screen.getByRole("link", { name: "Search releases" }).getAttribute("href")).toBe(
+      "/indexers/search?q=The+Show&kind=tv",
+    );
+    const details = screen.getByRole("region", { name: "Details" });
+    expect(
+      within(details).getByRole("link", { name: "German household" }).getAttribute("href"),
+    ).toBe("/targets/4");
+    expect(
+      within(details)
+        .getByRole("link", { name: "Change which target applies" })
+        .getAttribute("href"),
+    ).toBe("/instances/2?tab=assignments");
+    fireEvent.click(screen.getByRole("button", { name: "Hunt season 1 of The Show" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await within(dialog).findByText(/1 episode of season 1 need/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hunt" }));
+    await waitFor(() =>
+      expect(api.find("POST", "/items/group-hunt").at(-1)?.body).toEqual({
+        instance_id: 2,
+        series_arr_id: 10,
+        season: 1,
+        dry_run: false,
+      }),
+    );
+  });
+
+  it("offers no hunt when nothing of the title needs a fix", async () => {
+    const d = detail();
+    mockApi({
+      "GET /library/2": { status: 200, body: { ...d, episodes: d.episodes.slice(0, 1) } },
+    });
+    renderTitle();
+    await screen.findByRole("link", { name: "Search releases" });
+    expect(screen.queryByRole("button", { name: /^Hunt/ })).toBeNull();
+  });
+
+  it("hunts a movie below its target", async () => {
+    const api = mockApi({
+      "GET /library/1": {
+        status: 200,
+        body: detail({
+          ...entry(),
+          instance_kind: "radarr",
+          episodes: [],
+          seasons: [],
+          item_id: 77,
+          item_status: "violation",
+        }),
+      },
+      "POST /items/actions": { status: 200, body: { affected: 1 } },
+    });
+    renderTitle(1);
+    fireEvent.click(await screen.findByRole("button", { name: "Hunt now" }));
+    await screen.findByText("Hunt queued. It still obeys the search limits.");
+    expect(api.find("POST", "/items/actions")[0]?.body).toEqual({ action: "hunt", item_ids: [77] });
+    expect(screen.getByRole("link", { name: "Search releases" }).getAttribute("href")).toBe(
+      "/indexers/search?q=Arrival+2016&kind=movie",
+    );
   });
 
   it("builds a closed season's rows only once it is opened", async () => {

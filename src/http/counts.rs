@@ -207,7 +207,15 @@ mod tests {
     use super::*;
 
     fn facets(total: i64) -> Facets {
-        Facets { status: vec![], kind: vec![], instance: vec![], blocked: 0, total, subs_unclear: 0 }
+        Facets {
+            status: vec![],
+            kind: vec![],
+            instance: vec![],
+            blocked: 0,
+            blocked_reasons: vec![],
+            total,
+            subs_unclear: 0,
+        }
     }
 
     #[tokio::test]

@@ -42,6 +42,7 @@ import {
   ui,
 } from "../../components/ui";
 import {
+  BLOCKED_LABEL,
   formatCount,
   HUNT_STATE_LABEL,
   HUNT_STATES,
@@ -64,6 +65,7 @@ import {
 } from "./actions";
 import {
   activeFilterCount,
+  BLOCKED_REASONS,
   clearFilters,
   isNeedsFixing,
   LANG_FILTER_LABEL,
@@ -130,10 +132,13 @@ function InstanceMenu({
 function MoreFilters({
   filters,
   blockedCount,
+  reasonCounts,
   onChange,
 }: {
   filters: Filters;
   blockedCount?: number;
+  /** Blocked items per reason, whatever the Blocked filter says. */
+  reasonCounts?: Record<string, number>;
   onChange: (f: Filters) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -144,7 +149,7 @@ function MoreFilters({
     (filters.target !== null ? 1 : 0) +
     (filters.quality !== null ? 1 : 0) +
     (filters.media ? 1 : 0) +
-    (filters.blocked !== null ? 1 : 0) +
+    (filters.blocked !== null || filters.blocked_reason ? 1 : 0) +
     LANG_FILTERS.filter((k) => filters[k]).length;
   return (
     <>
@@ -230,19 +235,35 @@ function MoreFilters({
             {(p) => (
               <Select
                 {...p}
-                value={filters.blocked === null ? "" : String(filters.blocked)}
-                onChange={(e) =>
+                value={
+                  filters.blocked_reason ??
+                  (filters.blocked === null ? "" : String(filters.blocked))
+                }
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const reason = BLOCKED_REASONS.find((r) => r === v) ?? null;
                   onChange({
                     ...filters,
-                    blocked: e.target.value === "" ? null : e.target.value === "true",
-                  })
-                }
+                    blocked: v === "" || reason ? null : v === "true",
+                    blocked_reason: reason,
+                  });
+                }}
               >
                 <option value="">Any</option>
                 <option value="true">
                   Blocked{blockedCount !== undefined ? ` (${formatCount(blockedCount)})` : ""}
                 </option>
                 <option value="false">Not blocked</option>
+                <optgroup label="Blocked because">
+                  {/* Only reasons that occur, and the chosen one. */}
+                  {BLOCKED_REASONS.filter(
+                    (r) => reasonCounts?.[r] || r === filters.blocked_reason,
+                  ).map((r) => (
+                    <option key={r} value={r}>
+                      {BLOCKED_LABEL[r]} ({formatCount(reasonCounts?.[r] ?? 0)})
+                    </option>
+                  ))}
+                </optgroup>
               </Select>
             )}
           </Field>
@@ -315,6 +336,12 @@ function ActiveChips({ filters, onChange }: { filters: Filters; onChange: (f: Fi
       key: "blocked",
       text: filters.blocked ? "Blocked" : "Not blocked",
       clear: { ...filters, blocked: null },
+    });
+  if (filters.blocked_reason)
+    chips.push({
+      key: "blocked_reason",
+      text: `Blocked: ${BLOCKED_LABEL[filters.blocked_reason]}`,
+      clear: { ...filters, blocked_reason: null },
     });
   if (filters.media)
     chips.push({
@@ -904,6 +931,7 @@ export function FindingsPage() {
           <MoreFilters
             filters={filters}
             blockedCount={facets.data?.blocked}
+            reasonCounts={facets.data?.blocked_reasons}
             onChange={(f) => update(f)}
           />
         </div>

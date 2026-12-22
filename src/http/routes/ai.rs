@@ -241,7 +241,7 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     ("/retention", "", "How many days each kind of record (logs, statistics, history) is kept; null = forever."),
     (
         "/items",
-        "instance, status, kind, media, quality, audio_has, ..., subs_unclear, limit, cursor (see /api/v1/openapi.json)",
+        "instance, status, kind, media, quality, blocked, blocked_reason, audio_has, ..., subs_unclear, limit, cursor (see /api/v1/openapi.json)",
         "Library items with their findings.",
     ),
     ("/items/facets", "same filters as /items", "Counts per filter value."),

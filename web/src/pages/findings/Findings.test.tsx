@@ -2056,6 +2056,30 @@ describe("target, series and last-searched views", () => {
     await waitFor(() => expect(currentLocation()).toBe("/findings?instance=1"));
   });
 
+  it("filters by why an item is blocked, listing only the reasons that occur", async () => {
+    const api = server({
+      "GET /items/facets": {
+        status: 200,
+        body: { ...FACETS, blocked: 7, blocked_reasons: { no_dub: 5, dub_refused_quality: 2 } },
+      },
+    });
+    renderFindings();
+    await grid();
+    fireEvent.click(screen.getByRole("button", { name: "More filters" }));
+    const dialog = await screen.findByRole("dialog", { name: "More filters" });
+    const select = within(dialog).getByLabelText<HTMLSelectElement>("Blocked");
+    await within(dialog).findByRole("option", {
+      name: "No release in the wanted language exists (5)",
+    });
+    expect(within(dialog).queryByRole("option", { name: /Upgrades disabled/ })).toBeNull();
+    fireEvent.change(select, { target: { value: "dub_refused_quality" } });
+    await waitFor(() => expect(last(api)?.get("blocked_reason")).toBe("dub_refused_quality"));
+    expect(last(api)?.has("blocked")).toBe(false);
+    fireEvent.change(select, { target: { value: "false" } });
+    await waitFor(() => expect(last(api)?.get("blocked")).toBe("false"));
+    expect(last(api)?.has("blocked_reason")).toBe(false);
+  });
+
   it("keeps a quality from the URL selectable when no file has it now", async () => {
     server({ "GET /items/qualities": { status: 200, body: [] } });
     renderFindings("/findings?quality=SDTV");

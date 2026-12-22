@@ -779,8 +779,8 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `POST /targets/preview` | Dry-run of a target definition: counts + 50 sample items. Writes nothing. |
 | `GET /targets/export?ids=` · `POST /targets/import` | A preset file of targets with no id, instance or key, and taking one in, all or none ([feature spec](specs/target-presets.md)). |
 | `GET /targets/export?ids=` · `POST /targets/import` | A preset file of targets with no id, instance or key, and taking one in, all or none ([feature spec](specs/target-presets.md)). |
-| `GET /items` | Filters: `instance`, `status`, `kind`, `audio_has`, `audio_lacks`, `sub_has`, `sub_lacks`, `quality`, `target`, `hunt_state`, `q` (≤ 200 chars). `sort`. Keyset `cursor`. `limit` ≤ 500. |
-| `GET /items/facets` | counts for the same filters |
+| `GET /items` | Filters: `instance`, `status`, `kind`, `audio_has`, `audio_lacks`, `sub_has`, `sub_lacks`, `quality`, `target`, `hunt_state`, `blocked`, `blocked_reason` (comma list, §6.2), `q` (≤ 200 chars). `sort`. Keyset `cursor`. `limit` ≤ 500. |
+| `GET /items/facets` | counts for the same filters; `blocked_reasons` counts the blocked items per reason, whatever the `blocked` filters say |
 | `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history, last release check |
 | `POST /items/{id}/release-check` | Start a release check (§6.4). 202; 404, 409, 429 |
 | `GET /items/{id}/poster` | Proxied *arr poster. `image/{jpeg,png,webp}` only, ≤ 5 MiB, `Cache-Control: private, max-age=86400`. |
