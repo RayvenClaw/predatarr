@@ -49,7 +49,7 @@ impl Scratch {
 
 /// The plain letters of an accented lower-case letter, if it has any. The letters of
 /// [`has_two_spellings`] are not here: how they are spelled is up to [`variants`].
-fn plain(c: char) -> Option<&'static str> {
+pub(crate) fn plain(c: char) -> Option<&'static str> {
     Some(match c {
         'à' | 'á' | 'â' | 'ã' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ạ' | 'ả' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ắ' | 'ằ' | 'ẳ'
         | 'ẵ' | 'ặ' => "a",
@@ -108,12 +108,12 @@ fn fold(c: char, out: &mut String) -> bool {
     true
 }
 
-fn is_apostrophe(c: char) -> bool {
+pub(crate) fn is_apostrophe(c: char) -> bool {
     matches!(c, '\'' | '’' | '‘' | '`' | '´' | 'ʼ')
 }
 
 /// A combining accent: a title in decomposed form must read like the same title composed.
-fn is_mark(c: char) -> bool {
+pub(crate) fn is_mark(c: char) -> bool {
     matches!(c, '\u{300}'..='\u{36f}')
 }
 

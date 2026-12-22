@@ -1034,8 +1034,12 @@ time that indexer has been working.
 Query parameters (anything else is a 400): `q`, `sort`, `dir` (`asc`|`desc`), `offset`, `limit`
 (1–500, default 50) and the filters below, each a comma list where it says so.
 
-- `q`: words that must all appear in the title (case-insensitive; dots, underscores and dashes
-  count as spaces), `"quoted phrases"`, and `-word` to exclude one.
+- `q`: words that must all appear somewhere in the title, in any order, also inside a longer word;
+  `"quoted phrases"`, and `-word` to exclude one. Letter case, accents and punctuation do not count,
+  `&` is `and`, and an umlaut matches both spellings (`für`, `fur`, `fuer`). An unquoted word of four
+  characters or more with a letter in it is also found when the title splits or joins it
+  (`webdl` = `WEB-DL` = `WEB.DL`), across spaces only as whole words, so `them` does not find
+  `The Matrix`. Typing mistakes are not guessed: a near miss would bring releases without the word.
 - `sort`: `published` (default, newest first), `title`, `indexer`, `protocol`, `size`, `grabs`,
   `seeders`, `peers`, `files`, `resolution`, `source`, `codec`, `audio`, `group`, `year`, `category`.
   A missing value sorts last whatever the direction; ties break on `published` then `title`.

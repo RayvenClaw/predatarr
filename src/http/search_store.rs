@@ -19,6 +19,7 @@ use crate::indexers::params::Query;
 use crate::indexers::relinfo::{self, ParsedRelease};
 use crate::indexers::xml::Release;
 use crate::indexers::{Indexers, combine, stats};
+use crate::titles::normalize::{is_apostrophe, is_mark, plain};
 
 /// Searches kept at once.
 pub const MAX_SEARCHES: usize = 6;
@@ -97,7 +98,7 @@ pub struct Row {
     /// Index into the search's indexers.
     pub indexer: usize,
     pub title: String,
-    /// The title lower-cased, dots, underscores and dashes read as spaces (what text search sees).
+    /// The title as text search sees it ([`normalize`]).
     pub norm: String,
     pub group_lc: Option<String>,
     pub size: u64,
@@ -137,25 +138,68 @@ pub fn same_key(title: &str) -> u64 {
     h.finish()
 }
 
-/// Title for text search: lower case, `.`, `_`, `-` and every kind of space as one space.
+/// Title for text search: lower-case words with one space between them. Accents go (`é` is `e`, but
+/// `ä ö ü ø` stay for [`starts`], having two spellings), apostrophes vanish, `&` is `and`, `+` stays
+/// (`HDR10+`), and everything else that is no letter or digit is a space.
 pub fn normalize(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut gap = true;
     for c in s.chars() {
-        if c.is_whitespace() || matches!(c, '.' | '_' | '-') {
-            if !gap {
-                out.push(' ');
-                gap = true;
+        if is_apostrophe(c) || is_mark(c) {
+            continue;
+        }
+        if c.is_alphanumeric() || c == '+' {
+            for l in c.to_lowercase().filter(|l| !is_mark(*l)) {
+                match l {
+                    'ß' => out.push_str("ss"),
+                    'å' => out.push('a'),
+                    _ => match plain(l) {
+                        Some(p) => out.push_str(p),
+                        None => out.push(l),
+                    },
+                }
             }
-        } else {
-            out.extend(c.to_lowercase());
-            gap = false;
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with(' ') {
+            out.push(' ');
+        }
+        if c == '&' {
+            out.push_str("and ");
         }
     }
     if out.ends_with(' ') {
         out.pop();
     }
     out
+}
+
+/// How a letter [`normalize`] keeps is written without it: `für` is `fur` or `fuer`.
+fn spellings(c: char) -> &'static [&'static str] {
+    match c {
+        'ä' => &["ae", "a"],
+        'ö' | 'ø' => &["oe", "o"],
+        'ü' => &["ue", "u"],
+        _ => &[],
+    }
+}
+
+/// What is left of `t` after `w`, when it starts with it, in either spelling of an umlaut. With
+/// `join` the spaces of `t` do not count.
+fn starts<'t>(mut t: &'t str, mut w: &str, join: bool) -> Option<&'t str> {
+    loop {
+        let Some(wc) = w.chars().next() else { return Some(t) };
+        let tc = t.chars().next()?;
+        let (t_rest, w_rest) = (&t[tc.len_utf8()..], &w[wc.len_utf8()..]);
+        if tc == wc {
+            (t, w) = (t_rest, w_rest);
+        } else if join && tc == ' ' {
+            t = t_rest;
+        } else {
+            let of_title = spellings(tc).iter().filter_map(|s| starts(t_rest, w.strip_prefix(s)?, join));
+            let of_word = spellings(wc).iter().filter_map(|s| starts(t.strip_prefix(s)?, w_rest, join));
+            return of_title.chain(of_word).next();
+        }
+    }
 }
 
 fn cut(s: &str, max: usize) -> &str {
@@ -264,11 +308,59 @@ pub fn to_row(indexer: usize, r: Release, download: Option<String>) -> Row {
 
 // ---- asking for a page ---------------------------------------------------------------------------
 
-/// The words of a text query: all of `include` must be in the title, none of `exclude`.
+/// Shorter words are not looked for across a title's spaces: too many would be found by chance.
+const JOIN_MIN: usize = 4;
+
+/// One word or phrase of a text query, normalised.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Term {
+    text: String,
+    /// The same without its spaces, to find `WEB-DL` by `webdl` and `WEBDL` by `web-dl`. `None` for
+    /// a quoted phrase, a short word and a bare number (`2024` is not `20.24`).
+    joined: Option<String>,
+}
+
+impl Term {
+    fn new(raw: &str, quoted: bool) -> Option<Term> {
+        let text = normalize(raw);
+        if text.is_empty() {
+            return None;
+        }
+        let joined = Some(text.replace(' ', ""))
+            .filter(|j| !quoted && j.chars().count() >= JOIN_MIN && j.chars().any(char::is_alphabetic));
+        Some(Term { text, joined })
+    }
+
+    /// Whether the term is anywhere in the title, also inside a word (`bread` in `Gingerbread`). Across
+    /// spaces only whole words count, so `them` is not found in `The Matrix`.
+    fn is_in(&self, norm: &str) -> bool {
+        let inside = |w: &str| {
+            norm.contains(w)
+                || (!(norm.is_ascii() && w.is_ascii())
+                    && norm.char_indices().any(|(i, _)| starts(&norm[i..], w, false).is_some()))
+        };
+        if inside(&self.text) {
+            return true;
+        }
+        let Some(joined) = &self.joined else { return false };
+        (joined.len() < self.text.len() && inside(joined))
+            || std::iter::once(0)
+                .chain(norm.match_indices(' ').map(|(i, _)| i + 1))
+                .any(|i| starts(&norm[i..], joined, true).is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')))
+    }
+}
+
+/// The words of a text query: all of `include` must be somewhere in the title, in any order, and
+/// none of `exclude`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Text {
-    pub include: Vec<String>,
-    pub exclude: Vec<String>,
+    pub include: Vec<Term>,
+    pub exclude: Vec<Term>,
+}
+
+/// A double quote, also as a phone's keyboard writes it.
+fn is_quote(c: char) -> bool {
+    matches!(c, '"' | '“' | '”' | '„' | '‟')
 }
 
 impl Text {
@@ -281,15 +373,17 @@ impl Text {
                 chars.next();
             }
             let Some(&first) = chars.peek() else { break };
-            let negated = first == '-';
+            // Phones turn a dash into a longer one.
+            let negated = matches!(first, '-' | '–' | '—' | '−');
             if negated {
                 chars.next();
             }
             let mut word = String::new();
-            if chars.peek() == Some(&'"') {
+            let quoted = chars.peek().copied().is_some_and(is_quote);
+            if quoted {
                 chars.next();
                 for c in chars.by_ref() {
-                    if c == '"' {
+                    if is_quote(c) {
                         break;
                     }
                     word.push(c);
@@ -303,18 +397,14 @@ impl Text {
                     chars.next();
                 }
             }
-            let word = normalize(&word);
-            if word.is_empty() {
-                continue;
-            }
-            if negated { t.exclude.push(word) } else { t.include.push(word) }
+            let Some(term) = Term::new(&word, quoted) else { continue };
+            if negated { t.exclude.push(term) } else { t.include.push(term) }
         }
         t
     }
 
     fn matches(&self, norm: &str) -> bool {
-        self.include.iter().all(|w| norm.contains(w.as_str()))
-            && !self.exclude.iter().any(|w| norm.contains(w.as_str()))
+        self.include.iter().all(|w| w.is_in(norm)) && !self.exclude.iter().any(|w| w.is_in(norm))
     }
 }
 
@@ -1669,8 +1759,10 @@ mod tests {
     #[test]
     fn text_has_words_phrases_and_exclusions() {
         let t = Text::parse(r#"  dune  "blu ray" -hdr -"web dl" -  "" "open"#);
-        assert_eq!(t.include, ["dune", "blu ray", "open"]);
-        assert_eq!(t.exclude, ["hdr", "web dl"]);
+        let words = |t: &[Term]| t.iter().map(|w| w.text.clone()).collect::<Vec<_>>();
+        assert_eq!(words(&t.include), ["dune", "blu ray", "open"]);
+        assert_eq!(words(&t.exclude), ["hdr", "web dl"]);
+        assert_eq!(Text::parse("“blu ray” –hdr"), Text::parse("\"blu ray\" -hdr"), "as a phone types it");
         assert_eq!(Text::parse("").include.len(), 0);
         assert_eq!(Text::parse("   -- ").exclude.len(), 0);
     }
@@ -1685,6 +1777,57 @@ mod tests {
         assert_eq!(titles(&r, &params(|q| q.q = s("DUNE -2160p"))), ["Dune.1984.720p.BluRay"]);
         assert_eq!(titles(&r, &params(|q| q.q = s("nothing"))).len(), 0);
         assert_eq!(titles(&r, &params(|q| q.q = s("-dune"))), ["Other.2160p"]);
+    }
+
+    #[test]
+    fn every_word_must_be_somewhere_in_the_title_in_any_order() {
+        let r =
+            rows(vec![b("My.Test.of.the.Bread.2020"), b("Gingerbread_Contest-GRP"), b("Test.Only"), b("Bread.Only")]);
+        let both = ["Gingerbread_Contest-GRP", "My.Test.of.the.Bread.2020"];
+        for text in ["test bread", "bread test", "  BREAD   test "] {
+            let mut found = titles(&r, &params(|q| q.q = s(text)));
+            found.sort();
+            assert_eq!(found, both, "{text}");
+        }
+        assert_eq!(titles(&r, &params(|q| q.q = s("\"test bread\""))).len(), 0, "a phrase stays exact");
+        assert_eq!(titles(&r, &params(|q| q.q = s("test bread nothing"))).len(), 0);
+    }
+
+    #[test]
+    fn words_are_found_however_the_title_spells_them() {
+        let has = |text: &str, title: &str| Text::parse(text).matches(&normalize(title));
+        for (text, title) in [
+            ("webdl 2024", "Dune.2024.WEB-DL"),
+            ("web-dl", "Dune.2024.WEBDL"),
+            ("web-dl", "Dune.2024.WEBDLRip"),
+            ("h264", "Dune.H.264-GRP"),
+            ("spiderman", "Spider-Man.2002"),
+            ("spider-man", "Spiderman.2002"),
+            ("pokemon", "Pokémon.S01"),
+            ("pokémon", "Pokemon.S01"),
+            ("für", "Futter.fuer.alle"),
+            ("für", "Futter.fur.alle"),
+            ("fuer", "Futter.für.alle"),
+            ("fur", "Futter.für.alle"),
+            ("strasse", "Die Straße"),
+            ("schindlers", "Schindler's List"),
+            ("tom & jerry", "Tom.and.Jerry"),
+            ("\"movie 2020\"", "Movie (2020) [1080p]"),
+            ("hdr10+", "Dune.HDR10+.2160p"),
+        ] {
+            assert!(has(text, title), "{text} in {title}");
+        }
+        for (text, title) in [
+            ("them", "The.Matrix"),
+            ("2024", "Show.20.24"),
+            ("hdr", "Dune.HD.R"),
+            ("\"webdl\"", "Dune.WEB-DL"),
+            ("hdr10+", "Dune.HDR10.2160p"),
+            ("dune -webdl", "Dune.WEB-DL"),
+            ("für", "Futter.for.alle"),
+        ] {
+            assert!(!has(text, title), "{text} not in {title}");
+        }
     }
 
     // ---- merging copies ----

@@ -554,7 +554,7 @@ export function SearchPage() {
                 id="search-filter"
                 className={s.refine}
                 label="Search the results"
-                placeholder={'Title has… "exact phrase", -unwanted'}
+                placeholder={'Words in any order, -unwanted, "exact phrase"'}
                 value={view.text}
                 onChange={(text) =>
                   setView((v) => ({ ...v, text: text.slice(0, TEXT_MAX), offset: 0 }))
