@@ -148,7 +148,7 @@ async function phone(browser) {
   const page = await ctx.newPage();
   hooks(page, problems);
   await start(ctx, page);
-  const box = await page.locator("video").boundingBox();
+  const box = await page.locator("video[playsinline]").boundingBox();
   check(box && box.width <= 390 && box.width > 300, "the video fits the phone's width", box);
   const scroll = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check(scroll <= 0, "no sideways scrolling", scroll);

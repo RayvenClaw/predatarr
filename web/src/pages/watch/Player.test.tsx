@@ -230,6 +230,7 @@ describe("the media", () => {
     const g = given();
     expect(g.src).toMatch(/\/api\/v1\/stream\/s1\/master\.m3u8\?audio=1$/);
     expect(g.hls.startPosition).toBe(2472);
+    expect(g.hls.startFragPrefetch).toBe(true);
     expect(g.autoPlay).toBe(true);
   });
 

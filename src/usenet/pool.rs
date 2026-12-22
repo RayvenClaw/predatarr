@@ -62,7 +62,7 @@ impl PoolConfig {
         PoolConfig {
             max_connections,
             reserve: (max_connections / 4).max(1),
-            idle_timeout: Duration::from_secs(20),
+            idle_timeout: Duration::from_secs(60),
             breaker_threshold: 5,
             open_base: Duration::from_secs(5),
             busy_base: Duration::from_secs(2),
@@ -273,13 +273,26 @@ impl<D: Dialer> Pool<D> {
     /// wait, while the breaker is open or dialing is on hold (an idle connection is still handed
     /// out then). Dropping the returned future cancels the wait.
     pub async fn acquire(self: &Arc<Self>, prio: Priority) -> Result<Lease<D>, PoolError> {
+        self.acquire_until_urgent(prio, std::future::pending()).await
+    }
+
+    /// [`Self::acquire`], where `Readahead` work stops queueing behind other read-ahead once `urgent`
+    /// resolves: the player has come to wait for it.
+    pub async fn acquire_until_urgent(
+        self: &Arc<Self>,
+        prio: Priority,
+        urgent: impl Future<Output = ()>,
+    ) -> Result<Lease<D>, PoolError> {
         let is_probe = lock(&self.breaker).admit(Instant::now())?;
         // A probe that is cancelled before it has an outcome must release its role.
         let mut probe = ProbeGuard { pool: self, armed: is_probe };
 
         let gone = || PoolError::Open { retry_in: Duration::ZERO };
         let ahead = match prio {
-            Priority::Readahead => Some(Arc::clone(&self.ahead).acquire_owned().await.map_err(|_| gone())?),
+            Priority::Readahead => tokio::select! {
+                permit = Arc::clone(&self.ahead).acquire_owned() => Some(permit.map_err(|_| gone())?),
+                () = urgent => None,
+            },
             Priority::Blocking => None,
         };
         let permit = Arc::clone(&self.all).acquire_owned().await.map_err(|_| gone())?;
@@ -376,8 +389,8 @@ impl<D: Dialer> Pool<D> {
 
     fn take_idle(&self) -> Option<Connection<D::Stream>> {
         let mut idle = lock(&self.idle);
-        while let Some((since, conn)) = idle.pop() {
-            if !conn.is_broken() && since.elapsed() < self.cfg.idle_timeout {
+        while let Some((since, mut conn)) = idle.pop() {
+            if !conn.is_broken() && since.elapsed() < self.cfg.idle_timeout && !conn.has_gone() {
                 return Some(conn);
             }
         }
@@ -432,7 +445,8 @@ impl<D: Dialer> Pool<D> {
         lock(&self.idle).len()
     }
 
-    /// Drops idle connections that waited longer than the idle timeout.
+    /// Drops idle connections that waited longer than the idle timeout: they count against the
+    /// account's limit, which a downloader may share.
     pub fn reap(&self) {
         let timeout = self.cfg.idle_timeout;
         lock(&self.idle).retain(|(since, c)| !c.is_broken() && since.elapsed() < timeout);
@@ -549,6 +563,22 @@ mod tests {
             open_max: Duration::from_millis(240),
             ..PoolConfig::new(max)
         }
+    }
+
+    #[tokio::test]
+    async fn an_idle_connection_the_server_closed_is_not_handed_out() {
+        let s = MockServer::new();
+        let p = pool(&s, quick(4));
+        let mut lease = p.acquire(Priority::Blocking).await.unwrap();
+        lease.date().await.unwrap();
+        drop(lease);
+        s.close_idle();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(p.idle_count(), 1);
+        let mut lease = p.acquire(Priority::Blocking).await.unwrap();
+        lease.date().await.unwrap();
+        let shown = p.snapshot();
+        assert_eq!((shown.dials_ok, shown.reused, shown.broken_returns), (2, 0, 0), "{shown:?}");
     }
 
     #[tokio::test]

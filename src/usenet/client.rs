@@ -108,6 +108,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Connection<S> {
         self.broken || self.busy
     }
 
+    /// Whether the server ended the connection, or said anything, while nobody was asking: a "400 idle
+    /// timeout", or just the end of the stream. Looks at what has arrived and never waits.
+    pub fn has_gone(&mut self) -> bool {
+        let mut buf = [0u8; 1];
+        let mut buf = tokio::io::ReadBuf::new(&mut buf);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        !self.inbuf.is_empty() || std::pin::Pin::new(&mut self.io).poll_read(&mut cx, &mut buf).is_ready()
+    }
+
     /// Whether an operation was left unfinished (its future was dropped).
     pub fn is_busy(&self) -> bool {
         self.busy

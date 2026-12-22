@@ -12,16 +12,22 @@
 //! the article will ask itself. Waiting costs no try, so a short limit never turns into
 //! `Unavailable`; a provider that stays down for longer than `wait` still does.
 //!
-//! Each distinct article is fetched by one detached task, so it completes into the cache even if
-//! every waiter went away, and a connection is never left held by a suspended future. A prefetch
-//! that is no longer wanted is stopped explicitly with [`Fetcher::cancel`].
+//! Each distinct article is fetched by one detached task, and by one only: a read that comes to wait
+//! for an article a prefetch is on moves that prefetch up ([`Ticket`]) instead of downloading it a
+//! second time. Only when an article a read waits for takes far longer than articles do is a second
+//! copy asked for on another connection, and the first to arrive counts ([`Fetcher::overdue`]): a
+//! segment needs all of its articles, so one slow connection would hold up the film. Once the task has its connection it completes into the cache even if every waiter
+//! went away, and a connection is never left held by a suspended future. Before that, a fetch nobody
+//! wants any more is dropped: when its last waiter leaves (a seek), or, for a prefetch, with
+//! [`Fetcher::cancel`].
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use futures_util::future::{Either, select};
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
 
@@ -88,6 +94,10 @@ pub struct FetchSnapshot {
     pub retries: u64,
     /// Times a read waited for a paused provider instead of failing.
     pub waits: u64,
+    /// Second copies asked for because the first took far too long.
+    pub hedged: u64,
+    /// What an article usually takes on its connection, in milliseconds.
+    pub usual_article_ms: u64,
     pub cache_entries: usize,
     pub cache_bytes: usize,
     pub cache_capacity_bytes: usize,
@@ -133,6 +143,9 @@ pub struct FetchStats {
     pub unavailable: AtomicU64,
     pub retries: AtomicU64,
     pub waits: AtomicU64,
+    pub hedged: AtomicU64,
+    /// What an article usually takes on its connection, in microseconds; 0 before the first.
+    usual_us: AtomicU64,
 }
 
 type Answer = Option<Result<Arc<Article>, FetchError>>;
@@ -142,6 +155,112 @@ struct Inflight {
     prio: Priority,
     generation: u64,
     abort: AbortHandle,
+    ticket: Arc<Ticket>,
+    /// Reads waiting for it.
+    waiters: usize,
+    /// It was asked for as a prefetch, so it is wanted without a waiter.
+    prefetched: bool,
+}
+
+/// What a fetch and those who wait for it tell each other.
+struct Ticket {
+    /// A read waits for the article: it ranks as `Blocking` from now on.
+    urgent: watch::Sender<bool>,
+    /// When the fetch got its first connection.
+    started: std::sync::OnceLock<Instant>,
+    has_started: tokio::sync::Notify,
+}
+
+/// Soonest a second copy of an article is asked for, and how many times the usual time it must have
+/// taken by then.
+const HEDGE_MIN: Duration = Duration::from_secs(1);
+const HEDGE_TIMES: u32 = 4;
+/// No second copy while a provider's connections are busier than this, in thousandths: the line, not a
+/// connection, is what is slow then.
+const HEDGE_LOAD: usize = 750;
+
+/// Longest an article that is no longer wanted may go on arriving. Stopping a transfer closes its
+/// connection, and the next request then pays for a new one (TCP, TLS, login): more than the last half
+/// of an article costs. The first half would hold up what is wanted now on a line that is full. One
+/// that takes longer than this is stuck.
+const TRANSFER: Duration = Duration::from_secs(2);
+
+impl Ticket {
+    fn new(prio: Priority) -> Arc<Self> {
+        Arc::new(Ticket {
+            urgent: watch::Sender::new(prio == Priority::Blocking),
+            started: std::sync::OnceLock::new(),
+            has_started: tokio::sync::Notify::new(),
+        })
+    }
+
+    fn prio(&self) -> Priority {
+        if *self.urgent.borrow() { Priority::Blocking } else { Priority::Readahead }
+    }
+
+    /// Resolves once a read waits for the article.
+    async fn urgent(&self) {
+        // The sender lives in this ticket, so the wait cannot fail.
+        let _ = self.urgent.subscribe().wait_for(|u| *u).await;
+    }
+
+    /// Resolves once the fetch has its first connection.
+    async fn begun(&self) -> Instant {
+        loop {
+            // Asked for before looking, so a start in between is not missed.
+            let heard = self.has_started.notified();
+            if let Some(at) = self.started.get() {
+                return *at;
+            }
+            heard.await;
+        }
+    }
+
+    fn start(&self) {
+        self.started.get_or_init(Instant::now);
+        self.has_started.notify_waiters();
+    }
+
+    /// Whether the article is worth waiting for though nobody wants it: at least half of the `usual`
+    /// time is over.
+    fn is_arriving(&self, usual: Duration) -> bool {
+        let half = usual.checked_div(2).unwrap_or_default();
+        self.started.get().map(Instant::elapsed).is_some_and(|t| t >= half && t < TRANSFER)
+    }
+}
+
+/// A read waiting for an article; dropping it leaves the queue.
+struct Waiter<D: Dialer> {
+    fetcher: Arc<Fetcher<D>>,
+    id: String,
+    generation: u64,
+    rx: watch::Receiver<Answer>,
+    /// The fetch was running as a prefetch, which gives up sooner than a read does.
+    was_prefetch: bool,
+}
+
+impl<D: Dialer> Waiter<D> {
+    async fn answer(&mut self) -> Result<Arc<Article>, FetchError> {
+        // An error: the task was stopped (a cancelled prefetch) or died.
+        let answer = self.rx.wait_for(Option::is_some).await.ok().and_then(|a| a.clone());
+        answer.unwrap_or(Err(FetchError::Unavailable))
+    }
+}
+
+impl<D: Dialer> Drop for Waiter<D> {
+    fn drop(&mut self) {
+        let mut map = lock(&self.fetcher.inflight);
+        let Some(e) = map.get_mut(&self.id).filter(|e| e.generation == self.generation) else { return };
+        e.waiters = e.waiters.saturating_sub(1);
+        // The last one left (the viewer sought elsewhere).
+        let unwanted = e.waiters == 0 && (e.prio == Priority::Blocking || !e.prefetched);
+        if unwanted
+            && !e.ticket.is_arriving(self.fetcher.usual())
+            && let Some(e) = map.remove(&self.id)
+        {
+            e.abort.abort();
+        }
+    }
 }
 
 /// Articles held on this machine (offline copies), read before any provider is asked.
@@ -224,7 +343,7 @@ impl<D: Dialer> Fetcher<D> {
     pub async fn download(&self, id: &str) -> Result<Arc<Article>, FetchError> {
         match self.cache.get(id) {
             Some(a) => Ok(a),
-            None => self.fetch_uncached(id, Priority::Readahead).await,
+            None => self.fetch_uncached(id, &Ticket::new(Priority::Readahead)).await,
         }
     }
 
@@ -301,6 +420,11 @@ impl<D: Dialer> Fetcher<D> {
         primaries.into_iter().map(|(_, _, i)| i).chain(backups).chain(last).collect()
     }
 
+    /// Closes connections nobody has used for a while ([`Pool::reap`]).
+    pub fn reap(&self) {
+        self.providers.iter().for_each(|p| p.pool.reap());
+    }
+
     /// The providers' pools and the fetcher's own counters.
     pub fn snapshot(&self) -> FetchSnapshot {
         let n = |c: &AtomicU64| c.load(Ordering::Relaxed);
@@ -326,6 +450,8 @@ impl<D: Dialer> Fetcher<D> {
             unavailable: n(&self.stats.unavailable),
             retries: n(&self.stats.retries),
             waits: n(&self.stats.waits),
+            hedged: n(&self.stats.hedged),
+            usual_article_ms: n(&self.stats.usual_us) / 1000,
             cache_entries: self.cache.len(),
             cache_bytes: self.cache.bytes(),
             cache_capacity_bytes: self.cache.capacity(),
@@ -342,7 +468,7 @@ impl<D: Dialer> Fetcher<D> {
     /// on its way. Does not wait.
     pub fn prefetch(self: &Arc<Self>, id: &str) {
         if !self.cache.contains(id) {
-            drop(self.join_or_start(id, Priority::Readahead));
+            self.join_or_start(id, Priority::Readahead, false);
         }
     }
 
@@ -404,51 +530,60 @@ impl<D: Dialer> Fetcher<D> {
             self.stats.cache_hits.fetch_add(1, Ordering::Relaxed);
             return Ok(a);
         }
-        let mut rx = self.join_or_start(id, prio);
-        loop {
-            if let Some(answer) = rx.borrow().clone() {
-                return answer;
-            }
-            if rx.changed().await.is_err() {
-                // The task was stopped (cancelled prefetch) or died.
-                return match rx.borrow().clone() {
-                    Some(answer) => answer,
-                    None => Err(FetchError::Unavailable),
-                };
-            }
+        let mut first = self.waiter(id, prio);
+        let answer = first.answer().await;
+        // A prefetch does not wait for a paused provider, and may have given up (or been stopped) just
+        // before this read moved it up: the read then asks for itself.
+        if first.was_prefetch && prio == Priority::Blocking && matches!(answer, Err(FetchError::Unavailable)) {
+            return self.waiter(id, prio).answer().await;
         }
+        answer
+    }
+
+    /// Joins the fetch of `id`, or starts it, as one who waits for the article.
+    fn waiter(self: &Arc<Self>, id: &str, prio: Priority) -> Waiter<D> {
+        let (rx, generation, was_prefetch) = self.join_or_start(id, prio, true);
+        Waiter { fetcher: Arc::clone(self), id: id.to_owned(), generation, rx, was_prefetch }
     }
 
     /// Stops the background fetch of `id` if nobody is blocked on it (a prefetch the player no
-    /// longer needs after a seek).
+    /// longer needs after a seek). An article that has mostly arrived goes on into the cache.
     pub fn cancel(&self, id: &str) {
         let mut map = lock(&self.inflight);
-        if map.get(id).is_some_and(|e| e.prio == Priority::Readahead)
+        if map.get(id).is_some_and(|e| e.prio == Priority::Readahead && !e.ticket.is_arriving(self.usual()))
             && let Some(e) = map.remove(id)
         {
             e.abort.abort();
         }
     }
 
-    fn join_or_start(self: &Arc<Self>, id: &str, prio: Priority) -> watch::Receiver<Answer> {
+    /// The answer to come, the fetch's generation, and whether it was a prefetch until now. `waits`:
+    /// the caller is a [`Waiter`].
+    fn join_or_start(self: &Arc<Self>, id: &str, prio: Priority, waits: bool) -> (watch::Receiver<Answer>, u64, bool) {
         let mut map = lock(&self.inflight);
-        if let Some(e) = map.get(id)
-            && (prio == Priority::Readahead || e.prio == Priority::Blocking)
-        {
+        // One that has its answer is on its way out of the map: a failure is not handed out again.
+        if let Some(e) = map.get_mut(id).filter(|e| e.rx.borrow().is_none()) {
             self.stats.joined.fetch_add(1, Ordering::Relaxed);
-            return e.rx.clone();
+            let was_prefetch = e.prio == Priority::Readahead;
+            if prio == Priority::Blocking && was_prefetch {
+                e.prio = Priority::Blocking;
+                e.ticket.urgent.send_replace(true);
+            }
+            e.waiters = e.waiters.saturating_add(usize::from(waits));
+            e.prefetched |= !waits;
+            return (e.rx.clone(), e.generation, was_prefetch);
         }
-        // New fetch; also when a blocking read finds only a low-priority one in flight, which
-        // would leave it waiting behind prefetching. The old task keeps running into the cache.
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = watch::channel(None);
         let me = Arc::clone(self);
         let task_id = id.to_owned();
+        let ticket = Ticket::new(prio);
+        let task_ticket = Arc::clone(&ticket);
         let handle = tokio::spawn(async move {
             let _remove = Remove { fetcher: Arc::clone(&me), id: task_id.clone(), generation };
             let (result, local) = match me.read_local(&task_id).await {
                 Some(a) => (Ok(a), true),
-                None => (me.fetch_uncached(&task_id, prio).await, false),
+                None => (me.fetch_hedged(&task_id, &task_ticket).await, false),
             };
             match &result {
                 Ok(a) => {
@@ -466,11 +601,67 @@ impl<D: Dialer> Fetcher<D> {
             }
             let _ = tx.send(Some(result));
         });
-        map.insert(id.to_owned(), Inflight { rx: rx.clone(), prio, generation, abort: handle.abort_handle() });
-        rx
+        let entry = Inflight {
+            rx: rx.clone(),
+            prio,
+            generation,
+            abort: handle.abort_handle(),
+            ticket,
+            waiters: usize::from(waits),
+            prefetched: !waits,
+        };
+        map.insert(id.to_owned(), entry);
+        (rx, generation, false)
     }
 
-    async fn fetch_uncached(&self, id: &str, prio: Priority) -> Result<Arc<Article>, FetchError> {
+    /// [`Self::fetch_uncached`], with a second try beside the first when that is [`Self::overdue`].
+    async fn fetch_hedged(&self, id: &str, ticket: &Ticket) -> Result<Arc<Article>, FetchError> {
+        let first = std::pin::pin!(self.fetch_uncached(id, ticket));
+        let first = match select(first, std::pin::pin!(self.overdue(ticket))).await {
+            Either::Left((answer, _)) => return answer,
+            Either::Right(((), first)) => first,
+        };
+        self.stats.hedged.fetch_add(1, Ordering::Relaxed);
+        let urgent = Ticket::new(Priority::Blocking);
+        let second = std::pin::pin!(self.fetch_uncached(id, &urgent));
+        // Whichever has it first; the other is dropped, and the slow connection with it. A failure
+        // leaves the word to the other.
+        match select(first, second).await {
+            Either::Left((Ok(a), _)) | Either::Right((Ok(a), _)) => Ok(a),
+            Either::Left((Err(_), second)) => second.await,
+            Either::Right((Err(_), first)) => first.await,
+        }
+    }
+
+    /// Resolves when a read waits for the article, its transfer has taken [`HEDGE_TIMES`] as long as one
+    /// usually does, and there are connections to spare.
+    async fn overdue(&self, ticket: &Ticket) {
+        ticket.urgent().await;
+        let begun = ticket.begun().await;
+        loop {
+            let patience = self.usual().saturating_mul(HEDGE_TIMES).max(HEDGE_MIN);
+            let left = patience.saturating_sub(begun.elapsed());
+            if left.is_zero() && self.providers.iter().any(|p| p.pool.load_permille() < HEDGE_LOAD) {
+                return;
+            }
+            tokio::time::sleep(left.max(Duration::from_millis(100))).await;
+        }
+    }
+
+    /// What an article usually takes on its connection; zero before the first.
+    fn usual(&self) -> Duration {
+        Duration::from_micros(self.stats.usual_us.load(Ordering::Relaxed))
+    }
+
+    /// Keeps what an article usually takes: a moving average over about eight.
+    fn took(&self, took: Duration) {
+        let took = u64::try_from(took.as_micros()).unwrap_or(u64::MAX).max(1);
+        let _ = self.stats.usual_us.try_update(Ordering::Relaxed, Ordering::Relaxed, |old| {
+            Some(if old == 0 { took } else { old.saturating_sub(old / 8).saturating_add(took / 8) })
+        });
+    }
+
+    async fn fetch_uncached(&self, id: &str, ticket: &Ticket) -> Result<Arc<Article>, FetchError> {
         let mut unavailable = false;
         let order = self.plan();
         if order.is_empty() && !self.providers.is_empty() {
@@ -478,7 +669,7 @@ impl<D: Dialer> Fetcher<D> {
         }
         for i in order {
             let Some(slot) = self.providers.get(i) else { continue };
-            match self.try_provider(slot, i, id, prio).await {
+            match self.try_provider(slot, i, id, ticket).await {
                 Outcome::Got(a) => return Ok(a),
                 Outcome::NotThere => {}
                 Outcome::Down => unavailable = true,
@@ -487,11 +678,15 @@ impl<D: Dialer> Fetcher<D> {
         Err(if unavailable { FetchError::Unavailable } else { FetchError::Missing })
     }
 
-    async fn try_provider(&self, slot: &ProviderSlot<D>, index: usize, id: &str, prio: Priority) -> Outcome {
-        let budget = if prio == Priority::Blocking { self.cfg.wait } else { Duration::ZERO };
-        let mut pace = Pace::new(budget);
+    async fn try_provider(&self, slot: &ProviderSlot<D>, index: usize, id: &str, ticket: &Ticket) -> Outcome {
+        let mut pace = Pace::new(Duration::ZERO);
         loop {
-            let mut lease = match slot.pool.acquire(prio).await {
+            let acquired = slot.pool.acquire_until_urgent(ticket.prio(), ticket.urgent()).await;
+            // Only a read somebody waits for waits out a pause; a prefetch may have become one.
+            if ticket.prio() == Priority::Blocking {
+                pace.budget = self.cfg.wait;
+            }
+            let mut lease = match acquired {
                 Ok(l) => l,
                 // A refused login does not mend by waiting.
                 Err(PoolError::Dial(ClientError::Auth)) => return Outcome::Down,
@@ -515,10 +710,13 @@ impl<D: Dialer> Fetcher<D> {
                     return Outcome::Down;
                 }
             };
+            ticket.start();
+            let asked = Instant::now();
             let answer = lease.bodies(&[id], 1).await.pop();
             drop(lease);
             match answer {
                 Some(Ok(raw)) => {
+                    self.took(asked.elapsed());
                     // The cap is on what came down the wire, so it counts the encoded article.
                     self.throttle.take(raw.len()).await;
                     if let Some(q) = self.policy().get(index).and_then(|p| p.quota.as_ref()) {
@@ -976,6 +1174,10 @@ mod tests {
             async move { f.article("a@t", Priority::Readahead).await }
         });
         tokio::time::sleep(Duration::from_millis(40)).await;
+        // An article that may be arriving is not thrown away; one that takes this long is stuck.
+        f.cancel("a@t");
+        assert_eq!(f.snapshot().in_flight, 1);
+        tokio::time::sleep(TRANSFER).await;
         f.cancel("a@t");
         assert_eq!(waiter.await.unwrap().err(), Some(FetchError::Unavailable));
         // The only connection slot is free again: another article can be fetched.
@@ -997,6 +1199,79 @@ mod tests {
         let urgent = f.article("a@t", Priority::Blocking).await.unwrap();
         assert_eq!(urgent.data.len(), 2000);
         assert!(ahead.await.unwrap().is_ok());
+        assert_eq!(s.stats.bodies.load(Ordering::SeqCst), 1, "and it is downloaded once");
+    }
+
+    /// One connection of three is kept for reads; prefetches queue for the other two.
+    #[tokio::test]
+    async fn a_read_moves_a_queued_prefetch_up_instead_of_fetching_it_twice() {
+        let all = ids(12);
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let s = server(&refs);
+        *s.body_delay.lock().unwrap() = Duration::from_millis(60);
+        let f = Fetcher::new(vec![slot("p", &s, 3)], fast());
+        for id in &all {
+            f.prefetch(id);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let started = std::time::Instant::now();
+        f.article(&all[11], Priority::Blocking).await.unwrap();
+        assert!(started.elapsed() < Duration::from_millis(150), "it jumped the queue: {:?}", started.elapsed());
+        while f.snapshot().in_flight > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(s.stats.bodies.load(Ordering::SeqCst), 12, "every article came once");
+    }
+
+    #[tokio::test]
+    async fn a_read_that_is_given_up_leaves_the_queue_but_not_a_running_download() {
+        let all = ids(6);
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let s = server(&refs);
+        *s.body_delay.lock().unwrap() = Duration::from_millis(60);
+        let f = Fetcher::new(vec![slot("p", &s, 1)], fast());
+        let reads = futures_util::future::join_all(all.iter().map(|id| f.article(id, Priority::Blocking)));
+        assert!(tokio::time::timeout(Duration::from_millis(20), reads).await.is_err(), "sought elsewhere");
+        assert_eq!(f.snapshot().in_flight, 1, "only the one on the wire goes on");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(s.stats.bodies.load(Ordering::SeqCst), 1);
+        assert_eq!(f.snapshot().cache_entries, 1);
+        // Another waiter keeps it alive, and a prefetch needs none.
+        let one = f.article(&all[4], Priority::Readahead);
+        let two = f.article(&all[4], Priority::Readahead);
+        let _ = tokio::time::timeout(Duration::from_millis(1), one).await;
+        assert!(two.await.is_ok());
+    }
+
+    /// One connection in two crawls: its article is asked for again elsewhere, once.
+    #[tokio::test]
+    async fn an_article_that_takes_far_too_long_is_asked_for_again() {
+        use crate::usenet::mock::Line;
+        let all = ids(6);
+        let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+        let s = server(&refs);
+        // About 0.1 s for an article, 2 s on every second connection.
+        s.set_line(Line { round_trip: Duration::ZERO, per_connection: 20_000, shared: u64::MAX, slow_one_in: 2 });
+        let mut patient = MockDialer::new(&s);
+        patient.timeouts = crate::usenet::client::Timeouts::default();
+        let slot = ProviderSlot { name: "p".into(), pool: Pool::new(patient, PoolConfig::new(4)) };
+        let f = Fetcher::new(vec![slot], fast());
+        let started = std::time::Instant::now();
+        let reads = futures_util::future::join_all(refs[..2].iter().map(|id| f.article(id, Priority::Blocking)));
+        assert!(reads.await.iter().all(Result::is_ok));
+        assert!(started.elapsed() < Duration::from_millis(1800), "{:?}", started.elapsed());
+        let shown = f.snapshot();
+        assert_eq!((shown.hedged, shown.in_flight, shown.providers[0].pool.in_use), (1, 0, 0), "{shown:?}");
+        assert!(shown.usual_article_ms >= 50, "{shown:?}");
+    }
+
+    #[tokio::test]
+    async fn a_read_that_joins_a_prefetch_waits_out_a_pause_the_prefetch_would_not() {
+        let s = server(&["a@t"]);
+        s.limit_next(2, 502);
+        let f = Fetcher::new(vec![slot("p", &s, 2)], FetchConfig { wait: Duration::from_secs(3), ..fast() });
+        f.prefetch("a@t");
+        assert_eq!(f.article("a@t", Priority::Blocking).await.unwrap().data.len(), 2000);
     }
 
     #[tokio::test]

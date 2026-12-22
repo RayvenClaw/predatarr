@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, join_all};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ReadError {
@@ -26,6 +26,14 @@ pub trait ReadAt: Send + Sync {
 
     fn read_at<'a>(&'a self, off: u64, buf: &'a mut [u8]) -> BoxFuture<'a, Result<usize, ReadError>>;
 
+    /// Brings `len` bytes at `off` closer, all at once, for reads that will take them piece by piece.
+    /// Resolves once they are there or cannot be had (which the read then finds out); dropping it
+    /// gives up what has not begun. Nothing to do for a source that is at hand or has to be decoded in
+    /// sequence. Within [`aside`] it ranks with the read-ahead.
+    fn warm(&self, _off: u64, _len: u64) -> BoxFuture<'_, ()> {
+        Box::pin(std::future::ready(()))
+    }
+
     /// The same bytes for a reader that goes its own way through the file, for a source that has a
     /// position to share (a sequential decoder). The others can be read by anyone as they are.
     fn own_reader(&self) -> Option<Arc<dyn ReadAt>> {
@@ -42,6 +50,16 @@ tokio::task_local! {
 /// plays, and an article it cannot have is an error for it alone, not a gap of the film.
 pub async fn aside<F: std::future::Future>(work: F) -> F::Output {
     ASIDE.scope((), work).await
+}
+
+/// Runs `work` while `warm` ([`ReadAt::warm`]) fetches what it is about to read.
+pub async fn while_warming<T>(warm: BoxFuture<'_, ()>, work: impl std::future::Future<Output = T>) -> T {
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        () = warm => work.await,
+        done = &mut work => done,
+    }
 }
 
 /// Whether this task reads beside the film ([`aside`]).
@@ -148,6 +166,27 @@ impl ReadAt for Composite {
             Ok(done)
         })
     }
+
+    fn warm(&self, off: u64, len: u64) -> BoxFuture<'_, ()> {
+        let end = off.saturating_add(len);
+        let first = self.starts.partition_point(|&s| s <= off).saturating_sub(1);
+        let parts: Vec<_> = self
+            .extents
+            .iter()
+            .zip(&self.starts)
+            .skip(first)
+            .take_while(|(_, start)| **start < end)
+            .filter_map(|(ext, start)| {
+                let from = off.saturating_sub(*start);
+                let to = end.saturating_sub(*start).min(ext.len);
+                let len = to.checked_sub(from).filter(|n| *n > 0)?;
+                Some(ext.source.warm(ext.start.saturating_add(from), len))
+            })
+            .collect();
+        Box::pin(async move {
+            join_all(parts).await;
+        })
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +226,36 @@ mod tests {
                 assert_eq!(read(&c, off, n).await, want, "off {off} n {n}");
             }
         }
+    }
+
+    /// A source that notes what it was asked to bring closer.
+    struct Noted(u64, std::sync::Mutex<Vec<(u64, u64)>>);
+    impl ReadAt for Noted {
+        fn len(&self) -> u64 {
+            self.0
+        }
+        fn read_at<'a>(&'a self, _off: u64, _buf: &'a mut [u8]) -> BoxFuture<'a, Result<usize, ReadError>> {
+            Box::pin(std::future::ready(Ok(0)))
+        }
+        fn warm(&self, off: u64, len: u64) -> BoxFuture<'_, ()> {
+            self.1.lock().unwrap().push((off, len));
+            Box::pin(std::future::ready(()))
+        }
+    }
+
+    #[tokio::test]
+    async fn warming_a_composite_reaches_every_source_it_touches_and_no_other() {
+        let noted: Vec<Arc<Noted>> = (0..3).map(|_| Arc::new(Noted(100, std::sync::Mutex::default()))).collect();
+        let c = Composite::new(
+            noted.iter().map(|n| Extent { source: Arc::clone(n) as Arc<dyn ReadAt>, start: 10, len: 50 }).collect(),
+        )
+        .unwrap();
+        c.warm(40, 30).await;
+        c.warm(100, 1000).await;
+        c.warm(150, 5).await;
+        c.warm(3, 0).await;
+        let seen: Vec<Vec<(u64, u64)>> = noted.iter().map(|n| n.1.lock().unwrap().clone()).collect();
+        assert_eq!(seen, [vec![(50, 10)], vec![(10, 20)], vec![(10, 50)]]);
     }
 
     #[tokio::test]

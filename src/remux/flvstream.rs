@@ -235,6 +235,12 @@ impl FlvStream {
         Ok(tracks)
     }
 
+    /// Where the tags of segment `n` are (offset, length).
+    pub fn span(&self, n: usize) -> Option<(u64, u64)> {
+        let seg = self.plan.get(n)?;
+        Some((seg.start, seg.end.checked_sub(seg.start)?.min(MAX_SEGMENT_BYTES)))
+    }
+
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
         super::segmenter::media_segment(n, &self.fragments(n, audio).await?)
     }

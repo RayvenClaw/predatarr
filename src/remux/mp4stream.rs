@@ -289,6 +289,16 @@ impl Mp4Stream {
         Ok(Fragment { track_id: 1, base_time: self.vdts(a), samples: vec![sample] })
     }
 
+    /// Where the video of segment `n` is (offset, length); in a file made for playing, the sound lies
+    /// between its samples. Unknown when the samples are not in file order.
+    pub fn span(&self, n: usize) -> Option<(u64, u64)> {
+        let &(a, b) = self.plan.get(n)?;
+        let s = &self.vt().ok()?.samples;
+        let last = b.checked_sub(1)?;
+        let (from, to) = (*s.offset.get(a)?, s.offset.get(last)?.checked_add(u64::from(*s.size.get(last)?))?);
+        Some((from, to.checked_sub(from).filter(|len| *len <= MAX_SEGMENT_BYTES)?))
+    }
+
     /// The fragments of media segment `n` with audio track `audio`.
     pub async fn fragments(&self, n: usize, audio: Option<usize>) -> Result<Vec<Fragment>, StreamError> {
         let &(a, b) = self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;

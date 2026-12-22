@@ -665,6 +665,12 @@ pub async fn read_volume_with(src: &dyn ReadAt, ring: &Arc<KeyRing>) -> Result<V
             }
             break;
         }
+        if vol.files.last().is_some_and(|f| f.split_after) {
+            // The file goes on in the next volume, so nothing but the end block can follow here, and all
+            // it would say is that there is a next volume. Reading it costs a whole article per volume.
+            vol.more_volumes = true;
+            break;
+        }
     }
     Ok(vol)
 }
@@ -802,6 +808,12 @@ impl ReadAt for LazyCbc {
         buf: &'a mut [u8],
     ) -> futures_util::future::BoxFuture<'a, Result<usize, ReadError>> {
         Box::pin(async move { self.get().await?.read_at(off, buf).await })
+    }
+
+    fn warm(&self, off: u64, len: u64) -> futures_util::future::BoxFuture<'_, ()> {
+        // The plain bytes sit where their ciphertext does; the block before is in the same article or
+        // one read away.
+        self.ciphertext.warm(off, len)
     }
 }
 

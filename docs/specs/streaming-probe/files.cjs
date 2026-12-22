@@ -119,7 +119,7 @@ const check = (ok, what, extra) => { console.log(ok ? "ok  " : "FAIL", what, ext
   check(true, "a release with a video plays at once");
   await page.getByRole("button", { name: "Browse files" }).click();
   await page.getByText("Files in this release").waitFor();
-  check(await page.locator("video").count() === 0, "the list replaces the player");
+  check(await page.locator("video[playsinline]").count() === 0, "the list replaces the player");
   await page.getByRole("button", { name: "Play Demo.Film.B.mkv" }).click();
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 0.3; }, null, { timeout: 40000 });
   check(true, "the film picked from the list plays");

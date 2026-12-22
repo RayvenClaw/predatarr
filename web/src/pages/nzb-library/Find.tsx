@@ -3,7 +3,7 @@
  * (spec nzb-library.md, Searching everything stored). That is the library's entries in all folders and
  * the NZBs the manual search kept (indexer-proxy.md §8.8), which no page showed before.
  */
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
@@ -32,6 +32,7 @@ import {
   SOURCE_ORDER,
   type SizeId,
 } from "./facts";
+import { fetchPlayer, keepStarted } from "../watch/start";
 import { Gallery } from "./Gallery";
 import { named, pathTo, type NzbEntry, type NzbFolder } from "./model";
 import s from "./NzbLibrary.module.css";
@@ -168,10 +169,13 @@ export function FindDialog({
     },
     [],
   );
+  const queryClient = useQueryClient();
   const play = useMutation({
+    onMutate: fetchPlayer,
     mutationFn: (key: string) =>
       unwrap(api.POST("/api/v1/kept-nzbs/{key}/stream", { params: { path: { key } } })),
     onSuccess: (stream) => {
+      keepStarted(queryClient, stream);
       leaveForWatch();
       onClose();
       void navigate(`/watch/${encodeURIComponent(stream.id)}?from=library`);

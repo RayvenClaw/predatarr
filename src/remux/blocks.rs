@@ -49,14 +49,29 @@ pub fn parse_cluster_salvage(cluster: &Bytes, rules: &[TrackRule]) -> Result<(Ve
     parse(cluster, rules, true)
 }
 
+/// The frames that are whole in `start`, the first bytes of a cluster.
+pub fn parse_cluster_start(start: &Bytes, rules: &[TrackRule]) -> Result<Vec<Frame>, MkvError> {
+    parse_body(start, start.len(), rules, true).map(|(frames, _)| frames)
+}
+
 fn parse(cluster: &Bytes, rules: &[TrackRule], salvage: bool) -> Result<(Vec<Frame>, bool), MkvError> {
+    parse_body(cluster, usize::MAX, rules, salvage)
+}
+
+/// Parses a cluster of which the first `have` bytes are there at most.
+fn parse_body(
+    cluster: &Bytes,
+    have: usize,
+    rules: &[TrackRule],
+    salvage: bool,
+) -> Result<(Vec<Frame>, bool), MkvError> {
     let head = read_head(cluster)?;
     if head.id != ebml::CLUSTER {
         return Err(MkvError::Corrupt("not a cluster"));
     }
     let size = usize::try_from(head.size.ok_or(MkvError::Unsupported("cluster of unknown size"))?)
         .map_err(|_| MkvError::Corrupt("cluster size"))?;
-    let end = head.head_len.checked_add(size).ok_or(MkvError::Corrupt("cluster size"))?;
+    let end = head.head_len.checked_add(size).ok_or(MkvError::Corrupt("cluster size"))?.min(have);
     let body = cluster.get(head.head_len..end).ok_or(MkvError::Corrupt("cluster is cut short"))?;
 
     let budget = cluster.len().saturating_mul(MAX_GROWTH).saturating_add(GROWTH_FLOOR);

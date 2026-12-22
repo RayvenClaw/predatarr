@@ -743,6 +743,14 @@ impl AviStream {
         self.fragments_with(n, audio, true).await
     }
 
+    /// Where the video of segment `n` is (offset, length); the sound lies between its frames.
+    pub fn span(&self, n: usize) -> Option<(u64, u64)> {
+        let &(a, b) = self.plan.get(n)?;
+        let (first, last) = (self.chunks.get(a)?, self.chunks.get(b.checked_sub(1)?)?);
+        let end = last.offset.saturating_add(u64::from(last.size));
+        Some((first.offset, end.checked_sub(first.offset)?.min(MAX_SEGMENT_BYTES)))
+    }
+
     /// [`Self::fragments`], with an empty video fragment when `with_video` is false.
     pub async fn fragments_with(
         &self,

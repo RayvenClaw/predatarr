@@ -78,6 +78,13 @@ docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -
 #     `-e BROWSER=firefox`, or with `-e CHANNEL=chrome` in an image built from the pinned one plus
 #     `RUN npx --yes playwright@1.64.1 install chrome` (a throwaway image: remove it afterwards).
 
+# 3l. How long a viewer waits (spec 45). In the browser, from the click on Play to the first moving
+#     picture and from a seek to the picture there, over a link with a delay: start the demo as in 3k with
+#     `-e DEMO_LINE=30,2500,40000` (a provider 30 ms away, 2.5 MB/s per connection, 40 MB/s in all), then
+#     the same docker run as 3c with `node /e2e/start.cjs`. On the server alone, for a film in 32 RAR
+#     volumes and as Matroska: `cargo run --example stream_perf` (its header has the settings), in an
+#     optimised build and with two versions of the code one after the other on the same machine.
+
 # 3b. ffmpeg's own HLS demuxer over real HTTP: every frame of both releases, both audio tracks.
 docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges -u 0:0 \
   -v $PWD/docs/specs/streaming-probe:/p:ro,Z alpine:3.22 sh /p/hls_check.sh

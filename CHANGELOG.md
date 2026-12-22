@@ -77,6 +77,10 @@ All notable changes are listed here, newest first. The format follows
   ([backups](docs/backups.md)).
 - History's Indexers table and the upgrade loops name the real indexer of a grab instead of the shared
   predatarr entry, for past grabs too where the download is on record.
+- Streaming starts, seeks and fills its buffer much faster, and downloads each article once instead of
+  up to twice: the volumes of a RAR release are read at once, a segment's articles are asked for
+  together, the next segments are fetched ahead, one slow connection no longer holds up the film, and
+  the player starts once instead of three times ([spec §45](docs/specs/streaming.md)).
 - On a phone: the phone layout also when it lies on its side (it had the desktop's sidebar over a
   third of the screen); Findings and the download queue scroll with the page instead of in a box
   inside it; a long form opens without the keyboard over it; "Skip intro" no longer covers the

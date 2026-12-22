@@ -1,66 +1,27 @@
-//! CRC-32 (IEEE 802.3, the one yEnc and zip use), table driven.
-
-const POLY: u32 = 0xEDB8_8320;
-
-/// Loop counters and table indices are bounded by the constants in the loops.
-#[allow(clippy::arithmetic_side_effects, clippy::indexing_slicing)]
-const fn make_table() -> [u32; 256] {
-    let mut table = [0u32; 256];
-    let mut i = 0usize;
-    while i < 256 {
-        let mut c = i as u32;
-        let mut k = 0;
-        while k < 8 {
-            c = if c & 1 != 0 { POLY ^ (c >> 1) } else { c >> 1 };
-            k += 1;
-        }
-        table[i] = c;
-        i += 1;
-    }
-    table
-}
-
-static TABLE: [u32; 256] = make_table();
+//! CRC-32 (IEEE 802.3, the one yEnc, RAR and zip use), with the processor's own instructions where it
+//! has them. Every article that arrives is checked.
 
 /// A running CRC-32.
-#[derive(Debug, Clone, Copy)]
-pub struct Crc32(u32);
-
-impl Default for Crc32 {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+#[derive(Debug, Clone, Default)]
+pub struct Crc32(crc32fast::Hasher);
 
 impl Crc32 {
-    pub const fn new() -> Self {
-        Crc32(0xFFFF_FFFF)
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn update(&mut self, data: &[u8]) {
-        let mut c = self.0;
-        for &b in data {
-            c = lookup((c ^ u32::from(b)) & 0xFF) ^ (c >> 8);
-        }
-        self.0 = c;
+        self.0.update(data);
     }
 
-    pub const fn finish(self) -> u32 {
-        !self.0
+    pub fn finish(&self) -> u32 {
+        self.0.clone().finalize()
     }
 }
 
 /// The CRC-32 of `data`.
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut c = Crc32::new();
-    c.update(data);
-    c.finish()
-}
-
-/// `index` is masked to 0..=255 by the caller and the table has 256 entries.
-#[allow(clippy::indexing_slicing)]
-fn lookup(index: u32) -> u32 {
-    TABLE[(index & 0xFF) as usize]
+    crc32fast::hash(data)
 }
 
 #[cfg(test)]

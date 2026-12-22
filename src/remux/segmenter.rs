@@ -9,14 +9,14 @@ use futures_util::future::BoxFuture;
 
 use super::audioconv::{self, Target};
 use super::avistream::AviStream;
-use super::blocks::{Frame, TrackRule, parse_cluster, parse_cluster_salvage};
+use super::blocks::{Frame, TrackRule, parse_cluster, parse_cluster_salvage, parse_cluster_start};
 use super::codec::{self, CodecError, Entry, VIDEO_TIMESCALE};
 use super::flvstream::FlvStream;
 use super::fmp4::{self, Fragment, Handler, InitTrack, Mp4Error, NON_SYNC, SYNC, Sample};
 use super::mkv::{self, MkvError, MkvIndex, Track, TrackKind};
 use super::mp4::Mp4Error as Mp4ReadError;
 use super::mp4stream::Mp4Stream;
-use crate::vfs::read::ReadAt;
+use crate::vfs::read::{ReadAt, while_warming};
 
 /// Shortest segment, and the length segments are cut to, in milliseconds.
 pub const MIN_SEGMENT_MS: u64 = 4_000;
@@ -25,8 +25,16 @@ const MAX_CLUSTERS_PER_SEGMENT: usize = 5_000;
 const MAX_SEGMENT_BYTES: u64 = 384 << 20;
 /// A segment's keyframe is in the cluster its cue points at; a few more are read before giving up.
 const MAX_CLUSTERS_PER_KEYFRAME: usize = 8;
-/// Segments fetched to measure the reorder shift.
-const SHIFT_PROBE_SEGMENTS: usize = 2;
+/// Bytes read at first of a cluster only the beginning is wanted of; four times as many when they do
+/// not hold it. Tests start small, so the short clusters of their films are read in pieces too.
+const CLUSTER_START: u64 = if cfg!(test) { 2 << 10 } else { 512 << 10 };
+/// How far past the end of a segment the frames of the next cluster are read before everything of the
+/// segment is taken to have been seen: tracks are interleaved by time, but not to the frame.
+const INTERLEAVE_MS: u64 = 500;
+/// A keyframe weighs about as much as this much film.
+const KEYFRAME_MS: u64 = 750;
+/// Most read at first of the cluster after a segment.
+const MAX_BOUNDARY: u64 = 16 << 20;
 
 /// The track id of audio in every init segment.
 const AUDIO_TRACK_ID: u32 = 2;
@@ -171,26 +179,27 @@ impl MkvStream {
             .collect();
         let text_kept = Mutex::default();
         let mut s = MkvStream { src, index, video, video_entry, audio: Vec::new(), text, text_kept, plan, shift: 0 };
-        s.audio = s.load_audio().await?;
-        s.shift = s.measure_shift().await?;
+        let (audio, shift) = tokio::join!(s.load_audio(), s.measure_shift());
+        (s.audio, s.shift) = (audio?, shift?);
         Ok(s)
     }
 
     /// The audio tracks that can be played, default first.
     async fn load_audio(&self) -> Result<Vec<AudioChoice>, StreamError> {
         let mut out = Vec::new();
-        let first_cluster = match self.plan.first() {
-            Some(p) => Some(mkv::read_cluster(self.src.as_ref(), p.cluster_pos).await?.0),
-            None => None,
-        };
         let mut tracks: Vec<&Track> =
             self.index.tracks.iter().filter(|t| t.kind == TrackKind::Audio && codec::is_supported(t)).collect();
         tracks.sort_by_key(|t| !t.default);
+        // What these are is only in their frames.
+        let needs_frame = |t: &Track| matches!(t.codec_id.as_str(), "A_AC3" | "A_EAC3" | "A_DTS" | "A_DTS/LOSSLESS");
+        let first_cluster = match self.plan.first() {
+            Some(p) if tracks.iter().any(|t| needs_frame(t)) => {
+                Some(mkv::read_cluster(self.src.as_ref(), p.cluster_pos).await?.0)
+            }
+            _ => None,
+        };
         for t in tracks {
-            let first = match (
-                &first_cluster,
-                matches!(t.codec_id.as_str(), "A_AC3" | "A_EAC3" | "A_DTS" | "A_DTS/LOSSLESS"),
-            ) {
+            let first = match (&first_cluster, needs_frame(t)) {
                 (Some(c), true) => parse_cluster(c, &[self.rule(t)])?.into_iter().next().map(|f| f.data),
                 _ => None,
             };
@@ -320,25 +329,74 @@ impl MkvStream {
         i64::try_from(t).unwrap_or(i64::MAX)
     }
 
+    /// How many bytes the clusters of segment `n` take up in the file.
+    fn clusters_len(&self, n: usize) -> Option<u64> {
+        let from = self.plan.get(n)?.cluster_pos;
+        let to = self.plan.get(n.saturating_add(1)).map_or(self.index.segment_end, |q| q.cluster_pos);
+        to.checked_sub(from)
+    }
+
+    /// How much of the cluster after segment `n` is read at first to see where the segment ends: the
+    /// keyframe and [`INTERLEAVE_MS`] of film, at the segment's own rate, so once is enough.
+    fn boundary_len(&self, n: usize) -> u64 {
+        let rate = self.clusters_len(n).unwrap_or(0).checked_div(self.segment_ms(n).unwrap_or(0)).unwrap_or(0);
+        rate.saturating_mul(INTERLEAVE_MS.saturating_add(KEYFRAME_MS)).clamp(CLUSTER_START, MAX_BOUNDARY)
+    }
+
+    /// The clusters of segment `n`, and the start of the one after, which says where it ends.
+    fn span(&self, n: usize) -> Option<(u64, u64)> {
+        let len = self.clusters_len(n)?.saturating_add(self.boundary_len(n));
+        Some((self.plan.get(n)?.cluster_pos, len.min(MAX_SEGMENT_BYTES)))
+    }
+
+    /// From the first segment, which the player asks for next: a second one would hold up the start of a
+    /// high-bitrate film by tens of megabytes. A later segment that needs more gets negative offsets,
+    /// which is legal (docs/specs/streaming.md §8.3).
     async fn measure_shift(&self) -> Result<u64, StreamError> {
-        let mut shift = 0i64;
-        for n in 0..self.plan.len().min(SHIFT_PROBE_SEGMENTS) {
-            let c = self.collect(n, None).await?;
-            let pts: Vec<i64> = c.video.iter().map(|f| self.ticks(f.time, VIDEO_TIMESCALE)).collect();
-            let mut sorted = pts.clone();
-            sorted.sort_unstable();
-            for (q, p) in sorted.iter().zip(&pts) {
-                shift = shift.max(q.saturating_sub(*p));
-            }
-        }
+        let Some((off, len)) = self.span(0) else { return Ok(0) };
+        let first = while_warming(self.src.warm(off, len), self.collect(0, None)).await?;
+        let pts: Vec<i64> = first.video.iter().map(|f| self.ticks(f.time, VIDEO_TIMESCALE)).collect();
+        let mut sorted = pts.clone();
+        sorted.sort_unstable();
+        let shift = sorted.iter().zip(&pts).map(|(q, p)| q.saturating_sub(*p)).max().unwrap_or(0);
         Ok(u64::try_from(shift).unwrap_or(0))
+    }
+
+    /// The frames at the start of the cluster at `pos`, of which `want` bytes are read at first: enough
+    /// of them for `enough`, or all. With them whether the cluster is damaged, the bytes read, where the
+    /// next element is, and whether it was `enough`.
+    async fn cluster_start(
+        &self,
+        pos: u64,
+        mut want: u64,
+        rules: &[TrackRule],
+        enough: impl Fn(&[Frame]) -> bool,
+    ) -> Result<(Vec<Frame>, bool, u64, u64, bool), StreamError> {
+        loop {
+            let (start, next, whole) = mkv::read_cluster_start(self.src.as_ref(), pos, want).await?;
+            let len = start.len() as u64;
+            if whole {
+                let (frames, damaged) = parse_cluster_salvage(&start, rules)?;
+                let done = enough(&frames);
+                return Ok((frames, damaged, len, next, done));
+            }
+            // Cut short, or damaged: more of it tells.
+            if let Ok(frames) = parse_cluster_start(&start, rules)
+                && enough(&frames)
+            {
+                return Ok((frames, false, len, next, true));
+            }
+            want = want.saturating_mul(4);
+        }
     }
 
     /// The frames of segment `n`: video in decode order from its keyframe up to the next segment's,
     /// audio (if any) by time.
     async fn collect(&self, n: usize, audio: Option<&Track>) -> Result<Collected, StreamError> {
         let p = *self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
-        let next_start = self.plan.get(n.saturating_add(1)).map(|q| q.start);
+        let next = self.plan.get(n.saturating_add(1)).copied();
+        let next_start = next.map(|q| q.start);
+        let margin = ms_to_units(&self.index, INTERLEAVE_MS);
         let mut rules = vec![self.rule(&self.video)];
         if let Some(a) = audio {
             rules.push(self.rule(a));
@@ -359,12 +417,29 @@ impl MkvStream {
             {
                 break;
             }
-            let (cluster, after) = mkv::read_cluster(self.src.as_ref(), at).await?;
-            bytes_read = bytes_read.saturating_add(cluster.len() as u64);
+            // The cluster the next segment starts in holds what is left of this one near its start.
+            let (frames, damaged, len, after, ends) = match next {
+                Some(next) if at >= next.cluster_pos => {
+                    let lead = audio.map_or(self.video.number, |a| a.number);
+                    let past = i64::try_from(next.start.saturating_add(margin)).unwrap_or(i64::MAX);
+                    self.cluster_start(at, self.boundary_len(n), &rules, |frames| {
+                        let at_next =
+                            |f: &Frame| f.track == self.video.number && f.keyframe && f.time as u64 == next.start;
+                        (video_done || frames.iter().any(at_next))
+                            && frames.iter().any(|f| f.track == lead && f.time >= past)
+                    })
+                    .await?
+                }
+                _ => {
+                    let (cluster, after) = mkv::read_cluster(self.src.as_ref(), at).await?;
+                    let (frames, damaged) = parse_cluster_salvage(&cluster, &rules)?;
+                    (frames, damaged, cluster.len() as u64, after, false)
+                }
+            };
+            bytes_read = bytes_read.saturating_add(len);
             if bytes_read > MAX_SEGMENT_BYTES {
                 return Err(StreamError::TooLarge);
             }
-            let (frames, damaged) = parse_cluster_salvage(&cluster, &rules)?;
             if damaged {
                 tracing::warn!(
                     segment = n,
@@ -401,6 +476,9 @@ impl MkvStream {
                         out.audio.push(f);
                     }
                 }
+            }
+            if ends && started {
+                break;
             }
             pos = mkv::next_cluster_pos(self.src.as_ref(), &self.index, after).await?;
         }
@@ -452,16 +530,16 @@ impl MkvStream {
         let mut bytes_read = 0u64;
         for _ in 0..MAX_CLUSTERS_PER_KEYFRAME {
             let Some(at) = pos else { break };
-            let (cluster, after) = mkv::read_cluster(self.src.as_ref(), at).await?;
-            bytes_read = bytes_read.saturating_add(cluster.len() as u64);
+            // The frame is the first of its cluster in most files: megabytes of film follow it.
+            let wanted =
+                |f: &Frame| f.track == self.video.number && f.keyframe && u64::try_from(f.time).ok() == Some(p.start);
+            let (frames, _, len, after, _) =
+                self.cluster_start(at, CLUSTER_START, &rules, |f| f.iter().any(wanted)).await?;
+            bytes_read = bytes_read.saturating_add(len);
             if bytes_read > MAX_SEGMENT_BYTES {
                 return Err(StreamError::TooLarge);
             }
-            let found = parse_cluster_salvage(&cluster, &rules)?
-                .0
-                .into_iter()
-                .find(|f| f.track == self.video.number && f.keyframe && u64::try_from(f.time).ok() == Some(p.start));
-            if let Some(frame) = found {
+            if let Some(frame) = frames.into_iter().find(wanted) {
                 return Ok(self.video_fragment(&[frame]));
             }
             pos = mkv::next_cluster_pos(self.src.as_ref(), &self.index, after).await?;
@@ -578,6 +656,11 @@ pub trait StreamBackend: Send + Sync {
     fn duration_ms(&self) -> u64;
     fn init_tracks(&self, audio: Option<usize>) -> Result<Vec<InitTrack>, StreamError>;
     fn fragments<'a>(&'a self, n: usize, audio: Option<usize>) -> BoxFuture<'a, Result<Vec<Fragment>, StreamError>>;
+    /// Where in the file the bytes of segment `n` are, as (offset, length), if that is known without
+    /// reading. A hint for fetching them early: a little too much or too little does no harm.
+    fn span(&self, _n: usize) -> Option<(u64, u64)> {
+        None
+    }
     /// The keyframe segment `n` starts with, as a fragment of that one sample (§44). A format that
     /// can find the frame without reading the segment says so; the others build the segment's video.
     fn keyframe<'a>(&'a self, n: usize) -> BoxFuture<'a, Result<Fragment, StreamError>> {
@@ -636,6 +719,9 @@ pub trait StreamBackend: Send + Sync {
 }
 
 impl StreamBackend for MkvStream {
+    fn span(&self, n: usize) -> Option<(u64, u64)> {
+        MkvStream::span(self, n)
+    }
     fn keyframe<'a>(&'a self, n: usize) -> BoxFuture<'a, Result<Fragment, StreamError>> {
         Box::pin(MkvStream::keyframe(self, n))
     }
@@ -695,6 +781,9 @@ impl StreamBackend for MkvStream {
 }
 
 impl StreamBackend for FlvStream {
+    fn span(&self, n: usize) -> Option<(u64, u64)> {
+        FlvStream::span(self, n)
+    }
     fn video(&self) -> &Track {
         FlvStream::video(self)
     }
@@ -725,6 +814,9 @@ impl StreamBackend for FlvStream {
 }
 
 impl StreamBackend for AviStream {
+    fn span(&self, n: usize) -> Option<(u64, u64)> {
+        AviStream::span(self, n)
+    }
     fn video(&self) -> &Track {
         AviStream::video(self)
     }
@@ -770,6 +862,9 @@ impl StreamBackend for AviStream {
 }
 
 impl StreamBackend for Mp4Stream {
+    fn span(&self, n: usize) -> Option<(u64, u64)> {
+        Mp4Stream::span(self, n)
+    }
     fn keyframe<'a>(&'a self, n: usize) -> BoxFuture<'a, Result<Fragment, StreamError>> {
         Box::pin(Mp4Stream::keyframe(self, n))
     }
@@ -975,17 +1070,35 @@ impl Stream {
         }
     }
 
+    /// Where in the file the bytes of segment `n` are, as (offset, length), if that is known.
+    pub fn span(&self, n: usize) -> Option<(u64, u64)> {
+        self.inner.span(n)
+    }
+
+    /// Brings the bytes of segments `from..=to` closer ([`ReadAt::warm`]).
+    pub async fn warm(&self, from: usize, to: usize) {
+        let (Some((start, _)), Some((off, len))) = (self.span(from), self.span(to)) else { return };
+        let end = off.saturating_add(len);
+        self.inner.source().warm(start, end.saturating_sub(start)).await;
+    }
+
     pub async fn segment(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
+        // The whole segment is asked for at once; the backends read it piece by piece.
+        while_warming(Box::pin(self.warm(n, n)), self.build(n, audio)).await
+    }
+
+    async fn build(&self, n: usize, audio: Option<usize>) -> Result<Vec<u8>, StreamError> {
         let Some((source, target)) = self.split_audio(audio)? else {
             return media_segment(n, &self.inner.fragments(n, audio).await?);
         };
-        let mut fragments = self.inner.fragments(n, Some(source)).await?;
+        // After a seek the frames before the segment have to be read too: beside it, not after it.
+        let (fragments, tail) = tokio::join!(self.inner.fragments(n, Some(source)), self.tail_before(source, n));
+        let mut fragments = fragments?;
         let last = last_audio_samples(&fragments, audioconv::LEAD_FRAMES);
         if !last.is_empty() {
             self.remember_tail(source, n, last);
         }
         if let Some(at) = fragments.iter().position(|f| f.track_id == AUDIO_TRACK_ID) {
-            let tail = self.tail_before(source, n).await;
             let fragment = fragments.swap_remove(at);
             fragments.push(audioconv::convert(fragment, tail, target, Arc::clone(&self.stats)).await?);
             fragments.sort_by_key(|f| f.track_id);

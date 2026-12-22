@@ -1,11 +1,13 @@
 //! A posted file as a [`ReadAt`]: reads are turned into article fetches through the layout.
 //!
 //! Articles nobody can deliver are zero-filled and counted in [`Gaps`], so playback glitches
-//! instead of stopping. After each read the next `readahead` parts are fetched in the background;
-//! prefetches from an earlier window that the new one no longer covers (after a seek) are stopped.
+//! instead of stopping. After a read that goes through the file the next `readahead` parts are
+//! fetched in the background; prefetches from an earlier window that the new one no longer covers
+//! (after a seek) are stopped. A small read that jumps (an archive's or a container's header) says
+//! nothing about what is read next and moves no window.
 
 use std::ops::RangeInclusive;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::{BoxFuture, join_all};
@@ -27,11 +29,18 @@ pub struct Gaps {
     pub bytes: AtomicU64,
 }
 
+/// A read of this many bytes is taken for the start of more, wherever it is.
+const LARGE_READ: u64 = 64 << 10;
+/// Articles [`ReadAt::warm`] asks for at most (a segment is far below; a layout may claim tiny parts).
+const MAX_WARM: u32 = 4096;
+
 pub struct ArticleFile<D: Dialer> {
     fetcher: Arc<Fetcher<D>>,
     layout: FileLayout,
     readahead: u32,
     window: Mutex<Option<RangeInclusive<u32>>>,
+    /// The last part the last read touched; 0 before the first.
+    last_part: AtomicU32,
     pub gaps: Arc<Gaps>,
     /// What earlier reads of this file returned (docs/specs/nzb-library.md).
     tape: Option<Arc<Tape>>,
@@ -45,6 +54,7 @@ impl<D: Dialer> ArticleFile<D> {
             layout,
             readahead,
             window: Mutex::new(None),
+            last_part: AtomicU32::new(0),
             gaps: Arc::new(Gaps::default()),
             tape: None,
         }
@@ -58,6 +68,16 @@ impl<D: Dialer> ArticleFile<D> {
 
     pub fn layout(&self) -> &FileLayout {
         &self.layout
+    }
+
+    /// A large read that begins in `part`, outside the window and not just before it, is a seek: what
+    /// waits to be prefetched for the old place makes room before the read asks for its own articles.
+    fn leave_window(&self, part: u32) {
+        let mut window = self.window.lock().unwrap_or_else(PoisonError::into_inner);
+        let near = |w: &RangeInclusive<u32>| (w.start().saturating_sub(1)..=*w.end()).contains(&part);
+        if let Some(old) = window.take_if(|w| !near(w)) {
+            self.layout.ids_between(*old.start(), *old.end()).for_each(|(_, id)| self.fetcher.cancel(id));
+        }
     }
 
     /// Moves the readahead window to follow a read that ended in `last_part`.
@@ -129,6 +149,10 @@ impl<D: Dialer> ReadAt for ArticleFile<D> {
                 return Ok(n);
             }
             let spans = self.layout.plan(off, n as u64);
+            let large = n as u64 >= LARGE_READ.min(self.layout.part_size());
+            if let Some(first) = spans.first().filter(|_| large && !is_aside()) {
+                self.leave_window(first.part);
+            }
             let mut whole = true;
             // All the articles this read needs, at once.
             let articles = join_all(spans.iter().map(|s| self.fetch_span(s))).await;
@@ -157,10 +181,29 @@ impl<D: Dialer> ReadAt for ArticleFile<D> {
             if let Some(t) = self.tape.as_ref().filter(|_| whole) {
                 t.keep(off, buf.get(..n).unwrap_or_default());
             }
-            if let Some(last) = spans.last() {
-                self.advance_window(last.part);
+            if let Some((first, last)) = spans.first().zip(spans.last()) {
+                let before = self.last_part.swap(last.part, Ordering::Relaxed);
+                // On into the next article: whoever reads in small steps goes through the file.
+                let onward = before != 0 && last.part == before.saturating_add(1) && first.part >= before;
+                if large || onward {
+                    self.advance_window(last.part);
+                }
             }
             Ok(n)
+        })
+    }
+
+    fn warm(&self, off: u64, len: u64) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let Some(last) = off.checked_add(len.saturating_sub(1)).filter(|_| len > 0) else { return };
+            let Some(from) = self.layout.part_at(off) else { return };
+            let to = self.layout.part_at(last).unwrap_or(self.layout.parts()).min(from.saturating_add(MAX_WARM));
+            let prio = if is_aside() { Priority::Readahead } else { Priority::Blocking };
+            let arriving = self.layout.ids_between(from, to).map(|(_, id)| async move {
+                // What cannot be had is found out, and counted, by the read.
+                let _ = self.fetcher.article(id, prio).await;
+            });
+            join_all(arriving).await;
         })
     }
 }
@@ -211,7 +254,7 @@ mod tests {
                 attempts: 2,
                 backoff: Duration::from_millis(10),
                 wait: Duration::from_millis(100),
-                cache_bytes: 1 << 20,
+                cache_bytes: 8 << 20,
             },
         );
         (s, layout, fetcher)
@@ -297,7 +340,7 @@ mod tests {
     async fn reading_prefetches_the_next_parts() {
         let (s, layout, fetcher) = setup(&[]);
         let f = ArticleFile::new(Arc::clone(&fetcher), layout, 3);
-        read(&f, 0, 500).await;
+        read(&f, 0, PART).await;
         tokio::time::sleep(Duration::from_millis(150)).await;
         for n in 2..=4 {
             assert!(fetcher.cached(&format!("p{n}@t")).is_some(), "part {n} is ahead of the playhead");
@@ -307,22 +350,70 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_seek_stops_prefetches_the_new_window_does_not_cover() {
+    async fn a_seek_stops_queued_prefetches_the_new_window_does_not_cover() {
         let (s, layout, fetcher) = setup(&[]);
-        // Part 3 stalls, so its prefetch stays in flight until cancelled.
-        s.fault("p3@t", Fault::Stall);
-        let f = ArticleFile::new(Arc::clone(&fetcher), layout, 2);
-        read(&f, 0, 500).await; // window: parts 2..=3
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        read(&f, 8200, 500).await; // seek to part 9: window 10..=11
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        s.clear_fault("p3@t");
-        // The stalled prefetch is gone: a new request fetches part 3 afresh and quickly.
-        let a = tokio::time::timeout(Duration::from_secs(2), fetcher.article("p3@t", Priority::Blocking))
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(a.begin, 2000);
+        // Three connections prefetch at most: parts 2 to 4 are on the wire, 5 to 7 wait their turn.
+        *s.body_delay.lock().unwrap() = Duration::from_millis(200);
+        let f = ArticleFile::new(Arc::clone(&fetcher), layout, 6);
+        read(&f, 0, PART).await;
+        tokio::time::sleep(Duration::from_millis(130)).await;
+        assert_eq!(fetcher.snapshot().in_flight, 6);
+        read(&f, 8500, PART).await; // seek to the last parts: nothing lies ahead of them
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for n in 2..=4 {
+            assert!(fetcher.cached(&format!("p{n}@t")).is_some(), "part {n} was arriving and is kept");
+        }
+        for n in 5..=7 {
+            assert!(fetcher.cached(&format!("p{n}@t")).is_none(), "part {n} is no longer wanted");
+        }
+        assert_eq!(s.stats.bodies.load(Ordering::SeqCst), 6);
+    }
+
+    #[tokio::test]
+    async fn a_header_read_starts_no_read_ahead_and_small_steps_through_the_file_do() {
+        let (s, _, fetcher) = setup(&[]);
+        let big = (1u64 << 20) as usize;
+        let segs: Vec<Segment> = (1..=4).map(|n| Segment { number: n, bytes: 1, id: format!("b{n}@t") }).collect();
+        for n in 0..4u32 {
+            let data = vec![n as u8; big];
+            s.add_part(&format!("b{}@t", n + 1), "v.rar", 4 << 20, (n + 1, 4), u64::from(n) << 20, &data);
+        }
+        let layout = FileLayout::new(4 << 20, 1 << 20, &segs).unwrap();
+        let f = ArticleFile::new(Arc::clone(&fetcher), layout, 1);
+        let bodies = || s.stats.bodies.load(Ordering::SeqCst);
+        let settle = || tokio::time::sleep(Duration::from_millis(60));
+        read(&f, 0, 8).await;
+        read(&f, 8, 200).await;
+        read(&f, (4 << 20) - 20, 20).await;
+        settle().await;
+        assert_eq!(bodies(), 2, "the first and the last article, as an archive's headers need");
+        // Steps of 32 KiB: the second article is entered, so the third is fetched ahead.
+        for step in 30..34u64 {
+            read(&f, step * (32 << 10), 32 << 10).await;
+        }
+        settle().await;
+        assert_eq!(bodies(), 4, "part 2 was read, part 3 came by itself");
+    }
+
+    #[tokio::test]
+    async fn warming_fetches_a_range_at_once_and_giving_up_stops_what_waits() {
+        let (s, layout, fetcher) = setup(&[4]);
+        let f = ArticleFile::new(Arc::clone(&fetcher), layout, 0);
+        f.warm(1500, 3000).await;
+        for (n, held) in [(1, false), (2, true), (3, true), (5, true), (6, false)] {
+            assert_eq!(fetcher.cached(&format!("p{n}@t")).is_some(), held, "part {n}");
+        }
+        assert_eq!(f.gaps.missing_articles.load(Ordering::Relaxed), 0, "a gap is the read's to count");
+        f.warm(0, 0).await;
+        f.warm(u64::MAX, 5).await;
+        f.warm(9400, u64::MAX / 2).await;
+        *s.body_delay.lock().unwrap() = Duration::from_millis(80);
+        let before = s.stats.bodies.load(Ordering::SeqCst);
+        // Three connections beside the one kept for reads: parts 6 to 9 want one more.
+        let ahead = crate::vfs::read::aside(f.warm(5000, 4000));
+        assert!(tokio::time::timeout(Duration::from_millis(30), ahead).await.is_err());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(s.stats.bodies.load(Ordering::SeqCst), before + 3);
     }
 
     /// A seek preview (docs/specs/streaming.md §44) reads somewhere else while the film plays.
@@ -334,7 +425,7 @@ mod tests {
         s.fault("p3@t", Fault::Stall);
         let f = ArticleFile::new(Arc::clone(&fetcher), layout, 2);
         let data = file_bytes();
-        read(&f, 0, 500).await; // the film: window parts 2..=3
+        read(&f, 0, PART).await; // the film: window parts 2..=3
         tokio::time::sleep(Duration::from_millis(50)).await;
         let bodies = s.stats.bodies.load(Ordering::SeqCst);
         assert_eq!(aside(read(&f, 8200, 500)).await, data[8200..8700], "the preview reads part 9");

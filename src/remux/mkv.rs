@@ -325,6 +325,20 @@ pub async fn read_cluster(src: &dyn ReadAt, pos: u64) -> Result<(bytes::Bytes, u
     Ok((bytes::Bytes::from(buf), next))
 }
 
+/// The first `want` bytes of the cluster element at `pos` (header included), the offset just after the
+/// whole element, and whether they are all of it.
+pub async fn read_cluster_start(src: &dyn ReadAt, pos: u64, want: u64) -> Result<(bytes::Bytes, u64, bool), MkvError> {
+    let h = head_at(src, pos).await?;
+    if h.id != ebml::CLUSTER {
+        return Err(MkvError::Corrupt("no cluster at the cue position"));
+    }
+    let size = h.size.ok_or(MkvError::Unsupported("cluster of unknown size"))?;
+    let total = size.checked_add(h.head_len as u64).ok_or(MkvError::Corrupt("cluster size"))?;
+    let next = pos.checked_add(total).ok_or(MkvError::Corrupt("offset"))?;
+    let buf = read_vec(src, pos, total.min(want), MAX_CLUSTER).await?;
+    Ok((bytes::Bytes::from(buf), next, total <= want))
+}
+
 /// The timecode of the cluster at `pos`, from its first bytes only.
 pub async fn peek_cluster_time(src: &dyn ReadAt, pos: u64) -> Result<u64, MkvError> {
     let h = head_at(src, pos).await?;

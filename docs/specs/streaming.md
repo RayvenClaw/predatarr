@@ -54,7 +54,7 @@ Search ──Play──▶ POST /api/v1/stream ──▶ Session
 - `pool`: per-provider pool with a connection cap, idle reaping, circuit breaker with half-open
   probing, and adaptive concurrency from measured throughput and latency.
 - `fetch`: scheduler with three priorities (blocking, readahead, metadata). Seeks cancel stale
-  readahead. A request slower than twice the p95 latency is hedged on a second connection.
+  readahead. A request that takes far longer than usual is hedged on a second connection (§45).
   Transient errors get three attempts with backoff and jitter on a fresh connection. `430` goes to
   the next provider.
 - `cache`: decoded segments as reference-counted `Bytes` in an LRU capped by bytes; optional disk
@@ -197,7 +197,11 @@ The provider's total limit must cover predatarr **and** SABnzbd, which share the
      "incomplete").
   Priorities: `Blocking` > `Readahead` > `Background`. A waiting `Blocking` request takes the next
   free permit before any `Readahead` one. Dropping a request's future cancels it.
-- **Hedging** (later in M1): a `Blocking` request that is slower than 2× the provider's p95 is
+- **One download per article** (2026-12-22, §45): a `Blocking` read that needs an article a prefetch is
+  on moves that prefetch up instead of starting a second download. A read that is given up (a seek)
+  leaves the queue; an article that is already arriving goes on into the cache, because stopping it
+  costs the connection.
+- **Hedging** (2026-12-22, §45): a `Blocking` request that is slower than 4× the usual time is
   repeated on another connection; the first answer wins.
 - **Cache**: `Bytes` per message id, LRU, capped by total bytes (default 1 GiB). Entries are
   `Arc`-shared, never copied.
@@ -338,7 +342,8 @@ it, or a reason it cannot be played.
 3. **Plain media**: the largest EBML/MP4 file wins; its `ArticleFile` is the result.
 4. **RAR volumes**: ordered by the volume rank in the name (`.part01.rar`, `.rar` then `.r00`,
    `.r01`…), then by the volume number RAR5 records, then NZB order. Each volume's headers are read
-   through its `ArticleFile`; `assemble` chains the pieces; the largest inner file that sniffs as
+   through its `ArticleFile`: the first volume alone (it settles the password), the others 32 at once,
+   and none further than a file that goes on in the next volume (§45); `assemble` chains the pieces; the largest inner file that sniffs as
    EBML/MP4 wins and becomes a `Composite` over the volumes.
 5. **Split files** (`.001`, `.002`…, first piece sniffs as media): `Composite::concat`.
 6. **ZIP files** (§40.1): the entries of a posted ZIP; a stored one is a window on the file, a deflated one is decoded in order.
@@ -380,8 +385,9 @@ an init segment and media segments in fragmented MP4, produced independently per
 - Video keyframes come from the Cues of the first video track: `(time, cluster position)`. Cue
   points are merged into segments of at least 4 s (target 6 s): a segment starts at a cue time.
 - Segment `i` holds every block with `t_i ≤ time < t_{i+1}` of the chosen video track and the chosen
-  audio track (and text tracks). Bytes read: from the cluster of `t_i` up to and including the
-  cluster of `t_{i+1}`, parsed block by block; blocks outside the interval are skipped.
+  audio track (and text tracks). Bytes read: from the cluster of `t_i` up to the cluster of
+  `t_{i+1}`, and of that one the start, until its keyframe and sound half a second past the boundary
+  were seen (§45); parsed block by block; blocks outside the interval are skipped.
 - A segment is a pure function of the file and `(i, audio track)`, so any segment can be produced
   on demand, in any order, and cached.
 
@@ -393,7 +399,7 @@ Matroska stores presentation times in decode order; fragmented MP4 needs decode 
   the sample at decode position `k` is `DTS_k = q_k − shift`, and the composition offset is
   `PTS_k − DTS_k` (signed, `trun` version 1).
 - `shift` is **one constant per track**, computed once while the stream is prepared, from the
-  first segments: `max_k(q_k − p_k)` where `p_k` are the times in decode order (0 for streams
+  first segment: `max_k(q_k − p_k)` where `p_k` are the times in decode order (0 for streams
   without B-frames). Because the first sample of a closed GOP has the smallest time, the first DTS
   of the next fragment equals the last DTS plus its duration, so the timeline has no gap or overlap
   at fragment borders. A later fragment that needs a larger shift gets negative offsets (legal).
@@ -2989,3 +2995,112 @@ browser's own, and it waits for the same reason H.264's does); Safari and an iPh
 a `<video>` outside the page decodes there); Firefox; a finger dragging on a real phone (the skin
 marks its box `data-dragging`, which the page treats like a pointer); 10-bit and HDR pictures on a
 canvas; how much a keyframe of a real 4K film weighs.
+
+## 45. How long a viewer waits (2026-12-22)
+
+Three waits matter: from Play to the first picture, from a seek to the picture there, and the buffer
+running dry. The diagnostics (§13) showed where they came from: a start could spend
+nearly all of its time on RAR volumes; the fetcher downloaded more than twice what was read of the
+films; connections were closed in the middle of articles by the hundred; and stopped streams still
+counted segments as being built.
+
+### 45.1 What was wrong, and what is done instead
+
+- **Volumes one after another.** Each volume's headers were read when the one before was done, and the
+  read of its last block (one more article) said only that another volume follows. Now the first volume
+  is read alone, because it settles the password, and the others 32 at once; a volume whose file goes
+  on in the next one is not read further. Its first article is there from the probing, so a set costs
+  one article more than its number of volumes.
+- **Header reads started a read-ahead.** Every small read, an archive's header among them, had the next
+  eight articles fetched, and the jump to the next header stopped them half way, connection included.
+  The window now moves with a read of 64 KiB or more, or one that goes on into the next article.
+- **Articles downloaded twice.** A read that found its article being prefetched started a second
+  download, because the first ranked behind the read-ahead. The running fetch is moved up instead
+  (`fetch::Ticket`): it leaves the queue of the read-ahead and waits out a provider's pause as a read
+  does.
+- **Transfers thrown away.** Stopping an article half way closes its connection, and the next request
+  pays for a new one: TCP, TLS and login, five round trips. A fetch that is no longer wanted is stopped
+  while it queues or in the first half of the time an article usually takes; one past that goes on into
+  the cache, for 2 s at most.
+- **A segment was fetched piece by piece.** Matroska is read cluster by cluster, and every cluster
+  waited for its own articles. A segment's place in the file is known (`StreamBackend::span`), so all of
+  its articles are asked for at once (`ReadAt::warm`), across volumes too.
+- **The next segment was read to find the end of this one.** The cluster the next segment starts in may
+  hold sound of this one, and was read whole: a second segment's worth for every seek. Its start is
+  read (about 1.25 s of film at the segment's own rate, at least 512 KiB, then four times as many) until
+  the keyframe and sound 500 ms past the boundary were seen. A seek preview reads the start of its
+  cluster the same way.
+- **Nothing was fetched ahead but eight articles of one file.** They ended with the volume, and in a
+  high-bitrate film they are a second of it. The segments after the one asked for are fetched now
+  (`Session::fetch_ahead`): one after a seek, twice as many with each segment played in a row, up to
+  24 MB and always at least one. The segment a seek goes to and the one after it have the line to
+  themselves until they are there. A seek drops what has not begun. The first segment, and the one where
+  the viewer stopped last time, are fetched as soon as the stream is ready.
+- **The check stood in front of the opening.** The first look at the articles (§11) and the reading of
+  the index run side by side. A release that fails the check is refused as before. The rest of the
+  check waits 3 s, so it neither takes connections from the first picture nor measures a busy line.
+- **Sound before a seek.** Converted sound needs the last frames before the segment, which were read
+  after it; both are read together.
+- **A slow connection held up the film.** A segment needs all its articles. One a read waits for that
+  takes four times as long as usual, and at least a second, is asked for once more on another
+  connection, unless the connections are busy (`fetch.hedged` in the AI API).
+- **Idle connections.** They were given up after 20 s, so a seek after a pause paid for new ones, but
+  only when somebody looked: until then they stayed open and counted against the account. They are kept
+  for 60 s, closed when that is over, and looked at before use, since the server may have hung up.
+- **Decoding.** Removing the dot-stuffing, decoding yEnc and the checksum went byte by byte. They look
+  for the bytes that matter (`memchr`) and use the processor's checksum instructions (`crc32fast`, which
+  the pictures already brought along).
+- **The player started three times.** It was a `React.lazy` component, which React mounts in a render it
+  may throw away and begin again when the page changes meanwhile. Video.js starts loading while it
+  renders, so every attempt left an engine behind and fetched the playlist anew (seen in the browser:
+  three engines and three requests at every start). The page now waits for the code itself
+  (`usePlayerCode`) and mounts the player in an ordinary render, once.
+- **One round trip after another.** Master playlist, media playlist, init segment and first segment were
+  asked for in turn, once the player was there. The page asks for all four with `<link rel=preload>` as
+  soon as it knows that the film starts now, and the browser hands them to hls.js. Not while the page
+  asks whether to go on where the viewer stopped: another file of the release plays under the same
+  addresses. A film that is resumed preloads all but the segment, whose number is only in the playlist
+  (the server has its articles by then).
+- **The page's own waits.** It asked every 500 ms whether the stream was ready; now every 150 ms for the
+  first 5 s. Play fetches the player's code at once, the answer to the start fills the page, and hls.js
+  asks for the first segment while the browser sets up its buffers.
+
+Rejected: reading only the start of a second segment to measure the reorder shift (a cut row of frames
+measures too much; the first segment alone is enough, §8.3); more than 24 MB ahead (it is lost with a
+seek, and a full line gains nothing from more).
+
+### 45.2 Measured
+
+`examples/stream_perf.rs`: the real session, fetcher, pools and remuxers against the mock news server
+behind a simulated line, segments asked for as hls.js does. Two providers with 20 and 10 connections,
+30 ms away, 2.5 MB/s per connection, 40 MB/s in all; one article takes about 330 ms there, so nothing
+that is not at hand can be quicker. Old and new code one after the other on the same machine,
+2026-12-22, milliseconds, medians for the seeks:
+
+| | 8 Mbit/s MP4 in 32 RAR volumes | 8 Mbit/s MKV | 40 Mbit/s MKV |
+|---|---|---|---|
+| Play to the first segment | 8,581 → 1,777 | 2,338 → 1,474 | 5,730 → 2,993 |
+| 60 s of buffer after it | 4,594 → 1,755 | 4,913 → 1,748 | 19,650 → 9,971 |
+| Seek | 391 → 347 | 1,212 → 342 | 1,908 → 73 (longest 2,999 → 1,490) |
+| Segment after a seek | 404 → 343 | 720 → 336 | 2,339 → 935 |
+| Dragging the slider over three places | 372 → 220 | 938 → 214 | at hand either way |
+| Seek after a pause of 35 s | 829 → 342 | 1,341 → 341 | at hand either way |
+
+With one connection in six twenty times slower (RAR film): start 136.7 s → 3.2 s, seek 5,992 → 353.
+On a slow line (6 MB/s, 10 connections, 50 ms away, RAR film): start 17.9 s → 6.2 s, 60 s of buffer
+16.6 s → 10.0 s, dragging 1,920 → 1,279, a seek the same (1,294 and 1,318: the line is the limit).
+Decoding an article (717 kB): 8.2 ms → 2.0 ms of one core.
+
+The same bytes: every segment with and without sound, every preview and every subtitle document of ten
+films (ffmpeg and mkvmerge, B-frames, sound that lags the picture by 0.7 s, 1 s and 5 s clusters,
+`SUMS=` of the example) have the same checksums from the old code and the new.
+
+In Chromium (`docs/specs/streaming-probe/start.cjs`, a link with 40 ms delay, the AV1 film of
+`seek_film.sh`), old server and page against new, twice each in turn: first start 2,074 and 1,880 →
+951 and 966; later starts 842 and 768 → 599 and 509; seek 558 and 480 → 168 and 158. The old page asked
+for the master playlist three times at every start, the new one once. Firefox, without the delay, the new
+server with the old page and the new: 1,017 → 413, every file once.
+
+Not verified: a real provider (its articles' latency, how it takes connections that are closed in the
+first half of an article after a seek), Safari (a preload it does not hand over would be loaded twice),
+a real phone.

@@ -142,6 +142,10 @@ impl ReadAt for Counted {
             Ok(n)
         })
     }
+
+    fn warm(&self, off: u64, len: u64) -> BoxFuture<'_, ()> {
+        self.inner.warm(off, len)
+    }
 }
 
 #[cfg(test)]

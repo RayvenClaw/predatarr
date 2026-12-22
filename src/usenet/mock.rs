@@ -3,8 +3,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, duplex};
 
@@ -37,7 +38,25 @@ pub struct Stats {
     pub max_batch: AtomicUsize,
     /// Connections turned away by the connection cap.
     pub refused: AtomicUsize,
+    /// Body bytes put on the wire, those of an answer the client walked away from included.
+    pub body_bytes: AtomicU64,
 }
+
+/// The line to a distant provider, for measurements (`examples/stream_perf.rs`).
+#[derive(Debug, Clone, Copy)]
+pub struct Line {
+    /// Added before every answer.
+    pub round_trip: Duration,
+    /// Bytes per second one connection gets at most.
+    pub per_connection: u64,
+    /// Bytes per second all connections share.
+    pub shared: u64,
+    /// One connection in this many gets a twentieth of its speed (0: none), as happens on real lines.
+    pub slow_one_in: usize,
+}
+
+/// Bytes of a body sent at a time over a [`Line`].
+const LINE_CHUNK: usize = 32 << 10;
 
 #[derive(Default)]
 pub struct MockServer {
@@ -53,7 +72,13 @@ pub struct MockServer {
     conn_cap: AtomicUsize,
     pub stats: Stats,
     /// How long every article body takes, to play a slow provider.
-    pub body_delay: Mutex<std::time::Duration>,
+    pub body_delay: Mutex<Duration>,
+    /// The simulated line; none: as fast as memory.
+    line: Mutex<Option<Line>>,
+    /// Told to hang up on every connection that waits for a command.
+    hang_up: tokio::sync::Notify,
+    /// When the shared part of the line is free again.
+    line_free: Mutex<Option<Instant>>,
 }
 
 impl MockServer {
@@ -72,6 +97,42 @@ impl MockServer {
     /// `part` is (part number, total parts).
     pub fn add_part(&self, id: &str, name: &str, file_size: u64, part: (u32, u32), begin: u64, data: &[u8]) {
         self.add_article(id, yenc::encode(name, file_size, part.0, Some(part.1), begin, data, 128));
+    }
+
+    /// Ends every connection that is waiting for a command, as a server's idle timeout does.
+    pub fn close_idle(&self) {
+        self.hang_up.notify_waiters();
+    }
+
+    /// Puts a simulated line between the server and its clients.
+    pub fn set_line(&self, line: Line) {
+        *self.line.lock().unwrap() = Some(line);
+    }
+
+    /// Sends a body, at the pace of the simulated line if there is one.
+    async fn send_body<S: AsyncWrite + Unpin>(&self, io: &mut S, wire: &[u8], nth: usize) -> std::io::Result<()> {
+        let Some(line) = *self.line.lock().unwrap() else {
+            io.write_all(wire).await?;
+            self.stats.body_bytes.fetch_add(wire.len() as u64, Ordering::SeqCst);
+            return Ok(());
+        };
+        let slow = line.slow_one_in > 0 && nth.is_multiple_of(line.slow_one_in);
+        let speed = if slow { line.per_connection / 20 } else { line.per_connection };
+        let took = |bytes: usize, rate: u64| Duration::from_secs_f64(bytes as f64 / rate.max(1) as f64);
+        let mut own = Instant::now();
+        for chunk in wire.chunks(LINE_CHUNK) {
+            own += took(chunk.len(), speed);
+            let turn = {
+                let mut free = self.line_free.lock().unwrap();
+                let turn = free.unwrap_or(own).max(Instant::now()) + took(chunk.len(), line.shared);
+                *free = Some(turn);
+                turn
+            };
+            tokio::time::sleep_until(own.max(turn).into()).await;
+            io.write_all(chunk).await?;
+            self.stats.body_bytes.fetch_add(chunk.len() as u64, Ordering::SeqCst);
+        }
+        Ok(())
     }
 
     pub fn fault(&self, id: &str, f: Fault) {
@@ -117,7 +178,7 @@ impl MockServer {
         }
         let now = self.stats.open.fetch_add(1, Ordering::SeqCst) + 1;
         self.stats.peak.fetch_max(now, Ordering::SeqCst);
-        self.stats.accepted.fetch_add(1, Ordering::SeqCst);
+        let nth = self.stats.accepted.fetch_add(1, Ordering::SeqCst) + 1;
         let _guard = Open(Arc::clone(&self));
 
         let cap = self.conn_cap.load(Ordering::SeqCst);
@@ -136,9 +197,12 @@ impl MockServer {
         let mut buf: Vec<u8> = Vec::new();
         let mut tmp = [0u8; 8192];
         loop {
-            let n = match io.read(&mut tmp).await {
-                Ok(0) | Err(_) => return,
-                Ok(n) => n,
+            let n = tokio::select! {
+                read = io.read(&mut tmp) => match read {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => n,
+                },
+                () = self.hang_up.notified() => return,
             };
             buf.extend_from_slice(&tmp[..n]);
             let mut lines = 0usize;
@@ -147,6 +211,10 @@ impl MockServer {
                 lines += 1;
                 let text = String::from_utf8_lossy(&line).trim_end().to_owned();
                 let reply = self.handle(&text, required.as_ref(), &mut authed, &mut user);
+                let round_trip = self.line.lock().unwrap().map(|l| l.round_trip);
+                if let Some(t) = round_trip {
+                    tokio::time::sleep(t).await;
+                }
                 match reply {
                     Reply::Line(s) => {
                         if io.write_all(format!("{s}\r\n").as_bytes()).await.is_err() {
@@ -158,7 +226,7 @@ impl MockServer {
                         if !delay.is_zero() {
                             tokio::time::sleep(delay).await;
                         }
-                        if io.write_all(&wire).await.is_err() {
+                        if self.send_body(&mut io, &wire, nth).await.is_err() {
                             return;
                         }
                         self.stats.bodies.fetch_add(1, Ordering::SeqCst);

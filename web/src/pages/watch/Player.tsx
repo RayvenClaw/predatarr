@@ -9,14 +9,13 @@ import { HlsJsVideo, type HlsJsAdapter } from "@videojs/react/media/hlsjs-video"
 import { VideoPlayer, VideoSkin } from "@videojs/react/video";
 import "@videojs/react/video/skin.css";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { baseUrl } from "../../api/client";
 import type { Ready } from "./codec";
 import { PlayerExtras, type Resume } from "./PlayerExtras";
 import { Recovery, usenetLoadPolicy, type Engine, type Status } from "./recovery";
 import { useSeekPreviews } from "./SeekPreview";
 import { loadChoice, OFF, saveChoice, type Choice } from "./shaders/catalogue";
 import { ShaderLayer } from "./shaders/ShaderLayer";
-import { streamKey } from "./stream";
+import { mediaUrl, streamKey } from "./stream";
 import s from "./Watch.module.css";
 
 /** Made once: the engine options are compared by value, and a new object each render costs that. */
@@ -115,8 +114,7 @@ export function Player({
   // The picture over the seek bar (§44), where the release and the browser allow one.
   const thumbnail = useSeekPreviews(id, ready, video);
   const [plan, setPlan] = useState<Plan>({ audio: initialAudio, startAt, autoPlay: true });
-  const query = plan.audio === null ? "" : `?audio=${plan.audio}`;
-  const src = `${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}/master.m3u8${query}`;
+  const src = mediaUrl(id, "master.m3u8", plan.audio);
 
   // The other audio playlist is loaded at the same place; whether to play, the speed and the
   // caption track are put back by PlayerExtras once the new source can play.
@@ -138,6 +136,8 @@ export function Player({
                 // No worker: the CSP has no `worker-src blob:` (§9.4) and one stream is a light load.
                 hlsJs: {
                   startPosition: plan.startAt > 0 ? plan.startAt : -1,
+                  // The first segment is asked for while the browser still sets up its buffers.
+                  startFragPrefetch: true,
                   maxBufferLength: 60,
                   backBufferLength: 30,
                   enableWorker: false,

@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Fragment, lazy, Suspense, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
@@ -9,6 +9,7 @@ import { COLUMNS, type Column } from "./searchColumns";
 import type { Dir, FoundRelease, SortKey } from "./searchModel";
 import { useSendTargets } from "../nzb-library/sendTargets";
 import { saveOrigin } from "../watch/origin";
+import { fetchPlayer, keepStarted } from "../watch/start";
 import s from "./Search.module.css";
 
 // Rarely opened: its own chunk, shared with the NZB library.
@@ -179,7 +180,9 @@ function Actions({ r, searchId, pictures }: { r: FoundRelease } & RowTools) {
   });
   const sendTargets = useSendTargets();
   const [sending, setSending] = useState(false);
+  const queryClient = useQueryClient();
   const play = useMutation({
+    onMutate: fetchPlayer,
     mutationFn: () =>
       unwrap(
         api.POST("/api/v1/stream", {
@@ -189,6 +192,7 @@ function Actions({ r, searchId, pictures }: { r: FoundRelease } & RowTools) {
     onSuccess: (stream) => {
       // For "Try another copy" on the watch page: which search and row this is.
       if (searchId) saveOrigin(stream.id, { search: searchId, row: r.id, tried: [] });
+      keepStarted(queryClient, stream);
       void navigate(`/watch/${encodeURIComponent(stream.id)}`);
     },
   });

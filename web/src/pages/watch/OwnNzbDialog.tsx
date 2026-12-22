@@ -1,11 +1,12 @@
 /** The dialog that plays an NZB of your own: a file, pasted text or an address (spec streaming.md §28). */
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { Button, ErrorText, Field, Modal, Select, ui } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { NZB_MAX_BYTES, readNzbFile, type Own } from "./ownNzb";
+import { fetchPlayer, keepStarted } from "./start";
 import s from "./Watch.module.css";
 
 type Source = "file" | "text" | "address";
@@ -38,10 +39,13 @@ export default function OwnNzbDialog({
     enabled: source === "address",
   });
 
+  const queryClient = useQueryClient();
   const play = useMutation({
+    onMutate: fetchPlayer,
     mutationFn: (body: { text?: string; url?: string; proxy?: number; name?: string }) =>
       unwrap(api.POST("/api/v1/stream/nzb", { body })),
     onSuccess: (stream) => {
+      keepStarted(queryClient, stream);
       onClose();
       void navigate(`/watch/${encodeURIComponent(stream.id)}?from=own`);
     },

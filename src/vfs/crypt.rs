@@ -114,6 +114,10 @@ impl ReadAt for CbcRead {
             Ok(n)
         })
     }
+
+    fn warm(&self, off: u64, len: u64) -> BoxFuture<'_, ()> {
+        self.inner.warm(off, len)
+    }
 }
 
 #[cfg(test)]

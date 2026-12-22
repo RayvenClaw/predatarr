@@ -32,7 +32,7 @@ async function main() {
   console.log("watch url", page.url().replace(BASE, ""));
   await page.screenshot({ path: shots("2-preparing") }).catch(() => {});
 
-  const v = page.locator("video");
+  const v = page.locator("video[playsinline]");
   await v.waitFor({ timeout: 30000 });
   // Playing: time advances, not paused, frames decoded at the stream's size.
   await page.waitForFunction(() => { const e = document.querySelector("video"); return e && e.currentTime > 1.2 && !e.paused; }, null, { timeout: 40000 });

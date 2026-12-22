@@ -3,7 +3,14 @@
  * the codec check, offers to resume, and hands the playing part to the player.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent } from "react";
+import {
+  createElement,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+} from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
 import { useIsViewer } from "../../app/viewer";
@@ -44,16 +51,23 @@ import { loadDelay, loadLook, saveDelay, saveLook, useSubtitleTuning } from "./s
 import { carryOn, grabFrame, hold, showsFrame, type Frame } from "./frame";
 import { clock, fetchShared, loadPosition } from "./resume";
 import { waitNote, type Browser } from "./steps";
+import { fetchPlayer, keepStarted } from "./start";
+
 import { StreamDetails, StreamSteps } from "./StreamSteps";
-import { streamGone, streamKey, useStopOnLeave, useStream, type StreamInfo } from "./stream";
+import {
+  streamGone,
+  streamKey,
+  usePlayerCode,
+  usePreloaded,
+  useStopOnLeave,
+  useStream,
+  type PlayerType,
+  type StreamInfo,
+} from "./stream";
 import s from "./Watch.module.css";
 
-// The player (Video.js, hls.js, the skin's styles: about 250 kB gzipped) is its own chunk, not
-// prefetched with the pages (web/scripts/prefetch-pages.ts) because few visitors watch. It is
-// requested as soon as this page loads, so it arrives while the stream is being prepared.
-const loadPlayer = () => import("./Player").then((m) => ({ default: m.Player }));
-void loadPlayer();
-const Player = lazy(loadPlayer);
+// Requested as soon as this page loads, so it arrives while the stream is being prepared.
+fetchPlayer();
 
 /** Where the stream was started from: the library says so in the link it opens this page with. */
 function useOrigin() {
@@ -415,6 +429,12 @@ function Banners({ info, ready }: { info: StreamInfo; ready: Ready }) {
   );
 }
 
+/** The player, or a word about its code while that is still on its way. */
+function LoadedPlayer(props: ComponentProps<PlayerType>) {
+  const code = usePlayerCode();
+  return code ? createElement(code, props) : <Loading label="Loading the player…" />;
+}
+
 function Playable({
   info,
   ready,
@@ -486,6 +506,14 @@ function Playable({
   }, [ready.resume_key, ready.copy_key, shared.data]);
   // undefined: not asked yet; null: start over; number: resume there.
   const [choice, setChoice] = useState<number | null | undefined>(undefined);
+
+  const chosen =
+    play?.kind === "video" || !play
+      ? undefined
+      : (preferredAudio(play.tracks, (a) => play.playable.includes(a.index), prefs)?.index ??
+        play.audio);
+  const asking = shared.isPending || (saved !== null && choice === undefined);
+  usePreloaded(info.id, chosen, asking ? undefined : (choice ?? 0));
 
   const below = <Below info={info} browser={{ checked: play !== null, canPlay }} />;
   if (!play || shared.isPending) {
@@ -561,24 +589,19 @@ function Playable({
           No sound: this browser cannot decode {play.missing.join(", ")}.
         </p>
       )}
-      <Suspense fallback={<Loading label="Loading the player…" />}>
-        <Player
-          id={info.id}
-          ready={{ ...ready, audio: play.tracks }}
-          playable={play.playable}
-          initialAudio={
-            preferredAudio(play.tracks, (a) => play.playable.includes(a.index), prefs)?.index ??
-            play.audio
-          }
-          startAt={choice ?? 0}
-          trying={tryAs !== null}
-          onCanPlay={onCanPlay}
-          onVideo={onVideo}
-          onFrame={!viewer && (info.saveable || info.library_id != null) ? onFrame : undefined}
-          waitNote={waitNote(info)}
-          libraryId={info.library_id}
-        />
-      </Suspense>
+      <LoadedPlayer
+        id={info.id}
+        ready={{ ...ready, audio: play.tracks }}
+        playable={play.playable}
+        initialAudio={chosen ?? null}
+        startAt={choice ?? 0}
+        trying={tryAs !== null}
+        onCanPlay={onCanPlay}
+        onVideo={onVideo}
+        onFrame={!viewer && (info.saveable || info.library_id != null) ? onFrame : undefined}
+        waitNote={waitNote(info)}
+        libraryId={info.library_id}
+      />
       <NextUp info={info} video={video} />
       {(ready.subtitles.length > 0 || ownTracks) && (
         <SubtitleTuner
@@ -744,11 +767,16 @@ export function WatchPage({
 export function LibraryWatchPage({ supported }: { supported?: Supported }) {
   const { entry = "" } = useParams();
   const origin = useOrigin();
+  const queryClient = useQueryClient();
   const number = /^[0-9]{1,15}$/.test(entry) ? Number(entry) : 0;
   const start = useQuery({
     queryKey: ["library-start", number],
-    queryFn: () =>
-      unwrap(api.POST("/api/v1/nzb-library/{id}/stream", { params: { path: { id: number } } })),
+    queryFn: async () => {
+      const path = { params: { path: { id: number } } };
+      const stream = await unwrap(api.POST("/api/v1/nzb-library/{id}/stream", path));
+      keepStarted(queryClient, stream);
+      return stream;
+    },
     enabled: number > 0,
     // A start is an action, not data: once per visit, never again by itself, never kept.
     staleTime: Infinity,

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicUsize
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use futures_util::future::Either;
 use serde::Serialize;
 use tokio::sync::OnceCell;
 use tokio::task::AbortHandle;
@@ -55,6 +56,9 @@ const SUBTITLE_LIMIT: Duration = Duration::from_secs(8);
 /// How long a subtitle request waits for the video to read its clusters before reading them itself.
 const VIDEO_HEAD_START: Duration = Duration::from_secs(3);
 const SUBTITLE_POLL: Duration = Duration::from_millis(50);
+
+/// How long after a stream is ready the rest of its health check begins.
+const CHECK_AFTER: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 3 });
 
 /// Downloads at a time per session (docs/specs/streaming.md §20).
 const MAX_DOWNLOADS: usize = 2;
@@ -275,6 +279,72 @@ pub struct PictureSegment {
 
 type SegmentCell = Arc<OnceCell<Result<Arc<Vec<u8>>, ()>>>;
 
+/// Most that is fetched beyond the segment the player asked for last (docs/specs/streaming.md §45),
+/// but always one segment. About what thirty connections have on the wire at once, so the line stays
+/// full while the player fills its buffer.
+const AHEAD_BYTES: u64 = 24 << 20;
+
+/// Segments being fetched ahead of the player.
+struct Ahead {
+    /// Asked for by the player next, if it goes on from here.
+    segments: std::ops::RangeInclusive<usize>,
+    job: AbortHandle,
+}
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        // The articles that have not begun to arrive go with it.
+        self.job.abort();
+    }
+}
+
+/// How the player goes through the film: the segment it asked for last and how many in a row before it.
+/// The longer the row, the more is fetched ahead: after a seek the next segment must not share the
+/// line with ten it may never want.
+#[derive(Default)]
+struct Row {
+    last: Option<usize>,
+    len: u32,
+}
+
+impl Row {
+    fn asked(&mut self, n: usize) -> u32 {
+        match self.last {
+            Some(last) if last == n => {}
+            Some(last) if last.checked_add(1) == Some(n) => self.len = self.len.saturating_add(1),
+            _ => self.len = 0,
+        }
+        self.last = Some(n);
+        self.len
+    }
+}
+
+/// Takes a segment's cell out of the list of builds with the last request that waits for it, also
+/// when that request is dropped (the viewer sought elsewhere, which hls.js answers by hanging up).
+struct Building<'a> {
+    session: &'a Session,
+    key: &'a str,
+    cell: SegmentCell,
+}
+
+impl<'a> Building<'a> {
+    fn join(session: &'a Session, key: &'a str) -> Self {
+        let cell = Arc::clone(lock(&session.building).entry(key.to_owned()).or_default());
+        Building { session, key, cell }
+    }
+}
+
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        let mut building = lock(&self.session.building);
+        // The list's own and this one: nobody else waits. Counted under the lock `join` takes.
+        let mine = building.get(self.key).is_some_and(|c| Arc::ptr_eq(c, &self.cell));
+        if mine && (self.cell.initialized() || Arc::strong_count(&self.cell) <= 2) {
+            building.remove(self.key);
+        }
+    }
+}
+
 pub struct Session {
     pub id: String,
     owner: String,
@@ -287,6 +357,9 @@ pub struct Session {
     phase: Mutex<Phase>,
     cache: ByteLru<Vec<u8>>,
     building: Mutex<HashMap<String, SegmentCell>>,
+    /// What is fetched ahead of the player.
+    ahead: Mutex<Vec<Ahead>>,
+    row: Mutex<Row>,
     worker: Mutex<Option<AbortHandle>>,
     pub served: AtomicU64,
     pub build_failures: AtomicU64,
@@ -328,6 +401,8 @@ pub struct Session {
     typed: AtomicU32,
     /// Seek previews handed out.
     previews: AtomicU64,
+    /// The place the player will start at was looked at ([`Session::expect_at`]).
+    expected: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1102,12 +1177,23 @@ impl Session {
         if n >= r.stream.segment_count() || audio.is_some_and(|a| a >= r.stream.audio().len()) {
             return Some(Err(SegmentError::Missing));
         }
+        // The player is somewhere else now: what was fetched for the old place gives way.
+        lock(&self.ahead).retain(|a| a.segments.contains(&n));
+        let row = lock(&self.row).asked(n);
         let key = format!("{n}/{}", audio.map_or(-1, |a| a as i64));
-        if let Some(hit) = self.cache.get(&key) {
+        let hit = self.cache.get(&key);
+        // After a seek the line belongs to the segment the viewer waits for, and to the next, until each
+        // is there; from then on the player has some seconds in hand.
+        let filling = row > 1 || hit.is_some();
+        if filling {
+            self.fetch_ahead(&r, n, row);
+        }
+        if let Some(hit) = hit {
             return Some(Ok(hit));
         }
-        let cell = Arc::clone(lock(&self.building).entry(key.clone()).or_default());
-        let built = cell
+        let building = Building::join(self, &key);
+        let built = building
+            .cell
             .get_or_init(|| async {
                 let began = Instant::now();
                 let Ok(_permit) = BUILDS.acquire().await else { return Err(()) };
@@ -1129,9 +1215,69 @@ impl Session {
             })
             .await
             .clone();
-        lock(&self.building).remove(&key);
+        drop(building);
+        if !filling && built.is_ok() {
+            self.fetch_ahead(&r, n, row);
+        }
         Some(built.map_err(|()| SegmentError::Failed))
     }
+
+    /// Fetches what follows segment `n`, which the player has now: it asks for the next one at once
+    /// while it fills its buffer. One segment after a seek, twice as many with each one in a `row`. Only
+    /// the articles are fetched; the segment is built when asked for.
+    fn fetch_ahead(&self, r: &Arc<Ready>, n: usize, row: u32) {
+        let most = n.saturating_add(1usize.checked_shl(row.min(16)).unwrap_or(1));
+        let mut to = n;
+        let mut bytes = 0u64;
+        while let Some((_, len)) = r.stream.span(to.saturating_add(1)).filter(|_| to < most) {
+            bytes = bytes.saturating_add(len);
+            if to > n && bytes > AHEAD_BYTES {
+                break;
+            }
+            to = to.saturating_add(1);
+        }
+        let mut ahead = lock(&self.ahead);
+        if to == n || self.ended.load(Ordering::Relaxed) {
+            return;
+        }
+        let before = std::mem::take(&mut *ahead);
+        ahead.push(warm_segments(r, n.saturating_add(1), to, before));
+    }
+
+    /// Whether the player has not asked for anything yet, and nobody has said where it will start.
+    pub fn start_unknown(&self) -> bool {
+        !self.expected.load(Ordering::Relaxed) && self.served.load(Ordering::Relaxed) == 0
+    }
+
+    /// The player will probably start at `at_ms`: fetches the segment there before it asks. Once per
+    /// stream, and only until it has asked for something.
+    pub fn expect_at(&self, at_ms: u64) {
+        let Some(r) = self.ready().filter(|_| self.start_unknown()) else { return };
+        self.expected.store(true, Ordering::Relaxed);
+        let mut start = 0u64;
+        let at = (0..r.stream.segment_count()).find(|n| {
+            start = start.saturating_add(r.stream.segment_ms(*n).unwrap_or(0));
+            at_ms < start
+        });
+        if let Some(n) = at {
+            lock(&self.ahead).push(warm_segments(&r, n, n, Vec::new()));
+        }
+    }
+}
+
+/// Fetches the articles of segments `from..=to` behind the player's own reads. `before` is what this
+/// replaces: it is let go once the new job has joined what they share.
+fn warm_segments(r: &Arc<Ready>, from: usize, to: usize, before: Vec<Ahead>) -> Ahead {
+    let stream = Arc::clone(&r.stream);
+    let work = aside(async move {
+        let mut warm = std::pin::pin!(stream.warm(from, to));
+        let done = std::future::poll_fn(|cx| std::task::Poll::Ready(warm.as_mut().poll(cx).is_ready())).await;
+        drop(before);
+        if !done {
+            warm.await;
+        }
+    });
+    Ahead { segments: from..=to, job: tokio::spawn(crate::panics::catch_async(work)).abort_handle() }
 }
 
 /// Whether a seek preview is offered (§44): the file must be readable at any place without
@@ -1448,6 +1594,8 @@ impl<D: Dialer> Sessions<D> {
             phase: Mutex::new(Phase::FetchingNzb),
             cache: ByteLru::new(self.limits().segment_cache),
             building: Mutex::new(HashMap::new()),
+            ahead: Mutex::new(Vec::new()),
+            row: Mutex::default(),
             worker: Mutex::new(None),
             served: AtomicU64::new(0),
             build_failures: AtomicU64::new(0),
@@ -1474,6 +1622,7 @@ impl<D: Dialer> Sessions<D> {
             locked: Mutex::new(None),
             typed: AtomicU32::new(0),
             previews: AtomicU64::new(0),
+            expected: AtomicBool::new(false),
         });
         map.insert(session.id.clone(), Arc::clone(&session));
         drop(map);
@@ -1599,7 +1748,8 @@ impl<D: Dialer> Sessions<D> {
         self.len() == 0
     }
 
-    /// Runs [`Self::reap`] every 15 seconds for as long as the registry lives.
+    /// Runs [`Self::reap`] every 15 seconds for as long as the registry lives, and closes idle
+    /// connections.
     pub fn spawn_reaper(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
@@ -1608,6 +1758,7 @@ impl<D: Dialer> Sessions<D> {
                 tick.tick().await;
                 let Some(me) = weak.upgrade() else { return };
                 me.reap();
+                me.fetcher.reap();
             }
         });
     }
@@ -1733,6 +1884,8 @@ impl<D: Dialer> Sessions<D> {
         }
         s.cache.clear();
         lock(&s.building).clear();
+        lock(&s.ahead).clear();
+        s.expected.store(false, Ordering::Relaxed);
         *lock(&s.file) = None;
         *lock(&s.recall) = None;
         Ok(())
@@ -1791,6 +1944,7 @@ fn stop(s: &Session) {
         h.abort();
     }
     s.ended.store(true, Ordering::Relaxed);
+    lock(&s.ahead).clear();
     s.cache.clear();
     *lock(&s.source) = None;
     *lock(&s.recall) = None;
@@ -1896,6 +2050,9 @@ async fn attempt<D: Dialer>(
 fn finish_check<D: Dialer>(s: &Arc<Session>, fetcher: &Arc<Fetcher<D>>, layouts: Vec<FileLayout>, ready: &Arc<Ready>) {
     let (session, fetcher, ready) = (Arc::clone(s), Arc::clone(fetcher), Arc::clone(ready));
     let job = tokio::spawn(crate::panics::catch_async(async move {
+        // The first seconds belong to the first picture, and a line that is filling the player's buffer
+        // would be measured as slow.
+        tokio::time::sleep(CHECK_AFTER).await;
         let targets: Vec<Target<'_>> = layouts.iter().map(|layout| Target { layout }).collect();
         let mut full = health::check_with(&fetcher, &targets, &Progress::default()).await;
         if full.verdict == Verdict::Failed {
@@ -1943,17 +2100,35 @@ async fn open_release<D: Dialer>(
     *lock(&s.release_summary) = Some(summary);
     s.set(Phase::Checking);
     let targets: Vec<Target<'_>> = release.media_files.iter().map(|m| Target { layout: &m.layout }).collect();
-    let quick = match recall.is_remembered() {
-        true => health::still_there(fetcher, &targets, &s.progress).await,
-        false => None,
+    let file_bytes = release.media.len();
+    let taped = Arc::new(Taped::new(Arc::clone(&release.media), Arc::clone(&recall.media)));
+    let media: Arc<dyn ReadAt> = Arc::new(Counted::new(taped, Arc::clone(&s.progress)));
+    let look = async {
+        let quick = match recall.is_remembered() {
+            true => health::still_there(fetcher, &targets, &s.progress).await,
+            false => None,
+        };
+        match quick {
+            Some(sampled) => {
+                let mbps = recall.mbps();
+                (Health { verdict: Verdict::Ok, missing: 0, sampled, mbps, reasons: Vec::new() }, true)
+            }
+            // A release not played before is looked at, not checked through: the rest of the sample and
+            // the speed test run beside the stream (below), not in front of it.
+            None => (health::first_look(fetcher, &targets, &s.progress).await, false),
+        }
     };
-    let health = match quick {
-        Some(sampled) => Health { verdict: Verdict::Ok, missing: 0, sampled, mbps: recall.mbps(), reasons: Vec::new() },
-        // A release not played before is looked at, not checked through: the rest of the sample and
-        // the speed test run beside the stream (below), not in front of it.
-        None => health::first_look(fetcher, &targets, &s.progress).await,
+    // The index is read while the providers answer for the articles: neither needs the other, and a
+    // release that fails the check costs the few articles that were read of it.
+    let opening = Box::pin(Stream::open_with(media, opts));
+    let (health, quick, opening) = match futures_util::future::select(Box::pin(look), opening).await {
+        Either::Left(((health, quick), opening)) => (health, quick, Either::Left(opening)),
+        Either::Right((opened, look)) => {
+            let (health, quick) = look.await;
+            (health, quick, Either::Right(opened))
+        }
     };
-    let late = quick.is_none() && health.verdict != Verdict::Failed;
+    let late = !quick && health.verdict != Verdict::Failed;
     *lock(&s.health_summary) = Some(HealthSummary::of(&health));
     if health.verdict == Verdict::Failed {
         tracing::info!(session = %s.id, missing = health.missing, sampled = health.sampled, reasons = ?health.reasons, "release failed the health check");
@@ -1970,10 +2145,11 @@ async fn open_release<D: Dialer>(
     }
     s.progress.enter(Stage::Index, 0);
     s.set(Phase::Opening);
-    let file_bytes = release.media.len();
-    let taped = Arc::new(Taped::new(Arc::clone(&release.media), Arc::clone(&recall.media)));
-    let media: Arc<dyn ReadAt> = Arc::new(Counted::new(taped, Arc::clone(&s.progress)));
-    match Stream::open_with(media, opts).await {
+    let opened = match opening {
+        Either::Left(running) => running.await,
+        Either::Right(opened) => opened,
+    };
+    match opened {
         Ok(stream) => {
             recall.media.seal();
             // Zeros standing in for a lost article must not become the film's index.
@@ -1999,6 +2175,8 @@ async fn open_release<D: Dialer>(
                 side,
                 chapters,
             });
+            // The player asks for the first segment next, wherever it goes from there.
+            lock(&s.ahead).push(warm_segments(&ready, 0, 0, Vec::new()));
             s.set(Phase::Ready(Arc::clone(&ready)));
             if late {
                 finish_check(s, fetcher, layouts, &ready);
@@ -2126,6 +2304,55 @@ mod tests {
         assert_eq!(s.served.load(Ordering::Relaxed), 1);
         assert!(s.segment(7, Some(0)).await.unwrap().is_err());
         assert!(s.segment(0, Some(9)).await.unwrap().is_err());
+    }
+
+    #[test]
+    fn a_row_grows_with_every_next_segment_and_ends_with_a_seek() {
+        let mut row = Row::default();
+        let lens: Vec<u32> = [0, 1, 2, 2, 3, 9, 10, 4, 5].into_iter().map(|n| row.asked(n)).collect();
+        assert_eq!(lens, [0, 1, 2, 2, 3, 0, 1, 0, 1]);
+    }
+
+    #[tokio::test]
+    async fn a_segment_nobody_waits_for_any_more_is_no_longer_being_built() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("alice", 1, "rel-1", async move { Ok(nzb) }).unwrap();
+        assert_eq!(wait_ready(&s).await.phase, "ready");
+        let building = || lock(&s.building).len();
+        // Building waits for its turn; the viewer seeks away meanwhile, which hls.js says by hanging up.
+        let turns = BUILDS.acquire_many(3).await.unwrap();
+        let mut one = Box::pin(s.segment(1, Some(0)));
+        let mut two = Box::pin(s.segment(1, Some(0)));
+        for f in [&mut one, &mut two] {
+            assert!(tokio::time::timeout(Duration::from_millis(5), f).await.is_err());
+        }
+        assert_eq!(building(), 1, "both wait for the same build");
+        drop(one);
+        assert_eq!(building(), 1, "one still waits");
+        drop(two);
+        assert_eq!(building(), 0);
+        drop(turns);
+        assert!(s.segment(1, Some(0)).await.unwrap().is_ok());
+        assert_eq!(building(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_next_segment_is_on_its_way_before_the_player_asks() {
+        let (srv, sessions) = rig(Limits::default());
+        let nzb = film_nzb(&srv, "f-");
+        let s = sessions.create("alice", 1, "rel-1", async move { Ok(nzb) }).unwrap();
+        wait_checked(&s).await;
+        let r = s.ready().unwrap();
+        let (off, len) = r.stream.span(1).unwrap();
+        s.segment(0, Some(0)).await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let bodies = || srv.stats.bodies.load(Ordering::SeqCst);
+        let before = bodies();
+        let mut film = vec![0u8; len as usize];
+        r.media.read_at(off, &mut film).await.unwrap();
+        s.segment(1, Some(0)).await.unwrap().unwrap();
+        assert_eq!(bodies(), before, "nothing of it was left to fetch");
     }
 
     /// Plays `nzb`, keeps what the start learned, and plays it again from that record.

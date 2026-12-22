@@ -181,6 +181,28 @@ describe("preparing and failing", () => {
     expect(await player()).toBeTruthy();
   });
 
+  it("asks often in the first seconds, so a ready stream is not left waiting, then less", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let elapsed = 100;
+    const { api } = setup(() => ({
+      ...info("probing"),
+      progress: progress({ elapsed_ms: elapsed }),
+    }));
+    const polls = () => api.find("GET", "/stream/s1").length;
+    const during = async (ms: number) => {
+      const before = polls();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+      return polls() - before;
+    };
+    await screen.findByRole("list", { name: "Getting the stream ready" });
+    expect(await during(1_500)).toBeGreaterThanOrEqual(6);
+    elapsed = 20_000;
+    await during(500);
+    expect(await during(3_000)).toBeLessThanOrEqual(7);
+  });
+
   it("shows the server's failure text and a way back, nothing else", async () => {
     setup(
       info("failed", undefined, {
@@ -966,6 +988,41 @@ describe("the files of a release", () => {
   });
 });
 
+describe("what is fetched for the player before it asks", () => {
+  const kept = () =>
+    [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="preload"][as="fetch"]')]
+      .map((l) => l.getAttribute("href")?.replace(/^.*\/stream\//, "") ?? "")
+      .filter((href) => href.startsWith("pre"));
+  const film = (id: string) => ({ ...info("ready", ready()), id });
+
+  it("is the playlists, the init and the first segment of the chosen sound", async () => {
+    setup(film("pre1"), yes, "/watch/pre1");
+    await player();
+    expect(kept()).toEqual([
+      "pre1/master.m3u8?audio=0",
+      "pre1/index.m3u8?audio=0",
+      "pre1/init.mp4?audio=0",
+      "pre1/seg/0.m4s?audio=0",
+    ]);
+  });
+
+  it("is nothing while the page asks where to go on, and no first segment for a later place", async () => {
+    const user = userEvent.setup();
+    savePosition("opaque", 1_000, 7_200, Date.now());
+    setup(film("pre2"), yes, "/watch/pre2");
+    const resume = await screen.findByRole("button", { name: /Resume at/ });
+    // Another file of the release would play under the same addresses.
+    expect(kept().filter((href) => href.startsWith("pre2"))).toEqual([]);
+    await user.click(resume);
+    await player();
+    expect(kept().filter((href) => href.startsWith("pre2"))).toEqual([
+      "pre2/master.m3u8?audio=0",
+      "pre2/index.m3u8?audio=0",
+      "pre2/init.mp4?audio=0",
+    ]);
+  });
+});
+
 describe("the library's own address", () => {
   const libraryPage = (start: Parameters<typeof mockApi>[0][string]) => {
     const api = mockApi({
@@ -985,6 +1042,26 @@ describe("the library's own address", () => {
     const { api } = libraryPage({ status: 200, body: info("probing") });
     expect(await screen.findByRole("list", { name: "Getting the stream ready" })).toBeTruthy();
     expect(api.find("POST", "/nzb-library/7/stream")).toHaveLength(1);
+  });
+
+  it("shows the steps from the start's own answer, without asking again first", async () => {
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    const api = mockApi({
+      "POST /nzb-library/{id}/stream": { status: 200, body: info("probing") },
+      "GET /stream/{id}": async () => {
+        await held;
+        return { status: 200, body: info("probing") };
+      },
+      "DELETE /stream/{id}": { status: 204 },
+    });
+    renderPage(<LibraryWatchPage supported={yes} />, {
+      path: "/watch/library/7",
+      route: "/watch/library/:entry",
+    });
+    expect(await screen.findByRole("list", { name: "Getting the stream ready" })).toBeTruthy();
+    expect(api.find("POST", "/nzb-library/7/stream")).toHaveLength(1);
+    answer();
   });
 
   it("says why it could not start and offers the way back", async () => {

@@ -296,6 +296,11 @@ pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, Ap
     if let Some(ready) = &mut info.ready {
         let (item, release) = resume_keys(st, &ready.release_name);
         adopt_once(st, s.owner(), &release, &item).await;
+        // Where the viewer stopped is where most go on: it is fetched while the page asks them.
+        if s.start_unknown() {
+            let place = crate::db::positions::get(&st.db, s.owner(), &item).await?;
+            s.expect_at(place.and_then(|p| u64::try_from(p.seconds).ok()).unwrap_or(0).saturating_mul(1000));
+        }
         ready.resume_key = item;
         ready.copy_key = release;
     }

@@ -24,8 +24,8 @@ use crate::usenet::fetch::{FetchError, Fetcher};
 use crate::usenet::nzb::{Nzb, NzbFile, Password};
 use crate::usenet::pool::{Dialer, Priority};
 
-/// Files probed at once.
-const PROBE_PARALLEL: usize = 16;
+/// Files probed at once, and archive volumes whose headers are read at once.
+const PROBE_PARALLEL: usize = 32;
 /// Files named like this cannot be media or archives, so their first article is not worth fetching
 /// (docs/specs/streaming.md §16).
 const SKIPPED_EXTENSIONS: &[&str] =
@@ -890,11 +890,40 @@ async fn from_rar<'a, D: Dialer>(
     let ring = KeyRing::new(passwords);
     let mut volumes: Vec<(&Probed<D>, Volume)> = Vec::with_capacity(ordered.len());
     let mut files = 0usize;
-    for p in ordered {
-        match rar::read_volume_with(p.file.as_ref(), &ring).await {
+    // The first volume alone: it settles the password, and an archive that cannot be opened is
+    // refused for the price of one. The others at once: each one's last block is in its last
+    // article, so one after another they would cost a round trip and an article's time each.
+    let (first, rest) = ordered.split_at(ordered.len().min(1));
+    for p in std::iter::once(first).chain(rest.chunks(PROBE_PARALLEL)) {
+        let read = join_all(p.iter().map(|p| read_counted(p, &ring, progress))).await;
+        volumes_of(p, read, &mut volumes, &mut files)?;
+    }
+    // RAR5 records volume numbers (the first volume has none): they beat any naming.
+    if volumes.iter().any(|(_, v)| v.number.is_some()) {
+        volumes.sort_by_key(|(p, v)| (v.number.unwrap_or(0), p.nzb_index));
+    }
+    unpacked_of(volumes, ring, progress).await
+}
+
+/// The headers of volume `p`, counted as one step.
+async fn read_counted<D: Dialer>(p: &Probed<D>, ring: &Arc<KeyRing>, progress: &Progress) -> Result<Volume, RarError> {
+    let read = rar::read_volume_with(p.file.as_ref(), ring).await;
+    progress.advance();
+    read
+}
+
+/// Adds the volumes that were `read` of `probed`, or says why the release cannot be opened.
+fn volumes_of<'a, D: Dialer>(
+    probed: &[&'a Probed<D>],
+    read: Vec<Result<Volume, RarError>>,
+    volumes: &mut Vec<(&'a Probed<D>, Volume)>,
+    files: &mut usize,
+) -> Result<(), ReleaseError> {
+    for (p, read) in probed.iter().zip(read) {
+        match read {
             Ok(v) => {
-                files = files.saturating_add(v.files.len());
-                if files > MAX_RAR_FILES {
+                *files = files.saturating_add(v.files.len());
+                if *files > MAX_RAR_FILES {
                     return Err(ReleaseError::Unsupported("a RAR release with this many files".into()));
                 }
                 volumes.push((p, v));
@@ -911,12 +940,16 @@ async fn from_rar<'a, D: Dialer>(
             }
             Err(e) => return Err(ReleaseError::Incomplete(format!("a RAR volume cannot be read ({e})"))),
         }
-        progress.advance();
     }
-    // RAR5 records volume numbers (the first volume has none): they beat any naming.
-    if volumes.iter().any(|(_, v)| v.number.is_some()) {
-        volumes.sort_by_key(|(p, v)| (v.number.unwrap_or(0), p.nzb_index));
-    }
+    Ok(())
+}
+
+/// What the volumes of a set, in order, hold together.
+async fn unpacked_of<'a, D: Dialer>(
+    volumes: Vec<(&'a Probed<D>, Volume)>,
+    ring: Arc<KeyRing>,
+    progress: &Progress,
+) -> Result<Unpacked<'a, D>, ReleaseError> {
     let headers: Vec<Volume> = volumes.iter().map(|(_, v)| v.clone()).collect();
     let mut inner = rar::assemble(&headers).map_err(rar_error)?;
     let truncated = inner.len() > MAX_RAR_PROBED;
@@ -967,6 +1000,21 @@ mod tests {
         assert_eq!(shown_name("\\Dir\\sub/file.txt"), "Dir/sub/file.txt");
         assert_eq!(shown_name("/a\u{202e}b\0c\n.txt"), "abc.txt");
         assert_eq!(shown_name(&"x".repeat(5000)).len(), MAX_NAME_SHOWN);
+    }
+
+    /// Read one after another, the volumes took nearly all of a start's time.
+    #[tokio::test]
+    async fn volumes_are_read_at_once_and_only_as_far_as_they_say_something() {
+        let s = MockServer::new();
+        let film = fake_mkv(90_000);
+        let names: Vec<String> = (1..=9).map(|n| format!("f.part{n}.rar")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        // Five articles in each volume.
+        let files = rar_release(&s, &film, &names, 2100);
+        let bodies = || s.stats.bodies.load(std::sync::atomic::Ordering::SeqCst);
+        let r = assemble(&Nzb::new(files), &fetcher(&s), 8).await.unwrap();
+        assert_eq!(bodies(), 10, "the first article of each volume, and the end block of the last");
+        assert_eq!((r.media_files.len(), read_all(&r).await == film), (9, true));
     }
 
     #[test]

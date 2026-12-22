@@ -47,7 +47,7 @@ pub struct Part {
 
 /// Decodes one article body.
 pub fn decode(body: &[u8]) -> Result<Part, YencError> {
-    let mut lines = body.split(|&b| b == b'\n').map(strip_cr);
+    let mut lines = lines(body).map(strip_cr);
 
     let begin_line = lines.by_ref().find_map(|l| keyword(l, b"=ybegin ")).ok_or(YencError::NoBegin)?;
     let hdr = Params::parse(begin_line);
@@ -130,12 +130,32 @@ pub fn decode(body: &[u8]) -> Result<Part, YencError> {
 }
 
 fn decode_line(line: &[u8], out: &mut Vec<u8>) -> Result<(), YencError> {
-    let mut it = line.iter();
-    while let Some(&b) = it.next() {
-        let v = if b == b'=' { it.next().ok_or(YencError::BadEscape)?.wrapping_sub(64) } else { b };
-        out.push(v.wrapping_sub(42));
+    let mut rest = line;
+    // One byte in sixty is escaped: what lies between is shifted in one go.
+    while let Some(at) = memchr::memchr(b'=', rest) {
+        let (plain, escaped) = rest.split_at(at);
+        out.extend(plain.iter().map(|b| b.wrapping_sub(42)));
+        let v = escaped.get(1).ok_or(YencError::BadEscape)?;
+        out.push(v.wrapping_sub(64).wrapping_sub(42));
+        rest = escaped.get(2..).unwrap_or_default();
     }
+    out.extend(rest.iter().map(|b| b.wrapping_sub(42)));
     Ok(())
+}
+
+/// The lines of an article body, without their ends.
+fn lines(body: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = Some(body);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        match memchr::memchr(b'\n', text) {
+            Some(at) => {
+                rest = text.get(at.saturating_add(1)..);
+                text.get(..at)
+            }
+            None => rest.take(),
+        }
+    })
 }
 
 fn strip_cr(line: &[u8]) -> &[u8] {

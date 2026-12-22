@@ -1,17 +1,20 @@
 /** Data and lifecycle of one stream session (docs/specs/streaming.md §12). */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError, baseUrl, isTransient, unwrap, type Schemas } from "../../api/client";
 import { STUCK_MS } from "./steps";
+import { loadPlayer, streamKey } from "./start";
 
+export { streamKey };
 export type StreamInfo = Schemas["StreamInfo"];
 
-export const streamKey = (id: string) => ["stream", id] as const;
-
 /**
- * While preparing every 500 ms, every second until the first picture so its steps move, then every
- * 5 s (which also keeps the server's idle reaper away).
+ * While preparing every 150 ms at first (most streams are ready within a second or two, and the
+ * viewer waits for the answer that says so), then every 500 ms; every second until the first picture
+ * so its steps move, then every 5 s (which also keeps the server's idle reaper away).
  */
+export const EARLY_MS = 150;
+export const EARLY_FOR_MS = 5_000;
 export const PREPARING_MS = 500;
 export const STARTING_MS = 1_000;
 export const PLAYING_MS = 5_000;
@@ -38,7 +41,10 @@ export function useStream(id: string, playing = false) {
       if (phase === "failed") return q.state.data?.unlockable ? PLAYING_MS : false;
       // A list of files may stay open for hours: asking keeps the reaper away.
       if (phase === "browse") return PLAYING_MS;
-      if (phase !== "ready") return PREPARING_MS;
+      if (phase !== "ready") {
+        const elapsed = q.state.data?.progress.elapsed_ms ?? 0;
+        return elapsed < EARLY_FOR_MS ? EARLY_MS : PREPARING_MS;
+      }
       // A screen with no player yet (a resume question, a browser that cannot play it) may stay open
       // for hours: once nothing is being built and nothing moves, the steps have nothing to show.
       const p = q.state.data?.progress;
@@ -105,4 +111,72 @@ export function useStopOnLeave(id: string) {
       );
     };
   }, [id]);
+}
+
+export type PlayerType = typeof import("./Player").Player;
+
+let player: PlayerType | null = null;
+
+/**
+ * The player once its code is there, `null` until then. Not `React.lazy`: what a lazy component holds is
+ * mounted in a render React may throw away and begin again whenever the page changes meanwhile, and
+ * Video.js starts loading while it renders, so every attempt left an engine behind and fetched the
+ * playlist anew.
+ */
+export function usePlayerCode(): PlayerType | null {
+  const [code, setCode] = useState<PlayerType | null>(() => player);
+  const [failed, setFailed] = useState<{ error: unknown } | null>(null);
+  useEffect(() => {
+    if (code) return;
+    let gone = false;
+    loadPlayer().then(
+      (m) => {
+        player = m.Player;
+        if (!gone) setCode(() => m.Player);
+      },
+      (error: unknown) => {
+        if (!gone) setFailed({ error });
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [code]);
+  // For the page's error boundary, as a chunk that does not load is anywhere else.
+  if (failed) throw failed.error;
+  return code;
+}
+
+/** A media address of a stream, as hls.js puts it together from the playlists. */
+export const mediaUrl = (id: string, file: string, audio: number | null) =>
+  `${baseUrl()}/api/v1/stream/${encodeURIComponent(id)}/${file}${audio === null ? "" : `?audio=${audio}`}`;
+
+/**
+ * Asks for what the player will ask for, all at once. By itself it goes one round trip after another:
+ * the master playlist, the media playlist it names, the init segment, the first segment. The browser
+ * hands the answers over when hls.js asks (same address, mode and credentials).
+ *
+ * Only for a player that starts now (`startAt` is known): another file of the release plays under the
+ * same addresses, and must not be handed an answer that was kept for this one.
+ */
+export function usePreloaded(
+  id: string,
+  audio: number | null | undefined,
+  startAt: number | undefined,
+) {
+  useEffect(() => {
+    if (audio === undefined || startAt === undefined) return;
+    // Where a film that is resumed begins is only in the playlist.
+    const first = startAt === 0 ? ["seg/0.m4s"] : [];
+    const links = ["master.m3u8", "index.m3u8", "init.mp4", ...first].map((file) => {
+      const link = document.createElement("link");
+      link.rel = "preload";
+      link.setAttribute("as", "fetch");
+      link.crossOrigin = "anonymous";
+      link.href = mediaUrl(id, file, audio);
+      return link;
+    });
+    document.head.append(...links);
+    return () => links.forEach((link) => link.remove());
+  }, [id, audio, startAt]);
 }

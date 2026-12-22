@@ -186,7 +186,22 @@ impl MultiLine {
     }
 
     pub fn feed(&mut self, data: &[u8]) -> Result<Fed, NntpError> {
-        for (i, &b) in data.iter().enumerate() {
+        let mut i = 0usize;
+        while let Some(&b) = data.get(i) {
+            // Inside a line only its end matters: the rest is taken as it is.
+            if matches!(self.state, State::Mid | State::Cr) || (matches!(self.state, State::LineStart) && b != b'.') {
+                let rest = data.get(i..).unwrap_or_default();
+                let len = memchr::memchr(b'\n', rest).map_or(rest.len(), |n| n.saturating_add(1));
+                let line = rest.get(..len).unwrap_or_default();
+                self.put_all(line)?;
+                self.state = match line.last() {
+                    Some(b'\n') => State::LineStart,
+                    Some(b'\r') => State::Cr,
+                    _ => State::Mid,
+                };
+                i = i.saturating_add(len);
+                continue;
+            }
             match (self.state, b) {
                 (State::Dot, b'\r') => self.state = State::DotCr,
                 (State::Dot, b'\n') => return Ok(Fed::Done(i.saturating_add(1))),
@@ -204,8 +219,18 @@ impl MultiLine {
                 (State::LineStart, b'.') => self.state = State::Dot,
                 _ => self.byte(b)?,
             }
+            i = i.saturating_add(1);
         }
         Ok(Fed::More)
+    }
+
+    /// [`Self::put`] for many bytes.
+    fn put_all(&mut self, bytes: &[u8]) -> Result<(), NntpError> {
+        if self.dropped == 0 && self.buf.len().saturating_add(bytes.len()) <= self.max {
+            self.buf.extend_from_slice(bytes);
+            return Ok(());
+        }
+        bytes.iter().try_for_each(|b| self.put(*b))
     }
 
     /// A byte that is data, with the line-tracking state update.

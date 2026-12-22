@@ -52,7 +52,7 @@ const showing = (page, text) => page.waitForFunction((want) => [...document.quer
   check(Math.abs(cue.start - 5) < 0.05 && Math.abs(cue.end - 8) < 0.05, "the cue sits at its time in the film", cue);
   check(s.t >= cue.start && s.t < cue.end, "the player is inside the cue", { t: s.t });
   check(cue.text === "English 5", "the styling of the file is gone from the text", cue.text);
-  await page.locator("video").screenshot({ path: "/shots/subs-1.png" });
+  await page.locator("video[playsinline]").screenshot({ path: "/shots/subs-1.png" });
   await page.screenshot({ path: "/shots/subs-page.png" });
 
   const before = (await (await ctx.request.get(`/api/v1/stream/${id}`)).json()).progress;

@@ -301,6 +301,16 @@ async fn main() {
     if let Some(ms) = std::env::var("DEMO_ARTICLE_MS").ok().and_then(|m| m.parse().ok()) {
         *news.body_delay.lock().unwrap() = std::time::Duration::from_millis(ms);
     }
+    // A distant provider: `DEMO_LINE=<round trip ms>,<kB/s per connection>,<kB/s in all>`.
+    if let Ok(line) = std::env::var("DEMO_LINE") {
+        let n: Vec<u64> = line.split(',').map(|v| v.trim().parse().expect("DEMO_LINE")).collect();
+        news.set_line(predatarr::usenet::mock::Line {
+            round_trip: std::time::Duration::from_millis(n[0]),
+            per_connection: n[1] * 1000,
+            shared: n[2] * 1000,
+            slow_one_in: 0,
+        });
+    }
     // Releases for the file browser (docs/specs/streaming.md §22): a shelf of a book, a picture and
     // files nobody opens, and two films to pick from.
     let shelf = post_files(

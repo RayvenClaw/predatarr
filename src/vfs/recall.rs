@@ -190,6 +190,14 @@ impl ReadAt for Taped {
             Ok(got)
         })
     }
+
+    fn warm(&self, off: u64, len: u64) -> BoxFuture<'_, ()> {
+        // What begins on the tape was read before in the same steps, so the reads end there too.
+        if self.tape.read(off, &mut [0u8]) {
+            return Box::pin(std::future::ready(()));
+        }
+        self.inner.warm(off, len)
+    }
 }
 
 /// A posted file as its first articles described it.
