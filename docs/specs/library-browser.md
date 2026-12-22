@@ -83,6 +83,29 @@ The Ctrl+K palette finds titles too: from two typed characters it asks `GET /lib
 offers the whole result in `/library?q=…` when more match. Enter on a fresh query stays on the same
 row however fast the answer comes; the highlight follows its row when the list changes.
 
+## 3a. Season comparison
+
+A season's episodes usually come from one source. The title page points out the file that does not
+match: a chip in the season's header ("2 episodes differ", readable while the season is closed) and a
+line under the episode saying what it has and what the rest has ("quality HDTV-720p instead of
+WEBDL-1080p"). It is a hint, not a finding: it changes no status and starts no hunt, because a file can
+differ and still meet its target.
+
+Compared are the quality, the release group and the set of audio languages, each on its own
+(`web/src/pages/library/season.ts`):
+
+- A value is *usual* when at least three quarters of the season's files share it, of at least four files
+  whose value is known. A mixed season has no usual value, so nothing in it is marked.
+- What the *arr does not know (no release group, quality `Unknown`, no media info, an untagged track) is
+  neither a difference nor counted.
+- Upper and lower case, the order of languages, repeated tracks and the two ISO 639-2 codes of one
+  language (`ger`, `deu`) are no difference.
+- A file that holds several episodes counts once; each of its episodes is marked.
+- Specials are not compared: they come from anywhere.
+
+The page already has every file, so the browser compares them and the API is unchanged. The size and the
+codecs are left out: they vary within one source, or change along with what is compared.
+
 ## 4. Image cache
 
 Covers are fetched from the *arr once per version and kept under
@@ -133,6 +156,7 @@ and the bit depth.
   movie is deleted with its file; covers fetched once and served from disk, versioned cache
   headers, stale files removed by the warm pass, refresh accepted.
 - `web/src/pages/library/Library.test.tsx`: the grid, filters in the address, the detail page.
+- `web/src/pages/library/season.test.ts`: the season comparison's rules.
 - `src/media/formats.rs`, `src/db/media.rs` (covering index plan), `tests/library_api.rs` (format counts
   per instance and in total, grouping of spellings, auth, 404) and
   `web/src/pages/library/FormatsCard.test.tsx`.

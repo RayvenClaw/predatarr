@@ -8,6 +8,8 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- A series' page in the Library points out episodes that differ from the rest of their season in
+  quality, release group or audio languages ([spec §3a](docs/specs/library-browser.md)).
 - Storage (Media → Storage): what fills the disks, by title, quality, target and instance, the size per
   hour of video, and which titles are far larger than others of their quality
   ([spec](docs/specs/storage.md)).

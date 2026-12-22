@@ -5,7 +5,14 @@ import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { LibraryPage } from "./LibraryPage";
 import { TitlePage } from "./TitlePage";
-import { progress, readFilters, type LibraryDetail, type LibraryEntry } from "./model";
+import {
+  progress,
+  readFilters,
+  type LibraryDetail,
+  type LibraryEntry,
+  type LibraryEpisode,
+  type LibraryFile,
+} from "./model";
 
 const entry = (over: Partial<LibraryEntry> = {}): LibraryEntry => ({
   id: 1,
@@ -420,6 +427,48 @@ describe("title page", () => {
     expect(screen.getByRole("link", { name: "Search releases" }).getAttribute("href")).toBe(
       "/indexers/search?q=Arrival+2016&kind=movie",
     );
+  });
+
+  it("points out the episode that differs from its season, also while the season is closed", async () => {
+    const base = detail();
+    const season = (number: number) =>
+      [1, 2, 3, 4].map((n) => ({
+        ...(base.episodes[0] as LibraryEpisode),
+        item_id: number * 100 + n,
+        arr_id: number * 100 + n,
+        season: number,
+        episode: n,
+        title: `S${number} part ${n}`,
+        file_id: number * 100 + n,
+      }));
+    const episodes = [...season(2), ...season(1), ...season(0)];
+    mockApi({
+      "GET /library/2": {
+        status: 200,
+        body: detail({
+          episodes,
+          // The fourth file of every season, the specials' too, is of another quality.
+          files: episodes.map((e) => ({
+            ...(base.files[0] as LibraryFile),
+            id: e.file_id,
+            season: e.season,
+            quality: e.episode === 4 ? "HDTV-720p" : "Bluray-1080p",
+          })),
+        }),
+      },
+    });
+    renderTitle();
+    const open = (await screen.findByText("Season 2")).closest("details") as HTMLElement;
+    expect(within(open).getByText("1 episode differs")).toBeTruthy();
+    const row = within(open).getByRole("button", { name: "S2 part 4" }).closest("tr");
+    const text = "Differs from the season: quality HDTV-720p instead of Bluray-1080p";
+    expect(row?.nextElementSibling?.textContent).toBe(text);
+    expect(within(open).getAllByText(/^Differs from/)).toHaveLength(1);
+    const closed = screen.getByText("Season 1").closest("details") as HTMLDetailsElement;
+    expect(closed.open).toBe(false);
+    expect(within(closed).getByText("1 episode differs")).toBeTruthy();
+    const specials = screen.getByText("Specials").closest("details") as HTMLElement;
+    expect(within(specials).queryByText("1 episode differs")).toBeNull();
   });
 
   it("builds a closed season's rows only once it is opened", async () => {

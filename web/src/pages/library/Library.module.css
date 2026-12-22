@@ -415,6 +415,22 @@
   font-weight: 550;
 }
 
+/* The note belongs to the row above it, and wraps in the width the columns already have. */
+.episodes tr:has(+ .differsRow) td {
+  border-bottom: 0;
+}
+
+.differsRow td {
+  padding-top: 0;
+}
+
+.differs {
+  contain: inline-size;
+  color: var(--warn);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+
 .missingText {
   color: var(--danger);
 }
@@ -441,6 +457,10 @@
 
 /* A phone keeps number, title, file and finding; the rest is in the file's details. */
 @media (max-width: 639px) {
+  .season table.episodes {
+    min-width: 0;
+  }
+
   .episodes th:nth-child(3),
   .episodes td:nth-child(3),
   .episodes th:nth-child(5),

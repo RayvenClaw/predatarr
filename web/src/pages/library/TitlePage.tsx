@@ -6,6 +6,7 @@ import {
   Button,
   buttonClass,
   Card,
+  Chip,
   EmptyState,
   ErrorState,
   ErrorText,
@@ -43,6 +44,7 @@ import {
   type LibraryEpisode,
   type LibraryFile,
 } from "./model";
+import { differenceText, seasonDifferences, type Difference } from "./season";
 import { DubsPanel } from "./DubsPanel";
 import { GroupHuntButton } from "../findings/GroupHunt";
 import { skippedText, useItemAction } from "../findings/actions";
@@ -137,10 +139,12 @@ function FileFacts({ f }: { f: LibraryFile }) {
 function EpisodeRow({
   e,
   file,
+  differs,
   now,
 }: {
   e: LibraryEpisode;
   file: LibraryFile | undefined;
+  differs: Difference[] | undefined;
   now: number;
 }) {
   const [open, setOpen] = useState(false);
@@ -180,6 +184,14 @@ function EpisodeRow({
           <FindingChip status={e.status} itemId={e.item_id} />
         </td>
       </tr>
+      {differs && (
+        <tr className={s.differsRow}>
+          <td />
+          <td colSpan={5}>
+            <div className={s.differs}>Differs from the season: {differenceText(differs)}</div>
+          </td>
+        </tr>
+      )}
       {open && file && (
         <tr className={s.fileRow}>
           <td />
@@ -297,6 +309,9 @@ function Seasons({ d }: { d: LibraryDetail }) {
           0,
         );
         const title = number === 0 ? "Specials" : `Season ${number}`;
+        // Specials come from anywhere: nothing is usual among them.
+        const differences = number === 0 ? null : seasonDifferences(episodes, files);
+        const odd = episodes.filter((e) => e.file_id != null && differences?.has(e.file_id)).length;
         const wanted =
           info?.episode_count ??
           episodes.filter((e) => e.monitored && e.air_date != null && e.air_date <= now).length;
@@ -317,6 +332,14 @@ function Seasons({ d }: { d: LibraryDetail }) {
                   {p.text}
                   {size > 0 && ` · ${formatBytes(size)}`}
                   {info && !info.monitored && " · unmonitored"}
+                  {odd > 0 && (
+                    <>
+                      {" "}
+                      <Chip tone="warn" icon="!">
+                        {plural(odd, "episode differs", "episodes differ")}
+                      </Chip>
+                    </>
+                  )}
                 </span>
                 <span className={cx(s.bar, s.seasonBar, s[`bar-${p.tone}`])} aria-hidden="true">
                   <span style={{ width: `${Math.round(p.share * 100)}%` }} />
@@ -354,6 +377,7 @@ function Seasons({ d }: { d: LibraryDetail }) {
                           key={e.arr_id}
                           e={e}
                           file={e.file_id != null ? files.get(e.file_id) : undefined}
+                          differs={e.file_id != null ? differences?.get(e.file_id) : undefined}
                           now={now}
                         />
                       ))}
