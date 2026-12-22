@@ -13,7 +13,7 @@
 //! `Shinbun`). A release that carries one of the names whole anywhere in its title part belongs
 //! too: uploaders put their own word before the name. Anything unclear belongs.
 
-use super::index::{ends_title, is_boundary};
+use super::index::{ends_title, is_boundary, release_year};
 use super::normalize::{self, Scratch};
 
 /// What a release's name says about the searched item.
@@ -78,6 +78,35 @@ impl ItemNames {
         self.forms.is_empty()
     }
 
+    /// Whether `release` is surely not this **movie**, whatever name or id it comes with: it is a
+    /// season or an episode of a series, or it gives a year and none it gives is the movie's
+    /// (`year`, one more or less). A year that is part of one of the movie's names says nothing
+    /// (`Blade.Runner.2049`). A release titled exactly like the movie may be up to three years
+    /// off: a festival's year and the release's differ, and remakes are further apart.
+    pub fn other_film(&self, release: &str, year: Option<i32>, sc: &mut Scratch) -> bool {
+        normalize::tokenize(strip_tags(release), sc);
+        let tokens: Vec<&str> = (0..sc.len()).map(|i| sc.token(i)).collect();
+        let named = |t: &str| self.forms.iter().any(|f| f.tokens.iter().any(|n| n == t));
+        let hard = |i: usize| release_year(tokens[i]).is_none() && ends_title(tokens[i], tokens.get(i + 1).copied());
+        // Where the title ends for good: the first marker that is no year (a number may be a part's).
+        let end = (1..tokens.len()).find(|&i| hard(i)).unwrap_or(tokens.len());
+        if tokens.get(end).is_some_and(|t| is_season(t) && !named(t)) {
+            return true;
+        }
+        let Some(year) = year else { return false };
+        // Years before that marker, and a few tags on (`Title.German.AC3.1995.DVDRip`).
+        let years: Vec<(usize, i32)> = (0..tokens.len().min(end + YEAR_WITHIN))
+            .filter(|&i| !named(tokens[i]))
+            .filter_map(|i| release_year(tokens[i]).map(|y| (i, y)))
+            .collect();
+        let Some(off) = years.iter().map(|(_, y)| (y - year).abs()).min() else { return false };
+        if off <= 1 {
+            return false;
+        }
+        let title = without_article(&tokens[..years[0].0.min(end)]);
+        off > 3 || !self.forms.iter().any(|f| f.compact == compact(title))
+    }
+
     /// Whether `release` names this item. `sc` is reused between calls.
     pub fn judge(&self, release: &str, sc: &mut Scratch) -> Belongs {
         if self.forms.is_empty() {
@@ -117,6 +146,22 @@ impl ItemNames {
             Belongs::No
         }
     }
+}
+
+/// How many tokens from the end of a title on are searched for its year.
+const YEAR_WITHIN: usize = 5;
+
+/// A season or episode marker: `s01`, `s01e02`, `s01e02e03`.
+fn is_season(t: &str) -> bool {
+    t.starts_with('s') && t.as_bytes().get(1).is_some_and(u8::is_ascii_digit) && t.len() >= 3 && is_boundary(t)
+}
+
+/// Whether a movie's release is a disc of extras and not the film: `Title.2019.Extras.1080p…`,
+/// `Title.2023.BONUS.COMPLETE.BLURAY`. The word must follow the year at once: a film with its
+/// extras (`…REMUX.WITH.EXTRAS`) is the film, and `The.Extras.2011` is a title.
+pub fn is_bonus_disc(release: &str, sc: &mut Scratch) -> bool {
+    normalize::tokenize(strip_tags(release), sc);
+    (2..sc.len()).any(|i| release_year(sc.token(i - 1)).is_some() && matches!(sc.token(i), "extras" | "bonus"))
 }
 
 /// Leading `[group]`, `(…)`, `{…}`, `【…】` tags, usenet subject parts (`[1/11] - "`) and quotes.
@@ -292,6 +337,77 @@ mod tests {
         ] {
             assert_eq!(judge(&mudlarks, own), Belongs::Yes, "{own}");
         }
+    }
+
+    #[test]
+    fn a_release_of_another_year_or_of_a_series_is_another_film() {
+        let other = |names_: &[&str], year: i32, release: &str| {
+            names(names_).other_film(release, Some(year), &mut Scratch::default())
+        };
+        // Other films an indexer lists beside the first name.
+        for (name, year, release) in [
+            ("The Crooked Lantern", 2026, "The.Crooked.Lantern.2007.1080p.WEB.H264-SOMEGROUP"),
+            ("The Crooked Lantern", 2026, "The Crooked Lantern-2007-1080p WEBRip 5.1-TEAM"),
+            ("Miner's Lamp", 1988, "Miners.Lamp.2.1990.1080p.BluRay.REMUX.AVC-GRP8"),
+            ("Miner's Lamp 2", 1990, "Miners.Lamp.1988.BluRay.1080p.TrueHD.Atmos.7.1.AVC.REMUX-SomeGroup"),
+            ("The Kite Maker 2: The Second Wind", 2019, "The.Kite.Maker.2014.German.1080p.DL.AC3.BluRay.AVC.Remux-GRP"),
+            (
+                "Harbour: Unfinished - Cold Lightship Part One",
+                2023,
+                "Cold.Day.1995.German.DL.1080p.BluRay.REMUX-4people",
+            ),
+            ("Harbour: Unfinished - Cold Lightship Part One", 2023, "Cold.Day.German.1995.DL.PAL.DVDR.iNTERNAL-GrP"),
+            ("Das Bergwerk", 2021, "Das.Bergwerk.GERMAN.2011.COMPLETE.PAL.DVDR-SomeGrp"),
+            ("Row Us to the Isle", 2024, "Isle (2009) 1080p BluRay x264-GRP NL subs"),
+            ("Blade Runner", 1982, "Blade.Runner.2049.2017.1080p.BluRay.x264-GRP"),
+            // A series, whatever the year.
+            ("Evening Club: The Movie", 2015, "Evening.Club.S05.GERMAN.DL.1080p.MAX.WEB-DL.DDP2.0.H265-GROUP2"),
+            ("Stormkeeper", 2013, "Stormkeeper.S01E02.Nach.dem.Sturm.German.DL.1080p.BluRay.x264.RERiP-SOMEBODY"),
+        ] {
+            assert!(other(&[name], year, release), "{release} is not {name} ({year})");
+        }
+        for (name, year, release) in [
+            ("The Crooked Lantern", 2026, "The.Crooked.Lantern.2026.1080p.WEB.H264-GRP"),
+            ("The Crooked Lantern", 2026, "The.Crooked.Lantern.1080p.WEB.H264-GRP"),
+            // One year off, and another cut's year beside the film's.
+            (
+                "Henry Bolton and the Tall Grass",
+                1975,
+                "Henry.Bolton.Die.Herren.der.Haselnuss.1974.German.DL.1080p.BluRay-GRP",
+            ),
+            ("Blade Runner", 1982, "Blade.Runner.1982.The.Final.Cut.2007.1080p.BluRay.x264-GRP"),
+            // Years that are the title's.
+            ("Blade Runner 2049", 2017, "Blade.Runner.2049.1080p.BluRay.x264-GRP"),
+            ("Death Race 2000", 1975, "Death.Race.2000.German.DL.1080p.BluRay.x264-GRP"),
+            ("1917", 2019, "1917.German.DL.1080p.BluRay.x264-GRP"),
+            ("1917", 2019, "1917.2019.German.DL.1080p.BluRay.x264-GRP"),
+            ("2012", 2009, "2012.2009.1080p.BluRay.x264-GRP"),
+            ("2001: A Space Odyssey", 1968, "2001.A.Space.Odyssey.1080p.BluRay.x264-GRP"),
+            ("S21: The Night Train Through Dresden", 2003, "S21.The.Night.Train.Through.Dresden.1080p.WEB-GRP"),
+            // The festival's year, under the whole title.
+            ("Das Bergwerk", 2021, "Das.Bergwerk.2018.German.1080p.BluRay.x264-GRP"),
+            // A resolution and a hash are no years, nor is what a leading tag says.
+            ("Some Film", 2020, "[Group 1999] Some Film [1920x1080][20012002]"),
+        ] {
+            assert!(!other(&[name], year, release), "{release} may be {name} ({year})");
+        }
+        // No year known: only a series tells.
+        let n = names(&["Stormkeeper"]);
+        assert!(!n.other_film("Stormkeeper.1999.1080p", None, &mut Scratch::default()));
+        assert!(n.other_film("Stormkeeper S01 -- 1080p AMZN WEB-DL", None, &mut Scratch::default()));
+    }
+
+    #[test]
+    fn a_disc_of_extras_is_told_by_the_word_after_the_year() {
+        let bonus = |r: &str| is_bonus_disc(r, &mut Scratch::default());
+        // Radarr takes the first two for the films themselves.
+        assert!(bonus("Tower.Has.Closed.2019.Extras.1080p.BluRay.REMUX.AVC.DTS-HD.MA.2.0-somebody"));
+        assert!(bonus("The.Jam.2026.Extras.1080p.BluRay.Remux.AVC.DD2.0-GRP"));
+        assert!(bonus("Harbour.Unfinished.Cold.Lightship.Part.One.2023.BONUS.COMPLETE.BLURAY-GROUP1"));
+        assert!(!bonus("Lighthouse.Man.(1993.En.7.1.Atmos.DV.HDR.REMUX.WITH.EXTRAS.2160p).2in1"));
+        assert!(!bonus("The.Extras.2011.1080p.WEB.H264-GRP"));
+        assert!(!bonus("2012.Extras"), "a title may start with a year");
+        assert!(!bonus("Extras.S01E01.2005.1080p.WEB.H264-GRP"));
     }
 
     #[test]

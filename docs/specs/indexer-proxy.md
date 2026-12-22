@@ -280,7 +280,21 @@ such releases of the searched series used to be dropped. A second version of an 
 ends the title like the episode number does. Without the item in the library (or with no
 names stored) nothing is dropped.
 
-A dropped release is logged as `filtered` with rule `other_title` (§8.6). When at least ten releases
+**A movie's year decides before its id and its name** (rule `other_film`, 2026-12-22). Indexers attach a
+film's id to releases of others, and the lenient name check takes `Miners.Lamp.2.1990` for "Miner's Lamp".
+Radarr refuses such a release by title but believes the id, downloads 20 to 30 GB and then cannot import
+them ("matched by ID"). So a
+release goes when it gives a year and none it gives is the movie's, one more or less, or when a season
+marker ends its title (`Evening.Club.S05` for the show's movie).
+Years in one of the movie's own names do not count (`Blade.Runner.2049`), nor does a missing year, and a
+release titled exactly like the movie may be three years off, since a festival's year and the release's
+differ. A movie without a year in the library is judged by the season marker alone.
+
+**A disc of extras is not the film** (rule `bonus_disc`): `Title.2019.Extras.1080p…`,
+`Title.2023.BONUS.COMPLETE.BLURAY`. The word must stand right behind the year. This one needs no searched
+item, so it also applies to RSS (`t=movie`).
+
+A dropped release is logged as `filtered` with its rule, `other_title` for a foreign name (§8.6). When at least ten releases
 and half of an answer go, an info log names the indexer: it likely ignores ids and wants marking.
 
 ### 5.8 Usenet releases are checked before the *arr gets them **[built 2026-11-03]**
@@ -356,6 +370,9 @@ Newznab `500`/`501`), predatarr looks for the same release elsewhere before it a
   `GET /indexers/stats` (the AI API serves both). The log line names only indexer ids.
 
 ### 5.10 Releases of the group behind an upgrade loop **[built 2026-11-04]**
+
+A word a poster adds behind the group (`-xpost`, `-Obfuscated`, the *arr's own list) is not the group: a real
+install had blocked "xpost" for a series.
 
 When an item becomes an upgrade loop (SPEC §5.4) and the instance has `loop_block_group` on, the group most of
 its counted imports came from is blocked for that movie or series (`group_block`: instance, `kind`, the *arr's

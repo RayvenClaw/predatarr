@@ -314,6 +314,14 @@ const NOT_GROUPS: &[&str] = &[
     "repackpost",
 ];
 
+/// The name without one word of [`NOT_GROUPS`] at its end: `…-GRP-xpost` is `…-GRP`.
+pub(crate) fn without_poster_word(name: &str) -> &str {
+    let Some((head, word)) = name.rsplit_once('-') else { return name };
+    let word = word.to_ascii_lowercase();
+    let rakuv = word.strip_prefix("rakuv").is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric()));
+    if NOT_GROUPS.contains(&word.as_str()) || rakuv { head } else { name }
+}
+
 struct Token {
     text: String,
     /// The separator right before this token (`'\0'` for the first one).
@@ -725,13 +733,7 @@ fn without_noise(title: &str) -> &str {
                 rest = h;
             }
         }
-        if let Some((head, word)) = rest.rsplit_once('-') {
-            let word = word.to_ascii_lowercase();
-            let rakuv = word.strip_prefix("rakuv").is_some_and(|r| r.bytes().all(|b| b.is_ascii_alphanumeric()));
-            if NOT_GROUPS.contains(&word.as_str()) || rakuv {
-                rest = head;
-            }
-        }
+        rest = without_poster_word(rest);
         if rest.len() == before {
             return rest;
         }

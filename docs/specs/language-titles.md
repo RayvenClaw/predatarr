@@ -232,6 +232,12 @@ Complexity: at most `max_tokens` (≤ 8) hash probes per release, none per varia
   season itself, and renaming it to the series title made `S01E05` of the sequel the first season's episode
   five. Such a title is no match key from any source (IMDb and Wikidata list the same names), but stays a
   search title (§7). A title Sonarr also lists for the whole series is not bound.
+  IMDb and Wikidata name later seasons without marking them ("Star Voyage II" for "Star Voyage"), so a
+  series title from them that is another of its titles plus a number (`II`, `2`, `Season 2`, `2nd Season`,
+  `S2`, `Part 2`; 2 to 20) counts as that season's: a release is renamed from it only when it gives the
+  same season (`Title.II.S02E04`), else skipped as `season_title`:
+  `[Group] Star Voyage II - 04` is not episode 4 of season one. A manual alias, one Sonarr lists for the whole
+  series, and a number the series' own title carries are not held back.
 - **Id searches only rename to the searched item.** A result for another library item is left alone; it will be
   renamed when its own search or the RSS pass sees it.
 - Kind must match the instance (Sonarr → `series`, Radarr → `movie`) and the result's category range

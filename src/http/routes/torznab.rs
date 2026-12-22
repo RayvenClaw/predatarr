@@ -30,7 +30,7 @@ use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
 use crate::indexers::{combine, complete, elsewhere};
 use crate::settings::FilterMode;
-use crate::titles::belongs::{Belongs, ItemNames};
+use crate::titles::belongs::{Belongs, ItemNames, is_bonus_disc};
 use crate::titles::index::{Ctx as TitleCtx, MediaKind, Verdict as TitleVerdict};
 use crate::titles::normalize::Scratch;
 use crate::titles::plan;
@@ -312,6 +312,8 @@ struct Expected {
     tmdb: Option<i64>,
     imdb: Option<i64>,
     names: ItemNames,
+    /// A movie's year; `Some(None)` when the *arr gives none, `None` for a series.
+    film: Option<Option<i32>>,
 }
 
 impl Expected {
@@ -333,8 +335,28 @@ impl Expected {
             .ok()?;
         let (media_id, names) = names?;
         let names = ItemNames::new(&names);
+        let film = match kind {
+            MediaKind::Movie => {
+                let row = crate::db::titles::title_by_ids(&st.db, instance_id, kind.as_str(), tmdb, tvdb, imdb)
+                    .await
+                    .inspect_err(|e| tracing::warn!(error = %e, "reading the searched movie's year failed"))
+                    .ok()?;
+                Some(row.and_then(|(_, year)| year).and_then(|y| i32::try_from(y).ok()).filter(|y| *y > 0))
+            }
+            MediaKind::Series => None,
+        };
         let season = query.season.as_deref().and_then(|s| s.parse::<i64>().ok()).filter(|s| *s >= 0);
-        (!names.is_empty()).then_some(Self { media_id, season, tvdb, tmdb, imdb, names })
+        (!names.is_empty()).then_some(Self { media_id, season, tvdb, tmdb, imdb, names, film })
+    }
+
+    /// Why `r` is not the searched item (spec §5.7), as the request log's rule. For a movie its
+    /// year and a season marker count before anything the indexer says: indexers attach a film's id
+    /// to releases of others, and Radarr believes the id, downloads them and cannot import them.
+    fn refuses(&self, r: &xml::Release, sc: &mut Scratch) -> Option<&'static str> {
+        if self.film.is_some_and(|year| self.names.other_film(&r.title, year, sc)) {
+            return Some(OTHER_FILM);
+        }
+        (!self.id_matches(r) && self.names.judge(&r.title, sc) == Belongs::No).then_some(OTHER_TITLE)
     }
 
     /// Whether the indexer says the release is the searched item, by an id it attaches.
@@ -350,23 +372,34 @@ impl Expected {
 /// Drop the releases of an id search that name another title than the searched item (spec §5.7):
 /// indexers that ignore the ids answer with the newest episode of anything. A release stays when
 /// the indexer attaches the searched item's id to it, when it names the item by any of its names,
-/// and when its name cannot be read well enough to tell. `entries` are the page's, in its order;
-/// a dropped release is logged as filtered by the rule `other_title`. Returns how many went.
+/// and when its name cannot be read well enough to tell; a movie's release also goes when its year
+/// or a season says it is another film. `entries` are the page's, in its order; a dropped release
+/// is logged as filtered by the rule `other_title` or `other_film`. Returns how many went.
 fn drop_other_titles(expected: &Expected, page: &mut Page, entries: &mut [(String, ReleaseAdd)]) -> usize {
     let mut sc = Scratch::default();
-    let other: Vec<bool> = page
-        .releases
-        .iter()
-        .map(|r| !expected.id_matches(r) && expected.names.judge(&r.title, &mut sc) == Belongs::No)
-        .collect();
-    for ((_, e), _) in entries.iter_mut().zip(&other).filter(|(_, o)| **o) {
+    let other: Vec<Option<&'static str>> = page.releases.iter().map(|r| expected.refuses(r, &mut sc)).collect();
+    for ((_, e), rule) in entries.iter_mut().zip(&other).filter(|(_, o)| o.is_some()) {
         e.decision = "filtered";
-        e.rule = Some(OTHER_TITLE);
+        e.rule = *rule;
     }
     let mut flags = other.iter();
-    page.releases.retain(|_| !flags.next().copied().unwrap_or(false));
-    other.iter().filter(|o| **o).count()
+    page.releases.retain(|_| !flags.next().is_some_and(Option::is_some));
+    other.iter().flatten().count()
 }
+
+/// Drop the discs of extras a movie feed or search brings (spec §5.7): Radarr reads them as the film.
+/// Returns how many went.
+fn drop_bonus_discs(page: &mut Page, entries: &mut [(String, ReleaseAdd)]) -> usize {
+    let mut sc = Scratch::default();
+    let gone: Vec<bool> = page.releases.iter().map(|r| is_bonus_disc(&r.title, &mut sc)).collect();
+    drop_flagged(&gone, BONUS_DISC, page, entries)
+}
+
+/// The request log's rule for a release whose year or season says it is not the searched movie.
+const OTHER_FILM: &str = "other_film";
+
+/// The request log's rule for a movie's disc of extras.
+const BONUS_DISC: &str = "bonus_disc";
 
 /// The request log's rule for a release that names another title than the one searched by id.
 const OTHER_TITLE: &str = "other_title";
@@ -727,6 +760,9 @@ impl Ctx<'_> {
                     "most of an id search's answer named other titles; the indexer may ignore ids (mark it \"Search by title, not by ids\")"
                 );
             }
+        }
+        if query.mode == Mode::Movie {
+            drop_bonus_discs(&mut page, &mut releases);
         }
         if !self.blocked.groups.is_empty() {
             drop_blocked_groups(&self.blocked.groups, &mut page, &mut releases);

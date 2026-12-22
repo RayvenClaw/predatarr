@@ -98,6 +98,8 @@ pub struct TitleIndex {
     items: Vec<ItemData>,
     by_id: HashMap<(i64, IdKind, u64), u32>,
     by_key: HashMap<i64, KeyMap>,
+    /// Keys that name a later season of an item (`Title II`), with that season: see [`sequel_of`].
+    season_keys: HashMap<(u32, Box<str>), u32>,
     max_tokens: usize,
 }
 
@@ -126,6 +128,9 @@ pub enum Why {
     /// The *arr's title ends in a year that sets the item apart from a namesake, the release has
     /// none, and no search for the item asked for it.
     YearMissing,
+    /// The title is a later season's (`Title II`) and the release does not give that season: under
+    /// the series' own title its episode 4 would read as the first season's.
+    SeasonTitle,
 }
 
 impl Why {
@@ -135,6 +140,7 @@ impl Why {
             Self::OtherItem => "other_item",
             Self::YearMismatch => "year_mismatch",
             Self::YearMissing => "year_missing",
+            Self::SeasonTitle => "season_title",
         }
     }
 }
@@ -214,16 +220,31 @@ impl TitleIndex {
         // episode 12 of the series. Sonarr knows these titles itself and maps the season.
         let of_a_season: Vec<String> =
             aliases.iter().filter(|a| a.season_bound).filter_map(|a| normalize::normalize(&a.title)).collect();
+        // IMDb and Wikidata list such titles without saying so ("Star Voyage II" for "Star Voyage").
+        // A title the *arr gives for the whole series, or a person typed, is taken at its word.
+        let mut bases: Vec<String> = aliases.iter().filter_map(|a| normalize::normalize(&a.title)).collect();
+        bases.extend(own);
+        let own_number =
+            expected_norm.rsplit_once(' ').and_then(|(head, _)| sequel_of(&expected_norm, &[head.to_owned()]));
+        let later_season = |a: &AliasInput, n: &str| {
+            (m.kind == MediaKind::Series && !matches!(a.source.as_str(), "arr" | "manual"))
+                .then(|| sequel_of(n, &bases))
+                .flatten()
+                .filter(|s| own_number != Some(*s))
+        };
+        let mut season_keys: Vec<(Box<str>, u32)> = Vec::new();
         for a in aliases {
             let Some(n) = normalize::normalize(&a.title).filter(|n| normalize::usable(n)) else {
                 continue;
             };
             if !of_a_season.contains(&n) {
                 let searched = normalize::searched_form(&a.title);
+                let season = later_season(a, &n);
                 for k in
                     std::iter::once(&n).chain(&searched).flat_map(|n| normalize::variants(n, year_suffix.as_deref()))
                 {
                     if normalize::usable(&k) {
+                        season_keys.extend(season.map(|s| (k.as_str().into(), s)));
                         put(k, false);
                     }
                 }
@@ -236,6 +257,7 @@ impl TitleIndex {
                 }
             }
         }
+        self.season_keys.extend(season_keys.into_iter().map(|(k, s)| ((item, k), s)));
         for (id_kind, id) in [(IdKind::Tvdb, m.tvdb_id), (IdKind::Tmdb, m.tmdb_id), (IdKind::Imdb, m.imdb_id)] {
             if let Some(id) = id.filter(|i| *i > 0) {
                 self.by_id.insert((m.instance_id, id_kind, id), item);
@@ -351,7 +373,15 @@ impl TitleIndex {
             // subject's file name, `"Title.mkv"`) stays in a renamed release, or its closing mate
             // would be left alone. A leading `&` is the word "and", so it counts as the start.
             let lead = text.find(char::is_alphanumeric).filter(|at| !text[..*at].contains('&')).unwrap_or(0);
-            return self.decide(cands, year, late_year, ctx, (start + lead, start + sc.orig_end(k - 1)), sc.prefix(k));
+            let found =
+                self.decide(cands, year, late_year, ctx, (start + lead, start + sc.orig_end(k - 1)), sc.prefix(k));
+            if let Verdict::Rename { item, key, .. } = &found
+                && let Some(season) = self.season_keys.get(&(*item, key.as_str().into()))
+                && season_at(sc, k) != Some(*season)
+            {
+                return Verdict::Skip { item: Some(*item), why: Why::SeasonTitle };
+            }
+            return found;
         }
         Verdict::NoMatch
     }
@@ -517,6 +547,41 @@ impl TitleIndex {
     }
 }
 
+/// The season (2 to 20) a title names behind one of `bases`: `Title II`, `Title 2`, `Title Season 2`,
+/// `Title 2nd Season`, `Title S2`, `Title Part 2`. All normalised.
+fn sequel_of(title: &str, bases: &[String]) -> Option<u32> {
+    const ROMAN: [&str; 8] = ["ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"];
+    let number = |t: &str| {
+        let roman = ROMAN.iter().position(|r| *r == t).map(|i| i as u32 + 2);
+        roman.or_else(|| t.parse().ok().filter(|n| (2..=20).contains(n)))
+    };
+    let word = |t: &str| SERIES_WORDS.contains(&t) || matches!(t, "part" | "teil" | "cour");
+    bases.iter().find_map(|base| {
+        let rest: Vec<&str> = title.strip_prefix(base.as_str())?.strip_prefix(' ')?.split(' ').collect();
+        match rest.as_slice() {
+            [n] => number(n).or_else(|| number(n.strip_prefix('s')?)),
+            [w, n] if word(w) => number(n),
+            [n, w] if word(w) => ["nd", "rd", "th"].iter().find_map(|e| number(n.strip_suffix(e)?)),
+            _ => None,
+        }
+    })
+}
+
+/// The season token `k` of a release gives: `s02`, `s02e04`, or `season 2` in any language.
+fn season_at(sc: &Scratch, k: usize) -> Option<u32> {
+    if k >= sc.len() {
+        return None;
+    }
+    let t = sc.token(k);
+    if SERIES_WORDS.contains(&t) {
+        return (k + 1 < sc.len()).then(|| sc.token(k + 1).parse().ok()).flatten();
+    }
+    if !is_boundary(t) {
+        return None;
+    }
+    t.strip_prefix('s')?.split('e').next()?.parse().ok()
+}
+
 /// How many tags [`year_after_tags`] reads past.
 const MAX_TAGS_BEFORE_YEAR: usize = 4;
 
@@ -535,7 +600,7 @@ fn year_after_tags(sc: &Scratch, k: usize) -> Option<i32> {
     None
 }
 
-fn release_year(t: &str) -> Option<i32> {
+pub(crate) fn release_year(t: &str) -> Option<i32> {
     (t.len() == 4 && (t.starts_with("19") || t.starts_with("20"))).then(|| t.parse().ok()).flatten()
 }
 
@@ -797,6 +862,7 @@ fn after_group_tags(release: &str) -> usize {
 /// [`is_boundary`] accepts, a bare number (`Show - 05`) or nothing, so "Dark" does not pass
 /// `Dark.Matter.S01E01`; longer titles may run on (`Die Alte Stadt Second - 06`). A title ending in
 /// a year also passes without it, and a long one by its first words ([`normalize::long_name_head`]).
+/// One stray letter may stand before a title of two words or more (`z. Often.Together.S03E14`).
 pub fn release_names(release: &str, names: &[String]) -> bool {
     let rest = &release[after_group_tags(release)..];
     let mut sc = Scratch::default();
@@ -811,6 +877,16 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
                 || ends_title(sc.token(k), (k + 1 < n).then(|| sc.token(k + 1)))
                 || sc.token(k).bytes().all(|b| b.is_ascii_digit()))
     };
+    let behind_a_letter = |norm: &str| {
+        let words: Vec<&str> = norm.split(' ').collect();
+        let k = words.len();
+        k >= 2
+            && k + 1 < n
+            && sc.token(0).len() == 1
+            && sc.token(0).bytes().all(|b| b.is_ascii_alphabetic())
+            && (0..k).all(|j| sc.token(j + 1) == words[j])
+            && ends_title(sc.token(k + 1), (k + 2 < n).then(|| sc.token(k + 2)))
+    };
     // Every spelling of a title: `Søren` is released as `Soeren` too.
     let starts_long = |norm: &str| {
         normalize::long_name_head(norm).is_some_and(|head| n >= LONG_NAME_WORDS && sc.prefix(LONG_NAME_WORDS) == head)
@@ -820,6 +896,7 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
             starts_with(&norm)
                 || normalize::trailing_year(&norm).is_some_and(|y| starts_with(norm[..norm.len() - y.len()].trim_end()))
                 || starts_long(&norm)
+                || behind_a_letter(&norm)
         },
     )
 }
@@ -827,11 +904,18 @@ pub fn release_names(release: &str, names: &[String]) -> bool {
 /// Whether a movie's release or file name carries one of `names` right before the movie's `year`,
 /// wherever it stands: a collection's name or another language's title often comes first
 /// (`Collection.50.The.Title.2006.PROPER…`, `El titulo-The Title-2026-Bluray`). Only names of two
-/// words or more: "Runner 2026" also stands in `Blade.Runner.2026`.
+/// words or more: "Runner 2026" also stands in `Blade.Runner.2026`. A name of four words or more
+/// is told by them alone, so there the year may be one off (`…Die.Herren.der.Haselnuss.1974` of the
+/// 1975 film) and a part's number may stand between the words of one side only
+/// (`Drachis.14.Der.Film.Schwarz…` for "Drachis der Film: Schwarz …").
 pub fn release_names_dated(release: &str, names: &[String], year: i32) -> bool {
     let mut sc = Scratch::default();
     normalize::tokenize(release, &mut sc);
-    let years: Vec<usize> = (2..sc.len()).filter(|&i| release_year(sc.token(i)) == Some(year)).collect();
+    let years: Vec<(usize, bool)> = (2..sc.len())
+        .filter_map(|i| release_year(sc.token(i)).map(|y| (i, (y - year).abs())))
+        .filter(|(_, off)| *off <= 1)
+        .map(|(i, off)| (i, off == 0))
+        .collect();
     if years.is_empty() {
         return false;
     }
@@ -842,9 +926,36 @@ pub fn release_names_dated(release: &str, names: &[String], year: i32) -> bool {
                 normalize::trailing_year(&norm).map_or(norm.as_str(), |y| norm[..norm.len() - y.len()].trim_end());
             let words: Vec<&str> = name.split(' ').filter(|w| !w.is_empty()).collect();
             let k = words.len();
-            k >= 2 && years.iter().any(|&at| at >= k && (0..k).all(|j| sc.token(at - k + j) == words[j]))
+            let telling = words.iter().filter(|w| !part_number(w)).count() >= 4;
+            years.iter().any(|&(at, exact)| {
+                (exact && k >= 2 && at >= k && (0..k).all(|j| sc.token(at - k + j) == words[j]))
+                    || (telling && ends_with_name(&sc, at, &words))
+            })
         },
     )
+}
+
+/// The number of a part inside a name: `14` of `Drachis.14.Der.Film`.
+fn part_number(t: &str) -> bool {
+    (1..=2).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether the tokens before `at` end with `words`, a part's number between two words of either
+/// side left out. Right before the year it counts: `Title 2 2001` is not `Title` of 2001.
+fn ends_with_name(sc: &Scratch, at: usize, words: &[&str]) -> bool {
+    let (mut i, mut j) = (at, words.len());
+    while j > 0 {
+        if i > 0 && sc.token(i - 1) == words[j - 1] {
+            (i, j) = (i - 1, j - 1);
+        } else if j < words.len() && i > 0 && part_number(sc.token(i - 1)) {
+            i -= 1;
+        } else if j < words.len() && j > 1 && part_number(words[j - 1]) {
+            j -= 1;
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -950,6 +1061,43 @@ mod tests {
         // A title given with its year counts by its words.
         assert!(release_names_dated("Vault.Midnight.Heist.2006.1080p", &names(&["Midnight Heist (2006)"]), 2006));
         assert!(!release_names_dated("Midnight.Heist.2006", &[], 2006));
+    }
+
+    #[test]
+    fn a_long_name_is_told_with_its_year_one_off_or_a_part_number_between() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // German releases of the right film: a year off, or a part's number in one name only.
+        let grass = names(&["Henry Bolton and the Tall Grass", "Die Herren der Haselnuß"]);
+        let grass_release = "Henry.Bolton.Die.Herren.der.Haselnuss.1974.German.DL.1080p.BluRay.AVC.REMUX-SomeHD";
+        assert!(release_names_dated(grass_release, &grass, 1975));
+        assert!(!release_names_dated(grass_release, &grass, 1977));
+        let black = names(&["Drachis der Film: Schwarz - Funkeli und Nachtrot"]);
+        assert!(release_names_dated(
+            "Drachis.14.Der.Film.Schwarz.Funkeli.und.Nachtrot.2011.GERMAN.ANiME.DL.1080p.BluRay.x264-GROUPNAME",
+            &black,
+            2011
+        ));
+        let zwiebel = names(&["Hotel Zwiebelturmhof 4 - Eine Muntere Heimsuchung"]);
+        assert!(release_names_dated(
+            "Hotel.Zwiebelturmhof.Eine.Muntere.Heimsuchung.2022.German.Dubbed.EAC3.DL.1080p.BluRay.AVC.Remux-TEAM",
+            &zwiebel,
+            2022
+        ));
+        // Its twin of the same year, a sequel's number, and a short name one year off stay out.
+        assert!(!release_names_dated("Drachis.14.Der.Film.Weiss.Funkeli.und.Goldie.2011.GERMAN.DL", &black, 2011));
+        assert!(!release_names_dated("Die.Herren.der.Haselnuss.2.1975.German.DL", &grass, 1975));
+        assert!(!release_names_dated("Vault.Midnight.Heist.2007.1080p", &names(&["Midnight Heist"]), 2006));
+    }
+
+    #[test]
+    fn a_stray_letter_before_a_title_does_not_hide_it() {
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let often = names(&["Often Together"]);
+        let release = "z. Often.Together.S03E14.The.Celebration.Special.Part.2.GERMAN.FS.DVDRip.xviD-aTeam";
+        assert!(release_names(release, &often));
+        assert!(!release_names("z.Often.Together.Forever.S03E14.GERMAN", &often));
+        assert!(!release_names("Not.Often.Together.S03E14.GERMAN", &often));
+        assert!(!release_names("X.Dark.S01E01", &names(&["Dark"])), "one word says too little");
     }
 
     fn alias(title: &str, source: &str, role: &str, region: Option<&str>) -> AliasInput {
@@ -1401,6 +1549,71 @@ mod tests {
         }
         // Still a title to search an indexer for.
         assert_eq!(idx.item(0).search_titles, ["Sternenfahrt", "Sternenfahrt III"]);
+    }
+
+    #[test]
+    fn a_later_seasons_title_is_renamed_only_beside_that_season() {
+        // IMDb lists "Star Voyage II" for the series, and every
+        // "[Group] Star Voyage II - 04" went out as "[Group] Star Voyage - 04", season one's episode.
+        let series = |title: &str, aliases: Vec<AliasInput>| {
+            TitleIndex::build(vec![media(1, MediaKind::Series, title, Some(2013), aliases)]).finish()
+        };
+        let idx = series(
+            "Star Voyage",
+            vec![
+                alias("Star Voyage II", "imdb", "alternative", None),
+                alias("Sternenfahrt", "imdb", "official", Some("DE")),
+                alias("Sternenfahrt 3. Staffel", "wikidata", "alternative", None),
+                alias("Sternenfahrt Staffel 2", "wikidata", "alternative", None),
+                alias("Star Voyage 4th Season", "imdb", "alternative", None),
+                alias("Hoshi no Tabi", "imdb", "alternative", None),
+            ],
+        );
+        let skipped = Verdict::Skip { item: Some(0), why: Why::SeasonTitle };
+        for release in [
+            "[Group] Star Voyage II - 04 [1080p]",
+            "Star.Voyage.II.E05.German.2014.DL.BDRiP.x264-GRP",
+            "Star.Voyage.II.S01E04.1080p.BluRay.x264-GRP",
+            "Star Voyage II [Dual Audio 10bit BD720p]",
+            "Star Voyage 4th Season - 04 [1080p]",
+        ] {
+            assert_eq!(find(&idx, release), skipped, "{release}");
+            assert_eq!(idx.find(1, release, Ctx { searched: Some(0) }, &mut Scratch::default()), skipped);
+        }
+        assert_eq!(
+            renamed(&idx, "Star.Voyage.II.S02E04.1080p.BluRay.x264-GRP").as_deref(),
+            Some("Star.Voyage.S02E04.1080p.BluRay.x264-GRP")
+        );
+        assert_eq!(
+            renamed(&idx, "Star.Voyage.II.Season.2.1080p.BluRay.x264-GRP").as_deref(),
+            Some("Star.Voyage.Season.2.1080p.BluRay.x264-GRP")
+        );
+        assert_eq!(renamed(&idx, "[Group] Hoshi no Tabi - 04").as_deref(), Some("[Group] Star Voyage - 04"));
+        assert!(idx.item(0).search_titles.iter().any(|t| t == "Star Voyage II"), "still searched for");
+
+        // The number is the series' own, a person typed it, or the *arr gives it for the whole series.
+        let own = series(
+            "Star Voyage 2",
+            vec![alias("Voyage", "imdb", "alternative", None), alias("Voyage 2", "imdb", "alternative", None)],
+        );
+        assert!(matches!(find(&own, "[Group] Voyage 2 - 04"), Verdict::Rename { .. }));
+        for source in ["manual", "arr"] {
+            let idx = series("Star Voyage", vec![alias("Star Voyage II", source, "alternative", None)]);
+            assert!(matches!(find(&idx, "[Group] Star Voyage II - 04"), Verdict::Rename { .. }), "{source}");
+        }
+        // A film's number is part of its name.
+        let film = TitleIndex::build(vec![media(
+            1,
+            MediaKind::Movie,
+            "Star Voyage: Wrath",
+            Some(1994),
+            vec![
+                alias("Star Voyage", "imdb", "alternative", None),
+                alias("Star Voyage II", "imdb", "alternative", None),
+            ],
+        )])
+        .finish();
+        assert!(matches!(find(&film, "Star.Voyage.II.1994.1080p"), Verdict::Rename { .. }));
     }
 
     #[test]

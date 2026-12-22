@@ -399,3 +399,58 @@ async fn a_search_comes_back_whole_on_its_first_page() {
     assert!(guids(&page2.raw).is_empty());
     assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (0, 0), "nothing asked for page 2");
 }
+
+#[tokio::test]
+async fn a_movie_search_drops_other_years_series_and_discs_of_extras() {
+    let t = two(None, json!({})).await;
+    let db = &t.s.app.state.db;
+    sqlx::query(
+        "INSERT INTO media_title (instance_id, kind, arr_id, tmdb_id, imdb_id, title, year, synced_at)
+         VALUES (?, 'movie', 1, 603, 133093, 'Miner''s Lamp', 1988, 1)",
+    )
+    .bind(t.s.instance)
+    .execute(db)
+    .await
+    .unwrap();
+    // The indexer attaches the searched film's id to everything, as some do.
+    let titles = [
+        "Miners.Lamp.1988.1080p.BluRay.x264-GRP",
+        "Miners.Lamp.German.DL.1080p.BluRay.x264-GRP",
+        "Walter.Die.Grubenlampen.1988.German.1080p.BluRay.x264-GRP",
+        "Miners.Lamp.2.1990.1080p.BluRay.x264-GRP",
+        "Miners.Lamp.2019.1080p.BluRay.x264-GRP",
+        "Miners.Lamp.S01E03.1080p.WEB.h264-GRP",
+        "Miners.Lamp.1988.BONUS.COMPLETE.BLURAY-GRP",
+    ];
+    let tagged: Vec<(&str, Option<&str>)> = titles.iter().map(|n| (*n, Some("1"))).collect();
+    let body = answer_of(&t.upstream2.uri(), &tagged)
+        .replace(r#"name="tvdbid" value="1""#, r#"name="tmdbid" value="603""#)
+        .replace("<category>5040<", "<category>2040<");
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(xml(body))
+        .with_priority(1)
+        .mount(&t.upstream2)
+        .await;
+    let r = t.api(SEARCH).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    for (i, title) in titles.iter().enumerate() {
+        assert_eq!(r.raw.contains(title), i < 3, "{title}: {}", r.raw);
+    }
+    // The request log says why.
+    let d = t.s.last_arr_request().await;
+    let rule = |title: &str| {
+        let found = d["releases"].as_array().unwrap().iter().find(|r| r["title"] == title);
+        found.map(|r| r["rule"].clone()).unwrap_or_default()
+    };
+    for title in &titles[3..6] {
+        assert_eq!(rule(title), "other_film", "{title}");
+    }
+    assert_eq!(rule(titles[6]), "bonus_disc");
+
+    // RSS names no item: another year is another film's own release, a disc of extras still goes.
+    let r = t.api(RSS).await;
+    assert!(r.raw.contains(titles[3]) && r.raw.contains(titles[4]), "{}", r.raw);
+    assert!(!r.raw.contains("BONUS"), "{}", r.raw);
+}

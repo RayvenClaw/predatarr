@@ -193,7 +193,10 @@ demand (approval, "scan now").
    the movie's own year anywhere in the name, since a collection's name or another language's
    title often comes first (`Collection.50.The.Title.2006…`, `El titulo-The Title-2026-…`); a
    one-word name does not ("Runner 2026" stands in `Blade.Runner.2026` too), nor does a series,
-   whose year says less. Otherwise the file is skipped as `name_mismatch`: neither imported nor removed, the
+   whose year says less. A name of four words or more is told by them alone: there the release's
+   year may be one off (`Henry.Bolton.Die.Herren.der.Haselnuss.1974` of the 1975 film), and a part's
+   number may stand between the words of one side only (`Drachis.14.Der.Film.Schwarz…`). One stray
+   letter may stand before a name of two words or more (`z. Often.Together.S03E14`). Otherwise the file is skipped as `name_mismatch`: neither imported nor removed, the
    download keeps that note, and adding the name as a manual alias lets it through.
    Result: some file better → *import* proposal `better_download`; else only such upgrades →
    *import* proposal `arr_upgrade` (both need `queue_import`); else, when `arr_block` is `not_upgrade`, `queue_remove_not_upgrade` is on, the

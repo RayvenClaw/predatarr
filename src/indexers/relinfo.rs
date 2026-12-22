@@ -417,7 +417,7 @@ fn known_word(w: &Word<'_>) -> bool {
         || ["dl", "hd", "ma", "hdma", "rip", "uhd", "4k", "web"].iter().any(|k| w.is(k))
 }
 
-/// The title without a trailing extension and trailing `[tags]`.
+/// The title without a trailing extension, trailing `[tags]` and what a poster adds (`-xpost`).
 fn without_tail(title: &str) -> &str {
     let mut rest = title.trim_end();
     for _ in 0..4 {
@@ -433,6 +433,7 @@ fn without_tail(title: &str) -> &str {
         {
             rest = rest.get(..open).unwrap_or(rest).trim_end();
         }
+        rest = crate::filter::quality::without_poster_word(rest).trim_end();
         if rest == before {
             break;
         }
@@ -1514,6 +1515,24 @@ mod tests {
                 p
             };
             assert_eq!(norm(u), norm(l), "{}", e.t);
+        }
+    }
+
+    #[test]
+    fn what_a_poster_adds_is_not_the_group() {
+        // An upgrade loop must not block the group "xpost": that leaves out every repost of any group
+        // and none of the group behind the loop.
+        for (title, group) in [
+            ("Show.S01E05.1080p.WEB.h264-GRP-xpost", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP-Obfuscated.mkv", Some("GRP")),
+            ("Show.S01E05.1080p.WEB.h264-GRP-xpost-postbot", Some("GRP")),
+            ("[Group] Show - 05 [1080p][ABCD1234]-xpost", Some("Group")),
+            ("Show.S01E05.1080p.WEB.h264-xpost", None),
+        ] {
+            assert_eq!(parse(title).group.as_deref(), group, "{title}");
+            if group != Some("Group") {
+                assert_eq!(crate::arr::models::release_group_of(title).as_deref().filter(|g| *g == "xpost"), None);
+            }
         }
     }
 

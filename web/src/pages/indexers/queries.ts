@@ -242,6 +242,8 @@ export const RULES = {
   below_min_format_score: "Custom-format score too low",
   not_an_upgrade: "No upgrade of the file",
   other_title: "Names another title than the one searched by id",
+  other_film: "Another film: its year or season does not fit",
+  bonus_disc: "A disc of extras, not the film",
   blocked_group: "Group left out for the title after an upgrade loop",
   imported_without_fix: "Already imported without fixing the item",
   removed_no_upgrade: "Its download was removed as no upgrade",

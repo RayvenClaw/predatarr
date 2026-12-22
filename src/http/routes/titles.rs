@@ -276,7 +276,7 @@ pub struct MatchOut {
     /// The key the release matched under.
     pub key: Option<String>,
     pub renamed: Option<String>,
-    /// Why a match was refused: `ambiguous`, `other_item`, `year_mismatch` or `year_missing`.
+    /// Why a match was refused: `ambiguous`, `other_item`, `year_mismatch`, `year_missing` or `season_title`.
     pub reason: Option<&'static str>,
     /// What the proxy would do with this instance's current setting.
     pub rewrite: crate::settings::TitleRewrite,

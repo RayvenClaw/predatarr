@@ -9263,7 +9263,7 @@ export interface components {
             key?: string | null;
             /** Format: int64 */
             media_id?: number | null;
-            /** @description Why a match was refused: `ambiguous`, `other_item`, `year_mismatch` or `year_missing`. */
+            /** @description Why a match was refused: `ambiguous`, `other_item`, `year_mismatch`, `year_missing` or `season_title`. */
             reason?: string | null;
             renamed?: string | null;
             /** @description `none`, `own` (already the title the *arr expects), `rename` or `skipped`. */

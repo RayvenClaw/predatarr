@@ -893,6 +893,8 @@ fn clean(raw: &str, max: usize) -> Option<String> {
 pub fn release_group_of(title: &str) -> Option<String> {
     let title = title.trim();
     let title = title.strip_suffix(".mkv").or_else(|| title.strip_suffix(".mp4")).unwrap_or(title);
+    // A poster's own word is not the group (`…-GROUP-xpost`); there may be more than one.
+    let title = (0..3).fold(title, |t, _| crate::filter::quality::without_poster_word(t));
     let (_, group) = title.rsplit_once('-')?;
     let group = group.split_once('[').map_or(group, |(g, _)| g).trim();
     let word = !group.is_empty() && group.chars().all(|c| c.is_alphanumeric() || c == '_');
@@ -1355,6 +1357,8 @@ mod tests {
             ("Movie.2020.German.DL.1080p.WEB.x264-GROUP", Some("GROUP")),
             ("Show.S01E02.German.720p.WEB.h264-abTV.mkv", Some("abTV")),
             ("Movie.2020.1080p.BluRay.x264-SPARKS[rarbg]", Some("SPARKS")),
+            ("Movie.2020.1080p.WEB.x264-GROUP-xpost", Some("GROUP")),
+            ("[Group] Show - 05 [1080p]-xpost", None),
             ("Movie - 2020", None),
             ("Movie.2020.x264-1080p", None),
             ("Movie.2020.German.1080p.WEB", None),

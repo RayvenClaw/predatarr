@@ -131,6 +131,7 @@ export const SKIP_REASON: Record<string, string> = {
   other_item: "it belongs to another library title than the one searched",
   year_mismatch: "the year is not this title's year",
   year_missing: "the release lacks the year that tells this title from a namesake",
+  season_title: "the name is a later season's, and the release does not say which season it is",
 };
 
 export type TitleYield = Schemas["TitleYield"];
