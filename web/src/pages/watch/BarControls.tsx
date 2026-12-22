@@ -1,5 +1,5 @@
 /**
- * predatarr's buttons in the skin's control bar (docs/specs/streaming.md §12.3): adding subtitles,
+ * predatarr's buttons in the skin's control bar (docs/specs/streaming.md §12.3): moments, adding subtitles,
  * casting and the picture shader sit between its captions and settings buttons, drawn like them,
  * each opening a menu over the film drawn like the skin's own menus. The chapter that plays (§39)
  * sits after the seek bar. Should a skin release move its settings button, the buttons sit
@@ -27,8 +27,14 @@ const GEAR = ".video-controls-settings-button";
 /** The skin's seek bar with the times at its ends; the chapter that plays goes just after it. */
 const SEEK = ".video-time-slider-group";
 /** Our buttons before the settings button in the order they show, left to right. */
-export const BAR_SLOTS = ["subtitles", "cast", "shader"] as const;
+export const BAR_SLOTS = ["moments", "subtitles", "cast", "shader"] as const;
 export type BarSlot = (typeof BAR_SLOTS)[number] | "chapters";
+/** Places inside the skin's seek bar: on the bar itself, and at the top of the words over the pointer. */
+const SEEK_SLOTS = {
+  pins: ".media-time-slider",
+  pinNote: ".media-time-slider-preview-content",
+} as const;
+type Slot = BarSlot | keyof typeof SEEK_SLOTS;
 /** A player narrower than this shows a menu across its width. */
 const NARROW_PX = 480;
 /** Less room than this above the control bar opens a menu as a sheet. */
@@ -38,7 +44,10 @@ const SHEET_BELOW_PX = 280;
 const MENU_MAX_PX = 384;
 const MENU_MIN_PX = 256;
 
-const Slots = createContext<Partial<Record<BarSlot, HTMLElement>> | null>(null);
+const Slots = createContext<Partial<Record<Slot, HTMLElement>> | null>(null);
+
+/** The element that holds `slot` in the skin's controls, once they are there. */
+export const useBarSlot = (slot: Slot) => useContext(Slots)?.[slot];
 
 /**
  * One host with a slot per button, kept just before the skin's settings button for as long as the
@@ -48,9 +57,9 @@ const Slots = createContext<Partial<Record<BarSlot, HTMLElement>> | null>(null);
 function useBarHost(
   anchor: RefObject<HTMLElement | null>,
   standIn: RefObject<HTMLElement | null>,
-): { slots: Partial<Record<BarSlot, HTMLElement>>; inBar: boolean } {
+): { slots: Partial<Record<Slot, HTMLElement>>; inBar: boolean } {
   const [state, setState] = useState<{
-    slots: Partial<Record<BarSlot, HTMLElement>>;
+    slots: Partial<Record<Slot, HTMLElement>>;
     inBar: boolean;
   }>({ slots: {}, inBar: false });
   useLayoutEffect(() => {
@@ -58,7 +67,7 @@ function useBarHost(
     if (!root) return;
     const host = document.createElement("span");
     host.className = s.barHost ?? "";
-    const slots: Partial<Record<BarSlot, HTMLElement>> = {};
+    const slots: Partial<Record<Slot, HTMLElement>> = {};
     for (const name of BAR_SLOTS) {
       const slot = document.createElement("span");
       slot.className = s.barHost ?? "";
@@ -71,7 +80,16 @@ function useBarHost(
     lead.className = s.barHost ?? "";
     lead.dataset.slot = "chapters";
     slots.chapters = lead;
+    const riders = Object.entries(SEEK_SLOTS).map(([name, home]) => {
+      const el = document.createElement("span");
+      el.className = s.barHost ?? "";
+      slots[name as keyof typeof SEEK_SLOTS] = el;
+      return { el, home };
+    });
+    const strayed = () =>
+      riders.filter(({ el, home }) => el.parentElement !== root.querySelector(home));
     const lost = () => {
+      if (strayed().length > 0) return true;
       const seek = root.querySelector(SEEK);
       return seek ? lead.previousElementSibling !== seek : lead.parentElement !== host;
     };
@@ -84,6 +102,11 @@ function useBarHost(
           bar.insertBefore(host, gear);
       } else if (standIn.current && host.parentElement !== standIn.current) {
         standIn.current.append(host);
+      }
+      for (const { el, home } of strayed()) {
+        const to = root.querySelector(home);
+        if (to) to.prepend(el);
+        else el.remove();
       }
       if (lost()) {
         const seek = root.querySelector(SEEK);
@@ -106,6 +129,7 @@ function useBarHost(
       watch.disconnect();
       host.remove();
       lead.remove();
+      for (const { el } of riders) el.remove();
     };
   }, [anchor, standIn]);
   return state;
@@ -208,7 +232,8 @@ export function useBarMenu(onOpenChange: (open: boolean) => void, onOpen?: () =>
   useEffect(() => {
     if (!open) return;
     const checked = menu.current?.querySelector<HTMLElement>('[aria-checked="true"]');
-    (checked ?? menu.current?.querySelector<HTMLElement>(ITEMS) ?? menu.current)?.focus({
+    const first = menu.current?.querySelector<HTMLElement>("[data-first]");
+    (checked ?? first ?? menu.current?.querySelector<HTMLElement>(ITEMS) ?? menu.current)?.focus({
       preventScroll: true,
     });
     // A long list (chapters) opens with the item in use in its middle: the focus above must not
@@ -259,6 +284,7 @@ export function BarButton({
   controls,
   on = false,
   text,
+  popup = "menu",
   onClick,
   children,
 }: {
@@ -274,17 +300,19 @@ export function BarButton({
   on?: boolean;
   /** Words beside the icon (the chapter that plays); the button grows to hold them. */
   text?: string;
+  /** What it opens. */
+  popup?: "menu" | "dialog";
   onClick: () => void;
   children: ReactNode;
 }) {
-  const host = useContext(Slots)?.[slot];
+  const host = useBarSlot(slot);
   const button = (
     <span className={s.barSlot}>
       <button
         ref={trigger}
         type="button"
         className={s.barBtn}
-        aria-haspopup="menu"
+        aria-haspopup={popup}
         aria-expanded={open}
         aria-controls={open ? controls : undefined}
         aria-label={label}

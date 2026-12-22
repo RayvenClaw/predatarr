@@ -9,6 +9,7 @@ const ROUTES = [
   "/library",
   "/library/1",
   "/nzb-library",
+  "/moments",
   "/findings",
   "/findings?item=1",
   "/activity",

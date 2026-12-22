@@ -374,7 +374,7 @@ for (const [size, vp] of [
     const same = { inBar: true, size: fit.gear, level: true, inside: true };
     expect(fit).toEqual({
       next: true,
-      order: ["Add subtitles", "Play on another screen", "Picture shader"],
+      order: ["Moments", "Add subtitles", "Play on another screen", "Picture shader"],
       each: [same, same, same],
       gear: fit.gear,
     });

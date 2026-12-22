@@ -842,6 +842,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /stuck?instance=&cause=&q=&offset=&limit=` | Why findings stay open, by cause and title (§7.12.1). |
 | `GET /collections?instance=&q=&upcoming=&sort=&offset=&limit=` | Film series with parts missing from the library ([feature spec](specs/film-series.md)). |
 | `GET /library/storage?instance=&media=&quality=&target=&q=&sort=&offset=&limit=` | What fills the disks, by title, quality, target and instance ([feature spec](specs/storage.md)). |
+| `GET /moments` · `GET, PATCH, DELETE /moments/{id}` · `GET, POST /stream/{id}/moments` | Spots saved in videos, each person's own ([feature spec](specs/moments.md)). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
 | `GET /stats/compliance?days=&instance=` | The share of files meeting their target per day, per instance and target, with marks for rule changes and new versions ([feature spec](specs/compliance-trend.md)). |
 | `GET, POST /media-servers` · `PUT, DELETE /media-servers/{id}` · `POST /media-servers/{id}/test` | Jellyfin, Emby and Plex servers told to look at a title again after an import ([feature spec](specs/media-servers.md)); address and key are write-only. |
@@ -1323,7 +1324,7 @@ passkeys, so the player can be shared with a household.
   library, search or send anything, download a file or the original video, add subtitles, or see
   findings, instances, indexers, logs, users or the live events. A stream's details leave out the
   names of the Usenet providers for them.
-- Streams, resume positions and watched marks are each person's own already (§19 of the streaming spec).
+- Streams, resume positions, watched marks and moments are each person's own already (§19 of the streaming spec).
   A saved entry's name and folder are visible to every viewer: there is no per-folder limit.
 - An admin sets the role under Settings → Users and keys (`POST`/`PATCH /users`, `role`), or with
   `predatarr user role <name> <admin|viewer>`. Changing it ends the user's sessions. The last admin can
@@ -1423,6 +1424,7 @@ types are generated from `/openapi.json` by `examples/gen_types` into `web/src/a
 | Instances | Add/edit: kind, name, URL, write-only API key, `allow_http` with a warning. Test connection (shows version). Tag → target assignments. Settings (§5.5). Preflight matrix. Sync now. |
 | Why stuck | Every open finding by the one reason it is still open, the titles behind each, one action per title (§7.12.1) |
 | Film series | Parts missing from the film series in the library, added like the parts beside them ([feature spec](specs/film-series.md)) |
+| Moments | Spots saved in videos, with notes; a press plays from there ([feature spec](specs/moments.md)) |
 | Storage | What fills the disks: the largest titles, size per hour, space by quality, target and instance ([feature spec](specs/storage.md)) |
 | Activity | Hunts with state, items, search units, outcome; filterable |
 | Logs | Live tail over SSE, level filter, search |

@@ -2570,6 +2570,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/moments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every moment the caller saved, newest first. */
+        get: operations["list_moments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/moments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where one of the caller's moments is. */
+        get: operations["get_moment"];
+        put?: never;
+        post?: never;
+        delete: operations["delete_moment"];
+        options?: never;
+        head?: never;
+        /** Changes a moment's note. */
+        patch: operations["update_moment"];
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -3953,6 +3988,30 @@ export interface paths {
         get: operations["master_playlist"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stream/{id}/moments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's moments in the video that plays, in playing order. Empty for a release that is not
+         *     in the NZB library.
+         */
+        get: operations["stream_moments"];
+        put?: never;
+        /**
+         * Saves a moment of the video that plays. Its release must be in the NZB library, so that there is
+         *     something to come back to.
+         */
+        post: operations["add_moment"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9316,6 +9375,27 @@ export interface components {
             /** @description Content unchanged for 30 days: upstream may have stopped updating. */
             stale: boolean;
         };
+        /** @description A moment in the list of all of them. */
+        ListedMoment: {
+            /** Format: int64 */
+            at_ms: number;
+            /**
+             * Format: int64
+             * @description When it was saved, Unix seconds.
+             */
+            created_at: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            library_id: number;
+            /** @description The library entry's name. */
+            name: string;
+            note: string;
+            /** @description The poster's version, when the entry has one: pass it as `v` to the poster route. */
+            poster_version?: string | null;
+            /** @description Which video of the release, when it holds more than one. */
+            video?: string | null;
+        };
         LoadImagesIn: {
             /** @description 1 to 100 releases. */
             releases: components["schemas"]["ImageRelease"][];
@@ -9628,6 +9708,42 @@ export interface components {
          * @enum {string}
          */
         MinimumAvailability: "announced" | "inCinemas" | "released";
+        /** @description A moment in the video that plays. */
+        Moment: {
+            /**
+             * Format: int64
+             * @description Milliseconds into the video.
+             */
+            at_ms: number;
+            /** Format: int64 */
+            id: number;
+            /** @description Empty when none was typed. */
+            note: string;
+        };
+        MomentIn: {
+            /**
+             * Format: int64
+             * @description Milliseconds into the video, within its length.
+             */
+            at_ms: number;
+            /** @description At most 200 characters, no control characters; may be empty. */
+            note?: string;
+        };
+        MomentNote: {
+            /** @description At most 200 characters, no control characters; may be empty. */
+            note: string;
+        };
+        /** @description Where a moment is, for a player on its way there. */
+        MomentPlace: {
+            /** Format: int64 */
+            at_ms: number;
+            /** Format: int64 */
+            library_id: number;
+            /** @description The release holds no other video. */
+            only_video: boolean;
+            /** @description The `resume_key` of its video: the one to play in a release that holds several. */
+            resume_key: string;
+        };
         /**
          * @description Sonarr `MonitorTypes` a rule may use when adding a series.
          * @enum {string}
@@ -20021,6 +20137,120 @@ export interface operations {
             };
         };
     };
+    list_moments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ListedMoment"][];
+                };
+            };
+        };
+    };
+    get_moment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MomentPlace"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_moment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_moment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MomentNote"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_channels: {
         parameters: {
             query?: never;
@@ -23412,6 +23642,94 @@ export interface operations {
                     "application/vnd.apple.mpegurl": unknown;
                 };
             };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    stream_moments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Moment"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No video is ready to play */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_moment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MomentIn"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Moment"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description No video is ready, its release is not saved, or the list is full */
             409: {
                 headers: {
                     [name: string]: unknown;

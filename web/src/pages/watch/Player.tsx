@@ -37,9 +37,12 @@ export function Player({
   waitNote,
   fromDisk,
   libraryId,
+  canMark,
 }: {
   id: string;
   libraryId?: number | null;
+  /** Moments can be saved (docs/specs/moments.md). */
+  canMark?: boolean;
   ready: Ready;
   /** The audio tracks this browser can decode. */
   playable?: readonly number[];
@@ -169,6 +172,7 @@ export function Player({
             waitNote={waitNote}
             fromDisk={fromDisk}
             libraryId={libraryId}
+            canMark={canMark}
             shader={shader}
             onShader={pickShader}
             shaderNote={shaderNote}

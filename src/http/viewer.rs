@@ -1,7 +1,7 @@
 //! What a viewer may call (SPEC §8.1.2). Deny by default: an endpoint not listed here answers 403, so
 //! a new one is closed to viewers until someone adds it.
 //!
-//! A viewer watches what is in the NZB library: lists it, plays an entry, keeps their own place in it,
+//! A viewer watches what is in the NZB library: lists it, plays an entry, keeps their own place and moments in it,
 //! and looks after their own sign-in. Nothing here changes the library, searches an indexer, hands out
 //! a file or tells how the install is set up.
 
@@ -16,6 +16,9 @@ const READ: &[&str] = &[
     "/api/v1/nzb-library/{id}/poster",
     "/api/v1/nzb-library/folders/{id}/image",
     "/api/v1/positions/{key}",
+    "/api/v1/moments",
+    "/api/v1/moments/{id}",
+    "/api/v1/stream/{id}/moments",
     "/api/v1/watch/continue",
     "/api/v1/watch/progress",
     "/api/v1/stream/{id}",
@@ -48,6 +51,9 @@ const WRITE: &[(Method, &str)] = &[
     (Method::POST, "/api/v1/nzb-library/{id}/stream"),
     (Method::PUT, "/api/v1/nzb-library/{id}/watched"),
     (Method::PUT, "/api/v1/positions/{key}"),
+    (Method::PATCH, "/api/v1/moments/{id}"),
+    (Method::DELETE, "/api/v1/moments/{id}"),
+    (Method::POST, "/api/v1/stream/{id}/moments"),
     (Method::POST, "/api/v1/stream/{id}/browse"),
     (Method::POST, "/api/v1/stream/{id}/detach"),
     (Method::POST, "/api/v1/stream/{id}/password"),

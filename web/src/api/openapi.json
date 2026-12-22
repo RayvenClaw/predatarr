@@ -9118,6 +9118,147 @@
         }
       }
     },
+    "/api/v1/moments": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Every moment the caller saved, newest first.",
+        "operationId": "list_moments",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ListedMoment"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/moments/{id}": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Where one of the caller's moments is.",
+        "operationId": "get_moment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MomentPlace"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "streaming"
+        ],
+        "operationId": "delete_moment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Changes a moment's note.",
+        "operationId": "update_moment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentNote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "tags": [
@@ -13661,6 +13802,124 @@
             }
           },
           "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stream/{id}/moments": {
+      "get": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "The caller's moments in the video that plays, in playing order. Empty for a release that is not\nin the NZB library.",
+        "operationId": "stream_moments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Moment"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No video is ready to play",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "streaming"
+        ],
+        "summary": "Saves a moment of the video that plays. Its release must be in the NZB library, so that there is\nsomething to come back to.",
+        "operationId": "add_moment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MomentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Moment"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No video is ready, its release is not saved, or the list is full",
             "content": {
               "application/json": {
                 "schema": {
@@ -27687,6 +27946,58 @@
           }
         }
       },
+      "ListedMoment": {
+        "type": "object",
+        "description": "A moment in the list of all of them.",
+        "required": [
+          "id",
+          "at_ms",
+          "note",
+          "created_at",
+          "library_id",
+          "name"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When it was saved, Unix seconds."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string",
+            "description": "The library entry's name."
+          },
+          "note": {
+            "type": "string"
+          },
+          "poster_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The poster's version, when the entry has one: pass it as `v` to the poster route."
+          },
+          "video": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which video of the release, when it holds more than one."
+          }
+        }
+      },
       "LoadImagesIn": {
         "type": "object",
         "required": [
@@ -28503,6 +28814,89 @@
           "inCinemas",
           "released"
         ]
+      },
+      "Moment": {
+        "type": "object",
+        "description": "A moment in the video that plays.",
+        "required": [
+          "id",
+          "at_ms",
+          "note"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds into the video."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": "string",
+            "description": "Empty when none was typed."
+          }
+        }
+      },
+      "MomentIn": {
+        "type": "object",
+        "required": [
+          "at_ms"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Milliseconds into the video, within its length."
+          },
+          "note": {
+            "type": "string",
+            "description": "At most 200 characters, no control characters; may be empty."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MomentNote": {
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "At most 200 characters, no control characters; may be empty."
+          }
+        },
+        "additionalProperties": false
+      },
+      "MomentPlace": {
+        "type": "object",
+        "description": "Where a moment is, for a player on its way there.",
+        "required": [
+          "library_id",
+          "at_ms",
+          "resume_key",
+          "only_video"
+        ],
+        "properties": {
+          "at_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "library_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "only_video": {
+            "type": "boolean",
+            "description": "The release holds no other video."
+          },
+          "resume_key": {
+            "type": "string",
+            "description": "The `resume_key` of its video: the one to play in a release that holds several."
+          }
+        }
       },
       "Monitor": {
         "type": "string",

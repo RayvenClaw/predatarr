@@ -12,6 +12,9 @@ All notable changes are listed here, newest first. The format follows
   quality, release group or audio languages ([spec §3a](docs/specs/library-browser.md)).
 - Film series (Discover → Film series): the parts missing from the film series in your library, each
   added with the folder, profile and tags of the parts you have ([spec](docs/specs/film-series.md)).
+- Moments: save a spot in a video with a note from the player. Saved spots are pins on the seek bar and
+  listed under Media → Moments, from where one press plays the video from there
+  ([spec](docs/specs/moments.md)).
 - Storage (Media → Storage): what fills the disks, by title, quality, target and instance, the size per
   hour of video, and which titles are far larger than others of their quality
   ([spec](docs/specs/storage.md)).

@@ -339,11 +339,12 @@ pub async fn list_api_keys(db: &SqlitePool) -> Result<Vec<ApiKeyRow>, sqlx::Erro
         .collect())
 }
 
-/// Revoke a key and drop its playback positions: SQLite may hand the id to the next key.
+/// Revoke a key and drop its playback positions and moments: SQLite may hand the id to the next key.
 pub async fn delete_api_key(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
     let res = sqlx::query("DELETE FROM api_key WHERE id = ?").bind(id).execute(&mut *tx).await?;
     sqlx::query("DELETE FROM stream_position WHERE actor = ?").bind(format!("api_key:{id}")).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM moment WHERE owner = ?").bind(format!("api_key:{id}")).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(res.rows_affected() > 0)
 }
@@ -749,6 +750,8 @@ pub async fn rename_user(db: &SqlitePool, id: i64, new_name: &str) -> Result<Ren
             .bind(&from)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM moment WHERE owner = ?").bind(&to).execute(&mut *tx).await?;
+        sqlx::query("UPDATE moment SET owner = ? WHERE owner = ?").bind(&to).bind(&from).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM saved_view WHERE owner = ?").bind(&to).execute(&mut *tx).await?;
         sqlx::query("UPDATE saved_view SET owner = ? WHERE owner = ?").bind(&to).bind(&from).execute(&mut *tx).await?;
     }
@@ -766,7 +769,7 @@ pub enum Deleted {
 }
 
 /// Delete the user. Their sessions, two-factor secret, recovery codes and pending challenges go
-/// with them (`ON DELETE CASCADE`), their playback positions and saved views by name. The last-admin check and the delete are one statement, so two
+/// with them (`ON DELETE CASCADE`), their playback positions, moments and saved views by name. The last-admin check and the delete are one statement, so two
 /// deletes racing cannot both pass it.
 pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
@@ -786,6 +789,7 @@ pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Erro
         // A new user of the same name must not find this one's watch history or views.
         let actor = format!("user:{name}");
         sqlx::query("DELETE FROM stream_position WHERE actor = ?").bind(&actor).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM moment WHERE owner = ?").bind(&actor).execute(&mut *tx).await?;
         sqlx::query("DELETE FROM saved_view WHERE owner = ?").bind(&actor).execute(&mut *tx).await?;
     }
     tx.commit().await?;

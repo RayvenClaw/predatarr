@@ -196,10 +196,10 @@ const GROUPS: &[Group] = &[
     },
     Group {
         id: "positions",
-        label: "Watch positions",
-        what: "Where each film or episode was left off, for every device.",
+        label: "Watch positions and moments",
+        what: "Where each film or episode was left off, for every device, and the moments people saved.",
         main: Some("stream_position"),
-        tables: &["stream_position"],
+        tables: &["stream_position", "moment"],
     },
     Group {
         id: "logs",

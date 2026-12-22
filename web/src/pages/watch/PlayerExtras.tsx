@@ -1,6 +1,6 @@
 /**
  * What predatarr adds inside the Video.js skin (docs/specs/streaming.md §12.3): the buttons in its
- * control bar (the chapters, adding subtitles, casting, the picture shader), the track menus, "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
+ * control bar (the chapters, moments, adding subtitles, casting, the picture shader), the track menus, "Waiting for Usenet…", the saved position, the lock-screen title and putting the player's state
  * back after an audio switch. Everything here reads and drives the player through its store.
  */
 import {
@@ -18,6 +18,7 @@ import { BarProvider } from "./BarControls";
 import { audioLabel, type Ready } from "./codec";
 import { CastMenu } from "./Cast";
 import { ChapterMenu, SkipButton, useChapterTrack } from "./Chapters";
+import { Moments } from "./Moments";
 import { Pictures } from "./Pictures";
 import { SubtitleFiles } from "./SubtitleFiles";
 import { addedHere } from "./subtitleFiles";
@@ -150,6 +151,7 @@ export function PlayerExtras({
   waitNote,
   fromDisk = false,
   libraryId,
+  canMark = false,
   shader = SHADER_OFF,
   onShader,
   shaderNote,
@@ -160,6 +162,8 @@ export function PlayerExtras({
   id: string;
   /** The library entry being watched, so the library can show where it stands. */
   libraryId?: number | null;
+  /** Moments can be saved: the release is in the library, or this viewer may put it there. */
+  canMark?: boolean;
   ready: Ready;
   audio: number | null;
   /** The audio tracks this browser can decode; all of them when not given. */
@@ -195,6 +199,7 @@ export function PlayerExtras({
   const [chaptersOpen, setChaptersOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [shaderOpen, setShaderOpen] = useState(false);
+  const [momentsOpen, setMomentsOpen] = useState(false);
   // The film went to a TV: this player stops, so that the two do not play at once. A ref keeps the
   // callback the same, as the cast menu listens to the TV for as long as it lives.
   const pauseRef = useRef<(() => void) | undefined>(undefined);
@@ -277,12 +282,13 @@ export function PlayerExtras({
   }, [ready.release_name]);
 
   // Keep the controls up while the audio menu is open.
+  const anyOpen =
+    menuOpen || picturesOpen || castOpen || chaptersOpen || filesOpen || shaderOpen || momentsOpen;
   const lock = controls?.requestControlsLock;
   useEffect(() => {
-    if (!(menuOpen || picturesOpen || castOpen || chaptersOpen || filesOpen || shaderOpen) || !lock)
-      return;
+    if (!anyOpen || !lock) return;
     return lock();
-  }, [menuOpen, picturesOpen, castOpen, chaptersOpen, filesOpen, shaderOpen, lock]);
+  }, [anyOpen, lock]);
 
   // An error being recovered from is not the viewer's business: no dialog over the film. Only one
   // that comes before the recovery could take it in hand (a race at the very start) gets here.
@@ -362,16 +368,9 @@ export function PlayerExtras({
 
   // Only worth showing when there is something to choose. It stays mounted and fades with the
   // skin's controls, so a touch that wakes the controls can reach it.
-  const visible =
-    controls?.controlsVisible === true ||
-    menuOpen ||
-    picturesOpen ||
-    castOpen ||
-    chaptersOpen ||
-    filesOpen ||
-    shaderOpen;
+  const visible = controls?.controlsVisible === true || anyOpen;
   const seek = time?.seek;
-  const goTo = (seconds: number) => void seek?.(seconds);
+  const goTo = useCallback((seconds: number) => void seek?.(seconds), [seek]);
   const chapters = ready.chapters ?? [];
   useChapterTrack(video, chapters);
   const pictureItems: Item[] = [
@@ -427,6 +426,17 @@ export function PlayerExtras({
       <BarProvider visible={visible}>
         {chapters.length > 1 && (
           <ChapterMenu chapters={chapters} at={at} onSeek={goTo} onOpenChange={setChaptersOpen} />
+        )}
+        {canMark && (
+          <Moments
+            id={id}
+            video={ready.resume_key}
+            libraryId={libraryId}
+            at={at}
+            duration={duration}
+            onSeek={goTo}
+            onOpenChange={setMomentsOpen}
+          />
         )}
         <SubtitleFiles id={id} libraryId={libraryId} onOpenChange={setFilesOpen} />
         <CastMenu id={id} audio={audio} at={at} onRemote={onRemote} onOpenChange={setCastOpen} />

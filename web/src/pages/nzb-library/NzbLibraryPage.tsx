@@ -304,7 +304,7 @@ function Row({
             shown={deleting}
             onHide={() => setDeleting(false)}
             title="Delete this NZB?"
-            description={`${entry.name} leaves the library. You would have to find it on an indexer again.`}
+            description={`${entry.name} leaves the library, and the moments saved in it go too. You would have to find it on an indexer again.`}
             confirmLabel="Delete"
             onConfirm={() =>
               settled(unwrap(api.DELETE("/api/v1/nzb-library/{id}", params)), () =>

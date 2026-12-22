@@ -23,6 +23,9 @@ controls: the seek bar cut at the chapter boundaries, the name over the pointer,
 plays in the control bar and its list, and that they survive hls.js emptying the text tracks for
 another playlist. Its playlists are real and their segments never answer.
 
+`moments.audit.ts` checks saved spots (docs/specs/moments.md) the same way: the pins on the seek bar, the
+note over the pointer, a press and a drag on a pin, the box in the player and the list page.
+
 `search.audit.ts` runs one manual search from the start to its filters at 390, 320 and 1280 px:
 a phone gets each release as a card inside the screen's width with a sort menu, folded indexer
 progress and a button that closes the filters; a desktop keeps the table. Screenshots go to `$SHOTS`.

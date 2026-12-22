@@ -1,0 +1,82 @@
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding-right: var(--sp-2);
+}
+
+.row + .row {
+  border-top: 1px solid var(--border);
+}
+
+.go {
+  display: flex;
+  flex: 1;
+  gap: var(--sp-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  color: inherit;
+  text-decoration: none;
+}
+
+.go:hover .note {
+  text-decoration: underline;
+}
+
+.poster {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.5rem;
+  height: 3.75rem;
+  color: var(--text-muted);
+  object-fit: cover;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+
+.text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.note,
+.name {
+  overflow-wrap: anywhere;
+}
+
+.at {
+  color: var(--accent-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.name,
+.when {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.when {
+  flex: none;
+  padding-right: var(--sp-2);
+}
+
+/* A phone keeps the width for the note. */
+@media (max-width: 767px) {
+  .when {
+    display: none;
+  }
+}

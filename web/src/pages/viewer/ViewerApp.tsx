@@ -1,5 +1,5 @@
 /**
- * What a viewer sees instead of the app (SPEC §8.1.2): the NZB library to watch from, the player and
+ * What a viewer sees instead of the app (SPEC §8.1.2): the NZB library to watch from, the player, their moments and
  * their own sign-in. Its own chunk, so nobody else loads it.
  */
 import { useQuery } from "@tanstack/react-query";
@@ -37,6 +37,9 @@ const LibraryWatchPage = lazy(() =>
   import("../watch/WatchPage").then((m) => ({ default: m.LibraryWatchPage })),
 );
 const WatchPage = lazy(() => import("../watch/WatchPage").then((m) => ({ default: m.WatchPage })));
+const MomentsPage = lazy(() =>
+  import("../moments/MomentsPage").then((m) => ({ default: m.MomentsPage })),
+);
 const AccountCards = lazy(() =>
   import("../settings/SettingsPage").then((m) => ({ default: m.AccountCards })),
 );
@@ -191,6 +194,7 @@ export function ViewerApp({ me, children }: { me: Me; children?: ReactNode }) {
         </Link>
         <nav aria-label="Main" className={s.nav}>
           <NavLink to="/nzb-library">Library</NavLink>
+          <NavLink to="/moments">Moments</NavLink>
           <NavLink to="/account">Account</NavLink>
         </nav>
         {me.kind === "user" && <SignOut />}
@@ -200,6 +204,7 @@ export function ViewerApp({ me, children }: { me: Me; children?: ReactNode }) {
         <Suspense fallback={<Loading />}>
           <Routes>
             <Route path="nzb-library" element={<ViewerLibrary />} />
+            <Route path="moments" element={<MomentsPage />} />
             <Route path="watch/library/:entry" element={<LibraryWatchPage />} />
             <Route path="watch/:id" element={<WatchPage />} />
             <Route

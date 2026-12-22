@@ -44,6 +44,7 @@ import {
 import { FileBrowser } from "./Files";
 import { LangSettings } from "./LangSettings";
 import { loadPrefs, preferredAudio } from "./langPrefs";
+import { useMomentJump } from "./moments";
 import { NextUp } from "./NextUp";
 import { loadOrigin, movedOn, saveOrigin, type Origin } from "./origin";
 import { SubtitleTuner } from "./SubtitleTuner";
@@ -74,6 +75,7 @@ function useOrigin() {
   const [params] = useSearchParams();
   const { pathname } = useLocation();
   const library = params.get("from") === "library" || pathname.startsWith("/watch/library/");
+  if (params.get("from") === "moments") return { library: true, to: "/moments", name: "moments" };
   return library
     ? { library, to: libraryPlace(params.get("back")), name: "NZB library" }
     : { library, to: "/indexers/search", name: "search" };
@@ -444,11 +446,14 @@ function Playable({
   onVideo,
   onFrame,
   video,
+  jumpTo,
 }: {
   info: StreamInfo;
   ready: Ready;
   supported: Supported;
   canPlay: boolean;
+  /** A moment to start at, in seconds; there is nothing to ask then. */
+  jumpTo: number | null;
   video: HTMLVideoElement | null;
   onCanPlay: () => void;
   onVideo: (video: HTMLVideoElement | null) => void;
@@ -505,7 +510,7 @@ function Playable({
     return shared.data && shared.data.updated_at > 0 ? null : loadPosition(ready.copy_key);
   }, [ready.resume_key, ready.copy_key, shared.data]);
   // undefined: not asked yet; null: start over; number: resume there.
-  const [choice, setChoice] = useState<number | null | undefined>(undefined);
+  const [choice, setChoice] = useState<number | null | undefined>(jumpTo ?? undefined);
 
   const chosen =
     play?.kind === "video" || !play
@@ -602,6 +607,7 @@ function Playable({
         waitNote={waitNote(info)}
         fromDisk={fromDisk(info.progress)}
         libraryId={info.library_id}
+        canMark={info.library_id != null || (!viewer && info.saveable)}
       />
       <NextUp info={info} video={video} />
       {(ready.subtitles.length > 0 || ownTracks) && (
@@ -646,6 +652,7 @@ export function WatchPage({
   const [frameError, setFrameError] = useState<unknown>(null);
 
   const info = q.data;
+  const jump = useMomentJump(info);
   const leave = () => void navigate(origin.to);
   const take = async (stopping: boolean) => {
     if (!video) return;
@@ -699,6 +706,8 @@ export function WatchPage({
     body = <Loading label="Opening the stream…" />;
   } else if (info.phase === "failed") {
     body = <Failed info={info} />;
+  } else if (jump.waiting) {
+    body = <Preparing info={info} />;
   } else if (info.phase === "browse") {
     body = <FileBrowser info={info} />;
   } else if (info.phase === "ready" && info.ready) {
@@ -708,6 +717,7 @@ export function WatchPage({
         ready={info.ready}
         supported={supported}
         canPlay={canPlay}
+        jumpTo={jump.at}
         onCanPlay={() => {
           if (canPlay) return;
           setPlaying(id);
@@ -746,6 +756,7 @@ export function WatchPage({
           </span>
         </Alert>
       )}
+      {jump.lost && <Alert>That moment is gone, or its video is no longer in this release.</Alert>}
       {frameError != null && <ErrorText error={frameError} />}
       {body}
       {info && taken && (

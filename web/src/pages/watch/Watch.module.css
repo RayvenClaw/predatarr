@@ -350,7 +350,8 @@ dialog .password {
 /* A player too narrow to give its bar's room to a name: the chapter stands over the bar's start,
    drawn like the bar, and goes and comes with it. */
 @container media-root (width < 42rem) {
-  [data-slot="chapters"] > .barSlot {
+  [data-slot="chapters"] > .barSlot,
+  [data-slot="moments"] > .barSlot {
     position: absolute;
     bottom: calc(100% + 0.5rem);
     left: 0;
@@ -363,6 +364,20 @@ dialog .password {
 
   [data-slot="chapters"] > .barSlot .barBtn {
     max-width: min(16rem, 100%);
+  }
+
+  /* Out of the way of what the skin says over the pointer. */
+  .skin:has([class~="media-time-slider"] :is([data-pointing], [data-dragging]))
+    :is([data-slot="chapters"], [data-slot="moments"])
+    > .barSlot {
+    opacity: 0;
+  }
+
+  /* Beside the moments' button, which stands there too: a fourth button of ours in the bar left the
+     seek bar of a phone 30 px. */
+  .skin:has([data-slot="moments"] button) [data-slot="chapters"] > .barSlot {
+    left: calc(var(--media-control-size, 2.25rem) + 0.5rem);
+    max-width: calc(100% - var(--media-control-size, 2.25rem) - 0.5rem);
   }
 }
 
@@ -824,4 +839,171 @@ a.barItem {
 
 .shaderNote {
   bottom: 7.5rem;
+}
+
+/* Moments (docs/specs/moments.md): a pin on the seek bar for each saved spot, its point on the bar.
+   Warm, as the bar's own fill and handle are the accent's. The bar beneath takes the pointer. */
+.pin {
+  position: absolute;
+  bottom: calc(50% + 2px);
+  z-index: 1;
+  width: 0.625rem;
+  height: 0.625rem;
+  margin-left: -0.3125rem;
+  border: 1px solid rgb(0 0 0 / 0.65);
+  border-radius: 50%;
+  border-bottom-right-radius: 0;
+  background: #fbbf24;
+  transform: translateY(-2px) rotate(45deg);
+  transition: scale 0.1s;
+  pointer-events: none;
+}
+
+.pin[data-near="true"] {
+  z-index: 2;
+  scale: 1.35;
+}
+
+/* Above the chapter and the time that the skin shows over the pointer. */
+.pinNote {
+  display: -webkit-box;
+  max-width: var(--media-slider-preview-max-width, 12rem);
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: #fcd34d;
+  font-weight: 600;
+  text-align: center;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.barMenu[data-moments] {
+  width: min(22rem, calc(100% - 1rem));
+}
+
+.barMenu[data-moments][data-sheet="true"] {
+  width: min(24rem, calc(100vw - 1.5rem));
+}
+
+.barMenu ul {
+  margin-bottom: 0;
+  padding-inline: 0;
+  list-style: none;
+}
+
+.momentForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem 0.375rem;
+}
+
+.momentInput {
+  flex: 1 1 100%;
+  min-width: 0;
+  min-height: 2.25rem;
+  padding: 0 0.625rem;
+  border: 1px solid rgb(255 255 255 / 0.35);
+  border-radius: var(--radius-sm);
+  background: rgb(255 255 255 / 0.08);
+  color: inherit;
+  font: inherit;
+  /* Smaller text makes an iPhone zoom into the field. */
+  font-size: 1rem;
+}
+
+.momentInput::placeholder {
+  color: rgb(255 255 255 / 0.65);
+}
+
+.momentSpot {
+  display: flex;
+  flex: 1;
+  gap: 0.375rem;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.momentBtn,
+.momentTool {
+  min-height: 2.25rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: rgb(255 255 255 / 0.12);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.momentBtn {
+  padding: 0 0.625rem;
+}
+
+.momentBtn[data-primary] {
+  padding-inline: 1rem;
+  background: var(--media-accent, var(--accent));
+  color: var(--media-accent-foreground, #fff);
+  font-weight: 600;
+}
+
+.momentTool {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  background: transparent;
+}
+
+.momentBtn:not([data-primary]):hover,
+.momentTool:hover {
+  background: rgb(255 255 255 / 0.25);
+}
+
+.momentInput:focus-visible,
+.momentBtn:focus-visible,
+.momentTool:focus-visible {
+  outline: 2px solid var(--media-ring, #fff);
+  outline-offset: 1px;
+}
+
+.momentRow {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.momentAsk {
+  flex: 1;
+  padding-left: 0.5rem;
+}
+
+.momentRow > .momentBtn {
+  margin-block: 0;
+  margin-left: 0.25rem;
+}
+
+.barItem[data-moment] {
+  flex: 1;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-width: 0;
+}
+
+.barItem[data-moment] .barItemName {
+  grid-column: 2;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+/* A finger needs more than a pointer. */
+@media (pointer: coarse) {
+  .momentInput,
+  .momentBtn,
+  .momentTool,
+  .barItem[data-moment] {
+    min-height: 2.75rem;
+  }
+
+  .momentTool {
+    width: 2.75rem;
+  }
 }

@@ -1085,6 +1085,28 @@ describe("the library's own address", () => {
     answer();
   });
 
+  it("starts at the moment the address names, without asking where to resume", async () => {
+    savePosition("opaque", 600, 7200, Date.now());
+    mockApi({
+      "POST /nzb-library/{id}/stream": { status: 200, body: info("ready", ready()) },
+      "GET /stream/{id}": { status: 200, body: info("ready", ready()) },
+      "DELETE /stream/{id}": { status: 204 },
+      "GET /moments/{id}": {
+        status: 200,
+        body: { library_id: 7, at_ms: 90_500, resume_key: "opaque", only_video: true },
+      },
+    });
+    renderPage(<LibraryWatchPage supported={yes} />, {
+      path: "/watch/library/7?from=moments&moment=5",
+      route: "/watch/library/:entry",
+    });
+    expect((await player()).getAttribute("data-start")).toBe("90.5");
+    await waitFor(() => expect(currentLocation()).toBe("/watch/library/7?from=moments"));
+    expect(screen.getByRole("link", { name: "Stop and go back" }).getAttribute("href")).toBe(
+      "/moments",
+    );
+  });
+
   it("says why it could not start and offers the way back", async () => {
     libraryPage({
       status: 429,

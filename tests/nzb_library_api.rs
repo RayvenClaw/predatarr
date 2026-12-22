@@ -21,17 +21,28 @@ const TITLE: &str = "Some.Movie.2020.1080p.WEB.x264-GRP";
 const PART: usize = 20_000;
 
 fn post_film(news: &Arc<News>, name: &str, data: &[u8], head: &str) -> String {
+    nzb_of(head, &post_file(news, "a", name, data))
+}
+
+/// Posts a file under message ids of its own (`prefix`) and returns its element of the NZB.
+fn post_file(news: &Arc<News>, prefix: &str, name: &str, data: &[u8]) -> String {
     let total = data.len().div_ceil(PART);
     let mut segs = String::new();
     for n in 1..=total {
         let (start, end) = ((n - 1) * PART, (n * PART).min(data.len()));
-        let id = format!("a-{n}@t");
+        let id = format!("{prefix}-{n}@t");
         news.add_part(&id, name, data.len() as u64, (n as u32, total as u32), start as u64, &data[start..end]);
         segs += &format!(r#"<segment bytes="{}" number="{n}">{id}</segment>"#, end - start);
     }
     format!(
+        r#"<file poster="p" date="1" subject="[1/1] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.x</group></groups><segments>{segs}</segments></file>"#
+    )
+}
+
+fn nzb_of(head: &str, files: &str) -> String {
+    format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">{head}<file poster="p" date="1" subject="[1/1] - &quot;{name}&quot; yEnc (1/{total})"><groups><group>alt.binaries.x</group></groups><segments>{segs}</segments></file></nzb>"#
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">{head}{files}</nzb>"#
     )
 }
 
@@ -89,6 +100,10 @@ async fn rig_with(name: &str, data: &[u8], head: &str, title: &str) -> Rig {
 async fn rig_env(name: &str, data: &[u8], head: &str, title: &str, env: &[(&str, &str)]) -> Rig {
     let news = News::new();
     let nzb = post_film(&news, name, data, head);
+    rig_nzb(news, nzb, title, env).await
+}
+
+async fn rig_nzb(news: Arc<News>, nzb: String, title: &str, env: &[(&str, &str)]) -> Rig {
     let (port, ca) = serve_tls(&news).await;
     let upstream = newznab(&nzb, title).await;
     let app = app_with_user(env).await;
@@ -971,4 +986,112 @@ async fn a_viewer_plays_a_saved_film_and_takes_nothing_else() {
         assert_eq!((r.status, &r.body["error"]["code"]), (StatusCode::FORBIDDEN, &json!("viewer_role")), "{m} {path}");
     }
     assert_eq!(send(Method::DELETE, format!("/api/v1/stream/{id}"), json!({})).await.status, StatusCode::NO_CONTENT);
+}
+
+/// Moments (docs/specs/moments.md): saved from the player, listed, changed, and each person's own.
+#[tokio::test]
+async fn moments_are_saved_from_the_player_and_belong_to_who_saved_them() {
+    let r = rig().await;
+    let stream = r.watch().await;
+    let here = format!("/api/v1/stream/{stream}/moments");
+    let add = |at: i64, note: &str| r.send(Method::POST, &here, json!({ "at_ms": at, "note": note }));
+    // Nothing to come back to until the release is saved.
+    assert_eq!(r.get(&here).await.body, json!([]));
+    let early = add(500, "x").await;
+    assert_eq!((early.status, &early.body["error"]["code"]), (StatusCode::CONFLICT, &json!("not_saved")));
+
+    let entry = r.saved(&stream).await;
+    let late = add(900, "  The twist  ").await;
+    assert_eq!((late.status, &late.body["note"]), (StatusCode::CREATED, &json!("The twist")), "{}", late.raw);
+    let first = add(100, "").await;
+    assert_eq!(first.status, StatusCode::CREATED);
+    let (late, first) = (late.body["id"].as_i64().unwrap(), first.body["id"].as_i64().unwrap());
+    let ats = |b: &Value| b.as_array().unwrap().iter().map(|m| m["at_ms"].as_i64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(ats(&r.get(&here).await.body), [100, 900], "in playing order");
+
+    let length = r.get(&format!("/api/v1/stream/{stream}")).await.body["ready"]["duration_ms"].as_i64().unwrap();
+    assert_eq!(add(length + 1001, "").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(add(-1, "").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(add(1, "two\nlines").await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(add(1, &"ä".repeat(201)).await.status, StatusCode::BAD_REQUEST);
+    assert_eq!(add(1, &"ä".repeat(200)).await.status, StatusCode::CREATED);
+
+    let all = r.get("/api/v1/moments").await.body;
+    let one = all.as_array().unwrap().iter().find(|m| m["id"] == late).unwrap();
+    assert_eq!((&one["name"], &one["library_id"], &one["video"]), (&json!(TITLE), &json!(entry), &Value::Null));
+    let place = r.get(&format!("/api/v1/moments/{late}")).await.body;
+    assert_eq!(
+        (&place["library_id"], &place["at_ms"], &place["only_video"]),
+        (&json!(entry), &json!(900), &json!(true))
+    );
+
+    // Another account sees none of them and can touch none.
+    r.app.add_user("other", PASSWORD).await;
+    let other = r.app.login_as("other", PASSWORD).await;
+    assert_eq!(r.app.send(get("/api/v1/moments").cookie(&other)).await.body, json!([]));
+    let path = format!("/api/v1/moments/{late}");
+    assert_eq!(r.app.send(get(&path).cookie(&other)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.app.send(patch(&path, json!({ "note": "y" })).cookie(&other)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.app.send(req(Method::DELETE, &path).cookie(&other)).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.app.send(get("/api/v1/moments")).await.status, StatusCode::UNAUTHORIZED);
+
+    assert_eq!(r.send(Method::PATCH, &path, json!({ "note": "Better" })).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.delete(&format!("/api/v1/moments/{first}")).await.status, StatusCode::NO_CONTENT);
+    let notes = r.get(&here).await.body;
+    assert_eq!(notes.as_array().unwrap().len(), 2);
+    assert!(notes.as_array().unwrap().iter().any(|m| m["note"] == "Better"));
+
+    // A new name keeps them, a deleted entry takes them along.
+    let db = &r.app.state.db;
+    let admin: i64 =
+        sqlx::query_scalar(r#"SELECT id FROM "user" WHERE username = 'admin'"#).fetch_one(db).await.unwrap();
+    predatarr::db::auth::rename_user(db, admin, "boss").await.unwrap();
+    assert_eq!(predatarr::db::moments::list(db, "user:boss").await.unwrap().len(), 2);
+    assert!(predatarr::db::nzb_library::delete(db, entry).await.unwrap());
+    assert!(predatarr::db::moments::list(db, "user:boss").await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_moment_in_a_season_pack_belongs_to_its_episode() {
+    let news = News::new();
+    let files = post_file(&news, "a", "Some.Show.S01E01.1080p.WEB.x264-GRP.mkv", FILM)
+        + &post_file(&news, "b", "Some.Show.S01E02.1080p.WEB.x264-GRP.mkv", FILM);
+    let nzb = nzb_of("", &files);
+    let r = rig_nzb(news, nzb, "Some.Show.S01.1080p.WEB.x264-GRP", &[]).await;
+    let stream = r.watch().await;
+    let entry = r.saved(&stream).await;
+    let here = format!("/api/v1/stream/{stream}/moments");
+    let list = r.get(&format!("/api/v1/stream/{stream}/files")).await.body;
+    let key_of = |part: &str| {
+        let all = list["entries"].as_array().unwrap();
+        let e = all.iter().find(|e| e["name"].as_str().unwrap().contains(part)).unwrap();
+        (e["id"].as_i64().unwrap(), e["resume_key"].clone())
+    };
+    let play = async |part: &str| {
+        assert_eq!(r.post(&format!("/api/v1/stream/{stream}/browse")).await.status, StatusCode::OK);
+        let n = key_of(part).0;
+        assert_eq!(r.post(&format!("/api/v1/stream/{stream}/files/{n}/play")).await.status, StatusCode::OK);
+        assert_eq!(r.until_done(&stream).await["phase"], "ready");
+    };
+    play("S01E02").await;
+    let made = r.send(Method::POST, &here, json!({ "at_ms": 700, "note": "e2" })).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    play("S01E01").await;
+    assert_eq!(r.get(&here).await.body, json!([]), "not in the other episode");
+    let place = r.get(&format!("/api/v1/moments/{}", made.body["id"])).await.body;
+    assert_eq!((&place["resume_key"], &place["only_video"]), (&key_of("S01E02").1, &json!(false)));
+    let all = r.get("/api/v1/moments").await.body;
+    assert!(all[0]["video"].as_str().unwrap().contains("S01E02"), "{all}");
+
+    // A viewer keeps their own in what they watch.
+    sqlx::query("INSERT INTO moment (owner, library_id, video, only_video, at_ms, note, created_at) VALUES ('user:kid', ?, 'v', 1, 5, '', 1)")
+        .bind(entry)
+        .execute(&r.app.state.db)
+        .await
+        .unwrap();
+    r.app.add_user("kid", PASSWORD).await;
+    sqlx::query("UPDATE \"user\" SET role = 'viewer' WHERE username = 'kid'").execute(&r.app.state.db).await.unwrap();
+    let kid = r.app.login_as("kid", PASSWORD).await;
+    let theirs = r.app.send(get("/api/v1/moments").cookie(&kid)).await;
+    assert_eq!((theirs.status, theirs.body.as_array().map(Vec::len)), (StatusCode::OK, Some(1)), "{}", theirs.raw);
 }

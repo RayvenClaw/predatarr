@@ -75,6 +75,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "moments",
+    ...page(
+      () => import("../pages/moments/MomentsPage"),
+      (m) => m.MomentsPage,
+    ),
+  },
+  {
     path: "findings",
     ...page(
       () => import("../pages/findings/FindingsPage"),

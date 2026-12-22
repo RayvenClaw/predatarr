@@ -46,6 +46,7 @@ const ICON = {
   line: "line",
   cache: "cache",
   filter: "filter",
+  pin: "pin",
   storage: "storage",
   film: "film",
   stuck: "stuck",
@@ -94,6 +95,13 @@ export const NAV_SECTIONS: NavSection[] = [
         label: "NZB library",
         hint: "Releases you saved from a stream: watch them again, download or rename them.",
         icon: ICON.bookmark,
+        end: false,
+      },
+      {
+        to: "/moments",
+        label: "Moments",
+        hint: "Spots you saved in videos, with your notes: jump straight back to them.",
+        icon: ICON.pin,
         end: false,
       },
       {
