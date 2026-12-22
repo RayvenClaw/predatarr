@@ -92,7 +92,8 @@ pub struct Setup {
     pub indexer: i64,
     pub proxy_key: String,
     pub upstream: MockServer,
-    _arr: MockServer,
+    /// The mock Radarr.
+    pub arr: MockServer,
 }
 
 impl Setup {
@@ -172,5 +173,5 @@ async fn setup_on(app: TestApp, link: serde_json::Value) -> Setup {
         app.send(post(&format!("/api/v1/instances/{instance}/proxy-key/rotate"), json!({})).cookie(&cookie)).await;
     assert_eq!(key.status, StatusCode::OK, "{}", key.raw);
     let proxy_key = key.body["proxy_key"].as_str().unwrap().to_owned();
-    Setup { app, cookie, instance, indexer, proxy_key, upstream, _arr: arr }
+    Setup { app, cookie, instance, indexer, proxy_key, upstream, arr }
 }

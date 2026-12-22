@@ -2,6 +2,7 @@
 //! library, a release matcher and the proxy hooks that use them. No third-party title service.
 
 pub mod belongs;
+pub mod film;
 pub mod index;
 pub mod lang;
 pub mod library;

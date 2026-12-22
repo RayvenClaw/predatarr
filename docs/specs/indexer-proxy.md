@@ -297,6 +297,27 @@ item, so it also applies to RSS (`t=movie`).
 A dropped release is logged as `filtered` with its rule, `other_title` for a foreign name (§8.6). When at least ten releases
 and half of an answer go, an info log names the indexer: it likely ignores ids and wants marking.
 
+#### 5.7.1 Another film of the same year is refused at the grab **[built 2026-12-22]**
+
+An indexer may attach a film's id to another film of the same year. The name does not tell it from a
+title the library lacks: `Station.S.O.Natuerliche.Wetterfahne.die.Schoener.ist.2022` would be downloaded for
+"Dusk" (2022) and then not be imported. Radarr's lookup knows every film's titles, so `/dl` asks it
+(`GET /movie/lookup?term=<title> <year>`) before anything is fetched:
+
+- **When.** The link carries the film the *arr takes the release for (the ids searched, in a feed those the
+  indexer attaches), the library has that film, the release gives a year, and no known name of the film is
+  in the release's name (the queue's own check, queue-automation §4, step 4). So a normal grab asks nothing.
+- **What is asked.** The release's title with written-out umlauts put back (`schöner`: Radarr finds nothing
+  for `schoener`), then as it stands.
+- **Refused** only when a film found has exactly the release's title among its title, original title and
+  alternate titles, is of that year (one more or less), and the film grabbed for is not among those found.
+  No answer in 8 s, an error, nothing found or a title only alike: the grab goes through.
+- **The answer** is the `404` of a release that is gone, so the *arr takes its next one; the request log says
+  `grab_other_film`. Decided answers are kept in memory for 6 hours.
+
+Probed with Radarr 6.4.4: the title above finds "Blank" (2022), which lists it. Rejected: asking at the
+search, which would cost a lookup per release; and any fuzzy match, since dropping the right film is worse.
+
 ### 5.8 Usenet releases are checked before the *arr gets them **[built 2026-11-03]**
 
 Sonarr and Radarr hand an NZB to SABnzbd without knowing whether its articles still exist; a

@@ -72,6 +72,7 @@ const REQUEST_ERROR: Record<string, string> = {
   link_expired: "The *arr came back to this download link after it had expired.",
   release_incomplete:
     "The release is incomplete on your Usenet providers, so the *arr was told it is gone.",
+  grab_other_film: "The release is another film, so the *arr was told it is gone.",
   grab_not_an_upgrade: "The release cannot improve its item, so the *arr was told it is gone.",
   grab_audio_missing:
     "Its audio tracks lack the wanted language, so the *arr was told the release is gone.",

@@ -165,7 +165,7 @@ pub fn is_bonus_disc(release: &str, sc: &mut Scratch) -> bool {
 }
 
 /// Leading `[group]`, `(…)`, `{…}`, `【…】` tags, usenet subject parts (`[1/11] - "`) and quotes.
-fn strip_tags(release: &str) -> &str {
+pub(crate) fn strip_tags(release: &str) -> &str {
     let mut rest = release;
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-' | '"' | '\''));

@@ -31,7 +31,8 @@ use crate::indexers::{Origin, ProxyError};
 use crate::indexers::{audio, combine, complete, elsewhere};
 use crate::settings::FilterMode;
 use crate::titles::belongs::{Belongs, ItemNames, is_bonus_disc};
-use crate::titles::index::{Ctx as TitleCtx, MediaKind, Verdict as TitleVerdict};
+use crate::titles::film::{self, Wanted};
+use crate::titles::index::{Ctx as TitleCtx, MediaKind, Verdict as TitleVerdict, release_names, release_names_dated};
 use crate::titles::normalize::Scratch;
 use crate::titles::plan;
 
@@ -361,9 +362,7 @@ impl Expected {
 
     /// Whether the indexer says the release is the searched item, by an id it attaches.
     fn id_matches(&self, r: &xml::Release) -> bool {
-        let num = |name: &str| {
-            attr(r, name).and_then(|v| v.trim().trim_start_matches("tt").parse::<i64>().ok()).filter(|i| *i > 0)
-        };
+        let num = |name: &str| id_attr(r, name);
         let same = |want: Option<i64>, names: &[&str]| want.is_some() && names.iter().any(|n| num(n) == want);
         same(self.tvdb, &["tvdbid"]) || same(self.tmdb, &["tmdbid", "tmdb"]) || same(self.imdb, &["imdbid", "imdb"])
     }
@@ -824,6 +823,7 @@ impl Ctx<'_> {
                 infohash: attr(r, "infohash"),
                 original_title: attr(r, "predatarr_original_title"),
                 via: attr(r, xml::VIA),
+                film: (query.mode == Mode::Movie).then(|| film_of(self.expected.as_ref(), r)).flatten(),
             };
             match st.indexers.mint_link(instance_id, ix.id, &r.link, &r.title, attr(r, "magneturl"), same) {
                 Some(token) => {
@@ -1202,6 +1202,77 @@ async fn walk_pages(st: &AppState, ix: &IndexerRow, query: &Query, base_len: usi
     page.total = page.total.max(page.releases.len() as u64);
 }
 
+/// The film the *arr will take `r` for when its name says nothing to it: the one searched by id, else
+/// (a feed, a text search) the one whose id the indexer attaches.
+fn film_of(expected: Option<&Expected>, r: &xml::Release) -> Option<Wanted> {
+    let ids = match expected {
+        Some(e) => Wanted { tmdb: e.tmdb, imdb: e.imdb },
+        None => Wanted {
+            tmdb: id_attr(r, "tmdbid").or_else(|| id_attr(r, "tmdb")),
+            imdb: id_attr(r, "imdbid").or_else(|| id_attr(r, "imdb")),
+        },
+    };
+    (ids.tmdb.is_some() || ids.imdb.is_some()).then_some(ids)
+}
+
+/// An id the indexer attaches to a release, with or without IMDb's `tt`.
+fn id_attr(r: &xml::Release, name: &str) -> Option<i64> {
+    attr(r, name).and_then(|v| v.trim().trim_start_matches("tt").parse().ok()).filter(|i| *i > 0)
+}
+
+/// The longest a grab waits for Radarr's lookup; without an answer it goes through.
+const FILM_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Whether the release is surely another film than the one it is taken for (spec §5.7.1). Asked only
+/// when no known name of that film is in the release's; anything uncertain lets the grab through.
+async fn is_other_film(st: &AppState, instance_id: i64, title: Option<&str>, film: Option<Wanted>) -> bool {
+    let (Some(release), Some(film)) = (title, film) else { return false };
+    let Some((title, year)) = film::title_and_year(release) else { return false };
+    let now = crate::now();
+    if let Some(known) = st.indexers.other_films.get(&title, year, film, now) {
+        return known;
+    }
+    let (db, movie) = (&st.db, MediaKind::Movie);
+    // A film the library does not have, or a failed read: nothing to compare with.
+    let Ok(Some((_, names))) =
+        crate::db::titles::names_by_ids(db, instance_id, movie, film.tmdb, None, film.imdb).await
+    else {
+        return false;
+    };
+    let Ok(Some((_, own_year))) =
+        crate::db::titles::title_by_ids(db, instance_id, movie.as_str(), film.tmdb, None, film.imdb).await
+    else {
+        return false;
+    };
+    let own_year = own_year.and_then(|y| i32::try_from(y).ok());
+    if release_names(release, &names) || own_year.is_some_and(|y| release_names_dated(release, &names, y)) {
+        return false;
+    }
+    let Ok(Some(inst)) = crate::db::library::get_instance(db, instance_id).await else { return false };
+    if inst.kind != "radarr" {
+        return false;
+    }
+    let Ok(client) = super::instances::client_for(st, &inst) else { return false };
+    let ask = async {
+        for term in film::terms(&title, year) {
+            let found = match crate::discover::radarr::find(&client, &term).await {
+                Ok(found) => found,
+                Err(e) => {
+                    tracing::debug!(instance = instance_id, error = %e, "Radarr's lookup failed; the grab goes through");
+                    return None;
+                }
+            };
+            if let Some(another) = film::another(&title, year, film, &found) {
+                return Some(another);
+            }
+        }
+        None
+    };
+    let Ok(Some(another)) = tokio::time::timeout(FILM_LOOKUP_BUDGET, ask).await else { return false };
+    st.indexers.other_films.put(&title, year, film, another, now);
+    another
+}
+
 /// What the instance's opt-in checks of a grab are to judge it by.
 struct GrabChecks {
     /// Refuse a grab that cannot improve its item (docs/specs/queue-automation.md §11).
@@ -1315,6 +1386,11 @@ async fn download(
     if check && st.indexers.verdicts.get(&key, crate::now()) == Some(complete::Verdict::Incomplete) {
         st.indexers.count(ix.id, "grab_incomplete");
         log("error", Some("release_incomplete"));
+        return gone();
+    }
+    // Another film under this one's id: the *arr would download it and could not import it.
+    if is_other_film(&st, instance_id, link.title.as_deref(), link.film).await {
+        log("error", Some("grab_other_film"));
         return gone();
     }
     // Opt-in: a grab that surely cannot improve its item is refused before a byte is fetched,

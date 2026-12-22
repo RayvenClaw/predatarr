@@ -196,13 +196,18 @@ pub async fn poster(client: &ArrClient, tmdb_id: i64) -> Result<Option<String>, 
         .find_map(poster_url))
 }
 
+/// The films Radarr's lookup finds for `term`, as it answers them.
+pub async fn find(client: &ArrClient, term: &str) -> Result<Vec<Value>, ArrError> {
+    client.get("/api/v3/movie/lookup", &[("term", term.to_owned())]).await
+}
+
 /// Up to 10 `title_guess` films from Radarr's lookup by title.
 pub async fn suggestions(
     client: &ArrClient,
     term: &str,
     lib: Option<&MovieLibrary>,
 ) -> Result<Vec<MovieSuggestion>, ArrError> {
-    let found: Vec<Value> = client.get("/api/v3/movie/lookup", &[("term", term.to_owned())]).await?;
+    let found = find(client, term).await?;
     Ok(found
         .iter()
         .filter_map(|m| {

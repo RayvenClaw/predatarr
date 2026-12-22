@@ -97,6 +97,8 @@ All notable changes are listed here, newest first. The format follows
 - Movie searches no longer send Radarr releases of another film: the release's year and season marker now
   count before the id an indexer attaches, and discs of extras are left out
   ([spec §5.7](docs/specs/indexer-proxy.md)).
+- A grab for a film is refused when Radarr's own lookup says the release is another film of the same year that
+  the indexer gave this one's id ([spec §5.7.1](docs/specs/indexer-proxy.md)).
 - A release under a later season's title from IMDb or Wikidata ("Star Voyage II - 04") is no longer renamed to
   the series' own title without its season, which made it an episode of season one.
 - Finished downloads named by a known title with the year one off, a part's number inside, or a stray

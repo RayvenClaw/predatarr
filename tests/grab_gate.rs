@@ -131,8 +131,17 @@ fn links(raw: &str) -> Vec<(String, String)> {
 }
 
 async fn grabs(s: &Setup, releases: &[&str]) -> Vec<(String, StatusCode)> {
+    grabs_tagged(s, releases, "").await
+}
+
+/// [`grabs`] of releases the indexer gives these attributes too.
+async fn grabs_tagged(s: &Setup, releases: &[&str], attrs: &str) -> Vec<(String, StatusCode)> {
     let h = s.upstream.uri();
-    let items: Vec<String> = releases.iter().enumerate().map(|(i, t)| rel(&h, &format!("g{i}"), t)).collect();
+    let items: Vec<String> = releases
+        .iter()
+        .enumerate()
+        .map(|(i, t)| rel(&h, &format!("g{i}"), t).replace("</item>", &format!("{attrs}</item>")))
+        .collect();
     Mock::given(method("GET"))
         .and(path("/api"))
         .and(query_param("t", "movie"))
@@ -192,4 +201,56 @@ async fn a_grab_that_cannot_improve_the_item_is_refused_only_when_asked() {
     library(&s, false).await;
     let got = grabs(&s, &releases).await;
     assert!(got.iter().all(|(_, c)| *c == StatusCode::OK), "{got:?}");
+}
+
+#[tokio::test]
+async fn a_grab_of_another_film_under_this_ones_id_is_refused() {
+    let s = setup().await;
+    library(&s, false).await;
+    // What Radarr's lookup knows: the film behind each title, or the one grabbed for beside it.
+    let film = |tmdb: i64, title: &str, alternate: &str| {
+        json!({ "title": title, "originalTitle": title, "year": 1972, "tmdbId": tmdb,
+                "alternateTitles": [{ "title": alternate }] })
+    };
+    for (term, found) in [
+        ("station die schöner ist 1972", json!([film(900_004, "Chalk", "Station, die schöner ist")])),
+        ("der pate 1972", json!([film(5, "Le Parrain", "Der Pate"), film(238, "The Godfather", "x")])),
+        ("nur aehnlich 1972", json!([film(6, "Other", "Nur Aehnlich Und Mehr")])),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/api/v3/movie/lookup"))
+            .and(query_param("term", term))
+            .respond_with(ResponseTemplate::new(200).set_body_json(found))
+            .with_priority(1)
+            .mount(&s.arr)
+            .await;
+    }
+    let releases = [
+        "Station.Die.Schoener.ist.1972.German.DL.1080p.BluRay.x264-GRP",
+        "Der.Pate.1972.German.DL.1080p.BluRay.x264-GRP",
+        "Nur.Aehnlich.1972.German.DL.1080p.BluRay.x264-GRP",
+        // The lookup fails for this one (no mock answers it).
+        "Ganz.Unbekannt.1972.German.DL.1080p.BluRay.x264-GRP",
+        "The.Godfather.1972.1080p.BluRay.x264-GRP",
+    ];
+    let got = grabs_tagged(&s, &releases, r#"<torznab:attr name="tmdbid" value="238"/>"#).await;
+    for title in releases {
+        let status = got.iter().find(|(t, _)| t == title).map(|(_, c)| *c);
+        let want = if title == releases[0] { StatusCode::NOT_FOUND } else { StatusCode::OK };
+        assert_eq!(status, Some(want), "{title}: {got:?}");
+    }
+    let log = s.app.send(get("/api/v1/indexers/requests?error=grab_other_film").cookie(&s.cookie)).await;
+    assert_eq!(log.body["requests"].as_array().map(Vec::len), Some(1), "{}", log.raw);
+
+    let asked = |r: &[wiremock::Request], word: &str| {
+        r.iter()
+            .filter(|r| r.url.path().ends_with("/lookup") && r.url.query().is_some_and(|q| q.contains(word)))
+            .count()
+    };
+    let seen = s.arr.received_requests().await.unwrap();
+    assert_eq!(asked(&seen, "godfather"), 0, "a release that names the film asks nothing");
+    // The *arr tries again: the answer is remembered.
+    let before = asked(&seen, "station");
+    grabs_tagged(&s, &releases[..1], r#"<torznab:attr name="tmdbid" value="238"/>"#).await;
+    assert_eq!(asked(&s.arr.received_requests().await.unwrap(), "station"), before);
 }

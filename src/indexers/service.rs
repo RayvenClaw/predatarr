@@ -22,6 +22,7 @@ use crate::arr::{HttpClient, validate_base_url};
 use crate::db::indexers::{self as db, ArrRequestAdd, CachePut, IndexerRow, Logged, RequestAdd};
 use crate::hex;
 use crate::secrets::{SecretKey, SecretString};
+use crate::titles::film::Wanted;
 
 pub const MAX_CACHE_BYTES: i64 = 1024 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 5 * 1024 * 1024;
@@ -209,6 +210,8 @@ pub struct Indexers {
     pub verdicts: super::complete::Verdicts,
     /// The audio languages found in Usenet releases the *arr fetched (spec §5.8.1).
     pub heard_audio: super::audio::Memory,
+    /// Whether a release grabbed for a film is another one (spec §5.7.1).
+    pub other_films: crate::titles::film::Memory,
     /// When each client key made its recent requests, for its per-minute limit (spec §5.11).
     client_hits: Mutex<HashMap<i64, std::collections::VecDeque<std::time::Instant>>>,
 }
@@ -415,6 +418,7 @@ impl Indexers {
             rated: Mutex::new(HashMap::new()),
             verdicts: Default::default(),
             heard_audio: Default::default(),
+            other_films: Default::default(),
             client_hits: Mutex::new(HashMap::new()),
         })
     }
@@ -1723,6 +1727,7 @@ impl Indexers {
                 .map(str::to_ascii_lowercase),
             o: same.original_title.filter(|o| *o != title).map(|o| o.chars().take(LINK_TITLE_MAX).collect()),
             v: same.via.filter(|v| v.len() <= 16 && v.bytes().all(|b| b.is_ascii_lowercase())).map(str::to_owned),
+            f: same.film.map(|w| (w.tmdb, w.imdb)),
         })
         .ok()?;
         Some(hex::encode(self.key.encrypt(&payload, aad)))
@@ -1736,7 +1741,16 @@ impl Indexers {
         let plain = self.key.decrypt(&blob, aad).map_err(|_| LinkRefused::Forged)?;
         let p: LinkPayload = serde_json::from_slice(&plain).map_err(|_| LinkRefused::Forged)?;
         if p.e > crate::now() {
-            Ok(OpenLink { url: p.u, title: p.n, magnet: p.m, size: p.s, infohash: p.h, original_title: p.o, via: p.v })
+            Ok(OpenLink {
+                url: p.u,
+                title: p.n,
+                magnet: p.m,
+                size: p.s,
+                infohash: p.h,
+                original_title: p.o,
+                via: p.v,
+                film: p.f.map(|(tmdb, imdb)| Wanted { tmdb, imdb }),
+            })
         } else {
             Err(LinkRefused::Expired { title: p.n })
         }
@@ -1755,6 +1769,8 @@ pub struct LinkSame<'a> {
     pub original_title: Option<&'a str>,
     /// The title source of the extra search that brought the release, if one did (spec §7.3).
     pub via: Option<&'a str>,
+    /// The film the *arr will take the release for (spec §5.7.1).
+    pub film: Option<Wanted>,
 }
 
 /// A rate limit an indexer reported in its answer's headers (spec §8.1).
@@ -1783,6 +1799,8 @@ pub struct OpenLink {
     pub original_title: Option<String>,
     /// The title source of the extra search that brought the release.
     pub via: Option<String>,
+    /// The film the *arr takes the release for (spec §5.7.1); `None` in older links and for series.
+    pub film: Option<Wanted>,
 }
 
 /// Why a download link does not open.
@@ -1820,6 +1838,9 @@ struct LinkPayload {
     o: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     v: Option<String>,
+    /// The TMDB and IMDb id of the film the release is taken for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    f: Option<(Option<i64>, Option<i64>)>,
 }
 
 /// The first byte of a cache body that [`Indexers::pack`] wrote. Bodies from before are the JSON
