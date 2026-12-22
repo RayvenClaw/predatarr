@@ -17,6 +17,8 @@ pub struct SessionRow {
     pub created_at: i64,
     pub last_seen_at: i64,
     pub expires_at: i64,
+    /// The user's role is `viewer`.
+    pub viewer: bool,
 }
 
 pub struct ApiKeyRow {
@@ -56,6 +58,52 @@ pub const MAX_USERS: i64 = 100;
 pub const MAX_API_KEYS: i64 = 500;
 pub const MAX_AI_KEYS: i64 = 100;
 
+/// Whether the user of this name has the `viewer` role; an unknown name does not.
+pub async fn is_viewer(db: &SqlitePool, username: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM "user" WHERE username = ? AND role = 'viewer')"#)
+        .bind(username)
+        .fetch_one(db)
+        .await
+}
+
+/// What setting a user's role came to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RoleSet {
+    Done,
+    /// They have it already.
+    Same,
+    Missing,
+    /// The only admin left: without one nobody could look after predatarr.
+    LastAdmin,
+}
+
+/// Set a user's role (`admin` or `viewer`) and end their sessions, so nothing opened under the old
+/// one goes on. The last-admin check and the change are one statement.
+pub async fn set_role(db: &SqlitePool, id: i64, role: &str) -> Result<RoleSet, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    let now: Option<String> =
+        sqlx::query_scalar(r#"SELECT role FROM "user" WHERE id = ?"#).bind(id).fetch_optional(&mut *tx).await?;
+    match now {
+        None => return Ok(RoleSet::Missing),
+        Some(r) if r == role => return Ok(RoleSet::Same),
+        Some(_) => {}
+    }
+    let res = sqlx::query(
+        r#"UPDATE "user" SET role = ?1 WHERE id = ?2
+           AND (?1 = 'admin' OR (SELECT COUNT(*) FROM "user" WHERE role = 'admin') > 1)"#,
+    )
+    .bind(role)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    if res.rows_affected() == 0 {
+        return Ok(RoleSet::LastAdmin);
+    }
+    sqlx::query("DELETE FROM session WHERE user_id = ?").bind(id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(RoleSet::Done)
+}
+
 /// Insert a user. Returns `None` if the username (case-insensitively) exists or `MAX_USERS`
 /// users do (`count_users` tells which).
 pub async fn insert_user(
@@ -64,13 +112,25 @@ pub async fn insert_user(
     password_hash: &str,
     now: i64,
 ) -> Result<Option<i64>, sqlx::Error> {
+    insert_user_as(db, username, password_hash, "admin", now).await
+}
+
+/// [`insert_user`] with a role.
+pub async fn insert_user_as(
+    db: &SqlitePool,
+    username: &str,
+    password_hash: &str,
+    role: &str,
+    now: i64,
+) -> Result<Option<i64>, sqlx::Error> {
     let res = sqlx::query(
-        r#"INSERT INTO "user" (username, password_hash, created_at)
-           SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM "user") < ?
+        r#"INSERT INTO "user" (username, password_hash, role, created_at)
+           SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM "user") < ?
            ON CONFLICT (username) DO NOTHING"#,
     )
     .bind(username)
     .bind(password_hash)
+    .bind(role)
     .bind(now)
     .bind(MAX_USERS)
     .execute(db)
@@ -131,15 +191,18 @@ pub async fn insert_session(
     Ok((res.rows_affected() == 1).then(|| res.last_insert_rowid()))
 }
 
-type SessionTuple = (i64, i64, String, i64, i64, i64, Option<String>, Option<String>);
+type SessionTuple = (i64, i64, String, i64, i64, i64, Option<String>, Option<String>, bool);
 
-fn session_row((id, user_id, username, created_at, last_seen_at, expires_at, ip, device): SessionTuple) -> SessionRow {
-    SessionRow { id, ip, device, user_id, username, created_at, last_seen_at, expires_at }
+fn session_row(
+    (id, user_id, username, created_at, last_seen_at, expires_at, ip, device, viewer): SessionTuple,
+) -> SessionRow {
+    SessionRow { id, ip, device, user_id, username, created_at, last_seen_at, expires_at, viewer }
 }
 
 pub async fn find_session(db: &SqlitePool, token_sha256: &[u8; 32]) -> Result<Option<SessionRow>, sqlx::Error> {
     let row: Option<SessionTuple> = sqlx::query_as(
-        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at, s.ip, s.device
+        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at, s.ip, s.device,
+                  u.role = 'viewer'
            FROM session s JOIN "user" u ON u.id = s.user_id
            WHERE s.token_sha256 = ?"#,
     )
@@ -178,7 +241,8 @@ pub async fn touch_session(db: &SqlitePool, id: i64, now: i64) -> Result<(), sql
 /// Sessions that still sign someone in: run-out ones wait for the hourly purge, but are gone.
 pub async fn list_sessions(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec<SessionRow>, sqlx::Error> {
     let rows: Vec<SessionTuple> = sqlx::query_as(
-        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at, s.ip, s.device
+        r#"SELECT s.id, s.user_id, u.username, s.created_at, s.last_seen_at, s.expires_at, s.ip, s.device,
+                  u.role = 'viewer'
            FROM session s JOIN "user" u ON u.id = s.user_id
            WHERE s.expires_at > ? AND s.last_seen_at > ?
            ORDER BY s.last_seen_at DESC LIMIT 1000"#,
@@ -616,16 +680,17 @@ pub struct UserInfoRow {
     pub two_factor: bool,
     pub sessions: i64,
     pub passkeys: i64,
+    pub viewer: bool,
 }
 
 /// Users with their live sessions counted, as `list_sessions` lists them.
 pub async fn list_users(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec<UserInfoRow>, sqlx::Error> {
-    type Row = (i64, String, i64, Option<i64>, bool, i64, i64);
+    type Row = (i64, String, i64, Option<i64>, bool, i64, i64, bool);
     let rows: Vec<Row> = sqlx::query_as(
         r#"SELECT u.id, u.username, u.created_at, u.last_login_at,
                   EXISTS (SELECT 1 FROM user_totp t WHERE t.user_id = u.id AND t.enabled_at IS NOT NULL),
                   (SELECT COUNT(*) FROM session s WHERE s.user_id = u.id AND s.expires_at > ?1 AND s.last_seen_at > ?2),
-                  (SELECT COUNT(*) FROM passkey p WHERE p.user_id = u.id)
+                  (SELECT COUNT(*) FROM passkey p WHERE p.user_id = u.id), u.role = 'viewer'
            FROM "user" u ORDER BY u.username COLLATE NOCASE LIMIT 1000"#,
     )
     .bind(now)
@@ -634,7 +699,7 @@ pub async fn list_users(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, username, created_at, last_login_at, two_factor, sessions, passkeys)| UserInfoRow {
+        .map(|(id, username, created_at, last_login_at, two_factor, sessions, passkeys, viewer)| UserInfoRow {
             id,
             username,
             created_at,
@@ -642,6 +707,7 @@ pub async fn list_users(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<Vec
             two_factor,
             sessions,
             passkeys,
+            viewer,
         })
         .collect())
 }
@@ -683,6 +749,8 @@ pub async fn rename_user(db: &SqlitePool, id: i64, new_name: &str) -> Result<Ren
             .bind(&from)
             .execute(&mut *tx)
             .await?;
+        sqlx::query("DELETE FROM saved_view WHERE owner = ?").bind(&to).execute(&mut *tx).await?;
+        sqlx::query("UPDATE saved_view SET owner = ? WHERE owner = ?").bind(&to).bind(&from).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(Renamed::Done)
@@ -693,12 +761,12 @@ pub async fn rename_user(db: &SqlitePool, id: i64, new_name: &str) -> Result<Ren
 pub enum Deleted {
     Done,
     Missing,
-    /// The only user left: without one nobody could sign in.
+    /// The only admin left: without one nobody could look after predatarr.
     Last,
 }
 
 /// Delete the user. Their sessions, two-factor secret, recovery codes and pending challenges go
-/// with them (`ON DELETE CASCADE`), their playback positions by name. The last-user check and the delete are one statement, so two
+/// with them (`ON DELETE CASCADE`), their playback positions and saved views by name. The last-admin check and the delete are one statement, so two
 /// deletes racing cannot both pass it.
 pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
@@ -707,16 +775,18 @@ pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Erro
     let Some(name) = name else {
         return Ok(Deleted::Missing);
     };
-    let res = sqlx::query(r#"DELETE FROM "user" WHERE id = ? AND (SELECT COUNT(*) FROM "user") > 1"#)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    let res = sqlx::query(
+        r#"DELETE FROM "user" WHERE id = ?
+           AND (role = 'viewer' OR (SELECT COUNT(*) FROM "user" WHERE role = 'admin') > 1)"#,
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
     if res.rows_affected() == 1 {
-        // A new user of the same name must not find this one's watch history.
-        sqlx::query("DELETE FROM stream_position WHERE actor = ?")
-            .bind(format!("user:{name}"))
-            .execute(&mut *tx)
-            .await?;
+        // A new user of the same name must not find this one's watch history or views.
+        let actor = format!("user:{name}");
+        sqlx::query("DELETE FROM stream_position WHERE actor = ?").bind(&actor).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM saved_view WHERE owner = ?").bind(&actor).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(if res.rows_affected() == 1 { Deleted::Done } else { Deleted::Last })

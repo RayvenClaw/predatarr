@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::extract::{ConnectInfo, FromRequestParts, MatchedPath, Request, State};
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, COOKIE, HOST, ORIGIN};
 use axum::http::request::Parts;
 use axum::http::{Extensions, HeaderMap, HeaderValue, Method};
@@ -66,13 +66,15 @@ impl Recent {
     }
 }
 
-/// Who made the request. Every principal is an admin in v1.
+/// Who made the request. Everyone is an admin but a user (or the proxy user of the same name) whose
+/// role is `viewer`, whom [`super::viewer`] holds to watching.
 #[derive(Debug, Clone)]
 pub enum Principal {
     User {
         id: i64,
         username: String,
         session_id: i64,
+        viewer: bool,
     },
     ApiKey {
         id: i64,
@@ -82,6 +84,7 @@ pub enum Principal {
     },
     Proxy {
         username: String,
+        viewer: bool,
     },
     /// A read-only AI agent key. It only opens `/api/v1/ai`; `authenticate` never yields it.
     Ai {
@@ -96,9 +99,13 @@ impl Principal {
         match self {
             Self::User { username, .. } => format!("user:{username}"),
             Self::ApiKey { id, .. } => format!("api_key:{id}"),
-            Self::Proxy { username } => format!("proxy:{username}"),
+            Self::Proxy { username, .. } => format!("proxy:{username}"),
             Self::Ai { id, .. } => format!("ai_key:{id}"),
         }
+    }
+
+    pub fn is_viewer(&self) -> bool {
+        matches!(self, Self::User { viewer: true, .. } | Self::Proxy { viewer: true, .. })
     }
 
     /// Refuses a `read` key on a GET that hands out more than a read (the whole database).
@@ -169,6 +176,14 @@ pub async fn require_auth(State(st): State<AppState>, mut req: Request, next: Ne
         && !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD)
     {
         return Err(ApiError::READ_ONLY_KEY);
+    }
+    if principal.is_viewer() {
+        // By the route that matched, not the address as sent: no spelling of a path slips past.
+        let template = req.extensions().get::<MatchedPath>().map_or("", |m| m.as_str());
+        let base = st.cfg.base_path.trim_end_matches('/');
+        if !super::viewer::may(req.method(), template.strip_prefix(base).unwrap_or(template)) {
+            return Err(ApiError::VIEWER_ROLE);
+        }
     }
     req.extensions_mut().insert(principal);
     Ok(next.run(req).await)
@@ -334,7 +349,10 @@ async fn proxy_principal(st: &AppState, value: &HeaderValue, peer: Option<IpAddr
         return Err(ApiError::UNAUTHORIZED);
     }
     match value.to_str() {
-        Ok(name) if valid_proxy_user(name) => Ok(Principal::Proxy { username: name.to_owned() }),
+        Ok(name) if valid_proxy_user(name) => {
+            let viewer = db::is_viewer(&st.db, name).await?;
+            Ok(Principal::Proxy { username: name.to_owned(), viewer })
+        }
         _ => Err(ApiError::UNAUTHORIZED),
     }
 }
@@ -375,7 +393,12 @@ async fn session_principal(st: &AppState, token: &str) -> Result<Option<Principa
             .in_current_span(),
         );
     }
-    Ok(Some(Principal::User { id: session.user_id, username: session.username, session_id: session.id }))
+    Ok(Some(Principal::User {
+        id: session.user_id,
+        username: session.username,
+        session_id: session.id,
+        viewer: session.viewer,
+    }))
 }
 
 /// Runs in front of every `/api` route, public ones included (login CSRF).
@@ -786,8 +809,8 @@ mod stream_age {
 
     #[test]
     fn only_a_proxy_user_stream_has_to_come_back_past_the_proxy() {
-        let proxy = Principal::Proxy { username: "a".into() };
-        let user = Principal::User { id: 1, username: "a".into(), session_id: 1 };
+        let proxy = Principal::Proxy { username: "a".into(), viewer: false };
+        let user = Principal::User { id: 1, username: "a".into(), session_id: 1, viewer: false };
         assert!(!stream_outlived(&proxy, PROXY_STREAM_MAX - Duration::from_secs(1)));
         assert!(stream_outlived(&proxy, PROXY_STREAM_MAX));
         assert!(!stream_outlived(&user, PROXY_STREAM_MAX * 100));

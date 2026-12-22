@@ -187,6 +187,8 @@ mod sqlite_build;
 mod stream_api;
 #[path = "../stream_props.rs"]
 mod stream_props;
+#[path = "../stuck_api.rs"]
+mod stuck_api;
 #[path = "../sync.rs"]
 mod sync;
 #[path = "../target_presets.rs"]
@@ -211,6 +213,8 @@ mod tls_reload;
 mod two_factor;
 #[path = "../usenet_api.rs"]
 mod usenet_api;
+#[path = "../viewer_role.rs"]
+mod viewer_role;
 #[path = "../web.rs"]
 mod web;
 #[path = "../webhook.rs"]

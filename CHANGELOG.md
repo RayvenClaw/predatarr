@@ -18,6 +18,18 @@ All notable changes are listed here, newest first. The format follows
   proposed for import with both numbers shown, and the numbering can be remembered for the series
   ([spec §12](docs/specs/queue-automation.md)).
 - Findings: filter by why an item is blocked, with the count of each reason (More filters → Blocked).
+- Upgrades are hunted by chance of success: past searches of the season, the series and titles with the
+  same target and original language decide the order, and upgrades that rarely work out share 20 % of a
+  day's searches ([spec §5.2.1](docs/SPEC.md); Instance → Settings, `hunt_by_chance` and
+  `long_shot_share`). On by default, once 200 searches and 5 fixes are on record.
+- Why stuck: every open finding under the one reason it is still open, by movie and series, with the one
+  action that helps ([spec §7.12.1](docs/SPEC.md)).
+- The language of audio without a language tag can be set once for a movie, a series or a season
+  ([spec §4.4.1](docs/SPEC.md)).
+- The target editor says what saving changes: which items newly need fixing, which no longer do, and
+  what one round of searches over them costs.
+- Saved views in Findings, pinned to the sidebar or the dashboard ([spec §9.2.1](docs/SPEC.md)).
+- Viewers: users who can watch the NZB library and nothing else ([spec §8.1.2](docs/SPEC.md)).
 - Target presets: export one target or all as a small file with no id, instance or key, and import one
   (Targets). A name that is taken is saved under a free one; nothing is assigned
   ([spec](docs/specs/target-presets.md)).
@@ -60,6 +72,11 @@ All notable changes are listed here, newest first. The format follows
 
 ### Changed
 
+- Older scheduled snapshots and older copies made before an upgrade no longer hold the NZBs kept from
+  manual searches, usually most of the file; the newest of each keeps everything
+  ([backups](docs/backups.md)).
+- History's Indexers table and the upgrade loops name the real indexer of a grab instead of the shared
+  predatarr entry, for past grabs too where the download is on record.
 - On a phone: the phone layout also when it lies on its side (it had the desktop's sidebar over a
   third of the screen); Findings and the download queue scroll with the page instead of in a box
   inside it; a long form opens without the keyboard over it; "Skip intro" no longer covers the

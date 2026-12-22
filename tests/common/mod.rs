@@ -102,6 +102,14 @@ pub fn patch(path: &str, body: Value) -> Req {
     req(Method::PATCH, path).body(body.to_string())
 }
 
+pub fn put(path: &str, body: Value) -> Req {
+    req(Method::PUT, path).body(body.to_string())
+}
+
+pub fn delete(path: &str) -> Req {
+    req(Method::DELETE, path)
+}
+
 pub fn post(path: &str, body: Value) -> Req {
     req(Method::POST, path).body(body.to_string())
 }

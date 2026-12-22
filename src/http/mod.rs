@@ -41,6 +41,7 @@ pub mod picture;
 pub mod routes;
 pub mod search_images;
 pub mod search_store;
+pub mod viewer;
 mod web;
 
 use error::ErrorInfo;
@@ -522,6 +523,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::outcomes::outcomes))
         .routes(routes!(routes::forecast::forecast))
         .routes(routes!(routes::stuck::stuck))
+        .routes(routes!(routes::views::list_views, routes::views::create_view))
+        .routes(routes!(routes::views::update_view, routes::views::delete_view))
         .routes(routes!(routes::keys::list_audit))
         .routes(routes!(routes::backup::export_config, routes::backup::restore_config))
         .routes(routes!(routes::backup::download_database))

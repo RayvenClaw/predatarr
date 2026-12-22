@@ -226,6 +226,7 @@ const GROUPS: &[Group] = &[
             "api_key",
             "client_key",
             "user",
+            "saved_view",
             "user_recovery_code",
             "user_totp",
             "session",

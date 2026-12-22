@@ -373,7 +373,17 @@ async fn user_list_rename_and_delete() {
 
     assert!(run(&["user", "delete", "robert"], &env, "").status.success());
     let last = run(&["user", "delete", "admin"], &env, "");
-    assert!(!last.status.success() && String::from_utf8_lossy(&last.stderr).contains("last user"));
+    assert!(!last.status.success() && String::from_utf8_lossy(&last.stderr).contains("last admin"));
+
+    // A viewer only watches; the last admin stays one.
+    assert!(run(&["user", "add", "kid"], &env, "another long password\n").status.success());
+    assert!(run(&["user", "role", "kid", "viewer"], &env, "").status.success());
+    let out = String::from_utf8(run(&["user", "list"], &env, "").stdout).unwrap();
+    assert!(out.contains("kid\tviewer\t") && out.contains("admin\tadmin\t"), "{out}");
+    let demoted = run(&["user", "role", "admin", "viewer"], &env, "");
+    assert!(!demoted.status.success() && String::from_utf8_lossy(&demoted.stderr).contains("last admin"));
+    assert_eq!(run(&["user", "role", "kid", "owner"], &env, "").status.code(), Some(2));
+    assert!(run(&["user", "delete", "kid"], &env, "").status.success());
     assert!(!run(&["user", "delete", "robert"], &env, "").status.success(), "already gone");
     assert_eq!(usernames(data.path()).await, ["admin"]);
     for args in [&["user", "rename", "a"][..], &["user", "delete"], &["user", "list", "x"]] {

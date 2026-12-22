@@ -47,17 +47,43 @@ pub enum PrincipalKind {
 pub struct Me {
     pub kind: PrincipalKind,
     pub name: String,
+    pub role: Role,
+}
+
+/// What a signed-in person may do (SPEC §8.1.2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Everything.
+    #[default]
+    Admin,
+    /// Watch the NZB library, and look after their own sign-in.
+    Viewer,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Viewer => "viewer",
+        }
+    }
+
+    pub fn of(viewer: bool) -> Self {
+        if viewer { Self::Viewer } else { Self::Admin }
+    }
 }
 
 impl From<&Principal> for Me {
     fn from(p: &Principal) -> Self {
-        match p {
-            Principal::User { username, .. } => Me { kind: PrincipalKind::User, name: username.clone() },
-            Principal::ApiKey { name, .. } => Me { kind: PrincipalKind::ApiKey, name: name.clone() },
-            Principal::Proxy { username } => Me { kind: PrincipalKind::Proxy, name: username.clone() },
+        let (kind, name) = match p {
+            Principal::User { username, .. } => (PrincipalKind::User, username),
+            Principal::ApiKey { name, .. } => (PrincipalKind::ApiKey, name),
+            Principal::Proxy { username, .. } => (PrincipalKind::Proxy, username),
             // Never reaches `/auth/me`: an AI key only opens `/api/v1/ai`.
-            Principal::Ai { name, .. } => Me { kind: PrincipalKind::ApiKey, name: name.clone() },
-        }
+            Principal::Ai { name, .. } => (PrincipalKind::ApiKey, name),
+        };
+        Me { kind, name: name.clone(), role: Role::of(p.is_viewer()) }
     }
 }
 
@@ -196,7 +222,8 @@ pub(super) async fn establish_session(
     }
     db::audit(&st.db, now, &format!("user:{}", user.username), "login", None, detail).await?;
 
-    let me = Me { kind: PrincipalKind::User, name: user.username.clone() };
+    let role = Role::of(db::is_viewer(&st.db, &user.username).await?);
+    let me = Me { kind: PrincipalKind::User, name: user.username.clone(), role };
     Ok(([(SET_COOKIE, session_cookie(st, &token, SESSION_ABSOLUTE_SECS))], Json(me)).into_response())
 }
 
@@ -228,7 +255,7 @@ pub async fn change_password(
     principal: Principal,
     ApiJson(req): ApiJson<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
-    let Principal::User { id, username, session_id } = &principal else {
+    let Principal::User { id, username, session_id, .. } = &principal else {
         return Err(ApiError::NOT_LOCAL_USER);
     };
     let PasswordChange { current_password, new_password } = req;

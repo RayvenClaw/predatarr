@@ -262,7 +262,7 @@ pub async fn login_code(
 
 fn local_user(principal: &Principal) -> Result<(i64, &str, i64), ApiError> {
     match principal {
-        Principal::User { id, username, session_id } => Ok((*id, username, *session_id)),
+        Principal::User { id, username, session_id, .. } => Ok((*id, username, *session_id)),
         _ => Err(ApiError::NOT_LOCAL_USER),
     }
 }

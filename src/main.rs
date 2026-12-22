@@ -40,7 +40,8 @@ Commands:
   user remove-passkeys <NAME>  Remove every passkey of a user (a lost or stolen device).
   user list         List users with their last sign-in and two-factor state.
   user rename <NAME> <NEW-NAME>  Rename a user.
-  user delete <NAME>  Delete a user and their sessions (never the last one).
+  user delete <NAME>  Delete a user and their sessions (never the last admin).
+  user role <NAME> <admin|viewer>  Let a user do everything, or only watch the NZB library.
   rekey               Move every sealed value from PREDATARR_SECRET_KEY_PREVIOUS(_FILE) to PREDATARR_SECRET_KEY(_FILE).
                       Stop predatarr first; a copy of the database is written beside it before anything changes.
   detach <INSTANCE> [--yes]
@@ -62,7 +63,7 @@ Options:
 const USAGE: &str = "\
 Usage: predatarr serve | healthcheck | gen-key | openapi
        predatarr user add|passwd|reset-2fa|remove-passkeys|delete <NAME>
-       predatarr user list | rename <NAME> <NEW-NAME>
+       predatarr user list | rename <NAME> <NEW-NAME> | role <NAME> <admin|viewer>
        predatarr restore <SNAPSHOT>
        predatarr rekey
        predatarr detach <INSTANCE> [--yes]
@@ -93,6 +94,7 @@ enum UserCommand {
     Delete { name: String },
     Rename { name: String, new_name: String },
     List,
+    Role { name: String, role: &'static str },
 }
 
 /// Parse the arguments after the program name. `Err` is a usage error for stderr (exit 2).
@@ -129,14 +131,23 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
             Command::Restore { snapshot: PathBuf::from(snapshot) }
         }
         Some("user") => {
-            let action = args
-                .next()
-                .ok_or("`user` needs `add`, `passwd`, `rename`, `delete`, `list`, `reset-2fa` or `remove-passkeys`")?;
+            let action = args.next().ok_or(
+                "`user` needs `add`, `passwd`, `rename`, `role`, `delete`, `list`, `reset-2fa` or `remove-passkeys`",
+            )?;
             Command::User(match action.to_str() {
                 Some("list") => UserCommand::List,
                 Some("rename") => {
                     let name = positional(args.next(), "<NAME>")?;
                     UserCommand::Rename { name, new_name: positional(args.next(), "<NEW-NAME>")? }
+                }
+                Some("role") => {
+                    let name = positional(args.next(), "<NAME>")?;
+                    let role = match positional(args.next(), "<admin|viewer>")?.as_str() {
+                        "admin" => "admin",
+                        "viewer" => "viewer",
+                        other => return Err(format!("unrecognized role {other:?}")),
+                    };
+                    UserCommand::Role { name, role }
                 }
                 Some(verb @ ("add" | "passwd" | "reset-2fa" | "remove-passkeys" | "delete")) => {
                     let name = positional(args.next(), "<NAME>")?;
@@ -624,12 +635,24 @@ async fn user_command(command: UserCommand) -> Result<()> {
             .await?;
             eprintln!("Password changed for `{}`; {revoked} session(s) revoked.", user.username);
         }
+        UserCommand::Role { name, role } => {
+            let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;
+            match db_auth::set_role(&pool, user.id, role).await? {
+                db_auth::RoleSet::Done | db_auth::RoleSet::Same => {}
+                db_auth::RoleSet::LastAdmin => return Err("the last admin must stay an admin".into()),
+                db_auth::RoleSet::Missing => return Err(format!("no user `{name}`").into()),
+            }
+            let (who, now) = (format!("user:{}", user.username), predatarr::now());
+            db_auth::audit(&pool, now, "cli", "user_role_changed", Some(&who), json!({ "role": role })).await?;
+            eprintln!("`{}` is now {}.", user.username, if role == "admin" { "an admin" } else { "a viewer" });
+        }
         UserCommand::List => {
             for u in db_auth::list_users(&pool, predatarr::now(), http::auth::SESSION_IDLE_SECS).await? {
                 let last = u.last_login_at.and_then(predatarr::date::format_rfc3339).unwrap_or_else(|| "never".into());
                 println!(
-                    "{}\tlast sign-in {}\ttwo-factor {}\t{} session(s)",
+                    "{}\t{}\tlast sign-in {}\ttwo-factor {}\t{} session(s)",
                     u.username,
+                    if u.viewer { "viewer" } else { "admin" },
                     last,
                     if u.two_factor { "on" } else { "off" },
                     u.sessions
@@ -659,7 +682,7 @@ async fn user_command(command: UserCommand) -> Result<()> {
             let user = db_auth::find_user(&pool, &name).await?.context(format!("no user `{name}`"))?;
             match db_auth::delete_user(&pool, user.id).await? {
                 db_auth::Deleted::Done => {}
-                db_auth::Deleted::Last => return Err("the last user cannot be deleted".into()),
+                db_auth::Deleted::Last => return Err("the last admin cannot be deleted".into()),
                 db_auth::Deleted::Missing => return Err(format!("no user `{name}`").into()),
             }
             db_auth::audit(

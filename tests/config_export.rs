@@ -302,6 +302,7 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("user", "secret or sign-in state, never exported"),
     ("user_recovery_code", "secret or sign-in state, never exported"),
     ("user_totp", "secret or sign-in state, never exported"),
+    ("saved_view", "a person's own Findings filters; users are not in the file, so it has nobody to give them to"),
     ("session", "secret or sign-in state, never exported"),
     ("login_challenge", "secret or sign-in state, never exported"),
     ("passkey", "secret or sign-in state, never exported"),

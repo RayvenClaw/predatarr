@@ -871,3 +871,45 @@ async fn an_offline_copy_plays_without_the_providers_having_anything() {
         assert!(audit.iter().any(|a| a == action), "{action} in {audit:?}");
     }
 }
+
+#[tokio::test]
+async fn a_viewer_plays_a_saved_film_and_takes_nothing_else() {
+    let rig = rig().await;
+    let entry = rig.saved(&rig.watch().await).await;
+    let new = json!({ "username": "kid", "password": PASSWORD, "role": "viewer" });
+    assert_eq!(rig.app.send(post("/api/v1/users", new).cookie(&rig.cookie)).await.status, StatusCode::CREATED);
+    let kid = rig.app.login_as("kid", PASSWORD).await;
+    let send = async |m: Method, path: String, body: Value| {
+        rig.app.send(req(m, &path).body(body.to_string()).cookie(&kid)).await
+    };
+    let started = send(Method::POST, format!("/api/v1/nzb-library/{entry}/stream"), json!({})).await;
+    assert!(started.status.is_success(), "{}", started.raw);
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let mut info = started.body;
+    for _ in 0..200 {
+        if info["phase"] == "ready" || info["phase"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        info = rig.app.send(get(&format!("/api/v1/stream/{id}")).cookie(&kid)).await.body;
+    }
+    assert_eq!(info["phase"], "ready", "{info}");
+    assert_eq!(info["progress"]["providers"], json!([]), "the providers' names stay with the admins");
+    let playlist = rig.app.send(get(&format!("/api/v1/stream/{id}/master.m3u8")).cookie(&kid)).await;
+    assert_eq!(playlist.status, StatusCode::OK, "{}", playlist.raw);
+    let spot = json!({ "seconds": 3, "duration": 10 });
+    let key = info["ready"]["resume_key"].as_str().unwrap();
+    let kept = send(Method::PUT, format!("/api/v1/positions/{key}"), spot).await;
+    assert!(kept.status.is_success(), "{}", kept.raw);
+    for (m, path) in [
+        (Method::GET, format!("/api/v1/stream/{id}/download")),
+        (Method::POST, format!("/api/v1/stream/{id}/save")),
+        (Method::GET, format!("/api/v1/nzb-library/{entry}/download")),
+        (Method::DELETE, format!("/api/v1/nzb-library/{entry}")),
+        (Method::PUT, format!("/api/v1/nzb-library/{entry}/offline")),
+    ] {
+        let r = send(m.clone(), path.clone(), json!({})).await;
+        assert_eq!((r.status, &r.body["error"]["code"]), (StatusCode::FORBIDDEN, &json!("viewer_role")), "{m} {path}");
+    }
+    assert_eq!(send(Method::DELETE, format!("/api/v1/stream/{id}"), json!({})).await.status, StatusCode::NO_CONTENT);
+}

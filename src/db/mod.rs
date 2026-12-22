@@ -45,6 +45,7 @@ pub mod snapshot;
 pub mod stuck;
 pub mod titles;
 pub mod usenet;
+pub mod views;
 pub mod waivers;
 pub mod webhook;
 

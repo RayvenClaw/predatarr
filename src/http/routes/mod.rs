@@ -64,6 +64,7 @@ pub mod transfer_settings;
 pub mod two_factor;
 pub mod usenet;
 pub mod users;
+pub mod views;
 pub mod webhook;
 
 /// A write's result, with a UNIQUE violation answered as `clash`: a save that raced the name check

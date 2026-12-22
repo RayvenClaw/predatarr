@@ -107,7 +107,7 @@ async fn login_session_and_logout() {
     let app = app_with_user(&[]).await;
     let r = app.send(post("/api/v1/auth/login", json!({ "username": "ADMIN", "password": PASSWORD }))).await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.body, json!({ "kind": "user", "name": "admin" }));
+    assert_eq!(r.body, json!({ "kind": "user", "name": "admin", "role": "admin" }));
     let set_cookie = r.headers["set-cookie"].to_str().unwrap();
     for attr in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/", "Max-Age=2592000"] {
         assert!(set_cookie.contains(attr), "{set_cookie}");
@@ -297,7 +297,7 @@ async fn api_keys_are_shown_once_and_revocable() {
     let secret = key.rsplit('_').next().unwrap();
 
     let me = app.send(get("/api/v1/auth/me").header("x-api-key", &key)).await;
-    assert_eq!(me.body, json!({ "kind": "api_key", "name": "script" }));
+    assert_eq!(me.body, json!({ "kind": "api_key", "name": "script", "role": "admin" }));
     // API-key clients aren't browsers: no Origin needed, JSON still is.
     let via_key = app
         .send(post("/api/v1/api-keys", json!({ "name": "second" })).header("x-api-key", &key).without("origin"))
@@ -414,7 +414,7 @@ async fn proxy_header_only_from_trusted_peers() {
     let app = app(&[("PREDATARR_AUTH_MODE", "proxy"), ("PREDATARR_TRUSTED_PROXIES", "10.0.0.1/32")]).await;
     let trusted = app.send(get("/api/v1/auth/me").header("remote-user", "alice").peer("10.0.0.1:443")).await;
     assert_eq!(trusted.status, StatusCode::OK);
-    assert_eq!(trusted.body, json!({ "kind": "proxy", "name": "alice" }));
+    assert_eq!(trusted.body, json!({ "kind": "proxy", "name": "alice", "role": "admin" }));
 
     let spoofed = app.send(get("/api/v1/auth/me").header("remote-user", "alice").peer("10.0.0.9:443")).await;
     assert_eq!(spoofed.status, StatusCode::UNAUTHORIZED);

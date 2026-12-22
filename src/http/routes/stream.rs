@@ -271,7 +271,12 @@ pub(super) async fn adopt_once(st: &AppState, actor: &str, from: &str, to: &str)
 /// read on each answer rather than kept in the session.
 pub(super) async fn info_of(st: &AppState, s: &Session) -> Result<StreamInfo, ApiError> {
     let mut info = s.info();
-    if let Some(sessions) = st.streams.current().await {
+    // Which providers there are is the admins' business (SPEC §8.1.2).
+    let for_viewer = match s.owner().split_once(':') {
+        Some(("user" | "proxy", name)) => crate::db::auth::is_viewer(&st.db, name).await?,
+        _ => false,
+    };
+    if !for_viewer && let Some(sessions) = st.streams.current().await {
         let fetch = sessions.fetch_snapshot();
         info.progress.articles_in_flight = fetch.in_flight;
         info.progress.providers = fetch

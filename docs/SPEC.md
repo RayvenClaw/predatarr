@@ -19,7 +19,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Apps | Radarr ≥ 5, Sonarr ≥ 4 (API v3) | — | Lidarr, Readarr, Whisparr |
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)), sending one release the user picked to a download client or an *arr's release push, opt-in and off by default (§6.3, [feature spec](specs/nzb-library.md#sending-a-release-on)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases on its own (§6.3) |
-| Auth | local users (all admin), optional TOTP with recovery codes, passkeys (WebAuthn), reverse-proxy header, API keys | roles | "no auth" or "local network bypass" mode |
+| Auth | local users (admins, and viewers who only watch, §8.1.2), optional TOTP with recovery codes, passkeys (WebAuthn), reverse-proxy header, API keys | finer roles | "no auth" or "local network bypass" mode |
 | Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime, series and movies → Sonarr and Radarr ([anime](specs/anime-discovery.md), [series and movies](specs/discovery-catalogs.md)) | auto-adding by title match |
@@ -1310,6 +1310,26 @@ the last user.
   as "Firefox on Linux" made from known words in the User-Agent; the raw header is never stored.
   `POST /sessions/revoke-others` ends the caller's other sessions.
 
+### 8.1.2 Roles
+
+A user is an `admin` (everything) or a `viewer` (`user.role`, 0131; every user that existed is an admin).
+A viewer can watch what is in the NZB library and look after their own password, two-factor sign-in and
+passkeys, so the player can be shared with a household.
+
+- **Deny by default.** `src/http/viewer.rs` lists the routes a viewer may call, by the route that matched;
+  everything else, including what is added later, answers 403 `viewer_role`. They cannot change the
+  library, search or send anything, download a file or the original video, add subtitles, or see
+  findings, instances, indexers, logs, users or the live events. A stream's details leave out the
+  names of the Usenet providers for them.
+- Streams, resume positions and watched marks are each person's own already (§19 of the streaming spec).
+  A saved entry's name and folder are visible to every viewer: there is no per-folder limit.
+- An admin sets the role under Settings → Users and keys (`POST`/`PATCH /users`, `role`), or with
+  `predatarr user role <name> <admin|viewer>`. Changing it ends the user's sessions. The last admin can
+  be neither demoted nor deleted, and nobody demotes themselves.
+- **Behind a proxy** (`PREDATARR_AUTH_MODE=proxy`) a signed-in name is an admin unless a predatarr user of
+  that name is a viewer: create one to restrict a person.
+- API keys have no role; a `read` key still reads everything.
+
 ### 8.2 Checklist mapping (CONTRIBUTING.md, security checklist)
 
 | Rule | predatarr |
@@ -1399,9 +1419,19 @@ types are generated from `/openapi.json` by `examples/gen_types` into `web/src/a
 | Item drawer | Relative path and release name. Audio tracks (raw tag → normalized). Subtitle tracks with source and forced/SDH. Evaluation trace ("alternative 2: audio `eng` = original ✓, subtitles `deu` ✗"). Fixability and its fix. Hunt timeline. |
 | Targets | Alternatives builder (audio any/all; subtitles any/all + source + forced + SDH), searchable language picker, quality options. **Live preview** via `/targets/preview` before saving. |
 | Instances | Add/edit: kind, name, URL, write-only API key, `allow_http` with a warning. Test connection (shows version). Tag → target assignments. Settings (§5.5). Preflight matrix. Sync now. |
+| Why stuck | Every open finding by the one reason it is still open, the titles behind each, one action per title (§7.12.1) |
 | Activity | Hunts with state, items, search units, outcome; filterable |
 | Logs | Live tail over SSE, level filter, search |
 | Settings | Password, sessions (revoke), API keys (create once / revoke), backup (download the configuration or a database snapshot; restore a configuration after a dry-run preview), scheduled snapshots (schedule, retention, take now, download, delete), audit log, status (version, time running, database size) |
+
+### 9.2.1 Saved views
+
+A Findings filter can be saved under a name (**Save view**) and opened again from the page, pinned to the
+sidebar under Upgrades, or shown with its count on the dashboard. Table `saved_view` (0132), `GET, POST
+/views` and `PUT, DELETE /views/{id}`: each person's own, up to 50, so they are the same on every device.
+A view holds the page's query string and nothing it found; the server only checks its length and
+characters. Renaming a user moves their views, deleting one deletes them. Not in the configuration
+export, which holds no users.
 
 ### 9.3 Requirements
 
@@ -1484,7 +1514,7 @@ secrets:
 | Decision | Recommendation |
 |---|---|
 | Subtitle-only findings | `report` by default; Bazarr (`subtitle_fix = bazarr`) fetches the subtitle alone. |
-| Multi-user roles | No. Single admin role until someone needs read-only viewers. |
+| Multi-user roles | Admin and viewer (§8.1.2). Per-folder limits wait until someone needs them. |
 | Embed the web build in the binary vs `/web` in the image | `/web` + `ServeDir`, no extra dependency |
 | License | GPL-3.0-only (`LICENSE`), as Radarr and Sonarr |
 | Default port | 9797 |

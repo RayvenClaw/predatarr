@@ -71,6 +71,8 @@ impl ApiError {
     pub const TOO_MANY_ATTEMPTS: Self =
         Self::new(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", "Too many failed attempts. Try again later.");
     pub const READ_ONLY_KEY: Self = Self::new(StatusCode::FORBIDDEN, "read_only_key", "This API key can only read.");
+    pub const VIEWER_ROLE: Self =
+        Self::new(StatusCode::FORBIDDEN, "viewer_role", "This account can only watch the NZB library.");
     pub const BUSY: Self =
         Self::new(StatusCode::SERVICE_UNAVAILABLE, "busy", "The server is busy. Try again in a moment.");
     pub const NOT_FOUND: Self = Self::new(StatusCode::NOT_FOUND, "not_found", "Not found.");

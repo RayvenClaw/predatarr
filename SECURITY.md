@@ -35,5 +35,6 @@ The details are in [docs/SPEC.md](docs/SPEC.md), section 8. In short:
 ## What is outside this
 
 predatarr trusts the machine and network it runs on. Anyone who can read the data volume and the key
-can read what predatarr can. Everyone who can sign in is an administrator. Run it behind your own
-access control if it is reachable from places you do not trust.
+can read what predatarr can. Everyone who can sign in is an administrator, except
+viewers, who only watch. Run it behind your own access control if it is reachable from places you do
+not trust.
