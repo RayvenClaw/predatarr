@@ -1627,7 +1627,7 @@ pub async fn indexer_overlap(
     }
     st.flush_indexers_for_read().await;
     let now = crate::now();
-    odb::settle(&st.db, now).await?;
+    odb::settle(&st.db, now, &mut odb::Looked::default()).await?;
     let (from, to) = (now - days * 86_400, now + 1);
     let offers: Vec<overlap::Offer> = odb::between(&st.db, from, to, q.instance)
         .await?

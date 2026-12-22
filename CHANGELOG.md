@@ -104,6 +104,11 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- On a phone no page can be zoomed out past the screen's edge any more: a release name, path or tag
+  without a space, or a long name in a dropdown, made its page wider than the phone. Film series did
+  it with any name.
+- A download whose release no kept search answer names no longer has every kept answer read again each
+  minute for ten minutes, which kept a slow disk busy.
 - A stream no longer gets stuck where articles are missing at the start of a segment: it goes on at the next
   picture that is there ([spec §8.2](docs/specs/streaming.md)).
 - Looking up which other indexers had a downloaded release no longer reads every kept release name into

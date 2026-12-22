@@ -892,7 +892,9 @@ indexers offered the same release.
   for a grab elsewhere, §5.9), which SQL cannot compare. SQLite only leaves out the names that do not hold the
   ASCII words in their order (`LIKE`), for up to 4 different names at once; with more waiting the
   pass reads every kept name. Reading all of them for each download took 1 to 2 s with 300,000 kept,
-  nearly all of it spent handing them over. A pass runs only while a download waits; sizes are not compared, because a
+  nearly all of it spent handing them over. A pass runs only while a download waits, and compares
+  one that already waited only with the answers written since the last pass: the kept ones do not
+  change, and reading them again every minute kept the disk busy for the whole ten. Sizes are not compared, because a
   repost of one release under its name is the same release to the viewer while its size differs
   per indexer. A release seen in the answers of one indexer only is `only here`. When no kept
   answer names the release at all (the details were trimmed, or the download came through a link

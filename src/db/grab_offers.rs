@@ -65,65 +65,99 @@ pub async fn insert(conn: &mut SqliteConnection, r: &OfferAdd) -> Result<(), sql
     Ok(())
 }
 
+/// How far [`settle`] has looked: a download no answer named is compared again only with the answers
+/// written since, not with every kept one each minute until it is given up.
+#[derive(Debug, Default)]
+pub struct Looked {
+    /// The newest download compared with every kept answer.
+    offer: i64,
+    /// The newest answer (`arr_request.id`) those downloads were compared with.
+    request: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct Open {
+    id: i64,
+    at: i64,
+    instance_id: i64,
+    indexer_id: i64,
+    title: String,
+}
+
+/// Who else offered each of `open` in the answers after `after`, by download id; one that no such
+/// answer names is left out.
+async fn offered(db: &SqlitePool, open: &[Open], after: i64) -> Result<HashMap<i64, BTreeSet<i64>>, sqlx::Error> {
+    use futures_util::TryStreamExt;
+    let mut found: HashMap<i64, BTreeSet<i64>> = HashMap::new();
+    if open.is_empty() {
+        return Ok(found);
+    }
+    // One pass over the kept releases the *arr was sent, for the whole batch. Compared by their
+    // words, which SQL cannot do; it only leaves out what cannot be one of them, because handing
+    // over every kept name took over a second for one download. A pass runs only while downloads wait.
+    let mut wanted: HashMap<(i64, String), Vec<&Open>> = HashMap::new();
+    for o in open {
+        wanted.entry((o.instance_id, words(&o.title))).or_default().push(o);
+    }
+    let instances: BTreeSet<i64> = open.iter().map(|o| o.instance_id).collect();
+    let patterns: BTreeSet<String> = wanted.keys().map(|(_, name)| name_pattern(name)).collect();
+    let mut sql = String::from(
+        "SELECT a.instance_id, r.indexer_id, r.title
+         FROM arr_request_release r JOIN arr_request a ON a.id = r.request_id
+         WHERE r.decision = 'sent' AND r.request_id > ? AND a.instance_id IN (SELECT value FROM json_each(?))",
+    );
+    let in_sql = patterns.len() <= NAMES_IN_SQL;
+    if in_sql {
+        let any = vec!["r.title LIKE ?"; patterns.len()].join(" OR ");
+        sql.push_str(&format!(" AND ({any})"));
+    }
+    // Only placeholders are put together here; every value is bound.
+    let mut query = sqlx::query_as::<_, (i64, i64, String)>(sqlx::AssertSqlSafe(sql))
+        .bind(after)
+        .bind(ids_json(&instances.into_iter().collect::<Vec<_>>()));
+    if in_sql {
+        for p in patterns {
+            query = query.bind(p);
+        }
+    }
+    let mut rows = query.fetch(db);
+    while let Some((instance, indexer, title)) = rows.try_next().await? {
+        let Some(hits) = wanted.get(&(instance, words(&title))) else { continue };
+        for o in hits {
+            let others = found.entry(o.id).or_default();
+            if indexer != o.indexer_id {
+                others.insert(indexer);
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Look up who else offered the downloads not yet looked up, in the kept request details (§8.6).
 /// Returns how many are still waiting for their answer to be written.
-pub async fn settle(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
-    let open: Vec<(i64, i64, i64, i64, String)> = sqlx::query_as(
+pub async fn settle(db: &SqlitePool, now: i64, looked: &mut Looked) -> Result<u64, sqlx::Error> {
+    let mut open: Vec<Open> = sqlx::query_as(
         "SELECT id, at, instance_id, indexer_id, title FROM grab_offer WHERE seen IS NULL ORDER BY id LIMIT ?",
     )
     .bind(SETTLE_BATCH)
     .fetch_all(db)
     .await?;
-    if open.is_empty() {
-        return Ok(0);
+    let Some(last) = open.last().map(|o| o.id) else { return Ok(0) };
+    // Read before the answers: one written meanwhile is read again by the next pass, never missed.
+    let newest: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(id), 0) FROM arr_request").fetch_one(db).await?;
+    // The log was emptied, and SQLite gives its ids out again from the start.
+    if newest < looked.request {
+        *looked = Looked::default();
     }
-    // One pass over the kept releases the *arr was sent, for the whole batch. Compared by their
-    // words, which SQL cannot do; it only leaves out what cannot be one of them, because handing
-    // over every kept name took over a second for one download. A pass runs only while downloads wait.
-    let mut wanted: HashMap<(i64, String), Vec<usize>> = HashMap::new();
-    for (i, o) in open.iter().enumerate() {
-        wanted.entry((o.2, words(&o.4))).or_default().push(i);
-    }
-    let instances: BTreeSet<i64> = open.iter().map(|o| o.2).collect();
-    let patterns: BTreeSet<String> = wanted.keys().map(|(_, name)| name_pattern(name)).collect();
-    let mut found: Vec<Option<BTreeSet<i64>>> = vec![None; open.len()];
-    {
-        use futures_util::TryStreamExt;
-        let mut sql = String::from(
-            "SELECT a.instance_id, r.indexer_id, r.title
-             FROM arr_request_release r JOIN arr_request a ON a.id = r.request_id
-             WHERE r.decision = 'sent' AND a.instance_id IN (SELECT value FROM json_each(?))",
-        );
-        let in_sql = patterns.len() <= NAMES_IN_SQL;
-        if in_sql {
-            let any = vec!["r.title LIKE ?"; patterns.len()].join(" OR ");
-            sql.push_str(&format!(" AND ({any})"));
-        }
-        // Only placeholders are put together here; every value is bound.
-        let mut query = sqlx::query_as::<_, (i64, i64, String)>(sqlx::AssertSqlSafe(sql))
-            .bind(ids_json(&instances.into_iter().collect::<Vec<_>>()));
-        if in_sql {
-            for p in patterns {
-                query = query.bind(p);
-            }
-        }
-        let mut rows = query.fetch(db);
-        while let Some((instance, indexer, title)) = rows.try_next().await? {
-            let Some(hits) = wanted.get(&(instance, words(&title))) else { continue };
-            for i in hits {
-                let others = found[*i].get_or_insert_with(BTreeSet::new);
-                if indexer != open[*i].3 {
-                    others.insert(indexer);
-                }
-            }
-        }
-    }
+    let fresh = open.split_off(open.partition_point(|o| o.id <= looked.offer));
+    let mut found = offered(db, &open, looked.request).await?;
+    found.extend(offered(db, &fresh, 0).await?);
     let mut settled: Vec<(i64, bool, Vec<i64>)> = Vec::new();
     let mut waiting = 0;
-    for (o, found) in open.iter().zip(found) {
-        match found {
-            Some(others) => settled.push((o.0, true, others.into_iter().collect())),
-            None if now - o.1 >= SETTLE_AFTER => settled.push((o.0, false, Vec::new())),
+    for o in open.iter().chain(&fresh) {
+        match found.remove(&o.id) {
+            Some(others) => settled.push((o.id, true, others.into_iter().collect())),
+            None if now - o.at >= SETTLE_AFTER => settled.push((o.id, false, Vec::new())),
             None => waiting += 1,
         }
     }
@@ -139,6 +173,7 @@ pub async fn settle(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
         }
         tx.commit().await?;
     }
+    *looked = Looked { offer: last, request: newest };
     Ok(waiting)
 }
 
@@ -341,7 +376,7 @@ mod tests {
         add(&db, 200, 1, "Apart 2022 1080p WEB GRP").await;
         add(&db, 200, 1, "Some.Movie.2020.1080p.WEB-GRP").await;
         add(&db, 200, 1, "Only.Here.2021.1080p.WEB-GRP").await;
-        assert_eq!(settle(&db, 210).await.unwrap(), 0);
+        assert_eq!(settle(&db, 210, &mut Looked::default()).await.unwrap(), 0);
         assert_eq!(
             rows(&db).await,
             [
@@ -373,7 +408,7 @@ mod tests {
             for i in 0..extra {
                 add(&db, 200, 1, &format!("Another.{i}.2020-GRP")).await;
             }
-            settle(&db, 200 + SETTLE_AFTER).await.unwrap();
+            settle(&db, 200 + SETTLE_AFTER, &mut Looked::default()).await.unwrap();
             let got: Vec<bool> = rows(&db).await.into_iter().take(names.len()).map(|r| r.1 == Some(true)).collect();
             assert_eq!(got, names.map(|n| n.2), "{extra} more names");
         }
@@ -386,10 +421,40 @@ mod tests {
         // Another release, and the same one held back from the *arr: no answer offered it.
         answer(&db, 1, &[(2, "Gone.2020.720p.WEB-GRP", "sent"), (2, "Gone.2020.1080p.WEB-GRP", "min_seeders")]).await;
         add(&db, 200, 1, "Gone.2020.1080p.WEB-GRP").await;
-        assert_eq!(settle(&db, 200 + SETTLE_AFTER - 1).await.unwrap(), 1, "its answer may still be written");
+        assert_eq!(
+            settle(&db, 200 + SETTLE_AFTER - 1, &mut Looked::default()).await.unwrap(),
+            1,
+            "its answer may still be written"
+        );
         assert_eq!(rows(&db).await[0].1, None);
-        assert_eq!(settle(&db, 200 + SETTLE_AFTER).await.unwrap(), 0);
+        assert_eq!(settle(&db, 200 + SETTLE_AFTER, &mut Looked::default()).await.unwrap(), 0);
         assert_eq!(rows(&db).await[0], ("Gone.2020.1080p.WEB-GRP".to_owned(), Some(false), "[]".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_download_is_compared_only_with_answers_written_since() {
+        let db = crate::db::open_memory().await.unwrap();
+        seed(&db).await;
+        let mut looked = Looked::default();
+        answer(&db, 5, &[(2, "Other.2020.1080p.WEB-GRP", "sent")]).await;
+        add(&db, 200, 1, "Late.2020.1080p.WEB-GRP").await;
+        assert_eq!(settle(&db, 210, &mut looked).await.unwrap(), 1);
+        // Put under an answer already read, which never happens: proof that it is not read again.
+        sqlx::query("UPDATE arr_request_release SET title = 'Late.2020.1080p.WEB-GRP'").execute(&db).await.unwrap();
+        assert_eq!(settle(&db, 270, &mut looked).await.unwrap(), 1);
+        // A download new to this pass is still compared with every kept answer beside it.
+        add(&db, 280, 1, "Late 2020 1080p WEB GRP").await;
+        assert_eq!(settle(&db, 290, &mut looked).await.unwrap(), 1);
+        answer(&db, 6, &[(3, "Late.2020.1080p.WEB-GRP", "sent")]).await;
+        assert_eq!(settle(&db, 330, &mut looked).await.unwrap(), 0);
+        let got: Vec<_> = rows(&db).await.into_iter().map(|r| (r.1, r.2)).collect();
+        assert_eq!(got, [(Some(true), "[3]".to_owned()), (Some(true), "[2]".to_owned())]);
+        // The log emptied: its ids start over, and what they hold is read.
+        add(&db, 400, 1, "Again.2020.1080p.WEB-GRP").await;
+        assert_eq!(settle(&db, 410, &mut looked).await.unwrap(), 1);
+        sqlx::query("DELETE FROM arr_request").execute(&db).await.unwrap();
+        answer(&db, 1, &[(2, "Again.2020.1080p.WEB-GRP", "sent")]).await;
+        assert_eq!(settle(&db, 420, &mut looked).await.unwrap(), 0);
     }
 
     #[tokio::test]

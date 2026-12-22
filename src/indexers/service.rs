@@ -504,13 +504,14 @@ impl Indexers {
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             // The first pass names the grabs from before this was done, too.
             let mut since = 0;
+            let mut looked = crate::db::grab_offers::Looked::default();
             loop {
                 tick.tick().await;
                 match crate::db::grab_offers::attribute(&me.db, since).await {
                     Ok(_) => since = crate::now() - crate::db::grab_offers::ATTRIBUTE_SECS,
                     Err(e) => tracing::warn!(error = %e, "naming the indexer of the hunts' grabs failed"),
                 }
-                if let Err(e) = crate::db::grab_offers::settle(&me.db, crate::now()).await {
+                if let Err(e) = crate::db::grab_offers::settle(&me.db, crate::now(), &mut looked).await {
                     tracing::warn!(error = %e, "looking up who else offered a download failed");
                 }
             }
