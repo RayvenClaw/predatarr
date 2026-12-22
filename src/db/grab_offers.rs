@@ -11,6 +11,8 @@ use crate::indexers::elsewhere::words;
 pub const SETTLE_AFTER: i64 = 600;
 /// Downloads looked up per pass.
 const SETTLE_BATCH: i64 = 200;
+/// Up to this many different names, SQLite leaves out most releases by itself ([`name_pattern`]).
+const NAMES_IN_SQL: usize = 4;
 /// Rows a report reads at most, newest first.
 const REPORT_ROWS: i64 = 100_000;
 
@@ -30,6 +32,18 @@ pub struct OfferAdd {
 
 fn ids_json(ids: &[i64]) -> String {
     serde_json::to_string(ids).unwrap_or_else(|_| "[]".to_owned())
+}
+
+/// A `LIKE` pattern every title with the words `words` matches, and few others: the ASCII words in
+/// their order. `LIKE` knows upper and lower case only of ASCII, so other words are left to
+/// [`words`], which decides. Words hold letters and digits only, so nothing needs escaping.
+fn name_pattern(words: &str) -> String {
+    let mut out = String::from("%");
+    for w in words.split(' ').filter(|w| !w.is_empty() && w.is_ascii()) {
+        out.push_str(w);
+        out.push('%');
+    }
+    out
 }
 
 /// Record a download. One for an instance or indexer deleted since is dropped.
@@ -64,22 +78,36 @@ pub async fn settle(db: &SqlitePool, now: i64) -> Result<u64, sqlx::Error> {
         return Ok(0);
     }
     // One pass over the kept releases the *arr was sent, for the whole batch. Compared by their
-    // words, which SQL cannot do, so every name is read; a pass runs only while downloads wait.
+    // words, which SQL cannot do; it only leaves out what cannot be one of them, because handing
+    // over every kept name took over a second for one download. A pass runs only while downloads wait.
     let mut wanted: HashMap<(i64, String), Vec<usize>> = HashMap::new();
     for (i, o) in open.iter().enumerate() {
         wanted.entry((o.2, words(&o.4))).or_default().push(i);
     }
     let instances: BTreeSet<i64> = open.iter().map(|o| o.2).collect();
+    let patterns: BTreeSet<String> = wanted.keys().map(|(_, name)| name_pattern(name)).collect();
     let mut found: Vec<Option<BTreeSet<i64>>> = vec![None; open.len()];
     {
         use futures_util::TryStreamExt;
-        let mut rows = sqlx::query_as::<_, (i64, i64, String)>(
+        let mut sql = String::from(
             "SELECT a.instance_id, r.indexer_id, r.title
              FROM arr_request_release r JOIN arr_request a ON a.id = r.request_id
              WHERE r.decision = 'sent' AND a.instance_id IN (SELECT value FROM json_each(?))",
-        )
-        .bind(ids_json(&instances.into_iter().collect::<Vec<_>>()))
-        .fetch(db);
+        );
+        let in_sql = patterns.len() <= NAMES_IN_SQL;
+        if in_sql {
+            let any = vec!["r.title LIKE ?"; patterns.len()].join(" OR ");
+            sql.push_str(&format!(" AND ({any})"));
+        }
+        // Only placeholders are put together here; every value is bound.
+        let mut query = sqlx::query_as::<_, (i64, i64, String)>(sqlx::AssertSqlSafe(sql))
+            .bind(ids_json(&instances.into_iter().collect::<Vec<_>>()));
+        if in_sql {
+            for p in patterns {
+                query = query.bind(p);
+            }
+        }
+        let mut rows = query.fetch(db);
         while let Some((instance, indexer, title)) = rows.try_next().await? {
             let Some(hits) = wanted.get(&(instance, words(&title))) else { continue };
             for i in hits {
@@ -322,6 +350,33 @@ mod tests {
                 ("Only.Here.2021.1080p.WEB-GRP".to_owned(), Some(true), "[]".to_owned()),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn names_are_found_however_they_are_written_and_however_many_wait() {
+        let db = crate::db::open_memory().await.unwrap();
+        seed(&db).await;
+        let names = [
+            ("Größe.2020.GERMAN-GRP", "GRÖSSE 2020 german grp", false),
+            ("Größe.2021.GERMAN-GRP", "[GRÖßE]_2021_german_grp", true),
+            ("ÄÖÜ", "äöü", true),
+            ("100%.Real_2022-GRP", "100 real 2022 GRP", true),
+            ("Real.2022.100-GRP", "100 real 2022 GRP", false),
+        ];
+        let kept: Vec<(i64, &str, &str)> = names.iter().map(|n| (2, n.1, "sent")).collect();
+        answer(&db, 1, &kept).await;
+        for extra in [0, NAMES_IN_SQL] {
+            sqlx::query("DELETE FROM grab_offer").execute(&db).await.unwrap();
+            for n in &names {
+                add(&db, 200, 1, n.0).await;
+            }
+            for i in 0..extra {
+                add(&db, 200, 1, &format!("Another.{i}.2020-GRP")).await;
+            }
+            settle(&db, 200 + SETTLE_AFTER).await.unwrap();
+            let got: Vec<bool> = rows(&db).await.into_iter().take(names.len()).map(|r| r.1 == Some(true)).collect();
+            assert_eq!(got, names.map(|n| n.2), "{extra} more names");
+        }
     }
 
     #[tokio::test]

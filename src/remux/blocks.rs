@@ -138,7 +138,8 @@ fn parse_body(
             return Err(MkvError::Unsupported("a cluster that expands too far"));
         }
     }
-    Ok((out, damaged))
+    // Every cluster has a timecode: one without lost its size to a gap (zeros read as "empty").
+    Ok((out, damaged || !timed))
 }
 
 /// `keyframe`: `Some` for a `Block` inside a group; a `SimpleBlock` carries the flag itself.

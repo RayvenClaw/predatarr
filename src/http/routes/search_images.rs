@@ -390,10 +390,6 @@ async fn load(st: &AppState, key: &str, ix: &IndexerRow, url: &str, title: Optio
             }
         };
         done = done.saturating_add(1);
-        if let Some(code) = archive_error {
-            // A code only: the error's own text may carry a name from the archive.
-            tracing::info!(indexer = ix.id, error = code, "a release's archives did not open for its pictures");
-        }
         if let Some(contents) = contents {
             let ids = packed_pictures(&contents);
             total = total.saturating_add(u32::try_from(ids.len()).unwrap_or(u32::MAX));
@@ -418,6 +414,10 @@ async fn load(st: &AppState, key: &str, ix: &IndexerRow, url: &str, title: Optio
         if unavailable {
             return Err("providers_unavailable");
         }
+    } else if let Some(code) = archive_error {
+        // With no picture at all the caller logs the code. A code only: the error's own text may
+        // carry a name from the archive.
+        tracing::info!(indexer = ix.id, error = code, "a release's archives did not open for its pictures");
     }
     let files: Vec<String> = stored.iter().map(|i| i.file.clone()).collect();
     match db::put_set(&st.db, key, ix.id, &stored, crate::now()).await {

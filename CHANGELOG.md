@@ -99,6 +99,11 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- A stream no longer gets stuck where articles are missing at the start of a segment: it goes on at the next
+  picture that is there ([spec §8.2](docs/specs/streaming.md)).
+- Looking up which other indexers had a downloaded release no longer reads every kept release name into
+  memory, which took one to two seconds per download on a busy install.
+- A release whose pictures could not be loaded is logged once, not twice.
 - Movie searches no longer send Radarr releases of another film: the release's year and season marker now
   count before the id an indexer attaches, and discs of extras are left out
   ([spec §5.7](docs/specs/indexer-proxy.md)).

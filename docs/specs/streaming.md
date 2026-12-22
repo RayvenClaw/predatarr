@@ -388,6 +388,13 @@ an init segment and media segments in fragmented MP4, produced independently per
   audio track (and text tracks). Bytes read: from the cluster of `t_i` up to the cluster of
   `t_{i+1}`, and of that one the start, until its keyframe and sound half a second past the boundary
   were seen (§45); parsed block by block; blocks outside the interval are skipped.
+- **Gaps.** A cluster damaged after its timecode gives the frames before the damage. When the gap
+  took the start of a cluster (its header or timecode), the next Cluster header is looked for, and
+  past 16 MiB without one the Cues say where the next segment starts. A segment whose own keyframe is
+  in the gap starts at its next keyframe; without another it is served without video (without any
+  sample when there is no sound either), and hls.js steps over the hole. It must not fail: the player
+  asks for a failed segment again and again and never gets past it. The segment before a gap ends at
+  the first frame at or after `t_{i+1}` when that keyframe is lost.
 - A segment is a pure function of the file and `(i, audio track)`, so any segment can be produced
   on demand, in any order, and cached.
 

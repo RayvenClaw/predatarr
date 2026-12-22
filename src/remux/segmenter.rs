@@ -390,8 +390,23 @@ impl MkvStream {
         }
     }
 
+    /// The frames of the cluster at `pos`, as [`Self::cluster_start`] gives them; never `enough`.
+    async fn whole_cluster(
+        &self,
+        pos: u64,
+        rules: &[TrackRule],
+    ) -> Result<(Vec<Frame>, bool, u64, u64, bool), StreamError> {
+        let (cluster, after) = mkv::read_cluster(self.src.as_ref(), pos).await?;
+        let (frames, damaged) = parse_cluster_salvage(&cluster, rules)?;
+        Ok((frames, damaged, cluster.len() as u64, after, false))
+    }
+
     /// The frames of segment `n`: video in decode order from its keyframe up to the next segment's,
     /// audio (if any) by time.
+    ///
+    /// Where a gap in the file took the keyframe the segment starts with, the video starts at the next
+    /// keyframe the segment has, and there is none when it has no other: the player steps over what is
+    /// not there, but asks for a segment that fails again and again.
     async fn collect(&self, n: usize, audio: Option<&Track>) -> Result<Collected, StreamError> {
         let p = *self.plan.get(n).ok_or(StreamError::NoSuchSegment(n))?;
         let next = self.plan.get(n.saturating_add(1)).copied();
@@ -406,19 +421,23 @@ impl MkvStream {
         let mut text = Vec::new();
         let mut started = false;
         let mut video_done = false;
+        let mut gap = false;
         let mut pos = Some(p.cluster_pos);
         let mut bytes_read = 0u64;
         for _ in 0..MAX_CLUSTERS_PER_SEGMENT {
             let Some(at) = pos else { break };
             // Once the next segment's keyframe was seen, only audio near the boundary is left.
-            if video_done
-                && let Some(end) = next_start
-                && mkv::peek_cluster_time(self.src.as_ref(), at).await? >= end
-            {
-                break;
+            if video_done && let Some(end) = next_start {
+                match mkv::peek_cluster_time(self.src.as_ref(), at).await {
+                    Ok(time) if time < end => {}
+                    Ok(_) => break,
+                    // Nothing of this segment can be told apart there.
+                    Err(e) if e.is_damage() => break,
+                    Err(e) => return Err(e.into()),
+                }
             }
             // The cluster the next segment starts in holds what is left of this one near its start.
-            let (frames, damaged, len, after, ends) = match next {
+            let read = match next {
                 Some(next) if at >= next.cluster_pos => {
                     let lead = audio.map_or(self.video.number, |a| a.number);
                     let past = i64::try_from(next.start.saturating_add(margin)).unwrap_or(i64::MAX);
@@ -428,13 +447,15 @@ impl MkvStream {
                         (video_done || frames.iter().any(at_next))
                             && frames.iter().any(|f| f.track == lead && f.time >= past)
                     })
-                    .await?
+                    .await
                 }
-                _ => {
-                    let (cluster, after) = mkv::read_cluster(self.src.as_ref(), at).await?;
-                    let (frames, damaged) = parse_cluster_salvage(&cluster, &rules)?;
-                    (frames, damaged, cluster.len() as u64, after, false)
-                }
+                _ => self.whole_cluster(at, &rules).await,
+            };
+            let (frames, damaged, len, after, ends) = match read {
+                Ok((frames, damaged, len, after, ends)) => (frames, damaged, len, Some(after), ends),
+                // The gap took the start of the cluster, and with it the times of all its frames.
+                Err(StreamError::Mkv(e)) if e.is_damage() => (Vec::new(), true, 0, None, false),
+                Err(e) => return Err(e),
             };
             bytes_read = bytes_read.saturating_add(len);
             if bytes_read > MAX_SEGMENT_BYTES {
@@ -445,12 +466,16 @@ impl MkvStream {
                     segment = n,
                     "a cluster is damaged (a gap in the file): its frames up to the damage are used"
                 );
+                gap = true;
             }
             for f in frames {
                 if f.track == self.video.number {
                     let time = u64::try_from(f.time).unwrap_or(0);
-                    if !started {
-                        if f.keyframe && time == p.start {
+                    // The keyframe the next segment starts with may be in the gap: any later frame will do.
+                    if gap && next_start.is_some_and(|end| time >= end) {
+                        video_done = true;
+                    } else if !started {
+                        if f.keyframe && (time == p.start || (gap && time > p.start)) {
                             started = true;
                         } else {
                             continue;
@@ -458,7 +483,7 @@ impl MkvStream {
                     } else if f.keyframe && next_start == Some(time) {
                         video_done = true;
                     }
-                    if !video_done {
+                    if started && !video_done {
                         out.video.push(f);
                     }
                 } else if f.time >= 0 {
@@ -477,12 +502,35 @@ impl MkvStream {
                     }
                 }
             }
-            if ends && started {
+            if ends && (started || gap) {
                 break;
             }
-            pos = mkv::next_cluster_pos(self.src.as_ref(), &self.index, after).await?;
+            let found = match after {
+                Some(after) => mkv::next_cluster_pos(self.src.as_ref(), &self.index, after).await,
+                None => mkv::cluster_past_damage(self.src.as_ref(), &self.index, at).await,
+            };
+            pos = match (found, next) {
+                (Ok(pos), _) => pos,
+                // A gap too long to look through: the Cues know where the next segment starts.
+                (Err(e), Some(next)) if e.is_damage() && at < next.cluster_pos => {
+                    gap = true;
+                    Some(next.cluster_pos)
+                }
+                (Err(e), _) => return Err(e.into()),
+            };
+            // Past the next segment's cluster without having seen it: its start is in the gap.
+            if let Some(next) = next
+                && at < next.cluster_pos
+                && pos.is_none_or(|pos| pos > next.cluster_pos)
+            {
+                gap = true;
+            }
+            if after.is_none() {
+                // What was looked through counts, so a file of nothing but damage ends too.
+                bytes_read = bytes_read.saturating_add(pos.unwrap_or(at).saturating_sub(at));
+            }
         }
-        if !started {
+        if !started && !gap {
             return Err(StreamError::NotAtKeyframe);
         }
         out.text = self.keep_text(n, text);
@@ -559,8 +607,12 @@ impl MkvStream {
             None => None,
         };
         let c = self.collect(n, choice.map(|a| &a.track)).await?;
-        let mut fragments = vec![self.video_fragment(&c.video)];
-        // No audio frames in this segment: no audio fragment (an empty one carries a bogus time base).
+        // No frames of a track in this segment: no fragment of it (an empty one carries a bogus time
+        // base). Without video only where the file has a gap.
+        let mut fragments = Vec::with_capacity(2);
+        if !c.video.is_empty() {
+            fragments.push(self.video_fragment(&c.video));
+        }
         if let Some(a) = choice.filter(|_| !c.audio.is_empty()) {
             fragments.push(self.audio_fragment(&c.audio, a));
         }
@@ -1252,6 +1304,72 @@ mod tests {
 
     async fn stream(bytes: &[u8]) -> Stream {
         Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap()
+    }
+
+    /// The stream of `bytes`, opened whole, in which `range` then reads as a gap does: zeros.
+    async fn with_gap(bytes: &[u8], range: std::ops::Range<u64>) -> MkvStream {
+        let mut s = mkv_stream(bytes).await;
+        let mut bad = bytes.to_vec();
+        bad[range.start as usize..range.end as usize].fill(0);
+        s.src = Arc::new(MemFile(bad));
+        s
+    }
+
+    /// The clusters of `s` from `from` on.
+    async fn clusters(s: &MkvStream, from: u64) -> Vec<u64> {
+        let mut out = vec![from];
+        loop {
+            let (_, after) = mkv::read_cluster(s.src.as_ref(), *out.last().unwrap()).await.unwrap();
+            match mkv::next_cluster_pos(s.src.as_ref(), &s.index, after).await.unwrap() {
+                Some(pos) => out.push(pos),
+                None => return out,
+            }
+        }
+    }
+
+    async fn mkv_stream(bytes: &[u8]) -> MkvStream {
+        MkvStream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_gap_over_a_segments_first_cluster_does_not_stop_the_film() {
+        for (name, bytes) in [("h264", H264), ("hevc", HEVC), ("av1", AV1)] {
+            let whole = mkv_stream(bytes).await;
+            let at = whole.plan[1].cluster_pos;
+            let end = whole.index.segment_end;
+            // The lost cluster may hold the last frames of the segment before, too.
+            let mut before = 0;
+            for pos in clusters(&whole, whole.plan[0].cluster_pos).await.into_iter().filter(|pos| *pos < at) {
+                let (cluster, _) = mkv::read_cluster(whole.src.as_ref(), pos).await.unwrap();
+                before += parse_cluster(&cluster, &[whole.rule(&whole.video)]).unwrap().len();
+            }
+            // The header alone; the timecode behind a header that still reads; everything to the end.
+            for gap in [at..at + 12, at + 5..at + 40, at..end] {
+                let s = with_gap(bytes, gap.clone()).await;
+                let mut want = whole.collect(0, None).await.unwrap().video;
+                want.truncate(before);
+                let got = s.collect(0, None).await.unwrap().video;
+                assert!(!got.is_empty() && got == want, "{name} {gap:?}: {} of {}", got.len(), want.len());
+                let second = s.collect(1, None).await.unwrap();
+                let times: Vec<i64> = second.video.iter().map(|f| f.time).collect();
+                assert!(second.video.first().is_none_or(|f| f.keyframe), "{name} {gap:?}: {times:?}");
+                assert!(times.iter().all(|t| *t > whole.plan[1].start as i64), "{name} {gap:?}: {times:?}");
+                let seg = parse_segment(&s.segment(1, Some(0)).await.unwrap());
+                assert!(seg.iter().all(|t| !t.samples.is_empty()), "{name} {gap:?}: no empty fragment");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_segment_whose_keyframe_is_in_a_gap_starts_at_its_next_one() {
+        let whole = mkv_stream(H264).await;
+        let all = whole.collect(0, None).await.unwrap().video;
+        let positions = clusters(&whole, whole.plan[0].cluster_pos).await;
+        assert!(positions.len() > 2, "{positions:?}");
+        let s = with_gap(H264, positions[0]..positions[0] + 12).await;
+        let got = s.collect(0, None).await.unwrap().video;
+        assert!(!got.is_empty() && got[0].keyframe && got.len() < all.len(), "{} of {}", got.len(), all.len());
+        assert_eq!(got, all[all.len() - got.len()..], "the rest of the segment as it was");
     }
 
     #[tokio::test]

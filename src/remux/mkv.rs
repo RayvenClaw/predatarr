@@ -34,6 +34,14 @@ pub enum MkvError {
     Ebml(#[from] EbmlError),
 }
 
+impl MkvError {
+    /// The bytes are there but are not what belongs in their place: a gap of missing articles, which
+    /// reads as zeros. Not a failed read, and not something the file does that is unsupported.
+    pub fn is_damage(&self) -> bool {
+        matches!(self, Self::Ebml(_) | Self::Corrupt(_))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackKind {
     Video,
@@ -381,6 +389,20 @@ pub async fn next_cluster_pos(src: &dyn ReadAt, index: &MkvIndex, from: u64) -> 
             pos.checked_add(h.head_len as u64).and_then(|p| p.checked_add(size)).ok_or(MkvError::Corrupt("offset"))?;
     }
     Err(MkvError::Corrupt("too many elements between clusters"))
+}
+
+/// The first cluster after the one at `at`, which cannot be read: past its end when its header still
+/// gives one, else the next Cluster header there is.
+pub async fn cluster_past_damage(src: &dyn ReadAt, index: &MkvIndex, at: u64) -> Result<Option<u64>, MkvError> {
+    if let Ok(h) = head_at(src, at).await
+        && h.id == ebml::CLUSTER
+        && let Some(size) = h.size.filter(|s| *s <= MAX_CLUSTER)
+        && let Some(end) = at.checked_add(h.head_len as u64).and_then(|p| p.checked_add(size))
+        && end <= index.segment_end
+    {
+        return next_cluster_pos(src, index, end).await;
+    }
+    find_cluster(src, index, at.saturating_add(1)).await
 }
 
 /// How far past damage the next cluster is looked for, and in what pieces.
