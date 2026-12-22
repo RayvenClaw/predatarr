@@ -19,11 +19,21 @@ const LONG = [
   "Short",
 ];
 
+let hard = false;
+/** From here on, names and texts are one unbroken word, longer than a phone is wide. */
+export function hardStrings(on: boolean) {
+  hard = on;
+}
+const UNBROKEN =
+  "Ein.Sehr.Langer_Filmtitel.2026.German.DL.2160p.UHD.BluRay.x265-ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
 /** A value for a string field, picked by its name and its description (backticked words are enum values). */
 function str(name: string, s: Schema, i: number): string {
   const desc = typeof s.description === "string" ? s.description : "";
   const ticks = [...desc.matchAll(/`([a-z][a-z0-9_-]*)`/g)].map((m) => m[1]!);
   if (ticks.length >= 2) return ticks[i % ticks.length]!;
+  if (hard && !/lang|status|state|kind|id$|key|token|hash|date|day|codec/.test(name))
+    return /url|link|href/.test(name) ? `https://example.test/${UNBROKEN}` : UNBROKEN;
   if (/url|link|href/.test(name)) return `https://example.test/${name}/${i}`;
   if (/^(name|label|instance_name|indexer_name|folder_name)$|_name$/.test(name))
     return ["Radarr", "Sonarr 4K", "Anime"][i % 3]!;

@@ -315,4 +315,20 @@ describe("phone targets and wrapping (browser audit, web/e2e-mocked)", () => {
     const lib = fs.readFileSync("src/pages/library/Library.module.css", "utf8");
     expect(block(lib, ".cardTitle")).toContain("overflow-wrap: anywhere;");
   });
+
+  it("breaks unbroken names on a phone and never lets a page zoom out past the screen", () => {
+    const wrap = styles.slice(styles.indexOf("A name without a space to break at"));
+    expect(block(wrap, `@media ${PHONE}`)).toMatch(/body \{\s*overflow-wrap: anywhere;/);
+    const viewport = /<meta\s+name="viewport"\s+content="([^"]*)"/.exec(
+      fs.readFileSync("index.html", "utf8"),
+    )?.[1];
+    expect(viewport).toContain("minimum-scale=1");
+    // Zooming in stays (WCAG 1.4.4).
+    expect(viewport).not.toMatch(/maximum-scale|user-scalable/);
+  });
+
+  it("keeps a count on its icon's corner in one piece", () => {
+    const shell = fs.readFileSync("src/app/Shell.module.css", "utf8");
+    expect(block(shell, ".navCount")).toContain("white-space: nowrap;");
+  });
 });

@@ -670,7 +670,7 @@ function Body({ detail }: { detail: ItemDetail }) {
         {detail.tags.length ? (
           <span className={s.chips}>
             {detail.tags.map((t) => (
-              <Chip key={t} tone="outline">
+              <Chip key={t} tone="outline" wrap>
                 {t}
               </Chip>
             ))}

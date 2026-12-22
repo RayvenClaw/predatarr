@@ -35,6 +35,12 @@ its side (390, 320, 844 and 667 px wide) for sideways overflow, the bottom bar a
 zoom into; Findings and Logs scrolling with the page; dialogs opening without the keyboard.
 `phone.audit.ts` scrolls the menu and the side sheets to their end.
 
+`zoom.audit.ts` fails when a phone could zoom a page out, that is when anything on it is wider than
+the screen: every page at 390 and 320 px, with plain names and with names that have no space to break
+at (`hardStrings` in `synth.ts`), then everything a page unfolds or opens at 360 px. It names the
+elements that stick out. `routes.ts` lists the pages for the audits that visit them all: a new page
+goes there.
+
 `touch.audit.ts` holds a phone to what a finger needs: on every page a control is at least 40 px
 high on a touch screen, a tick box 22 px and a link that stands by itself 32 px; the bottom bar
 holds the page links and the menu and nothing lies under it; a card's figures stand two to a row.

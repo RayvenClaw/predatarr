@@ -188,7 +188,7 @@ function LogLevel() {
       <dt>Log level</dt>
       <dd>
         <div className={ui.actions}>
-          <label className={ui.inline}>
+          <label className={ui.inlineWrap}>
             <span className="visually-hidden">Log level</span>
             <Select
               value={LEVELS.includes(d.filter) ? d.filter : "custom"}
@@ -204,7 +204,11 @@ function LogLevel() {
             </Select>
           </label>
           {d.changed && (
-            <Button onClick={() => set.mutate(null)} disabled={set.isPending}>
+            <Button
+              className={ui.buttonWrap}
+              onClick={() => set.mutate(null)}
+              disabled={set.isPending}
+            >
               Back to {d.default}
             </Button>
           )}

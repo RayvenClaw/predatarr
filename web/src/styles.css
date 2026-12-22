@@ -425,6 +425,20 @@ textarea:focus-visible {
   }
 }
 
+/* A name without a space to break at (a release, a path, an address) makes its box as wide as itself,
+   and a page wider than the phone can be zoomed out to a strip beside empty space. `anywhere`, unlike
+   `break-word`, also lets a grid or flex column get narrower than the name. A table keeps its
+   columns' words whole: it scrolls in its own box. */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  body {
+    overflow-wrap: anywhere;
+  }
+
+  table {
+    overflow-wrap: break-word;
+  }
+}
+
 /* A row that scrolls sideways fades out on the side with more (trackScrollCue in ui.tsx). */
 [data-more="end"] {
   mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);

@@ -10,8 +10,12 @@
     <!-- Before the stylesheets paint: a Light or Dark choice must not flash the system theme. -->
     <script src="/theme.js"></script>
     <!-- viewport-fit: an installed app draws under the notch and the home bar; the shell's bars
-         pad themselves by the safe-area insets. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+         pad themselves by the safe-area insets. minimum-scale: a page never gets smaller than the
+         screen, even if something on it is too wide; zooming in stays. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover"
+    />
     <meta name="color-scheme" content="light dark" />
     <!-- The phone's status bar. src/lib/theme.ts keeps these on a Light or Dark choice. -->
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f6f3" />

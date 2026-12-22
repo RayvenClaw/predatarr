@@ -80,14 +80,19 @@ export function QueueClientCard({ inst }: { inst: Instance }) {
             </Field>
             {suggested && (
               <div className={ui.actions}>
-                <Button size="sm" busy={link.isPending} onClick={() => link.mutate(suggested.id)}>
+                <Button
+                  size="sm"
+                  className={ui.buttonWrap}
+                  busy={link.isPending}
+                  onClick={() => link.mutate(suggested.id)}
+                >
                   Use {suggested.name}, the *arr&apos;s download client
                 </Button>
               </div>
             )}
             {d.client_id != null && d.error && (
               <div>
-                <Chip tone="danger" icon="!">
+                <Chip tone="danger" icon="!" wrap>
                   Could not be read ({d.error})
                 </Chip>
               </div>

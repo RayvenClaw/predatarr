@@ -1,52 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { layoutProblems, mount, overflow, setTheme } from "./harness";
+import { ROUTES } from "./routes";
 
 // A phone's fingers: on a touch screen every control of every page is at least 40px high (44px
 // for the full-size ones), a tick box at least 22px, and the page links sit in a bar at the
 // bottom of the screen that nothing of the page hides behind.
-const ROUTES = [
-  "/",
-  "/library",
-  "/library/1",
-  "/nzb-library",
-  "/moments",
-  "/findings",
-  "/findings?item=1",
-  "/activity",
-  "/history",
-  "/downloads",
-  "/downloads/claims",
-  "/streams",
-  "/logs",
-  "/upcoming",
-  "/discovery",
-  "/indexers",
-  "/indexers/sync",
-  "/indexers/import",
-  "/indexers/clients",
-  "/indexers/search",
-  "/indexers/requests",
-  "/indexers/cache",
-  "/indexers/stats",
-  "/indexers/filter",
-  "/smart-indexing",
-  "/smart-indexing/stats",
-  "/titles",
-  "/instances",
-  "/instances/1",
-  "/instances/1?tab=settings",
-  "/instances/1?tab=assignments",
-  "/instances/1?tab=preflight",
-  "/targets",
-  "/targets/1",
-  "/watch/abc",
-  "/settings",
-  "/settings/account",
-  "/settings/connections",
-  "/settings/access",
-  "/settings/data",
-  "/settings/system",
-];
 
 /** Controls of the page under the sizes a finger needs, as "tag[label] height". */
 const smallControls = () => {
@@ -171,6 +129,10 @@ test.describe("touch", () => {
     await expect(dock.getByRole("link", { name: /^Dashboard/ })).toHaveAttribute(
       "aria-current",
       "page",
+    );
+    // A count of two digits stays on one line.
+    expect((await dock.locator("[class*=navCount]").first().boundingBox())!.height).toBeLessThan(
+      26,
     );
     // The page's last element ends above the bar once scrolled to the end.
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

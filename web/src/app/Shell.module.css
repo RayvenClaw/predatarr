@@ -120,6 +120,8 @@
   line-height: 1.3rem;
   text-align: center;
   font-variant-numeric: tabular-nums;
+  /* On its icon's corner there is no room beside it, and a phone breaks text anywhere. */
+  white-space: nowrap;
 }
 
 .active .navCount {

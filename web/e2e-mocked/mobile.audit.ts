@@ -1,52 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mount, overflow } from "./harness";
+import { ROUTES } from "./routes";
 import { responseOf, synth } from "./synth";
 
 // What a phone does that a narrow window does not: it lies on its side, its keyboard takes half
 // the screen, iOS zooms into small fields, and a finger scrolls the first thing it lands on.
-const ROUTES = [
-  "/",
-  "/library",
-  "/library/1",
-  "/nzb-library",
-  "/findings",
-  "/activity",
-  "/history",
-  "/downloads",
-  "/downloads/claims",
-  "/streams",
-  "/logs",
-  "/add",
-  "/upcoming",
-  "/discovery",
-  "/indexers",
-  "/indexers/sync",
-  "/indexers/import",
-  "/indexers/clients",
-  "/indexers/search",
-  "/indexers/requests",
-  "/indexers/requests/arr/1",
-  "/indexers/cache",
-  "/indexers/stats",
-  "/indexers/filter",
-  "/smart-indexing",
-  "/smart-indexing/stats",
-  "/titles",
-  "/instances",
-  "/instances/1",
-  "/instances/1?tab=settings",
-  "/instances/1?tab=assignments",
-  "/instances/1?tab=preflight",
-  "/targets",
-  "/targets/1",
-  "/watch/abc",
-  "/settings",
-  "/settings/account",
-  "/settings/connections",
-  "/settings/access",
-  "/settings/data",
-  "/settings/system",
-];
 
 /** Text fields iOS would zoom into (under 16px), as "name size". */
 const zooming = (page: Page) =>

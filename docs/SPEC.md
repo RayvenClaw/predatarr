@@ -1454,6 +1454,10 @@ export, which holds no users.
 - A phone on its side (a touch screen at most 500 px high) has the same layout, not the sidebar: its
   top bar scrolls away with the page and its bottom bar is one line of 44 px. The condition is one
   constant, `PHONE` in `web/src/lib/hooks.ts`, and the stylesheets repeat it word for word.
+- No page, menu or dialog is wider than a phone, whatever a name in it looks like: a release, path or
+  address without a space breaks across lines there (`web/src/styles.css`), so the page cannot be
+  zoomed out to a strip beside empty space. `minimum-scale=1` backs that up; zooming in is never
+  limited. `web/e2e-mocked/zoom.audit.ts` holds every page to it with unbroken names.
 - A list on a phone scrolls with the page, never in a box inside it: Findings and the download queue
   follow the window (`web/src/lib/pageScroll.ts`). The log is the exception, since it follows its own
   end: it fills the screen between the bars. The actions on ticked rows stay under the top bar.

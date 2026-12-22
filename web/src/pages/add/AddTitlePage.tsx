@@ -69,7 +69,7 @@ function TitleCard({ title, onAdd }: { title: LookupTitle; onAdd: (t: LookupTitl
         {title.overview && <p className={s.overview}>{title.overview}</p>}
         <div className={s.chips}>
           {have.map((i) => (
-            <Chip key={i.instance_id} tone="ok">
+            <Chip key={i.instance_id} tone="ok" wrap>
               In {i.name}
             </Chip>
           ))}

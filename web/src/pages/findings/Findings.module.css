@@ -483,6 +483,8 @@
 
 .drawerBody {
   display: grid;
+  /* As wide as the panel, whatever a name inside asks for. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-5);
   padding: var(--sp-4) var(--pad-x) var(--sp-6);
 }
