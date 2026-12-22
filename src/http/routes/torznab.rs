@@ -28,7 +28,7 @@ use crate::indexers::sync;
 use crate::indexers::upstream::{self, MAGNET_TYPE, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
-use crate::indexers::{combine, complete, elsewhere};
+use crate::indexers::{audio, combine, complete, elsewhere};
 use crate::settings::FilterMode;
 use crate::titles::belongs::{Belongs, ItemNames, is_bonus_disc};
 use crate::titles::index::{Ctx as TitleCtx, MediaKind, Verdict as TitleVerdict};
@@ -1202,20 +1202,63 @@ async fn walk_pages(st: &AppState, ix: &IndexerRow, query: &Query, base_len: usi
     page.total = page.total.max(page.releases.len() as u64);
 }
 
-/// Whether the instance refuses grabs that cannot improve their item, and this one is such a grab
-/// (docs/specs/queue-automation.md §11). Any doubt or failure lets it through.
-async fn refused_grab(st: &AppState, instance_id: i64, title: Option<&str>) -> Option<&'static str> {
+/// What the instance's opt-in checks of a grab are to judge it by.
+struct GrabChecks {
+    /// Refuse a grab that cannot improve its item (docs/specs/queue-automation.md §11).
+    no_upgrade: bool,
+    /// Refuse one whose real audio cannot (docs/specs/indexer-proxy.md §5.8.1).
+    audio: bool,
+    gate: crate::queue::grab_gate::Gate,
+}
+
+impl GrabChecks {
+    /// Whether what the release was heard to hold refuses it: every video that was read.
+    fn audio_fails(&self, heard: &audio::Heard) -> bool {
+        !heard.is_empty() && heard.iter().all(|tracks| self.gate.audio_fails(tracks))
+    }
+}
+
+/// The checks switched on for the instance and what they need to know of the release. `None` lets
+/// the grab through: neither is on, or something about the release or its items is not certain.
+async fn grab_checks(st: &AppState, instance_id: i64, usenet: bool, title: Option<&str>) -> Option<GrabChecks> {
     let title = title?;
     let inst = crate::db::library::get_instance(&st.db, instance_id).await.ok()??;
-    if !crate::settings::InstanceSettings::from_db(&inst.settings_json).refuse_no_upgrade_grabs {
+    let settings = crate::settings::InstanceSettings::from_db(&inst.settings_json);
+    let no_upgrade = settings.refuse_no_upgrade_grabs;
+    let audio = usenet && settings.check_grab_audio && crate::db::usenet::any_enabled(&st.db).await.unwrap_or(false);
+    if !no_upgrade && !audio {
         return None;
     }
     let kind = if inst.kind == "radarr" { crate::arr::ArrKind::Radarr } else { crate::arr::ArrKind::Sonarr };
     let titles = st.titles.snapshot();
-    crate::queue::grab_gate::refuse(&st.db, &titles.index, instance_id, kind, title)
+    let gate = crate::queue::grab_gate::load(&st.db, &titles.index, instance_id, kind, title)
         .await
         .inspect_err(|e| tracing::warn!(instance = instance_id, error = %e, "judging a grab failed; it goes through"))
-        .ok()?
+        .ok()??;
+    Some(GrabChecks { no_upgrade, audio, gate })
+}
+
+/// Whether the release in the NZB `body` surely lacks the audio its items want. What it holds is
+/// read from Usenet once and remembered; anything uncertain lets it through.
+async fn audio_missing(st: &AppState, ix: &IndexerRow, checks: &GrabChecks, key: [u8; 32], body: &[u8]) -> bool {
+    let now = crate::now();
+    if let Some(heard) = st.indexers.heard_audio.get(&key, now) {
+        return checks.audio_fails(&heard);
+    }
+    let Ok(nzb) = crate::usenet::nzb::parse(body) else { return false };
+    let Some(providers) = super::usenet::provider_configs(st).await else { return false };
+    let Ok(fetcher) = st.streams.fetcher(&providers).await else { return false };
+    let heard = audio::listen(&fetcher, &nzb, checks.gate.pack, audio::BUDGET).await;
+    let missing = heard.as_ref().is_some_and(|h| checks.audio_fails(h));
+    // Counts only: the release stays unnamed here (its request log row names it, as for any grab).
+    tracing::debug!(indexer = ix.id, videos = heard.as_ref().map(Vec::len), missing, "release audio checked");
+    if let Some(heard) = heard {
+        st.indexers.heard_audio.put(key, heard, now);
+    }
+    if missing {
+        tracing::info!(indexer = ix.id, "a Usenet release lacks the wanted audio; the *arr was told it is gone");
+    }
+    missing
 }
 
 async fn download(
@@ -1276,14 +1319,30 @@ async fn download(
     }
     // Opt-in: a grab that surely cannot improve its item is refused before a byte is fetched,
     // with the same 404 as a release that is gone, which costs the indexer nothing in the *arr.
-    if let Some(code) = refused_grab(&st, instance_id, link.title.as_deref()).await {
-        log("error", Some(code));
+    let checks = grab_checks(&st, instance_id, ix.protocol == "usenet", link.title.as_deref()).await;
+    if checks.as_ref().is_some_and(|c| c.no_upgrade && c.gate.no_upgrade()) {
+        log("error", Some("grab_not_an_upgrade"));
+        return gone();
+    }
+    // Opt-in too: its audio, read from Usenet. Known from an earlier try, it costs no grab.
+    let audio = checks.filter(|c| c.audio);
+    if let Some(c) = &audio
+        && st.indexers.heard_audio.get(&key, crate::now()).is_some_and(|h| c.audio_fails(&h))
+    {
+        log("error", Some("grab_audio_missing"));
         return gone();
     }
     match grab(&st, &ix, &link.url, link.magnet.as_deref()).await {
         Ok(file) => {
             if check && file.content_type != MAGNET_TYPE && !checked_whole(&st, &ix, key, &file.body).await {
                 log("error", Some("release_incomplete"));
+                return gone();
+            }
+            if let Some(c) = &audio
+                && file.content_type != MAGNET_TYPE
+                && audio_missing(&st, &ix, c, key, &file.body).await
+            {
+                log("error", Some("grab_audio_missing"));
                 return gone();
             }
             log(file.origin, None);
@@ -1301,8 +1360,11 @@ async fn download(
             // A spent download limit, ours or the indexer's: the same release from another indexer
             // linked to this instance (spec §5.9).
             if matches!(code, "grab_limit_reached" | "indexer_rate_limited")
-                && let Ok(Some(resp)) =
-                    tokio::time::timeout(elsewhere::BUDGET, from_elsewhere(&st, instance_id, &ix, &link, check)).await
+                && let Ok(Some(resp)) = tokio::time::timeout(
+                    elsewhere::BUDGET,
+                    from_elsewhere(&st, instance_id, &ix, &link, check, audio.as_ref()),
+                )
+                .await
             {
                 return resp;
             }
@@ -1346,6 +1408,7 @@ async fn from_elsewhere(
     ix: &IndexerRow,
     link: &crate::indexers::service::OpenLink,
     check: bool,
+    audio: Option<&GrabChecks>,
 ) -> Option<Response> {
     let title = link.original_title.as_deref().or(link.title.as_deref())?;
     let text = elsewhere::query_text(title)?;
@@ -1376,6 +1439,12 @@ async fn from_elsewhere(
         if check
             && file.content_type != MAGNET_TYPE
             && !checked_whole(st, &other, file_key(other.id, &url), &file.body).await
+        {
+            continue;
+        }
+        if let Some(c) = audio
+            && file.content_type != MAGNET_TYPE
+            && audio_missing(st, &other, c, file_key(other.id, &url), &file.body).await
         {
             continue;
         }

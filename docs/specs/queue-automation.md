@@ -457,3 +457,32 @@ counts and lists them; no log line names the release.
 
 Not done: Outcomes does not count refusals separately, and the 404 has not been replayed against a
 real Radarr/Sonarr for this path (it is the same answer every refused grab has given since the proxy was built).
+
+## 12. An episode the release's name numbers otherwise (built 2026-12-22)
+
+Finished anime downloads often wait in Sonarr's queue because their
+names count episodes differently (`S01E21` for what Sonarr lists as `S01E08`, or an absolute `13`).
+Sonarr knows what it grabbed and matches the file to that episode, but its import then stops with
+"Episode 1x08 was unexpected considering the … folder name" and waits for a person. predatarr noted
+`rejected_by_arr`, made no proposal, and *Import anyway* refused such a file too.
+
+- **Which files.** Sonarr only: every rejection beyond "not an upgrade" ones is that message, and all
+  else about the file is in order (§5.4: inside the download, matched to the grabbed episodes, a
+  library item with a target). Its note is `episode_mismatch`.
+- **Proposed** when the *arr would import the file by itself but for the number (it gives no "not an
+  upgrade" reason, and §4 doesn't find the file worse), or §4 finds it better: an *import* proposal
+  `episode_mismatch` for the episode Sonarr grabbed. It needs `queue_import` and is **never
+  automatic**, whatever the modes say: only a person can tell which number is right. The card shows
+  both. *Import anyway* takes such a file as well.
+- **Remembered.** When the name gives one certain number (`SxxEyy`, or an absolute one) for one
+  episode, approving can also keep the numbering: series, the season in the name, Sonarr's season and
+  the difference of the two episode numbers (`episode_offset`, migration 0133, at most 2 000 per
+  instance; `POST /queue/actions/{id}/approve?remember=true`). A later file of that series with
+  exactly the same difference is chosen like any other: `better_download` when it is better, else
+  `episode_offset`, both under the import mode. Another difference is asked about again.
+- **Undone** on the Downloads page (*confirmed episode numberings*, *Forget*):
+  `GET /queue/episode-offsets`, `DELETE /queue/episode-offsets/{id}`. Both ways are audited. The AI
+  API lists them.
+
+Not done: choosing another episode than the one Sonarr matched. Dismiss the proposal and import it in
+Sonarr for that.

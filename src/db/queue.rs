@@ -377,6 +377,93 @@ pub async fn item_facts(
     .await
 }
 
+/// How a series' names number its episodes: the name's season (-1: none given), the *arr's season,
+/// and the name's episode number minus the *arr's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Numbering {
+    pub series_arr_id: i64,
+    pub name_season: i64,
+    pub season: i64,
+    pub shift: i64,
+}
+
+/// Most numberings kept per instance.
+pub const MAX_NUMBERINGS: i64 = 2000;
+
+/// The numberings a person confirmed for the instance's series.
+pub async fn numberings(
+    db: &SqlitePool,
+    instance_id: i64,
+) -> Result<std::collections::HashSet<Numbering>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64, i64)> =
+        sqlx::query_as("SELECT series_arr_id, name_season, season, shift FROM episode_offset WHERE instance_id = ?")
+            .bind(instance_id)
+            .fetch_all(db)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(series_arr_id, name_season, season, shift)| Numbering { series_arr_id, name_season, season, shift })
+        .collect())
+}
+
+/// Remember a numbering; a known one, or one past [`MAX_NUMBERINGS`], changes nothing.
+pub async fn remember_numbering(
+    db: &SqlitePool,
+    instance_id: i64,
+    n: Numbering,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "INSERT INTO episode_offset (instance_id, series_arr_id, name_season, season, shift, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6
+         WHERE (SELECT COUNT(*) FROM episode_offset WHERE instance_id = ?1) < ?7
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(instance_id)
+    .bind(n.series_arr_id)
+    .bind(n.name_season)
+    .bind(n.season)
+    .bind(n.shift)
+    .bind(now)
+    .bind(MAX_NUMBERINGS)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct NumberingRow {
+    pub id: i64,
+    pub instance_id: i64,
+    pub series_arr_id: i64,
+    /// The series' title; `None` once it left the library.
+    pub title: Option<String>,
+    pub name_season: i64,
+    pub season: i64,
+    pub shift: i64,
+    pub created_at: i64,
+}
+
+/// Every confirmed numbering, newest first.
+pub async fn list_numberings(db: &SqlitePool) -> Result<Vec<NumberingRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT o.id, o.instance_id, o.series_arr_id, o.name_season, o.season, o.shift, o.created_at,
+                (SELECT i.title FROM item i WHERE i.instance_id = o.instance_id AND i.kind = 'episode'
+                   AND i.series_arr_id = o.series_arr_id LIMIT 1) AS title
+         FROM episode_offset o ORDER BY o.id DESC",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// Forget a numbering; the instance it was for, or `None` when there is none by this id.
+pub async fn forget_numbering(db: &SqlitePool, id: i64) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar("DELETE FROM episode_offset WHERE id = ? RETURNING instance_id")
+        .bind(id)
+        .fetch_optional(db)
+        .await
+}
+
 /// A user approves a proposal: it becomes a manual action ready to run.
 pub async fn approve(db: &SqlitePool, id: i64, now: i64) -> Result<bool, sqlx::Error> {
     let res = sqlx::query(

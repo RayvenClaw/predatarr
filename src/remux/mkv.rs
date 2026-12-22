@@ -151,7 +151,8 @@ async fn head_at(src: &dyn ReadAt, off: u64) -> Result<ebml::Head, MkvError> {
     Ok(read_head(&buf)?)
 }
 
-pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
+/// Whether the file is WebM, and where its Segment's content starts and ends.
+async fn segment_of(src: &dyn ReadAt) -> Result<(bool, u64, u64), MkvError> {
     let len = src.len();
     // EBML header, then the Segment.
     let head = head_at(src, 0).await.map_err(|_| MkvError::NotMatroska)?;
@@ -176,6 +177,72 @@ pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
         Some(s) => segment_start.saturating_add(s).min(len),
         None => len,
     };
+    Ok((is_webm, segment_start, segment_end))
+}
+
+/// The language tag and the name of every audio track, read from the start of the file: it needs no
+/// index, so the first part of a file is enough. A tag the file leaves out is `None`: the format
+/// then says English ([`parse_track`]), but files of any language leave it out.
+pub async fn audio_languages(src: &dyn ReadAt) -> Result<Vec<(Option<String>, String)>, MkvError> {
+    let (_, segment_start, segment_end) = segment_of(src).await?;
+    let mut seek = None;
+    let mut body = None;
+    let mut pos = segment_start;
+    for _ in 0..MAX_TOP_LEVEL {
+        if pos >= segment_end {
+            break;
+        }
+        let h = head_at(src, pos).await?;
+        // Past the first cluster only the seek head knows where the tracks are.
+        let (at, h) = if h.id == ebml::CLUSTER {
+            let at = seek.ok_or(MkvError::Corrupt("no Tracks"))?;
+            (at, head_at(src, at).await?)
+        } else {
+            (pos, h)
+        };
+        let size = h.size.ok_or(MkvError::Unsupported("top-level element of unknown size"))?;
+        let body_off = at.checked_add(h.head_len as u64).ok_or(MkvError::Corrupt("offset"))?;
+        if h.id == ebml::TRACKS {
+            body = Some(read_vec(src, body_off, size, MAX_TRACKS).await?);
+            break;
+        }
+        if at != pos {
+            break;
+        }
+        if h.id == ebml::SEEK_HEAD {
+            let seeks = parse_seek_head(&read_vec(src, body_off, size, MAX_SEEK_HEAD).await?);
+            let tracks = seeks.iter().find(|(id, _)| *id == ebml::TRACKS);
+            seek = seek.or(tracks.and_then(|(_, rel)| segment_start.checked_add(*rel)));
+        }
+        pos = body_off.checked_add(size).ok_or(MkvError::Corrupt("offset"))?;
+    }
+    let body = body.ok_or(MkvError::Corrupt("no Tracks"))?;
+    let mut out = Vec::new();
+    for e in children(&body) {
+        let e = e?;
+        if e.id != ebml::TRACK_ENTRY {
+            continue;
+        }
+        if out.len() >= MAX_TRACKS_COUNT {
+            return Err(MkvError::Corrupt("too many tracks"));
+        }
+        let t = parse_track(e.body)?;
+        if t.kind != TrackKind::Audio {
+            continue;
+        }
+        let mut declared = false;
+        for f in children(e.body) {
+            let f = f?;
+            declared |= matches!(f.id, ebml::LANGUAGE | ebml::LANGUAGE_BCP47)
+                && language_tag(f.body).is_some_and(|l| !l.is_empty());
+        }
+        out.push((declared.then_some(t.language), t.name));
+    }
+    Ok(out)
+}
+
+pub async fn open(src: &dyn ReadAt) -> Result<MkvIndex, MkvError> {
+    let (is_webm, segment_start, segment_end) = segment_of(src).await?;
 
     // Walk the top-level elements until the first cluster.
     let mut info = None;
@@ -703,6 +770,29 @@ mod tests {
         assert_eq!((i.tracks[1].language.as_str(), i.tracks[2].language.as_str()), ("eng", "deu"));
         assert!(i.duration_ms().unwrap() >= 5_000);
         assert!(i.tracks.iter().all(|t| t.unsupported.is_none()));
+    }
+
+    #[tokio::test]
+    async fn audio_languages_need_the_start_of_the_file_only() {
+        let start = first_cluster(H264).await;
+        let got = audio_languages(&MemFile(H264[..start].to_vec())).await.unwrap();
+        let tags: Vec<_> = got.iter().map(|(l, _)| l.as_deref()).collect();
+        assert_eq!(tags, [Some("eng"), Some("deu")]);
+        // Without its language element (its id made a Void) a track is English to the format, but
+        // the file does not say so.
+        let mut bare = H264[..start].to_vec();
+        let at = bare.windows(7).position(|w| w == b"\x22\xB5\x9C\x83deu").unwrap();
+        bare[at..at + 7].copy_from_slice(&[0xEC, 0x85, 0, 0, 0, 0, 0]);
+        let got = audio_languages(&MemFile(bare)).await.unwrap();
+        assert_eq!(got[1].0, None);
+        assert_eq!(audio_languages(&MemFile(b"RIFF".to_vec())).await.unwrap_err(), MkvError::NotMatroska);
+        for cut in [10, 40, 100, 300] {
+            let _ = audio_languages(&MemFile(H264[..cut].to_vec())).await;
+        }
+    }
+
+    async fn first_cluster(bytes: &[u8]) -> usize {
+        usize::try_from(index(bytes).await.cues[0].cluster_pos).unwrap()
     }
 
     #[tokio::test]

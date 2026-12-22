@@ -299,6 +299,10 @@ pub struct InstanceSettings {
     /// docs/specs/queue-automation.md §11). Off: the *arr gets every release it asks for.
     #[serde(default)]
     pub refuse_no_upgrade_grabs: bool,
+    /// Read the audio languages of a Usenet release before the *arr gets it, and refuse one that
+    /// surely lacks what its item wants (opt-in; docs/specs/indexer-proxy.md §5.8.1).
+    #[serde(default)]
+    pub check_grab_audio: bool,
     /// Language custom formats (docs/specs/arr-language-formats.md). A restore keeps the local mode.
     pub formats_mode: ArrWriteMode,
     /// The score of the most wanted language's format in the profiles that want it (1 – 100 000);
@@ -421,6 +425,7 @@ impl Default for InstanceSettings {
             filter_mode: FilterMode::Off,
             filter_upgrades: true,
             refuse_no_upgrade_grabs: false,
+            check_grab_audio: false,
             formats_mode: ArrWriteMode::Off,
             formats_score: 1000,
             formats_raise_cutoff: true,
@@ -602,7 +607,7 @@ impl InstanceSettings {
     /// Actions a person asked for are never automatic.
     pub fn queue_mode_for(&self, reason: &str) -> QueueMode {
         let own = match reason {
-            "better_download" | "arr_upgrade" => self.queue_mode_import,
+            "better_download" | "arr_upgrade" | "episode_offset" => self.queue_mode_import,
             "failed" => self.queue_mode_failed,
             "stalled" => self.queue_mode_stalled,
             "unimportable" => self.queue_mode_unimportable,
@@ -844,7 +849,9 @@ mod tests {
         let base = InstanceSettings::default();
         // Old settings without the per-kind keys: the main mode decides every kind, as before.
         let old = InstanceSettings::from_db(r#"{"queue_mode": "propose"}"#);
-        for r in ["better_download", "arr_upgrade", "failed", "stalled", "unimportable", "not_upgrade"] {
+        for r in
+            ["better_download", "arr_upgrade", "episode_offset", "failed", "stalled", "unimportable", "not_upgrade"]
+        {
             assert_eq!(old.queue_mode_for(r), QueueMode::Propose, "{r}");
         }
         assert!(!old.queue_auto_any());

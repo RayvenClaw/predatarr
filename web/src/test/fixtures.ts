@@ -17,6 +17,7 @@ export const SETTINGS: Instance["settings"] = {
   filter_mode: "off",
   filter_upgrades: true,
   refuse_no_upgrade_grabs: false,
+  check_grab_audio: false,
   formats_mode: "off",
   formats_score: 1000,
   formats_raise_cutoff: true,

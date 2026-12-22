@@ -10,6 +10,13 @@ All notable changes are listed here, newest first. The format follows
 
 - A title's page in the Library hunts it (a movie, a series or one season), searches its releases and
   names the target that judges it ([spec](docs/specs/library-browser.md)).
+- Check a Usenet release's audio before it is downloaded (an instance's settings → Release filter, off
+  by default): the start of the video is read from your Usenet providers, and a release whose tracks
+  surely lack the language its item wants is refused, unless its quality is an upgrade
+  ([spec §5.8.1](docs/specs/indexer-proxy.md)).
+- Downloads: a finished episode Sonarr holds back because the release's name numbers it differently is
+  proposed for import with both numbers shown, and the numbering can be remembered for the series
+  ([spec §12](docs/specs/queue-automation.md)).
 - Findings: filter by why an item is blocked, with the count of each reason (More filters → Blocked).
 - Target presets: export one target or all as a small file with no id, instance or key, and import one
   (Targets). A name that is taken is saved under a free one; nothing is assigned

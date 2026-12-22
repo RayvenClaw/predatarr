@@ -295,6 +295,11 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
         "Search and rescan commands predatarr sent, with what each grabbed and imported.",
     ),
     (
+        "/queue/episode-offsets",
+        "",
+        "How series' release names number their episodes where the *arr numbers them otherwise, as a person confirmed on an import.",
+    ),
+    (
         "/queue/actions",
         "instance, state=proposed,approved,…, action=import|remove, reason=not_upgrade,failed,…, before=<id>, limit=1-200",
         "What queue automation proposed or did.",
@@ -461,6 +466,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(&format!("{BASE}/hunts"), get(hunts::list_hunts))
         .route(&format!("{BASE}/queue/actions"), get(queue::list_actions))
         .route(&format!("{BASE}/queue/entries"), get(queue::list_entries))
+        .route(&format!("{BASE}/queue/episode-offsets"), get(queue::list_episode_offsets))
         .route(&format!("{BASE}/queue/quality-claims"), get(queue::list_quality_claims))
         .route(&format!("{BASE}/queue/quality-claims/summary"), get(queue::quality_claims_summary))
         .route(&format!("{BASE}/discovery/settings"), get(discover::get_settings))

@@ -207,6 +207,8 @@ pub struct Indexers {
     rated: Mutex<HashMap<i64, Rated>>,
     /// Completeness verdicts of Usenet releases the *arr fetched (spec §5.8).
     pub verdicts: super::complete::Verdicts,
+    /// The audio languages found in Usenet releases the *arr fetched (spec §5.8.1).
+    pub heard_audio: super::audio::Memory,
     /// When each client key made its recent requests, for its per-minute limit (spec §5.11).
     client_hits: Mutex<HashMap<i64, std::collections::VecDeque<std::time::Instant>>>,
 }
@@ -412,6 +414,7 @@ impl Indexers {
             max_age: AtomicI64::new(0),
             rated: Mutex::new(HashMap::new()),
             verdicts: Default::default(),
+            heard_audio: Default::default(),
             client_hits: Mutex::new(HashMap::new()),
         })
     }

@@ -202,6 +202,8 @@ export const COMMAND_LABEL: Record<string, string> = {
 export const QUEUE_REASON_LABEL: Record<string, string> = {
   better_download: "Import a better download",
   arr_upgrade: "Import the *arr's own upgrade it matched by id only",
+  episode_mismatch: "Import despite its episode number",
+  episode_offset: "Import by a numbering you confirmed",
   failed: "Remove a failed download",
   stalled: "Remove a stalled download",
   unimportable: "Remove a download that can't be imported",
@@ -243,6 +245,7 @@ export const QUEUE_NOTE_LABEL: Record<string, string> = {
   no_files: "No importable files found",
   listing_failed: "Could not list the files",
   rejected_by_arr: "The *arr rejected it for a reason predatarr won't override",
+  episode_mismatch: "Its name gives another episode number",
   outside_download: "File is outside the download folder",
   other_download: "File belongs to another download",
   not_matched: "Not matched to what the *arr downloaded",
@@ -264,34 +267,6 @@ export const QUEUE_NOTE_LABEL: Record<string, string> = {
     "Not better for the target, but the *arr counts it as an upgrade: import or remove it by hand",
   import_off: "Better, but importing better downloads is switched off",
   dismissed: "You dismissed predatarr's proposal for it",
-};
-
-/** Why an action ended without doing its job (`ActionOut.error`). */
-export const QUEUE_RESULT_LABEL: Record<string, string> = {
-  no_longer_better: "The download no longer beats the current file",
-  no_longer_applies: "No longer applies",
-  no_longer_unimportable: "It became importable",
-  gone_from_queue: "It left the queue",
-  dismissal_undone: "You took the dismissal back",
-  nothing_to_import: "No file of it could be imported",
-  no_download_id: "The *arr gave no download id",
-  instance_unreachable: "Could not reach the instance",
-  instance_error: "The instance answered with an error",
-  instance_invalid_response: "The import did not change the library",
-  instance_auth_failed: "The instance rejected the API key",
-  internal: "Internal error",
-  instance_redirected: "The instance answered with a redirect",
-  instance_response_too_large: "The instance sent a response that is too large",
-  unsupported_version: "The instance's version is not supported",
-  request_forbidden: "The instance refused the request",
-};
-
-export const QUEUE_IMPROVE_LABEL: Record<string, string> = {
-  fills_missing: "fills a missing file",
-  audio_language: "has the wanted audio language",
-  subtitles: "has the wanted subtitles",
-  preferred_alternative: "reaches an alternative the hunt keeps searching for",
-  quality: "has higher quality",
 };
 
 export const LOG_LEVELS = ["error", "warn", "info", "debug"] as const;

@@ -15,8 +15,8 @@ use super::verify::{self, Decision, Subject, Verdict};
 use crate::arr::models::{Command, ManualImportFile, QualityProfile, QueuePage, QueueRecord};
 use crate::arr::{ArrClient, ArrError, ArrKind, RemoveOptions};
 use crate::db::library::{self as lib, InstanceRow};
-use crate::db::queue::{self as qdb, ActionRow, NewAction, SeenRow, state};
-use crate::filter::language;
+use crate::db::queue::{self as qdb, ActionRow, NewAction, Numbering, SeenRow, state};
+use crate::filter::{facts, language};
 use crate::hunt::sync::{Meta, SyncError, parse_each};
 use crate::hunt::{Deps, Event, Resolved, Resolver, SeriesType, cycle, evaluate};
 use crate::lang::Lang;
@@ -58,6 +58,11 @@ pub mod reason {
     /// No better for the target, but the *arr's own rules call it an upgrade and nothing wanted
     /// is lost; the *arr matched the release by id only, so it waits for a manual import.
     pub const ARR_UPGRADE: &str = "arr_upgrade";
+    /// The *arr matched the file to the episode it grabbed, but the release's name numbers it
+    /// otherwise, so it asks a person (spec §12). Never automatic.
+    pub const EPISODE_MISMATCH: &str = "episode_mismatch";
+    /// The same, by a numbering a person confirmed for the series before.
+    pub const EPISODE_OFFSET: &str = "episode_offset";
     /// A person chose to import a download predatarr made no proposal for (spec §5.7).
     pub const MANUAL_IMPORT: &str = "manual_import";
     /// A person chose to remove a download predatarr made no proposal for.
@@ -72,6 +77,8 @@ pub mod reason {
         NOT_UPGRADE,
         PENDING_NOT_UPGRADE,
         ARR_UPGRADE,
+        EPISODE_MISMATCH,
+        EPISODE_OFFSET,
         MANUAL_IMPORT,
         MANUAL_REMOVE,
         NO_PROGRESS,
@@ -79,18 +86,29 @@ pub mod reason {
 }
 
 pub fn action_for(reason: &str) -> &'static str {
-    if matches!(reason, reason::BETTER | reason::ARR_UPGRADE | reason::MANUAL_IMPORT) { "import" } else { "remove" }
+    let import = matches!(
+        reason,
+        reason::BETTER
+            | reason::ARR_UPGRADE
+            | reason::EPISODE_MISMATCH
+            | reason::EPISODE_OFFSET
+            | reason::MANUAL_IMPORT
+    );
+    if import { "import" } else { "remove" }
 }
 
 struct Ctx {
     resolver: Resolver,
     profiles: Vec<QualityProfile>,
+    /// Numberings a person confirmed (spec §12).
+    numberings: HashSet<Numbering>,
 }
 
 async fn load_ctx(deps: &Deps, instance_id: i64) -> Result<Ctx, SyncError> {
     let resolver = Resolver::load(&deps.db, instance_id).await?;
     let meta = Meta::from_cache(lib::get_cache(&deps.db, instance_id).await?.as_ref());
-    Ok(Ctx { resolver, profiles: meta.profiles })
+    let numberings = qdb::numberings(&deps.db, instance_id).await?;
+    Ok(Ctx { resolver, profiles: meta.profiles, numberings })
 }
 
 pub(crate) async fn fetch_queue(client: &ArrClient) -> Result<Vec<QueueRecord>, ArrError> {
@@ -158,11 +176,52 @@ fn overridable(reason: &str) -> bool {
     r.contains("upgrade") || r.contains("cutoff") || r.contains("custom format score")
 }
 
+/// Sonarr's "Episode 1x08 was unexpected considering the … folder name": it matched the file to an
+/// episode, but the release's name gives another number, and it then waits for a person.
+fn other_number(reason: &str) -> bool {
+    let r = reason.to_lowercase();
+    r.starts_with("episode") && r.contains("unexpected considering the")
+}
+
 #[derive(Debug, Clone)]
 struct ItemRef {
     id: i64,
     arr_id: i64,
     title: String,
+    season: Option<i64>,
+    episode: Option<i64>,
+}
+
+/// How the release's name numbers the one episode of a file, beside the *arr's own number.
+#[derive(Debug, Clone)]
+struct Renumbered {
+    /// `S01E21`, or `13` for an absolute number.
+    name: String,
+    /// The *arr's, `S01E08`.
+    item: String,
+    numbering: Numbering,
+    /// A person confirmed this numbering for the series before.
+    known: bool,
+}
+
+/// `None` unless both numbers are certain and one episode is meant.
+fn renumbered(fe: &FileEval, title: &str, known: &HashSet<Numbering>) -> Option<Renumbered> {
+    let [item] = fe.items.as_slice() else { return None };
+    let named = facts::episodes(title)?;
+    let [number] = named.numbers.as_slice() else { return None };
+    let (season, episode) = (item.season?, item.episode?);
+    let numbering = Numbering {
+        series_arr_id: fe.series_arr_id?,
+        name_season: named.season.map_or(-1, i64::from),
+        season,
+        shift: i64::from(*number).checked_sub(episode)?,
+    };
+    Some(Renumbered {
+        name: named.season.map_or_else(|| number.to_string(), |s| format!("S{s:02}E{number:02}")),
+        item: format!("S{season:02}E{episode:02}"),
+        known: known.contains(&numbering),
+        numbering,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -174,7 +233,32 @@ struct FileEval {
     verdict: Option<Verdict>,
     /// Why the file was not judged at all.
     skip: Option<&'static str>,
+    /// With `skip` = `episode_mismatch`: the two numbers, when both are certain.
+    renumbered: Option<Renumbered>,
     selected: bool,
+}
+
+impl FileEval {
+    /// Held back by its number alone.
+    fn number_only(&self) -> bool {
+        self.skip == Some("episode_mismatch")
+    }
+
+    /// Held back by its number alone, and that numbering was confirmed before.
+    fn number_known(&self) -> bool {
+        self.number_only() && self.renumbered.as_ref().is_some_and(|r| r.known)
+    }
+
+    /// The *arr would import it itself but for the number: it names no other reason, and predatarr
+    /// does not know the file to be worse. Or predatarr finds it better.
+    fn number_worth_asking(&self) -> bool {
+        self.verdict.as_ref().is_some_and(|v| match v.decision {
+            Decision::Better => true,
+            _ if self.file.rejections.iter().any(|r| overridable(&r.reason)) => false,
+            Decision::Unverifiable => true,
+            Decision::NotBetter => v.arr_upgrade,
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -184,6 +268,8 @@ struct ImportEval {
     note: Option<String>,
     /// Some file could not be judged either way.
     unverifiable: bool,
+    /// The plan rests on a numbering nobody has confirmed: only a person may run it.
+    ask_number: bool,
 }
 
 impl ImportEval {
@@ -198,8 +284,12 @@ impl ImportEval {
     /// Why the plan would be imported: some file is better for the target, or else every file
     /// is the *arr's own upgrade.
     fn import_reason(&self) -> &'static str {
-        if self.plan().any(|f| f.verdict.as_ref().is_some_and(|v| v.decision == Decision::Better)) {
+        if self.ask_number {
+            reason::EPISODE_MISMATCH
+        } else if self.plan().any(|f| f.verdict.as_ref().is_some_and(|v| v.decision == Decision::Better)) {
             reason::BETTER
+        } else if self.plan().any(FileEval::number_known) {
+            reason::EPISODE_OFFSET
         } else {
             reason::ARR_UPGRADE
         }
@@ -213,8 +303,12 @@ impl ImportEval {
         !self.files.is_empty()
             && !self.has_plan()
             && self.files.iter().all(|f| {
-                !matches!(f.skip, Some("rejected_by_arr" | "outside_download" | "other_download" | "not_matched"))
-                    && !f.verdict.as_ref().is_some_and(|v| v.arr_upgrade)
+                !matches!(
+                    f.skip,
+                    Some(
+                        "rejected_by_arr" | "episode_mismatch" | "outside_download" | "other_download" | "not_matched"
+                    )
+                ) && !f.verdict.as_ref().is_some_and(|v| v.arr_upgrade)
             })
     }
 
@@ -240,6 +334,15 @@ impl ImportEval {
                     "rejections": f.file.rejections.iter().take(5).map(|r| clip(&r.reason, 200)).collect::<Vec<_>>(),
                     "verdict": f.verdict,
                     "skip": f.skip,
+                    "numbering": f.renumbered.as_ref().map(|r| json!({
+                        "name": r.name,
+                        "item": r.item,
+                        "known": r.known,
+                        "series_arr_id": r.numbering.series_arr_id,
+                        "name_season": r.numbering.name_season,
+                        "season": r.numbering.season,
+                        "shift": r.numbering.shift,
+                    })),
                     "selected": f.selected,
                 })
             })
@@ -336,9 +439,13 @@ async fn evaluate_import(
             series_arr_id: None,
             verdict: None,
             skip: None,
+            renumbered: None,
             selected: false,
         };
         fe.skip = judge(deps, inst, client.kind, ctx, g, &mut fe).await?;
+        if fe.number_only() {
+            fe.renumbered = renumbered(&fe, &g.title(), &ctx.numberings);
+        }
         // A file the *arr refuses is judged all the same: one that would be better keeps the
         // download from being removed as unimportable, which needs proof that it is no better.
         eval.unverifiable |= fe.verdict.as_ref().is_some_and(|v| {
@@ -353,6 +460,9 @@ async fn evaluate_import(
         check_names(deps, inst, g, &mut eval).await?;
     }
     select(&mut eval, by_id);
+    if !eval.has_plan() {
+        select_renumbered(&mut eval);
+    }
     if !eval.has_plan() {
         eval.note = eval
             .files
@@ -435,9 +545,18 @@ async fn judge(
     g: &Group,
     fe: &mut FileEval,
 ) -> Result<Option<&'static str>, SyncError> {
-    let rejected = fe.file.rejections.iter().any(|r| !overridable(&r.reason));
+    let (mut rejected, mut number_only) = (false, kind == ArrKind::Sonarr);
+    for r in fe.file.rejections.iter().filter(|r| !overridable(&r.reason)) {
+        rejected = true;
+        number_only &= other_number(&r.reason);
+    }
     let skip = judge_file(deps, inst, kind, ctx, g, fe).await?;
-    Ok(if rejected { Some("rejected_by_arr") } else { skip })
+    Ok(match skip {
+        // Everything else about the file is in order: a person can settle its number (spec §12).
+        None if rejected && number_only => Some("episode_mismatch"),
+        _ if rejected => Some("rejected_by_arr"),
+        _ => skip,
+    })
 }
 
 async fn judge_file(
@@ -463,7 +582,13 @@ async fn judge_file(
         let Some(item) = qdb::item_facts(&deps.db, inst.id, item_kind, arr_id).await? else {
             return Ok(Some("item_unknown"));
         };
-        fe.items.push(ItemRef { id: item.id, arr_id, title: item_title(&item) });
+        fe.items.push(ItemRef {
+            id: item.id,
+            arr_id,
+            title: item_title(&item),
+            season: item.season,
+            episode: item.episode,
+        });
         let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
         let series_type = SeriesType::of(item.series_type.as_deref());
         let Resolved::Target(_, target) = ctx.resolver.resolve(&tags, series_type) else {
@@ -569,7 +694,8 @@ fn select(eval: &mut ImportEval, arr_upgrades: bool) {
     let mut order: Vec<usize> = (0..eval.files.len())
         .filter(|&i| {
             let f = &eval.files[i];
-            f.skip.is_none() && (better(f) || (arr_upgrades && f.verdict.as_ref().is_some_and(|v| v.arr_upgrade)))
+            let upgrade = arr_upgrades && f.verdict.as_ref().is_some_and(|v| v.arr_upgrade);
+            (f.skip.is_none() && (better(f) || upgrade)) || (f.number_known() && f.number_worth_asking())
         })
         .collect();
     let rank = |f: &FileEval| {
@@ -579,17 +705,33 @@ fn select(eval: &mut ImportEval, arr_upgrades: bool) {
     pick(eval, order);
 }
 
+/// Choose the files that only wait because the release's name numbers their episode otherwise, for a
+/// person to confirm (spec §12).
+fn select_renumbered(eval: &mut ImportEval) {
+    let order: Vec<usize> = (0..eval.files.len())
+        .filter(|&i| {
+            let f = &eval.files[i];
+            f.number_only() && f.number_worth_asking()
+        })
+        .collect();
+    eval.ask_number = !order.is_empty();
+    pick(eval, order);
+}
+
 /// Choose the files a person asked to import anyway (spec §5.7): each one this download's, matched
 /// to what was grabbed, known in the library and not refused by the *arr for a real obstacle,
 /// whatever predatarr's verdict; a name that doesn't match counts too, as the person has looked.
 fn select_anyway(eval: &mut ImportEval) {
+    eval.ask_number = false;
     for f in &mut eval.files {
         f.selected = false;
     }
     let mut order: Vec<usize> = (0..eval.files.len())
         .filter(|&i| {
             let f = &eval.files[i];
-            matches!(f.skip, None | Some("name_mismatch")) && !f.items.is_empty() && f.verdict.is_some()
+            matches!(f.skip, None | Some("name_mismatch" | "episode_mismatch"))
+                && !f.items.is_empty()
+                && f.verdict.is_some()
         })
         .collect();
     let rank = |f: &FileEval| {
@@ -814,6 +956,10 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                         let items = if action_for(r) == "import" { eval.item_ids() } else { vec![] };
                         let mut detail = evidence(g, now, &seen);
                         detail["files"] = Value::Array(eval.detail());
+                        if r == reason::EPISODE_OFFSET {
+                            // Asked about before the numbering was confirmed on another episode.
+                            offer.withdraw(reason::EPISODE_MISMATCH).await?;
+                        }
                         report.proposed += offer.make(r, &items, detail, &mut daily_left).await? as usize;
                     }
                     None => {
@@ -993,7 +1139,9 @@ fn still_applies(reason: &str, g: &Group, s: &InstanceSettings, now: i64) -> boo
     match reason {
         reason::FAILED => g.class == Class::Failed && s.queue_remove_failed,
         reason::STALLED => g.class == Class::Stalled && s.queue_remove_stalled,
-        reason::BETTER => g.class == Class::ImportWait && s.queue_import,
+        reason::BETTER | reason::EPISODE_MISMATCH | reason::EPISODE_OFFSET => {
+            g.class == Class::ImportWait && s.queue_import
+        }
         reason::ARR_UPGRADE => {
             g.class == Class::ImportWait && g.arr_block == Some(ArrBlock::MatchedById) && s.queue_import
         }
@@ -1090,7 +1238,9 @@ async fn execute(env: &Env<'_>, g: &Group, action: &ActionRow, report: &mut Repo
         return Ok(Outcome::Expired("no_longer_applies"));
     }
     match action.reason.as_str() {
-        reason::BETTER | reason::ARR_UPGRADE => import(env, g, action, report, false).await,
+        reason::BETTER | reason::ARR_UPGRADE | reason::EPISODE_MISMATCH | reason::EPISODE_OFFSET => {
+            import(env, g, action, report, false).await
+        }
         reason::MANUAL_IMPORT => import(env, g, action, report, true).await,
         reason::UNIMPORTABLE => {
             // Look once more: a download that has become importable stays.
@@ -1250,6 +1400,11 @@ async fn import(
         let mut eval = evaluate_import(deps, inst, client, ctx, g, crate::now()).await?;
         if anyway {
             select_anyway(&mut eval);
+        } else if eval.ask_number && action.reason != reason::EPISODE_MISMATCH {
+            // Approved for another reason: nobody has confirmed the number.
+            for f in &mut eval.files {
+                f.selected = false;
+            }
         }
         Ok::<_, SyncError>(eval)
     };

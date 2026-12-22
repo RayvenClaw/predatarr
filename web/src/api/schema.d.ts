@@ -3118,6 +3118,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queue/episode-offsets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The confirmed episode numberings, newest first. */
+        get: operations["list_episode_offsets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queue/episode-offsets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget a confirmed numbering: the next download numbered like that is asked about again. */
+        delete: operations["delete_episode_offset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queue/pending": {
         parameters: {
             query?: never;
@@ -6221,6 +6255,35 @@ export interface components {
             updated_at: number;
             watched: boolean;
         };
+        /** @description How a series' release names number its episodes, confirmed by a person on an import. */
+        EpisodeOffsetOut: {
+            /** Format: int64 */
+            created_at: number;
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            instance_id: number;
+            instance_name: string;
+            /**
+             * Format: int64
+             * @description The season the names give; null for absolute numbers.
+             */
+            name_season?: number | null;
+            /**
+             * Format: int64
+             * @description The *arr's season.
+             */
+            season: number;
+            /** Format: int64 */
+            series_arr_id: number;
+            /**
+             * Format: int64
+             * @description The name's episode number minus the *arr's.
+             */
+            shift: number;
+            /** @description The series; null once it left the library. */
+            title?: string | null;
+        };
         /** @description One block of a chapter. */
         EpubBlock: {
             alt: string;
@@ -8037,6 +8100,12 @@ export interface components {
              * @default 600
              */
             bazarr_wait: number;
+            /**
+             * @description Read the audio languages of a Usenet release before the *arr gets it, and refuse one that
+             *     surely lacks what its item wants (opt-in; docs/specs/indexer-proxy.md §5.8.1).
+             * @default false
+             */
+            check_grab_audio: boolean;
             /**
              * @description Hold automatic searches back while the download client linked to the instance (its queue is
              *     read, queue-automation §5.10) is paused or out of disk space. Without a linked client it does
@@ -20890,7 +20959,8 @@ export interface operations {
                 action?: string;
                 /**
                  * @description Comma-separated reasons: better_download, failed, stalled, unimportable, not_upgrade,
-                 *     pending_not_upgrade, arr_upgrade, manual_import, manual_remove, no_progress.
+                 *     pending_not_upgrade, arr_upgrade, episode_mismatch, episode_offset, manual_import,
+                 *     manual_remove, no_progress.
                  */
                 reason?: string;
                 /**
@@ -20933,7 +21003,13 @@ export interface operations {
     };
     approve_action: {
         parameters: {
-            query?: never;
+            query?: {
+                /**
+                 * @description Only for an `episode_mismatch`: also remember how this series' names number its episodes, so
+                 *     its next downloads with the same difference need no confirmation.
+                 */
+                remember?: boolean;
+            };
             header?: never;
             path: {
                 id: number;
@@ -20948,6 +21024,14 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {
@@ -21107,6 +21191,52 @@ export interface operations {
                 };
             };
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_episode_offsets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EpisodeOffsetOut"][];
+                };
+            };
+        };
+    };
+    delete_episode_offset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

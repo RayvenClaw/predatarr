@@ -7,6 +7,12 @@ use crate::common;
 use axum::http::{Method, StatusCode};
 use common::indexer::{CAPS, UPSTREAM_KEY, xml};
 use common::*;
+use predatarr::db::library::{self as lib_db, CacheRow};
+use predatarr::lang::parse_track_list;
+use predatarr::rules::{FileEvidence, QualityInfo};
+use predatarr::settings::InstanceSettings;
+use predatarr::titles::index::MediaKind;
+use predatarr::titles::library::LibraryTitle;
 use predatarr::usenet::mock::{Fault, MockServer as News, serve_tls};
 use serde_json::json;
 use wiremock::matchers::{method, path, path_regex, query_param};
@@ -119,8 +125,12 @@ async fn rig(with_provider: bool) -> Rig {
             news.fault(&format!("g-{n}@t"), Fault::Missing);
         }
     }
+    rig_of(news, [whole, gone], with_provider).await
+}
+
+async fn rig_of(news: std::sync::Arc<News>, nzbs: [String; 2], with_provider: bool) -> Rig {
     let (port, ca) = serve_tls(&news).await;
-    let upstream = newznab([whole, gone]).await;
+    let upstream = newznab(nzbs).await;
     let app = app_with_user(&[]).await;
     let cookie = app.login().await;
     let arr = arr::radarr().await;
@@ -221,4 +231,153 @@ async fn switched_off_or_without_a_provider_nothing_is_checked() {
     assert_eq!(bare.app.send(get(&links[1])).await.status, StatusCode::OK, "no provider: served as before");
     let c = bare.check_counts().await;
     assert_eq!(c["checked"], 0, "{c}");
+}
+
+/// The Matroska fixture (audio `eng` and `deu`), its `deu` tag replaced, posted as a release.
+fn post_film(news: &std::sync::Arc<News>, prefix: &str, second: &[u8; 3]) -> String {
+    let mut film = include_bytes!("fixtures/mkv/h264_aac_ac3_srt.mkv").to_vec();
+    let at = film.windows(3).position(|w| w == b"deu").unwrap();
+    film[at..at + 3].copy_from_slice(second);
+    const PART: usize = 16_384;
+    let total = film.len().div_ceil(PART);
+    let mut segs = String::new();
+    for (i, piece) in film.chunks(PART).enumerate() {
+        let id = format!("{prefix}{i}@t");
+        let part = (i as u32 + 1, total as u32);
+        news.add_part(&id, "film.mkv", film.len() as u64, part, (i * PART) as u64, piece);
+        segs += &format!(r#"<segment bytes="{PART}" number="{}">{id}</segment>"#, i + 1);
+    }
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p" date="1" subject="[1/1] - &quot;film.mkv&quot; yEnc (1/{total})"><groups><group>alt.binaries.x</group></groups><segments>{segs}</segments></file></nzb>"#
+    )
+}
+
+/// The releases' movie in the library, with an English file and a German target.
+async fn wants_german(r: &Rig, file_quality: &str, check: bool) {
+    let (db, now) = (&r.app.state.db, predatarr::now());
+    let quality = |id: i64, name: &str| json!({ "quality": { "id": id, "name": name, "resolution": 1080 }, "allowed": true, "items": [] });
+    let cache = CacheRow {
+        languages_json: "[]".into(),
+        profiles_json: json!([{
+            "id": 1, "name": "HD", "upgradeAllowed": true, "cutoff": 7, "minFormatScore": 0,
+            "cutoffFormatScore": 1000, "minUpgradeFormatScore": 1, "language": { "id": -1, "name": "Any" },
+            "items": [quality(9, "HDTV-1080p"), quality(3, "WEBDL-1080p"), quality(7, "Bluray-1080p")], "formatItems": []
+        }])
+        .to_string(),
+        custom_formats_json: "[]".into(),
+        tags_json: "[]".into(),
+        media_mgmt_json: json!({ "importExtraFiles": false, "extraFileExtensions": "" }).to_string(),
+        indexers_json: "[]".into(),
+        fetched_at: now,
+    };
+    lib_db::put_cache(db, r.instance, &cache).await.unwrap();
+    let file = FileEvidence {
+        quality: QualityInfo { name: file_quality.into(), resolution: 1080, source: "webdl".into() },
+        audio: Some(parse_track_list("eng")),
+        embedded_subs: Some(vec![]),
+        external_subs: Some(vec![]),
+        cutoff_not_met: true,
+        scored: true,
+        ..FileEvidence::default()
+    };
+    sqlx::query("DELETE FROM item WHERE instance_id = ?").bind(r.instance).execute(db).await.unwrap();
+    sqlx::query(
+        "INSERT INTO item (instance_id, kind, arr_id, title, sort_title, monitored, available, quality_profile_id,
+                           original_lang, original_lang_raw, file_json, synced_at)
+         VALUES (?, 'movie', 1, 'Some Movie', 'some movie', 1, 1, 1, 'eng', 'English', ?, ?)",
+    )
+    .bind(r.instance)
+    .bind(serde_json::to_string(&file).unwrap())
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
+    let title = LibraryTitle {
+        kind: MediaKind::Movie,
+        arr_id: 1,
+        tvdb_id: None,
+        tmdb_id: Some(5),
+        imdb_id: None,
+        title: "Some Movie".into(),
+        year: Some(2020),
+        original_title: None,
+        original_lang: Some("English".into()),
+        season_alternates: vec![],
+        alternates: vec![],
+    };
+    predatarr::db::titles::replace_library(db, r.instance, &[title], now).await.unwrap();
+    let german =
+        json!({ "name": format!("German {now}{file_quality}"), "accept": [{ "audio": { "any_of": ["deu"] } }] });
+    let t = r.app.send(post("/api/v1/targets", german).cookie(&r.cookie)).await;
+    assert_eq!(t.status, StatusCode::CREATED, "{}", t.raw);
+    let a = r
+        .app
+        .send(
+            req(Method::PUT, &format!("/api/v1/instances/{}/assignments", r.instance))
+                .body(json!({ "default_target_id": t.body["id"], "overrides": [] }).to_string())
+                .cookie(&r.cookie),
+        )
+        .await;
+    assert_eq!(a.status, StatusCode::OK, "{}", a.raw);
+    let settings = InstanceSettings {
+        titles_enabled: true,
+        titles_languages: vec!["en".into()],
+        check_grab_audio: check,
+        ..InstanceSettings::default()
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(r.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    r.app.state.titles.rebuild().await.unwrap();
+}
+
+/// The first release has a German track, the second an English and a Japanese one.
+async fn films() -> Rig {
+    let news = News::new();
+    let nzbs = [post_film(&news, "de-", b"deu"), post_film(&news, "ja-", b"jpn")];
+    rig_of(news, nzbs, true).await
+}
+
+#[tokio::test]
+async fn a_release_without_the_wanted_audio_is_gone_for_the_arr() {
+    let r = films().await;
+    wants_german(&r, "WEBDL-1080p", true).await;
+    let links = r.links().await;
+    let german = r.app.send(get(&links[0])).await;
+    assert_eq!(german.status, StatusCode::OK, "{}", german.raw);
+    assert_eq!(r.app.send(get(&links[1])).await.status, StatusCode::NOT_FOUND);
+    let fetched = r.nzb_fetches().await;
+    assert_eq!(r.app.send(get(&links[1])).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(r.nzb_fetches().await, fetched, "what it holds is remembered: no second grab");
+    let log = r.app.send(get("/api/v1/indexers/requests?error=grab_audio_missing").cookie(&r.cookie)).await;
+    assert_eq!(log.status, StatusCode::OK, "{}", log.raw);
+    assert!(log.raw.contains("Some.Movie.2020.1080p.WEB.x264-GRP1"), "{}", log.raw);
+    assert!(!log.raw.contains("GRP0"), "{}", log.raw);
+}
+
+#[tokio::test]
+async fn the_audio_check_lets_through_what_still_helps_or_was_not_asked_for() {
+    // Off, as it is by default.
+    assert!(!InstanceSettings::default().check_grab_audio);
+    let r = films().await;
+    wants_german(&r, "WEBDL-1080p", false).await;
+    let links = r.links().await;
+    assert_eq!(r.app.send(get(&links[1])).await.status, StatusCode::OK, "off: served as before");
+
+    // A better quality the *arr still asks for, whatever the audio.
+    let r = films().await;
+    wants_german(&r, "HDTV-1080p", true).await;
+    let links = r.links().await;
+    assert_eq!(r.app.send(get(&links[1])).await.status, StatusCode::OK, "a quality upgrade");
+
+    // No file yet: any audio is better than none.
+    let r = films().await;
+    wants_german(&r, "WEBDL-1080p", true).await;
+    sqlx::query("UPDATE item SET file_json = NULL").execute(&r.app.state.db).await.unwrap();
+    let links = r.links().await;
+    assert_eq!(r.app.send(get(&links[1])).await.status, StatusCode::OK, "a missing movie");
 }

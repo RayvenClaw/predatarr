@@ -139,6 +139,7 @@ const GROUPS: &[Group] = &[
             "queue_item",
             "queue_seen",
             "queue_left",
+            "episode_offset",
             "release_check",
             "checkpoint",
         ],

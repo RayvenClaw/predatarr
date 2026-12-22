@@ -339,6 +339,39 @@ asks first, with the providers it already has for streaming (`src/indexers/compl
   but whole on another provider SABnzbd has would be refused. Set up the same providers. Sampling can
   miss a release with scattered small gaps; SABnzbd still catches those.
 
+#### 5.8.1 What audio a release really has **[built 2026-12-22]**
+
+A release can be downloaded and imported and still leave its item in violation: its name says
+"German" or "DL" and the file has no such track, or it says nothing and the *arr takes it for its
+score. The player already reads a video's header from Usenet (streaming.md §7), so `/dl` can look
+before the download client fetches gigabytes.
+
+- **When.** `check_grab_audio` (per instance, **off** by default: like `refuse_no_upgrade_grabs` it
+  is the explicit choice to let predatarr refuse what the *arr would accept, release-filter §1), a
+  `usenet` indexer, an enabled provider, and a release whose items are all known: the conditions of
+  queue-automation §11 (its own title, a readable quality, no `PROPER`, every item with a file and a
+  target). After the completeness check, also for a grab that came from another indexer (§5.9).
+- **What is read** (`src/indexers/audio.rs`). The posted video itself, or the first volume of its RAR
+  set when the video is stored in it unencrypted: the first article and those with the track list,
+  not the other volumes. With names that say nothing the first 4 files are tried (not for a pack). Files named as a
+  sample are skipped. Of a pack the first, middle and last video are read, and all three have to be
+  readable. Matroska and MP4 only. 10 s in all.
+- **What counts as known.** Every audio track declares a language. A Matroska track without a
+  language element is *not* English here, though the format says so: files of any language leave it
+  out. An undetermined track, a lost article, a compressed, encrypted, 7z or ZIP archive, another
+  container, or the time running out: not known, and the release goes through. A track named after
+  another language than its tag counts as both.
+- **Refused** when for every item (and every video read) the target surely fails on that audio, and
+  the queue's own verdict (queue-automation §4) is that the release is no better: a better quality
+  the *arr still asks for goes through, and so does anything for an item without a file. This also
+  stops a release that would take a wanted language away from a file that has it. Subtitles are not
+  read: a target they could still satisfy is not failed.
+- **Answer.** The `404` of §5.8. The request log row has `error = grab_audio_missing`. What a release
+  holds is remembered for 24 hours (in memory, at most 5 000), so a repeat costs neither a grab nor
+  a look. Logs name no release.
+- **Limits.** A wrong language tag in the file is believed. The Usenet data counts toward the
+  provider's quota (a few articles per grab).
+
 ### 5.9 A grab over the download limit comes from another indexer **[built 2026-11-03]**
 
 An indexer that hits its download limit refuses every grab for the rest of its day, while the same

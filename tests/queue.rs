@@ -1426,3 +1426,160 @@ async fn a_download_that_stands_still_is_removed_only_when_asked_and_never_while
     let a = q.actions().await;
     assert_eq!((a[0].state.as_str(), a[0].error.as_deref()), ("expired", Some("no_longer_applies")));
 }
+
+/// Episode 14 (S01E04) of the fixture's The Show, finished and held back by Sonarr because the
+/// release's name numbers it `named`.
+fn other_number(id: i64, dl: &str, named: &str, languages: Value) -> (Value, Value) {
+    let title = format!("[Grp] The Show {named} [1080p][Multi]");
+    let why = format!("Episode 1x04 was unexpected considering the {title} folder name");
+    let rec = json!({
+        "id": id, "downloadId": dl, "seriesId": 1, "episodeId": 14, "seasonNumber": 1, "title": title,
+        "status": "completed", "trackedDownloadStatus": "warning", "trackedDownloadState": "importBlocked",
+        "statusMessages": [{ "title": "f.mkv", "messages": [why] }],
+        "size": 3000.0, "sizeleft": 0.0, "outputPath": format!("/downloads/{dl}"), "protocol": "usenet"
+    });
+    let file = json!({
+        "path": format!("/downloads/{dl}/f.mkv"), "name": "f", "size": 3000,
+        "series": { "id": 1 }, "seasonNumber": 1, "episodes": [{ "id": 14 }],
+        "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
+        "languages": languages, "releaseGroup": "Grp", "downloadId": dl, "customFormatScore": 0,
+        "indexerFlags": 0, "releaseType": "singleEpisode",
+        "rejections": [{ "reason": why, "type": "permanent" }]
+    });
+    (rec, file)
+}
+
+async fn sonarr_queue() -> Q {
+    let server = arr::sonarr(false).await;
+    let series = fixture("sonarr", "series").as_array().unwrap()[0].clone();
+    Mock::given(method("GET"))
+        .and(path("/api/v3/series/1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(series))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Q::on("sonarr", server).await
+}
+
+#[tokio::test]
+async fn an_episode_the_name_numbers_otherwise_is_asked_about_once_per_series() {
+    let german = || json!([{ "id": 4, "name": "German" }]);
+    let q = sonarr_queue().await;
+    q.offer(vec![other_number(41, "N1", "S01E17", german())]);
+    // Even with automatic imports: nobody has confirmed the number.
+    let auto = on(json!({ "queue_mode": "auto" }));
+    q.scan(auto.clone(), 0).await;
+    let r = q.scan(auto.clone(), 2 * HOUR).await;
+    assert_eq!((r.proposed, r.done), (1, 0));
+    let a = q.actions().await.remove(0);
+    assert_eq!(
+        (a.action.as_str(), a.reason.as_str(), a.state.as_str()),
+        ("import", "episode_mismatch", "proposed"),
+        "{}",
+        a.detail_json
+    );
+    let detail: Value = serde_json::from_str(&a.detail_json).unwrap();
+    let n = &detail["files"][0]["numbering"];
+    assert_eq!((n["name"].as_str(), n["item"].as_str()), (Some("S01E17"), Some("S01E04")), "{detail}");
+    assert_eq!((n["shift"].as_i64(), n["known"].as_bool()), (Some(13), Some(false)));
+    assert!(q.arr.posts().is_empty());
+
+    // Approved and remembered over the API; the import names the episode the *arr grabbed.
+    let cookie = q.app.login().await;
+    let settings = InstanceSettings::default().patched(&auto).unwrap();
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(q.id)
+        .execute(&q.app.state.db)
+        .await
+        .unwrap();
+    let url = format!("/api/v1/queue/actions/{}/approve?remember=true", a.id);
+    let ok = q.app.send(common::post(&url, json!({})).cookie(&cookie)).await;
+    assert_eq!(ok.status, 200, "{}", ok.raw);
+    q.scan(auto.clone(), 2 * HOUR + 60).await;
+    let posts = q.arr.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["files"][0]["episodeIds"], json!([14]));
+    let kept = q.app.send(common::get("/api/v1/queue/episode-offsets").cookie(&cookie)).await;
+    assert_eq!(
+        (kept.body[0]["title"].as_str(), kept.body[0]["name_season"].as_i64(), kept.body[0]["shift"].as_i64()),
+        (Some("The Show"), Some(1), Some(13)),
+        "{}",
+        kept.raw
+    );
+
+    // The next one with the same difference needs no confirmation; another difference does.
+    q.offer(vec![other_number(42, "N2", "S01E17", german()), other_number(43, "N3", "S01E30", german())]);
+    q.scan(on(json!({})), 2 * HOUR + 120).await;
+    q.scan(on(json!({})), 5 * HOUR).await;
+    let open: Vec<(String, String)> =
+        q.actions().await.into_iter().filter(|a| a.state == "proposed").map(|a| (a.group_key, a.reason)).collect();
+    assert!(open.contains(&("d:N2".into(), "better_download".into())), "{open:?}");
+    assert!(open.contains(&("d:N3".into(), "episode_mismatch".into())), "{open:?}");
+
+    // Forgotten, it is asked about again.
+    let id = kept.body[0]["id"].as_i64().unwrap();
+    let del =
+        || common::req(axum::http::Method::DELETE, &format!("/api/v1/queue/episode-offsets/{id}")).cookie(&cookie);
+    assert_eq!(q.app.send(del()).await.status, 204);
+    assert_eq!(q.app.send(del()).await.status, 404);
+}
+
+#[tokio::test]
+async fn only_a_number_the_arr_stumbles_over_is_asked_about() {
+    let q = sonarr_queue().await;
+    // Its language is not known to be right, but the *arr would import it by itself: a confirmed
+    // numbering lets it through under its own reason.
+    let und = || json!([]);
+    // A sample is a real obstacle, whatever its number.
+    let mut sample = other_number(52, "S2", "S01E17", und());
+    let reasons = sample.1["rejections"].as_array_mut().unwrap();
+    reasons.push(json!({ "reason": "Sample", "type": "permanent" }));
+    // The file it has is as good, says the *arr too.
+    let mut worse = other_number(53, "S3", "S01E17", und());
+    worse.1["rejections"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "reason": "Not an upgrade for existing episode file(s)." }));
+    // An absolute number without a season, and a name that cannot be read for sure.
+    let absolute = other_number(54, "S4", "- 17", und());
+    let unsure = other_number(55, "S5", "Part 3 of 17", und());
+    q.offer(vec![sample, worse, absolute, unsure]);
+    let s = on(json!({ "queue_remove_unimportable": false, "queue_remove_not_upgrade": false }));
+    q.scan(s.clone(), 0).await;
+    q.scan(s.clone(), 2 * HOUR).await;
+    let mut got: Vec<(String, Value)> = q
+        .actions()
+        .await
+        .into_iter()
+        .map(|a| {
+            assert_eq!(a.reason, "episode_mismatch");
+            let d: Value = serde_json::from_str(&a.detail_json).unwrap();
+            (a.group_key, d["files"][0]["numbering"]["name_season"].clone())
+        })
+        .collect();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got, [("d:S4".to_owned(), json!(-1)), ("d:S5".to_owned(), Value::Null)]);
+
+    // Nothing to remember for the one whose name cannot be read.
+    let cookie = q.app.login().await;
+    let actions = q.actions().await;
+    let id = |key: &str| actions.iter().find(|a| a.group_key == key).unwrap().id;
+    let approve = async |key: &str| {
+        let url = format!("/api/v1/queue/actions/{}/approve?remember=true", id(key));
+        q.app.send(common::post(&url, json!({})).cookie(&cookie)).await
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&InstanceSettings::default().patched(&s).unwrap()).unwrap())
+        .bind(q.id)
+        .execute(&q.app.state.db)
+        .await
+        .unwrap();
+    assert_eq!(approve("d:S5").await.status, 400);
+    assert_eq!(approve("d:S4").await.status, 200);
+    q.offer(vec![other_number(56, "S6", "- 17", und())]);
+    q.scan(s.clone(), 3 * HOUR).await;
+    q.scan(s, 6 * HOUR).await;
+    let again = q.actions().await.into_iter().find(|a| a.group_key == "d:S6").unwrap();
+    assert_eq!(again.reason, "episode_offset", "{}", again.detail_json);
+}

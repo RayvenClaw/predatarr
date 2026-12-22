@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { keys, type Instance, type QueueAction } from "../../api/queries";
@@ -8,14 +9,12 @@ import {
   formatBytes,
   formatDuration,
   label,
-  QUEUE_IMPROVE_LABEL,
   QUEUE_NOTE_LABEL,
   QUEUE_REASON_LABEL,
-  QUEUE_RESULT_LABEL,
   QUEUE_STATE_LABEL,
 } from "../../lib/format";
 import s from "./Downloads.module.css";
-import { readEvidence, type FileEvidence } from "./model";
+import { QUEUE_IMPROVE_LABEL, QUEUE_RESULT_LABEL, readEvidence, type FileEvidence } from "./model";
 
 /** States that say who ran an action; the server counts automatic ones the same way. */
 const ACTED = ["executing", "done", "failed"];
@@ -86,7 +85,18 @@ function Files({ files, pending }: { files: FileEvidence[]; pending?: boolean })
             {f.items.length > 0 && <span className={ui.muted}> → {f.items.join(", ")}</span>}
           </span>
           <span className={ui.muted}>{fileLine(f)}</span>
-          {f.selected && f.verdict?.decision !== "better" && f.verdict?.arrUpgrade ? (
+          {f.selected && f.skip === "episode_mismatch" ? (
+            <span>
+              {f.numbering
+                ? `The name says ${f.numbering.name}; Sonarr downloaded it for ${f.numbering.item} and puts it there.`
+                : "The name gives another episode number than the one Sonarr downloaded it for."}
+              {f.numbering?.known
+                ? " You confirmed this numbering for the series."
+                : " Sonarr waits for someone to confirm it."}
+              {f.verdict?.decision === "unverifiable" &&
+                " Whether it has the wanted languages is not known yet."}
+            </span>
+          ) : f.selected && f.verdict?.decision !== "better" && f.verdict?.arrUpgrade ? (
             <span>
               The *arr&apos;s own upgrade: it matched the release by id only, so it waits for a
               manual import. Nothing the target wants is lost.
@@ -175,7 +185,10 @@ export function ActionCard({
       unwrap(
         what === "approve"
           ? api.POST("/api/v1/queue/actions/{id}/approve", {
-              params: { path: { id: a.id } },
+              params: {
+                path: { id: a.id },
+                ...(numbers.length > 0 && remember ? { query: { remember: true } } : {}),
+              },
             })
           : api.POST("/api/v1/queue/actions/{id}/dismiss", {
               params: { path: { id: a.id } },
@@ -216,6 +229,12 @@ export function ActionCard({
     },
   });
   const open = a.state === "proposed";
+  // Only a number that could be read for sure can be remembered.
+  const numbers =
+    a.reason === "episode_mismatch"
+      ? ev.files.filter((f) => f.selected && f.numbering).map((f) => f.numbering)
+      : [];
+  const [remember, setRemember] = useState(true);
   const undo = useMutation({
     mutationFn: () =>
       unwrap(api.POST("/api/v1/queue/actions/{id}/undismiss", { params: { path: { id: a.id } } })),
@@ -295,7 +314,26 @@ export function ActionCard({
               </Button>
             }
             title={a.action === "import" ? "Import this download?" : "Remove this download?"}
-            description={approvalText(a, inst)}
+            description={
+              numbers.length > 0 ? (
+                <>
+                  {approvalText(a, inst)}
+                  <label className={s.remember}>
+                    <input
+                      type="checkbox"
+                      checked={remember}
+                      onChange={(e) => setRemember(e.target.checked)}
+                    />
+                    <span>
+                      Remember this numbering for the series, so its next episodes with the same
+                      difference need no confirmation
+                    </span>
+                  </label>
+                </>
+              ) : (
+                approvalText(a, inst)
+              )
+            }
             confirmLabel={a.action === "import" ? "Import" : "Remove"}
             onConfirm={() => decide.mutateAsync("approve")}
           />

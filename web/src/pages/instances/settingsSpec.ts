@@ -933,6 +933,12 @@ export const SETTING_GROUPS: {
         label: "Refuse grabs that cannot improve the item",
         hint: "Before anything is downloaded: only when predatarr is sure the release is no better than the file (the same verdict that removes such downloads from the queue). The *arr skips it as gone. Off by default.",
       },
+      {
+        key: "check_grab_audio",
+        kind: "bool",
+        label: "Check a Usenet release's audio before it is downloaded",
+        hint: "predatarr reads the start of the video from your Usenet providers and refuses a release whose audio tracks surely lack the language its item wants, unless its quality is an upgrade. What it cannot read goes through. Needs a Usenet provider. Off by default.",
+      },
     ],
   },
   {

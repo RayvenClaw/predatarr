@@ -126,6 +126,8 @@ export function BulkResult({ outcome }: { outcome: Outcome | undefined }) {
 const KIND_LABEL: Record<string, string> = {
   better_download: "Better downloads",
   arr_upgrade: "The *arr's own upgrades",
+  episode_mismatch: "Episode numbers",
+  episode_offset: "Confirmed numbering",
   failed: "Failed",
   stalled: "Stalled",
   no_progress: "No progress",

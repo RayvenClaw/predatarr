@@ -29,7 +29,8 @@ pub struct ActionQuery {
     /// `import` or `remove`.
     pub action: Option<String>,
     /// Comma-separated reasons: better_download, failed, stalled, unimportable, not_upgrade,
-    /// pending_not_upgrade, arr_upgrade, manual_import, manual_remove, no_progress.
+    /// pending_not_upgrade, arr_upgrade, episode_mismatch, episode_offset, manual_import,
+    /// manual_remove, no_progress.
     pub reason: Option<String>,
     /// The id of the last action of the previous page: actions come latest change first, and the
     /// page goes on after this one.
@@ -191,18 +192,55 @@ async fn audit(st: &AppState, principal: &Principal, what: &str, a: &ActionRow) 
     crate::db::auth::audit(&st.db, crate::now(), &principal.actor(), what, Some(&target), detail).await
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ApproveQuery {
+    /// Only for an `episode_mismatch`: also remember how this series' names number its episodes, so
+    /// its next downloads with the same difference need no confirmation.
+    #[serde(default)]
+    pub remember: bool,
+}
+
+/// The numberings an `episode_mismatch` proposal asks to confirm, from its evidence.
+fn numberings_of(a: &ActionRow) -> Vec<qdb::Numbering> {
+    if a.reason != reason::EPISODE_MISMATCH {
+        return vec![];
+    }
+    let detail: serde_json::Value = serde_json::from_str(&a.detail_json).unwrap_or_default();
+    let files = detail["files"].as_array().cloned().unwrap_or_default();
+    files
+        .iter()
+        .filter(|f| f["selected"] == true)
+        .filter_map(|f| {
+            let n = &f["numbering"];
+            Some(qdb::Numbering {
+                series_arr_id: n["series_arr_id"].as_i64()?,
+                name_season: n["name_season"].as_i64()?,
+                season: n["season"].as_i64()?,
+                shift: n["shift"].as_i64()?,
+            })
+        })
+        .collect()
+}
+
 /// Let predatarr carry out a proposed import or removal. It is judged once
 /// more right before it runs, so it can still expire.
 #[utoipa::path(
-    post, path = "/api/v1/queue/actions/{id}/approve", tag = "queue", params(("id" = i64, Path)),
-    responses((status = 200, body = ActionOut), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
+    post, path = "/api/v1/queue/actions/{id}/approve", tag = "queue", params(("id" = i64, Path), ApproveQuery),
+    responses((status = 200, body = ActionOut), (status = 400, body = ErrorBody), (status = 404, body = ErrorBody), (status = 409, body = ErrorBody)),
 )]
 pub async fn approve_action(
     State(st): State<AppState>,
     principal: Principal,
     Path(id): Path<i64>,
+    Query(q): Query<ApproveQuery>,
 ) -> Result<Json<ActionOut>, ApiError> {
     let action = load_action(&st, id).await?;
+    let numberings = if q.remember { numberings_of(&action) } else { vec![] };
+    if q.remember && numberings.is_empty() {
+        return Err(ApiError::invalid("This proposal has no episode numbering to remember."));
+    }
     let inst = lib::get_instance(&st.db, action.instance_id).await?.ok_or(ApiError::NOT_FOUND)?;
     if InstanceSettings::from_db(&inst.settings_json).queue_mode == QueueMode::Off {
         return Err(ApiError::new(StatusCode::CONFLICT, "queue_off", "Queue automation is off for this instance."));
@@ -214,11 +252,84 @@ pub async fn approve_action(
         return Err(ApiError::new(StatusCode::CONFLICT, "not_proposed", "Only a proposed action can be approved."));
     }
     audit(&st, &principal, "queue_action_approved", &action).await?;
+    for n in numberings {
+        if qdb::remember_numbering(&st.db, inst.id, n, crate::now()).await? {
+            let detail = json!({
+                "series_arr_id": n.series_arr_id, "name_season": n.name_season, "season": n.season, "shift": n.shift,
+            });
+            let target = format!("instance:{}", inst.id);
+            let (who, what) = (principal.actor(), "episode_offset_saved");
+            crate::db::auth::audit(&st.db, crate::now(), &who, what, Some(&target), detail).await?;
+        }
+    }
     // Other tabs learn of the decision now; the scan it starts reports what came of it.
     let _ = st.hunt.events.send(Event::QueueUpdated { instance_id: inst.id });
     st.hunt.send(inst.id, Control::Queue);
     let fresh = load_action(&st, id).await?;
     Ok(Json(action_out(&names(&st).await?, fresh)))
+}
+
+/// How a series' release names number its episodes, confirmed by a person on an import.
+#[derive(Serialize, ToSchema)]
+pub struct EpisodeOffsetOut {
+    pub id: i64,
+    pub instance_id: i64,
+    pub instance_name: String,
+    pub series_arr_id: i64,
+    /// The series; null once it left the library.
+    pub title: Option<String>,
+    /// The season the names give; null for absolute numbers.
+    pub name_season: Option<i64>,
+    /// The *arr's season.
+    pub season: i64,
+    /// The name's episode number minus the *arr's.
+    pub shift: i64,
+    pub created_at: i64,
+}
+
+/// The confirmed episode numberings, newest first.
+#[utoipa::path(
+    get, path = "/api/v1/queue/episode-offsets", tag = "queue", responses((status = 200, body = [EpisodeOffsetOut])),
+)]
+pub async fn list_episode_offsets(
+    State(st): State<AppState>,
+    _: Principal,
+) -> Result<Json<Vec<EpisodeOffsetOut>>, ApiError> {
+    let names = names(&st).await?;
+    let rows = qdb::list_numberings(&st.db).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| EpisodeOffsetOut {
+                id: r.id,
+                instance_name: names.get(&r.instance_id).cloned().unwrap_or_default(),
+                instance_id: r.instance_id,
+                series_arr_id: r.series_arr_id,
+                title: r.title,
+                name_season: (r.name_season >= 0).then_some(r.name_season),
+                season: r.season,
+                shift: r.shift,
+                created_at: r.created_at,
+            })
+            .collect(),
+    ))
+}
+
+/// Forget a confirmed numbering: the next download numbered like that is asked about again.
+#[utoipa::path(
+    delete, path = "/api/v1/queue/episode-offsets/{id}", tag = "queue", params(("id" = i64, Path)),
+    responses((status = 204), (status = 404, body = ErrorBody)),
+)]
+pub async fn delete_episode_offset(
+    State(st): State<AppState>,
+    principal: Principal,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let instance_id = qdb::forget_numbering(&st.db, valid_id(id)?).await?.ok_or(ApiError::NOT_FOUND)?;
+    let target = format!("instance:{instance_id}");
+    let (who, detail) = (principal.actor(), json!({ "id": id }));
+    crate::db::auth::audit(&st.db, crate::now(), &who, "episode_offset_removed", Some(&target), detail).await?;
+    let _ = st.hunt.events.send(Event::QueueUpdated { instance_id });
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Turn a proposal down. predatarr doesn't propose that download again.

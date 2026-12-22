@@ -169,6 +169,74 @@ describe("downloads page", () => {
     expect(loading.closest("[role=status]")).toBeTruthy();
   });
 
+  it("asks which episode a name means, remembers the answer and forgets it again", async () => {
+    const mismatch = action(6, {
+      reason: "episode_mismatch",
+      title: "[Grp] The Show S01E21",
+      detail: detail({
+        files: [
+          {
+            name: "The Show - 08.mkv",
+            quality: "WEBDL-1080p",
+            languages: [],
+            size: 1000,
+            items: ["The Show S01E08"],
+            verdict: { decision: "unverifiable", improves: [], blocks: ["language_unverified"] },
+            skip: "episode_mismatch",
+            numbering: { name: "S01E21", item: "S01E08", known: false },
+            selected: true,
+          },
+        ],
+      }),
+    });
+    const kept = {
+      id: 3,
+      instance_id: 1,
+      instance_name: "Sonarr",
+      series_arr_id: 9,
+      title: "The Show",
+      name_season: null,
+      season: 2,
+      shift: -3,
+      created_at: 1_700_000_000,
+    };
+    const api = mockApi({
+      "GET /instances": { status: 200, body: [on()] },
+      "GET /queue/actions": (c) => ({
+        status: 200,
+        body: c.url.searchParams.get("state") === "proposed" ? [mismatch] : [],
+      }),
+      "GET /queue/entries": { status: 200, body: [] },
+      "GET /queue/episode-offsets": () => ({
+        status: 200,
+        body: api.find("DELETE", "/queue/episode-offsets/3").length > 0 ? [] : [kept],
+      }),
+      "DELETE /queue/episode-offsets/{id}": { status: 204 },
+      "POST /queue/actions/{id}/approve": { status: 200, body: mismatch },
+    });
+    renderDownloads();
+    const list = await screen.findByRole("list", { name: "Proposed actions" });
+    expect(
+      within(list).getByText(/The name says S01E21; Sonarr downloaded it for S01E08/),
+    ).toBeTruthy();
+    // Episode 4 is the first the names count (as 1).
+    expect(await screen.findByText("1 in names is S02E04")).toBeTruthy();
+    fireEvent.click(within(list).getByRole("button", { name: "Approve" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Import this download?" });
+    const remember = within(dialog).getByRole<HTMLInputElement>("checkbox");
+    expect(remember.checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Import" }));
+    await waitFor(() =>
+      expect(
+        api.find("POST", "/queue/actions/6/approve").map((c) => c.url.searchParams.get("remember")),
+      ).toEqual(["true"]),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Forget the numbering of The Show", hidden: true }),
+    );
+    await waitFor(() => expect(screen.queryByText("1 in names is S02E04")).toBeNull());
+  });
+
   it("shows a proposed import with its evidence and approves it after confirmation", async () => {
     const api = mockApi({
       "GET /instances": { status: 200, body: [on()] },

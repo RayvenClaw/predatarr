@@ -372,6 +372,7 @@ const NOT_EXPORTED: &[(&str, &str)] = &[
     ("proxy_answer", "history, statistics and logs"),
     ("queue_action", "history, statistics and logs"),
     ("queue_left", "history, statistics and logs"),
+    ("episode_offset", "history, statistics and logs"),
     ("queue_seen", "history, statistics and logs"),
     ("quality_claim", "history, statistics and logs"),
     ("release_check", "history, statistics and logs"),

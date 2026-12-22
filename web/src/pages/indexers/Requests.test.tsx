@@ -72,6 +72,7 @@ describe("request log helpers", () => {
     );
     expect(errorText("indexer_unreachable")).toBe("predatarr could not reach the indexer.");
     expect(errorText("release_incomplete")).toMatch(/incomplete on your Usenet providers/);
+    expect(errorText("grab_audio_missing")).toMatch(/lack the wanted language/);
     expect(errorText("something_new")).toBe("something_new");
     expect(errorText(null)).toBeNull();
   });

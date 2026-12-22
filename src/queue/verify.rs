@@ -63,6 +63,14 @@ fn evaluate(target: &TargetDef, original: Option<Lang>, file: &FileEvidence) -> 
     rules::evaluate(Some(target), &facts, POLICY)
 }
 
+/// Whether a file with this audio surely fails what `target` accepts. What it lacks of subtitles is
+/// unknown, so a target they could still satisfy is not failed.
+pub fn lacks_audio(target: &TargetDef, original: Option<Lang>, file: &FileEvidence) -> bool {
+    let target =
+        TargetDef { undetermined_audio: UndeterminedAudio::Unknown, undetermined_subtitles: None, ..target.clone() };
+    evaluate(&target, original, file).trace.accept == Some(Tri::Fail)
+}
+
 /// Compare two qualities: by position in the item's quality profile when both
 /// are listed there, else by resolution when both are known.
 fn compare_quality(profile: Option<&QualityProfile>, cur: &QualityInfo, cand: &QualityInfo) -> Option<Ordering> {

@@ -1,35 +1,83 @@
 //! Refuse a grab that cannot improve its item, before any bytes are fetched (opt-in,
-//! docs/specs/queue-automation.md §11). The same verdict the queue engine gives a download in
-//! progress, from what predatarr itself reads in the release name. Only a sure "no": anything it
-//! cannot tell (no item, an unparsed or unlisted quality, a revision, unknown audio that might be
-//! wanted) lets the grab through.
+//! docs/specs/queue-automation.md §11), or whose real audio cannot (indexer-proxy.md §5.8.1). The
+//! same verdict the queue engine gives a download in progress, from what predatarr itself reads in
+//! the release name. Only a sure "no": anything it cannot tell (no item, an unparsed or unlisted
+//! quality, a revision, unknown audio that might be wanted) lets the grab through.
 
 use sqlx::SqlitePool;
 
 use super::verify::{self, Decision, Subject};
 use crate::arr::ArrKind;
+use crate::arr::models::QualityProfile;
 use crate::db::library as lib;
 use crate::db::queue as qdb;
 use crate::filter::facts;
 use crate::filter::quality;
 use crate::hunt::sync::Meta;
 use crate::hunt::{Resolved, Resolver, SeriesType};
-use crate::lang::Lang;
-use crate::rules::{FileEvidence, QualityInfo};
+use crate::lang::{Lang, Track};
+use crate::rules::{FileEvidence, QualityInfo, TargetDef};
 use crate::titles::index::{Ctx as TitleCtx, MediaKind, TitleIndex, Verdict as TitleVerdict};
 use crate::titles::normalize::Scratch;
 
 /// Most episodes of one release judged; a bigger pack is let through.
 const MAX_EPISODES: usize = 500;
 
-/// Why the grab is refused (a fixed code for the request log), or `None` to let it through.
-pub async fn refuse(
+/// An item the release is for, with what it has now and what it should have.
+struct Judged {
+    target: TargetDef,
+    original: Option<Lang>,
+    profile: QualityProfile,
+    current: FileEvidence,
+}
+
+/// A release about to be grabbed, and every item it names. Only made when all of it is known: each
+/// item has a file and a target, and both qualities are in the item's profile.
+pub struct Gate {
+    candidate: FileEvidence,
+    items: Vec<Judged>,
+    /// The release is several episodes.
+    pub pack: bool,
+}
+
+impl Gate {
+    /// The grab surely cannot improve any of its items, whatever its audio is.
+    pub fn no_upgrade(&self) -> bool {
+        self.items.iter().all(|i| {
+            let v = i.verdict(&self.candidate);
+            v.decision == Decision::NotBetter && !v.arr_upgrade
+        })
+    }
+
+    /// With these audio tracks the release surely leaves every item without the audio it wants, and
+    /// brings no better quality the *arr still asks for: it would not fix an item, or would take a
+    /// wanted language away.
+    pub fn audio_fails(&self, tracks: &[Track]) -> bool {
+        let candidate = FileEvidence { audio: Some(tracks.to_vec()), ..self.candidate.clone() };
+        self.items.iter().all(|i| {
+            let v = i.verdict(&candidate);
+            v.decision == Decision::NotBetter
+                && !v.arr_upgrade
+                && verify::lacks_audio(&i.target, i.original, &candidate)
+        })
+    }
+}
+
+impl Judged {
+    fn verdict(&self, candidate: &FileEvidence) -> verify::Verdict {
+        let subject = Subject { target: &self.target, original: self.original, profile: Some(&self.profile) };
+        verify::verify(&subject, Some(&self.current), candidate)
+    }
+}
+
+/// What a grab of `title` can be judged by, or `None` to let it through.
+pub async fn load(
     db: &SqlitePool,
     index: &TitleIndex,
     instance_id: i64,
     kind: ArrKind,
     title: &str,
-) -> Result<Option<&'static str>, sqlx::Error> {
+) -> Result<Option<Gate>, sqlx::Error> {
     let TitleVerdict::Own { item } =
         index.find(instance_id, title, TitleCtx { searched: None }, &mut Scratch::default())
     else {
@@ -52,6 +100,7 @@ pub async fn refuse(
         cf_score: i64::MAX / 4,
         ..FileEvidence::default()
     };
+    let mut pack = false;
     let items: Vec<(&'static str, i64)> = match (kind, data.kind) {
         (ArrKind::Radarr, MediaKind::Movie) => vec![("movie", arr_id)],
         (ArrKind::Sonarr, MediaKind::Series) => {
@@ -87,12 +136,14 @@ pub async fn refuse(
             if ids.is_empty() || ids.len() > MAX_EPISODES {
                 return Ok(None);
             }
+            pack = ids.len() > 1;
             ids.into_iter().map(|id| ("episode", id)).collect()
         }
         _ => return Ok(None),
     };
     let resolver = Resolver::load(db, instance_id).await?;
     let meta = Meta::from_cache(lib::get_cache(db, instance_id).await?.as_ref());
+    let mut judged = Vec::with_capacity(items.len());
     for (item_kind, id) in items {
         let Some(item) = qdb::item_facts(db, instance_id, item_kind, id).await? else { return Ok(None) };
         let tags: Vec<i64> = serde_json::from_str(&item.tags_json).unwrap_or_default();
@@ -111,10 +162,7 @@ pub async fn refuse(
             return Ok(None);
         }
         let original = item.original_lang.as_deref().and_then(Lang::parse);
-        let v = verify::verify(&Subject { target, original, profile: Some(profile) }, Some(&current), &candidate);
-        if v.decision != Decision::NotBetter || v.arr_upgrade {
-            return Ok(None);
-        }
+        judged.push(Judged { target: target.clone(), original, profile: profile.clone(), current });
     }
-    Ok(Some("grab_not_an_upgrade"))
+    Ok(Some(Gate { candidate, items: judged, pack }))
 }

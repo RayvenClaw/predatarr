@@ -43,7 +43,7 @@ const MAX_RAR_PROBED: usize = 2000;
 const MAX_ZIPS: usize = 8;
 const MAX_ZIP_PROBED: usize = 64;
 
-fn skipped_by_name(f: &NzbFile) -> bool {
+pub fn skipped_by_name(f: &NzbFile) -> bool {
     f.name_from_subject()
         .map(str::to_ascii_lowercase)
         .is_some_and(|n| SKIPPED_EXTENSIONS.iter().any(|e| n.ends_with(e)))
@@ -287,6 +287,21 @@ async fn probe<D: Dialer>(
         image: detect::sniff_image(&head),
         file: Arc::new(ArticleFile::new(Arc::clone(fetcher), layout, readahead).with_tape(tape)),
     })
+}
+
+/// One posted file by itself: what it is and a reader over it, without the rest of the release
+/// (docs/specs/indexer-proxy.md §5.8.1).
+pub struct PostedHead {
+    pub kind: Kind,
+    pub file: Arc<dyn ReadAt>,
+    /// What could not be delivered of the bytes read so far.
+    pub gaps: Arc<Gaps>,
+}
+
+/// Opens one posted file from its first article; `None` when that cannot be had.
+pub async fn open_posted<D: Dialer>(fetcher: &Arc<Fetcher<D>>, file: &NzbFile) -> Option<PostedHead> {
+    let p = probe(fetcher, 0, file, 0, &Recall::default()).await.ok()?;
+    Some(PostedHead { kind: p.kind, gaps: Arc::clone(&p.file.gaps), file: p.file })
 }
 
 /// What reading a release came to.

@@ -531,6 +531,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::queue::approve_action))
         .routes(routes!(routes::queue::dismiss_action))
         .routes(routes!(routes::queue::undismiss_action))
+        .routes(routes!(routes::queue::list_episode_offsets))
+        .routes(routes!(routes::queue::delete_episode_offset))
         .routes(routes!(routes::queue::decide_entry))
         .routes(routes!(routes::queue::list_entries))
         .routes(routes!(routes::queue::list_quality_claims))
