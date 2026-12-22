@@ -10,6 +10,8 @@ All notable changes are listed here, newest first. The format follows
 
 - A series' page in the Library points out episodes that differ from the rest of their season in
   quality, release group or audio languages ([spec §3a](docs/specs/library-browser.md)).
+- Film series (Discover → Film series): the parts missing from the film series in your library, each
+  added with the folder, profile and tags of the parts you have ([spec](docs/specs/film-series.md)).
 - Storage (Media → Storage): what fills the disks, by title, quality, target and instance, the size per
   hour of video, and which titles are far larger than others of their quality
   ([spec](docs/specs/storage.md)).

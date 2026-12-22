@@ -561,6 +561,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Film series with a part in the library and one that is not. */
+        get: operations["collections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discovery/actions": {
         parameters: {
             query?: never;
@@ -5843,6 +5860,42 @@ export interface components {
             /** Format: int64 */
             rotated_at?: number | null;
         };
+        /** @description One film of a series. */
+        CollectionPart: {
+            /** @description The film, with every asked Radarr and whether it has it. `POST /lookup/add` adds it by `tmdb_id`. */
+            film: components["schemas"]["LookupTitle"];
+            /** @description A Radarr that has it has a file of it. */
+            has_file: boolean;
+            /** @description In cinemas or released. */
+            out: boolean;
+            /** @description In the library of an asked Radarr, with or without a file. */
+            owned: boolean;
+        };
+        /** @description How the parts a Radarr has were added: what a missing part is best added with. */
+        CollectionPreset: {
+            /** Format: int64 */
+            instance_id: number;
+            minimum_availability?: components["schemas"]["MinimumAvailability"] | null;
+            /** @description Radarr adds the missing parts of this series by itself. */
+            monitored: boolean;
+            /** Format: int64 */
+            quality_profile_id?: number | null;
+            root_folder?: string | null;
+            /** @description Tags every part it has carries: they decide the target. */
+            tags: string[];
+        };
+        CollectionsOut: {
+            /** @description How many enabled Radarrs were asked. */
+            asked: number;
+            collections: components["schemas"]["FilmCollection"][];
+            /** @description Missing parts of all of them. */
+            missing: number;
+            next_offset?: number | null;
+            /** @description Radarrs that could not answer; what they last said is used if it is still known. */
+            problems: components["schemas"]["LookupProblem"][];
+            /** @description Series with a part in the library and one missing. */
+            total: number;
+        };
         /** @description Where something changed that can move the line. */
         ComplianceMark: {
             /** Format: int64 */
@@ -6712,6 +6765,19 @@ export interface components {
          * @enum {string}
          */
         FileRevision: "first" | "held" | "unknown";
+        FilmCollection: {
+            missing: number;
+            owned: number;
+            /**
+             * @description Every part, oldest first. Those a Radarr excludes are left out, and unless `upcoming` those not
+             *     out yet.
+             */
+            parts: components["schemas"]["CollectionPart"][];
+            presets: components["schemas"]["CollectionPreset"][];
+            title: string;
+            /** Format: int64 */
+            tmdb_id: number;
+        };
         FilterDay: {
             /** Format: int64 */
             below_min_format_score: number;
@@ -14702,6 +14768,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClientCreated"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    collections: {
+        parameters: {
+            query?: {
+                /** @description What is missing in this Radarr; default: in all of them. */
+                instance?: number;
+                /**
+                 * @description Only series whose name, or the name of one of their films, contains this text (at most 200
+                 *     characters).
+                 */
+                q?: string;
+                /** @description Count films that are not out yet as missing too. Default off. */
+                upcoming?: boolean;
+                /** @description `missing` (default: the fewest missing parts first) or `title`. */
+                sort?: string;
+                /** @description Series to skip, from `next_offset`. */
+                offset?: number;
+                /** @description Series per page: 1–100, default 30. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionsOut"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {

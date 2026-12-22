@@ -145,7 +145,7 @@ describe("quick jump", () => {
 
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     const box = await screen.findByRole("combobox", { name: "Go to" });
-    fireEvent.change(box, { target: { value: "fil" } });
+    fireEvent.change(box, { target: { value: "films" } });
     const results = screen.getByRole("listbox", { name: "Results" });
     // The instance whose name starts with it comes first; Down moves to the search.
     await within(results).findByRole("option", { name: /Films/ });

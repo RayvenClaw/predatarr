@@ -11,6 +11,7 @@ import {
   Select,
   ui,
 } from "../../components/ui";
+import type { Schemas } from "../../api/client";
 import { releasesLink, useAddTitle, type LookupAddIn, type LookupTitle } from "./queries";
 import s from "./Add.module.css";
 
@@ -34,27 +35,52 @@ const SERIES_TYPES = [
   { value: "daily", label: "Daily" },
 ] as const;
 
-/** Where the title goes and how: an instance that lacks it, a root folder, a quality profile. */
-export function AddDialog({ title, onClose }: { title: LookupTitle; onClose: () => void }) {
+const bare = (path: string) => path.replace(/[\\/]+$/, "");
+
+/**
+ * Where the title goes and how: an instance that lacks it, a root folder, a quality profile.
+ * `presets` says per instance what to start with, such as how a film's series was added.
+ */
+export function AddDialog({
+  title,
+  presets = [],
+  onClose,
+}: {
+  title: LookupTitle;
+  presets?: Schemas["CollectionPreset"][];
+  onClose: () => void;
+}) {
   const movie = title.kind === "movie";
   const targets = title.instances.filter((i) => !i.arr_id);
-  const [instanceId, setInstanceId] = useState(targets[0]?.instance_id ?? 0);
+  const [instanceId, setInstanceId] = useState(
+    () =>
+      (targets.find((i) => presets.some((p) => p.instance_id === i.instance_id)) ?? targets[0])
+        ?.instance_id ?? 0,
+  );
+  const preset = presets.find((p) => p.instance_id === instanceId);
   const options = useArrOptions(movie ? "radarr" : "sonarr", instanceId);
   const [root, setRoot] = useState("");
   const [profile, setProfile] = useState(0);
   const [monitor, setMonitor] = useState<LookupAddIn["monitor"]>("all");
-  const [availability, setAvailability] = useState<LookupAddIn["minimum_availability"]>("released");
+  const [availability, setAvailability] = useState<LookupAddIn["minimum_availability"]>();
+  const available = availability ?? preset?.minimum_availability ?? "released";
   const [seriesType, setSeriesType] = useState<LookupAddIn["series_type"]>("standard");
   const [seasonFolder, setSeasonFolder] = useState(true);
   const [search, setSearch] = useState(true);
   const add = useAddTitle();
-  // The first of each until one is chosen, and again when another instance is picked.
-  const rootFolder = options.data?.root_folders.includes(root)
+  // The preset, else the first of each, until one is chosen, and again when another instance is picked.
+  const roots = options.data?.root_folders ?? [];
+  const rootFolder = roots.includes(root)
     ? root
-    : (options.data?.root_folders[0] ?? "");
-  const profileId = options.data?.quality_profiles.some((q) => q.id === profile)
-    ? profile
-    : (options.data?.quality_profiles[0]?.id ?? 0);
+    : (roots.find((r) => bare(r) === bare(preset?.root_folder ?? "")) ?? roots[0] ?? "");
+  const profiles = options.data?.quality_profiles ?? [];
+  const profileId =
+    (
+      profiles.find((q) => q.id === profile) ??
+      profiles.find((q) => q.id === preset?.quality_profile_id) ??
+      profiles[0]
+    )?.id ?? 0;
+  const tags = preset?.tags ?? [];
   const done = add.data;
   const where = title.instances.find((i) => i.instance_id === instanceId)?.name ?? "";
 
@@ -66,8 +92,9 @@ export function AddDialog({ title, onClose }: { title: LookupTitle; onClose: () 
       root_folder: rootFolder,
       quality_profile_id: profileId,
       search_on_add: search,
+      ...(tags.length > 0 ? { tags } : {}),
       ...(movie
-        ? { minimum_availability: availability }
+        ? { minimum_availability: available }
         : { monitor, series_type: seriesType, season_folder: seasonFolder }),
     });
   };
@@ -180,8 +207,8 @@ export function AddDialog({ title, onClose }: { title: LookupTitle; onClose: () 
               {(p) => (
                 <Select
                   {...p}
-                  value={availability ?? "released"}
-                  onChange={(e) => setAvailability(e.target.value as typeof availability)}
+                  value={available}
+                  onChange={(e) => setAvailability(e.target.value as typeof available)}
                 >
                   {AVAILABILITY.map((a) => (
                     <option key={a.value} value={a.value}>
@@ -229,6 +256,11 @@ export function AddDialog({ title, onClose }: { title: LookupTitle; onClose: () 
                 onChange={setSeasonFolder}
               />
             </>
+          )}
+          {tags.length > 0 && (
+            <p className={ui.hint}>
+              Tagged {tags.join(", ")}, like the parts you have, so the same target judges it.
+            </p>
           )}
           <Checkbox
             label="Search for it right away"

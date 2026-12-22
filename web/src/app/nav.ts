@@ -47,6 +47,7 @@ const ICON = {
   cache: "cache",
   filter: "filter",
   storage: "storage",
+  film: "film",
   stuck: "stuck",
   titles: "titles",
   server: "server",
@@ -179,6 +180,13 @@ export const NAV_SECTIONS: NavSection[] = [
         label: "Add a title",
         hint: "Search a movie or series by name and add it to Radarr or Sonarr, with its poster.",
         icon: ICON.plus,
+        end: false,
+      },
+      {
+        to: "/film-series",
+        label: "Film series",
+        hint: "Parts missing from the film series you have, such as the second of a trilogy.",
+        icon: ICON.film,
         end: false,
       },
       {

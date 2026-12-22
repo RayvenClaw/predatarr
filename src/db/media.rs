@@ -396,6 +396,27 @@ pub async fn title_id(db: &SqlitePool, instance_id: i64, kind: &str, arr_id: i64
         .await
 }
 
+/// A film an instance has, by its TMDB id.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct OwnedFilm {
+    pub tmdb_id: i64,
+    pub arr_id: i64,
+    pub library_id: i64,
+    pub has_file: bool,
+    pub tags_json: String,
+}
+
+pub async fn owned_films(db: &SqlitePool, instance_id: i64) -> Result<Vec<OwnedFilm>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT i.tmdb_id, i.arr_id, t.id AS library_id, t.file_count > 0 AS has_file, i.tags_json
+         FROM item i JOIN library_title t ON t.instance_id = i.instance_id AND t.kind = 'movie' AND t.arr_id = i.arr_id
+         WHERE i.instance_id = ? AND i.kind = 'movie' AND i.tmdb_id IS NOT NULL",
+    )
+    .bind(instance_id)
+    .fetch_all(db)
+    .await
+}
+
 /// How many rows a list has, when its page shows the end: a short page that is not past it.
 pub(crate) fn list_end(offset: i64, limit: i64, rows: usize) -> Option<i64> {
     let rows = rows as i64;

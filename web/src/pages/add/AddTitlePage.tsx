@@ -20,8 +20,8 @@ import {
 } from "../../components/ui";
 import { plural } from "../../lib/format";
 import { AddDialog } from "./AddDialog";
+import { Poster } from "./Poster";
 import {
-  posterUrl,
   releasesLink,
   TERM_MAX,
   TERM_MIN,
@@ -40,27 +40,6 @@ const KINDS: { value: LookupKind; label: string }[] = [
 
 const kindOf = (raw: string | null): LookupKind =>
   raw === "movie" || raw === "series" ? raw : "all";
-
-function Poster({ title }: { title: LookupTitle }) {
-  const [failed, setFailed] = useState(false);
-  if (!title.poster || failed) {
-    return (
-      <div className={s.noPoster} aria-hidden="true">
-        {title.kind === "movie" ? "Movie" : "Series"}
-      </div>
-    );
-  }
-  return (
-    <img
-      className={s.poster}
-      src={posterUrl(title.poster)}
-      alt=""
-      loading="lazy"
-      decoding="async"
-      onError={() => setFailed(true)}
-    />
-  );
-}
 
 function TitleCard({ title, onAdd }: { title: LookupTitle; onAdd: (t: LookupTitle) => void }) {
   const searchNow = useSearchTitle();

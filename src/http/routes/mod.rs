@@ -5,6 +5,7 @@ pub mod backup;
 pub mod bazarr;
 pub mod cast;
 pub mod clients;
+pub mod collections;
 pub mod compliance;
 pub mod delay;
 pub mod discover;

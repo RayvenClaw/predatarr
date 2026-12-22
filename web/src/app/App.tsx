@@ -61,6 +61,13 @@ const PAGES: { path: string; load: () => Promise<unknown>; Component: ComponentT
     ),
   },
   {
+    path: "film-series",
+    ...page(
+      () => import("../pages/film-series/FilmSeriesPage"),
+      (m) => m.FilmSeriesPage,
+    ),
+  },
+  {
     path: "nzb-library",
     ...page(
       () => import("../pages/nzb-library/NzbLibraryPage"),

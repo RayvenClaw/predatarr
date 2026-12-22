@@ -39,7 +39,7 @@ const TOTAL: usize = 40;
 const TEXT_MAX: usize = 4096;
 const OVERVIEW_MAX: usize = 1200;
 const GENRES_MAX: usize = 8;
-const TAGS_MAX: usize = 5;
+pub(super) const TAGS_MAX: usize = 5;
 const PATH_MAX: usize = 1024;
 /// Hosts the lookup answers name posters on: TMDB (Radarr) and TheTVDB (Sonarr).
 const POSTER_HOSTS: &[&str] = &["image.tmdb.org", "artworks.thetvdb.com"];
@@ -183,7 +183,7 @@ pub struct LookupSearchIn {
 
 // ---- reading a lookup answer -----------------------------------------------
 
-fn text(v: &Value, max: usize) -> Option<String> {
+pub(super) fn text(v: &Value, max: usize) -> Option<String> {
     let s = v.as_str()?.trim();
     (!s.is_empty()).then(|| s.chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect())
 }
@@ -192,7 +192,7 @@ fn number(v: &Value, lo: i64, hi: i64) -> Option<i64> {
     v.as_i64().filter(|n| (lo..=hi).contains(n))
 }
 
-fn positive(v: &Value) -> Option<i64> {
+pub(super) fn positive(v: &Value) -> Option<i64> {
     number(v, 1, i64::from(i32::MAX) * 4)
 }
 
@@ -247,7 +247,7 @@ fn genres_of(v: &Value) -> Vec<String> {
 }
 
 /// A title as one instance's lookup describes it; `None` for a resource without an id and a name.
-fn shape(kind: ArrKind, v: &Value) -> Option<(LookupTitle, Option<i64>)> {
+pub(super) fn shape(kind: ArrKind, v: &Value) -> Option<(LookupTitle, Option<i64>)> {
     let title = text(&v["title"], TEXT_MAX)?;
     let tmdb_id = positive(&v["tmdbId"]);
     let tvdb_id = positive(&v["tvdbId"]);
@@ -344,7 +344,7 @@ fn term_of(raw: &str) -> Result<String, ApiError> {
     Ok(term.to_owned())
 }
 
-async fn arr_rows(st: &AppState, kinds: &[ArrKind]) -> Result<Vec<InstanceRow>, ApiError> {
+pub(super) async fn arr_rows(st: &AppState, kinds: &[ArrKind]) -> Result<Vec<InstanceRow>, ApiError> {
     Ok(lib_db::list_instances(&st.db)
         .await?
         .into_iter()
@@ -457,7 +457,7 @@ pub async fn lookup_cover(
     Ok(([(CONTENT_TYPE, content_type), (CACHE_CONTROL, cache)], resp.body).into_response())
 }
 
-fn valid_tags(tags: &[String]) -> Result<(), ApiError> {
+pub(super) fn valid_tags(tags: &[String]) -> Result<(), ApiError> {
     let ok =
         |t: &String| !t.is_empty() && t.len() <= 32 && t.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'));
     if tags.len() > TAGS_MAX || !tags.iter().all(ok) {

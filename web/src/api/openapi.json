@@ -1547,6 +1547,103 @@
         }
       }
     },
+    "/api/v1/collections": {
+      "get": {
+        "tags": [
+          "titles"
+        ],
+        "summary": "Film series with a part in the library and one that is not.",
+        "operationId": "collections",
+        "parameters": [
+          {
+            "name": "instance",
+            "in": "query",
+            "description": "What is missing in this Radarr; default: in all of them.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only series whose name, or the name of one of their films, contains this text (at most 200\ncharacters).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "upcoming",
+            "in": "query",
+            "description": "Count films that are not out yet as missing too. Default off.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "`missing` (default: the fewest missing parts first) or `title`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Series to skip, from `next_offset`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Series per page: 1–100, default 30.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionsOut"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/discovery/actions": {
       "post": {
         "tags": [
@@ -19140,6 +19237,130 @@
           }
         }
       },
+      "CollectionPart": {
+        "type": "object",
+        "description": "One film of a series.",
+        "required": [
+          "film",
+          "out",
+          "owned",
+          "has_file"
+        ],
+        "properties": {
+          "film": {
+            "$ref": "#/components/schemas/LookupTitle",
+            "description": "The film, with every asked Radarr and whether it has it. `POST /lookup/add` adds it by `tmdb_id`."
+          },
+          "has_file": {
+            "type": "boolean",
+            "description": "A Radarr that has it has a file of it."
+          },
+          "out": {
+            "type": "boolean",
+            "description": "In cinemas or released."
+          },
+          "owned": {
+            "type": "boolean",
+            "description": "In the library of an asked Radarr, with or without a file."
+          }
+        }
+      },
+      "CollectionPreset": {
+        "type": "object",
+        "description": "How the parts a Radarr has were added: what a missing part is best added with.",
+        "required": [
+          "instance_id",
+          "tags",
+          "monitored"
+        ],
+        "properties": {
+          "instance_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "minimum_availability": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MinimumAvailability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "monitored": {
+            "type": "boolean",
+            "description": "Radarr adds the missing parts of this series by itself."
+          },
+          "quality_profile_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "root_folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags every part it has carries: they decide the target."
+          }
+        }
+      },
+      "CollectionsOut": {
+        "type": "object",
+        "required": [
+          "total",
+          "missing",
+          "collections",
+          "problems",
+          "asked"
+        ],
+        "properties": {
+          "asked": {
+            "type": "integer",
+            "description": "How many enabled Radarrs were asked.",
+            "minimum": 0
+          },
+          "collections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilmCollection"
+            }
+          },
+          "missing": {
+            "type": "integer",
+            "description": "Missing parts of all of them.",
+            "minimum": 0
+          },
+          "next_offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LookupProblem"
+            },
+            "description": "Radarrs that could not answer; what they last said is used if it is still known."
+          },
+          "total": {
+            "type": "integer",
+            "description": "Series with a part in the library and one missing.",
+            "minimum": 0
+          }
+        }
+      },
       "ComplianceMark": {
         "type": "object",
         "description": "Where something changed that can move the line.",
@@ -21695,6 +21916,47 @@
           "held",
           "unknown"
         ]
+      },
+      "FilmCollection": {
+        "type": "object",
+        "required": [
+          "tmdb_id",
+          "title",
+          "owned",
+          "missing",
+          "parts",
+          "presets"
+        ],
+        "properties": {
+          "missing": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "owned": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionPart"
+            },
+            "description": "Every part, oldest first. Those a Radarr excludes are left out, and unless `upcoming` those not\nout yet."
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CollectionPreset"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "tmdb_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "FilterDay": {
         "type": "object",

@@ -577,7 +577,11 @@ function Facts({ d }: { d: LibraryDetail }) {
         {d.collection && (
           <div>
             <dt>Collection</dt>
-            <dd>{d.collection}</dd>
+            <dd>
+              <Link to={`/film-series?${new URLSearchParams({ q: d.collection }).toString()}`}>
+                {d.collection}
+              </Link>
+            </dd>
           </div>
         )}
         {dates

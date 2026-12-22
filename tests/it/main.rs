@@ -33,6 +33,8 @@ mod bazarr_sonarr;
 mod cli;
 #[path = "../client_keys.rs"]
 mod client_keys;
+#[path = "../collections_api.rs"]
+mod collections_api;
 #[path = "../compliance_api.rs"]
 mod compliance_api;
 #[path = "../config_export.rs"]

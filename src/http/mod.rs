@@ -97,6 +97,8 @@ pub struct AppState {
     /// The library counts, kept until the library changes.
     pub counts: Arc<counts::Counts>,
     pub indexers: Arc<crate::indexers::Indexers>,
+    /// The film series every Radarr last listed (docs/specs/film-series.md).
+    pub collections: Arc<routes::collections::Cache>,
     /// Local language titles (docs/specs/language-titles.md).
     pub titles: Arc<crate::titles::Titles>,
     /// The release filter (docs/specs/release-filter.md).
@@ -159,6 +161,7 @@ impl AppState {
             discover,
             indexers,
             counts,
+            collections: Arc::default(),
             titles,
             filter,
             dubs,
@@ -565,6 +568,7 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::lookup::lookup_cover))
         .routes(routes!(routes::lookup::lookup_add))
         .routes(routes!(routes::lookup::lookup_search))
+        .routes(routes!(routes::collections::collections))
         .split_for_parts();
     let mut doc = ApiDoc::openapi();
     doc.merge(public_doc);
