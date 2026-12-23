@@ -40,9 +40,10 @@ pub fn base32(data: &[u8]) -> String {
     out
 }
 
-/// The `otpauth://` link an authenticator app reads. A username is `[A-Za-z0-9._-]`, so nothing in
-/// it needs escaping.
+/// The `otpauth://` link an authenticator app reads. A username is `[A-Za-z0-9._@+-]`, so only
+/// `@` and `+` need escaping.
 pub fn otpauth_uri(username: &str, secret: &[u8]) -> String {
+    let username = username.replace('@', "%40").replace('+', "%2B");
     format!(
         "otpauth://totp/{ISSUER}:{username}?secret={}&issuer={ISSUER}&algorithm=SHA1&digits={DIGITS}&period={STEP_SECS}",
         base32(secret)
@@ -198,6 +199,9 @@ mod tests {
             uri,
             "otpauth://totp/predatarr:jo.doe?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=predatarr\
              &algorithm=SHA1&digits=6&period=30"
+        );
+        assert!(
+            otpauth_uri("jo+tv@home.example", b"1").starts_with("otpauth://totp/predatarr:jo%2Btv%40home.example?")
         );
         let rows = qr_rows(&uri).unwrap();
         assert_eq!(rows.len() % 4, 1, "a QR code is 4n + 17 modules wide");

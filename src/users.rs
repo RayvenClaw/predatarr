@@ -10,13 +10,15 @@ pub const USERNAME_MAX: usize = 64;
 pub const PASSWORD_MIN: usize = 12;
 pub const PASSWORD_MAX: usize = 256;
 
+/// `@` and `+` are for the addresses identity proxies send as a user: only a user of the same name
+/// makes such a person a viewer (SPEC §8.1.2).
 pub fn validate_username(name: &str) -> Result<(), &'static str> {
     let ok_len = !name.is_empty() && name.len() <= USERNAME_MAX;
-    let ok_chars = name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    let ok_chars = name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@' | b'+'));
     if ok_len && ok_chars {
         Ok(())
     } else {
-        Err("Username must be 1–64 characters from A–Z, a–z, 0–9, '.', '_' and '-'.")
+        Err("Username must be 1–64 characters from A–Z, a–z, 0–9, '.', '_', '-', '@' and '+'.")
     }
 }
 
@@ -56,10 +58,10 @@ mod tests {
 
     #[test]
     fn usernames() {
-        for ok in ["admin", "a", "jo.doe_1-x", &"a".repeat(64)] {
+        for ok in ["admin", "a", "jo.doe_1-x", "jo+tv@home.example", &"a".repeat(64)] {
             assert!(validate_username(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "a b", "ä", "x@y", "a/b", &"a".repeat(65), "a\n"] {
+        for bad in ["", "a b", "ä", "*", "x:y", "a/b", &"a".repeat(65), "a\n"] {
             assert!(validate_username(bad).is_err(), "{bad:?}");
         }
     }

@@ -104,6 +104,21 @@ All notable changes are listed here, newest first. The format follows
   web gates run, the Rust build cache stays below its limit between runs, and tests copy one
   migrated database instead of migrating their own.
 
+### Security
+
+- Restoring a configuration file no longer changes the server, port or user name of a Usenet provider
+  that exists here: a changed file could send its stored password to another server
+  ([spec](docs/specs/config-transfer.md)).
+- A picture posted in a release can no longer make predatarr allocate gigabytes by claiming a huge canvas
+  (GIF) or carrying a colour profile that inflates without end (PNG).
+- Image subtitles that draw the same large picture thousands of times can no longer keep the server busy
+  for minutes ([spec §25](docs/specs/streaming.md)).
+- A media server's answer is cut off at 8 MiB as it arrives, not after it was read whole.
+- Streams and their cast links end when the API key they were started with is revoked, or the user is
+  deleted, renamed, given another role or a new password by an admin ([spec §27](docs/specs/streaming.md)).
+- A user name may be an e-mail address, so a person an identity proxy names by address can be made a
+  viewer; before, they could only be an admin ([spec §8.1.2](docs/SPEC.md)).
+
 ### Fixed
 
 - On a phone no page can be zoomed out past the screen's edge any more: a release name, path or tag

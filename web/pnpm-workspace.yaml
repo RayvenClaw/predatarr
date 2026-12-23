@@ -15,9 +15,3 @@ blockExoticSubdeps: true
 # install. None of the dependencies needs one (checked 2026-10-30), so the list is empty.
 strictDepBuilds: true
 allowBuilds: {}
-
-# Known false alarm, excluded by exact version: semver 6.3.1 (a dependency of Babel) is the last
-# release of the 6.x line, published in 2022 after 7.x existed, which the policy reads as a
-# trust downgrade. The lockfile pins its integrity hash.
-trustPolicyExclude:
-  - semver@6.3.1

@@ -33317,7 +33317,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Usenet providers given their saved settings; their passwords stay."
+            "description": "Usenet providers given their saved settings; their server, user name and password stay."
           }
         }
       },
@@ -36521,7 +36521,7 @@
               "string",
               "null"
             ],
-            "description": "`stopped`, `idle`, `left`, `replaced`, `settings_changed` or `retried`; absent while it runs."
+            "description": "`stopped`, `idle`, `left`, `replaced`, `settings_changed`, `access_ended` or `retried`; absent while it runs."
           },
           "failure_code": {
             "type": [
@@ -38416,7 +38416,7 @@
               "string",
               "null"
             ],
-            "description": "A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`)."
+            "description": "A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`)."
           }
         },
         "additionalProperties": false

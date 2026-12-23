@@ -46,7 +46,8 @@ key or password. With one, what is missing here is created:
   after them.
 - **Indexer:** created without a proxy (proxies are not in the file); its saved settings and links
   apply in the same restore.
-- **Usenet provider:** created with the password; no extra CA.
+- **Usenet provider:** created with the password; no extra CA. One that exists here keeps its host, port
+  and user name along with its password: the file must not decide where a stored password is sent.
 
 A dry run lists in `secrets_needed` what lacks a secret (`instance`, `indexer`, `usenet_provider`,
 with the name); the GUI asks for those, empty fields skip. Everything is validated before anything

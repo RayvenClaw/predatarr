@@ -25,6 +25,24 @@ const MAX_CUES: usize = 2000;
 pub const MAX_OUTPUT: usize = 8 << 20;
 /// Objects one PGS epoch may define (the format allows 64).
 const MAX_OBJECTS: usize = 64;
+/// Pixels decoded for one segment, about 60 full 4K frames; the pictures after that are left out. A few
+/// kilobytes can ask for a large object thousands of times, cropped so that the output stays small.
+const MAX_DRAWN: usize = 512 << 20;
+/// What a picture costs besides its pixels (its palette and compressor), counted in pixels.
+const PICTURE_COST: usize = 64 << 10;
+
+/// The pixels a segment may still decode.
+struct Budget(usize);
+
+impl Budget {
+    /// Takes a `w` × `h` picture off the budget; `false` when it no longer fits.
+    fn take(&mut self, w: u32, h: u32) -> bool {
+        let pixels = (w as usize).saturating_mul(h as usize).saturating_add(PICTURE_COST);
+        let left = self.0.checked_sub(pixels);
+        self.0 = left.unwrap_or(0);
+        left.is_some()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -91,6 +109,7 @@ pub fn to_cues(
     let mut pgs = PgsState::default();
     let idx = (format == Format::VobSub).then(|| Idx::parse(&track.codec_private));
     let mut bytes = 0usize;
+    let mut budget = Budget(MAX_DRAWN);
     for f in frames {
         let Ok(start_units) = u64::try_from(f.time) else { continue };
         let at = units_to_ms(start_units, timecode_scale).saturating_add(offset_ms);
@@ -100,8 +119,8 @@ pub fn to_cues(
             .map(|d| units_to_ms(start_units.saturating_add(d), timecode_scale).saturating_add(offset_ms));
         let data = with_header(track, &f.data);
         let found = match &idx {
-            None => pgs.display_set(&data).map(|c| Cue { start_ms: at, end_ms: end, ..c }),
-            Some(idx) => vobsub(&data, idx, at, end),
+            None => pgs.display_set(&data, &mut budget).map(|c| Cue { start_ms: at, end_ms: end, ..c }),
+            Some(idx) => vobsub(&data, idx, at, end, &mut budget),
         };
         let Some(cue) = found else { continue };
         bytes = cue.pictures.iter().map(|p| p.png.len()).fold(bytes, usize::saturating_add);
@@ -272,7 +291,7 @@ struct PgsState {
 
 impl PgsState {
     /// Reads one display set (one Matroska block); the cue it shows, if it ends in this block.
-    fn display_set(&mut self, data: &[u8]) -> Option<Cue> {
+    fn display_set(&mut self, data: &[u8], budget: &mut Budget) -> Option<Cue> {
         let mut r = Reader::new(data);
         let mut shown = None;
         while !r.done() {
@@ -283,7 +302,7 @@ impl PgsState {
                 0x16 => self.composition(body),
                 0x14 => self.palette(body),
                 0x15 => self.object(body),
-                0x80 => shown = self.pending.take().map(|c| self.render(&c)),
+                0x80 => shown = self.pending.take().map(|c| self.render(&c, budget)),
                 // 0x17 (windows) only bound where objects may go; the objects carry their place.
                 _ => {}
             }
@@ -353,23 +372,23 @@ impl PgsState {
         }
     }
 
-    fn render(&self, c: &Composition) -> Cue {
+    fn render(&self, c: &Composition, budget: &mut Budget) -> Cue {
         let mut pictures = Vec::new();
         let palette = self.palettes.get(&c.palette);
         for p in &c.placed {
             let (Some(o), Some(palette)) = (self.objects.get(&p.object), palette) else { continue };
             let (w, h) = (u32::from(o.width), u32::from(o.height));
-            if !size_ok(w, h) {
+            let crop_to = p.crop.map(|(x, y, cw, ch)| (u32::from(x), u32::from(y), u32::from(cw), u32::from(ch)));
+            let outside = |(x, y, cw, ch): (u32, u32, u32, u32)| {
+                cw == 0 || ch == 0 || x.saturating_add(cw) > w || y.saturating_add(ch) > h
+            };
+            if !size_ok(w, h) || crop_to.is_some_and(outside) || !budget.take(w, h) {
                 continue;
             }
             let Some(mut pixels) = pgs_rle(&o.rle, w, h) else { continue };
             bounded(&mut pixels, palette.len());
             let (x, y, mut cw, mut ch) = (u32::from(p.x), u32::from(p.y), w, h);
-            if let Some((cx, cy, cwid, chei)) = p.crop {
-                let (cx, cy, cwid, chei) = (u32::from(cx), u32::from(cy), u32::from(cwid), u32::from(chei));
-                if cwid == 0 || chei == 0 || cx.saturating_add(cwid) > w || cy.saturating_add(chei) > h {
-                    continue;
-                }
+            if let Some((cx, cy, cwid, chei)) = crop_to {
                 pixels = crop(&pixels, w, cx, cy, cwid, chei);
                 (cw, ch) = (cwid, chei);
             }
@@ -519,7 +538,7 @@ fn vobsub_field(data: &[u8], start: usize, w: usize, rows: impl Iterator<Item = 
 }
 
 /// One SPU packet: its picture and when it shows, relative to the block at `at` ms.
-fn vobsub(data: &[u8], idx: &Idx, at: u64, block_end: Option<u64>) -> Option<Cue> {
+fn vobsub(data: &[u8], idx: &Idx, at: u64, block_end: Option<u64>, budget: &mut Budget) -> Option<Cue> {
     let mut head = Reader::new(data);
     let (_size, mut pos) = (usize::from(head.u16()?), usize::from(head.u16()?));
     let (mut start, mut stop) = (None, None);
@@ -567,7 +586,7 @@ fn vobsub(data: &[u8], idx: &Idx, at: u64, block_end: Option<u64>) -> Option<Cue
     let (x1, y1, x2, y2) = area?;
     let (top, bottom) = offsets?;
     let (w, h) = (x2.checked_sub(x1)?.checked_add(1)?, y2.checked_sub(y1)?.checked_add(1)?);
-    if !size_ok(w, h) {
+    if !size_ok(w, h) || !budget.take(w, h) {
         return None;
     }
     let (wu, hu) = (usize::try_from(w).ok()?, usize::try_from(h).ok()?);
@@ -663,6 +682,10 @@ mod tests {
         assert_eq!(crc32(&[b"IEND"]), 0xae42_6082);
     }
 
+    fn plenty() -> Budget {
+        Budget(MAX_DRAWN)
+    }
+
     fn segment(kind: u8, body: &[u8]) -> Vec<u8> {
         let mut v = vec![kind];
         v.extend_from_slice(&(body.len() as u16).to_be_bytes());
@@ -726,17 +749,53 @@ mod tests {
         assert_eq!((cues[1].start_ms, cues[1].pictures.len()), (3540, 0));
     }
 
+    /// A block of a few kilobytes that draws one 8-megapixel object hundreds of times, cropped to
+    /// next to nothing, stops being drawn once the segment's pixels are spent.
+    #[test]
+    fn a_segment_draws_only_so_many_pixels() {
+        let mut ods = vec![0, 1, 0, 0xc0, 0, 0, 4];
+        ods.extend_from_slice(&4096u16.to_be_bytes());
+        ods.extend_from_slice(&2048u16.to_be_bytes());
+        let pds = [0u8, 0, 1, 235, 128, 128, 255];
+        let composition = |state: u8, crop: [u16; 4]| {
+            let mut pcs = vec![];
+            pcs.extend_from_slice(&1920u16.to_be_bytes());
+            pcs.extend_from_slice(&1080u16.to_be_bytes());
+            pcs.extend_from_slice(&[0x10, 0, 1, state, 0, 0, 200]);
+            for _ in 0..200 {
+                pcs.extend_from_slice(&[0, 1, 0, 0x80, 0, 0, 0, 0]);
+                crop.iter().for_each(|v| pcs.extend_from_slice(&v.to_be_bytes()));
+            }
+            segment(0x16, &pcs)
+        };
+        let show = segment(0x80, &[]);
+        let first = [composition(0x80, [0, 0, 1, 1]), segment(0x14, &pds), segment(0x15, &ods), show.clone()].concat();
+        let again = [composition(0, [0, 0, 1, 1]), show].concat();
+        let frame = |time: i64, data: Vec<u8>| Frame {
+            track: 5,
+            time,
+            keyframe: true,
+            duration: None,
+            data: Bytes::from(data),
+        };
+        let frames = [frame(0, first), frame(1000, again)];
+        let cues = to_cues(&frames, &track("S_HDMV/PGS", &[]), 1_000_000, 0).unwrap();
+        let drawn: usize = cues.iter().map(|c| c.pictures.len()).sum();
+        assert_eq!(cues.len(), 2, "the times stay");
+        assert!((1..=64).contains(&drawn), "{drawn} pictures of 8 megapixels were decoded");
+    }
+
     #[test]
     fn an_object_from_before_an_epoch_start_is_not_shown_again() {
         let mut s = PgsState::default();
-        assert_eq!(s.display_set(&display_set(0x80)).unwrap().pictures.len(), 1);
+        assert_eq!(s.display_set(&display_set(0x80), &mut plenty()).unwrap().pictures.len(), 1);
         // A normal composition that defines nothing new still finds object 1 and the palette…
         let reuse = [composition(0x00), segment(0x80, &[])].concat();
-        assert_eq!(s.display_set(&reuse).unwrap().pictures.len(), 1);
+        assert_eq!(s.display_set(&reuse, &mut plenty()).unwrap().pictures.len(), 1);
         // …but an epoch start wipes them, so it shows nothing.
         let epoch = [composition(0x80), segment(0x80, &[])].concat();
-        assert!(s.display_set(&epoch).unwrap().pictures.is_empty());
-        assert!(s.display_set(&reuse).unwrap().pictures.is_empty());
+        assert!(s.display_set(&epoch, &mut plenty()).unwrap().pictures.is_empty());
+        assert!(s.display_set(&reuse, &mut plenty()).unwrap().pictures.is_empty());
     }
 
     #[test]
@@ -748,7 +807,7 @@ mod tests {
         // A truncated display set yields nothing rather than a panic.
         let ds = display_set(0x80);
         for cut in 0..ds.len() {
-            let _ = PgsState::default().display_set(&ds[..cut]);
+            let _ = PgsState::default().display_set(&ds[..cut], &mut plenty());
         }
         assert!(!size_ok(5000, 10) && !size_ok(0, 10) && size_ok(1920, 1080));
     }
@@ -811,13 +870,13 @@ mod tests {
         assert_eq!((idx.width, idx.height), (720, 576), "an absurd size keeps the default");
         let p = spu();
         for cut in 0..p.len() {
-            let _ = vobsub(&p[..cut], &idx, 0, None);
+            let _ = vobsub(&p[..cut], &idx, 0, None, &mut plenty());
         }
         let mut loops = p.clone();
         // A control sequence pointing at itself ends the walk.
         let second = loops.len() - 6;
         loops[second + 2..second + 4].copy_from_slice(&(second as u16).to_be_bytes());
-        assert!(vobsub(&loops, &idx, 0, None).is_some());
+        assert!(vobsub(&loops, &idx, 0, None, &mut plenty()).is_some());
     }
 
     #[test]

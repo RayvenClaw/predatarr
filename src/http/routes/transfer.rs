@@ -391,8 +391,16 @@ pub async fn apply_extra(
             Some(row) => {
                 out.providers_restored.push(p.name.clone());
                 if !dry_run {
-                    // The password and an extra CA stay as they are here.
-                    let keep = NewProvider { ca_pem: row.ca_pem.as_deref(), ..fields };
+                    // The password stays, and with it all that says where it goes: the server, the
+                    // user and an extra CA. Taken from the file, they would send it wherever the
+                    // file names (`update_provider` asks for the password again for the same reason).
+                    let keep = NewProvider {
+                        host: &row.host,
+                        port: row.port,
+                        username: &row.username,
+                        ca_pem: row.ca_pem.as_deref(),
+                        ..fields
+                    };
                     udb::update(&st.db, row.id, &keep, None, now).await?;
                     set_quota_if_changed(&st.db, row, p).await?;
                     changed_providers = true;

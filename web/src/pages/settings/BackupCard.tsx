@@ -108,7 +108,11 @@ function RestoreSummary({ report, aliases = 0 }: { report: Report; aliases?: num
   named(done, "Indexers given their saved settings and links", r.indexers_restored);
   named(done, "New instances, with the API key you gave", r.instances_created);
   named(done, "New indexers, with the API key you gave", r.indexers_created);
-  named(done, "Usenet providers given their saved settings", r.usenet_providers_restored);
+  named(
+    done,
+    "Usenet providers given their saved settings (server and login stay)",
+    r.usenet_providers_restored,
+  );
   named(done, "New Usenet providers, with the password you gave", r.usenet_providers_created);
   named(done, "Notification channels given their saved events", r.notify_channels_restored);
   named(done, "Download clients given their saved category", r.download_clients_restored ?? []);

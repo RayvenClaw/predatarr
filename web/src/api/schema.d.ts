@@ -11454,7 +11454,7 @@ export interface components {
             title_aliases_skipped: number;
             /** @description Usenet providers created with the password given in `secrets`. */
             usenet_providers_created: string[];
-            /** @description Usenet providers given their saved settings; their passwords stay. */
+            /** @description Usenet providers given their saved settings; their server, user name and password stay. */
             usenet_providers_restored: string[];
         };
         /**
@@ -12714,7 +12714,7 @@ export interface components {
              * @description When it ended; absent while it runs.
              */
             ended_at?: number | null;
-            /** @description `stopped`, `idle`, `left`, `replaced`, `settings_changed` or `retried`; absent while it runs. */
+            /** @description `stopped`, `idle`, `left`, `replaced`, `settings_changed`, `access_ended` or `retried`; absent while it runs. */
             ended_by?: string | null;
             /** @description The failure's stable code and the text the player showed. */
             failure_code?: string | null;
@@ -13394,7 +13394,7 @@ export interface components {
             /** @description A new password (12–256 characters). Every session of the user ends, except the caller's own. */
             password?: string | null;
             role?: components["schemas"]["Role"] | null;
-            /** @description A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`). */
+            /** @description A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`). */
             username?: string | null;
         };
         /** @description An item's imports without a fix, and whether they took it out of the hunt. */

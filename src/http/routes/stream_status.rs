@@ -25,7 +25,7 @@ pub struct StreamRow {
     pub created_at: i64,
     /// When it ended; absent while it runs.
     pub ended_at: Option<i64>,
-    /// `stopped`, `idle`, `left`, `replaced`, `settings_changed` or `retried`; absent while it runs.
+    /// `stopped`, `idle`, `left`, `replaced`, `settings_changed`, `access_ended` or `retried`; absent while it runs.
     pub ended_by: Option<String>,
     /// The failure's stable code and the text the player showed.
     pub failure_code: Option<String>,

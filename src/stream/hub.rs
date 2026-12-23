@@ -298,6 +298,13 @@ impl Hub {
         self.history.map(f)
     }
 
+    /// Ends the streams of `owner` (a principal's `actor()`), and with them their cast links.
+    pub async fn stop_owner(&self, owner: &str) {
+        if let Some(sessions) = self.current().await {
+            sessions.stop_owner(owner);
+        }
+    }
+
     /// Ends every stream (settings changed, shutdown).
     pub async fn drop_all(&self) {
         if let Some(old) = self.built.lock().await.take() {

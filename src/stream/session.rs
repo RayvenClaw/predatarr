@@ -1741,6 +1741,20 @@ impl<D: Dialer> Sessions<D> {
         dead.len()
     }
 
+    /// Stops every session of `owner`, downloads included: they may no longer use predatarr, or not
+    /// under this name. Names compare as users do, without regard to case.
+    pub fn stop_owner(&self, owner: &str) {
+        let theirs: Vec<Arc<Session>> = {
+            let mut map = lock(&self.map);
+            let ids: Vec<String> =
+                map.values().filter(|s| s.owner.eq_ignore_ascii_case(owner)).map(|s| s.id.clone()).collect();
+            ids.iter().filter_map(|id| map.remove(id)).collect()
+        };
+        for s in &theirs {
+            self.retire(s, "access_ended");
+        }
+    }
+
     /// Stops and forgets every session; `by` is why, for the history.
     pub fn stop_all(&self, by: &'static str) {
         let all: Vec<Arc<Session>> = lock(&self.map).drain().map(|(_, s)| s).collect();

@@ -92,14 +92,16 @@ describe("Users card", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText(/Use 1–64 characters/)).toBeTruthy();
     expect(api.find("POST", "/users")).toHaveLength(0);
-    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "carol" } });
+    fireEvent.change(within(dialog).getByLabelText("Username"), {
+      target: { value: "carol+tv@home.example" },
+    });
     fireEvent.change(within(dialog).getByLabelText("Password"), {
       target: { value: "a long enough password" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.find("POST", "/users")).toHaveLength(1));
     expect(api.find("POST", "/users")[0]?.body).toEqual({
-      username: "carol",
+      username: "carol+tv@home.example",
       password: "a long enough password",
       role: "viewer",
     });

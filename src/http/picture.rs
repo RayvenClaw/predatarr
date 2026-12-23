@@ -30,11 +30,7 @@ pub fn shrink(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_DECODE_ALLOC);
-    reader.limits(limits);
+    reader.limits(limits());
     let mut decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
     if u64::from(width) * u64::from(height) > MAX_PIXELS {
@@ -58,12 +54,26 @@ pub fn shrink(bytes: &[u8]) -> Option<Vec<u8>> {
     (out.avif_file.len() < bytes.len()).then_some(out.avif_file)
 }
 
+/// What any decoder here may allocate. A decoder made with `new` has no limits of its own: a GIF of a
+/// few bytes can claim 17 GB of pixels, and a PNG's colour profile inflate a thousandfold.
+fn limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    limits
+}
+
 /// Whether the file moves, which one AVIF frame would lose. `None` when it cannot be told.
 fn animated(format: ImageFormat, bytes: &[u8]) -> Option<bool> {
     let data = Cursor::new(bytes);
     Some(match format {
-        ImageFormat::Gif => GifDecoder::new(data).ok()?.into_frames().take(2).count() > 1,
-        ImageFormat::Png => PngDecoder::new(data).ok()?.is_apng().ok()?,
+        ImageFormat::Gif => {
+            let mut gif = GifDecoder::new(data).ok()?;
+            gif.set_limits(limits()).ok()?;
+            gif.into_frames().take(2).count() > 1
+        }
+        ImageFormat::Png => PngDecoder::with_limits(data, limits()).ok()?.is_apng().ok()?,
         ImageFormat::WebP => WebPDecoder::new(data).ok()?.has_animation(),
         _ => false,
     })
@@ -142,6 +152,31 @@ mod tests {
         image::codecs::gif::GifEncoder::new(&mut moving).encode_frames(frames).unwrap();
         assert_eq!(animated(ImageFormat::Gif, &moving), Some(true));
         assert_eq!(shrink(&moving), None);
+    }
+
+    /// A few bytes may claim a canvas of 65 535 × 65 535 (17 GB of pixels), and a colour profile may
+    /// inflate a thousandfold: neither is allocated, on the way to a decision or after it.
+    #[test]
+    fn a_small_file_cannot_claim_gigabytes() {
+        let mut gif = b"GIF89a\xff\xff\xff\xff\x00\x00\x00".to_vec();
+        // One picture of 1 × 1 with its own two colours, then the end.
+        gif.extend_from_slice(b"\x2c\0\0\0\0\x01\0\x01\0\x80\0\0\0\xff\xff\xff\x02\x02\x44\x01\0\x3b");
+        assert_eq!(shrink(&gif), None);
+
+        let mut png = encoded(&DynamicImage::ImageRgb8(scene(8, 8)), ImageFormat::Png);
+        let mut z = flate2::write::ZlibEncoder::new(b"iCCPx\0\0".to_vec(), flate2::Compression::best());
+        let zeros = vec![0u8; 1 << 20];
+        for _ in 0..2048 {
+            std::io::Write::write_all(&mut z, &zeros).unwrap();
+        }
+        let body = z.finish().unwrap();
+        let mut chunk = u32::try_from(body.len() - 4).unwrap().to_be_bytes().to_vec();
+        chunk.extend_from_slice(&body);
+        chunk.extend_from_slice(&crc32fast::hash(&body).to_be_bytes());
+        // After the signature and the header chunk.
+        png.splice(33..33, chunk);
+        assert!(png.len() < 4 << 20);
+        let _ = shrink(&png);
     }
 
     #[test]

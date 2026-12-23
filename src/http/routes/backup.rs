@@ -318,7 +318,7 @@ pub struct RestoreReport {
     pub instances_created: Vec<String>,
     /// Indexers created with the API key given in `secrets` (without a proxy: choose one after).
     pub indexers_created: Vec<String>,
-    /// Usenet providers given their saved settings; their passwords stay.
+    /// Usenet providers given their saved settings; their server, user name and password stay.
     pub usenet_providers_restored: Vec<String>,
     /// Usenet providers created with the password given in `secrets`.
     pub usenet_providers_created: Vec<String>,

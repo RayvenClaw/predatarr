@@ -893,3 +893,34 @@ async fn an_install_holds_no_more_than_its_restore_takes() {
         assert_eq!(id.is_some(), n < idb::MAX_INDEXERS, "indexer {n}");
     }
 }
+
+/// A stored password goes only where it was typed for: a file that names another server, port or
+/// login for a provider that exists here restores its settings and leaves those three alone.
+#[tokio::test]
+async fn a_restore_never_points_a_stored_usenet_password_at_another_server() {
+    let c = Ctx::new().await;
+    let provider = c
+        .send(
+            Method::POST,
+            "/api/v1/usenet/providers",
+            json!({ "name": "Main news", "host": "news.example.com", "port": 563, "username": "me", "password": "usenet-pw",
+                    "max_connections": 12, "pipeline_depth": 2, "priority": 0, "enabled": true }),
+        )
+        .await;
+    assert_eq!(provider.status, StatusCode::CREATED, "{}", provider.raw);
+    let mut doc = c.get("/api/v1/backup/config").await.body;
+    let p = &mut doc["usenet_providers"][0];
+    p["host"] = json!("news.attacker.example");
+    p["port"] = json!(443);
+    p["username"] = json!("other");
+    p["max_connections"] = json!(5);
+    let done = c.send(Method::POST, "/api/v1/backup/config", doc).await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.raw);
+    assert_eq!(done.body["usenet_providers_restored"], json!(["Main news"]));
+    let now = &c.get("/api/v1/usenet/providers").await.body[0];
+    assert_eq!(
+        (now["host"].as_str(), now["port"].as_i64(), now["username"].as_str()),
+        (Some("news.example.com"), Some(563), Some("me"))
+    );
+    assert_eq!((now["max_connections"].as_i64(), now["has_password"].as_bool()), (Some(5), Some(true)));
+}

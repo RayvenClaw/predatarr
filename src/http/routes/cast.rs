@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::stream::{AudioQuery, not_ready, serve_media, served, session_of};
-use crate::http::auth::{PeerIp, Principal};
+use crate::http::auth::{PeerIp, Principal, actor_stands};
 use crate::http::{ApiError, ApiJson, AppState, ErrorBody, arrived_in_clear};
 use crate::secrets::is_lower_hex;
 
@@ -120,8 +120,10 @@ async fn preflight() -> Response {
     resp
 }
 
-/// The session a link opens, if the link is this stream's and still alive.
-async fn check(st: &AppState, sid: &str, exp: &str, given: &str) -> Option<Arc<crate::stream::session::Session>> {
+type Found = (Arc<crate::stream::session::Sessions<crate::usenet::dialer::TlsDialer>>, String);
+
+/// The registry and the owner of the stream a link opens, if the link is genuine and still alive.
+async fn check(st: &AppState, sid: &str, exp: &str, given: &str) -> Option<Found> {
     let now = crate::now();
     let exp: i64 = exp.parse().ok()?;
     let shape = !sid.is_empty()
@@ -136,11 +138,7 @@ async fn check(st: &AppState, sid: &str, exp: &str, given: &str) -> Option<Arc<c
     let sessions = st.streams.current().await?;
     let owner = sessions.owner_of(sid)?;
     let want = tag(st, sid, &owner, exp);
-    if !crate::hash::ct_eq(want.as_bytes(), given.as_bytes()) {
-        return None;
-    }
-    // The device's requests keep the stream alive like the page's.
-    sessions.get(sid, &owner)
+    crate::hash::ct_eq(want.as_bytes(), given.as_bytes()).then_some((sessions, owner))
 }
 
 async fn serve(
@@ -159,9 +157,16 @@ async fn serve(
     if st.key_throttle.is_locked(THROTTLE, ip, now) {
         return Err(ApiError::TOO_MANY_ATTEMPTS);
     }
-    let Some(s) = check(&st, &sid, &exp, &given).await else {
+    let Some((sessions, owner)) = check(&st, &sid, &exp, &given).await else {
         st.key_throttle.record_failure(THROTTLE, ip, now);
         return Err(ApiError::NOT_FOUND);
     };
+    // The maker may have been deleted, or their key have run out, since the link was made. The link is
+    // genuine, so neither that nor a database that does not answer counts as a guess.
+    if !actor_stands(&st, &owner).await? {
+        return Err(ApiError::NOT_FOUND);
+    }
+    // The device's requests keep the stream alive like the page's.
+    let s = sessions.get(&sid, &owner).ok_or(ApiError::NOT_FOUND)?;
     Ok(cors(served(&st, serve_media(&s, &headers, &file, &q).await?).await?))
 }

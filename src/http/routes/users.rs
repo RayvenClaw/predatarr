@@ -47,7 +47,7 @@ pub struct CreateUser {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateUser {
-    /// A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`).
+    /// A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`).
     pub username: Option<String>,
     /// A new password (12–256 characters). Every session of the user ends, except the caller's own.
     pub password: Option<String>,
@@ -77,6 +77,14 @@ pub async fn list_users(State(st): State<AppState>, principal: Principal) -> Res
             })
             .collect(),
     ))
+}
+
+/// Ends the streams of the user `name`, signed in here or through the proxy: their cast links carry
+/// their own credential and would play on for hours.
+async fn stop_streams(st: &AppState, name: &str) {
+    for kind in ["user", "proxy"] {
+        st.streams.stop_owner(&format!("{kind}:{name}")).await;
+    }
 }
 
 async fn hash(password: String) -> Result<String, ApiError> {
@@ -167,6 +175,7 @@ pub async fn update_user(
                 return Err(ApiError::new(StatusCode::CONFLICT, "last_admin", "The last admin must stay an admin."));
             }
             RoleSet::Done => {
+                stop_streams(&st, &user.username).await;
                 let who = format!("user:{}", user.username);
                 db::audit(&st.db, now, &actor, "user_role_changed", Some(&who), json!({ "role": role })).await?;
             }
@@ -176,7 +185,7 @@ pub async fn update_user(
         && *name != user.username
     {
         match db::rename_user(&st.db, id, name).await? {
-            Renamed::Done => {}
+            Renamed::Done => stop_streams(&st, &user.username).await,
             Renamed::Missing => return Err(ApiError::NOT_FOUND),
             Renamed::Taken => {
                 return Err(ApiError::new(StatusCode::CONFLICT, "username_taken", "That username is already taken."));
@@ -194,6 +203,9 @@ pub async fn update_user(
             _ => None,
         };
         let revoked = db::delete_user_sessions(&st.db, id, keep).await?;
+        if keep.is_none() {
+            stop_streams(&st, req.username.as_deref().unwrap_or(&user.username)).await;
+        }
         db::audit(
             &st.db,
             now,
@@ -253,7 +265,7 @@ pub async fn delete_user(
     }
     let user = db::user_by_id(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     match db::delete_user(&st.db, id).await? {
-        Deleted::Done => {}
+        Deleted::Done => stop_streams(&st, &user.username).await,
         Deleted::Missing => return Err(ApiError::NOT_FOUND),
         Deleted::Last => {
             return Err(ApiError::new(StatusCode::CONFLICT, "last_user", "The last admin cannot be deleted."));

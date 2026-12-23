@@ -282,6 +282,22 @@ pub(crate) async fn still_valid(st: &AppState, headers: &HeaderMap, principal: &
     })
 }
 
+/// Whether whoever is behind `actor` (a [`Principal::actor`]) may still use predatarr: for a credential
+/// that outlives a request and names nobody, such as a cast link. The proxy alone knows its users.
+pub(crate) async fn actor_stands(st: &AppState, actor: &str) -> Result<bool, sqlx::Error> {
+    Ok(match actor.split_once(':') {
+        Some(("user", name)) => db::find_user(&st.db, name).await?.is_some(),
+        Some(("api_key", id)) => match id.parse() {
+            Ok(id) => db::api_key_hash(&st.db, id)
+                .await?
+                .is_some_and(|(_, _, expires_at, _)| expires_at.is_none_or(|at| at > crate::now())),
+            Err(_) => false,
+        },
+        Some(("proxy", _)) => true,
+        _ => false,
+    })
+}
+
 /// How long an event stream of a proxy-authenticated user runs. Each request is vouched for by the
 /// proxy, so only a new one notices a signed-out user; the GUI reconnects by itself.
 const PROXY_STREAM_MAX: Duration = Duration::from_secs(15 * 60);

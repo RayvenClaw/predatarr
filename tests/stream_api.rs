@@ -2294,3 +2294,85 @@ async fn previews_are_not_offered_where_one_picture_costs_too_much() {
     let p = s.get(&format!("/api/v1/stream/{sid}/preview/0.m4s")).await;
     assert_eq!((p.status, &p.bytes[4..8]), (StatusCode::OK, &b"moof"[..]));
 }
+
+/// Whoever loses their access loses their streams, and with them the cast links made for them:
+/// a link carries its own credential, so nothing else would end it for twelve hours.
+#[tokio::test]
+async fn a_cast_link_ends_with_the_key_or_user_it_was_made_by() {
+    let r = rig(true).await;
+    let path_of = |url: &str| url.strip_prefix("https://predatarr.test").unwrap().to_owned();
+
+    // An API key's stream.
+    let key = r.app.send(post("/api/v1/api-keys", json!({ "name": "tv" })).cookie(&r.cookie)).await;
+    let secret = key.body["key"].as_str().unwrap().to_owned();
+    let body = json!({ "indexer": r.indexer, "token": r.tokens[0] });
+    let started = r.app.send(post("/api/v1/stream", body).header("x-api-key", &secret)).await;
+    assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
+    let id = started.body["id"].as_str().unwrap().to_owned();
+    let mut link = None;
+    for _ in 0..600 {
+        let l = r.app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({})).header("x-api-key", &secret)).await;
+        if l.status == StatusCode::OK {
+            link = Some(path_of(l.body["url"].as_str().unwrap()));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let link = link.expect("the stream got ready");
+    let app = &r.app;
+    let play = |p: String| async move { app.send(get(&p)).await.status };
+    assert_eq!(play(link.clone()).await, StatusCode::OK);
+    let revoke = req(Method::DELETE, &format!("/api/v1/api-keys/{}", key.body["id"])).cookie(&r.cookie);
+    assert_eq!(app.send(revoke).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(play(link).await, StatusCode::NOT_FOUND, "the key is gone, and its stream with it");
+
+    // A user's stream: gone when their role changes, and when they are deleted while it runs.
+    let made = app.send(post("/api/v1/users", json!({ "username": "guest", "password": PASSWORD })).cookie(&r.cookie));
+    let guest_id = made.await.body["id"].as_i64().unwrap();
+    for change in ["role", "delete"] {
+        let guest = app.login_as("guest", PASSWORD).await;
+        let body = json!({ "indexer": r.indexer, "token": r.tokens[1] });
+        let started = app.send(post("/api/v1/stream", body).cookie(&guest)).await;
+        // A viewer may not start one from a search, so the second round begins as an admin again.
+        assert_eq!(started.status, StatusCode::OK, "{change}: {}", started.raw);
+        let id = started.body["id"].as_str().unwrap().to_owned();
+        let mut link = None;
+        for _ in 0..600 {
+            let l = app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({})).cookie(&guest)).await;
+            if l.status == StatusCode::OK {
+                link = Some(path_of(l.body["url"].as_str().unwrap()));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let link = link.expect("the stream got ready");
+        assert_eq!(play(link.clone()).await, StatusCode::OK);
+        let user = format!("/api/v1/users/{guest_id}");
+        let role = |role: &str| patch(&user, json!({ "role": role })).cookie(&r.cookie);
+        if change == "role" {
+            assert_eq!(app.send(role("viewer")).await.status, StatusCode::NO_CONTENT);
+            assert_eq!(play(link).await, StatusCode::NOT_FOUND, "{change}");
+            assert_eq!(app.send(role("admin")).await.status, StatusCode::NO_CONTENT);
+        } else {
+            assert_eq!(app.send(req(Method::DELETE, &user).cookie(&r.cookie)).await.status, StatusCode::NO_CONTENT);
+            assert_eq!(play(link).await, StatusCode::NOT_FOUND, "{change}");
+        }
+    }
+}
+
+/// `predatarr user delete` runs beside the server and cannot reach its streams: the link itself
+/// asks whether the person it was made by is still there.
+#[tokio::test]
+async fn a_cast_link_asks_whether_its_maker_still_exists() {
+    let r = rig(true).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    let link = r.app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({})).cookie(&r.cookie)).await;
+    let path = link.body["url"].as_str().unwrap().strip_prefix("https://predatarr.test").unwrap().to_owned();
+    assert_eq!(r.app.send(get(&path)).await.status, StatusCode::OK);
+    sqlx::query("DELETE FROM \"user\"").execute(&r.app.state.db).await.unwrap();
+    // However often the TV asks: a genuine link is no guess, so its address is not locked out.
+    for _ in 0..8 {
+        assert_eq!(r.app.send(get(&path)).await.status, StatusCode::NOT_FOUND);
+    }
+}

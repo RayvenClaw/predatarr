@@ -179,7 +179,7 @@ impl Config {
             secret_source(&get, "PREDATARR_SECRET_KEY_PREVIOUS", "PREDATARR_SECRET_KEY_PREVIOUS_FILE", 64)?;
         let admin_user = get("PREDATARR_ADMIN_USER").unwrap_or_else(|| "admin".into());
         crate::users::validate_username(&admin_user)
-            .map_err(|_| err("PREDATARR_ADMIN_USER", "must be 1–64 characters from [A-Za-z0-9._-]"))?;
+            .map_err(|_| err("PREDATARR_ADMIN_USER", "must be 1–64 characters from [A-Za-z0-9._@+-]"))?;
         let admin_password =
             secret_source(&get, "PREDATARR_ADMIN_PASSWORD", "PREDATARR_ADMIN_PASSWORD_FILE", MAX_PASSWORD_LEN)?;
 

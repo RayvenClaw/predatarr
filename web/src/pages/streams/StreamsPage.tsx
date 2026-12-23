@@ -39,6 +39,7 @@ const ENDED_BY: Record<string, string> = {
   stopped: "Stopped",
   idle: "Left idle",
   settings_changed: "Provider settings changed",
+  access_ended: "Its user or API key lost access",
   retried: "Started again",
   left: "Page closed",
   replaced: "Page closed, another stream started",

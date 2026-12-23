@@ -165,13 +165,6 @@ impl Title {
     }
 }
 
-/// A movie or series a server lists, with the ids it knows it by.
-struct Indexed {
-    series: bool,
-    id: String,
-    ids: serde_json::Map<String, Value>,
-}
-
 /// Why a call failed: a fixed code, never the server's own text (it can echo a token).
 pub type Code = &'static str;
 
@@ -240,17 +233,17 @@ impl Server<'_> {
     }
 
     async fn json(&self, req: Result<reqwest::RequestBuilder, Code>) -> Result<Value, Code> {
-        let resp = answer(req?.send().await)?;
-        // Bounded: a server (or whatever answers at that address) must not make predatarr buffer
-        // without end.
-        if resp.content_length().is_some_and(|n| n > MAX_ANSWER) {
-            return Err("protocol");
+        let mut resp = answer(req?.send().await)?;
+        // Bounded as it arrives: a server (or whatever answers at that address) must not make
+        // predatarr buffer without end, and need not say how much it sends.
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|_| "protocol")? {
+            if body.len() + chunk.len() > MAX_ANSWER {
+                return Err("protocol");
+            }
+            body.extend_from_slice(&chunk);
         }
-        let bytes = resp.bytes().await.map_err(|_| "protocol")?;
-        if bytes.len() as u64 > MAX_ANSWER {
-            return Err("protocol");
-        }
-        serde_json::from_slice(&bytes).map_err(|_| "protocol")
+        serde_json::from_slice(&body).map_err(|_| "protocol")
     }
 
     /// Whether the server answers and takes the key.
@@ -275,27 +268,27 @@ impl Server<'_> {
         }
     }
 
-    /// Jellyfin and Emby: read the library's ids once, match the titles here, refresh each match (and
+    /// Jellyfin and Emby: read the library's ids, match the titles page by page, refresh each match (and
     /// what is under it, so the episodes of a series are read again). The server's own filter
     /// (`AnyProviderIdEquals`) is not used: a real Jellyfin 10.10.7 ignores it and answers whatever
     /// it lists first.
     async fn refresh_items(&self, titles: &[Title]) -> Result<(i64, i64), Code> {
         let want: Vec<&Title> = titles.iter().filter(|t| t.has_id()).collect();
-        let mut index: Vec<Indexed> = Vec::new();
+        let mut found: Vec<Option<String>> = vec![None; want.len()];
         for (series, kind) in [(false, "Movie"), (true, "Series")] {
             if want.iter().any(|t| t.series == series) {
-                self.read_ids(kind, series, &mut index).await?;
+                self.find_ids(kind, series, &want, &mut found).await?;
             }
         }
         let (mut done, mut missing) = (0, 0);
-        for t in want {
-            match index.iter().find(|i| i.series == t.series && t.matches(&i.ids)) {
+        for id in found {
+            match id {
                 None => missing += 1,
-                Some(i) => {
+                Some(id) => {
                     let path = format!(
                         "/Items/{}/Refresh?Recursive=true&MetadataRefreshMode=Default&ImageRefreshMode=None\
                          &ReplaceAllMetadata=false&ReplaceAllImages=false",
-                        i.id
+                        id
                     );
                     answer(self.post(&path)?.send().await)?;
                     done += 1;
@@ -305,8 +298,15 @@ impl Server<'_> {
         Ok((done, missing))
     }
 
-    /// Every movie or series of the server with its provider ids, a page at a time.
-    async fn read_ids(&self, kind: &str, series: bool, out: &mut Vec<Indexed>) -> Result<(), Code> {
+    /// Looks through every movie or series of the server, a page at a time, and puts the id of the first
+    /// that is `want[n]` into `found[n]`. Nothing else of the library is kept.
+    async fn find_ids(
+        &self,
+        kind: &str,
+        series: bool,
+        want: &[&Title],
+        found: &mut [Option<String>],
+    ) -> Result<(), Code> {
         for page in 0..MAX_PAGES {
             let path = format!(
                 "/Items?Recursive=true&IncludeItemTypes={kind}&Fields=ProviderIds&EnableImages=false\
@@ -322,7 +322,11 @@ impl Server<'_> {
                     && id.len() <= 64
                     && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
                 {
-                    out.push(Indexed { series, id: id.to_owned(), ids: ids.clone() });
+                    for (t, slot) in want.iter().zip(found.iter_mut()) {
+                        if slot.is_none() && t.series == series && t.matches(ids) {
+                            *slot = Some(id.to_owned());
+                        }
+                    }
                 }
             }
             let total = v.get("TotalRecordCount").and_then(Value::as_u64).unwrap_or(0);
@@ -359,7 +363,7 @@ impl Server<'_> {
 }
 
 /// The most a media server's answer may be.
-const MAX_ANSWER: u64 = 8 * 1024 * 1024;
+const MAX_ANSWER: usize = 8 * 1024 * 1024;
 
 /// What the worker needs: the database, the secret key and the shared HTTP client.
 #[derive(Clone)]

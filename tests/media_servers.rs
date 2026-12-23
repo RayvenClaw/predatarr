@@ -351,3 +351,39 @@ async fn the_library_is_read_in_pages_and_a_movie_does_not_match_a_series() {
         .await;
     assert_eq!(s.refresh(&[series]).await, Ok((0, 1)));
 }
+
+/// An answer without a length is cut off at the limit, not read to its end first.
+#[tokio::test]
+async fn an_endless_answer_is_refused_at_the_limit() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let sent = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&sent);
+    tokio::spawn(async move {
+        let (mut tcp, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 4096];
+        let _ = tcp.read(&mut buf).await;
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+        tcp.write_all(head.as_bytes()).await.unwrap();
+        let mut chunk = b"100000\r\n".to_vec();
+        chunk.resize(chunk.len() + (1 << 20), b' ');
+        chunk.extend_from_slice(b"\r\n");
+        // 200 MiB, then a proper end.
+        for _ in 0..200 {
+            if tcp.write_all(&chunk).await.is_err() {
+                return;
+            }
+            counter.fetch_add(1 << 20, Ordering::Relaxed);
+        }
+        let _ = tcp.write_all(b"0\r\n\r\n").await;
+    });
+    let config = ServerConfig { url, token: KEY.into() };
+    let http = predatarr::arr::HttpClient::new(None).unwrap();
+    let s = Server { kind: ServerKind::Jellyfin, config: &config, http: &http };
+    assert_eq!(s.check().await, Err("protocol"));
+    let sent = sent.load(Ordering::Relaxed);
+    assert!(sent < 32 << 20, "{sent} bytes were taken");
+}

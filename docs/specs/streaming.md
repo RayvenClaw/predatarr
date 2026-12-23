@@ -1856,8 +1856,8 @@ and wrong often enough to show nonsense.
   and its place. PGS: composition, palette (Y'CbCr → RGB, BT.709 above 576 lines, BT.601 below, as
   players do), objects over several fragments, epochs, crop. VobSub: the `.idx` codec private (size,
   16-colour palette), control sequences (start, stop, colours, alpha, area, field offsets),
-  interlaced 2-bit run lengths. Every size is bounded (4096 per side, 8 Mi pixels, 2000 cues and 8 MB
-  of PNG per segment) and every read checked; damaged data yields fewer pictures, never a panic.
+  interlaced 2-bit run lengths. Every size is bounded (4096 per side, 8 Mi pixels, 2000 cues, 8 MB
+  of PNG and 512 Mi decoded pixels per segment; pictures past the last are left out) and every read checked; damaged data yields fewer pictures, never a panic.
 - **API:** `GET /api/v1/stream/{id}/pictures/{k}?at=<ms>`: the cues of the segment that holds `at`,
   with its span (`from_ms`, `to_ms`) and the pictures as `data:image/png` URLs (the CSP allows
   `img-src data:`). An answer that could not be built in time says `complete: false` with no cues;
@@ -2094,7 +2094,9 @@ on.
   page was opened at or `PREDATARR_PUBLIC_ORIGIN`), `http_url` (only when Settings allow casting over
   http) and `expires_at`. The path is `/cast/<stream>/<expiry>/<tag>/master.m3u8`, the tag a keyed
   digest of stream, owner and expiry: twelve hours at most, dead as soon as the stream ends, checked in
-  constant time, failures throttled per address. It serves the stream's playlists, init and media
+  constant time, failures throttled per address. A stream ends when its owner's API key is revoked, or
+  the user is deleted, renamed, given another role or a new password by an admin; and a link whose maker no longer
+  exists (`predatarr user delete` beside the running server) or whose key has expired opens nothing. It serves the stream's playlists, init and media
   segments and subtitles, read-only, with `Access-Control-Allow-Origin: *` (no cookie is ever sent),
   and its requests keep the stream alive like the page's. The access log keeps only `/cast/…`, and
   the link names no release. It opens the media routes (playlists, init, segments, subtitles) and

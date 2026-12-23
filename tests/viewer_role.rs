@@ -115,3 +115,24 @@ async fn behind_a_proxy_a_viewer_of_that_name_stays_one() {
     assert_eq!(app.send(as_user("dad")).await.status, StatusCode::OK);
     assert_eq!(app.send(as_user("Kid")).await.status, StatusCode::FORBIDDEN, "names compare without case");
 }
+
+/// Many identity proxies send an e-mail address as the user: without a user of that name to make a
+/// viewer, such a person could only ever be an admin.
+#[tokio::test]
+async fn behind_a_proxy_a_person_known_by_address_can_be_a_viewer() {
+    let env = [("PREDATARR_AUTH_MODE", "proxy"), ("PREDATARR_TRUSTED_PROXIES", "192.0.2.1/32")];
+    let app = app(&env).await;
+    let new = json!({ "username": "kid+tv@home.example", "password": PASSWORD, "role": "viewer" });
+    let made = app
+        .send(
+            post("/api/v1/users", new)
+                .peer("192.0.2.1:443")
+                .header("remote-user", "dad@home.example")
+                .header("host", "predatarr.test"),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    let as_user = |name: &'static str| get("/api/v1/instances").peer("192.0.2.1:443").header("remote-user", name);
+    assert_eq!(app.send(as_user("dad@home.example")).await.status, StatusCode::OK);
+    assert_eq!(app.send(as_user("kid+tv@home.example")).await.status, StatusCode::FORBIDDEN);
+}

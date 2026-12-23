@@ -250,7 +250,12 @@ impl MkvStream {
     pub async fn image_segment(&self, track: &Track, n: usize) -> Result<Vec<super::imgsub::Cue>, StreamError> {
         let text = self.text_of(n).await?;
         let frames: Vec<Frame> = text.iter().filter(|f| f.track == track.number).cloned().collect();
-        Ok(super::imgsub::to_cues(&frames, track, self.index.timecode_scale, self.shift_ticks() / 90)?)
+        // Off the async threads: decoding a segment's pictures can take a second or two.
+        let (track, scale, offset) = (track.clone(), self.index.timecode_scale, self.shift_ticks() / 90);
+        crate::panics::blocking(move || super::imgsub::to_cues(&frames, &track, scale, offset))
+            .await
+            .ok_or_else(|| StreamError::Convert("the image subtitles could not be decoded".into()))?
+            .map_err(StreamError::from)
     }
 
     /// Whether the text of segment `n` is in memory, so asking for it reads nothing.
