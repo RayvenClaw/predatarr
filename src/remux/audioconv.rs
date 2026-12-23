@@ -556,6 +556,10 @@ impl Decoder {
     }
 }
 
+/// Frames of one fragment: nine minutes of the shortest kind. More are no film's, and each costs an
+/// encoded frame however few bytes it has.
+const MAX_FRAMES: usize = 100_000;
+
 /// Replaces the frames in `f` by FLAC frames. `tail` are the frames before the fragment, oldest
 /// first: they only bring the decoder to where it would be (the overlap into the first frame; for
 /// MP3 also the bit reservoir). A frame that cannot be decoded becomes silence of its length.
@@ -576,6 +580,9 @@ fn convert_blocking(f: &mut Fragment, tail: &[Bytes], t: &Target, stats: &Stats)
         let _ = decoder.frame(&frame.data, t);
     }
     let samples: Cow<'_, [Sample]> = Cow::Owned(frames_of(&f.samples, t));
+    if samples.len() > MAX_FRAMES {
+        return Err(StreamError::Convert("a segment holds too many sound frames".to_owned()));
+    }
     let first = u128::from(f.base_time).saturating_mul(u128::from(t.rate)) / u128::from(t.timescale.max(1));
     let first = u64::try_from(first / block as u128).unwrap_or(0);
     let mut out = Vec::with_capacity(samples.len());
@@ -690,6 +697,15 @@ mod tests {
         let mut f = f.clone();
         convert_blocking(&mut f, tail, t, &Stats::default()).unwrap();
         f.samples.into_iter().map(|s| s.data).collect()
+    }
+
+    /// Every frame of a few bytes becomes a FLAC frame: a track of nothing but the smallest ones must not
+    /// turn one segment into millions of them.
+    #[test]
+    fn a_fragment_of_countless_frames_is_refused() {
+        let frames = vec![mp3_frames(JOINT)[0].clone(); MAX_FRAMES + 1];
+        let mut f = mp3_fragment(&frames, 0, 1152);
+        assert!(convert_blocking(&mut f, &[], &mp3_target(2, 44_100), &Stats::default()).is_err());
     }
 
     #[test]

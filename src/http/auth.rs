@@ -26,7 +26,7 @@ pub const SESSION_IDLE_SECS: i64 = 7 * 86_400;
 pub const SESSION_ABSOLUTE_SECS: i64 = 30 * 86_400;
 /// `last_seen_at` is written at most this often per session.
 const SESSION_TOUCH_SECS: i64 = 60;
-const PROXY_USER_MAX: usize = 256;
+const PROXY_USER_MAX: usize = crate::users::USERNAME_MAX;
 /// An API or AI key's `last_used_at` is written at most this often.
 const KEY_TOUCH_SECS: i64 = 60;
 /// A peer that sends the proxy user header without being a trusted proxy is audited at most this

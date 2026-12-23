@@ -276,6 +276,7 @@ pub async fn change_password(
     let hash = argon2(move || users::hash_password(&new_password)).await?;
     db::set_password(&st.db, *id, &hash).await?;
     let revoked = db::delete_user_sessions(&st.db, *id, Some(*session_id)).await?;
+    super::users::stop_streams(&st, username).await;
     db::audit(&st.db, now, &principal.actor(), "password_changed", None, json!({ "revoked_sessions": revoked }))
         .await?;
     Ok(StatusCode::NO_CONTENT)

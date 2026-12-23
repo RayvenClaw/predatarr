@@ -406,11 +406,16 @@ impl Epub {
                 break;
             }
         }
+        // The first label of each path.
+        let mut labels: HashMap<&str, &str> = HashMap::with_capacity(points.len());
+        for (path, label) in &points {
+            labels.entry(path).or_insert(label);
+        }
         let titles: Vec<Option<String>> = spine
             .iter()
             .map(|i| {
                 let path = manifest.get(*i).map(|m| m.path.as_str())?;
-                points.iter().find(|(p, _)| p == path).map(|(_, l)| l.clone())
+                labels.get(path).map(|l| (*l).to_owned())
             })
             .collect();
         Ok(Epub {

@@ -593,7 +593,9 @@ fn find_chapter_track(moov: &[u8], file_len: u64) -> Result<Option<ChapterTrack>
         if let Some(tref) = child(trak, b"tref")?
             && let Some(chap) = child(tref, b"chap")?
         {
-            wanted.extend(chap.as_chunks::<4>().0.iter().map(|c| u32::from_be_bytes(*c)));
+            // A film names one or two. Every track is compared with all of them.
+            let room = MAX_TRACKS.saturating_sub(wanted.len());
+            wanted.extend(chap.as_chunks::<4>().0.iter().take(room).map(|c| u32::from_be_bytes(*c)));
         }
     }
     for b in children(moov) {
@@ -928,6 +930,22 @@ mod tests {
             b.extend_from_slice(&o.to_be_bytes());
         }
         b
+    }
+
+    /// Millions of named chapter tracks beside thousands of tracks: compared once each, not all with all.
+    #[test]
+    fn a_long_list_of_chapter_tracks_is_cut() {
+        let boxed = |kind: &[u8; 4], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).unwrap();
+            [&size.to_be_bytes()[..], kind, body].concat()
+        };
+        let track = boxed(b"trak", &boxed(b"tkhd", &[0; 84]));
+        let names = boxed(b"tref", &boxed(b"chap", &vec![1; 8 << 20]));
+        let list = boxed(b"trak", &[boxed(b"tkhd", &[0; 84]), names].concat());
+        let moov = [list, track.repeat(5_000)].concat();
+        let began = std::time::Instant::now();
+        assert!(find_chapter_track(&moov, 0).unwrap().is_none());
+        assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
     }
 
     #[test]

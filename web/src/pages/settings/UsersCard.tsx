@@ -42,8 +42,8 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
   const wantsName = mode.kind !== "password";
   const wantsPassword = mode.kind !== "rename";
   const nameError =
-    wantsName && !/^[A-Za-z0-9._@+-]{1,64}$/.test(name)
-      ? "Use 1–64 characters: letters, digits, . _ - @ +"
+    wantsName && !/^[A-Za-z0-9._@+-]{1,256}$/.test(name)
+      ? "Use 1–256 characters: letters, digits, . _ - @ +"
       : undefined;
   const length = [...password].length;
   const passwordError =

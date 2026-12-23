@@ -271,7 +271,12 @@ impl MkvStream {
             None => self.collect(n, None).await?.text,
         };
         let frames: Vec<Frame> = text.iter().filter(|f| f.track == track.number).cloned().collect();
-        Ok(super::vtt::to_webvtt(&frames, track, self.index.timecode_scale, self.shift_ticks() / 90)?)
+        // Off the async threads: a segment may hold megabytes of styled text.
+        let (track, scale, offset) = (track.clone(), self.index.timecode_scale, self.shift_ticks() / 90);
+        crate::panics::blocking(move || super::vtt::to_webvtt(&frames, &track, scale, offset))
+            .await
+            .ok_or_else(|| StreamError::Convert("the subtitles could not be converted".into()))?
+            .map_err(StreamError::from)
     }
 
     /// Keeps the text of segment `n`. Past the limit everything goes and comes back when asked for.

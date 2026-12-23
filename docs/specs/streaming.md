@@ -2095,7 +2095,8 @@ on.
   http) and `expires_at`. The path is `/cast/<stream>/<expiry>/<tag>/master.m3u8`, the tag a keyed
   digest of stream, owner and expiry: twelve hours at most, dead as soon as the stream ends, checked in
   constant time, failures throttled per address. A stream ends when its owner's API key is revoked, or
-  the user is deleted, renamed, given another role or a new password by an admin; and a link whose maker no longer
+  the user is deleted, renamed, given another role or a new password, turns two-factor on or has a session revoked
+  (signing out ends nothing); and a link whose maker no longer
   exists (`predatarr user delete` beside the running server) or whose key has expired opens nothing. It serves the stream's playlists, init and media
   segments and subtitles, read-only, with `Access-Control-Allow-Origin: *` (no cookie is ever sent),
   and its requests keep the stream alive like the page's. The access log keeps only `/cast/…`, and

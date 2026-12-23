@@ -6,7 +6,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use crate::hex;
 use crate::secrets::random_bytes;
 
-pub const USERNAME_MAX: usize = 64;
+pub const USERNAME_MAX: usize = 256;
 pub const PASSWORD_MIN: usize = 12;
 pub const PASSWORD_MAX: usize = 256;
 
@@ -18,7 +18,7 @@ pub fn validate_username(name: &str) -> Result<(), &'static str> {
     if ok_len && ok_chars {
         Ok(())
     } else {
-        Err("Username must be 1–64 characters from A–Z, a–z, 0–9, '.', '_', '-', '@' and '+'.")
+        Err("Username must be 1–256 characters from A–Z, a–z, 0–9, '.', '_', '-', '@' and '+'.")
     }
 }
 
@@ -58,10 +58,10 @@ mod tests {
 
     #[test]
     fn usernames() {
-        for ok in ["admin", "a", "jo.doe_1-x", "jo+tv@home.example", &"a".repeat(64)] {
+        for ok in ["admin", "a", "jo.doe_1-x", "jo+tv@home.example", &"a".repeat(256)] {
             assert!(validate_username(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "a b", "ä", "*", "x:y", "a/b", &"a".repeat(65), "a\n"] {
+        for bad in ["", "a b", "ä", "*", "x:y", "a/b", &"a".repeat(257), "a\n"] {
             assert!(validate_username(bad).is_err(), "{bad:?}");
         }
     }

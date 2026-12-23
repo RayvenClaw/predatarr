@@ -90,7 +90,7 @@ describe("Users card", () => {
     fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "bad name" } });
     fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "short" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    expect(await within(dialog).findByText(/Use 1–64 characters/)).toBeTruthy();
+    expect(await within(dialog).findByText(/Use 1–256 characters/)).toBeTruthy();
     expect(api.find("POST", "/users")).toHaveLength(0);
     fireEvent.change(within(dialog).getByLabelText("Username"), {
       target: { value: "carol+tv@home.example" },

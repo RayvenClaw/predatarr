@@ -2376,3 +2376,23 @@ async fn a_cast_link_asks_whether_its_maker_still_exists() {
         assert_eq!(r.app.send(get(&path)).await.status, StatusCode::NOT_FOUND);
     }
 }
+
+/// Shutting a device out ends what it may still play; signing out of a page leaves the TV alone.
+#[tokio::test]
+async fn revoking_a_session_ends_the_users_streams_and_signing_out_does_not() {
+    let r = rig(true).await;
+    let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
+    assert_eq!(r.until_done(&id).await["phase"], "ready");
+    let link = r.app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({})).cookie(&r.cookie)).await;
+    let path = link.body["url"].as_str().unwrap().strip_prefix("https://predatarr.test").unwrap().to_owned();
+    let other = r.app.login().await;
+    let out = r.app.send(post("/api/v1/auth/logout", json!({})).cookie(&other)).await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.app.send(get(&path)).await.status, StatusCode::OK, "signed out elsewhere");
+    r.app.login().await;
+    let sessions = r.get("/api/v1/sessions").await.body;
+    let lost = sessions.as_array().unwrap().iter().find(|s| s["current"] == false).unwrap()["id"].clone();
+    let gone = r.app.send(req(Method::DELETE, &format!("/api/v1/sessions/{lost}")).cookie(&r.cookie)).await;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+    assert_eq!(r.app.send(get(&path)).await.status, StatusCode::NOT_FOUND);
+}

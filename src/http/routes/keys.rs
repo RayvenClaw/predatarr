@@ -247,8 +247,14 @@ pub async fn delete_session(
     Path(id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     let id = valid_id(id)?;
+    let username = db::session_username(&st.db, id).await?;
     if !db::delete_session(&st.db, id).await? {
         return Err(ApiError::NOT_FOUND);
+    }
+    // A stream belongs to the user, not to one session, and a cast link needs neither: whoever is
+    // shut out must not keep one.
+    if let Some(name) = username {
+        super::users::stop_streams(&st, &name).await;
     }
     db::audit(&st.db, crate::now(), &principal.actor(), "session_revoked", Some(&format!("session:{id}")), json!({}))
         .await?;
@@ -262,7 +268,7 @@ pub struct AuditQuery {
     /// Only actions that start with this text (1–64 of `a-z 0-9 _ .`): `login`, `nzb_library.`,
     /// `queue_action_approved`.
     pub action: Option<String>,
-    /// Only this actor, exactly: `predatarr` or `user:<name>` (1–100 characters).
+    /// Only this actor, exactly: `predatarr` or `user:<name>` (1–300 characters).
     pub actor: Option<String>,
     /// Only entries at or after this Unix time.
     pub since: Option<i64>,
@@ -306,8 +312,8 @@ pub async fn list_audit(
         return Err(ApiError::invalid("action must be 1–64 characters of a–z, 0–9, _ and ."));
     }
     let actor = q.actor.as_deref().map(str::trim);
-    if actor.is_some_and(|a| a.is_empty() || a.chars().count() > 100 || a.chars().any(char::is_control)) {
-        return Err(ApiError::invalid("actor must be 1–100 characters of text."));
+    if actor.is_some_and(|a| a.is_empty() || a.chars().count() > 300 || a.chars().any(char::is_control)) {
+        return Err(ApiError::invalid("actor must be 1–300 characters of text."));
     }
     if q.since.is_some_and(|s| s < 0) || q.before.is_some_and(|b| b < 1) {
         return Err(ApiError::invalid("since and before must be positive."));
@@ -354,10 +360,11 @@ pub async fn revoke_other_sessions(
     State(st): State<AppState>,
     principal: Principal,
 ) -> Result<Json<RevokedSessions>, ApiError> {
-    let Principal::User { id, session_id, .. } = &principal else {
+    let Principal::User { id, username, session_id, .. } = &principal else {
         return Err(ApiError::NOT_LOCAL_USER);
     };
     let revoked = db::delete_user_sessions(&st.db, *id, Some(*session_id)).await?;
+    super::users::stop_streams(&st, username).await;
     db::audit(&st.db, crate::now(), &principal.actor(), "sessions_revoked_others", None, json!({ "revoked": revoked }))
         .await?;
     Ok(Json(RevokedSessions { revoked }))

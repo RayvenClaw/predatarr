@@ -1210,7 +1210,7 @@ index sync off, preview writes nothing); `src/main.rs` parses the command.
   - `docker compose exec predatarr /predatarr user add admin` (password from stdin, no echo), or
   - `PREDATARR_ADMIN_PASSWORD_FILE`.
   - There are no default credentials and no setup token in the logs.
-- **Passwords:** argon2id (m = 19 MiB, t = 2, p = 1), 12–256 chars, username ≤ 64 chars
+- **Passwords:** argon2id (m = 19 MiB, t = 2, p = 1), 12–256 chars, username ≤ 256 chars
   `[A-Za-z0-9._@+-]`. Unknown usernames are verified against a dummy hash so timing doesn't reveal
   them.
 - **Login throttle:** 5 failures per (username, IP) in 15 min → 15 min lockout, plus an audit
@@ -1299,8 +1299,8 @@ the last user.
   listed with when they last signed in (`user.last_login_at`, 0099), two-factor on or off and
   their open sessions; never a hash. Rename and password reset validate like `user add`; a reset
   ends every session of that user except the caller's own. Their running streams end with a rename, a
-  reset by someone else, a role change or a delete (as an API key's do when it is revoked), and with
-  them their cast links. Deleting removes the user's sessions,
+  password change, a role change, a delete, two-factor turned on, or any of their sessions revoked (as
+  an API key's do when it is revoked), and with them their cast links. Signing out ends none: the TV plays on. Deleting removes the user's sessions,
   two-factor secret, recovery codes and pending challenges (`ON DELETE CASCADE`); API keys belong
   to no user and stay. The last-user check and the delete are one statement, so two racing deletes
   cannot empty the table. All of it is audited (`user_created`, `user_renamed`, `password_reset`,
@@ -1333,7 +1333,8 @@ passkeys, so the player can be shared with a household.
   be neither demoted nor deleted, and nobody demotes themselves.
 - **Behind a proxy** (`PREDATARR_AUTH_MODE=proxy`) a signed-in name is an admin unless a predatarr user of
   that name is a viewer: create one to restrict a person. A user name may be an e-mail address, as many
-  proxies send one. Deleting that viewer makes the person an admin again: block them at the proxy first.
+  proxies send one. Deleting or renaming that viewer gives the person nothing: the old name stays
+  a viewer's (`former_viewer`, 0137) until a user of that name exists with another role.
 - API keys have no role; a `read` key still reads everything.
 
 ### 8.2 Checklist mapping (CONTRIBUTING.md, security checklist)

@@ -136,3 +136,29 @@ async fn behind_a_proxy_a_person_known_by_address_can_be_a_viewer() {
     assert_eq!(app.send(as_user("dad@home.example")).await.status, StatusCode::OK);
     assert_eq!(app.send(as_user("kid+tv@home.example")).await.status, StatusCode::FORBIDDEN);
 }
+
+/// Behind a proxy a name without a user is an admin, so giving up a viewer's name must not raise it.
+#[tokio::test]
+async fn behind_a_proxy_a_viewer_who_is_deleted_or_renamed_does_not_become_an_admin() {
+    use predatarr::db::auth::{Deleted, Renamed, delete_user, rename_user, set_role};
+    let env = [("PREDATARR_AUTH_MODE", "proxy"), ("PREDATARR_TRUSTED_PROXIES", "192.0.2.1/32")];
+    let app = app(&env).await;
+    let db = &app.state.db;
+    app.add_user("dad", PASSWORD).await;
+    let id = async |name: &str| predatarr::db::auth::find_user(db, name).await.unwrap().unwrap().id;
+    let seen = async |name: &str| {
+        app.send(get("/api/v1/instances").peer("192.0.2.1:443").header("remote-user", name)).await.status
+    };
+    app.add_user("kid", PASSWORD).await;
+    set_role(db, id("kid").await, "viewer").await.unwrap();
+    assert_eq!(rename_user(db, id("kid").await, "teen").await.unwrap(), Renamed::Done);
+    assert_eq!((seen("KID").await, seen("teen").await), (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN), "renamed");
+    assert_eq!(delete_user(db, id("teen").await).await.unwrap(), Deleted::Done);
+    assert_eq!(seen("teen").await, StatusCode::FORBIDDEN, "deleted");
+    assert_eq!(seen("stranger").await, StatusCode::OK, "a name never restricted is an admin, as before");
+    // A user of that name decides again, and so does the last role they had.
+    app.add_user("teen", PASSWORD).await;
+    assert_eq!(seen("teen").await, StatusCode::OK);
+    assert_eq!(delete_user(db, id("teen").await).await.unwrap(), Deleted::Done);
+    assert_eq!(seen("teen").await, StatusCode::OK);
+}

@@ -58,12 +58,28 @@ pub const MAX_USERS: i64 = 100;
 pub const MAX_API_KEYS: i64 = 500;
 pub const MAX_AI_KEYS: i64 = 100;
 
-/// Whether the user of this name has the `viewer` role; an unknown name does not.
+/// Whether the user of this name has the `viewer` role, or, without such a user, the last one had it.
+/// A name never seen does not.
 pub async fn is_viewer(db: &SqlitePool, username: &str) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(r#"SELECT EXISTS (SELECT 1 FROM "user" WHERE username = ? AND role = 'viewer')"#)
-        .bind(username)
-        .fetch_one(db)
-        .await
+    sqlx::query_scalar(
+        r#"SELECT COALESCE((SELECT role = 'viewer' FROM "user" WHERE username = ?1),
+                           EXISTS (SELECT 1 FROM former_viewer WHERE username = ?1))"#,
+    )
+    .bind(username)
+    .fetch_one(db)
+    .await
+}
+
+/// Notes what the user `name` was as their name is given up: behind a proxy that name is all there is,
+/// and without a user it would be an admin's.
+async fn name_given_up(tx: &mut sqlx::SqliteConnection, name: &str, viewer: bool) -> Result<(), sqlx::Error> {
+    let sql = if viewer {
+        "INSERT INTO former_viewer (username) VALUES (?) ON CONFLICT DO NOTHING"
+    } else {
+        "DELETE FROM former_viewer WHERE username = ?"
+    };
+    sqlx::query(sql).bind(name).execute(tx).await?;
+    Ok(())
 }
 
 /// What setting a user's role came to.
@@ -257,6 +273,14 @@ pub async fn list_sessions(db: &SqlitePool, now: i64, idle_secs: i64) -> Result<
 pub async fn delete_session(db: &SqlitePool, id: i64) -> Result<bool, sqlx::Error> {
     let res = sqlx::query("DELETE FROM session WHERE id = ?").bind(id).execute(db).await?;
     Ok(res.rows_affected() > 0)
+}
+
+/// The name of the user session `id` belongs to.
+pub async fn session_username(db: &SqlitePool, id: i64) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(r#"SELECT u.username FROM session s JOIN "user" u ON u.id = s.user_id WHERE s.id = ?"#)
+        .bind(id)
+        .fetch_optional(db)
+        .await
 }
 
 /// Revoke every session of `user_id` except `keep` (the caller's own).
@@ -731,9 +755,11 @@ pub enum Renamed {
 /// anything still stored under the new name belonged to an earlier user of that name and goes.
 pub async fn rename_user(db: &SqlitePool, id: i64, new_name: &str) -> Result<Renamed, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
-    let old: Option<String> =
-        sqlx::query_scalar(r#"SELECT username FROM "user" WHERE id = ?"#).bind(id).fetch_optional(&mut *tx).await?;
-    let Some(old) = old else {
+    let old: Option<(String, bool)> = sqlx::query_as(r#"SELECT username, role = 'viewer' FROM "user" WHERE id = ?"#)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((old, viewer)) = old else {
         return Ok(Renamed::Missing);
     };
     match sqlx::query(r#"UPDATE "user" SET username = ? WHERE id = ?"#).bind(new_name).bind(id).execute(&mut *tx).await
@@ -741,6 +767,9 @@ pub async fn rename_user(db: &SqlitePool, id: i64, new_name: &str) -> Result<Ren
         Ok(_) => {}
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Ok(Renamed::Taken),
         Err(e) => return Err(e),
+    }
+    if !old.eq_ignore_ascii_case(new_name) {
+        name_given_up(&mut tx, &old, viewer).await?;
     }
     let (from, to) = (format!("user:{old}"), format!("user:{new_name}"));
     if from != to {
@@ -773,9 +802,11 @@ pub enum Deleted {
 /// deletes racing cannot both pass it.
 pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
-    let name: Option<String> =
-        sqlx::query_scalar(r#"SELECT username FROM "user" WHERE id = ?"#).bind(id).fetch_optional(&mut *tx).await?;
-    let Some(name) = name else {
+    let user: Option<(String, bool)> = sqlx::query_as(r#"SELECT username, role = 'viewer' FROM "user" WHERE id = ?"#)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let Some((name, viewer)) = user else {
         return Ok(Deleted::Missing);
     };
     let res = sqlx::query(
@@ -786,6 +817,7 @@ pub async fn delete_user(db: &SqlitePool, id: i64) -> Result<Deleted, sqlx::Erro
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() == 1 {
+        name_given_up(&mut tx, &name, viewer).await?;
         // A new user of the same name must not find this one's watch history or views.
         let actor = format!("user:{name}");
         sqlx::query("DELETE FROM stream_position WHERE actor = ?").bind(&actor).execute(&mut *tx).await?;

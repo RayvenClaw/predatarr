@@ -229,6 +229,7 @@ const GROUPS: &[Group] = &[
             "saved_view",
             "user_recovery_code",
             "user_totp",
+            "former_viewer",
             "session",
             "login_challenge",
             "passkey",

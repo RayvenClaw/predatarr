@@ -115,8 +115,14 @@ All notable changes are listed here, newest first. The format follows
   for minutes ([spec §25](docs/specs/streaming.md)).
 - A media server's answer is cut off at 8 MiB as it arrives, not after it was read whole.
 - Streams and their cast links end when the API key they were started with is revoked, or the user is
-  deleted, renamed, given another role or a new password by an admin ([spec §27](docs/specs/streaming.md)).
-- A user name may be an e-mail address, so a person an identity proxy names by address can be made a
+  deleted, renamed, given another role or a new password, turns two-factor on or has a session revoked.
+  Signing out leaves them running ([spec §27](docs/specs/streaming.md)).
+- Behind an identity proxy, deleting or renaming a viewer no longer makes that person an admin
+  ([spec §8.1.2](docs/SPEC.md)).
+- Subtitles, book contents and sound tracks built to be slow to read can no longer keep the server busy for
+  minutes: tags without an end, thousands of field names, endless chapter lists, or millions of tiny sound frames.
+- At most 200 client keys, as many as a configuration restore takes.
+- A user name may be an e-mail address and up to 256 characters long, so a person an identity proxy names by address can be made a
   viewer; before, they could only be an admin ([spec §8.1.2](docs/SPEC.md)).
 
 ### Fixed

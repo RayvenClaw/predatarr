@@ -23,7 +23,7 @@ use crate::db::{clients as cdb, overrides, series_ignore};
 use crate::http::{ApiError, AppState};
 use crate::lang::Lang;
 
-const MAX_CLIENTS: usize = 200;
+const MAX_CLIENTS: usize = cdb::MAX_CLIENTS as usize;
 const MAX_DOWNLOAD_CLIENTS: usize = 5;
 const MAX_IGNORES: usize = 20_000;
 const MAX_ORIGINALS: usize = 50_000;

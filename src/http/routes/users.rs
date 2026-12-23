@@ -47,7 +47,7 @@ pub struct CreateUser {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateUser {
-    /// A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`).
+    /// A new name (1–256 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`).
     pub username: Option<String>,
     /// A new password (12–256 characters). Every session of the user ends, except the caller's own.
     pub password: Option<String>,
@@ -81,7 +81,7 @@ pub async fn list_users(State(st): State<AppState>, principal: Principal) -> Res
 
 /// Ends the streams of the user `name`, signed in here or through the proxy: their cast links carry
 /// their own credential and would play on for hours.
-async fn stop_streams(st: &AppState, name: &str) {
+pub(super) async fn stop_streams(st: &AppState, name: &str) {
     for kind in ["user", "proxy"] {
         st.streams.stop_owner(&format!("{kind}:{name}")).await;
     }

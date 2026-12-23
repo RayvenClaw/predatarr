@@ -392,6 +392,7 @@ pub async fn two_factor_enable(
         return Err(if on { ApiError::TWO_FACTOR_ON } else { ApiError::TWO_FACTOR_NO_SETUP });
     }
     let revoked = db::delete_user_sessions(&st.db, id, Some(session_id)).await?;
+    super::users::stop_streams(&st, username).await;
     db::audit(&st.db, now, &principal.actor(), "two_factor_enabled", None, json!({ "revoked_sessions": revoked }))
         .await?;
     Ok(Json(RecoveryCodes { recovery_codes: shown }))

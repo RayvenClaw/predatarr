@@ -209,7 +209,7 @@
           {
             "name": "actor",
             "in": "query",
-            "description": "Only this actor, exactly: `predatarr` or `user:<name>` (1–100 characters).",
+            "description": "Only this actor, exactly: `predatarr` or `user:<name>` (1–300 characters).",
             "required": false,
             "schema": {
               "type": "string"
@@ -38416,7 +38416,7 @@
               "string",
               "null"
             ],
-            "description": "A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`)."
+            "description": "A new name (1–256 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`)."
           }
         },
         "additionalProperties": false

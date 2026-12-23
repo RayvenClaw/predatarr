@@ -184,7 +184,9 @@ fn dropped_tag(text: &str) -> Option<usize> {
             && name.get(t.len()..).and_then(|s| s.chars().next()).is_some_and(|c| !c.is_ascii_alphanumeric())
     });
     known?;
-    text.find('>').filter(|end| *end < MAX_TAG).map(|end| end.saturating_add(1))
+    // No further than a tag may be long: looked for in the whole rest, tags without an end cost the square
+    // of the text.
+    text.bytes().take(MAX_TAG).position(|b| b == b'>').map(|end| end.saturating_add(1))
 }
 
 /// Escapes one line, keeping `<i> <b> <u>` and their closing tags and the entities VTT defines.
@@ -420,6 +422,19 @@ mod tests {
         let f: Vec<Frame> = (0..6).map(|i| frame(4, i * 10_000, Some(5000), &big)).collect();
         assert_eq!(to_webvtt(&f, &track("S_TEXT/UTF8"), 1_000_000, 0), Err(VttError::TooLarge));
         assert!(!is_supported(&Track { kind: TrackKind::Video, ..track("S_TEXT/UTF8") }));
+    }
+
+    /// A megabyte of tags that never end (a kilobyte in a compressed block) is read once, not once per
+    /// tag: that took minutes. The limit is far above what one pass needs on a busy machine.
+    #[test]
+    fn tags_that_never_end_cost_one_pass() {
+        let began = std::time::Instant::now();
+        let block = "<c ".repeat(1 << 18);
+        let frames = [frame(4, 0, Some(5), block.as_bytes()), frame(4, 10, Some(5), block.as_bytes())];
+        let out = to_webvtt(&frames, &track("S_TEXT/UTF8"), 1_000_000, 0).unwrap();
+        assert!(out.contains("&lt;c &lt;c"));
+        assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
+        assert_eq!(finish("<font color=red>a</font>").as_deref(), Some("a"));
     }
 
     #[test]

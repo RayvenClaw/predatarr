@@ -85,18 +85,21 @@ pub async fn name_taken(db: &SqlitePool, name: &str, except: Option<i64>) -> Res
         .await
 }
 
-/// Insert with a placeholder key, then store the key under its own id (the AAD names the id).
+/// At most this many keys: what a configuration restore takes.
+pub const MAX_CLIENTS: i64 = 200;
+
+/// Insert with a placeholder key (`None` once `MAX_CLIENTS` exist), then store the key under its own id (the AAD names the id).
 pub async fn insert(
     db: &SqlitePool,
     s: &ClientSettings<'_>,
     encrypt_key: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
-) -> Result<i64, sqlx::Error> {
+) -> Result<Option<i64>, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
-    let id: i64 = sqlx::query_scalar(
+    let id: Option<i64> = sqlx::query_scalar(
         "INSERT INTO client_key (name, key_enc, enabled, indexer_ids, categories, min_seeders,
             requests_per_minute, grabs_per_day, queries_per_day, created_at)
-         VALUES (?, x'', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+         SELECT ?, x'', ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM client_key) < ? RETURNING id",
     )
     .bind(s.name)
     .bind(s.enabled)
@@ -107,15 +110,17 @@ pub async fn insert(
     .bind(s.grabs_per_day)
     .bind(s.queries_per_day)
     .bind(now)
-    .fetch_one(&mut *tx)
+    .bind(MAX_CLIENTS)
+    .fetch_optional(&mut *tx)
     .await?;
+    let Some(id) = id else { return Ok(None) };
     sqlx::query("UPDATE client_key SET key_enc = ? WHERE id = ?")
         .bind(encrypt_key(id))
         .bind(id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(Some(id))
 }
 
 pub async fn update(db: &SqlitePool, id: i64, s: &ClientSettings<'_>) -> Result<bool, sqlx::Error> {

@@ -212,7 +212,8 @@ pub async fn create_client(
     let id = super::name_clash(
         db::insert(&st.db, &settings, |id| st.key.encrypt(key.as_bytes(), &db::key_aad(id)), crate::now()).await,
         name_taken,
-    )?;
+    )?
+    .ok_or(ApiError::invalid("predatarr holds at most 200 client keys: delete one first."))?;
     audit(&st, &principal, "client_key_created", id, json!({ "name": c.name })).await?;
     let row = db::get(&st.db, id).await?.ok_or(ApiError::NOT_FOUND)?;
     let known = crate::db::indexers::ids(&st.db).await?;

@@ -315,3 +315,29 @@ async fn a_client_has_a_daily_search_limit_and_leaves_the_arrs_reserve_alone() {
     assert!(arr.raw.contains("<item>"), "{}", arr.raw);
     assert_eq!(searches(&s.upstream).await, before + 1);
 }
+
+#[tokio::test]
+async fn there_are_only_so_many_client_keys() {
+    use predatarr::db::clients::{ClientSettings, MAX_CLIENTS, insert};
+    let app = common::app_with_user(&[]).await;
+    let mut made = 0;
+    for n in 0..=MAX_CLIENTS {
+        let name = format!("c{n}");
+        let s = ClientSettings {
+            name: &name,
+            enabled: true,
+            indexer_ids: "[]",
+            categories: "[]",
+            min_seeders: 0,
+            requests_per_minute: 60,
+            grabs_per_day: None,
+            queries_per_day: None,
+        };
+        made += i64::from(insert(&app.state.db, &s, |_| vec![1], 1).await.unwrap().is_some());
+    }
+    assert_eq!(made, MAX_CLIENTS);
+    let cookie = app.login().await;
+    let full =
+        app.send(common::post("/api/v1/client-keys", serde_json::json!({ "name": "one more" })).cookie(&cookie)).await;
+    assert_eq!(full.status, axum::http::StatusCode::BAD_REQUEST, "{}", full.raw);
+}

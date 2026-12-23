@@ -235,7 +235,9 @@ fn parse_blocks(text: &str, format: SubFormat) -> Vec<SideCue> {
 /// the viewer.
 fn parse_ass(text: &str) -> Vec<SideCue> {
     let mut in_events = false;
-    let mut fields: Vec<String> = Vec::new();
+    // Where a `Dialogue:` line holds its start, end and text, and how many fields it has. Looked up once
+    // per `Format:` line: per dialogue line, a file of many fields and lines cost their product.
+    let mut fields: Option<(usize, usize, usize, usize)> = None;
     let mut cues = Vec::new();
     for line in text.lines() {
         let line = line.trim_start_matches('\u{FEFF}').trim();
@@ -247,16 +249,13 @@ fn parse_ass(text: &str) -> Vec<SideCue> {
             continue;
         }
         if let Some(rest) = line.strip_prefix("Format:") {
-            fields = rest.split(',').map(|f| f.trim().to_ascii_lowercase()).collect();
+            let at = |name: &str| rest.split(',').position(|f| f.trim().eq_ignore_ascii_case(name));
+            fields = at("start").zip(at("end")).zip(at("text")).map(|((s, e), t)| (s, e, t, rest.split(',').count()));
             continue;
         }
         let Some(rest) = line.strip_prefix("Dialogue:") else { continue };
-        if fields.is_empty() {
-            continue;
-        }
-        let at = |name: &str| fields.iter().position(|f| f == name);
-        let (Some(si), Some(ei), Some(ti)) = (at("start"), at("end"), at("text")) else { continue };
-        let parts: Vec<&str> = rest.splitn(fields.len(), ',').collect();
+        let Some((si, ei, ti, count)) = fields else { continue };
+        let parts: Vec<&str> = rest.splitn(count, ',').collect();
         let (Some(start), Some(end), Some(body)) = (parts.get(si), parts.get(ei), parts.get(ti)) else { continue };
         let (Some(start_ms), Some(end_ms)) = (time_ms(start), time_ms(end)) else { continue };
         if let Some(text) = vtt::ass_cue(body) {
@@ -394,6 +393,16 @@ mod tests {
         assert_eq!(decode(&[0xFE, 0xFF, 0, b'h', 0, b'i']), "hi");
         assert_eq!(decode(b"caf\xe9 \x80"), "caf\u{e9} \u{20ac}");
         assert_eq!(decode("grüße".as_bytes()), "grüße");
+    }
+
+    /// The fields are looked up once per `Format:` line, however many it names and lines follow.
+    #[test]
+    fn a_format_line_of_many_fields_costs_one_pass() {
+        let began = std::time::Instant::now();
+        let ass =
+            format!("[Events]\nFormat: {}Start,End,Text\n{}", "x,".repeat(400_000), "Dialogue: a\n".repeat(90_000));
+        assert_eq!(parse(ass.as_bytes(), SubFormat::Ass), Err(SubError::NoCues));
+        assert!(began.elapsed() < std::time::Duration::from_secs(10), "{:?}", began.elapsed());
     }
 
     #[test]

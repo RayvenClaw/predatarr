@@ -13394,7 +13394,7 @@ export interface components {
             /** @description A new password (12–256 characters). Every session of the user ends, except the caller's own. */
             password?: string | null;
             role?: components["schemas"]["Role"] | null;
-            /** @description A new name (1–64 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`). */
+            /** @description A new name (1–256 characters from A–Z, a–z, 0–9, `.`, `_`, `-`, `@`, `+`). */
             username?: string | null;
         };
         /** @description An item's imports without a fix, and whether they took it out of the hunt. */
@@ -13800,7 +13800,7 @@ export interface operations {
                  *     `queue_action_approved`.
                  */
                 action?: string;
-                /** @description Only this actor, exactly: `predatarr` or `user:<name>` (1–100 characters). */
+                /** @description Only this actor, exactly: `predatarr` or `user:<name>` (1–300 characters). */
                 actor?: string;
                 /** @description Only entries at or after this Unix time. */
                 since?: number;
