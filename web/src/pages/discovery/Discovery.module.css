@@ -303,7 +303,11 @@
 .radio {
   display: flex;
   gap: var(--sp-2);
-  align-items: baseline;
+  align-items: center;
+}
+
+.radio input {
+  margin: 0;
 }
 
 .checkRow {
@@ -347,6 +351,11 @@
     width: 1.5rem;
     height: 1.5rem;
   }
+}
+
+/* The Sources card under the rules: as far from them as the two columns are apart. */
+.discoveryGrid > .list > :last-child {
+  margin-top: var(--sp-2);
 }
 
 .catalogTitle {

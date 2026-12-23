@@ -3,7 +3,17 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
-import { Button, ErrorText, Field, Loading, Modal, Select, ui } from "../../components/ui";
+import {
+  Button,
+  buttonClass,
+  cx,
+  ErrorText,
+  Field,
+  Loading,
+  Modal,
+  Select,
+  ui,
+} from "../../components/ui";
 import { plural } from "../../lib/format";
 import { FolderIcon, useIconLibrary } from "./FolderIcon";
 import { fitted, hex, IMAGE_TYPES, posterFrom, setPoster } from "./image";
@@ -228,7 +238,7 @@ export function PosterDialog({ entry, onClose }: { entry: NzbEntry; onClose: () 
           <Button disabled={change.isPending} onClick={onClose}>
             Close
           </Button>
-          <label className={s.upload} htmlFor={fileId}>
+          <label className={cx(buttonClass(), s.upload)} htmlFor={fileId}>
             {src ? "Replace image" : "Upload image"}
             <input
               id={fileId}
@@ -330,7 +340,7 @@ export function IconDialog({ folder, onClose }: { folder: NzbFolder; onClose: ()
           value={search}
           onChange={setSearch}
         />
-        <label className={s.upload} htmlFor={fileId}>
+        <label className={cx(buttonClass("secondary", "sm"), s.upload)} htmlFor={fileId}>
           Upload image
           <input
             id={fileId}

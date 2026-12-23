@@ -205,6 +205,7 @@ function LogLevel() {
           </label>
           {d.changed && (
             <Button
+              size="sm"
               className={ui.buttonWrap}
               onClick={() => set.mutate(null)}
               disabled={set.isPending}

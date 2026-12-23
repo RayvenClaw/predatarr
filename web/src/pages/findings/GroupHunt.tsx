@@ -44,7 +44,7 @@ export function GroupHuntButton({
       : "Counting the episodes…"
     : c.items === 0
       ? `No episode of ${what} needs a fix right now, or all of them are ignored or being searched.`
-      : `${plural(c.items, "episode")} of ${what} need a fix. Sonarr gets ${plural(c.searches, "season search", "season searches")} instead of one search per episode, which costs ${plural(c.searches, "search unit")}. Your limits still apply.`;
+      : `${plural(c.items, "episode")} of ${what} ${c.items === 1 ? "needs" : "need"} a fix. Sonarr gets ${plural(c.searches, "season search", "season searches")} instead of one search per episode, which costs ${plural(c.searches, "search unit")}. Your limits still apply.`;
   return (
     <Confirm
       trigger={

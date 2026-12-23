@@ -9,8 +9,9 @@
 
 .steps li {
   display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
-  gap: var(--sp-1);
+  /* The marks over the middle of a spinner that stands under them. */
+  grid-template-columns: 1rem minmax(0, 1fr) auto;
+  gap: var(--sp-2);
   align-items: baseline;
 }
 

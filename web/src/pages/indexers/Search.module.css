@@ -427,14 +427,6 @@
   color: var(--text-muted);
 }
 
-.pageSize {
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  font-size: var(--fs-sm);
-}
-
 .pageButtons {
   display: inline-flex;
   align-items: center;
@@ -487,6 +479,8 @@
   top: 0;
   z-index: 2;
   padding-block: var(--sp-1);
+  /* Solid, all of them: the rows scroll under the headings. */
+  background: var(--surface);
   border-bottom-color: var(--border-strong);
   white-space: nowrap;
 }
@@ -527,7 +521,6 @@
 .tableScroll .table thead th.stickyCol,
 .tableScroll .table thead th.stickyEnd {
   z-index: 3;
-  background: var(--surface-2);
 }
 
 /* The shared hover is see-through, which would show the rows scrolling under a sticky cell. */
@@ -675,6 +668,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  /* The buttons' height from the start: the table moved down with the first release chosen. */
+  min-height: var(--control-h-sm);
   gap: var(--sp-2) var(--sp-3);
   margin-bottom: var(--sp-2);
 }

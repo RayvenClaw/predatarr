@@ -63,7 +63,8 @@ export function audit(area: string, overrides: () => Overrides, list: Scene[]) {
             const tag = `${sc.name}`;
             try {
               await page.goto(sc.route);
-              await page.waitForLoadState("networkidle");
+              // The watch page asks for its stream's state for ever, so the wait has an end.
+              await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
               if (sc.expect) await sc.expect(page);
               if (sc.act) await sc.act(page);
               await page.waitForTimeout(250);

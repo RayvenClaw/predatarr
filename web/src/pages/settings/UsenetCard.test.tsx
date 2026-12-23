@@ -265,7 +265,7 @@ describe("Usenet providers card", () => {
   it("switches casting over plain http, which is off until chosen", async () => {
     const api = server();
     renderPage(<UsenetCard />);
-    const box = await screen.findByRole("checkbox", { name: /Allow casting over plain http/ });
+    const box = await screen.findByRole("checkbox", { name: /Allow casting over plain HTTP/ });
     expect((box as HTMLInputElement).checked).toBe(false);
     fireEvent.click(box);
     await waitFor(() => expect((box as HTMLInputElement).checked).toBe(true));

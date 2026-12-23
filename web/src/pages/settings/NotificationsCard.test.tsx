@@ -43,7 +43,7 @@ describe("Notifications card", () => {
     expect(await within(dialog).findByText(/Enter the full address/)).toBeTruthy();
     expect(api.find("POST", "/notifications")).toEqual([]);
     type("Topic address", "http://ntfy.lan/topic");
-    expect(await within(dialog).findByText(/allow plain http/)).toBeTruthy();
+    expect(await within(dialog).findByText(/allow plain HTTP/)).toBeTruthy();
     type("Topic address", "https://ntfy.sh/a-long-topic");
     type("Access token (optional)", "tk");
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Discovery found titles/ }));

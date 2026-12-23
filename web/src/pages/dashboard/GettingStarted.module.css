@@ -10,14 +10,21 @@
   gap: var(--sp-3);
 }
 
-/* The steps run across on a wide screen, one under the other on a narrow one. */
+/* The four steps run across on a wide screen, two by two on a tablet (three left the fourth alone),
+   one under the other on a phone. */
 .steps {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: var(--sp-3);
+}
+
+@media (min-width: 768px) and (max-width: 1199px) {
+  .steps {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .step {
@@ -70,7 +77,9 @@
 
 .title {
   font-size: var(--fs-md);
-  line-height: 1.75rem;
+  /* The first line level with the number beside it, a second one close under it. */
+  padding-top: calc((1.75rem - 1.3em) / 2);
+  line-height: 1.3;
 }
 
 .done .title {

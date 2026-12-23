@@ -11,8 +11,8 @@
 }
 
 .groups {
-  /* The bars line up with the heading; a button's own padding hangs outside. */
-  margin: var(--sp-1) calc(-1 * var(--sp-2)) 0;
+  /* The bars line up with the heading; a button's own padding and border hang outside. */
+  margin: var(--sp-1) calc(-1px - var(--sp-2)) 0;
   padding: 0;
   list-style: none;
 }
@@ -63,4 +63,13 @@
   color: var(--text-muted);
   font-size: var(--fs-sm);
   font-weight: 400;
+}
+
+/* "1.4 GB more" stays whole; the title, which has the room, breaks instead. */
+td > .meta {
+  white-space: nowrap;
+}
+
+th:has(> .meta) {
+  overflow-wrap: anywhere;
 }

@@ -41,8 +41,8 @@ describe("Download clients card", () => {
     type("Name", "SAB");
     type("Address", "http://sab.lan:8080");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add client" }));
-    expect(await within(dialog).findByText(/allow plain http/)).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Allow plain http/ }));
+    expect(await within(dialog).findByText(/allow plain HTTP/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Allow plain HTTP/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Add client" }));
     expect(await within(dialog).findByText(/Enter the API key/)).toBeTruthy();
     expect(api.find("POST", "/download-clients")).toEqual([]);

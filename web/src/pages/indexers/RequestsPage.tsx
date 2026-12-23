@@ -352,7 +352,7 @@ export function RequestsPage() {
             ].filter((v) => v !== null && v !== "").length
           }
         >
-          <div className={cx(ui.filterGrid, ui.filterGridLabelled)}>
+          <div className={cx(ui.filterGrid, s.filters)}>
             {select(
               "Indexer",
               filters.indexer === null ? "" : String(filters.indexer),

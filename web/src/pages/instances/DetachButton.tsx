@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, unwrap, type Schemas } from "../../api/client";
 import { keys, type Instance } from "../../api/queries";
-import { Alert, Button, Dialog, ErrorText, Loading, ui } from "../../components/ui";
+import { Alert, Button, ErrorText, Loading, Modal, ui } from "../../components/ui";
 
 type Report = Schemas["DetachReport"];
 
@@ -62,10 +62,29 @@ export function DetachButton({ inst }: { inst: Instance }) {
         Detach from {app}
       </Button>
       {open && (
-        <Dialog onClose={close} className={ui.dialog} aria-labelledby="detach-title">
-          <h2 id="detach-title" className={ui.cardTitle}>
-            Detach “{inst.name}” from {app}?
-          </h2>
+        <Modal
+          open
+          onOpenChange={close}
+          busy={run.isPending}
+          title={`Detach “${inst.name}” from ${app}?`}
+          footer={
+            <>
+              <Button disabled={run.isPending} onClick={close}>
+                {done ? "Close" : "Cancel"}
+              </Button>
+              {!done && (
+                <Button
+                  variant="danger"
+                  busy={run.isPending}
+                  disabled={!preview.data}
+                  onClick={() => run.mutate()}
+                >
+                  Detach
+                </Button>
+              )}
+            </>
+          }
+        >
           {done ? (
             <>
               <Alert tone={done.parts.some((p) => p.error) ? "warn" : "ok"} icon="✓">
@@ -86,20 +105,7 @@ export function DetachButton({ inst }: { inst: Instance }) {
               <ErrorText error={run.error} />
             </>
           )}
-          <div className={ui.dialogFooter}>
-            <Button onClick={close}>{done ? "Close" : "Cancel"}</Button>
-            {!done && (
-              <Button
-                variant="danger"
-                busy={run.isPending}
-                disabled={!preview.data}
-                onClick={() => run.mutate()}
-              >
-                Detach
-              </Button>
-            )}
-          </div>
-        </Dialog>
+        </Modal>
       )}
     </>
   );

@@ -308,6 +308,13 @@
 
 /* A held group or ignored series: its sentence, and the button that undoes it at the row's end
    rather than inside the text, where it made its line taller than the others. */
+/* One tag to a line, their chips a step apart, spaced like the sentences around them. */
+.tagList {
+  display: grid;
+  gap: var(--sp-1);
+  margin: 0;
+}
+
 .holdRow {
   display: flex;
   flex-wrap: wrap;

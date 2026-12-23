@@ -7,12 +7,12 @@ import {
   Card,
   Chip,
   Confirm,
-  Dialog,
   EmptyState,
   ErrorState,
   ErrorText,
   Field,
   Loading,
+  Modal,
   RelTime,
   Select,
   Table,
@@ -35,7 +35,8 @@ type Mode = { kind: "add" } | { kind: "rename"; user: User } | { kind: "password
 function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
   const qc = useQueryClient();
   const id = useId();
-  const [name, setName] = useState(mode.kind === "rename" ? mode.user.username : "");
+  const was = mode.kind === "rename" ? mode.user.username : "";
+  const [name, setName] = useState(was);
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<Role>("viewer");
   const [touched, setTouched] = useState(false);
@@ -84,10 +85,23 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
     if (!nameError && !passwordError) save.mutate();
   };
   return (
-    <Dialog onClose={onClose} className={ui.dialog} aria-labelledby={`${id}-title`}>
-      <div className={ui.dialogHeader}>
-        <h2 id={`${id}-title`}>{title}</h2>
-      </div>
+    <Modal
+      open
+      onOpenChange={onClose}
+      title={title}
+      dirty={name !== was || !!password}
+      busy={save.isPending}
+      footer={
+        <>
+          <Button disabled={save.isPending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form={`${id}-form`} variant="primary" busy={save.isPending}>
+            Save
+          </Button>
+        </>
+      }
+    >
       <form id={`${id}-form`} className={s.form} noValidate onSubmit={submit}>
         {wantsName && (
           <Field label="Username" error={touched ? nameError : undefined}>
@@ -98,7 +112,7 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
                 className={ui.input}
                 autoCapitalize="none"
                 spellCheck={false}
-                maxLength={64}
+                maxLength={256}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -153,15 +167,7 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
         )}
         <ErrorText error={save.error} />
       </form>
-      <div className={ui.dialogFooter}>
-        <Button disabled={save.isPending} onClick={onClose}>
-          Cancel
-        </Button>
-        <Button type="submit" form={`${id}-form`} variant="primary" busy={save.isPending}>
-          Save
-        </Button>
-      </div>
-    </Dialog>
+    </Modal>
   );
 }
 

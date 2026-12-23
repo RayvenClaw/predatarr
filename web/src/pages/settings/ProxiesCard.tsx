@@ -289,7 +289,7 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
           label="Type"
           hint={
             draft.scheme === "http"
-              ? "A plain http proxy gets its login, and the requests of an http indexer, in the clear. Use it only on a network you trust."
+              ? "A plain HTTP proxy gets its login, and the requests of an HTTP indexer, in the clear. Use it only on a network you trust."
               : vpn
                 ? "predatarr runs this VPN itself, for what you send through it. The rest of the host stays off it, and no extra container permissions are needed."
                 : undefined

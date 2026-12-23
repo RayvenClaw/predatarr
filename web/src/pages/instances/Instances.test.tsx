@@ -1905,7 +1905,7 @@ describe("assignments", () => {
     expect(screen.getByLabelText<HTMLSelectElement>("Daily").value).toBe("same");
     fireEvent.change(anime, { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("Daily"), { target: { value: "exclude" } });
-    fireEvent.click(screen.getByRole("button", { name: "+ Add tag rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add tag rule" }));
     const typeSelect = screen.getByLabelText("Series type for rule 1");
     fireEvent.change(typeSelect, { target: { value: "anime" } });
     // The same element: a new row would have dropped the keyboard's focus.
@@ -1982,7 +1982,7 @@ describe("assignments", () => {
     });
     await screen.findByLabelText("Default target");
     expect(screen.queryByLabelText("Anime")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "+ Add tag rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add tag rule" }));
     expect(screen.queryByLabelText("Series type for rule 1")).toBeNull();
   });
 
@@ -2119,7 +2119,7 @@ describe("assignments", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Remove rule for anime" }));
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "+ Add tag rule" })),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add tag rule" })),
     );
   });
 
@@ -2143,9 +2143,9 @@ describe("assignments", () => {
         route: "/instances/:id",
       });
       expect(await screen.findByText(said)).toBeTruthy();
-      expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "+ Add tag rule" }).disabled,
-      ).toBe(true);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: "Add tag rule" }).disabled).toBe(
+        true,
+      );
       view.unmount();
     }
   });
@@ -2194,7 +2194,7 @@ describe("assignments", () => {
     await waitFor(() => expect(api.find("GET", "/instances/7/tags")).toHaveLength(2));
 
     fireEvent.click(screen.getByRole("tab", { name: "Assignments" }));
-    const add = await screen.findByRole<HTMLButtonElement>("button", { name: "+ Add tag rule" });
+    const add = await screen.findByRole<HTMLButtonElement>("button", { name: "Add tag rule" });
     await waitFor(() => expect(add.disabled).toBe(false));
     expect(screen.queryByText(/had no tags at its last sync|has no tags/)).toBeNull();
   });
@@ -2322,7 +2322,7 @@ describe("assignments", () => {
     synced = true;
     await qc.refetchQueries({ queryKey: keys.instances });
     fireEvent.click(screen.getByRole("link", { name: "Back to Movies" }));
-    const add = await screen.findByRole<HTMLButtonElement>("button", { name: "+ Add tag rule" });
+    const add = await screen.findByRole<HTMLButtonElement>("button", { name: "Add tag rule" });
     await waitFor(() => expect(add.disabled).toBe(false));
     expect(api.find("GET", "/instances/7/tags")).toHaveLength(2);
     expect(screen.queryByText(/had no tags at its last sync|has no tags/)).toBeNull();

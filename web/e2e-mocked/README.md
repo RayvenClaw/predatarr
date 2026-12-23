@@ -51,6 +51,11 @@ dialog's buttons and the watch page's folded details.
 A phone scene's picture is taken with the window grown to the page's height: Chromium's own
 full-page capture drops the touch emulation and showed a mouse's control sizes.
 
+`align.audit.ts` measures what has to be level or in view: a table row's text against its buttons, the
+headings of Findings, the sidebar's connection icon, the chosen tab's line, the NZB library's buttons
+from 768 to 1100 px, Export on every target, the dashboard's and Why stuck's counts, the request
+log's filters, a dialog's ✕ and an activity row on a touch screen.
+
 `desk.audit.ts` covers a tablet and a desktop: seven pages of tables from 768 to 1200 px (no sideways
 overflow, every row button in view), the gaps in Settings, side-by-side fields in dialogs, the
 laptop sidebar and the NZB viewer.

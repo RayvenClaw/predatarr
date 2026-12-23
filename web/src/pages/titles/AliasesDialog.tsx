@@ -147,7 +147,7 @@ export function AliasesDialog({ item, onClose }: { item: TitleItem; onClose: () 
       {!!detail.data?.aliases.length && (
         <ul className={cx(ui.list, ui.divided)} aria-label="Titles">
           {detail.data.aliases.map((a) => (
-            <li key={a.id} className={ui.row}>
+            <li key={a.id} className={s.item}>
               <span className={ui.rowMain}>
                 <span className={cx(ui.rowTitle, a.blocked && s.blocked)}>{a.title}</span>
                 <span className={ui.rowMeta}>

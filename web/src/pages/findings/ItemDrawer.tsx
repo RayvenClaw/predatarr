@@ -124,9 +124,11 @@ function BlockedGroup({ block, itemId }: { block: Schemas["BlockedGroup"]; itemI
     },
   });
   return (
-    <li>
-      Releases of the group <strong>{block.release_group}</strong> are left out for this title until{" "}
-      {formatDateTime(block.expires_at)}.{" "}
+    <li className={cx(ui.row, s.blockedGroup)}>
+      <span>
+        Releases of the group <strong>{block.release_group}</strong> are left out for this title
+        until {formatDateTime(block.expires_at)}.
+      </span>
       <Button size="sm" busy={lift.isPending} onClick={() => lift.mutate()}>
         Allow again
       </Button>
@@ -724,9 +726,11 @@ function UntaggedAudio({ detail }: { detail: ItemDetail }) {
           ? `Audio without a language counts as ${languageName(langs.data, code)}, ${set.season ? "for this season" : item.media === "movie" ? "for this movie" : "for the whole series"}.`
           : "The file does not say which language its audio is."}
       </span>
-      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-        {code ? "Change" : "Say which it is"}
-      </Button>
+      <span className={ui.ghostRow}>
+        <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+          {code ? "Change" : "Say which it is"}
+        </Button>
+      </span>
       <span className={ui.hint} role="status">
         {note}
       </span>

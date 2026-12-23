@@ -61,6 +61,12 @@ td.job {
   gap: var(--sp-4);
 }
 
+/* A status line with nothing to say yet takes no row (and no second gap over the button), but stays a
+   live region. */
+.form > [role="status"]:empty {
+  position: absolute;
+}
+
 .backup {
   display: flex;
   flex-wrap: wrap;
@@ -444,7 +450,6 @@ td.job {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
   gap: var(--sp-4);
-  align-items: start;
 }
 
 /* The overview lists each page by name: the names say what they hold, and the finder above

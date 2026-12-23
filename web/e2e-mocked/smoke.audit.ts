@@ -47,7 +47,8 @@ for (const [name, vp] of sizes)
         for (const r of routes) {
           m.problems.length = 0;
           await page.goto(r);
-          await page.waitForLoadState("networkidle");
+          // The watch page asks for its stream's state for ever, so the wait has an end.
+          await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
           await page.waitForTimeout(300);
           const o = await overflow(page);
           if (o > 0) out.push(`${r}: overflow ${o}`);

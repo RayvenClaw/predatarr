@@ -248,7 +248,10 @@
   grid-template-areas:
     "value value"
     "dot label";
+  align-content: start;
   align-items: center;
+  /* As high as its row: a neighbour's label on two lines left it shorter. */
+  height: 100%;
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius);
   background: var(--surface-2);

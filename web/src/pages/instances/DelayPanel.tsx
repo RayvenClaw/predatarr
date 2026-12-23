@@ -62,7 +62,7 @@ export function DelayPanel({ inst }: { inst: Instance }) {
         </p>
       )}
       {p.tags.length > 0 && (
-        <ul className={ui.hint} aria-label="Assignment tags">
+        <ul className={cx(ui.hint, s.tagList)} aria-label="Assignment tags">
           {p.tags.map((t) => (
             <li key={t.label}>
               {t.label} ({t.target}):{" "}

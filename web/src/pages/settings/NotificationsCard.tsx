@@ -141,7 +141,7 @@ function errorsOf(d: Draft, stored: boolean) {
     if (keep || d.kind === "email") return undefined;
     try {
       const u = new URL(d.url.trim());
-      if (u.protocol === "http:" && !d.allowHttp) return "Use https, or allow plain http below.";
+      if (u.protocol === "http:" && !d.allowHttp) return "Use HTTPS, or allow plain HTTP below.";
       if (u.protocol !== "https:" && u.protocol !== "http:") return "Use an https:// address.";
       if (d.kind === "ntfy" && u.pathname.replace(/\//g, "") === "")
         return "Add the topic, as in https://ntfy.sh/my-topic.";
@@ -356,7 +356,7 @@ function ChannelModal({ editing, onClose }: { editing: Channel | undefined; onCl
               },
             )}
             <Checkbox
-              label="Allow plain http"
+              label="Allow plain HTTP"
               hint="Only for a server on your own network: the message travels unencrypted."
               checked={draft.allowHttp}
               onChange={(allowHttp) => set({ allowHttp })}

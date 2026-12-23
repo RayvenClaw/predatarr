@@ -402,6 +402,8 @@ textarea:focus-visible {
 @media (pointer: coarse) {
   main a {
     min-height: 2rem;
+    /* Its words in the middle of that height, level with the text beside them. */
+    align-content: center;
   }
 
   /* A tick box large enough to hit, and a folded section's heading as high as a button. */

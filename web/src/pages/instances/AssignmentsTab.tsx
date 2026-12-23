@@ -397,7 +397,7 @@ function Editor({
                 }));
               }}
             >
-              + Add tag rule
+              <span aria-hidden="true">+</span> Add tag rule
             </Button>
             {tags.length > 0 && !freeTag && <p className={ui.hint}>Every tag has a rule.</p>}
             {tagsError ? (

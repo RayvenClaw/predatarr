@@ -53,6 +53,12 @@ const open = (search = "") =>
   renderPage(<StoragePage />, { path: `/storage${search}`, route: "/storage" });
 
 describe("Storage", () => {
+  it("speaks of a single file in the singular", async () => {
+    server([title()], { files: 1, bytes: 60 * GB });
+    open();
+    expect(await screen.findByText(/^1 file takes 60\.0 GB, /)).toBeTruthy();
+  });
+
   it("lists the largest titles and says how far above the usual size each is", async () => {
     server([title(), title({ id: 7, title: "Plain", times_usual: 1.1, extra_bytes: GB })]);
     open();

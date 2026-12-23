@@ -6,6 +6,30 @@
   gap: var(--sp-2);
 }
 
+/* A visible label needs a wider column than a select alone. 11rem, not 12: the five filters then fill
+   one row of a laptop's page, where 12 left "Asked by" alone on a second. */
+.filters.filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--sp-2);
+}
+
+/* The label close to its select: with the usual gap "All instances" was cut on a laptop. */
+.filters.filters > label {
+  gap: var(--sp-1);
+}
+
+/* A phone: one label column, so every select starts at the same edge as in other toolbars. */
+@media (max-width: 767px) {
+  .filters.filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filters.filters > label {
+    display: grid;
+    grid-template-columns: 5.5rem minmax(0, 1fr);
+  }
+}
+
 .row {
   display: grid;
   gap: var(--sp-1);
@@ -84,6 +108,8 @@
 
 .summary div {
   display: grid;
+  /* A label on two lines beside one of a single line: the figures stay on one line. */
+  align-content: space-between;
 }
 
 /* A phone: two even columns, not a wrap that starts each row's figures somewhere else. */

@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { api, unwrap } from "../../api/client";
-import { Button, ErrorText } from "../../components/ui";
+import { Button, ErrorText, ui } from "../../components/ui";
 import { NZB_LIBRARY_KEY } from "../nzb-library/model";
 import { filesKey, type Entry } from "./files";
 import {
@@ -163,7 +163,7 @@ export function NextUp({ info, video }: { info: StreamInfo; video: HTMLVideoElem
             Next in the folder: {nextEntry.name}
           </Button>
         )}
-        <label className={s.meta}>
+        <label className={ui.inline}>
           <input
             type="checkbox"
             checked={autoplay}
@@ -171,7 +171,7 @@ export function NextUp({ info, video }: { info: StreamInfo; video: HTMLVideoElem
               setAutoplay(e.target.checked);
               saveAutoplay(e.target.checked);
             }}
-          />{" "}
+          />
           Play the next one automatically
         </label>
       </div>

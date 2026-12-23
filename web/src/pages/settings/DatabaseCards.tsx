@@ -12,7 +12,7 @@ import {
   Table,
   ui,
 } from "../../components/ui";
-import { formatBytes, formatCount, formatShare } from "../../lib/format";
+import { formatBytes, formatCount, formatShare, plural } from "../../lib/format";
 import s from "./Settings.module.css";
 
 type Storage = Schemas["Storage"];
@@ -206,15 +206,15 @@ function PartRow({ p, total }: { p: Part; total: number }) {
         {formatBytes(p.bytes)}
         <small className={s.partWhat}>
           {formatShare(p.bytes, total)}
-          {p.rows != null && ` · ${formatCount(p.rows)} rows`}
+          {p.rows != null && ` · ${plural(p.rows, "row")}`}
         </small>
       </td>
       <td>
         <div className={s.partLimit}>
           {u && (
             <>
-              <Progress label={`${p.label} against its limit`} value={u.value} max={u.max} />
               <small className={s.partWhat}>{u.text}</small>
+              <Progress label={`${p.label} against its limit`} value={u.value} max={u.max} />
             </>
           )}
           <span>{p.limit}</span>

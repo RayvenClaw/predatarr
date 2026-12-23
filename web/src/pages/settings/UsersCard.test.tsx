@@ -107,6 +107,21 @@ describe("Users card", () => {
     });
   });
 
+  it("takes a name of 256 characters and keeps what is typed until it is discarded", async () => {
+    mockApi({ "GET /users": { status: 200, body: USERS } });
+    renderPage(<UsersCard />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add user/ }));
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText<HTMLInputElement>("Username");
+    expect(name.maxLength).toBe(256);
+    fireEvent.change(name, { target: { value: "carol" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    const ask = await screen.findByRole("alertdialog");
+    expect(screen.getByLabelText<HTMLInputElement>("Username").value).toBe("carol");
+    fireEvent.click(within(ask).getByRole("button", { name: /discard/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("changes a role after asking, never your own", async () => {
     const api = mockApi({
       "GET /users": { status: 200, body: USERS },

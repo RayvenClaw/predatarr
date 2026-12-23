@@ -253,6 +253,16 @@ for (const [name, size] of SIZES) {
             ),
           );
           expect(slack).toBeLessThan(60);
+          // The rows scroll under the headings: a see-through one showed them.
+          const clear = await table
+            .getByRole("columnheader")
+            .evaluateAll((ths) =>
+              ths.map((t) => getComputedStyle(t).backgroundColor).filter((c) => /, 0\)$/.test(c)),
+            );
+          expect(clear).toEqual([]);
+          await table.evaluate((t) => t.parentElement!.scrollTo(0, 120));
+          await shot(page, `${tag}-6-scrolled`, false);
+          await table.evaluate((t) => t.parentElement!.scrollTo(0, 0));
         }
 
         // The pictures in the NZB under the release's name, inside the card on a phone, and one
@@ -292,6 +302,8 @@ for (const [name, size] of SIZES) {
         // Choosing releases: the box before a name, the bar above the list.
         const bar = page.getByRole("group", { name: "Chosen releases" });
         await expect(bar.getByRole("checkbox", { name: "Choose all on this page" })).toBeVisible();
+        const top = () => table.evaluate((t) => t.getBoundingClientRect().top + scrollY);
+        const before = await top();
         await table
           .getByRole("checkbox", { name: /^Choose Serie\.Name/ })
           .first()
@@ -301,6 +313,8 @@ for (const [name, size] of SIZES) {
           .first()
           .check();
         await expect(bar.getByText("2 releases chosen")).toBeVisible();
+        // On a desktop the bar has room for its buttons from the start, so nothing moves.
+        if (!phone) expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
         await clean(page, phone, m.problems);
         await shot(page, `${tag}-5-chosen`);
         await bar.getByRole("button", { name: "Load pictures" }).click();

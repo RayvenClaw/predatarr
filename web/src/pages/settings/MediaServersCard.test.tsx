@@ -41,7 +41,7 @@ describe("Media servers card", () => {
     expect(await within(dialog).findByText(/Enter the full address/)).toBeTruthy();
     expect(api.find("POST", "/media-servers")).toEqual([]);
     type("Address", "http://jelly.lan:8096");
-    expect(await within(dialog).findByText(/allow plain http/)).toBeTruthy();
+    expect(await within(dialog).findByText(/allow plain HTTP/)).toBeTruthy();
     type("Address", "https://jelly.lan/?api_key=1");
     expect(await within(dialog).findByText(/Leave out the \?query/)).toBeTruthy();
     type("Address", "https://jelly.lan");

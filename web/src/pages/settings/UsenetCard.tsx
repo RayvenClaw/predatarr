@@ -714,7 +714,7 @@ function ConvertSetting() {
         }}
       />
       <Checkbox
-        label="Allow casting over plain http"
+        label="Allow casting over plain HTTP"
         hint="A Chromecast or Apple TV cannot trust predatarr's own certificate, so its cast link would be refused. With this on, the link also works over http: the film then crosses your network unencrypted, and only the link's own address answers in clear. Leave it off behind a reverse proxy with a public certificate."
         checked={q.data.cast_http}
         onChange={(v) => {

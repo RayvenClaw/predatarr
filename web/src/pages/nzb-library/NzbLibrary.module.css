@@ -78,9 +78,11 @@
 }
 
 /* The poster column: as narrow as its picture. */
-.posterCell {
+td.posterCell.posterCell {
   width: 1%;
   padding-right: 0;
+  /* A picture has no line of text to share with the row's buttons. */
+  vertical-align: top;
 }
 
 .posterButton {
@@ -386,19 +388,7 @@ span.toggle {
   background: var(--surface-hover);
 }
 
-.upload {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--control-h-sm);
-  padding: 0 var(--sp-2);
-  font-size: var(--fs-sm);
-  color: var(--text);
-  background: var(--surface-2);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
+/* A button that is a file field's label: the ring goes round it when the hidden field has focus. */
 .upload:focus-within {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -442,8 +432,9 @@ span.toggle {
   color: var(--text-muted);
 }
 
-/* On a phone a row is a block, so Watch stays on screen; the name and the size are what is left. */
-@media (max-width: 639px) {
+/* With no room for its columns a row is a block, so Watch stays on screen; the name and the size are
+   what is left. The table's own width counts: a small window's sidebar takes a third of it. */
+@container (max-width: 38rem) {
   /* The shared table's minimum width is for sideways scrolling, which these blocks replace. */
   table.list.list {
     min-width: 0;
@@ -708,6 +699,11 @@ span.toggle {
 @media (pointer: coarse) {
   .nodeLink {
     min-height: 2.5rem;
+  }
+
+  /* Level with the title, clear of the text under it. */
+  .top .findButton {
+    top: -0.25rem;
   }
 
   /* An entry's buttons stand a finger's slip apart. */

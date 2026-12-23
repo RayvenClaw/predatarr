@@ -38,7 +38,7 @@
   align-items: center;
   margin: 0;
   /* The mark on the left edge of the nav icons below it. */
-  padding: var(--sp-1) var(--sp-3) var(--sp-2);
+  padding: 0 var(--sp-3);
 }
 
 .groups {
@@ -49,9 +49,10 @@
   overflow-y: auto;
   /* A swipe that reaches the list's end stops there, not on the page behind the drawer. */
   overscroll-behavior: contain;
-  /* Room for the active marker and focus rings, which sit outside the links. */
-  margin: 0 calc(var(--sp-1) * -1);
-  padding: 0 var(--sp-1);
+  /* Room for the active marker and focus rings, which sit outside the links; above and below too, or
+     the first link's ring lost its upper edge. */
+  margin: calc(var(--sp-1) * -1);
+  padding: var(--sp-1);
   /* A shade at the edge with more out of view: with Smart indexing open the list ends under the
      account card, and a link cut there gave no sign that Setup goes on below. The covers scroll
      with the list and hide the shade at each end. */
@@ -277,7 +278,7 @@
     padding-block: var(--sp-2);
   }
 
-  .brand {
+  .brandRow {
     padding-bottom: 0;
   }
 
@@ -591,7 +592,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-right: var(--sp-2);
+  /* Here and not on the brand, whose lopsided air put the icon off the mark's middle. */
+  padding: var(--sp-1) var(--sp-2) var(--sp-2) 0;
 }
 
 .connectionsCompact {

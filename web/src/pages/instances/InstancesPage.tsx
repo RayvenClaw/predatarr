@@ -43,7 +43,7 @@ export function InstancesPage() {
         description="The Radarr and Sonarr servers predatarr watches and hunts for."
         actions={
           <Button variant="primary" onClick={() => setOpen(true)}>
-            + Add instance
+            <span aria-hidden="true">+</span> Add instance
           </Button>
         }
       />

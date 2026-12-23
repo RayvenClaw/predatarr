@@ -59,10 +59,13 @@
 }
 
 .meta {
-  margin: var(--sp-2) 0 0;
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  font-family: var(--mono);
+}
+
+/* Clear of what stands above it; between two buttons in a row it keeps to their middle. */
+p.meta {
+  margin-top: var(--sp-2);
 }
 
 /* A plain block around the skin: the page is a flex column, which would stretch the skin to fill it. */

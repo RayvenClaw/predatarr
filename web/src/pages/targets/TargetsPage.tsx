@@ -162,12 +162,10 @@ export function TargetsPage() {
               const notes = qualityNotes(t.definition);
               return (
                 <li key={t.id} className={s.target}>
-                  <div className={s.targetMain}>
-                    <h2 className={s.targetName}>
-                      <Link to={`/targets/${t.id}`}>{t.name}</Link>
-                    </h2>
-                    <Accepts def={t.definition} langs={languages.data} />
-                  </div>
+                  <h2 className={s.targetName}>
+                    <Link to={`/targets/${t.id}`}>{t.name}</Link>
+                  </h2>
+                  <Accepts def={t.definition} langs={languages.data} />
                   <div className={s.targetMeta}>
                     {notes.length > 0 && <span>{notes.join(" · ")}</span>}
                     {t.used_by.length > 0 ? (
@@ -181,6 +179,8 @@ export function TargetsPage() {
                     <span>
                       Updated <RelTime at={t.updated_at} />
                     </span>
+                  </div>
+                  <div className={s.targetAction}>
                     <ExportButton ids={[t.id]} name={t.name} label="Export" size="sm" />
                   </div>
                 </li>

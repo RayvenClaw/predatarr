@@ -127,6 +127,17 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- Adding or renaming a user takes the whole name: the field stopped at 64 characters, though names may
+  have 256. The dialog has a ✕ and asks before typed input is lost.
+- The rows of a manual search no longer show through the table's headings while it scrolls, and the
+  table no longer moves when the first release is chosen.
+- The NZB library keeps Watch, Download and More in view on a tablet and in a small window; they stood
+  outside the table's box.
+- Things that belong on one line stand on one line: the text of a table row and its buttons, the
+  headings of Findings, tags beside a card's title, the ✕ of a dialog and its title, links beside text
+  on a phone, the counts of the dashboard. The request log no longer cuts "All instances", and Export
+  stands at the same place in every target.
+- The watch page's sentences are no longer set in the typeface for code.
 - On a phone no page can be zoomed out past the screen's edge any more: a release name, path or tag
   without a space, or a long name in a dropdown, made its page wider than the phone. Film series did
   it with any name.

@@ -168,7 +168,7 @@ export function StoragePage() {
         title="Storage"
         description={
           head
-            ? `${plural(head.files, "file")} take ${formatBytes(head.bytes)}${
+            ? `${plural(head.files, "file")} ${head.files === 1 ? "takes" : "take"} ${formatBytes(head.bytes)}${
                 head.bytes_per_hour ? `, ${formatBytes(head.bytes_per_hour)} per hour of video` : ""
               }.`
             : "What fills your disks."

@@ -1471,6 +1471,9 @@ export, which holds no users.
 - On a touch screen (`pointer: coarse`) a control is at least 40 px high, and 44 px where it is a
   full-size button, field, tab or menu row; a tick box is 22 px, a link that stands by itself
   32 px. Text fields are 16 px there, so iOS does not zoom into them.
+- What shares a row is level: a table row's text with its buttons (the cells share the buttons'
+  baseline), a title with its tag, its action or its ✕, and the headings of one table in one size. A
+  button inside a sentence does not push its lines apart. `web/e2e-mocked/align.audit.ts` measures it.
 - The API key field never pre-fills and is never echoed.
 
 ## 10. Packaging

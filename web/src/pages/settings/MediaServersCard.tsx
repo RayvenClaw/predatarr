@@ -74,7 +74,7 @@ function errorsOf(d: Draft, stored: boolean) {
     if (keep) return undefined;
     try {
       const u = new URL(d.url.trim());
-      if (u.protocol === "http:" && !d.allowHttp) return "Use https, or allow plain http below.";
+      if (u.protocol === "http:" && !d.allowHttp) return "Use HTTPS, or allow plain HTTP below.";
       if (u.protocol !== "https:" && u.protocol !== "http:") return "Use an https:// address.";
       if (u.search || u.hash) return "Leave out the ?query and #fragment.";
       return undefined;
@@ -252,7 +252,7 @@ function ServerModal({ editing, onClose }: { editing: Server | undefined; onClos
           )}
         </Field>
         <Checkbox
-          label="Allow plain http"
+          label="Allow plain HTTP"
           hint="Only for a server on your own network: the key travels unencrypted."
           checked={draft.allowHttp}
           onChange={(allowHttp) => set({ allowHttp })}
@@ -306,9 +306,10 @@ function ServerRow({ m, onEdit }: { m: Server; onEdit: (m: Server) => void }) {
         <code className={s.rowAddress}>{m.summary}</code>
       </td>
       <td>{KIND_LABEL[m.kind]}</td>
-      <td className={s.nowrap}>
-        {m.refreshed} told
-        {m.not_found > 0 && `, ${m.not_found} not found`}
+      {/* Each count whole, on two lines if need be: the last result needs the width more. */}
+      <td>
+        {m.refreshed}&nbsp;told
+        {m.not_found > 0 && `, ${m.not_found}\u00a0not\u00a0found`}
       </td>
       <td>
         <div className={s.testResult} aria-live="polite">

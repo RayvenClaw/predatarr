@@ -15,6 +15,8 @@
 }
 
 .brand {
+  /* A box, not a word in a line: as a word it stood on the line's baseline, above the links' middle. */
+  display: inline-flex;
   color: inherit;
   text-decoration: none;
 }

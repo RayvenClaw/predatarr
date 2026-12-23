@@ -392,13 +392,23 @@
 /* The whole row opens the target: the name's link covers it, and the links in it stay above. */
 .target {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
   gap: var(--sp-1) var(--sp-4);
   padding: var(--sp-3) var(--sp-4);
   border-top: 1px solid var(--border);
+}
+
+.target > * {
+  grid-column: 1 / -1;
+}
+
+/* At the end of the name's line in every row: among the facts it moved with their length and
+   wrapped alone. */
+.target > .targetAction {
+  grid-area: 1 / 2;
+  max-width: 14rem;
 }
 
 .target:first-child {
@@ -409,14 +419,8 @@
   background: var(--surface-hover);
 }
 
-.targetMain {
-  display: grid;
-  gap: var(--sp-1);
-  min-width: 0;
-  flex: 1 1 20rem;
-}
-
-.targetName {
+.target > .targetName {
+  grid-column: 1;
   /* A list row's title (ui.rowTitle), as an instance's name on the Instances page. */
   font-size: var(--fs-lg);
   font-weight: 650;
@@ -451,7 +455,7 @@
 
 /* Links and buttons stay above the name link that covers the row. */
 .targetMeta a,
-.targetMeta button {
+.targetAction {
   position: relative;
   z-index: 1;
 }

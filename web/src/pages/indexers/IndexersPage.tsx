@@ -151,7 +151,7 @@ function IndexerRow({
           <AccountEndNote date={ix.account_ends_on} />
           <span className={ui.hint}>
             {usageText(ix)}
-            {ix.proxy_id != null ? " · through a proxy" : ""}
+            {ix.proxy_id != null ? "\u00a0· through a proxy" : ""}
           </span>
           {week && <WeekLine week={week} />}
           <TestResult result={test} />

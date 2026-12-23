@@ -1,4 +1,4 @@
-import { Button, Select } from "../../components/ui";
+import { Button, Select, ui } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import { PAGE_SIZES } from "./searchModel";
 import s from "./Search.module.css";
@@ -45,7 +45,7 @@ export function Pager({
           <span className={s.range} aria-live="polite">
             {rangeText(offset, shown, matched, total)}
           </span>
-          <label className={s.pageSize}>
+          <label className={ui.inline}>
             <span>Rows per page</span>
             <Select value={limit} onChange={(e) => onLimit(Number(e.target.value))}>
               {PAGE_SIZES.map((n) => (

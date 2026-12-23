@@ -77,7 +77,7 @@ function errorsOf(d: Draft, editing: Client | undefined) {
   const url = (() => {
     try {
       const u = new URL(d.url.trim());
-      if (u.protocol === "http:" && !d.allowHttp) return "Use https, or allow plain http below.";
+      if (u.protocol === "http:" && !d.allowHttp) return "Use HTTPS, or allow plain HTTP below.";
       if (u.protocol !== "https:" && u.protocol !== "http:") return "Use an https:// address.";
       return undefined;
     } catch {
@@ -232,7 +232,7 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
           )}
         </Field>
         <Checkbox
-          label="Allow plain http"
+          label="Allow plain HTTP"
           hint="Only for a client on your own network: the key travels unencrypted."
           checked={draft.allowHttp}
           onChange={(allowHttp) => set({ allowHttp })}

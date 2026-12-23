@@ -72,6 +72,11 @@
   opacity: 0.6;
 }
 
+/* The button beside the sentence: inside it, it pushed the lines apart. */
+.blockedGroup > span {
+  flex: 1 1 14rem;
+}
+
 .skeletons {
   display: grid;
   gap: var(--sp-2);
@@ -145,8 +150,8 @@
   min-height: 2.5rem;
 }
 
-/* One size for every heading, whatever its column's cells are set in. */
-.headRow > * {
+/* One size for every heading, whatever its column's cells are set in (two classes outrank theirs). */
+.headRow > .cell {
   font-size: inherit;
 }
 
@@ -258,6 +263,7 @@
 .chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-1);
 }
 

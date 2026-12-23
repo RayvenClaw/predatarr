@@ -118,8 +118,8 @@ test("a media server is added, tested, edited without its key, and removed", asy
   await dialog.getByLabel("Address").fill("http://127.0.0.1:9");
   await dialog.getByLabel("API key").fill("e2e-secret-key-1");
   await dialog.getByRole("button", { name: "Add server" }).click();
-  await expect(dialog.getByText(/allow plain http/)).toBeVisible();
-  await dialog.getByRole("checkbox", { name: /Allow plain http/ }).check();
+  await expect(dialog.getByText(/allow plain HTTP/)).toBeVisible();
+  await dialog.getByRole("checkbox", { name: /Allow plain HTTP/ }).check();
   await dialog.getByRole("button", { name: "Add server" }).click();
   await expect(dialog).toHaveCount(0);
 

@@ -201,7 +201,7 @@ const fits = (card: string) => async (p: Page) => {
 async function requestFiltersOneRow(p: Page) {
   if (phone(p)) return;
   const tops = await p
-    .locator("[class*=filterGridLabelled] > *")
+    .locator("main [class*=filterGrid] > *")
     .evaluateAll((els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().top)))]);
   expect(tops).toHaveLength(1);
 }
