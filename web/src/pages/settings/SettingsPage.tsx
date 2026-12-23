@@ -294,13 +294,15 @@ function SessionsCard() {
               <tr>
                 <th scope="col">User</th>
                 <th scope="col">Device</th>
-                <th scope="col" className={s.nowrap}>
+                <th scope="col" className={s.date}>
                   Signed in
                 </th>
                 <th scope="col" className={s.nowrap}>
                   Last seen
                 </th>
-                <th scope="col">Expires</th>
+                <th scope="col" className={s.date}>
+                  Expires
+                </th>
                 <th scope="col">
                   <span className="visually-hidden">Actions</span>
                 </th>
@@ -309,17 +311,15 @@ function SessionsCard() {
             <tbody>
               {rows.map((x) => (
                 <tr key={x.id}>
+                  <td>{x.username}</td>
                   <td>
-                    {x.username}{" "}
+                    {x.device ?? NO_VALUE}
+                    {x.ip ? ` · ${x.ip}` : ""}{" "}
                     {x.current && (
                       <Chip tone="info" icon="●">
                         This session
                       </Chip>
                     )}
-                  </td>
-                  <td>
-                    {x.device ?? NO_VALUE}
-                    {x.ip ? ` · ${x.ip}` : ""}
                   </td>
                   <td>{formatDateTime(x.created_at)}</td>
                   <td>
@@ -566,7 +566,6 @@ function NewKeyDialog({ kind, onClose }: { kind: KeyKind; onClose: () => void })
             {(p) => (
               <input
                 {...p}
-                data-autofocus
                 className={ui.input}
                 value={name}
                 onChange={(e) => setName(e.target.value)}

@@ -197,7 +197,8 @@ const listNames = (insts: Instance[]) => nameList.format(insts.map((i) => i.name
 export function DownloadsPage() {
   const [instance, setInstance] = useInstanceFilter();
   const filter = useQueueFilter();
-  const narrow = useMediaQuery(PHONE);
+  // Cards wherever the table's columns do not fit beside the sidebar, on a phone or not.
+  const narrow = useMediaQuery(`(max-width: 1279px), ${PHONE}`);
   const instances = useInstances();
   // An instance that no longer exists (Back, a bookmark) answers empty lists under "The
   // download manager is off", while the select cannot show it. As on History, only a list fetched since

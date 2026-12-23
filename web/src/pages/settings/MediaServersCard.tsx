@@ -173,7 +173,6 @@ function ServerModal({ editing, onClose }: { editing: Server | undefined; onClos
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               maxLength={NAME_MAX * 2}
               placeholder="Living room"

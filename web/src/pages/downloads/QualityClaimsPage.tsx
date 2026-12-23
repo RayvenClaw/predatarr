@@ -23,7 +23,7 @@ import {
   type Tone,
 } from "../../components/ui";
 import { useDebounced } from "../../lib/hooks";
-import { formatCount } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import s from "./Downloads.module.css";
 
 type Claim = Schemas["ClaimOut"];
@@ -104,7 +104,7 @@ function Summary({ instance, days }: { instance: number | null; days: number }) 
               <Tile
                 label="Files compared"
                 value={formatCount(d.files)}
-                note={`${formatCount(d.total.downloads)} downloads.`}
+                note={`${plural(d.total.downloads, "download")}.`}
               />
               <Tile
                 label="File lower"

@@ -70,7 +70,6 @@ function ViewDialog({
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               maxLength={NAME_MAX}
               placeholder="Anime without German"

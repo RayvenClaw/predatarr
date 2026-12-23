@@ -155,7 +155,7 @@ export function StreamDetails({ info }: { info: StreamInfo }) {
             {v.breaker === "open" && ", not answering"}
             {v.breaker === "half_open" && ", trying again"}
             {v.hold_ms != null && ", new connections on hold (it asked to try later)"}
-            {v.dials_failed > 0 && `, ${formatCount(v.dials_failed)} failed connections`}
+            {v.dials_failed > 0 && `, ${plural(v.dials_failed, "failed connection")}`}
           </Fact>
         ))}
       </dl>

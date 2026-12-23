@@ -91,7 +91,6 @@ function NoteDialog({ moment, onClose }: { moment: Listed; onClose: () => void }
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               maxLength={NOTE_MAX}
               autoComplete="off"

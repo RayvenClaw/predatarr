@@ -78,10 +78,6 @@ function Action({
   const [open, setOpen] = useState<"language" | "ignore" | null>(null);
   const action = useItemAction();
   const first = t.item_ids[0] ?? 0;
-  const done = (note: string) => {
-    void qc.invalidateQueries({ queryKey: ["stuck"] });
-    onNote(note);
-  };
   const ignoreSeries = useMutation({
     mutationFn: (o: { reason?: string; until?: number }) =>
       unwrap(
@@ -105,13 +101,13 @@ function Action({
           <Button
             size="sm"
             busy={busy}
-            aria-label={`Try ${t.title} again`}
+            aria-label={`Try again: ${t.title}`}
             onClick={() =>
               action.mutate(
                 { action: "reset", ids: t.item_ids },
                 {
                   onSuccess: (n) =>
-                    done(`${plural(n, "item")} of ${t.title} will be searched again.`),
+                    onNote(`${plural(n, "item")} of ${t.title} will be searched again.`),
                 },
               )
             }
@@ -138,7 +134,7 @@ function Action({
               season={series(t) && t.seasons.length === 1 ? t.seasons[0] : undefined}
               onClose={(note) => {
                 setOpen(null);
-                if (note) done(`${t.title}: ${note}`);
+                if (note) onNote(`${t.title}: ${note}`);
               }}
             />
           )}
@@ -166,7 +162,7 @@ function Action({
               onConfirm={(options) => {
                 const onSuccess = () => {
                   setOpen(null);
-                  done(`${t.title} is ignored.`);
+                  onNote(`${t.title} is ignored.`);
                 };
                 if (series(t)) ignoreSeries.mutate(options, { onSuccess });
                 else action.mutate({ action: "ignore", ids: t.item_ids, options }, { onSuccess });
@@ -188,11 +184,11 @@ function Action({
           <Button
             size="sm"
             busy={busy}
-            aria-label={`Hunt ${t.title}`}
+            aria-label={`Hunt now: ${t.title}`}
             onClick={() =>
               action.mutate(
                 { action: "hunt", ids: t.item_ids },
-                { onSuccess: () => done(`Hunt queued for ${t.title}.`) },
+                { onSuccess: () => onNote(`Hunt queued for ${t.title}.`) },
               )
             }
           >

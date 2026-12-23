@@ -69,7 +69,8 @@
 
 .settingsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  /* The longest label on one line: on two it pushes its field below the one beside it. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
   gap: var(--sp-4);
   align-items: start;
 }

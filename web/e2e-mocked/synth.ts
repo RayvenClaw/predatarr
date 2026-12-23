@@ -24,6 +24,11 @@ let hard = false;
 export function hardStrings(on: boolean) {
   hard = on;
 }
+let counts: number | null = null;
+/** From here on, every number that is no id, time or size is `n`: with 1, its words must be singular. */
+export function countsAre(n: number | null) {
+  counts = n;
+}
 const UNBROKEN =
   "Ein.Sehr.Langer_Filmtitel.2026.German.DL.2160p.UHD.BluRay.x265-ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -117,11 +122,12 @@ export function synth(
   }
   if (t === "integer" || t === "number") {
     if (/_at$|^ts$|_until$|_from$|^until$|^since$/.test(name)) return NOW - 3600 * (i + 1);
-    if (/count|total|n$/.test(name)) return 3 + i;
-    if (/bytes|size/.test(name)) return 1_500_000_000 + i * 700_000_000;
-    if (/percent|progress/.test(name)) return 40 + i * 20;
     if (name === "parent_id") return null;
     if (/^id$|_id$/.test(name)) return 1 + (i % 2);
+    if (/bytes|size/.test(name)) return 1_500_000_000 + i * 700_000_000;
+    if (counts !== null) return counts;
+    if (/count|total|n$/.test(name)) return 3 + i;
+    if (/percent|progress/.test(name)) return 40 + i * 20;
     return 5 + i;
   }
   if (t === "boolean") return i % 2 === 0;

@@ -276,7 +276,6 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               maxLength={NAME_MAX * 2}
               placeholder="VPN gateway"

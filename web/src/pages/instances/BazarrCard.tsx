@@ -170,7 +170,6 @@ function BazarrForm({
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               type="url"
               inputMode="url"

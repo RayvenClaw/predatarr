@@ -396,6 +396,22 @@ textarea:focus-visible {
   }
 }
 
+/* One size of tick box and radio button; the browser's own is 13px, and both stood side by side. */
+:where(input[type="checkbox"], input[type="radio"]) {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+/* A contrast theme drops backgrounds and draws every clear border, so all tabs of a row looked
+ * chosen and no page current. */
+@media (forced-colors: active) {
+  :is(a[aria-current], [aria-selected="true"], [aria-pressed="true"]):not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
 /* Links that are flex items of a page (crumbs, "Open item", card links) are 20px tall; a finger needs
  * 24px at the least (WCAG 2.5.8) and hits 32px far more surely. Inline links inside a sentence
  * ignore min-height, so only these grow. */
@@ -427,18 +443,16 @@ textarea:focus-visible {
   }
 }
 
-/* A name without a space to break at (a release, a path, an address) makes its box as wide as itself,
-   and a page wider than the phone can be zoomed out to a strip beside empty space. `anywhere`, unlike
-   `break-word`, also lets a grid or flex column get narrower than the name. A table keeps its
-   columns' words whole: it scrolls in its own box. */
-@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
-  body {
-    overflow-wrap: anywhere;
-  }
+/* A name without a space to break at (a release, a path, an address) makes its box as wide as itself:
+   a card or the whole page grew wider than its screen, and a phone could zoom such a page out to a
+   strip beside empty space. `anywhere`, unlike `break-word`, also lets a grid or flex column get
+   narrower than the name. A table keeps its columns' words whole: it scrolls in its own box. */
+body {
+  overflow-wrap: anywhere;
+}
 
-  table {
-    overflow-wrap: break-word;
-  }
+table {
+  overflow-wrap: break-word;
 }
 
 /* A row that scrolls sideways fades out on the side with more (trackScrollCue in ui.tsx). */

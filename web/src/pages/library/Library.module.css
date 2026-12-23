@@ -289,7 +289,8 @@
   min-width: 0;
 }
 
-@media (max-width: 1023px) {
+/* Below this the episodes beside the details had less room than their columns need, and were cut. */
+@media (max-width: 1279px) {
   .detailGrid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -375,8 +376,10 @@
   font-size: var(--fs-sm);
 }
 
-.episodes td {
-  vertical-align: top;
+/* The words of a row on one line with those in its chips and choices. */
+.episodes td,
+.dubs tbody tr > * {
+  vertical-align: baseline;
 }
 
 .num {
@@ -401,6 +404,12 @@
 
 .episodeToggle:hover {
   text-decoration: underline;
+}
+
+@media (pointer: coarse) {
+  .episodeToggle {
+    min-height: 2.5rem;
+  }
 }
 
 .fileRow td {
@@ -455,10 +464,15 @@
   overflow: hidden;
 }
 
-/* A phone keeps number, title, file and finding; the rest is in the file's details. */
-@media (max-width: 639px) {
+/* A phone, and an upright tablet beside the sidebar, keep number, title, file and finding; the rest
+   is in the file's details. */
+@media (max-width: 639px), (min-width: 768px) and (max-width: 879px) {
   .season table.episodes {
     min-width: 0;
+  }
+
+  .season .episodes :is(th, td) {
+    padding-inline: var(--sp-2);
   }
 
   .episodes th:nth-child(3),
@@ -472,17 +486,18 @@
 .dubLanguages {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: var(--sp-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* The choice that wraps under its language stays nearer to it than to the next one. */
 .dubLanguages li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-2);
+  gap: var(--sp-1) var(--sp-2);
 }
 
 /* A row's small control, as wide as its text, not the whole column at form height. */

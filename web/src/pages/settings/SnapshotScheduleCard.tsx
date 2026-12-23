@@ -328,10 +328,9 @@ function Snapshots({ data }: { data: Out }) {
       </div>
       <ErrorText error={take.error} />
       {data.snapshots.length === 0 ? (
-        <p className={ui.hint}>No snapshot has been written yet.</p>
+        <p className={cx(ui.hint, s.below)}>No snapshot has been written yet.</p>
       ) : (
-        // Parted from the button row above, which otherwise touched its header.
-        <div className={cx(ui.tableWrap, s.snapshotList)}>
+        <div className={cx(ui.tableWrap, s.below)}>
           <Table aria-label="Snapshots">
             <thead>
               <tr>

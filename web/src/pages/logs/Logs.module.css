@@ -55,6 +55,11 @@
   contain-intrinsic-size: auto 1.6rem;
 }
 
+/* The last ones always, far from the view or not: a log starts at its end, and has to find it. */
+.line:nth-last-child(-n + 100) {
+  content-visibility: visible;
+}
+
 @media (hover: hover) {
   .line:hover {
     background: var(--surface-hover);

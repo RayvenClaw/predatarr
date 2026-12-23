@@ -194,8 +194,10 @@ function Viewer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Alt and an arrow is the browser's Back and Forward.
+      // Alt and an arrow is the browser's Back and Forward; in the search and its filters above, an
+      // arrow moves the cursor or the choice.
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.target instanceof Element && e.target.matches("input, select")) return;
       if (e.key === "ArrowLeft") setAt((at - 1 + count) % count);
       if (e.key === "ArrowRight") setAt((at + 1) % count);
     };

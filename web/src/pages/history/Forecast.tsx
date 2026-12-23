@@ -92,7 +92,7 @@ function limitNote(f: InstanceForecast) {
     case "daily_upgrade_cap":
       return "It counts real upgrades, so what it allows depends on how many searches grab.";
     default:
-      return `${n(Math.round(f.estimate.searches_per_day))} searches a day allowed, ${n(Math.round(f.recent_per_day))} a day lately.`;
+      return `${plural(Math.round(f.estimate.searches_per_day), "search", "searches")} a day allowed, ${n(Math.round(f.recent_per_day))} a day lately.`;
   }
 }
 

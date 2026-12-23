@@ -81,7 +81,7 @@ export function AudioLanguageDialog({
       <form id={`${id}-form`} onSubmit={submit} noValidate>
         <Field label="The untagged audio is">
           {(p) => (
-            <Select {...p} data-autofocus value={pick} onChange={(e) => setPick(e.target.value)}>
+            <Select {...p} value={pick} onChange={(e) => setPick(e.target.value)}>
               <option value="">Choose…</option>
               {(langs.data ?? []).map((l) => (
                 <option key={l.code} value={l.code}>

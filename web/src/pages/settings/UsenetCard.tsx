@@ -114,7 +114,7 @@ function errorsOf(d: Draft, editing: Provider | undefined) {
         : !editing && !d.password
           ? "Enter the account password."
           : moved && !d.password
-            ? "Enter the password again: the server, user name or certificate changed."
+            ? "Enter the password again: the server, username or certificate changed."
             : undefined,
     connections: intIn(d.connections, 1, 100) === undefined ? wholeText(1, 100) : undefined,
     accountEnd: accountEndError(d.accountEnd),
@@ -237,7 +237,6 @@ function ProviderModal({
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               maxLength={NAME_MAX * 2}
               placeholder="Main"
@@ -273,7 +272,7 @@ function ProviderModal({
             )}
           </Field>
         </div>
-        <Field label="User name" error={show("username")}>
+        <Field label="Username" error={show("username")}>
           {(p) => (
             <input
               {...p}
@@ -290,7 +289,7 @@ function ProviderModal({
           label="Password"
           hint={
             editing?.has_password
-              ? "A password is stored. Leave this empty to keep it. Changing the server, user name or certificate needs it again."
+              ? "A password is stored. Leave this empty to keep it. Changing the server, username or certificate needs it again."
               : "Stored encrypted. It is never shown again."
           }
           error={serverError?.field === "password" ? serverError.text : show("password")}

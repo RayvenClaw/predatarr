@@ -169,7 +169,7 @@ function ClientForm({
         </Field>
         <Checkbox label="Use this client" checked={enabled} onChange={setEnabled} />
         <fieldset className={ui.fieldset}>
-          <legend>Indexers it may use (none ticked: all enabled ones)</legend>
+          <legend>Indexers it may use (none ticked: all)</legend>
           {was.deleted > 0 && (
             <p className={ui.hint}>
               {was.live.length === 0
@@ -338,8 +338,8 @@ function ClientRow({
               </span>
             </span>
             <span className={ui.hint}>
-              {formatCount(c.requests_per_minute)} requests a minute
-              {c.min_seeders > 0 ? ` · at least ${c.min_seeders} seeders` : ""}
+              {plural(c.requests_per_minute, "request")} a minute
+              {c.min_seeders > 0 ? ` · at least ${plural(c.min_seeders, "seeder")}` : ""}
               {" · "}
               {formatCount(c.grabs_today)}
               {c.grabs_per_day ? ` of ${formatCount(c.grabs_per_day)}` : ""} downloads today

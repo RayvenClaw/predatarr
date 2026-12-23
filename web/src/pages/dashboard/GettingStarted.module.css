@@ -129,6 +129,8 @@
 }
 
 .waitCount {
+  /* A number stays in one piece beside a sentence that wants the room. */
+  white-space: nowrap;
   font-size: var(--fs-2xl);
   font-weight: 700;
   font-variant-numeric: tabular-nums;

@@ -795,7 +795,7 @@ describe("replacing an entry whose articles are gone", () => {
       await screen.findByRole("button", { name: `Find a replacement for ${lost().name}` }),
     );
     const dialog = await screen.findByRole("dialog");
-    await user.click(await within(dialog).findByRole("button", { name: "Use B.Copy" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Use this: B.Copy" }));
     expect(await within(dialog).findByText(/Replaced/)).toBeTruthy();
     expect(api.find("POST", "/nzb-library/1/replace")[0]?.body).toEqual({ search, row: 7 });
     expect(api.find("POST", "/nzb-library/1/replacement-search")).toHaveLength(1);

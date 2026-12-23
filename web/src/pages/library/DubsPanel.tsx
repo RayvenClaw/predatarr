@@ -36,7 +36,7 @@ function ScopeRow({
   return (
     <tr>
       <th scope="row">{label}</th>
-      <td>
+      <td className={ui.cellLong}>
         <ul className={s.dubLanguages}>
           {scope.languages.map((l) => (
             <li key={l.lang} title={l.release ?? undefined}>
@@ -108,29 +108,28 @@ export function DubsPanel({ id }: { id: number }) {
         release in it{report.mode === "log" ? ". This only warns for now" : ""}. One release ends
         that.
       </p>
-      <div className={ui.tableWrap}>
-        <Table aria-label="Audio languages by part">
-          <thead>
-            <tr>
-              <th scope="col">Part</th>
-              <th scope="col">Languages</th>
-              <th scope="col">Searches</th>
-            </tr>
-          </thead>
-          <tbody>
-            {scopes.map((scope) => (
-              <ScopeRow
-                key={scope.season}
-                scope={scope}
-                busy={set.isPending}
-                onMark={(lang, available) =>
-                  set.mutate({ season: scope.season < 0 ? null : scope.season, lang, available })
-                }
-              />
-            ))}
-          </tbody>
-        </Table>
-      </div>
+      {/* Without the box of a wide table: three short columns fit beside the details. */}
+      <Table aria-label="Audio languages by part" className={s.dubs}>
+        <thead>
+          <tr>
+            <th scope="col">Part</th>
+            <th scope="col">Languages</th>
+            <th scope="col">Searches</th>
+          </tr>
+        </thead>
+        <tbody>
+          {scopes.map((scope) => (
+            <ScopeRow
+              key={scope.season}
+              scope={scope}
+              busy={set.isPending}
+              onMark={(lang, available) =>
+                set.mutate({ season: scope.season < 0 ? null : scope.season, lang, available })
+              }
+            />
+          ))}
+        </tbody>
+      </Table>
       {set.error ? <ErrorText error={set.error} /> : null}
     </Card>
   );

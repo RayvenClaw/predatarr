@@ -80,6 +80,8 @@ export function AddDialog({
       profiles.find((q) => q.id === preset?.quality_profile_id) ??
       profiles[0]
     )?.id ?? 0;
+  // A list with nothing to choose: still on its way, not to be had, or empty in the *arr itself.
+  const empty = options.isPending ? "Loading…" : options.isError ? "Not known" : "None there yet";
   const tags = preset?.tags ?? [];
   const done = add.data;
   const where = title.instances.find((i) => i.instance_id === instanceId)?.name ?? "";
@@ -176,8 +178,8 @@ export function AddDialog({
           <Field label="Root folder">
             {(p) => (
               <Select {...p} value={rootFolder} onChange={(e) => setRoot(e.target.value)}>
-                {options.data?.root_folders.length ? null : <option value="">Loading…</option>}
-                {options.data?.root_folders.map((r) => (
+                {roots.length === 0 && <option value="">{empty}</option>}
+                {roots.map((r) => (
                   <option key={r} value={r}>
                     {r}
                   </option>
@@ -192,8 +194,8 @@ export function AddDialog({
                 value={profileId || ""}
                 onChange={(e) => setProfile(Number(e.target.value))}
               >
-                {options.data?.quality_profiles.length ? null : <option value="">Loading…</option>}
-                {options.data?.quality_profiles.map((q) => (
+                {profiles.length === 0 && <option value="">{empty}</option>}
+                {profiles.map((q) => (
                   <option key={q.id} value={q.id}>
                     {q.name}
                   </option>

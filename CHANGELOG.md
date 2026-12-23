@@ -127,6 +127,27 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- The log follows its end again. On a phone it stopped by itself as soon as the page opened, on a desktop
+  after the first line longer than its row; "Kept across restarts" did not open at its newest line.
+- No column is cut between a tablet and a wide screen: Findings gives up its last columns one by one and
+  the download queue becomes cards where they hid what did not fit, a title's page puts its details under
+  the episodes in a smaller window, and the NZB library keeps room for the names. "Last searched" shows
+  "14 minutes ago" whole at every width.
+- Fields side by side stand on one line whatever their labels, and the target editor's have one width: its
+  second column was so narrow on a wide screen that the choices in it were cut.
+- "What uses the space" (Settings → Data and backups) shares its width between its columns. The last one ran
+  a word or two to a line, and on a phone the table stuck out of its card.
+- A name without a space breaks across lines on every screen, not on a phone alone. It made the dashboard, an
+  instance's page and a title's page wider than their window.
+- Why stuck follows a hunt, an action and a sync at once, instead of showing old reasons until it was opened
+  again.
+- A dialog opens with the cursor in its first field, and the second step of two-factor sign-in in the code's.
+  The arrow keys in the search of "Search all NZBs" move its cursor, not the picture shown.
+- Add a title: Back and Forward bring the search back into the box with its results, and an instance without
+  a root folder or quality profile says so instead of "Loading…".
+- The audit log names what was done to the NZB library in words, and one of a thing is singular everywhere.
+- Tick boxes and radio buttons have one size. A Windows contrast theme shows which tab and page is open.
+- Voice control finds "Run now", "Try again", "Hunt now", "Allow again" and "Use this" by the words on them.
 - Adding or renaming a user takes the whole name: the field stopped at 64 characters, though names may
   have 256. The dialog has a ✕ and asks before typed input is lost.
 - The rows of a manual search no longer show through the table's headings while it scrolls, and the

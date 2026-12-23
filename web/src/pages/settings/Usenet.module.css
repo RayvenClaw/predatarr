@@ -79,7 +79,8 @@
 
 .limitFields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  /* As wide as the longest label: on two lines it pushed its field below the others of the row. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: var(--sp-3) var(--sp-4);
   align-items: start;
 }

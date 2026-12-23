@@ -120,6 +120,15 @@ export function AddTitlePage() {
   const kind = kindOf(params.get("kind"));
   const [text, setText] = useState(term);
   const [chosen, setChosen] = useState<LookupKind>(kind);
+  // Back, Forward and the page's own link in the menu change the address: the box follows it, or it
+  // named another search than the one shown.
+  const address = `${kind} ${term}`;
+  const [shown, setShown] = useState(address);
+  if (shown !== address) {
+    setShown(address);
+    setText(term);
+    setChosen(kind);
+  }
   const [adding, setAdding] = useState<LookupTitle | null>(null);
   const instances = useInstances();
   const found = useLookup(term, kind);
@@ -152,7 +161,6 @@ export function AddTitlePage() {
             maxLength={TERM_MAX}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            data-autofocus
           />
         </label>
         <Select

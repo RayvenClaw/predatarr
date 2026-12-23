@@ -156,7 +156,7 @@ function EpisodeRow({
   ) : e.monitored ? (
     <span className={s.missingText}>Missing</span>
   ) : (
-    <span className={s.muted}>Not on disk</span>
+    <span className={s.muted}>No&nbsp;file</span>
   );
   return (
     <>

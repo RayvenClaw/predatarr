@@ -1301,8 +1301,12 @@ describe("discovery page", () => {
     await waitFor(() => expect((newRule as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(newRule);
     const dialog = await screen.findByRole("dialog", { name: "New discovery rule" });
+    // The choice is short enough for its field; whose sequels it means stands under it.
+    expect(within(dialog).getByRole("option", { name: "Only yours" })).toBeTruthy();
+    expect(within(dialog).getByText(/^Yours: of shows in Sonarr, whatever/)).toBeTruthy();
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Anime films" } });
     fireEvent.click(within(dialog).getByLabelText(/Anime films/));
+    expect(within(dialog).getByText(/^Yours: of shows in Sonarr or movies in Radarr/)).toBeTruthy();
     // Radarr's own folders and settings; no show formats or season options.
     await within(dialog).findByRole("option", { name: "/movies/anime" });
     expect(within(dialog).getByRole("group", { name: "Radarr" })).toBeTruthy();

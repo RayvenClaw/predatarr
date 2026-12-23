@@ -355,6 +355,13 @@ fn kept(days: Option<i64>) -> String {
     }
 }
 
+/// 100000 → "100,000", as the GUI writes its own numbers.
+fn count_text(n: i64) -> String {
+    let digits = n.to_string();
+    let groups: Vec<_> = digits.as_bytes().rchunks(3).rev().map(String::from_utf8_lossy).collect();
+    groups.join(",")
+}
+
 fn size_text(bytes: i64) -> String {
     const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
     if bytes < 1024 {
@@ -444,7 +451,7 @@ pub async fn report(db: &SqlitePool, data_dir: &Path) -> Result<Storage, sqlx::E
         limit: format!(
             "{} of pictures, and pictures of at most {} releases.",
             size_text(crate::http::search_images::CACHE_CAP),
-            crate::db::search_images::MAX_SETS
+            count_text(crate::db::search_images::MAX_SETS)
         ),
         when_full: "The pictures of the oldest releases are deleted until it fits; the release just stored is kept \
             even if it alone is over. Their pictures are fetched again the next time you ask for them."
@@ -499,7 +506,7 @@ pub async fn report(db: &SqlitePool, data_dir: &Path) -> Result<Storage, sqlx::E
         limit_rows: None,
         limit: format!("Keeps {keep}, the newest always. Set in Scheduled snapshots."),
         when_full: "The newest copy is as large as the database; older ones leave out the NZBs kept from \
-            manual searches, usually its largest part. When the disk has no room for the next copy it fails with \"the disk is full\", you are notified, and the copies \
+            manual searches, usually its largest part. When the disk has no room for the next copy it fails with “the disk is full”, you are notified, and the copies \
             already there stay."
             .to_owned(),
     });
@@ -553,7 +560,7 @@ pub async fn report(db: &SqlitePool, data_dir: &Path) -> Result<Storage, sqlx::E
         reusable_bytes,
         total_bytes,
         when_disk_full: format!(
-            "predatarr reports \"disk low\" as a problem, and notifies you, once free space is under {} or under \
+            "predatarr reports “disk low” as a problem, and notifies you, once free space is under {} or under \
              the database's own size. If the volume runs out, every write fails with an error: settings do not \
              save, syncs and hunts stop recording, new copies and covers fail. Reading keeps working and nothing \
              stored is lost. Free space (or enlarge the volume) and predatarr carries on by itself.",
@@ -585,7 +592,7 @@ fn describe(
         limit_bytes: None,
         limit_rows: None,
         limit: "No limit of its own.".to_owned(),
-        when_full: "Nothing is deleted. It only stops growing when the whole volume is full (see below).".to_owned(),
+        when_full: "Nothing is deleted. It only stops growing when the whole volume is full.".to_owned(),
     };
     match g.id {
         "indexer_cache" => {
@@ -614,10 +621,10 @@ fn describe(
             p.limit_rows = Some(crate::db::nzb_library::MAX_ENTRIES);
             p.limit = format!(
                 "{} saved NZBs and {} folders; one NZB is at most 32 MB.",
-                crate::db::nzb_library::MAX_ENTRIES,
-                crate::db::nzb_library::MAX_FOLDERS
+                count_text(crate::db::nzb_library::MAX_ENTRIES),
+                count_text(crate::db::nzb_library::MAX_FOLDERS)
             );
-            p.when_full = "Saving another NZB is refused (\"The NZB library is full\") until you delete entries. \
+            p.when_full = "Saving another NZB is refused (“The NZB library is full”) until you delete entries. \
                 Everything saved keeps working."
                 .to_owned();
         }
@@ -626,9 +633,9 @@ fn describe(
             p.limit = format!(
                 "Requests to indexers: {}, at most {} of them. *arr requests: {}, at most {}. Daily and hourly counts: {}. Set in Data retention.",
                 kept(r.request_log_days),
-                REQUEST_KEEP_ROWS,
+                count_text(REQUEST_KEEP_ROWS),
                 kept(r.arr_request_days),
-                ARR_REQUEST_KEEP_ROWS,
+                count_text(ARR_REQUEST_KEEP_ROWS),
                 kept(r.indexer_stats_days)
             );
             p.when_full = "The oldest requests are deleted, whatever their age, so the log never holds more than \
@@ -642,7 +649,7 @@ fn describe(
                 kept(r.indexer_stats_days),
                 kept(r.filter_stats_days),
                 365,
-                CLAIM_KEEP_ROWS
+                count_text(CLAIM_KEEP_ROWS)
             );
             p.when_full = "The oldest days are deleted; the History page then shows a shorter past. Set in Data \
                 retention."
@@ -666,7 +673,11 @@ fn describe(
         }
         "logs" => {
             p.limit_rows = Some(LOG_ROWS);
-            p.limit = format!("{}, at most {LOG_ROWS} entries. Set in Data retention.", kept(r.log_days));
+            p.limit = format!(
+                "Entries are {}, at most {} of them. Set in Data retention.",
+                kept(r.log_days),
+                count_text(LOG_ROWS)
+            );
             p.when_full = "The oldest entries are deleted; recent warnings and errors stay.".to_owned();
         }
         "audit" => {
@@ -691,6 +702,29 @@ mod tests {
         assert_eq!(size_text(1 << 30), "1 GB");
         assert_eq!(size_text(2 << 30), "2 GB");
         assert_eq!(size_text(1536), "1.5 KB");
+    }
+
+    #[test]
+    fn counts_read_like_the_rest_of_the_app() {
+        assert_eq!(count_text(0), "0");
+        assert_eq!(count_text(999), "999");
+        assert_eq!(count_text(3_000), "3,000");
+        assert_eq!(count_text(100_000), "100,000");
+        assert_eq!(count_text(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn every_text_is_a_sentence_with_its_numbers_grouped() {
+        let days = Retention::default();
+        for g in GROUPS {
+            let p = describe(g, 1, Some(1), &days, None, 0);
+            for text in [&p.limit, &p.when_full] {
+                assert!(text.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()), "{}: {text}", p.id);
+                assert!(text.ends_with('.'), "{}: {text}", p.id);
+                let longest = text.split(|c: char| !c.is_ascii_digit()).map(str::len).max().unwrap_or(0);
+                assert!(longest < 5, "{}: {text}", p.id);
+            }
+        }
     }
 
     #[test]

@@ -187,7 +187,6 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               maxLength={NAME_MAX * 2}
               placeholder="SABnzbd"
@@ -238,7 +237,7 @@ function ClientModal({ editing, onClose }: { editing: Client | undefined; onClos
           onChange={(allowHttp) => set({ allowHttp })}
         />
         {!sab && (
-          <Field label="User name" hint="NZBGet's ControlUsername.">
+          <Field label="Username" hint="NZBGet's ControlUsername.">
             {(p) => (
               <input
                 {...p}

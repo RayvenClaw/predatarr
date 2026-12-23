@@ -188,6 +188,12 @@ describe("the gallery view", () => {
     expect(within(dialog).getByRole("img").getAttribute("src")).toMatch(/images\/21$/);
     await user.keyboard("{ArrowLeft}{ArrowRight}");
     expect(within(dialog).getByRole("group", { name: "NZB 2 of 2" })).toBeTruthy();
+    // In the search above it, an arrow moves the cursor.
+    const next = document.activeElement as HTMLElement;
+    within(dialog).getByRole("searchbox").focus();
+    await user.keyboard("{ArrowLeft}");
+    expect(within(dialog).getByRole("group", { name: "NZB 2 of 2" })).toBeTruthy();
+    next.focus();
     expect(within(dialog).getByRole("link", { name: "Watch" }).getAttribute("href")).toBe(
       "/watch/library/7",
     );

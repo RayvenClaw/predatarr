@@ -3,7 +3,7 @@
  * statistics page.
  */
 import { Button, Chip, RelTime, ui } from "../../components/ui";
-import { formatCount } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import { useClock } from "../../lib/clock";
 import { INDEXER_ERROR, indexerStatus, retryAt, type Indexer } from "./queries";
 
@@ -74,8 +74,8 @@ export function LimitNote({
       {text && ix.learned_queries_per_day != null && " "}
       {ix.learned_queries_per_day != null && (
         <>
-          Learned limit: {formatCount(ix.learned_queries_per_day)} searches a day (it rate limited
-          below the one set).{" "}
+          Learned limit: {plural(ix.learned_queries_per_day, "search", "searches")} a day (it rate
+          limited below the one set).{" "}
           {onForget && (
             <Button
               variant="ghost"
@@ -118,15 +118,20 @@ export function usageText(
   >,
 ): string {
   // "12 of 100" holds together (no-break spaces): a narrow line left the 100 alone below.
-  const of = (limit: number | null | undefined) =>
-    limit ? `\u00a0of\u00a0${formatCount(limit)}` : "";
+  const count = (n: number, limit: number | null | undefined) =>
+    formatCount(n) + (limit ? `\u00a0of\u00a0${formatCount(limit)}` : "");
   const searches = ix.queries_unit === "day" ? ix.queries_today : ix.queries_used;
   const downloads = ix.grabs_unit === "day" ? ix.grabs_today : ix.grabs_used;
   if (ix.queries_unit === "day" && ix.grabs_unit === "day") {
-    return `Today: ${formatCount(searches)}${of(ix.queries_per_day)} searches · ${formatCount(downloads)}${of(ix.grabs_per_day)} downloads`;
+    // "1 search", but "1 of 100 searches".
+    const one = (n: number, limit: number | null | undefined) => n === 1 && !limit;
+    return (
+      `Today: ${count(searches, ix.queries_per_day)} ${one(searches, ix.queries_per_day) ? "search" : "searches"} · ` +
+      `${count(downloads, ix.grabs_per_day)} ${one(downloads, ix.grabs_per_day) ? "download" : "downloads"}`
+    );
   }
   return (
-    `Searches ${WINDOW[ix.queries_unit] ?? "today"}: ${formatCount(searches)}${of(ix.queries_per_day)} · ` +
-    `downloads ${WINDOW[ix.grabs_unit] ?? "today"}: ${formatCount(downloads)}${of(ix.grabs_per_day)}`
+    `Searches ${WINDOW[ix.queries_unit] ?? "today"}: ${count(searches, ix.queries_per_day)} · ` +
+    `downloads ${WINDOW[ix.grabs_unit] ?? "today"}: ${count(downloads, ix.grabs_per_day)}`
   );
 }

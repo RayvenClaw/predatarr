@@ -2671,6 +2671,10 @@ describe("limit units", () => {
     expect(usageText(base)).toBe(
       "Today: 12\u00a0of\u00a0100 searches · 3\u00a0of\u00a05 downloads",
     );
+    // One download, but one of 100 searches.
+    expect(usageText({ ...base, queries_today: 1, grabs_today: 1, grabs_per_day: null })).toBe(
+      "Today: 1\u00a0of\u00a0100 searches · 1 download",
+    );
     expect(
       usageText({
         ...base,

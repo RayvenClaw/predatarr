@@ -1819,9 +1819,9 @@ describe("downloads page", () => {
     );
   });
 
-  it("numbers the phone cards from 1, as they have no header row", async () => {
+  it("shows cards where the table does not fit, numbered from 1 without a header row", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === PHONE,
+      matches: query === `(max-width: 1279px), ${PHONE}`,
       media: query,
       onchange: null,
       addEventListener: () => {},

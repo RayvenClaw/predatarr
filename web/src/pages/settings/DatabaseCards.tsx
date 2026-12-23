@@ -169,7 +169,7 @@ export function PartsCard() {
       )}
       {d && (
         <div className={ui.tableWrap}>
-          <Table aria-label="What uses the space">
+          <Table aria-label="What uses the space" className={s.parts}>
             <thead>
               <tr>
                 <th scope="col">Data</th>
@@ -197,8 +197,8 @@ function PartRow({ p, total }: { p: Part; total: number }) {
   const setIn = SET_IN[p.id];
   return (
     <tr>
-      <th scope="row" className={s.partName}>
-        <span>{p.label}</span>
+      <th scope="row">
+        {p.label}
         <small className={s.partWhat}>{p.what}</small>
         <Chip tone="neutral">{p.place === "database" ? "In the database" : "Files"}</Chip>
       </th>

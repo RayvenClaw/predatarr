@@ -17,7 +17,7 @@
 /* Name and the target-wide quality settings, side by side where they fit. */
 .general {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--sp-3) var(--sp-4);
   align-items: start;
 }
@@ -341,7 +341,8 @@
   }
 }
 
-@container (max-width: 43rem) {
+/* Columns as wide as the longest choice, "Use the instance's setting". */
+@container (max-width: 47rem) {
   .general {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
@@ -349,7 +350,15 @@
   .general > :first-child {
     grid-column: 1 / -1;
   }
+}
 
+@container (max-width: 32rem) {
+  .general {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 43rem) {
   /* The Require box above its languages instead of beside them. */
   .rule {
     grid-template-columns: minmax(0, 1fr);
@@ -367,12 +376,6 @@
   /* An unchecked box says it on its own; no line of its own for that. */
   .ruleOff {
     display: none;
-  }
-}
-
-@container (max-width: 28rem) {
-  .general {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

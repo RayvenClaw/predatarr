@@ -289,7 +289,7 @@
 
 .editorRow {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--field-min, 12rem)), 1fr));
   gap: var(--sp-3);
 }
 
@@ -298,16 +298,8 @@
 .settings {
   display: grid;
   gap: var(--sp-3);
-}
-
-.radio {
-  display: flex;
-  gap: var(--sp-2);
-  align-items: center;
-}
-
-.radio input {
-  margin: 0;
+  /* The longest label on one line: on two it pushes its field below the one beside it. */
+  --field-min: 15rem;
 }
 
 .checkRow {

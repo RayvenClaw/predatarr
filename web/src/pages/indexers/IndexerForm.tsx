@@ -327,7 +327,6 @@ export function IndexerForm({
                 className={ui.input}
                 maxLength={NAME_MAX}
                 autoComplete="off"
-                data-autofocus
                 value={draft.name}
                 onChange={(e) => set({ name: e.target.value })}
               />

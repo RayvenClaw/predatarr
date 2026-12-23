@@ -433,7 +433,7 @@ function Detail({ i, f, limitDays }: { i: IndexerStats; f: StatsFilters; limitDa
           value={formatShare(i.cache_hits, answers)}
           note={`${formatCount(i.cache_hits)} of ${formatCount(answers)} answers${
             i.stale_served > 0
-              ? `, ${formatCount(i.stale_served)} older copies while it failed`
+              ? `, ${plural(i.stale_served, "older copy", "older copies")} while it failed`
               : ""
           }.`}
         />

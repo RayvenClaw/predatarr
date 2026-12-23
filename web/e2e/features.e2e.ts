@@ -167,7 +167,7 @@ test("the history shows the share of files meeting their target, per instance an
   // The synced library was judged by at least one target: its row carries a share.
   const target = table.getByRole("row", { name: /Target/ }).first();
   await expect(target).toBeVisible();
-  await expect(target).toContainText(/\d+\.\d %/);
+  await expect(target).toContainText(/\d+\.\d%/);
 
   // The running version is marked.
   await expect(page.getByRole("list", { name: "Changes in this period" })).toContainText(

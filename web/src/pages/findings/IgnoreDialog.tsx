@@ -74,7 +74,6 @@ export function IgnoreDialog({
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               type="text"
               maxLength={REASON_MAX}

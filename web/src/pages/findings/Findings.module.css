@@ -93,8 +93,8 @@
 .scroller {
   /* The fixed and minimum widths add up to --row-min, which fits a 1280 px window beside the
      sidebar; anything narrower scrolls sideways. */
-  --cols: 2.5rem minmax(10.5rem, 2.1fr) minmax(5rem, 0.6fr) minmax(8.5rem, 1.9fr) 5rem 7.5rem
-    minmax(6.5rem, 1fr) 7.5rem 6rem;
+  --cols: 2.5rem minmax(10.5rem, 2.1fr) minmax(5rem, 0.6fr) minmax(7.75rem, 1.9fr) 5rem 7.5rem
+    minmax(6.5rem, 1fr) 7.5rem 6.75rem;
   --row-min: 59rem;
 
   flex: 1;
@@ -126,6 +126,29 @@
   }
 
   .col_instance {
+    display: none;
+  }
+}
+
+/* An upright tablet beside the sidebar. */
+@container (max-width: 40.9rem) {
+  .scroller {
+    --cols: 2.5rem minmax(10.5rem, 2.1fr) minmax(9rem, 1.9fr) 5rem minmax(6.5rem, 1fr);
+    --row-min: 33.5rem;
+  }
+
+  .col_subs {
+    display: none;
+  }
+}
+
+@container (max-width: 33.4rem) {
+  .scroller {
+    --cols: 2.5rem minmax(10.5rem, 2.1fr) minmax(9rem, 1.9fr) 5rem;
+    --row-min: 27rem;
+  }
+
+  .col_quality {
     display: none;
   }
 }
@@ -628,6 +651,11 @@
   padding: 0;
   display: grid;
   gap: var(--sp-2);
+}
+
+/* The browser sets a legend 2px in from the fields it heads. */
+.untilSet > legend {
+  padding: 0;
 }
 
 @media (max-width: 639px) {

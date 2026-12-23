@@ -5,8 +5,13 @@
 
 .two {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--field-min, 12rem)), 1fr));
   gap: var(--sp-3);
+}
+
+/* A label too long for that stays on one line, or its field stands below the one beside it. */
+.long {
+  --field-min: 17rem;
 }
 
 /* Four fields two by two: three and one would leave the last alone. */

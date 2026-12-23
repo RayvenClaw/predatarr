@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { LogEntry } from "../../api/queries";
 import { mockApi, type Call } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
+import { stubResizeObserver, watching } from "../../test/resizeObserver";
 import { installEventSource, MockEventSource } from "../../test/mockEventSource";
 import { connectEvents } from "../../lib/events";
 import { levelAtLeast } from "../../lib/format";
@@ -38,10 +39,10 @@ const serve = (server: LogEntry[]) => (c: Call) => {
   };
 };
 
-/** Give the log list the scroll box jsdom lacks: 100 px per line in a 200 px window. */
-function scrollBox(list: HTMLElement) {
+/** Give the log list the scroll box jsdom lacks: `row` px per line in a 200 px window. */
+function scrollBox(list: HTMLElement, row = () => 100) {
   const height = 200;
-  const total = () => list.querySelectorAll("li").length * 100;
+  const total = () => list.querySelectorAll("li").length * row();
   let top = 0;
   Object.defineProperties(list, {
     clientHeight: { configurable: true, get: () => height },
@@ -768,6 +769,35 @@ describe("logs page", () => {
     stop();
   });
 
+  it("finds its end again as lines take their real height, until the reader leaves it", async () => {
+    const observed = stubResizeObserver();
+    mockApi({
+      "GET /logs": { status: 200, body: Array.from({ length: 10 }, (_, i) => line(i + 1)) },
+    });
+    renderLogs();
+    await screen.findByText("line 10");
+    const list = screen.getByRole("log", { name: "Log lines" });
+    let row = 100;
+    const scrollTo = scrollBox(list, () => row);
+    const [sizes] = watching(observed, list);
+    // The lines at the end wrap: they were guessed at one row each.
+    row = 150;
+    sizes?.report(0);
+    expect(list.scrollTop).toBe(1300);
+    fireEvent.scroll(list);
+    expect(screen.getByRole("button", { name: "Pause auto-scroll" })).toBeTruthy();
+
+    // Scrolled up, and the lines above grow in the same frame, before the page renders again.
+    act(() => {
+      scrollTo(300);
+      row = 200;
+      sizes?.report(0);
+    });
+    expect(list.scrollTop).toBe(300);
+    expect(screen.getByRole("button", { name: "Resume auto-scroll" })).toBeTruthy();
+    expect(watching(observed, list)).toHaveLength(0);
+  });
+
   it("shows the next line after Clear view, also when paused before", async () => {
     installEventSource();
     mockApi({ "GET /logs": { status: 200, body: [line(1), line(2)] } });
@@ -999,6 +1029,27 @@ describe("kept log lines", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Live" }));
     expect(await screen.findByText("line 1")).toBeTruthy();
+  });
+
+  it("starts the kept lines at their end, and those of another search too", async () => {
+    const observed = stubResizeObserver();
+    mockApi({ "GET /logs/stored": kept(10) });
+    renderLogs("/logs?source=stored");
+    await screen.findByText("kept 10");
+    const list = screen.getByRole("log", { name: "Log lines" });
+    const scrollTo = scrollBox(list);
+    watching(observed, list)[0]?.report(0);
+    expect(list.scrollTop).toBe(800);
+    scrollTo(100);
+    expect(watching(observed, list)).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Level"), { target: { value: "error" } });
+    await waitFor(() => expect(currentLocation()).toContain("level=error"));
+    await screen.findByText("kept 10");
+    const next = screen.getByRole("log", { name: "Log lines" });
+    scrollBox(next);
+    watching(observed, next)[0]?.report(0);
+    expect(next.scrollTop).toBe(800);
   });
 
   it("asks for errors alone and says when nothing is kept", async () => {

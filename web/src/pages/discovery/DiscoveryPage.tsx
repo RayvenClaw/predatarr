@@ -19,7 +19,7 @@ import {
   ui,
   Table,
 } from "../../components/ui";
-import { formatCount, label, NO_VALUE } from "../../lib/format";
+import { formatCount, label, NO_VALUE, plural } from "../../lib/format";
 import {
   CATALOGS,
   FORMAT_LABEL,
@@ -303,7 +303,8 @@ function SourcesCard() {
         <ul className={cx(ui.list, s.idLists)} aria-label="ID lists">
           {st.lists.map((l) => (
             <li key={l.name} className={ui.hint}>
-              {l.name}: {formatCount(l.entries)} entries, fetched <RelTime at={l.fetched_at} />{" "}
+              {l.name}: {plural(l.entries, "entry", "entries")}, fetched{" "}
+              <RelTime at={l.fetched_at} />{" "}
               {l.stale && <Chip tone="warn">Unchanged for 30+ days</Chip>}
             </li>
           ))}

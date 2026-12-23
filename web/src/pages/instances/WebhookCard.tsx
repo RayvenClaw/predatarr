@@ -126,7 +126,7 @@ export function WebhookCard({ inst }: { inst: Instance }) {
   // The server keeps an address it gets none for, as index sync shares it: blank saves nothing.
   if (!draft && data?.address) addressError = "Enter the address.";
   else if (draft && !/^https?:\/\/[^\s/?#@]+/i.test(draft))
-    addressError = "Enter a URL starting with http:// or https://, without a user name.";
+    addressError = "Enter a URL starting with http:// or https://, without a username.";
   else if (draft.length > URL_MAX) addressError = `At most ${URL_MAX} characters.`;
   const changed = address !== null && draft !== (data?.address ?? "");
 

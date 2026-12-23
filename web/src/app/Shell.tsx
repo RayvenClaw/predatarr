@@ -150,7 +150,9 @@ function PinnedViews({ onNavigate }: { onNavigate?: () => void }) {
               onClick={onNavigate}
             >
               <Icon name="bookmark" />
-              <span className={s.viewName}>{v.name}</span>
+              <span className={s.viewName} title={v.name}>
+                {v.name}
+              </span>
             </Link>
           </li>
         );

@@ -207,7 +207,6 @@ function RenameDialog({ passkey, onClose }: { passkey: Passkey; onClose: () => v
           {(p) => (
             <input
               {...p}
-              data-autofocus
               className={ui.input}
               required
               maxLength={NAME_MAX}

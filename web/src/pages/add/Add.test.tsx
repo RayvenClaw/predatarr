@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useNavigate } from "react-router";
 import { describe, expect, it } from "vitest";
 import { instance } from "../../test/fixtures";
 import { apiError, mockApi } from "../../test/mockApi";
@@ -58,6 +59,11 @@ function server(results: LookupTitle[], extra: Parameters<typeof mockApi>[0] = {
 
 const open = (path = "/add") => renderPage(<AddTitlePage />, { path, route: "/add" });
 
+function Back() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate(-1)}>Back</button>;
+}
+
 describe("Add a title", () => {
   it("builds the manual search for a title from its id", () => {
     expect(releasesLink(MATRIX)).toBe(
@@ -100,6 +106,43 @@ describe("Add a title", () => {
     expect(within(show).getByRole("link", { name: "Find releases" }).getAttribute("href")).toMatch(
       /^\/indexers\/search\?q=Matrix%3A\+The\+Series\+%7BTvdbId%3A81189%7D&kind=tv$/,
     );
+  });
+
+  it("names the search shown again after Back", async () => {
+    server([MATRIX]);
+    renderPage(
+      <>
+        <Back />
+        <AddTitlePage />
+      </>,
+      { path: "/add?q=matrix&kind=movie", route: "/add" },
+    );
+    const box = await screen.findByRole<HTMLInputElement>("searchbox", { name: "Title" });
+    const kind = screen.getByRole<HTMLSelectElement>("combobox", { name: "Look for" });
+    fireEvent.change(box, { target: { value: "dark" } });
+    fireEvent.change(kind, { target: { value: "series" } });
+    fireEvent.submit(screen.getByRole("search", { name: "Find a title" }));
+    await waitFor(() => expect(currentLocation()).toBe("/add?q=dark&kind=series"));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(currentLocation()).toBe("/add?q=matrix&kind=movie"));
+    expect([box.value, kind.value]).toEqual(["matrix", "movie"]);
+  });
+
+  it("says that an instance has no folder or profile, instead of loading for ever", async () => {
+    server([MATRIX], {
+      "GET /discovery/radarr/{id}/options": {
+        status: 200,
+        body: { root_folders: [], quality_profiles: [], tags: [] },
+      },
+    });
+    open("/add?q=matrix");
+    fireEvent.click(await screen.findByRole("button", { name: "Add…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add The Matrix" });
+    for (const list of ["Root folder", "Quality profile"]) {
+      await waitFor(() =>
+        expect(within(dialog).getByLabelText(list).textContent).toBe("None there yet"),
+      );
+    }
   });
 
   it("adds a film to the chosen folder and profile and starts the search", async () => {

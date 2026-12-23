@@ -3,15 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Menu, MenuItem } from "../../components/Menu";
 import { Segmented } from "../../components/RangePicker";
 import { SearchBox } from "../../components/SearchBox";
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useReducer,
-  useRef,
-  useState,
-  type UIEvent,
-} from "react";
+import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, unwrap } from "../../api/client";
 import { loadMore, type LogEntry } from "../../api/queries";
@@ -269,6 +261,42 @@ const LogLine = memo(function LogLine({ e, today }: { e: LogEntry; today: string
   );
 });
 
+/**
+ * Holds a list of lines at its end while `on`. A line takes its real height only near the view
+ * (content-visibility), which moves the end, as a turned phone does: it is sought again whenever a
+ * height changes. The second answer is for the list's scroll event: whether it stays held there.
+ */
+function useEnd(on: boolean, lines: unknown) {
+  const ref = useRef<HTMLDivElement>(null);
+  /** Where the held list was last seen; null once the reader has left its end. */
+  const held = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!on || !el) return;
+    const seek = () => {
+      el.scrollTop = el.scrollHeight;
+      held.current = el.scrollTop;
+    };
+    seek();
+    const sizes = new ResizeObserver(() => {
+      if (held.current !== null) seek();
+    });
+    for (const box of [el, ...el.children]) sizes.observe(box);
+    return () => sizes.disconnect();
+  }, [on, lines]);
+  const stays = () => {
+    const el = ref.current;
+    if (!el) return false;
+    const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK;
+    // A line that grows moves the end away from the list; only a reader moves the list up from it.
+    // Noted here, not with the next render: lines growing meanwhile would pull the reader back.
+    const left = !atEnd && (held.current === null || el.scrollTop < held.current);
+    held.current = left ? null : el.scrollTop;
+    return !left;
+  };
+  return [ref, stays] as const;
+}
+
 function parseLevel(v: string | null): Level {
   return LOG_LEVELS.find((l) => l === v) ?? "info";
 }
@@ -377,7 +405,6 @@ function StoredLogs() {
     <Button onClick={() => setParam("q", "", "")}>Clear search</Button>
   ) : undefined;
   const min = storedLevel(level);
-  const listRef = useRef<HTMLDivElement>(null);
   const list = useInfiniteQuery({
     queryKey: ["logs", "stored", min, q],
     queryFn: ({ pageParam, signal }) =>
@@ -400,12 +427,11 @@ function StoredLogs() {
   });
   const pages = list.data?.pages ?? [];
   const lines = [...pages].reverse().flat();
-  // The newest lines are what one comes for: start at the bottom, as the live view does.
-  const first = pages.length === 1;
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    if (first && el) el.scrollTop = el.scrollHeight;
-  }, [first, list.data]);
+  // The newest lines are what one comes for: every search starts at its end, as the live view does,
+  // until the reader leaves it.
+  const filter = `${min} ${q}`;
+  const [left, setLeft] = useState("");
+  const [listRef, stays] = useEnd(left !== filter, list.data);
   const today = new Date(useClock()).toDateString();
   return (
     <div className={s.page}>
@@ -456,6 +482,7 @@ function StoredLogs() {
             aria-label="Log lines"
             aria-live="off"
             tabIndex={0}
+            onScroll={() => setLeft(stays() ? "" : filter)}
           >
             {list.hasNextPage && (
               <div className={ui.loadMore}>
@@ -484,7 +511,7 @@ function LiveLogs() {
   ) : undefined;
   const live = useLiveStatus();
   const [t, dispatch] = useReducer(tail, EMPTY_TAIL);
-  const listRef = useRef<HTMLDivElement>(null);
+  const [listRef, stays] = useEnd(t.following, t.shown);
 
   const initial = useQuery({
     queryKey: ["logs", level, q],
@@ -626,18 +653,6 @@ function LiveLogs() {
     refetchInterval: POLL_MS,
   });
 
-  useLayoutEffect(() => {
-    const el = listRef.current;
-    if (t.following && el) el.scrollTop = el.scrollHeight;
-  }, [t.shown, t.following]);
-
-  // Scrolling up to read stops following; scrolling back to the bottom resumes it.
-  const onScroll = (e: UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_SLACK;
-    dispatch({ type: "follow", on: atBottom });
-  };
-
   const buffer = t.shown;
   // Changes once a day, so every row renders again only then.
   const today = new Date(useClock()).toDateString();
@@ -735,7 +750,8 @@ function LiveLogs() {
             aria-label="Log lines"
             aria-live="off"
             tabIndex={0}
-            onScroll={onScroll}
+            // Scrolling up to read stops following; scrolling back to the end resumes it.
+            onScroll={() => dispatch({ type: "follow", on: stays() })}
           >
             <ol className={s.lines}>
               {buffer.map((e) => (

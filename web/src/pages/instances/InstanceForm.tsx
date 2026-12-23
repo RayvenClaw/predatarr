@@ -236,8 +236,7 @@ export function InstanceForm({
           {(p) => (
             <Select
               {...p}
-              // The first field to fill in; the kind of a stored instance is fixed.
-              data-autofocus={!instance || undefined}
+              // The kind of a stored instance is fixed.
               value={draft.kind}
               disabled={!!instance}
               onChange={(e) => set("kind", e.target.value as Kind)}
@@ -252,7 +251,6 @@ export function InstanceForm({
             <input
               {...p}
               ref={nameInput}
-              data-autofocus={!!instance || undefined}
               className={ui.input}
               value={draft.name}
               maxLength={NAME_MAX}

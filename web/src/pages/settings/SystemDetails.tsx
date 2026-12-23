@@ -137,7 +137,7 @@ export function SystemDetails({ status }: { status: Status }) {
                       size="sm"
                       onClick={() => run.mutate(j.id)}
                       disabled={run.isPending || j.running}
-                      aria-label={`Run ${j.title}${j.subject ? ` for ${j.subject}` : ""} now`}
+                      aria-label={`Run now: ${j.title}${j.subject ? ` for ${j.subject}` : ""}`}
                     >
                       Run now
                     </Button>

@@ -108,7 +108,6 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
             {(p) => (
               <input
                 {...p}
-                data-autofocus
                 className={ui.input}
                 autoCapitalize="none"
                 spellCheck={false}
@@ -134,7 +133,6 @@ function UserDialog({ mode, onClose }: { mode: Mode; onClose: () => void }) {
             {(p) => (
               <input
                 {...p}
-                data-autofocus={!wantsName}
                 type="password"
                 autoComplete="new-password"
                 className={ui.input}

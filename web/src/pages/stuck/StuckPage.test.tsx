@@ -66,7 +66,7 @@ describe("Why stuck", () => {
       { "PUT /items/{id}/audio-language": { status: 200, body: { files: 29 } } },
     );
     open("looping");
-    expect(await screen.findByRole("button", { name: "Try Other again" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Try again: Other" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Set the audio language of Kite Club" }));
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByRole("option", { name: "German" });
@@ -87,13 +87,15 @@ describe("Why stuck", () => {
       { "POST /items/actions": { status: 200, body: { affected: 2 } } },
     );
     open("looping");
-    fireEvent.click(await screen.findByRole("button", { name: "Try Kite Club again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again: Kite Club" }));
     await waitFor(() =>
       expect(api.find("POST", "/items/actions")[0]?.body).toEqual({
         action: "reset",
         item_ids: [11, 12],
       }),
     );
+    // What it says is out of date now.
+    await waitFor(() => expect(api.find("GET", "/stuck")).toHaveLength(2));
   });
 
   it("ignores a series as a whole and a movie by itself", async () => {

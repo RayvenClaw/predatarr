@@ -34,7 +34,7 @@ function BlockRow({ block, instanceId }: { block: Block; instanceId: number }) {
       </span>
       <Button
         size="sm"
-        aria-label={`Allow ${block.release_group} again for ${title}`}
+        aria-label={`Allow again: ${block.release_group} for ${title}`}
         busy={lift.isPending}
         onClick={() => lift.mutate()}
       >

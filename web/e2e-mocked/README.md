@@ -56,6 +56,13 @@ headings of Findings, the sidebar's connection icon, the chosen tab's line, the 
 from 768 to 1100 px, Export on every target, the dashboard's and Why stuck's counts, the request
 log's filters, a dialog's ✕ and an activity row on a touch screen.
 
+`fit.audit.ts` looks between the widths the others use: every page at nine widths from 320 to 2560 px, its
+folded sections open, with the clock set so that times are at their longest ("59 minutes ago"). It fails
+when a page is wider than its window, a table has columns out of view (one of ten columns may scroll from
+1024 to 1279 px), a heading does not stand over its column, fields side by side are not level, a choice is
+cut or a word is broken in two. It reads every page with one of everything (`countsAre` in `synth.ts`) for
+"1 searches", and holds the logs to their end while long lines come in.
+
 `desk.audit.ts` covers a tablet and a desktop: seven pages of tables from 768 to 1200 px (no sideways
 overflow, every row button in view), the gaps in Settings, side-by-side fields in dialogs, the
 laptop sidebar and the NZB viewer.

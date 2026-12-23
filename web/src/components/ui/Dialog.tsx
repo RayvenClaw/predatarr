@@ -27,11 +27,24 @@ const TYPED =
   'input:not([type="hidden"], [type="checkbox"], [type="radio"], [type="range"], [type="file"]), textarea';
 
 /**
+ * The field a dialog opens on: the one marked, else the first control outside its header, if that
+ * takes text or a choice. A dialog of things to press starts on the ✕.
+ */
+function firstField(dialog: HTMLElement): HTMLElement | null {
+  const marked = dialog.querySelector<HTMLElement>("[data-autofocus]");
+  if (marked) return marked;
+  const first = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
+    (el) => !el.closest(`.${s.dialogHeader}`),
+  );
+  return first?.matches(`${TYPED}, select`) ? first : null;
+}
+
+/**
  * Focuses the dialog's first field. Not on a touch screen in a form of more than two fields: the
  * keyboard would come up over the half of it the user has not seen yet; a tap brings it.
  */
 function focusFirstField(dialog: HTMLElement): boolean {
-  const field = dialog.querySelector<HTMLElement>("[data-autofocus]");
+  const field = firstField(dialog);
   if (
     !field ||
     (field.matches(TYPED) &&
@@ -53,8 +66,8 @@ function onBackdrop(e: MouseEvent<HTMLDialogElement>) {
 /**
  * A modal `<dialog>`, mounted while open. The browser keeps focus inside it, makes the page
  * behind it inert and asks to close it on Escape; a click on the backdrop asks too unless
- * `dismissable` is false. It opens with focus on the element marked `data-autofocus`, else on
- * the first focusable one. Closing puts focus back on what opened it while that can take it.
+ * `dismissable` is false. It opens with focus on its first field (`firstField`), else on the first
+ * focusable element. Closing puts focus back on what opened it while that can take it.
  * Otherwise focus stays where the page put it meanwhile (a result, or the new page after a link
  * in the dialog), and goes to the page itself (or into a dialog still open beneath this one) only
  * when it went down with the dialog. A dialog held in the query string (a drawer's `?item=`, an

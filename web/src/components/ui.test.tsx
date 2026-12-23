@@ -645,6 +645,37 @@ describe("dialog focus", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name" }));
   });
 
+  it("opens on its first field without a mark, a choice included", () => {
+    const { unmount } = render(
+      <Modal open onOpenChange={() => {}} title="Rename">
+        <p>A sentence.</p>
+        <form>
+          <input aria-label="Name" />
+          <input aria-label="Other" />
+        </form>
+      </Modal>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name" }));
+    unmount();
+    render(
+      <Modal open onOpenChange={() => {}} title="Move">
+        <select aria-label="Move to" />
+      </Modal>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Move to" }));
+  });
+
+  it("stays on the close button when its first control is something to press", () => {
+    render(
+      <Modal open onOpenChange={() => {}} title="Pick one">
+        <button type="button">First</button>
+        <input aria-label="Further down" />
+      </Modal>,
+    );
+    expect(document.activeElement).not.toBe(screen.getByRole("textbox"));
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "First" }));
+  });
+
   it("gives focus to the new page, not its opener, when it closed for a navigation", async () => {
     const start = window.location.pathname;
     render(<Drawer />);

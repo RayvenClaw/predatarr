@@ -18,7 +18,7 @@ import {
   ui,
   Table,
 } from "../../components/ui";
-import { formatCount, formatMs, formatShare } from "../../lib/format";
+import { formatCount, formatMs, formatShare, plural } from "../../lib/format";
 import { ANSWER_RANGES, fromIndexer, parseAnswers, rangeLabel, writeAnswers } from "./answers";
 import {
   ORIGIN_TEXT,
@@ -115,12 +115,12 @@ function Figures({ a, hours }: { a: Answers; hours: number }) {
       <Tile
         label="Errors and older copies"
         value={formatShare(t.errors + t.stale, t.answers)}
-        note={`${formatCount(t.errors)} errors, ${formatCount(t.stale)} older copies while an indexer failed.`}
+        note={`${plural(t.errors, "error")}, ${plural(t.stale, "older copy", "older copies")} while an indexer failed.`}
       />
       <Tile
         label="Releases sent"
         value={formatCount(t.releases)}
-        note={`${formatCount(t.filtered)} removed by the release filter, ${formatCount(t.extras)} extra title searches.`}
+        note={`${formatCount(t.filtered)} removed by the release filter, ${plural(t.extras, "extra title search", "extra title searches")}.`}
       />
     </Tiles>
   );

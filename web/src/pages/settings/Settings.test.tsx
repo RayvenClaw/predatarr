@@ -930,7 +930,7 @@ describe("settings page", () => {
       expect(th.getAttribute("scope")).toBe("col");
     // A job that cannot be started by hand has no button.
     expect(within(card).queryByRole("button", { name: /Hunt cycle/ })).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Run Retention now" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Run now: Retention" }));
     await waitFor(() => expect(api.find("POST", "/system/jobs/retention/run")).toHaveLength(1));
     fireEvent.click(within(card).getByRole("button", { name: "Check now" }));
     await waitFor(() => expect(api.find("POST", "/system/integrity")).toHaveLength(1));

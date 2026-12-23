@@ -330,7 +330,6 @@ export function RuleEditor({
             {(p) => (
               <input
                 {...p}
-                data-autofocus
                 className={ui.input}
                 value={def.name}
                 onChange={(e) => set({ name: e.target.value })}
@@ -359,7 +358,7 @@ export function RuleEditor({
 
         <Fieldset legend="What it finds">
           {WHATS.map((what) => (
-            <label key={what.label} className={s.radio}>
+            <label key={what.label} className={ui.check}>
               <input
                 type="radio"
                 name="what"
@@ -374,7 +373,7 @@ export function RuleEditor({
         </Fieldset>
 
         <Fieldset legend={kind === "radarr" ? "When a movie matches" : "When a show matches"}>
-          <label className={s.radio}>
+          <label className={ui.check}>
             <input
               type="radio"
               name="action"
@@ -385,7 +384,7 @@ export function RuleEditor({
               <strong>Put it on the Upcoming list</strong> for me to pick
             </span>
           </label>
-          <label className={s.radio}>
+          <label className={ui.check}>
             <input
               type="radio"
               name="action"
@@ -638,7 +637,16 @@ export function RuleEditor({
               </Field>
             )}
             {def.catalog !== "movies" && (
-              <Field label="Sequels">
+              <Field
+                label="Sequels"
+                hint={`Yours: ${
+                  kind === "radarr"
+                    ? "of shows in Sonarr or movies in Radarr"
+                    : anime
+                      ? "of shows in Sonarr"
+                      : "new seasons of series in Sonarr"
+                }, whatever their popularity.`}
+              >
                 {(p) => (
                   <Select
                     {...p}
@@ -647,13 +655,7 @@ export function RuleEditor({
                       setMatch({ sequels: e.target.value as RuleDraft["match"]["sequels"] })
                     }
                   >
-                    <option value="library_only">
-                      {kind === "radarr"
-                        ? "Only movies of shows in Sonarr or movies in Radarr (any popularity)"
-                        : anime
-                          ? "Only sequels of shows in Sonarr (any popularity)"
-                          : "Only new seasons of series in Sonarr (any popularity)"}
-                    </option>
+                    <option value="library_only">Only yours</option>
                     <option value="filter">Treat like new shows</option>
                     <option value="skip">Never</option>
                   </Select>

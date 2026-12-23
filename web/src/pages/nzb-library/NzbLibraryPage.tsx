@@ -525,7 +525,9 @@ export function NzbLibraryPage() {
                     <th scope="col" className={s.wide}>
                       Indexer
                     </th>
-                    <th scope="col">Size</th>
+                    <th scope="col" className={ui.num}>
+                      Size
+                    </th>
                     <th scope="col" className={s.wide}>
                       Saved
                     </th>

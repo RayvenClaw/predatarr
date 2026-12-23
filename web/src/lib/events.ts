@@ -92,11 +92,11 @@ export function isLogEntry(
 const INVALIDATES: Record<string, readonly string[]> = {
   // Also the items' preflight counts. Not the Library's grid: it shows the *arr's titles, which
   // library.updated covers. A title's page lists its items' statuses, so that one follows items.
-  "item.updated": ["items", "facets", "stats", "item", "library-title", "preflight"],
+  "item.updated": ["items", "facets", "stats", "item", "library-title", "preflight", "stuck"],
   "library.updated": ["library", "library-title"],
   // Not "stats": they count statuses and kinds, which a hunt does not change. When its grab or
   // import changes an item, item.updated comes too.
-  "hunt.updated": ["hunts", "instances", "items", "item", "facets"],
+  "hunt.updated": ["hunts", "instances", "items", "item", "facets", "stuck"],
   // Sent when a worker's run state changed, and once a minute while it ticks.
   "instance.status": ["instances"],
   "queue.updated": ["queue"],
@@ -122,8 +122,8 @@ const EVERY_FAMILY = [...new Set(Object.values(INVALIDATES).flat())];
 /**
  * Costly to refetch: the Findings and Activity lists reload every page they have loaded, facets
  * and stats (the navigation's badges, on every page) count the whole library, and an instance's
- * preflight counts its items' profiles and languages, and the instance list runs some dozen
- * statements. A hunt cycle sends item and hunt events many times a second, each of which would
+ * preflight counts its items' profiles and languages, the instance list runs some dozen
+ * statements, and Why stuck reads every open finding. A hunt cycle sends item and hunt events many times a second, each of which would
  * otherwise read an open item again in full (some ten statements), and a discovery run sends one
  * event per write to Sonarr, each reloading up to LIVE_PAGES pages of candidates. A lone event
  * still goes out within the batch: the window only paces what follows it.
@@ -139,6 +139,7 @@ const THROTTLED = new Set([
   "instances",
   "library",
   "library-title",
+  "stuck",
 ]);
 
 /**

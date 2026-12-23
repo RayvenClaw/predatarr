@@ -31,7 +31,8 @@ function Change({ change: c }: { change: Schemas["PreviewChange"] }) {
       <h3 className={s.sampleTitle}>What saving changes</h3>
       {nothing ? (
         <p className={ui.muted}>
-          Nothing: the {plural(c.items, "item")} using this target keep their status.
+          Nothing: the {plural(c.items, "item")} using this target{" "}
+          {c.items === 1 ? "keeps its" : "keep their"} status.
         </p>
       ) : (
         <>

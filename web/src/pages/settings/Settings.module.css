@@ -45,6 +45,11 @@ dialog .form {
   white-space: nowrap;
 }
 
+/* A date on one line and its time on the next, not three pieces. */
+.date {
+  width: 7.5rem;
+}
+
 /* A job's name gives way first: with its times kept whole, one long word in it pushed "Run now"
    out of the card. */
 td.job {
@@ -324,8 +329,8 @@ td.job {
 }
 
 /* Too narrow for two columns: the groups become one row it scrolls, without their sections. Up to a
-   1200px window, where a card beside the list was so narrow its tables hid their buttons. */
-@container (max-width: 56rem) {
+   1250px window, where a card beside the list was so narrow its tables hid their buttons. */
+@container (max-width: 58rem) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--sp-3);
@@ -355,10 +360,6 @@ td.job {
   font-size: var(--fs-md);
 }
 
-.snapshotList {
-  margin-top: var(--sp-3);
-}
-
 /* A row's buttons at the table's edge, as a lone button already is (ui.module.css). */
 @media (min-width: 640px) and (max-width: 767px), (min-width: 1024px) {
   td > .rowEnd {
@@ -384,12 +385,10 @@ td.job {
 
 /* The Database page's table: a name with what it holds under it, a size with its share, a limit
    with its meter. */
-.partName {
-  display: grid;
-  justify-items: start;
-  gap: var(--sp-1);
-  text-align: left;
-  font-weight: 600;
+/* Three columns of sentences share the width, whatever the longest word in one: a setting's name
+   in "Limit" left the last column 90 px, a word or two to a line. */
+.parts thead th:not(.nowrap) {
+  width: 29%;
 }
 
 .partWhat {
@@ -398,8 +397,13 @@ td.job {
   font-weight: 400;
 }
 
+th > .partWhat {
+  margin: var(--sp-1) 0;
+}
+
 .partLimit {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-1);
 }
 

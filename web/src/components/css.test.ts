@@ -316,9 +316,11 @@ describe("phone targets and wrapping (browser audit, web/e2e-mocked)", () => {
     expect(block(lib, ".cardTitle")).toContain("overflow-wrap: anywhere;");
   });
 
-  it("breaks unbroken names on a phone and never lets a page zoom out past the screen", () => {
+  it("breaks unbroken names on every screen and never lets a page zoom out past it", () => {
     const wrap = styles.slice(styles.indexOf("A name without a space to break at"));
-    expect(block(wrap, `@media ${PHONE}`)).toMatch(/body \{\s*overflow-wrap: anywhere;/);
+    expect(block(wrap, "\nbody")).toContain("overflow-wrap: anywhere;");
+    // A table's columns keep their words whole, but for the cards it becomes on a phone.
+    expect(block(wrap, "\ntable")).toContain("overflow-wrap: break-word;");
     const viewport = /<meta\s+name="viewport"\s+content="([^"]*)"/.exec(
       fs.readFileSync("index.html", "utf8"),
     )?.[1];

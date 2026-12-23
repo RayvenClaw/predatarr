@@ -19,6 +19,7 @@ import {
   formatDuration,
   KIND_LABEL,
   NO_VALUE,
+  plural,
 } from "../../lib/format";
 import { useClock } from "../../lib/clock";
 import { ChartCard } from "./cards";
@@ -53,7 +54,7 @@ function OutcomeTiles({ o }: { o: Outcomes }) {
       <Tile
         label="Searches per hunt fix"
         value={sum.searches_per_hunt_fix == null ? NO_VALUE : sum.searches_per_hunt_fix.toFixed(1)}
-        note={`${n(sum.searches)} searches, ${n(sum.fixed_by_hunt)} fixed by a hunt.`}
+        note={`${plural(sum.searches, "search", "searches")}, ${n(sum.fixed_by_hunt)} fixed by a hunt.`}
       />
       <Tile
         label="Still open"

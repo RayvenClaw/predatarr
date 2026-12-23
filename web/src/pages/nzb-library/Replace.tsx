@@ -124,7 +124,7 @@ export function ReplaceDialog({ entry, onClose }: { entry: NzbEntry; onClose: ()
                   size="sm"
                   disabled={busy}
                   onClick={() => replace.mutate([c.row])}
-                  aria-label={`Use ${c.title}`}
+                  aria-label={`Use this: ${c.title}`}
                 >
                   Use this
                 </Button>

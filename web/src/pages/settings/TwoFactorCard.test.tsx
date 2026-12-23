@@ -37,6 +37,8 @@ describe("Two-factor sign-in card", () => {
     type("Password", "correct horse battery");
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByRole("img", { name: /QR code/ })).toBeTruthy();
+    // The password's field is gone, and the code is what comes next.
+    expect(document.activeElement).toBe(screen.getByLabelText("Code from the app"));
     expect(screen.getByLabelText<HTMLInputElement>("Or type this key into the app").value).toBe(
       SETUP.secret,
     );

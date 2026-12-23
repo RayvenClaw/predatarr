@@ -26,7 +26,9 @@ const TARGET: Record<string, string> = {
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-export const auditAction = (code: string) => sentence(label(ACTION, code));
+/** "nzb_library.folder_delete" → "NZB library: folder delete": some codes name a part first. */
+export const auditAction = (code: string) =>
+  sentence(label(ACTION, code).replace(".", ": ")).replace(/^Nzb/, "NZB");
 
 /** "usenet_provider:3" → "Usenet provider 3". The id stays: it is what the record names. */
 export function auditTarget(target: string): string {

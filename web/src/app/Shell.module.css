@@ -43,6 +43,8 @@
 
 .groups {
   display: grid;
+  /* Never wider than the sidebar: a long name of a saved view ends in an ellipsis. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--sp-3);
   min-height: 0;
@@ -70,6 +72,7 @@
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 
@@ -363,7 +366,8 @@
     z-index: 30;
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    /* Even, but never narrower than a name: at 320 px "Dashboard" broke before its last letter. */
+    grid-auto-columns: minmax(max-content, 1fr);
     height: var(--dock-h);
     padding: 0 max(var(--sp-1), env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px)
       max(var(--sp-1), env(safe-area-inset-left, 0px));
@@ -385,6 +389,7 @@
     font-size: var(--fs-xs);
     font-weight: 500;
     line-height: 1.2;
+    white-space: nowrap;
     text-decoration: none;
     cursor: pointer;
   }
@@ -397,7 +402,8 @@
     position: relative;
     display: grid;
     place-items: center;
-    width: 3.5rem;
+    width: 100%;
+    max-width: 3.5rem;
     height: 1.75rem;
     border-radius: 999px;
     transition: background 0.15s var(--ease);

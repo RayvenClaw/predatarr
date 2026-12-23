@@ -347,7 +347,7 @@ describe("Usenet providers card", () => {
     fireEvent.change(within(dialog).getByLabelText("Server"), {
       target: { value: "https://x.example" },
     });
-    fireEvent.change(within(dialog).getByLabelText("User name"), { target: { value: "bob" } });
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "bob" } });
     fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "hunter2" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
     expect(await within(dialog).findByText(/without https:\/\//)).toBeTruthy();
@@ -389,7 +389,7 @@ describe("Usenet providers card", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Main" } });
     fireEvent.change(within(dialog).getByLabelText("Server"), { target: { value: "a.example" } });
-    fireEvent.change(within(dialog).getByLabelText("User name"), { target: { value: "u" } });
+    fireEvent.change(within(dialog).getByLabelText("Username"), { target: { value: "u" } });
     fireEvent.change(within(dialog).getByLabelText("Password"), { target: { value: "p" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));
     expect(await within(dialog).findByText("A provider with this name exists.")).toBeTruthy();
@@ -405,7 +405,7 @@ describe("Usenet providers card", () => {
     const password = within(dialog).getByLabelText<HTMLInputElement>("Password");
     expect(password.value).toBe("");
     expect(password.placeholder).toBe("unchanged");
-    expect(within(dialog).getByLabelText<HTMLInputElement>("User name").value).toBe("alice");
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Username").value).toBe("alice");
 
     fireEvent.change(within(dialog).getByLabelText("Connections"), { target: { value: "20" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -546,7 +546,7 @@ describe("Usenet providers card", () => {
     const field = (label: string, value: string) =>
       fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
     field("Name", "Main");
-    field("User name", "alice");
+    field("Username", "alice");
     field("Password", "secret");
     field("Server", "news.example.com:563");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add provider" }));

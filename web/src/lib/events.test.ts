@@ -86,6 +86,7 @@ describe("SSE events", () => {
       "library-title",
       "preflight",
       "stats",
+      "stuck",
     ]);
   });
 
@@ -101,7 +102,14 @@ describe("SSE events", () => {
     es.emit("hunt.updated", { instance_id: 1, hunt_id: 10 });
     vi.advanceTimersByTime(300);
     // A hunt changes no status or kind counts; when it changes an item, item.updated says so.
-    expect(families(invalidate)).toEqual(["facets", "hunts", "instances", "item", "items"]);
+    expect(families(invalidate)).toEqual([
+      "facets",
+      "hunts",
+      "instances",
+      "item",
+      "items",
+      "stuck",
+    ]);
   });
 
   it("refreshes every discovery query on discovery.updated and on reconnect", () => {
@@ -158,6 +166,7 @@ describe("SSE events", () => {
       "preflight",
       "queue",
       "stats",
+      "stuck",
     ]);
   });
 

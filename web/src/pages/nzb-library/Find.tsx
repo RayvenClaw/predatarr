@@ -259,7 +259,6 @@ export function FindDialog({
         </label>
         <input
           id="nzb-find"
-          data-autofocus
           className={ui.input}
           type="search"
           autoComplete="off"

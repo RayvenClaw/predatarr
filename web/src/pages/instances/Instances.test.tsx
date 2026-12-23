@@ -593,7 +593,7 @@ describe("instances pages", () => {
     expect(asked).toHaveLength(1);
     expect(asked[0]?.url.search).toBe("?limit=5&offset=0");
     expect(within(card).queryByRole("navigation")).toBeNull();
-    fireEvent.click(within(card).getByRole("button", { name: "Allow LOOPS again for Movie 3" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Allow again: LOOPS for Movie 3" }));
     await waitFor(() => expect(api.find("DELETE", "/group-blocks/5")).toHaveLength(1));
     expect(await within(card).findByText(/No release group is left out/)).toBeTruthy();
   });
@@ -651,7 +651,7 @@ describe("instances pages", () => {
     ).toEqual(["?limit=5&offset=0", "?limit=5&offset=5", "?limit=5&offset=10"]);
 
     // The only block of the last page is lifted: the card steps back to the page that is last now.
-    fireEvent.click(within(card).getByRole("button", { name: "Allow grp11 again for Movie 11" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Allow again: grp11 for Movie 11" }));
     await within(card).findByText("6–10 of 10");
     expect(groups()).toEqual(["grp6", "grp7", "grp8", "grp9", "grp10"]);
   });

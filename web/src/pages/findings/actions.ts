@@ -43,7 +43,15 @@ export interface IgnoreOptions {
 
 /** Refresh what an action on items changes: the list, its counts, the drawer and the hunts. */
 export function refreshItemViews(qc: QueryClient) {
-  for (const key of [keys.items, keys.facets, keys.stats, ["item"], keys.hunts, keys.instances])
+  for (const key of [
+    keys.items,
+    keys.facets,
+    keys.stats,
+    ["item"],
+    keys.hunts,
+    keys.instances,
+    ["stuck"],
+  ])
     void qc.invalidateQueries({ queryKey: key });
 }
 

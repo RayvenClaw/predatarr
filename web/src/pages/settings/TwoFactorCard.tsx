@@ -198,6 +198,8 @@ function SetupDialog({
               {(p) => (
                 <input
                   {...p}
+                  // The password's field went with the first step, and focus with it.
+                  autoFocus
                   className={ui.input}
                   autoComplete="one-time-code"
                   inputMode="numeric"

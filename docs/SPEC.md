@@ -1449,6 +1449,11 @@ export, which holds no users.
   controls. Status is never conveyed by colour alone; chips carry text.
 - Light/dark from `prefers-color-scheme`, plus a manual toggle.
 - Usable at 360 px wide: the table collapses to cards.
+- Nothing is cut at any width between. A shared table is cards on a phone and on a tablet beside the
+  sidebar (768–1023 px); Findings gives up columns its rows' drawer shows as well, one by one; the
+  download queue is cards below 1280 px. A choice shows its whole text, and a label takes one line, so that
+  fields side by side stay level. `web/e2e-mocked/fit.audit.ts` steps every page through nine widths,
+  with times at their longest and with one of everything.
 - A phone (under 768 px wide) has the pages used most (Dashboard, Library, Findings, Downloads,
   with the counts of what waits there) and the menu with every other page in a bar at the bottom of
   the screen, in reach of a thumb. Nothing of a page lies under it: the page ends above it and a
@@ -1458,15 +1463,20 @@ export, which holds no users.
 - A phone on its side (a touch screen at most 500 px high) has the same layout, not the sidebar: its
   top bar scrolls away with the page and its bottom bar is one line of 44 px. The condition is one
   constant, `PHONE` in `web/src/lib/hooks.ts`, and the stylesheets repeat it word for word.
-- No page, menu or dialog is wider than a phone, whatever a name in it looks like: a release, path or
-  address without a space breaks across lines there (`web/src/styles.css`), so the page cannot be
-  zoomed out to a strip beside empty space. `minimum-scale=1` backs that up; zooming in is never
-  limited. `web/e2e-mocked/zoom.audit.ts` holds every page to it with unbroken names.
+- No page, menu or dialog is wider than its screen, whatever a name in it looks like: a release, path or
+  address without a space breaks across lines (`web/src/styles.css`), but for the columns of a table,
+  which scrolls in its own box. On a phone a wider page could be zoomed out to a strip beside empty
+  space. `minimum-scale=1` backs that up; zooming in is never limited.
+  `web/e2e-mocked/zoom.audit.ts` holds every page to it with unbroken names.
 - A list on a phone scrolls with the page, never in a box inside it: Findings and the download queue
   follow the window (`web/src/lib/pageScroll.ts`). The log is the exception, since it follows its own
   end: it fills the screen between the bars. The actions on ticked rows stay under the top bar.
-- On a touch screen a dialog with more than two text fields opens without focusing the first, so the
-  keyboard does not cover a form nobody has read yet. User names, hosts and addresses are never
+- The log stays at its end while lines of any height come in, a phone is turned or its bars move, until
+  the reader scrolls up from it. Its lines are laid out only near the view, except the last hundred, which
+  the end is measured by.
+- A dialog opens with focus on its first control when that is a field, else on its ✕. On a touch
+  screen not in a form of more than two text fields, so the keyboard does not cover one nobody has
+  read yet. User names, hosts and addresses are never
   capitalised, and no hover tint stays on a button or row after a tap.
 - On a touch screen (`pointer: coarse`) a control is at least 40 px high, and 44 px where it is a
   full-size button, field, tab or menu row; a tick box is 22 px, a link that stands by itself
@@ -1474,6 +1484,9 @@ export, which holds no users.
 - What shares a row is level: a table row's text with its buttons (the cells share the buttons'
   baseline), a title with its tag, its action or its ✕, and the headings of one table in one size. A
   button inside a sentence does not push its lines apart. `web/e2e-mocked/align.audit.ts` measures it.
+- A control's accessible name holds its visible words together ("Run now: Library sync"), so voice
+  control finds it. In a contrast theme (`forced-colors`) an outline marks the open tab and page, whose
+  tint such a theme drops.
 - The API key field never pre-fills and is never echoed.
 
 ## 10. Packaging

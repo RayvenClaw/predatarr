@@ -131,7 +131,7 @@ function Settings({
       noValidate
       aria-label={`Sync settings for ${inst.name}`}
     >
-      <div className={s.two}>
+      <div className={cx(s.two, s.long)}>
         <Field label="Sync level" hint={hint}>
           {(p) => (
             <Select {...p} value={level} onChange={(e) => setLevel(e.target.value as Level)}>

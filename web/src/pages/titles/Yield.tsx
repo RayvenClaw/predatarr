@@ -107,7 +107,7 @@ function Settings({ saved }: { saved: TitleYieldSettings }) {
         checked={draft.trim}
         onChange={(trim) => setDraft((d) => ({ ...d, trim }))}
       />
-      <div className={ui.filterGrid}>
+      <div className={s.two}>
         <Field label="Searches before stopping (20–100,000)">
           {(p) => (
             <input

@@ -37,8 +37,8 @@
   color: var(--text-muted);
 }
 
-/* The table's own width counts, not the window's: beside the folder list on a 1280 px laptop
-   the seven columns need more than it has and pushed the action buttons out of sight. */
+/* The table's own width counts, not the window's: beside the folder list the seven columns need
+   more than a laptop has. They pushed the action buttons out of sight, and the names into 160 px. */
 .listWrap {
   container-type: inline-size;
   /* A card of its own, as the folder list beside it: bare rows read as an unfinished page. */
@@ -51,7 +51,7 @@
   border-bottom: 0;
 }
 
-@container (max-width: 52rem) {
+@container (max-width: 62rem) {
   .list .wide {
     display: none;
   }

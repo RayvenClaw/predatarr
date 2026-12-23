@@ -5,6 +5,8 @@ describe("the audit log's words", () => {
   it("reads codes out and corrects the ones that would read badly", () => {
     expect(auditAction("queue_action_dismissed")).toBe("Queue action dismissed");
     expect(auditAction("api_key_revoked")).toBe("API key revoked");
+    expect(auditAction("nzb_library.folder_delete")).toBe("NZB library: folder delete");
+    expect(auditAction("title.add")).toBe("Title: add");
   });
 
   it("keeps the id a target names, and a target of no known shape as it is", () => {
