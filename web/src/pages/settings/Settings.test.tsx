@@ -858,6 +858,8 @@ describe("settings page", () => {
     expect(await within(card).findByText("1.2.3")).toBeTruthy();
     expect(within(card).getByText("0123456789ab")).toBeTruthy();
     expect(within(card).getByText("1 day 2 h")).toBeTruthy();
+    const license = within(card).getByRole("link", { name: /GPL-3\.0/ });
+    expect(license.getAttribute("href")).toBe("licenses.txt");
     expect(within(card).getByText("3.0 MB")).toBeTruthy();
   });
 

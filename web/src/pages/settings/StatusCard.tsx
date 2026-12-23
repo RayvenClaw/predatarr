@@ -43,6 +43,12 @@ export function StatusCard() {
                 <dd>{d.commit}</dd>
               </>
             )}
+            <dt>License</dt>
+            <dd>
+              <a href="licenses.txt" target="_blank" rel="noreferrer">
+                GPL-3.0, without warranty
+              </a>
+            </dd>
             <dt>Running for</dt>
             <dd>{formatDuration(d.uptime_seconds)}</dd>
             <dt>Database size</dt>

@@ -43,4 +43,7 @@ echo "ok   GET /$entry -> precompressed, immutable"
 [ "$(status "$base/assets/index-missing.js")" = 404 ] || fail "a missing chunk is not 404"
 echo "ok   GET a missing chunk -> 404"
 
+wget -q -O- "$base/licenses.txt" | grep -q "GNU GENERAL PUBLIC LICENSE" || fail "licenses.txt is missing"
+echo "ok   GET /licenses.txt -> the license texts"
+
 echo "smoke: all checks passed"

@@ -1,7 +1,8 @@
 # Third-party code in this repository
 
-predatarr is `GPL-3.0-only`. These parts come from other projects and keep their own notices. Dependencies are
-pinned by lockfile, and `cargo deny check` holds the crates to an allow-list.
+predatarr is `GPL-3.0-only`. These parts come from other projects and keep their own notices. Dependencies are not
+listed here: `Cargo.lock` and `web/pnpm-lock.yaml` pin them, `cargo deny check` holds the crates to an allow-list, and
+the image build collects their license texts (`docker/licenses.sh`, `web/scripts/licenses.mjs`).
 
 | Where | From | License |
 |---|---|---|

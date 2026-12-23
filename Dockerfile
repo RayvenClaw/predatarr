@@ -20,7 +20,9 @@ COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 # Brotli and gzip copies next to each bundle file; the server sends them as they are.
-RUN pnpm run build && node scripts/precompress.mjs dist
+# licenses.txt: the license texts of what the bundle contains, linked from Settings.
+COPY LICENSE /LICENSE
+RUN pnpm run build && node scripts/licenses.mjs /LICENSE dist/licenses.txt && node scripts/precompress.mjs dist
 
 FROM rust:1.99-alpine3.24@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d AS build
 # nasm: the assembly of rav1e, the AVIF encoder of the release pictures.
@@ -30,6 +32,8 @@ COPY .cargo .cargo
 COPY Cargo.toml Cargo.lock ./
 COPY migrations migrations
 COPY src src
+COPY docker/licenses.sh docker/licenses.sh
+COPY docker/licenses docker/licenses
 # What this build is, shown in the status page and by `--version` (src/version.rs reads them at compile time).
 ARG VERSION=
 ARG COMMIT=
@@ -46,6 +50,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
  && find src migrations -type f -exec touch {} + \
  && PREDATARR_VERSION="$VERSION" PREDATARR_COMMIT="$COMMIT" cargo build --release --locked \
  && install -D target/release/predatarr /out/predatarr \
+ && sh docker/licenses.sh > /out/third-party.txt \
  && mkdir /data
 # A child of what is copied, because COPY gives the directory it is told to create default modes.
 RUN mkdir -p -m 755 /image && mkdir -m 1777 /image/tmp
@@ -57,10 +62,13 @@ FROM scratch
 ARG VERSION=
 ARG COMMIT=
 LABEL org.opencontainers.image.title="predatarr" \
+      org.opencontainers.image.licenses="GPL-3.0-only" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$COMMIT"
 COPY --from=build /out/predatarr /predatarr
 COPY --from=web /web/dist /web
+COPY LICENSE THIRD-PARTY.md /licenses/
+COPY --from=build /out/third-party.txt /licenses/third-party.txt
 # An empty /data owned by the runtime user; named volumes inherit it.
 COPY --from=build --chown=65532:65532 /data /data
 # For a mount of its own for offline copies (PREDATARR_OFFLINE_DIR=/offline): a named volume inherits

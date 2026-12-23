@@ -84,6 +84,7 @@ All notable changes are listed here, newest first. The format follows
 
 ### Changed
 
+- The image carries the license texts of everything in it (`/licenses`, and Settings → Status → License).
 - Older scheduled snapshots and older copies made before an upgrade no longer hold the NZBs kept from
   manual searches, usually most of the file; the newest of each keeps everything
   ([backups](docs/backups.md)).

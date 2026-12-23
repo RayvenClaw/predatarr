@@ -624,4 +624,5 @@ predatarr is free software: you can redistribute it and/or modify it under the t
 [GNU General Public License, version 3](LICENSE) (`GPL-3.0-only`). It comes WITHOUT ANY WARRANTY; see the license
 for details.
 
-Code and tables taken from other projects are listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+Code and tables taken from other projects are listed in [THIRD-PARTY.md](THIRD-PARTY.md). The image carries the
+license texts of everything it contains: `/licenses` in the image, and `licenses.txt` in the GUI (Settings → Status).

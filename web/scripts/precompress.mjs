@@ -11,8 +11,8 @@ import { pathToFileURL } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
 /** Images and fonts are compressed already; index.html is served from memory. Shader sources
- * (`.glsl`, the watch page's picture shaders) are text and shrink to a third. */
-const TEXT = /\.(js|css|svg|glsl)$/;
+ * (`.glsl`, the watch page's picture shaders) and licenses.txt are text and shrink to a third. */
+const TEXT = /\.(js|css|svg|glsl|txt)$/;
 /** Smaller files gain too little to be worth a second copy. */
 const MIN_BYTES = 1024;
 
