@@ -603,18 +603,18 @@ The dev containers run as uid 1000. If your checkout belongs to another uid, set
 
 ## CI
 
-`.gitea/workflows/container.yaml` runs only when a `v*` tag is pushed:
+`.github/workflows/container.yaml` runs on GitHub, only when a `v*` tag is pushed:
 
     git tag v1.0.0 && git push origin v1.0.0
 
-It runs the Rust gate and the web gate, then builds the image, runs the hardened smoke test, and
-publishes the tested image to this Gitea's container registry as
-`<registry>/<owner>/predatarr:v1.0.0` and `:latest` and `:sha-<commit>`.
+It runs the Rust gate and the web gate, and builds and smoke-tests the image beside them. When all of that
+passes, it publishes the tested image to GitHub's container registry as
+`ghcr.io/<owner>/<repository>:v1.0.0`, `:latest` and `:sha-<commit>` (owner and repository in lower case),
+with a provenance attestation and an SBOM.
 
-Publishing needs the repository variable `REGISTRY` (the registry's public host name) and the
-repository secret `REGISTRY_TOKEN` (Settings → Actions → Secrets): a personal
-access token of the repository owner with the `write:package` scope. The registry rejects the job's
-built-in token.
+There is nothing to set up: the workflow signs in with the token GitHub gives each run. If the image of the
+first release cannot be pulled without signing in, make it public once: open the package from the
+repository's page, then *Package settings → Change visibility*.
 
 ## License
 

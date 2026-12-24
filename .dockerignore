@@ -15,4 +15,3 @@ secrets
 **/*.key
 .claude
 .pnpm-store
-.docker-registry

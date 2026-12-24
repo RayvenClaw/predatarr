@@ -2,16 +2,17 @@
 
 ## Images and versions
 
-Releases are tagged `vMAJOR.MINOR.PATCH`. The registry image is published as `:vX.Y.Z`, `:latest` and
-`:sha-<commit>`. Set the image you want in `.env`:
+Releases are tagged `vMAJOR.MINOR.PATCH`. The image of each is published to GitHub's container registry as
+`:vX.Y.Z`, `:latest` and `:sha-<commit>`. Set the image you want in `.env`:
 
 ```sh
-PREDATARR_IMAGE=registry.example.org/owner/predatarr:v4.9.0
+PREDATARR_IMAGE=ghcr.io/OWNER/predatarr:v4.9.0
 ```
 
-(Use the registry your build publishes to; the default in `compose.deploy.yaml` is `predatarr:local`,
-which you build yourself.) Pin a version tag rather than `:latest`, so an upgrade is something you
-decide. The running version is shown in Settings, System, Status, and `predatarr --version` prints it.
+(`OWNER` is the GitHub account the repository belongs to, in lower case. The default in
+`compose.deploy.yaml` is `predatarr:local`, which you build yourself.) Pin a version tag rather than
+`:latest`, so an upgrade is something you decide. The running version is shown in Settings, System,
+Status, and `predatarr --version` prints it.
 
 ## Upgrade
 

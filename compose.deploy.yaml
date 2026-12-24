@@ -2,7 +2,7 @@
 # on other machines need TLS; SPEC §8). Without a certificate configured,
 # predatarr generates its own local CA and certificate into its data volume.
 #
-#   docker build -t predatarr:local .         (or set PREDATARR_IMAGE to a published image, e.g. registry.example.org/owner/predatarr:v4.9.0)
+#   docker build -t predatarr:local .         (or set PREDATARR_IMAGE to a published image, e.g. ghcr.io/OWNER/predatarr:v4.9.0)
 #   cat > .env <<EOF     # .env is gitignored; compose reads it automatically
 #   PREDATARR_SECRET_KEY=$(docker run --rm --network none predatarr:local gen-key)
 #   PREDATARR_IMAGE=predatarr:local                 (default; or a registry image with a version tag)

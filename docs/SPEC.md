@@ -1516,7 +1516,7 @@ secrets:
   predatarr_admin_password: { file: ./secrets/admin_password }
 ```
 
-## 11. Testing (all in containers; no CI yet, so these are the gate)
+## 11. Testing (all in containers; CI runs the gates and the image test on a release tag)
 
 | Layer | What it proves | Command |
 |---|---|---|
