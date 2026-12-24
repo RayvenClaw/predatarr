@@ -19,7 +19,7 @@ paused Usenet provider, low disk space, a failed snapshot or database check.
 
 Settings and the Logs page show the last 10 000 lines since the start. The Logs page has a Download
 link for what it shows (credentials replaced by `[redacted]`) and one for the warnings and errors that
-are kept in the database across restarts (14 days by default, Settings, Data retention). From a
+are kept in the database across restarts (14 days by default; Settings, Data and backups, Data retention). From a
 terminal, `docker compose logs predatarr` shows what goes to standard error, one JSON object per line
 (`PREDATARR_LOG_FORMAT=pretty` for people).
 
@@ -46,7 +46,7 @@ for or streamed, and keys and passwords are removed. Read it before you share it
 | An instance is paused with `auth_failed` | The *arr refused the API key. Fix the key under Instances (that resumes it). predatarr also tries the stored key again by itself after 1 h, 6 h, then daily, and resumes when it is accepted. |
 | An *arr cannot use the indexer proxy | It must reach predatarr's address and trust its certificate (or use plain http on a private network). See the indexer proxy page under Indexers. |
 | A Usenet provider is paused | Repeated failures opened its breaker. The Streams page shows the reason (a wrong password, a connection limit); it retries by itself. |
-| The disk is nearly full | Settings, Data, Data retention shortens how long logs and statistics are kept; delete old files in `/data/backups` and `/data/migration-snapshots`. |
+| The disk is nearly full | Settings, Data and backups, Data retention shortens how long logs and statistics are kept; delete old files in `/data/backups` and `/data/migration-snapshots`. |
 | The database check found damage | Stop predatarr and [restore](backups.md#restore) the newest snapshot from before it. |
 
 ## Asking for help

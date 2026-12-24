@@ -3,6 +3,8 @@
 predatarr reads a few environment variables at start. Everything else (instances, targets, indexers,
 Usenet providers, limits, notifications) is set in the web interface and stored in the database.
 
+With `compose.deploy.yaml` the variables go into the `.env` beside it, which passes them all on.
+
 A variable that is set but empty counts as unset. A wrong value stops the start with a message that
 names the variable and the rule, never the value.
 
@@ -13,6 +15,7 @@ names the variable and the rule, never the value.
 | `PREDATARR_SECRET_KEY` or `PREDATARR_SECRET_KEY_FILE` | none, **required** | 64 hex characters (32 bytes), inline or the path of a file holding them; not both. Encrypts every stored API key and password. Make one with `predatarr gen-key`. Keep a copy somewhere other than the data volume. |
 | `PREDATARR_SECRET_KEY_PREVIOUS` or `_FILE` | unset | The key the data is sealed under now, while you move to a new `PREDATARR_SECRET_KEY`. Values sealed under it still open; `predatarr rekey` moves them. Remove it afterwards. See [Backups](backups.md#changing-the-secret-key). |
 | `PREDATARR_DATA_DIR` | `/data` | The directory for the database, certificates and snapshots. Must exist and be writable by the user predatarr runs as (uid 65532 in the image). |
+| `PREDATARR_OFFLINE_DIR` | `<data dir>/offline` | Where library entries kept on the server are stored: encrypted videos, so it can grow large. It may be a mount of its own (`compose.deploy.yaml` uses `/offline`), must be writable by the same user, and belongs to one installation only. |
 | `PREDATARR_BIND` | `127.0.0.1:9797`; the image sets `0.0.0.0:9797` | The address and port to listen on. |
 | `PREDATARR_ADMIN_USER` | `admin` | The name of the first user, created from the password below. |
 | `PREDATARR_ADMIN_PASSWORD` or `_FILE` | unset | The first user's password (12 to 256 characters), read only while no user exists. Alternatively run `predatarr user add NAME`. |
@@ -32,9 +35,9 @@ names the variable and the rule, never the value.
 | `PREDATARR_CONTACT` | unset | An address or URL put into the User-Agent of requests to Wikimedia, whose policy asks for one. At most 128 characters, no parentheses. |
 | `PREDATARR_MIGRATION_SNAPSHOTS` | `2` | Copies of the database kept from before an upgrade changes its schema (0 to 20; `0` makes none). See [Upgrading](upgrading.md). |
 
-`PREDATARR_HOST_IP` and `PREDATARR_IMAGE` are not read by predatarr. They are the variables
-`compose.deploy.yaml` uses: the address to publish the port on (and to name in the generated
-certificate), and the image to run.
+`PREDATARR_HOST_IP`, `PREDATARR_IMAGE` and `PREDATARR_OFFLINE_PATH` are not read by predatarr. They are the
+variables `compose.deploy.yaml` uses: the address to publish the port on (and to name in the generated
+certificate), the image to run, and a folder on the host to mount at `/offline` instead of a volume.
 
 ## Commands
 
@@ -51,7 +54,8 @@ Run them with `docker compose exec predatarr /predatarr COMMAND`, or
 | `user add NAME` | Create a user; the password is read from standard input. |
 | `user passwd NAME` | Set a password and end the user's sessions. |
 | `user rename NAME NEW-NAME` | Rename a user. |
-| `user delete NAME` | Delete a user and their sessions (never the last user). |
+| `user role NAME admin\|viewer` | Make a user an administrator, or a viewer who can only watch the library. Ends their sessions. The last administrator stays one. |
+| `user delete NAME` | Delete a user and their sessions (never the last administrator). |
 | `user reset-2fa NAME` | Turn two-factor sign-in off for someone who lost their codes. |
 | `user remove-passkeys NAME` | Remove every passkey of a user, for a lost or stolen device. The password keeps working. |
 | `restore SNAPSHOT` | Put a snapshot in place of the database. predatarr must be stopped. See [Backups](backups.md). |
@@ -63,7 +67,7 @@ Run them with `docker compose exec predatarr /predatarr COMMAND`, or
 ## Ports and paths
 
 - The image listens on `9797`.
-- `/data` is the only place predatarr writes: `predatarr.db` (the database), `tls/` (generated
+- predatarr writes only to `/data`, and to `PREDATARR_OFFLINE_DIR` if you moved it elsewhere: `predatarr.db` (the database), `tls/` (generated
   certificates), `backups/` (scheduled snapshots), `migration-snapshots/` (copies from before
   upgrades), `predatarr.lock` (held while the server runs) and `runs.json` (when the server started
   and how each run ended; Settings → System shows the last one).

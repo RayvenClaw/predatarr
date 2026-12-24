@@ -1401,10 +1401,10 @@ Error codes follow the existing envelope (`ErrorBody`). New: `indexer_unreachabl
 Hunting (findings, targets, queue, discovery) and indexer management are different jobs with
 different audiences and risks, so the GUI separates them instead of growing the Instances page.
 
-- **Navigation.** Three groups in the shell: **Hunting** (Dashboard, Findings, Targets, Activity, History,
-  Downloads, Upcoming, Discovery) as before, **Indexers** (Indexers, Index sync, Cache and health, Statistics, Language titles) and
-  **System** (Instances, Logs, Settings). Prowlarr import is a sub-page reached from a button on the Indexers page, not a sidebar entry. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
-  with its own API module `web/src/api/indexers.ts`; no page imports across the two groups.
+- **Navigation.** Indexer pages have a task of their own in the sidebar, apart from hunting
+  ([DESIGN.md](../design/DESIGN.md), principle 2). Prowlarr import is a sub-page reached from a button on the
+  Indexers page, not a sidebar entry. Routes live under `/indexers/…`; code under `web/src/pages/indexers/`
+  with its own queries (`queries.ts`).
 - **Instances page** keeps only connection, target assignment and hunt settings. It shows one line,
   "Indexers: 4 synced, sync level add_remove", linking to `/indexers/sync`. The sync level, proxy key
   and `purge_before_hunt` are **not** edited there.

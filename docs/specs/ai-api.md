@@ -123,7 +123,7 @@ Prowlarr import inventory (it needs a Prowlarr key in the request).
 ## 6. Using it
 
 ```sh
-curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:8080/api/v1/ai/overview
+curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:9797/api/v1/ai/overview
 ```
 
 Not goals: writing anything, acting on a finding, playing a stream (the `/streams` endpoints only describe them), or exposing the host's own logs

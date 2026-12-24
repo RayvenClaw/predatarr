@@ -13,4 +13,4 @@ For people who run predatarr. The design notes and per-feature specifications ar
 | [Troubleshooting](troubleshooting.md) | Health checks, the status page, logs, common failures |
 
 The API is described by the OpenAPI document and a readable reference, both under
-Settings, API access once you are signed in.
+Settings, Users and keys once you are signed in.

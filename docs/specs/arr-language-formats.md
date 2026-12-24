@@ -211,7 +211,7 @@ formats**.
 |---|---|
 | `src/arrcfg/formats.rs` unit tests | planner, table-driven: new language → create + score + cutoff; ranks (enough alone before only together, shared `any_of` rank) and their scores; cutoff from the weakest preferred alternative, the highest of several targets, own raise lowered but never a user's; user format already scoring → score 0 and `scored_by`; `upgrade_until` limits languages; `$original` skipped; unknown language skipped; profile in no row → 0; cutoff only raised; upgrades only with the switch; obsolete language → delete + restore; restore skipped when the field changed since; managed test (name, one spec, language matches); unmanaged name clash |
 | `tests/formats_api.rs` (mock *arr) | apply sends POST format, then a full-profile PUT that differs only in the allowed fields; `plan_changed` on a stale hash; `auto` applies after a sync; `remove` deletes and restores; guard refuses a profile PUT that changes anything else; audit rows; restore keeps the local mode |
-| `tests/e2e_formats.rs` (real Radarr and Sonarr) | apply on the e2e library: the *arr's `/api/v3/parse` of a German DL title scores the German and English format scores, the preflight row turns OK and the blocked finding becomes a violation the hunt may pick; remove deletes the format and puts the cutoff back |
+| e2e with real Radarr and Sonarr (not written yet) | apply on the e2e library: the *arr's `/api/v3/parse` of a German DL title scores the German and English format scores, the preflight row turns OK and the blocked finding becomes a violation the hunt may pick; remove deletes the format and puts the cutoff back |
 
 ## 11. Probe results
 

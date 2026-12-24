@@ -440,9 +440,9 @@ off-thread and swapped; the gzip pass on a blocking thread so the runtime stays 
 | Where | What |
 |---|---|
 | `src/titles/normalize.rs` unit | table-driven folds (`ä ö ü ß`, accents, apostrophes, `&`, articles, `Germany`/`(DE)`), idempotent, no allocation growth |
-| `src/titles/matcher.rs` unit + **corpus** (`tests/fixtures/titles/`) | ≥ 200 hand-written German release names with expected result; a **negative corpus** (≥ 100 near-misses: prefix-of-another-title, `Frieren`, remakes, sequels, generic one-word titles) where the false-rename count must be **0**; ambiguity (two items one key); year disambiguation; id search renames only the searched item |
+| `src/titles/index.rs` unit + **corpus** (`tests/titles_corpus.rs`) | ≥ 200 hand-written German release names with expected result; a **negative corpus** (≥ 100 near-misses: prefix-of-another-title, `Frieren`, remakes, sequels, generic one-word titles) where the false-rename count must be **0**; ambiguity (two items one key); year disambiguation; id search renames only the searched item |
 | `src/titles/sources/imdb.rs` unit | akas/basics fixture of ~50 lines: region/language filter, `working`/`festival` excluded, wanted-set filter, over-long and malformed lines skipped, decompression-bomb cap, truncated gzip keeps old rows |
-| `tests/titles_sources.rs` (wiremock) | IMDb pass with `304`, `ETag` update, redirect off-host refused, failure keeps old data; Wikidata batch, `429` + `Retry-After`, empty result writes a gap, oversize body rejected |
+| `tests/titles_imdb.rs`, `tests/titles_wikidata.rs` (wiremock) | IMDb pass with `304`, `ETag` update, redirect off-host refused, failure keeps old data; Wikidata batch, `429` + `Retry-After`, empty result writes a gap, oversize body rejected |
 | `tests/titles_proxy.rs` (wiremock indexer) | an id search expands to the planned queries (counted at the mock); the second identical search makes **zero** upstream calls; entry 0 failing fails the request, entry 1 failing does not; budget < 20 % skips expansion; merge dedupes by `guid`; renamed page keeps `guid`/`link`/`size`; `rewrite=log` changes nothing but counts; hunt purge removes the expansion entries; RSS is renamed but never expanded; paging at `offset > 0` is empty |
 | `tests/titles_api.rs` | auth, validation, manual alias, block, dry-run endpoint, backup carries manual aliases and blocks only, instance isolation |
 | `tests/bench.rs` additions | every row of §10 |
@@ -474,7 +474,7 @@ SPEC.md's feature table gets a row pointing here.
 | Mirroring or serving the IMDb dataset | The license forbids redistribution |
 | Anime absolute numbering | The title prefix is renamed, the numbering part of the name is untouched |
 
-## 14. Probes to run before code (new `docs/specs/language-titles-probe/`, results written into this spec as §17)
+## 14. Probes to run before code (results in §17)
 
 | # | Question | How |
 |---|---|---|

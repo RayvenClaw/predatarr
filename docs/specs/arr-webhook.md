@@ -1,6 +1,6 @@
 # Webhook: the *arr tells predatarr when something happened
 
-Status: built (2026-10-25) through W2, except the e2e of §10 (`tests/e2e_webhook.rs`, not written yet: it needs the shared `compose.test.yaml` stack). Feature 1 of [arr-settings.md](arr-settings.md), whose shared rules
+Status: built (2026-10-25) through W2, except the e2e of §10 (not written yet: it needs the shared `compose.test.yaml` stack). Feature 1 of [arr-settings.md](arr-settings.md), whose shared rules
 apply. Probe findings (**P:**) are from [arr-settings-probe/probe-output.txt](arr-settings-probe/probe-output.txt)
 (Radarr 6.4.4, Sonarr 4.0.20). Replaces SPEC §1's "webhook-triggered re-evaluation" (Later).
 
@@ -208,10 +208,10 @@ Error codes: `address_required`, `arr_rejected` (the *arr's message, scrubbed), 
 | Where | What |
 |---|---|
 | `src/webhook/*` unit tests | planner table (create, update per field, secret version, no-op, delete when off, duplicate, unmanaged same name, other instance's URL, other username); payload parsing against the probe's recorded payloads (Radarr and Sonarr, every event type) including ids out of range and non-JSON; hint merging and the per-minute id cap |
-| `tests/webhook_api.rs` (mock *arr) | sync creates the entry with the expected body (flags per kind, `includeHealthWarnings`, Basic credentials); `off` deletes only the managed entry; rotation pushes the new secret and the old one stops working; settings API validation; audit rows; no secret in any API answer or log line |
-| `tests/webhook_receive.rs` | right credentials → 204 at once; wrong secret, other instance's secret, unknown instance, level `off`, no header → identical 401; throttle → 429; session cookie and API key → 401; body over 1 MiB → 413; non-JSON → 204 and counted ignored; `MovieAdded` makes the worker GET that movie and the item appears; `Grab` runs a queue scan; ten calls in a burst → one pass |
+| `tests/webhook.rs`, the API (mock *arr) | sync creates the entry with the expected body (flags per kind, `includeHealthWarnings`, Basic credentials); `off` deletes only the managed entry; rotation pushes the new secret and the old one stops working; settings API validation; audit rows; no secret in any API answer or log line |
+| `tests/webhook.rs`, receiving | right credentials → 204 at once; wrong secret, other instance's secret, unknown instance, level `off`, no header → identical 401; throttle → 429; session cookie and API key → 401; body over 1 MiB → 413; non-JSON → 204 and counted ignored; `MovieAdded` makes the worker GET that movie and the item appears; `Grab` runs a queue scan; ten calls in a burst → one pass |
 | `tests/proxy_listener.rs` additions | plain http: `POST /hooks/1` reaches the handler from a private peer; `GET /hooks/1` and `/hooks/x` still get `421` |
-| `tests/e2e_webhook.rs` (real Radarr and Sonarr in `compose.test.yaml`) | switching on creates the entry and the *arr's save test reaches predatarr (`last_test_at`); a movie added in Radarr and a series added in Sonarr appear in predatarr within 15 s without a sync; switching off removes the entry and leaves an unmanaged webhook alone |
+| e2e with real Radarr and Sonarr in `compose.test.yaml` (not written yet) | switching on creates the entry and the *arr's save test reaches predatarr (`last_test_at`); a movie added in Radarr and a series added in Sonarr appear in predatarr within 15 s without a sync; switching off removes the entry and leaves an unmanaged webhook alone |
 
 ## 11. Probe results
 
@@ -259,5 +259,5 @@ Error codes: `address_required`, `arr_rejected` (the *arr's message, scrubbed), 
 
 | | Delivers | Exit criterion |
 |---|---|---|
-| W1 | Endpoint, auth, plain-http rule, hints and the nudge pass, entry sync, API, unit and integration tests | `tests/webhook_*.rs` pass; a hand-made webhook in a mock *arr nudges the worker |
-| W2 | GUI card, AI overview, README, e2e with real Radarr and Sonarr | `e2e_webhook` passes: an added movie appears in seconds |
+| W1 | Endpoint, auth, plain-http rule, hints and the nudge pass, entry sync, API, unit and integration tests | `tests/webhook.rs` passes; a hand-made webhook in a mock *arr nudges the worker |
+| W2 | GUI card, AI overview, README, e2e with real Radarr and Sonarr | with the real apps an added movie appears in seconds |

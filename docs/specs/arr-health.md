@@ -94,7 +94,7 @@ and the reason, so the Dashboard's "Needs attention" card and the AI API show it
 |---|---|
 | unit | validation (bad source, unknown type, long message, control characters, non-servarr wiki link, 60 items); the `affects` map; the gate decision |
 | `tests/instance_retry.rs` | `/system/problems` lists `arr_health_gate` while `IndexerSearchCheck` is stored and not with `health_gate` off; the notification words |
-| `tests/health_api.rs` (mock *arr) | a sync stores the list; the API answers it with `affects`; the instance list carries the counts; the gate holds a cycle's searches while `IndexerSearchCheck` is listed, does not charge attempts, lets a manual hunt through, and lifts when the item is gone; `health_gate: false` disables it; the AI overview lists the problems |
+| `tests/hunt.rs` (mock *arr) | a sync stores the list; the API answers it with `affects`; the instance list carries the counts; the gate holds a cycle's searches while `IndexerSearchCheck` is listed, does not charge attempts, lets a manual hunt through, and lifts when the item is gone; `health_gate: false` disables it; the AI overview lists the problems |
 | e2e (real Radarr and Sonarr, no indexer configured) | after the first sync predatarr shows `IndexerSearchCheck` and `IndexerRssCheck` with their wiki links, and the gate holds |
 
 ## 8. Probe results
@@ -109,4 +109,4 @@ and the reason, so the Dashboard's "Needs attention" card and the AI API show it
 
 | | Delivers | Exit criterion |
 |---|---|---|
-| H1 | Reading, storage, `affects`, gate, API, Dashboard line, Overview card, AI problems, tests | `tests/health_api.rs` passes; on the e2e stack the indexer checks show and the gate holds |
+| H1 | Reading, storage, `affects`, gate, API, Dashboard line, Overview card, AI problems, tests | the health tests in `tests/hunt.rs` pass; on the e2e stack the indexer checks show and the gate holds |

@@ -43,8 +43,9 @@ user and sends the name in a header.
 - The proxy must **replace** the header on every request, never pass on one the client sent. Every
   configuration below does.
 - A request carrying `X-Api-Key` is checked as an API key first, so scripts keep working beside it.
-- Everyone the proxy lets in is an administrator. Restrict who gets in at the proxy (the identity
-  provider's access rules).
+- Everyone the proxy lets in is an administrator, except a name that is a viewer in predatarr. To let
+  somebody only watch, create that name with `predatarr user add NAME` and `predatarr user role NAME
+  viewer`. Restrict who gets in at the proxy (the identity provider's access rules).
 - There are no passwords, sessions or two-factor settings in this mode, and no user list: the
   Users, Password, Sessions and Two-factor sections of Settings do not apply.
 

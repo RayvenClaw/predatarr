@@ -5,13 +5,13 @@ predatarr has four kinds of copy. They answer different questions.
 | Copy | Holds | Made | Use it to |
 |---|---|---|---|
 | Scheduled snapshots | the database without sessions, API keys and the indexer cache | on a schedule, into `/data/backups/` | recover from a damaged or lost database |
-| Database download | the same, as one file | on request, Settings, Data, Backup | keep a copy off the machine |
+| Database download | the same, as one file | on request, Settings, Data and backups, Backup | keep a copy off the machine |
 | Copies before an upgrade | the whole database | before a migration, into `/data/migration-snapshots/` | [roll back an upgrade](upgrading.md#roll-back) |
-| Configuration export | targets, instance settings, indexers, providers, notification channels, schedules, without any secret | on request, Settings, Data, Backup | rebuild a predatarr on another machine, or review settings as text |
+| Configuration export | targets, instance settings, indexers, providers, notification channels, schedules, without any secret | on request, Settings, Data and backups, Backup | rebuild a predatarr on another machine, or review settings as text |
 
 ## Scheduled snapshots
 
-Settings, Data, Scheduled snapshots. On by default: every night at 03:17 UTC, the newest seven kept.
+Settings, Data and backups, Scheduled snapshots. On by default: every night at 03:17 UTC, the newest seven kept.
 Set the time (a cron expression in a fixed UTC offset), the count and an age limit. A snapshot is
 written under a hidden name, synced and then renamed, so a file with a snapshot's name is complete.
 The newest one is never rotated away. A failed snapshot is shown on the Dashboard and in Settings,
@@ -36,7 +36,7 @@ docker compose -f compose.deploy.yaml run --rm predatarr restore /data/backups/p
 See [Upgrading](upgrading.md#roll-back) for what the command checks and keeps. A file you downloaded
 goes into the volume first (copy it to `/data/backups/` or mount it) and is restored by path.
 
-Settings, Data, Backup can also restore a configuration file into a running predatarr, with a preview
+Settings, Data and backups, Backup can also restore a configuration file into a running predatarr, with a preview
 first. Secrets are not in that file: type the API keys and passwords again when it asks.
 
 ## The database check
@@ -63,7 +63,8 @@ key, or you lost track of where it is):
 
 Some things cannot move and are deleted by `rekey`, and it prints how many: the indexer answer cache
 (it refills), two-factor recovery codes (the authenticator keeps working; make new codes in Settings,
-Two-factor sign-in) and resume positions of the watch page (they are keyed by the old key). Links that
+Two-factor sign-in) and resume positions of the watch page (they are keyed by the old key). Library entries kept on the
+server are deleted at the next start, and can be downloaded again. Links that
 predatarr handed to your *arr for downloads stop working once the old key is gone; the *arr asks
 again.
 

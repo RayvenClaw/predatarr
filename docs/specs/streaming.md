@@ -1074,7 +1074,7 @@ pub struct Frame { pub width: u32, pub height: u32, pub y: Vec<u8>, pub u: Vec<u
 pub const MAX_PIXELS: u32 = 1920 * 1088;     // larger streams are refused
 ```
 
-**Decoder** (`src/codec/mpeg4.rs`, may be a directory):
+**Decoder** (`src/codec/mpeg4/`):
 
 ```rust
 pub struct Mpeg4Decoder { .. }
@@ -1110,7 +1110,7 @@ stream that is packed (a packet that held two VOPs was seen, or the user data sa
 N-VOP is the stub that stands in for a B-picture that travelled inside the previous packet and yields
 nothing, so the number of pictures equals the number of displayed slots either way.
 
-**Encoder** (`src/codec/h264enc.rs`):
+**Encoder** (`src/codec/h264enc/`):
 
 ```rust
 pub struct EncoderConfig { pub width: u32, pub height: u32, pub fps_num: u32, pub fps_den: u32, pub qp: u8 }

@@ -5,7 +5,7 @@
 Please report it privately to the maintainer instead of opening a public issue: use the repository
 host's private vulnerability report, or write to the address on the maintainer's profile. Say which
 version you ran (Settings, System, Status), what you did and what happened. Do not send real keys,
-passwords or a copy of a database; a description is enough, and a log from Settings, Logs, Download
+passwords or a copy of a database; a description is enough, and the log you download on the Logs page
 has credentials removed.
 
 You will get an answer within a few days. A fix ships as a patch release, and the change log says

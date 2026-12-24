@@ -454,7 +454,7 @@ For scripted backups, the same API endpoints (session cookie or `X-Api-Key`):
 | `GET, DELETE /api/v1/backup/snapshots/{name}` | Downloads or deletes a stored snapshot. |
 
 ```sh
-curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:8080/api/v1/backup/database -o predatarr.db
+curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:9797/api/v1/backup/database -o predatarr.db
 ```
 
 ## AI agents
@@ -470,7 +470,7 @@ and discovery rule previews, the title matcher). The key opens nothing else, cha
 a log line is replaced by `[redacted]`). Details: [docs/specs/ai-api.md](docs/specs/ai-api.md).
 
 ```sh
-curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:8080/api/v1/ai/overview
+curl -sS --cacert ca.pem -H "Authorization: Bearer $AI_KEY" https://predatarr:9797/api/v1/ai/overview
 ```
 
 ## Two-factor sign-in

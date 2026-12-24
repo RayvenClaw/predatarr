@@ -41,8 +41,9 @@ Open `https://192.168.1.20:9797/` and sign in as `admin`. predatarr makes its ow
 authority and a certificate on first start, so the browser warns once. Installing the authority ends
 the warning and lets a phone install predatarr as an app (Settings, System, Install as an app).
 
-The container runs as a non-root user with a read-only root file system and no capabilities. Its one
-volume, `/data`, holds the database, the generated certificates and the snapshots.
+The container runs as a non-root user with a read-only root file system and no capabilities. The volume
+`/data` holds the database, the generated certificates and the snapshots. A second one, `/offline`, is for
+videos you choose to keep on the server, and stays empty until you do.
 
 ## 4. Connect an *arr
 
@@ -53,7 +54,7 @@ the Dashboard walks through it.
 
 ## 5. Make it safe to leave running
 
-- Scheduled snapshots are on by default (Settings, Data): daily, the last seven kept.
+- Scheduled snapshots are on by default (Settings, Data and backups): daily, the last seven kept.
 - Settings, Connections, Notifications can tell you when a snapshot fails, the disk is nearly full
   or the database check finds damage.
 - Read [Backups](backups.md) once, before you need it.
