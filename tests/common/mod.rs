@@ -205,7 +205,7 @@ pub async fn run_search(app: &TestApp, cookie: &str, body: Value) -> Resp {
 
 /// Polls a search's status until it is no longer running; returns the status.
 pub async fn wait_search(app: &TestApp, cookie: &str, id: &str) -> Value {
-    for _ in 0..200 {
+    for _ in 0..1200 {
         let st = app.send(get(&format!("/api/v1/search/{id}")).cookie(cookie)).await;
         assert_eq!(st.status, StatusCode::OK, "{}", st.raw);
         if st.body["state"] != "running" {

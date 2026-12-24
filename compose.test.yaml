@@ -76,7 +76,7 @@ services:
       test: ["CMD", "/predatarr", "healthcheck"]
       interval: 2s
       timeout: 5s
-      retries: 15
+      retries: 60
     depends_on:
       secrets-init:
         condition: service_completed_successfully

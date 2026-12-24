@@ -37,6 +37,6 @@ export default defineConfig({
     // Tests run the compiled components, as shipped. The first test that renders a whole page
     // compiles it and everything it imports, which on a busy runner can take over 10 s. Above
     // `asyncUtilTimeout` in src/test/setup.ts, or a failing query would end as a bare timeout.
-    testTimeout: 30_000,
+    testTimeout: 90_000,
   },
 });

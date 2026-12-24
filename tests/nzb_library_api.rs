@@ -193,7 +193,7 @@ impl Rig {
     }
 
     async fn until_done(&self, id: &str) -> Value {
-        for _ in 0..600 {
+        for _ in 0..1200 {
             let r = self.get(&format!("/api/v1/stream/{id}")).await;
             assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
             if matches!(r.body["phase"].as_str(), Some("ready" | "failed")) {
@@ -280,7 +280,7 @@ async fn a_saved_release_plays_again_without_the_search_or_the_indexer() {
 
 /// Until the entry's record is written, which happens beside the stream.
 async fn start_bytes(rig: &Rig, entry: i64) -> i64 {
-    for _ in 0..400 {
+    for _ in 0..3000 {
         let row: Option<i64> = sqlx::query_scalar("SELECT bytes FROM nzb_start WHERE entry_id = ?")
             .bind(entry)
             .fetch_optional(&rig.app.state.db)
@@ -349,7 +349,7 @@ async fn a_record_that_does_not_open_only_costs_the_head_start() {
     let done = rig.until_done(&id).await;
     assert_eq!((&done["phase"], &done["progress"]["remembered"]), (&json!("ready"), &json!(false)));
     // The start rewrote it.
-    for _ in 0..400 {
+    for _ in 0..3000 {
         let len: i64 =
             sqlx::query_scalar("SELECT length(facts_enc) FROM nzb_start").fetch_one(&rig.app.state.db).await.unwrap();
         if len > 4 {
@@ -736,7 +736,7 @@ async fn an_entry_gets_a_poster_that_the_list_and_the_stream_know_about() {
 
 /// Until the stream shows its files (or ends some other way).
 async fn until_browse(r: &Rig, id: &str) -> Value {
-    for _ in 0..600 {
+    for _ in 0..1200 {
         let info = r.get(&format!("/api/v1/stream/{id}")).await;
         assert_eq!(info.status, StatusCode::OK, "{}", info.raw);
         if matches!(info.body["phase"].as_str(), Some("browse" | "ready" | "failed")) {
@@ -784,7 +784,7 @@ async fn a_release_without_video_is_saved_and_shows_its_files_when_opened_again(
 /// Waits until the stream says that much of it is read from this server; it is found out beside it.
 async fn until_on_disk(r: &Rig, stream: &str, expected: &str) {
     let mut last = Value::Null;
-    for _ in 0..400 {
+    for _ in 0..3000 {
         last = r.get(&format!("/api/v1/stream/{stream}")).await.body["progress"]["on_disk"].clone();
         if last == expected {
             return;
@@ -796,7 +796,7 @@ async fn until_on_disk(r: &Rig, stream: &str, expected: &str) {
 
 /// The entry's `offline` once its download is over.
 async fn offline_done(r: &Rig) -> Value {
-    for _ in 0..800 {
+    for _ in 0..1200 {
         let listed = r.get("/api/v1/nzb-library").await;
         let copy = listed.body[0]["offline"].clone();
         if matches!(copy["state"].as_str(), Some("done" | "failed")) {
@@ -928,7 +928,7 @@ async fn an_offline_copy_plays_without_the_providers_having_anything() {
     assert_eq!(offline_done(&r).await["state"], "done");
     std::fs::remove_dir_all(&entry).unwrap();
     predatarr::http::routes::nzb_offline::spawn_worker(r.app.state.clone());
-    for _ in 0..400 {
+    for _ in 0..3000 {
         if r.get("/api/v1/nzb-library").await.body[0]["offline"]["state"] == "failed" {
             break;
         }
@@ -960,7 +960,7 @@ async fn a_viewer_plays_a_saved_film_and_takes_nothing_else() {
     assert!(started.status.is_success(), "{}", started.raw);
     let id = started.body["id"].as_str().unwrap().to_owned();
     let mut info = started.body;
-    for _ in 0..200 {
+    for _ in 0..600 {
         if info["phase"] == "ready" || info["phase"] == "failed" {
             break;
         }

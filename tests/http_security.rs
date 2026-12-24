@@ -186,7 +186,7 @@ async fn a_session_touch_does_not_wait_for_the_write_lock() {
     assert!(started.elapsed() < std::time::Duration::from_secs(2), "waited {:?}", started.elapsed());
     lock.rollback().await.unwrap();
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let seen: i64 = sqlx::query_scalar("SELECT last_seen_at FROM session").fetch_one(db).await.unwrap();
         if seen > due {

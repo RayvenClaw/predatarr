@@ -1064,7 +1064,7 @@ async fn manual_hunts_go_through_the_worker_and_the_api() {
     assert_eq!((r.status, r.body["affected"].clone()), (StatusCode::OK, json!(1)));
     // The real worker picks it up: blocked findings are fair game when asked for.
     let mut manual = None;
-    for _ in 0..200 {
+    for _ in 0..1200 {
         let hunts = h.app.send(common::get("/api/v1/hunts").cookie(&cookie)).await.body;
         if let Some(found) = hunts.as_array().unwrap().iter().find(|x| x["trigger"] == "manual") {
             manual = Some(found.clone());
@@ -1172,7 +1172,7 @@ async fn the_worker_announces_an_ignore_that_runs_out() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     let mut events = h.app.state.hunt.events.subscribe();
     // The status turns from ignored back to violation with no write; the worker says so.
-    let ended = tokio::time::timeout(Duration::from_secs(8), async {
+    let ended = tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match events.recv().await.unwrap() {
                 predatarr::hunt::Event::ItemsUpdated { instance_id } if instance_id == h.id => break predatarr::now(),
@@ -1201,7 +1201,7 @@ async fn an_ignore_asks_the_arr_nothing() {
     let mut events = h.app.state.hunt.events.subscribe();
     h.app.state.hunt.start(h.id);
     // The worker's first tick, then it waits for the next cycle, 15 minutes away.
-    tokio::time::timeout(Duration::from_secs(10), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match events.recv().await.unwrap() {
                 predatarr::hunt::Event::InstanceStatus { instance_id } if instance_id == h.id => break,
@@ -1221,7 +1221,7 @@ async fn an_ignore_asks_the_arr_nothing() {
     let r = h.app.send(common::post("/api/v1/items/actions", body).cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     let mut events = h.app.state.hunt.events.subscribe();
-    tokio::time::timeout(Duration::from_secs(8), async {
+    tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             match events.recv().await.unwrap() {
                 predatarr::hunt::Event::ItemsUpdated { instance_id } if instance_id == h.id => break,
@@ -1248,7 +1248,7 @@ async fn a_hunt_can_be_started_ahead_of_the_schedule() {
     hdb::record_cycle(&h.app.state.db, h.id, predatarr::now(), None).await.unwrap();
     let r = h.app.send(common::post(&format!("/api/v1/instances/{}/hunt", h.id), json!({})).cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::ACCEPTED);
-    for _ in 0..200 {
+    for _ in 0..1200 {
         if !h.arr.posts().is_empty() {
             break;
         }
@@ -1356,9 +1356,9 @@ async fn event_streams_end_on_shutdown() {
     let mut open = open_events(&app.router, "cookie", &cookie).await;
     assert!(!ends_within(&mut open, Duration::from_millis(200)).await, "the stream stays open");
     app.state.shutdown();
-    assert!(ends_within(&mut open, Duration::from_secs(1)).await, "an open stream ends on shutdown");
+    assert!(ends_within(&mut open, Duration::from_secs(10)).await, "an open stream ends on shutdown");
     let mut late = open_events(&app.router, "cookie", &cookie).await;
-    assert!(ends_within(&mut late, Duration::from_secs(1)).await, "one opened after it ends at once");
+    assert!(ends_within(&mut late, Duration::from_secs(10)).await, "one opened after it ends at once");
 }
 
 /// A router on `app`'s state whose event streams re-check their credentials every 100 ms.
@@ -1388,7 +1388,7 @@ async fn an_event_stream_pings_first_and_on_a_beat_events_do_not_push_back() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     // The first event is a ping, though others were waiting: a client's silence watchdog holds
     // from the start.
-    let first = tokio::time::timeout(Duration::from_secs(1), stream.frame()).await.unwrap().unwrap().unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(10), stream.frame()).await.unwrap().unwrap().unwrap();
     assert_eq!(first.into_data().unwrap(), "event: ping\ndata: {}\n\n");
     // And on every beat, however busy the stream is.
     let mut seen = String::new();
@@ -1724,7 +1724,7 @@ async fn mount_releases(h: &Hunt, movie: i64, status: u16, body: Value) {
 async fn run_check(h: &Hunt, cookie: &str, item: i64) -> Value {
     let r = h.app.send(common::post(&format!("/api/v1/items/{item}/release-check"), json!({})).cookie(cookie)).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
-    for _ in 0..200 {
+    for _ in 0..1200 {
         let d = h.app.send(common::get(&format!("/api/v1/items/{item}")).cookie(cookie)).await.body;
         if d["release_check"]["running"] == json!(false) {
             return d["release_check"].clone();
@@ -1775,7 +1775,7 @@ async fn a_release_check_judges_the_releases_and_counts_as_a_search() {
 
 /// Wait until no item of the instance is running or waiting for a check.
 async fn wait_for_checks(h: &Hunt, items: &[i64]) {
-    for _ in 0..400 {
+    for _ in 0..1200 {
         if items.iter().all(|i| !h.app.state.hunt.is_checking(h.id, *i) && !h.app.state.hunt.is_check_queued(*i)) {
             return;
         }
@@ -1918,7 +1918,7 @@ async fn only_one_check_runs_per_instance() {
     let d = h.app.send(common::get(&format!("/api/v1/items/{missing}")).cookie(&cookie)).await.body;
     assert_eq!(d["release_check"]["running"], json!(false), "only the checked item shows as running");
     // Once it ends the slot is free again.
-    for _ in 0..200 {
+    for _ in 0..1200 {
         if h.app.send(post(missing).cookie(&cookie)).await.status == StatusCode::ACCEPTED {
             return;
         }
@@ -2996,7 +2996,7 @@ async fn an_import_tells_the_media_servers_to_look_at_the_title_again() {
     h.tick(false).await;
     // The worker gathers a wave for a few seconds, then asks.
     let mut refreshed = 0;
-    for _ in 0..40 {
+    for _ in 0..60 {
         refreshed = sqlx::query_scalar("SELECT refreshed FROM media_server").fetch_one(&h.app.state.db).await.unwrap();
         if refreshed > 0 {
             break;

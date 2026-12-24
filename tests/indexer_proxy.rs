@@ -447,7 +447,7 @@ async fn rss_is_served_stale_while_it_refreshes_behind_the_scenes() {
     expire(&s, "rss", 400).await;
     let r = s.api(RSS).await;
     assert_eq!(cache_header(&r), "hit");
-    for _ in 0..50 {
+    for _ in 0..600 {
         if searches(&s.upstream).await >= 2 {
             break;
         }

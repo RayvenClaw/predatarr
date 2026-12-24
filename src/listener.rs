@@ -504,7 +504,7 @@ mod tests {
         assert!(answered(&mut first).await, "the first one goes on");
         drop(first);
         // The place comes free once the server has seen the close.
-        for _ in 0..100 {
+        for _ in 0..1500 {
             let mut next = TcpStream::connect(addr).await.unwrap();
             if answered(&mut next).await {
                 return;

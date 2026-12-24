@@ -5,7 +5,7 @@ import { afterEach, vi } from "vitest";
 // a CI runner that shares its cores with the Rust build. A passing query still returns as soon as
 // it matches, so this only makes a real failure slow. Tests pass no timeouts of their own: this
 // stays the one wait, below `testTimeout` in vite.config.ts.
-configure({ asyncUtilTimeout: 20_000 });
+configure({ asyncUtilTimeout: 60_000 });
 
 if (typeof window !== "undefined") {
   // jsdom lacks the layout APIs that TanStack Virtual and the charts touch.

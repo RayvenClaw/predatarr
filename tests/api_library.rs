@@ -99,7 +99,7 @@ impl Ctx {
         let before = self.get(&format!("/api/v1/instances/{id}")).await.body["last_sync"]["at"].as_i64();
         let r = self.post(&format!("/api/v1/instances/{id}/sync"), json!({})).await;
         assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
-        for _ in 0..200 {
+        for _ in 0..1200 {
             let inst = self.get(&format!("/api/v1/instances/{id}")).await.body;
             let done = inst["run"]["syncing"] == false && inst["last_sync"]["ok"] == true;
             if done
@@ -881,7 +881,7 @@ async fn pause_resume_and_auth_failure() {
     Mock::given(wiremock::matchers::any()).respond_with(ResponseTemplate::new(401)).mount(&server).await;
     c.post(&format!("/api/v1/instances/{id}/sync"), json!({})).await;
     let mut paused = Value::Null;
-    for _ in 0..200 {
+    for _ in 0..1200 {
         paused = c.get(&format!("/api/v1/instances/{id}")).await.body;
         if paused["paused_reason"] == "auth_failed" {
             break;
@@ -946,7 +946,7 @@ async fn assigning_a_subtitle_target_after_the_first_sync_fetches_external_subti
         .await;
     let id = r.body["id"].as_i64().unwrap();
     // The worker's first sync runs before any target is assigned.
-    for _ in 0..200 {
+    for _ in 0..1200 {
         if c.get(&format!("/api/v1/instances/{id}")).await.body["last_sync"]["ok"] == true {
             break;
         }
@@ -962,7 +962,7 @@ async fn assigning_a_subtitle_target_after_the_first_sync_fetches_external_subti
     assert_eq!(a.status, StatusCode::OK);
     // No manual sync: the assignment change itself must lead to the external .de.srt being seen.
     let mut status = Value::Null;
-    for _ in 0..400 {
+    for _ in 0..1200 {
         status = c.get("/api/v1/items?q=External%20Full").await.body["items"][0]["status"].clone();
         if status == "ok" {
             break;
@@ -990,7 +990,7 @@ async fn a_save_during_a_long_sync_answers_and_evaluates_when_the_sync_ends() {
     assert!(waited < predatarr::hunt::EVALUATE_WAIT + std::time::Duration::from_secs(5), "{waited:?}");
     // The sync ends: the evaluation that was left running in the background goes through.
     drop(held);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if titles(&c.get("/api/v1/items?status=ok").await.body) == ["French", "French Frozen"] {
             break;

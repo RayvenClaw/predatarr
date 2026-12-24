@@ -451,7 +451,7 @@ async fn changing_the_setup_triggers_a_background_sync_after_a_short_delay() {
     let s = setup("radarr").await;
     s.settings("add_remove").await;
     assert!(s.arr.entries().is_empty());
-    for _ in 0..120 {
+    for _ in 0..300 {
         if !s.arr.entries().is_empty() {
             break;
         }
@@ -462,7 +462,7 @@ async fn changing_the_setup_triggers_a_background_sync_after_a_short_delay() {
 
 /// The number of entries in the *arr once it is `n`, or after 12 s (the debounce is 5 s).
 async fn entries_once(arr: &MockArr, n: usize) -> usize {
-    for _ in 0..120 {
+    for _ in 0..300 {
         if arr.entries().len() == n {
             break;
         }

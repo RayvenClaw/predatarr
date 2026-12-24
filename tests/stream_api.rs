@@ -154,7 +154,7 @@ impl Rig {
     }
 
     async fn until_done(&self, id: &str) -> Value {
-        for _ in 0..600 {
+        for _ in 0..1200 {
             let r = self.get(&format!("/api/v1/stream/{id}")).await;
             assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
             if matches!(r.body["phase"].as_str(), Some("ready" | "failed")) {
@@ -1091,7 +1091,7 @@ async fn an_entry_saved_before_the_password_gets_it_once_it_worked() {
     r.app.send(post(&unlock, json!({ "password": SEVENZ_PASSWORD })).cookie(&r.cookie)).await;
     assert_eq!(r.until_done(&id).await["phase"], "ready");
     let mut sealed = None;
-    for _ in 0..200 {
+    for _ in 0..3000 {
         sealed = sealed_password(&r).await;
         if sealed.is_some() {
             break;
@@ -1294,7 +1294,7 @@ async fn a_release_without_video_is_a_list_of_files_with_pictures_and_books_to_o
     let base = format!("/api/v1/stream/{id}");
 
     let mut info = Value::Null;
-    for _ in 0..600 {
+    for _ in 0..1200 {
         info = r.get(&base).await.body;
         if matches!(info["phase"].as_str(), Some("browse" | "failed" | "ready")) {
             break;
@@ -1433,7 +1433,7 @@ async fn every_picture_format_a_browser_shows_is_listed_and_served_with_its_own_
     let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
     let base = format!("/api/v1/stream/{id}");
     let mut info = Value::Null;
-    for _ in 0..600 {
+    for _ in 0..1200 {
         info = r.get(&base).await.body;
         if info["phase"] != "probing" && info["phase"] != "fetching_nzb" {
             break;
@@ -1476,7 +1476,7 @@ async fn a_book_written_by_a_real_tool_is_read_through_the_routes() {
     let r = rig_nzbs(news, [lib, other], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
     let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
     let base = format!("/api/v1/stream/{id}");
-    for _ in 0..600 {
+    for _ in 0..1200 {
         if r.get(&base).await.body["phase"] == "browse" {
             break;
         }
@@ -2310,7 +2310,7 @@ async fn a_cast_link_ends_with_the_key_or_user_it_was_made_by() {
     assert_eq!(started.status, StatusCode::OK, "{}", started.raw);
     let id = started.body["id"].as_str().unwrap().to_owned();
     let mut link = None;
-    for _ in 0..600 {
+    for _ in 0..1200 {
         let l = r.app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({})).header("x-api-key", &secret)).await;
         if l.status == StatusCode::OK {
             link = Some(path_of(l.body["url"].as_str().unwrap()));
@@ -2337,7 +2337,7 @@ async fn a_cast_link_ends_with_the_key_or_user_it_was_made_by() {
         assert_eq!(started.status, StatusCode::OK, "{change}: {}", started.raw);
         let id = started.body["id"].as_str().unwrap().to_owned();
         let mut link = None;
-        for _ in 0..600 {
+        for _ in 0..1200 {
             let l = app.send(post(&format!("/api/v1/stream/{id}/cast"), json!({})).cookie(&guest)).await;
             if l.status == StatusCode::OK {
                 link = Some(path_of(l.body["url"].as_str().unwrap()));

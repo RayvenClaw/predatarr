@@ -72,7 +72,7 @@ async fn a_replaced_certificate_is_served_and_a_bad_one_is_not() {
     let second = write_pair(dir.path(), "second.test");
     assert_ne!(first, second);
     let mut got = Vec::new();
-    for _ in 0..50 {
+    for _ in 0..300 {
         got = served_cert(addr).await;
         if got == second {
             break;
@@ -90,7 +90,7 @@ async fn a_replaced_certificate_is_served_and_a_bad_one_is_not() {
     std::fs::write(dir.path().join("key.pem"), &third.1).unwrap();
     let want = rustls_pemfile_der(&third.0);
     let mut got = Vec::new();
-    for _ in 0..50 {
+    for _ in 0..300 {
         got = served_cert(addr).await;
         if got == want {
             break;

@@ -264,7 +264,7 @@ async fn a_restore_answers_without_waiting_for_a_sync_and_evaluates_after_it() {
     let syncing = lock.lock().await;
     let mut events = app.state.hunt.events.subscribe();
     let r = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(30),
         app.send(post("/api/v1/backup/config", backup).cookie(&cookie)),
     )
     .await
@@ -274,7 +274,7 @@ async fn a_restore_answers_without_waiting_for_a_sync_and_evaluates_after_it() {
     // Once the sync lets go, the instance is evaluated with the restored targets, and every open
     // GUI hears of it.
     drop(syncing);
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
             if let predatarr::hunt::Event::ItemsUpdated { instance_id } = events.recv().await.unwrap()
                 && instance_id == instance

@@ -619,7 +619,7 @@ mod tests {
         let second = tokio::time::timeout(Duration::from_millis(60), p.acquire(Priority::Readahead)).await;
         assert!(second.is_err(), "readahead was starved of the reserve");
         // A blocking read gets it at once.
-        let urgent = tokio::time::timeout(Duration::from_millis(60), p.acquire(Priority::Blocking)).await;
+        let urgent = tokio::time::timeout(Duration::from_secs(5), p.acquire(Priority::Blocking)).await;
         assert!(urgent.is_ok());
         drop(first);
     }

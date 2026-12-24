@@ -342,7 +342,7 @@ async fn slow(s: &Setup, total: usize) -> (i64, MockServer) {
 
 /// Waits until a search has fetched at least `pages` pages.
 async fn until_pages(s: &Setup, id: &str, ix: i64, pages: u64) {
-    for _ in 0..200 {
+    for _ in 0..1200 {
         let st = status(s, id).await;
         if indexer_status(&st.body, ix)["pages"].as_u64().unwrap() >= pages {
             return;

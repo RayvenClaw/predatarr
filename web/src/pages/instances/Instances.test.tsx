@@ -1102,11 +1102,7 @@ describe("instances pages", () => {
     });
     renderPage(<InstanceDetailPage />, { path: "/instances/7", route: "/instances/:id" });
     const card = await screen.findByRole("region", { name: "Webhook" });
-    const heading = await within(card).findByText(
-      "Could not load the webhook",
-      {},
-      { timeout: 4000 },
-    );
+    const heading = await within(card).findByText("Could not load the webhook");
     const before = api.find("GET", "/instances/7/webhook").length;
     fireEvent.click(
       within(heading.parentElement as HTMLElement).getByRole("button", { name: "Retry" }),

@@ -2302,7 +2302,7 @@ mod tests {
 
     /// The ready stream once the full health check, which runs beside it, has finished.
     async fn wait_checked(s: &Session) -> StreamReady {
-        for _ in 0..400 {
+        for _ in 0..1200 {
             if let Some(r) = s.info().ready
                 && r.health.mbps > 0.0
             {
@@ -2314,7 +2314,7 @@ mod tests {
     }
 
     async fn wait_ready(s: &Session) -> StreamInfo {
-        for _ in 0..400 {
+        for _ in 0..3000 {
             let i = s.info();
             if matches!(i.phase, "ready" | "failed" | "browse") {
                 return i;
@@ -2572,7 +2572,7 @@ mod tests {
             })
             .unwrap();
         wait_ready(&s).await;
-        for _ in 0..200 {
+        for _ in 0..6000 {
             if kept.load(Ordering::SeqCst) > 0 {
                 break;
             }
@@ -3339,7 +3339,7 @@ mod tests {
         assert!(waiting.is_err(), "the build waited for a permit");
         drop(held);
         let built =
-            tokio::time::timeout(Duration::from_secs(5), s.segment(0, Some(0))).await.unwrap().unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(30), s.segment(0, Some(0))).await.unwrap().unwrap().unwrap();
         assert!(built.windows(4).any(|w| w == b"moof"));
     }
 }

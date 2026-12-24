@@ -109,7 +109,7 @@ async fn a_worker_tries_an_old_key_pause_at_once_and_resumes() {
         .unwrap();
     app.state.hunt.start(id);
     let mut resumed = false;
-    for _ in 0..400 {
+    for _ in 0..1200 {
         if row(&app, id).await.paused_reason.is_none() {
             resumed = true;
             break;

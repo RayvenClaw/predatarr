@@ -187,7 +187,7 @@ impl Rig {
 
     /// Polls until every key is done or failed.
     async fn settle(&self, keys: &[String]) -> Vec<Value> {
-        for _ in 0..800 {
+        for _ in 0..1200 {
             let r = self.post("/api/v1/search/images/state", json!({ "keys": keys })).await;
             assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
             let all = r.body["releases"].as_array().unwrap().clone();
@@ -566,7 +566,7 @@ async fn kept_nzbs_are_listed_by_name_played_and_handed_out_without_the_indexer(
     let joined = r.post(&format!("/api/v1/kept-nzbs/{key}/stream"), json!({})).await;
     assert_eq!(joined.body["id"].as_str(), Some(stream.as_str()), "the same release again joins the stream");
     let mut saved = None;
-    for _ in 0..400 {
+    for _ in 0..1200 {
         let s = r.post(&format!("/api/v1/stream/{stream}/save"), json!({})).await;
         if s.status != StatusCode::CONFLICT {
             saved = Some(s);

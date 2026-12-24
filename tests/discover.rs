@@ -119,7 +119,7 @@ async fn a_run_asked_for_during_a_long_run_is_not_dropped() {
             .await
             .unwrap()
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while runs().await < 2 && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }

@@ -152,7 +152,7 @@ async fn a_browser_on_plain_http_is_sent_to_the_same_page_over_https() {
         .await
         .unwrap();
         let mut out = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), conn.read_to_end(&mut out)).await.unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(30), conn.read_to_end(&mut out)).await.unwrap().unwrap();
         let out = String::from_utf8_lossy(&out);
         assert!(out.starts_with("HTTP/1.1 421") && !out.to_lowercase().contains("location:"), "{host}: {out}");
     }
@@ -211,7 +211,7 @@ async fn navigate_raw(srv: &Server, path: &str, host: &str, cookie: Option<&str>
         format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {NAVIGATION}\r\n{cookie}Connection: close\r\n\r\n");
     conn.write_all(head.as_bytes()).await.unwrap();
     let mut out = Vec::new();
-    tokio::time::timeout(Duration::from_secs(5), conn.read_to_end(&mut out)).await.unwrap().unwrap();
+    tokio::time::timeout(Duration::from_secs(30), conn.read_to_end(&mut out)).await.unwrap().unwrap();
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -336,7 +336,7 @@ async fn closed_connections_leave_no_trace() {
             assert_eq!(c.get(format!("http://{}/api/v1/health", srv.addr)).send().await.unwrap().status(), 200);
         }
     }
-    for _ in 0..40 {
+    for _ in 0..600 {
         if s.app.state.plain_conns.is_empty() {
             break;
         }

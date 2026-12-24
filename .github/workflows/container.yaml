@@ -38,7 +38,7 @@ defaults:
 jobs:
   rust:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       # The volumes carry the downloaded crates from the first step to the second. Full debug info and
       # incremental data would make the build output several times as large; line tables keep file:line
@@ -71,7 +71,7 @@ jobs:
 
   web:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,7 +92,7 @@ jobs:
   # here: the image waits as an artifact of this run until `publish` may have it.
   image:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     outputs:
       name: ${{ steps.settings.outputs.name }}
     env:
@@ -164,7 +164,7 @@ jobs:
   publish:
     needs: [rust, web, image]
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       packages: write
     steps:

@@ -195,7 +195,7 @@ impl Setup {
     async fn switch_on(&self) -> Value {
         let r = self.put(json!({ "level": "on", "address": ADDRESS })).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
-        for _ in 0..100 {
+        for _ in 0..1000 {
             let st = self.state().await;
             if st["entry"]["state"] != "pending" {
                 return st;
@@ -290,7 +290,7 @@ async fn switching_on_creates_the_entry_and_off_removes_only_it() {
     // Off deletes ours, nothing else.
     let r = s.put(json!({ "level": "off" })).await;
     assert_eq!(r.status, StatusCode::OK);
-    for _ in 0..100 {
+    for _ in 0..1000 {
         if s.arr.ours().is_none() {
             break;
         }
@@ -424,7 +424,7 @@ async fn a_call_wakes_the_worker_to_read_what_it_names() {
         .await;
     s.app.state.hunt.start(s.instance);
     // Let the first full sync run, then call.
-    for _ in 0..200 {
+    for _ in 0..600 {
         if hits(&s.server, "/api/v3/movie").await > 0 && !s.app.state.hunt.run_state(s.instance).syncing {
             break;
         }
@@ -435,7 +435,7 @@ async fn a_call_wakes_the_worker_to_read_what_it_names() {
     let r = s.call(s.instance, Some(&auth), r#"{"eventType":"MovieAdded","movie":{"id":77}}"#).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     let mut found = false;
-    for _ in 0..200 {
+    for _ in 0..600 {
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM item WHERE instance_id = ? AND title = 'Brand New'")
             .bind(s.instance)
             .fetch_one(&s.app.state.db)
@@ -452,7 +452,7 @@ async fn a_call_wakes_the_worker_to_read_what_it_names() {
     let r = s.call(s.instance, Some(&auth), r#"{"eventType":"Download","movie":{"id":1},"isUpgrade":false}"#).await;
     assert_eq!(r.status, StatusCode::NO_CONTENT);
     let mut tracked = false;
-    for _ in 0..200 {
+    for _ in 0..600 {
         if hits(&s.server, "/api/v3/history/since").await > history {
             tracked = true;
             break;

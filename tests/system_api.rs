@@ -45,7 +45,7 @@ async fn the_integrity_check_runs_on_demand_and_is_stored() {
     let r = app.send(post("/api/v1/system/integrity", json!({})).cookie(&cookie)).await;
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
     let mut last = serde_json::Value::Null;
-    for _ in 0..100 {
+    for _ in 0..600 {
         last = app.send(get("/api/v1/system/status").cookie(&cookie)).await.body;
         if !last["integrity"].is_null() && last["integrity_running"] == false {
             break;

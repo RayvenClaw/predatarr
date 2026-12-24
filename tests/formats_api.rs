@@ -155,7 +155,7 @@ async fn a_preview_does_not_wait_for_a_running_sync() {
     s.mode("propose").await;
     let lock = s.app.state.hunt.lock_for(s.instance);
     let _sync = lock.lock().await;
-    let plan = tokio::time::timeout(Duration::from_secs(5), s.plan()).await.expect("the preview waited");
+    let plan = tokio::time::timeout(Duration::from_secs(30), s.plan()).await.expect("the preview waited");
     let hash = plan["plan_hash"].as_str().unwrap().to_owned();
     let apply = tokio::time::timeout(Duration::from_millis(300), s.apply(&hash)).await;
     assert!(apply.is_err(), "a write went past the lock");

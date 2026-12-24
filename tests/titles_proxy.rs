@@ -399,7 +399,7 @@ async fn counters_are_written_while_changes_keep_coming() {
     s.app.state.titles.start();
     s.api(GODFATHER_SEARCH).await;
     // A library that keeps changing (webhooks, refetches): a rebuild is always due.
-    let written = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    let written = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         loop {
             predatarr::titles::changed();
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;

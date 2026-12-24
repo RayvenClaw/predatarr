@@ -261,7 +261,7 @@ async fn a_series_type_picks_the_target_of_its_episodes() {
     // The rule limited to another type leaves the anime on the default; evaluating again moves it.
     lib::set_assignments(&app.state.db, id, &rows(Some("daily"))).await.unwrap();
     app.state.hunt.evaluate_soon(vec![id]).await.unwrap();
-    for _ in 0..100 {
+    for _ in 0..600 {
         if used().await.iter().all(|r| r.2 == Some(default)) {
             return;
         }

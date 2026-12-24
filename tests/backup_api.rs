@@ -524,7 +524,7 @@ async fn unknown_indexers_and_instances_are_reported_and_bad_values_change_nothi
 
 /// Wait until no stored snapshot is being written, and return the schedule.
 async fn settled(c: &Ctx) -> Value {
-    for _ in 0..400 {
+    for _ in 0..600 {
         let r = c.get("/api/v1/backup/schedule").await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
         if r.body["running"] == false {

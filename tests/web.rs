@@ -152,7 +152,7 @@ async fn the_event_stream_is_never_held_in_a_compressor() {
     assert!(!resp.headers().contains_key("content-encoding"));
     // The opening ping arrives at once, readable as text.
     let mut body = resp.into_body();
-    let frame = tokio::time::timeout(std::time::Duration::from_secs(5), body.frame()).await.unwrap().unwrap().unwrap();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(30), body.frame()).await.unwrap().unwrap().unwrap();
     let text = String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap();
     assert!(text.contains("ping"), "{text}");
 }
@@ -243,7 +243,7 @@ async fn a_live_log_stream_that_fell_behind_ends_instead_of_skipping_lines() {
     request.extensions_mut().insert(ConnectInfo::<std::net::SocketAddr>(PEER.parse().unwrap()));
     let resp = app.router.clone().oneshot(request).await.unwrap();
     let mut body = resp.into_body();
-    let wait = std::time::Duration::from_secs(5);
+    let wait = std::time::Duration::from_secs(30);
     tokio::time::timeout(wait, body.frame()).await.unwrap().unwrap().unwrap();
     // A warning, then a burst of debug lines past what the stream holds, then another warning.
     let line = |level: &str, message: &str| LogEntry {

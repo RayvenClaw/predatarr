@@ -74,7 +74,7 @@ async fn warnings_are_stored_scrubbed_and_trimmed() {
     LogBuffer::global().push(slow("INSERT INTO log_stored (ts, level, …"));
     LogBuffer::global().push(slow("DELETE FROM item WHERE … stored-marker"));
     let mut rows = json!([]);
-    for _ in 0..40 {
+    for _ in 0..300 {
         let r = app.send(get("/api/v1/logs/stored?q=stored-marker").cookie(&cookie)).await;
         assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
         rows = r.body;

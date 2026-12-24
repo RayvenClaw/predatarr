@@ -465,7 +465,7 @@ async fn discovery_changes_are_pushed_over_sse() {
     // An approval through the API is announced to every open GUI.
     c.post("/api/v1/discovery/actions", json!({ "action": "reject", "ids": [1] })).await;
     c.app.state.discover.emit("decisions", None);
-    let text = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    let text = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut seen = String::new();
         while let Some(frame) = body.frame().await {
             if let Ok(data) = frame.unwrap().into_data() {

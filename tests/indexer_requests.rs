@@ -339,7 +339,7 @@ async fn a_read_does_not_wait_out_a_held_write_lock_and_loses_nothing() {
             .await
             .unwrap()
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while count().await == 0 {
         assert!(std::time::Instant::now() < deadline, "the logged request was lost");
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

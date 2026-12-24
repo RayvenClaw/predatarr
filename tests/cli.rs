@@ -12,7 +12,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_predatarr");
 /// How long a test waits for `serve` to answer its healthcheck. A fresh database runs a VACUUM and
 /// every migration first; on a loaded CI runner with a slow disk that took about 20 s, while the
 /// tests run beside each other. The wait ends as soon as the server answers.
-const STARTUP: Duration = Duration::from_secs(90);
+const STARTUP: Duration = Duration::from_secs(180);
 
 fn run(args: &[&str], envs: &[(&str, &Path)], stdin: &str) -> Output {
     let mut child = Command::new(BIN)
