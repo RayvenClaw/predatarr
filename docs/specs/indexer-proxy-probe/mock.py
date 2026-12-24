@@ -98,9 +98,9 @@ def german(h, q, host):
     """An indexer that names German releases by their German title (language-titles e2e).
 
     An id search yields a full page of releases under other names (the *arr asks for page 2 when a page is
-    full), tagged with the searched id: predatarr keeps those, where it drops other titles without one,
-    and the E2E needs a page larger than `limit` to reach Radarr. Then
-    the text search "Die Matrix" yields the German release, a bare RSS poll one unrelated release (the *arr
+    full), tagged with the searched id and of the film's year: predatarr keeps those, where it drops other
+    titles without an id or from another year, and the E2E needs a page larger than `limit` to reach
+    Radarr. Then the text search "Die Matrix" yields the German release, a bare RSS poll one unrelated release (the *arr
     refuses an indexer whose test search is empty), page 2 is empty.
     """
     if int(q.get("offset", "0") or 0) >= 100:
@@ -112,7 +112,7 @@ def german(h, q, host):
         return h.reply(200, feed([]))
     if "tmdbid" in q or "imdbid" in q:
         tmdbid = q.get("tmdbid")
-        return h.reply(200, feed([item(host, f"junk-{i}", f"Junk.Movie.{i}.2020.1080p.BluRay.x264-GRP", tmdbid=tmdbid) for i in range(100)]))
+        return h.reply(200, feed([item(host, f"junk-{i}", f"Junk.Movie.{i}.1999.1080p.BluRay.x264-GRP", tmdbid=tmdbid) for i in range(100)]))
     return h.reply(200, feed([item(host, "junk-rss", "Junk.Movie.RSS.2020.1080p.BluRay.x264-GRP")]))
 
 

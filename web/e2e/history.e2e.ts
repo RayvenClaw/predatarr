@@ -106,11 +106,11 @@ for (const [name, viewport] of [
     if (!box) throw new Error("no chart box");
     await page.mouse.move(box.x + box.width * 0.6, box.y + 100);
     await expect(findings.getByText("Below target", { exact: true })).toBeVisible();
-    await page.screenshot({ path: `/tmp/shots/history_${name}_hover.png`, fullPage: true });
-
     // The legend sits outside the plot, so these are the tooltip's rows: every series at the day.
     await expect(findings.getByText("No file", { exact: true })).toBeVisible();
     await expect(findings.getByText("Can't tell", { exact: true })).toBeVisible();
+    // Last: a picture of the whole page resizes the view for a moment, which can end the hover.
+    await page.screenshot({ path: `/tmp/shots/history_${name}_hover.png`, fullPage: true });
 
     // Keyboard works too.
     await findings.focus();
