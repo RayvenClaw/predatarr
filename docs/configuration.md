@@ -41,8 +41,8 @@ certificate), the image to run, and a folder on the host to mount at `/offline` 
 
 ## Commands
 
-Run them with `docker compose exec predatarr /predatarr COMMAND`, or
-`docker compose run --rm predatarr COMMAND` for the ones that need predatarr stopped.
+Run them with `docker compose -f compose.deploy.yaml exec predatarr /predatarr COMMAND`, or
+`docker compose -f compose.deploy.yaml run --rm predatarr COMMAND` for the ones that need predatarr stopped.
 
 | Command | What it does |
 |---|---|
