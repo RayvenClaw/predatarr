@@ -664,7 +664,7 @@ async fn a_search_by_id_goes_to_the_indexers_that_list_it_and_the_text_to_the_ot
 
     // Nothing of it in the request log (manual searches stay anonymous).
     let log = s.app.send(get("/api/v1/indexers/requests?source=manual").cookie(&s.cookie)).await;
-    assert!(!log.raw.contains("0133093") && !log.raw.contains("603") && !log.raw.contains("Matrix"), "{}", log.raw);
+    assert!(!log.raw.contains("0133093") && !says(&log.body, "603") && !log.raw.contains("Matrix"), "{}", log.raw);
 }
 
 #[tokio::test]

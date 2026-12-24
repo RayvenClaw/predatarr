@@ -57,6 +57,18 @@ pub async fn app_with_user(env: &[(&str, &str)]) -> TestApp {
     app
 }
 
+/// Whether an answer says `what` anywhere: in a text, or as a whole number. Searching the raw body for
+/// digits also finds them inside a Unix time or a byte count, and fails once in a while.
+pub fn says(answer: &Value, what: &str) -> bool {
+    match answer {
+        Value::String(s) => s.contains(what),
+        Value::Number(n) => n.to_string() == what,
+        Value::Array(a) => a.iter().any(|v| says(v, what)),
+        Value::Object(o) => o.values().any(|v| says(v, what)),
+        Value::Null | Value::Bool(_) => false,
+    }
+}
+
 pub struct Resp {
     pub status: StatusCode,
     pub headers: HeaderMap,

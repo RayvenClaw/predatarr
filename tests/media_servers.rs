@@ -27,8 +27,8 @@ async fn the_settings_never_come_back_and_every_change_is_audited() {
     let id = made.body["id"].as_i64().unwrap();
     assert_eq!(made.body["summary"], "10.0.0.5");
     let listed = app.send(get("/api/v1/media-servers").cookie(&cookie)).await;
-    for raw in [&made.raw, &listed.raw] {
-        assert!(!raw.contains(KEY) && !raw.contains("8096"), "the key or the port came back: {raw}");
+    for r in [&made, &listed] {
+        assert!(!r.raw.contains(KEY) && !common::says(&r.body, "8096"), "the key or the port came back: {}", r.raw);
     }
     let stored: Vec<u8> =
         sqlx::query_scalar("SELECT config_enc FROM media_server").fetch_one(&app.state.db).await.unwrap();
