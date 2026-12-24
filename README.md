@@ -188,6 +188,13 @@ off until you switch it on, and most features can first only propose or record w
 - It does not scrape trackers. Indexers that exist only as Prowlarr definitions, and FlareSolverr, are not supported.
 - It cannot be opened without signing in.
 
+## Responsible AI disclosure
+
+Much of this repository was written with the help of AI coding tools. Most of the critical code, such as sign-in,
+keys and secrets, and anything that writes into Radarr, Sonarr or the file system, was reviewed by hand, to the best
+of my ability. Not every line was. If something looks wrong, please say so, as described under
+[Contributing](#contributing), or privately through [SECURITY.md](SECURITY.md) if it affects security.
+
 ## Contributing
 
 Ideas, bug reports and changes are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says what a change should look like,
