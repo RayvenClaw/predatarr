@@ -7,12 +7,16 @@ predatarr has four kinds of copy. They answer different questions.
 | Scheduled snapshots | the database without sessions, API keys and the indexer cache | on a schedule, into `/data/backups/` | recover from a damaged or lost database |
 | Database download | the same, as one file | on request, Settings, Data and backups, Backup | keep a copy off the machine |
 | Copies before an upgrade | the whole database | before a migration, into `/data/migration-snapshots/` | [roll back an upgrade](upgrading.md#roll-back) |
-| Configuration export | targets, instance settings, indexers, providers, notification channels, schedules, without any secret | on request, Settings, Data and backups, Backup | rebuild a predatarr on another machine, or review settings as text |
+| Configuration export | targets, instance and indexer settings, tag assignments, title aliases, discovery settings, Usenet providers, notification channels, schedules, without any secret | on request, Settings, Data and backups, Backup | rebuild a predatarr on another machine, or review settings as text |
+
+The API keys and passwords in a database copy stay encrypted under the secret key, and that key is in none of
+these copies. Back up `PREDATARR_SECRET_KEY` (your `.env`) as well, and keep it apart from them.
 
 ## Scheduled snapshots
 
 Settings, Data and backups, Scheduled snapshots. On by default: every night at 03:17 UTC, the newest seven kept.
-Set the time (a cron expression in a fixed UTC offset), the count and an age limit. A snapshot is
+Set the time (a cron expression in a fixed UTC offset), the count and an age limit; *Take a snapshot now*
+writes one at once. A run missed while predatarr was down happens once at the next start. A snapshot is
 written under a hidden name, synced and then renamed, so a file with a snapshot's name is complete.
 The newest one is never rotated away. A failed snapshot is shown on the Dashboard and in Settings,
 System, and can be sent as a notification.
@@ -23,7 +27,8 @@ entries: predatarr can fetch both again, and together they can be most of the fi
 history and settings are in every copy.
 
 Snapshots live in the same volume as the database. They protect against a damaged database, not a
-lost disk: copy them elsewhere (Download in Settings, or back up the volume).
+lost disk: copy them elsewhere (Download in Settings, or back up the volume), or mount another disk at
+`/data/backups`, writable by the container's user.
 
 ## Restore
 
@@ -36,8 +41,19 @@ docker compose -f compose.deploy.yaml run --rm predatarr restore /data/backups/p
 See [Upgrading](upgrading.md#roll-back) for what the command checks and keeps. A file you downloaded
 goes into the volume first (copy it to `/data/backups/` or mount it) and is restored by path.
 
-Settings, Data and backups, Backup can also restore a configuration file into a running predatarr, with a preview
-first. Secrets are not in that file: type the API keys and passwords again when it asks.
+## Restore a configuration
+
+Settings, Data and backups, Backup takes a configuration file into a running predatarr. It first shows what
+applying it would change and what it leaves out. *Apply this backup* then does exactly that.
+
+- Targets are created or, under the same name, replaced. Instances and indexers that exist here, matched by
+  name, get their saved settings. Nothing is deleted, and no address, API key, password or session changes.
+- To rebuild a fresh install, the preview asks for the API key of each instance and indexer, and the password of
+  each Usenet provider, that the file has and this predatarr lacks. Fill in the ones you want created and leave
+  the others empty.
+- A notification channel is not created again, because its address is a secret. Neither is a proxy.
+
+What the file holds, field by field: [specs/config-transfer.md](specs/config-transfer.md).
 
 ## The database check
 
@@ -70,3 +86,20 @@ again.
 
 Scheduled snapshots made before the change hold secrets sealed under the old key. A restore from one
 needs the old key as `PREDATARR_SECRET_KEY` (or as `_PREVIOUS`, with `rekey` again).
+
+## By API
+
+For scripts, with an [API key](accounts.md#api-keys):
+
+```sh
+curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:9797/api/v1/backup/database -o predatarr.db
+```
+
+| Request | What it does |
+|---|---|
+| `GET /api/v1/backup/config` | The configuration as JSON, without any secret, so it is safe to keep in git |
+| `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file, up to 4 MiB. Instances missing here are listed in `instances_skipped`; with `secrets` (`instance_keys`, `indexer_keys`, `usenet_passwords`, each by name) they are created. The dry run lists what lacks one in `secrets_needed`. |
+| `GET /api/v1/backup/database` | A database snapshot, without sessions, API keys and the indexer cache |
+| `GET, PUT /api/v1/backup/schedule` | The snapshot schedule (`enabled`, `cron`, `utc_offset`, `keep_count`, `keep_days`), the next and last run, and the stored snapshots |
+| `POST /api/v1/backup/snapshots` | Writes a stored snapshot now, in the background (409 while one is written) |
+| `GET, DELETE /api/v1/backup/snapshots/{name}` | Downloads or deletes a stored snapshot |

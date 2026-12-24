@@ -3,7 +3,7 @@
 ## Images and versions
 
 Releases are tagged `vMAJOR.MINOR.PATCH`. The image of each is published to GitHub's container registry (or
-where the repository's [settings](../README.md#ci) send it) as `:vX.Y.Z`, `:latest` and `:sha-<commit>`. Set
+where the repository's [settings](development.md#releases) send it) as `:vX.Y.Z`, `:latest` and `:sha-<commit>`. Set
 the image you want in `.env`:
 
 ```sh

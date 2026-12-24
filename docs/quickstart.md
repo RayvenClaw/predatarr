@@ -39,7 +39,7 @@ docker compose -f compose.deploy.yaml up -d
 
 Open `https://192.168.1.20:9797/` and sign in as `admin`. predatarr makes its own certificate
 authority and a certificate on first start, so the browser warns once. Installing the authority ends
-the warning and lets a phone install predatarr as an app (Settings, System, Install as an app).
+the warning and lets a phone install predatarr as an app ([how](https.md)).
 
 The container runs as a non-root user with a read-only root file system and no capabilities. The volume
 `/data` holds the database, the generated certificates and the snapshots. A second one, `/offline`, is for
@@ -48,9 +48,12 @@ videos you choose to keep on the server, and stays empty until you do.
 ## 4. Connect an *arr
 
 Instances, Add instance: give the address of Radarr or Sonarr and its API key (the *arr's Settings,
-General). predatarr syncs the library and evaluates it against the targets you make under Targets.
-Nothing is searched until an instance has a target and its hunt is on. The Getting started card on
-the Dashboard walks through it.
+General). predatarr syncs the library and evaluates it against the [targets](targets.md) you make under
+Upgrades, Targets. Nothing is searched until an instance has a target and its hunt is on. The *Get
+started* card on the Dashboard walks through it.
+
+Look at the instance's Preflight tab before you let it hunt: it says what in Radarr's or Sonarr's own
+settings would keep a better file out ([more](radarr-sonarr.md)).
 
 ## 5. Make it safe to leave running
 
@@ -58,6 +61,9 @@ the Dashboard walks through it.
 - Settings, Connections, Notifications can tell you when a snapshot fails, the disk is nearly full
   or the database check finds damage.
 - Read [Backups](backups.md) once, before you need it.
+
+What else predatarr can do, with pictures, is in the [README](../README.md#what-it-can-do); every topic has
+[a page of its own](README.md).
 
 ## Without Compose
 

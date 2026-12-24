@@ -1605,4 +1605,4 @@ New dependencies, each tried in a disposable `--network none` container first, t
 | I5 | Only if D1 demands it: a Cardigann subset | Separate spec |
 | I6 **[built 2026-10-25]** | RSS prefetch (§7.6, D6), the request log (§8.5) with its GUI page | `tests/indexer_prefetch.rs` and `tests/indexer_requests.rs`: a polled feed is refetched before its interval ends and the *arr's next poll is a hit; nothing is prefetched while off, for searches, later pages, feeds not polled for 3 h, or under a fifth of the day's queries; every answer and grab is logged with origin, error, time and title, filtered and paged, never with a key |
 
-SPEC.md §1 already lists this feature as proposed; the README documents it when it ships.
+SPEC.md §1 already lists this feature as proposed. For users: [Indexers](../indexers.md).

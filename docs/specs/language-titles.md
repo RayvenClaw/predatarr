@@ -2,7 +2,7 @@
 
 Status: built through T4 (draft 0.2, 2026-10-20; milestones in §16). Companion to
 [indexer-proxy.md](indexer-proxy.md) and [SPEC.md](../SPEC.md). §3 holds what was checked against the
-live sources; §14 lists the probes and §17 what they found. The README documents the feature for users.
+live sources; §14 lists the probes and §17 what they found. For users: [Language titles](../language-titles.md).
 
 **Where the build differs from the plan below** (the text of the spec is otherwise as built):
 
@@ -78,7 +78,7 @@ changing anything in the *arr's library (predatarr reads titles, it never writes
 
 IMDb's dataset terms allow personal, non-commercial use and forbid redistribution. predatarr downloads
 it on the user's machine for the user's own library, keeps only the rows of library titles, and never
-ships or serves it. This must be stated in the README (§12). TVDB and TMDB were rejected as sources:
+ships or serves it. This must be stated in the user documentation (§12). TVDB and TMDB were rejected as sources:
 both need a registered key, which this feature must not require.
 
 ## 4. Data model (migration `0015_titles.sql`; Unix seconds UTC; STRICT tables)

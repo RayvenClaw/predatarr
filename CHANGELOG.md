@@ -80,13 +80,13 @@ All notable changes are listed here, newest first. The format follows
   `PREDATARR_SECRET_KEY_PREVIOUS` replace the secret key.
 - The release version and commit are built in and shown; the image is built for amd64
   with an SBOM and provenance; `compose.deploy.yaml` takes `PREDATARR_IMAGE`.
-- User documentation in [docs/](docs/).
+- User documentation in [docs/](docs/), a page for each topic, with pictures.
 
 ### Changed
 
 - Releases are tested, built and published by GitHub Actions: the image is `ghcr.io/<owner>/<repository>`, and
   nothing has to be set up for it. The variables `REGISTRY`, `IMAGE_NAME` and `REGISTRY_USER` and the secret
-  `REGISTRY_TOKEN` of the repository send it elsewhere ([README](README.md#ci)).
+  `REGISTRY_TOKEN` of the repository send it elsewhere ([development](docs/development.md#releases)).
 - The image carries the license texts of everything in it (`/licenses`, and Settings → Status → License).
 - Older scheduled snapshots and older copies made before an upgrade no longer hold the NZBs kept from
   manual searches, usually most of the file; the newest of each keeps everything

@@ -1,6 +1,6 @@
 # Dub availability: stop hunting languages nobody released
 
-Status: built (2026-10-31). The README documents the feature for users.
+Status: built (2026-10-31). For users: [Languages nobody released](../hunting.md#languages-nobody-released).
 
 ## 1. Goal
 

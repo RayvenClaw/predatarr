@@ -1,0 +1,76 @@
+# Development
+
+How to build, test and release predatarr. What a change must keep to is in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+Everything runs in containers. The host needs only Docker with Compose.
+
+## Where things are
+
+| Path | What is there |
+|---|---|
+| `src/` | The server, in Rust: `hunt/` (the hunt), `rules.rs` (targets), `arr/` (Radarr and Sonarr), `indexers/`, `titles/`, `filter/`, `queue/`, `discover/`, `usenet/`, `vfs/`, `remux/` and `stream/` (streaming), `http/` (API), `db/` (queries) |
+| `migrations/` | The database schema, one file per change |
+| `web/` | The web interface, in React and TypeScript |
+| `tests/` | Integration tests, with recorded answers of real Radarr and Sonarr in `tests/fixtures/` |
+| `docs/SPEC.md`, `docs/specs/` | The specification, and one file per feature with the decisions behind it |
+| `docs/design/DESIGN.md` | How the interface looks and behaves |
+| `docker/` | The development images and the checks |
+
+## Common tasks
+
+| Task | Command |
+|---|---|
+| All Rust checks (format, licenses, clippy, tests) | `docker compose run --rm dev sh docker/check-rust.sh` |
+| One Rust test file | `docker compose run --rm dev cargo test --test it accounts_api::` |
+| All web checks | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run lint && pnpm test && pnpm run budget'` |
+| One web test folder | `docker compose run --rm web pnpm exec vitest run src/pages/settings` |
+| Build the interface | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm run build'` |
+| Write the API types again | `docker compose run --rm dev cargo run -q --example gen_types`, after `web/src/api/openapi.json` changed (a test fails when they differ) |
+| Build the image | `docker build -t predatarr:local .` |
+
+The development containers run as uid 1000. If your checkout belongs to another uid, set `PREDATARR_DEV_UID` and
+`PREDATARR_DEV_GID` in the shell that runs `docker compose`.
+
+## End-to-end tests
+
+They run the real image, and real Radarr and Sonarr, from `compose.test.yaml`:
+
+| What | Command |
+|---|---|
+| The image starts, hardened, and answers | `docker compose -f compose.test.yaml run --rm smoke` |
+| Radarr and Sonarr import a generated library, predatarr reports the expected findings | `docker compose -f compose.test.yaml run --rm e2e` |
+| The interface in a browser, after the line above | `docker compose -f compose.test.yaml run --rm ui` |
+| Radarr and Sonarr search through the indexer proxy | `docker compose -f compose.test.yaml run --rm e2e-indexers` |
+| Radarr finds a release by its German title | `docker compose -f compose.test.yaml run --rm e2e-titles` |
+| Discovery against the live sources (needs the internet) | `docker compose -f compose.test.yaml run --rm e2e-discover` |
+| Clean up | `docker compose -f compose.test.yaml down -v` |
+
+Layout checks of every page, on phones too, without a server: [web/e2e-mocked](../web/e2e-mocked/README.md).
+
+## Releases
+
+`.github/workflows/container.yaml` runs on GitHub, only when a `v*` tag is pushed:
+
+```sh
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+It runs the Rust and the web checks, and builds and smoke-tests the image beside them. When all of that passes, it
+publishes the tested image as `:v1.0.0`, `:latest` and `:sha-<commit>`, with a provenance attestation and an SBOM.
+
+The workflow names no owner. Where the image goes is read from the repository's *Settings → Secrets and variables →
+Actions*, and none of these has to be set:
+
+| Name | Kind | What it is | Without it |
+|---|---|---|---|
+| `REGISTRY` | variable | the registry's host, without `https://` | `ghcr.io`, GitHub's own registry |
+| `IMAGE_NAME` | variable | the image's name there, without a tag | `<owner>/<repository>` |
+| `REGISTRY_USER` | variable | who signs in | whoever pushed the tag |
+| `REGISTRY_TOKEN` | secret | their password or access token | the token GitHub gives each run, for `ghcr.io` only |
+
+Any registry but `ghcr.io` therefore needs `REGISTRY_TOKEN`: GitHub's own token is sent to no other. The registry and
+the name become lower case. A value that cannot be right fails the image job before it builds anything, and nothing is
+published.
+
+If the image of the first release on `ghcr.io` cannot be pulled without signing in, make it public once: open the
+package from the repository's page, then *Package settings → Change visibility*.
