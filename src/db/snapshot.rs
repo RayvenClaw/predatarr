@@ -73,7 +73,7 @@ async fn connect_existing(path: &Path, read_only: bool) -> Result<SqliteConnecti
     opts.connect().await
 }
 
-async fn applied(conn: &mut SqliteConnection) -> Result<Option<Vec<(i64, Vec<u8>, bool)>>, sqlx::Error> {
+pub(super) async fn applied(conn: &mut SqliteConnection) -> Result<Option<Vec<(i64, Vec<u8>, bool)>>, sqlx::Error> {
     let has: Option<i64> =
         sqlx::query_scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_sqlx_migrations'")
             .fetch_optional(&mut *conn)
@@ -389,7 +389,7 @@ async fn inspect_open(conn: &mut SqliteConnection, bytes: u64) -> Result<Inspect
                 build_version()
             ));
         };
-        if known.checksum.as_ref() != checksum.as_slice() {
+        if !super::same_statements(known, &checksum) {
             return refuse(format!(
                 "migration {version} differs from this build's; the snapshot belongs to another build"
             ));

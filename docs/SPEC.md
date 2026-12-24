@@ -773,7 +773,8 @@ that takes the copy's name at the end; without free space for it twice over, the
 while predatarr is stopped. `serve` holds an advisory lock on `<data dir>/predatarr.lock` for its
 whole life (a second `serve` on the same directory is refused), and `restore` refuses when it
 cannot take it. It validates the file before touching anything: the SQLite header, `quick_check`,
-a migration history in which every version is known to this build with the same checksum, none
+a migration history in which every version is known to this build with the same checksum (`REWORDED`
+in `src/db/mod.rs` lists the one whose comment changed before the first public release), none
 failed, and none newer than this build (an older schema is fine and migrates at the next start,
 with its own snapshot). Then it copies the file next to the database, moves the live file to
 `predatarr.db.before-restore` (and a non-empty WAL to `predatarr.db.before-restore-wal`), drops

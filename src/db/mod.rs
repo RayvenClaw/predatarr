@@ -4,6 +4,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
 
+use sqlx::migrate::{Migration, Migrator};
 use sqlx::query::Query;
 use sqlx::sqlite::{
     SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqliteOwnedBuf, SqlitePoolOptions, SqliteSynchronous,
@@ -79,6 +80,31 @@ const OPTIMIZE_EVERY: Duration = Duration::from_secs(3600);
 /// How often [`start_maintenance`] gives free pages back ([`reclaim`]).
 const RECLAIM_EVERY: Duration = Duration::from_secs(600);
 
+/// Migrations whose comment was reworded before the first public release, each with the SHA-384 of
+/// the text that a database from before it has applied. Not one statement changed.
+const REWORDED: [(i64, &str); 1] =
+    [(40, "939e9fc8f6a87a7e7bc45129c59f1419510965d88b299ddcd5817d89f85f1f171d4f4f9adc26ac2cac90b4d7b72f6f6d")];
+
+/// Whether `checksum`, which a database recorded when it applied `migration`, stands for the
+/// statements this build has under that number.
+fn same_statements(migration: &Migration, checksum: &[u8]) -> bool {
+    *migration.checksum == *checksum || REWORDED.contains(&(migration.version, crate::hex::encode(checksum).as_str()))
+}
+
+/// This build's migrations for the database `db`. sqlx refuses a database over any checksum that is
+/// not the build's, so one that stands for the same statements is taken over from the database,
+/// which keeps its record.
+async fn migrator(db: &SqlitePool) -> Result<Migrator, sqlx::Error> {
+    let applied = snapshot::applied(&mut *db.acquire().await?).await?.unwrap_or_default();
+    let mut migrations: Vec<Migration> = sqlx::migrate!().iter().cloned().collect();
+    for m in &mut migrations {
+        if let Some((_, checksum, _)) = applied.iter().find(|(v, sum, _)| *v == m.version && same_statements(m, sum)) {
+            m.checksum = checksum.clone().into();
+        }
+    }
+    Ok(Migrator::with_migrations(migrations))
+}
+
 /// Open (creating if needed) `<data_dir>/predatarr.db` and run migrations, keeping
 /// [`snapshot::DEFAULT_KEEP`] snapshots of the database from before a schema change.
 pub async fn open(data_dir: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -125,7 +151,7 @@ pub async fn open_keeping(data_dir: &Path, keep: u32) -> Result<SqlitePool, sqlx
         .max_lifetime(None)
         .connect_with(opts)
         .await?;
-    sqlx::migrate!().run(&pool).await?;
+    migrator(&pool).await?.run(&pool).await?;
     Ok(pool)
 }
 

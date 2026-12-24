@@ -148,6 +148,45 @@ async fn inspect_refuses_what_is_not_a_known_database() {
     assert!(snapshot::inspect(&unfinished).await.unwrap_err().to_string().contains("did not finish"));
 }
 
+/// Before the first public release the comment of migration 40 was reworded: a database that applied
+/// the earlier text opens, is accepted as a snapshot and keeps its record. No other checksum is.
+#[tokio::test]
+async fn a_database_with_an_earlier_wording_of_a_migration_still_opens() {
+    const EARLIER: &str =
+        "939e9fc8f6a87a7e7bc45129c59f1419510965d88b299ddcd5817d89f85f1f171d4f4f9adc26ac2cac90b4d7b72f6f6d";
+    let dir = tempdir().unwrap();
+    db::open(dir.path()).await.unwrap().close().await;
+    let live = dir.path().join(db::DB_FILE);
+    let record = async |version: i64, checksum: &str| {
+        let mut c = raw(&live).await;
+        sqlx::query("UPDATE _sqlx_migrations SET checksum = unhex(?) WHERE version = ?")
+            .bind(checksum)
+            .bind(version)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+    };
+
+    record(40, EARLIER).await;
+    assert_eq!(snapshot::inspect(&live).await.unwrap().version, snapshot::build_version());
+    let pool = db::open(dir.path()).await.expect("only the comment differs");
+    let kept: String = sqlx::query_scalar("SELECT lower(hex(checksum)) FROM _sqlx_migrations WHERE version = 40")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, EARLIER, "an older build still opens it");
+    pool.close().await;
+
+    // Another text under that number, and that text under another number, stay refused.
+    record(40, "00").await;
+    assert!(db::open(dir.path()).await.is_err());
+    record(40, EARLIER).await;
+    record(41, EARLIER).await;
+    assert!(db::open(dir.path()).await.is_err());
+    assert!(snapshot::inspect(&live).await.unwrap_err().to_string().contains("migration 41 differs"));
+}
+
 async fn marked(dir: &Path, marker: &str) -> std::path::PathBuf {
     let pool = db::open(dir).await.unwrap();
     sqlx::query(sqlx::AssertSqlSafe(format!("CREATE TABLE {marker} (x INTEGER)"))).execute(&pool).await.unwrap();
