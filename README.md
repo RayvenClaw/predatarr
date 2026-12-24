@@ -150,22 +150,78 @@ The pictures show the real interface with a library made up for them.
 
 ## Get started
 
-You need Docker with Compose, and Radarr 5 or Sonarr 4 (or newer). In a checkout of this repository:
+You need Docker with Compose, and Radarr 5 or Sonarr 4 (or newer). Make a folder for predatarr and put these two
+files in it.
 
-```sh
-docker build -t predatarr:local .
+`compose.yaml`:
 
-cat > .env <<EOF
-PREDATARR_SECRET_KEY=$(docker run --rm --network none predatarr:local gen-key)
-PREDATARR_ADMIN_PASSWORD=choose-12-to-256-characters
-EOF
+```yaml
+services:
+  predatarr:
+    image: ${PREDATARR_IMAGE:?set PREDATARR_IMAGE}
+    container_name: predatarr
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${PREDATARR_HOST_IP:-127.0.0.1}:9797:9797"
+    # Everything else in .env reaches predatarr as well (docs/configuration.md).
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PREDATARR_SECRET_KEY: ${PREDATARR_SECRET_KEY:?set PREDATARR_SECRET_KEY}
+      PREDATARR_ADMIN_PASSWORD: ${PREDATARR_ADMIN_PASSWORD:?set PREDATARR_ADMIN_PASSWORD}
+      PREDATARR_TLS_HOSTS: ${PREDATARR_HOST_IP:-}${PREDATARR_TLS_HOSTS:+,${PREDATARR_TLS_HOSTS}}
+      PREDATARR_OFFLINE_DIR: /offline
+    volumes:
+      - predatarr-data:/data
+      - ${PREDATARR_OFFLINE_PATH:-predatarr-offline}:/offline
 
-docker compose -f compose.deploy.yaml up -d
+volumes:
+  predatarr-data:
+  predatarr-offline:
 ```
 
-Open <https://localhost:9797>, accept its certificate once and sign in as `admin`. Then connect a Radarr or Sonarr and
-make a target; the dashboard walks you through it. The [quickstart](docs/quickstart.md) covers the rest: opening it from
-other machines, published images, and running it without Compose.
+`.env`:
+
+```sh
+# The image to run: the newest release. Put a version tag such as :v6.0.0 here to decide when to upgrade.
+PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:latest
+
+# The address of this machine. The port is published there and the generated certificate is valid for it.
+# 127.0.0.1 keeps predatarr reachable from this machine only.
+PREDATARR_HOST_IP=192.168.1.20
+
+# Encrypts every API key and password predatarr stores: 64 hex characters, made with `openssl rand -hex 32`.
+# Keep a copy somewhere else. Without it, every stored key and password has to be entered again.
+PREDATARR_SECRET_KEY=<64-hex-characters>
+
+# The password of the first user, admin (12 to 256 characters). Read only while no user exists.
+PREDATARR_ADMIN_PASSWORD=<choose-a-password>
+
+# Optional:
+# PREDATARR_PUBLIC_ORIGIN=https://predatarr.lan:9797   # how you open it; unset: taken from the address you type
+# PREDATARR_TLS_HOSTS=predatarr.lan                     # more names for the generated certificate
+# PREDATARR_OFFLINE_PATH=/mnt/disk/predatarr-offline    # a host folder for videos kept on the server (chown 65532:65532)
+# PREDATARR_CONTACT=you@example.org                     # sent to Wikimedia, whose policy asks for one
+# PREDATARR_LOG=info
+```
+
+Fill in the two secrets, then start it:
+
+```sh
+docker compose up -d
+```
+
+To upgrade later, run `docker compose pull && docker compose up -d`; predatarr keeps a copy of its database from
+before the upgrade ([Upgrading](docs/upgrading.md)).
+
+Open `https://<PREDATARR_HOST_IP>:9797`, accept its certificate once and sign in as `admin`. Then connect a Radarr or
+Sonarr and make a target; the dashboard walks you through it. The [quickstart](docs/quickstart.md) covers the rest:
+building the image yourself, installing the certificate, and running it without Compose. Every other setting is in
+[Configuration](docs/configuration.md).
 
 You can start carefully. Nothing is searched before an instance has a target. Whatever writes into Radarr or Sonarr is
 off until you switch it on, and most features can first only propose or record what they would do.
