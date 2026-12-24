@@ -1,6 +1,6 @@
 # Toolchain image for building, linting and testing the web GUI.
 # Used through `docker compose run --rm web <cmd>`; never shipped.
-FROM node:26-alpine3.24@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94
+FROM node:26-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f
 
 # pnpm comes through corepack at the version and integrity hash pinned in web/package.json
 # ("packageManager"), installed once here so a run needs no download.
