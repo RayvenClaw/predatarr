@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Fragment, lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useNavigate } from "react-router";
 import { api, baseUrl, unwrap } from "../../api/client";
-import { Button, Chip, ErrorText, RelTime, cx, ui } from "../../components/ui";
+import { Button, Chip, ErrorText, ReleaseName, RelTime, cx, ui } from "../../components/ui";
 import { formatBytes, formatCount, NO_VALUE, formatEpisode } from "../../lib/format";
 import { askOf, canLoad, PictureStrip, tokenOf, type Ask, type Pictures } from "./releaseImages";
 import { COLUMNS, type Column } from "./searchColumns";
@@ -78,16 +78,6 @@ export function episodeTag(r: FoundRelease): string | null {
   return formatEpisode(season, episode);
 }
 
-/** A release name that wraps after its dots, dashes and underscores, not inside a word. */
-function Name({ text }: { text: string }) {
-  return text.split(/(?<=[._-])/).map((part, i) => (
-    <Fragment key={i}>
-      {i > 0 && <wbr />}
-      {part}
-    </Fragment>
-  ));
-}
-
 function Title({ r }: { r: FoundRelease }) {
   const tag = episodeTag(r);
   const flags = r.parsed.flags;
@@ -95,10 +85,10 @@ function Title({ r }: { r: FoundRelease }) {
     <>
       {r.info_url ? (
         <a href={r.info_url} target="_blank" rel="noopener noreferrer nofollow">
-          <Name text={r.title} />
+          <ReleaseName text={r.title} />
         </a>
       ) : (
-        <Name text={r.title} />
+        <ReleaseName text={r.title} />
       )}
       {(r.passworded || tag || flags.length > 0 || r.copies.length > 0 || r.watched) && (
         <>

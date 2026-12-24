@@ -14,6 +14,7 @@ import {
   Loading,
   PageHeader,
   PageHelp,
+  ReleaseName,
   RelTime,
   Tile,
   Tiles,
@@ -186,7 +187,9 @@ function Recent({ report, name }: { report: Report; name: string }) {
           <tbody>
             {report.recent.map((x, i) => (
               <tr key={`${x.at}-${i}`}>
-                <td className={s.release}>{x.title}</td>
+                <td className={s.release}>
+                  <ReleaseName text={x.title} />
+                </td>
                 <td>{ruleText(x.rule)}</td>
                 <td>
                   <RelTime at={x.at} />

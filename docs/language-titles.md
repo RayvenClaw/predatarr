@@ -7,8 +7,8 @@ both:
 - **It searches by the other titles too.** A search by id also sends a few text searches with the item's titles
   in your languages, umlauts written both ways. They count against the indexer's limits and stop when it is
   nearly out.
-- **It renames what comes back.** `Das.gemalte.Tal.2011.German.DL.1080p…` reaches Radarr as
-  `The.Painted.Valley.2011.German.DL.1080p…`. The rest of the name stays as it was, and so does a title that
+- **It renames what comes back.** `Postkarten.an.niemanden.2015.German.DL.2160p…` reaches Radarr as
+  `Postcards.to.Nobody.2015.German.DL.2160p…`. The rest of the name stays as it was, and so does a title that
   merely starts like another. Two items with the same title are told apart by the year.
 
 <p>

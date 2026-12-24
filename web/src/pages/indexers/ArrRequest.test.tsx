@@ -175,6 +175,17 @@ describe("what one *arr request got", () => {
     expect(renamed.slice(1)).toHaveLength(1);
   });
 
+  it("lets a long release name wrap between its words and keeps it whole", async () => {
+    mockApi({ "GET /indexers/requests/arr/{id}": { status: 200, body: detail } });
+    renderDetail();
+    const table = await screen.findByRole("table", { name: "Releases" });
+    const { title, sent_title: sent } = detail.releases[1] as ReturnType<typeof release>;
+    const row = within(table).getAllByRole("row")[2] as HTMLElement;
+    const cell = row.querySelectorAll("td")[1] as HTMLElement;
+    expect(cell.textContent).toBe(`${sent}Renamed from ${title}`);
+    expect(cell.querySelectorAll("wbr")).toHaveLength(18);
+  });
+
   it("lists an indexer's exact duplicates as separate rows", async () => {
     const warn = vi.spyOn(console, "error").mockImplementation(() => {});
     const twice = { ...detail, releases: [release(), release()] };

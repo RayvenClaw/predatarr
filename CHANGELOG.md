@@ -142,6 +142,8 @@ All notable changes are listed here, newest first. The format follows
   the download queue becomes cards where they hid what did not fit, a title's page puts its details under
   the episodes in a smaller window, and the NZB library keeps room for the names. "Last searched" shows
   "14 minutes ago" whole at every width.
+- A search's page in the request log keeps the column that says why a release was left out in view. On a
+  laptop, long release names pushed it past the edge of its card.
 - Fields side by side stand on one line whatever their labels, and the target editor's have one width: its
   second column was so narrow on a wide screen that the choices in it were cut.
 - "What uses the space" (Settings → Data and backups) shares its width between its columns. The last one ran

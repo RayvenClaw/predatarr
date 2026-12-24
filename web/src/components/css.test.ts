@@ -329,6 +329,12 @@ describe("phone targets and wrapping (browser audit, web/e2e-mocked)", () => {
     expect(viewport).not.toMatch(/maximum-scale|user-scalable/);
   });
 
+  it("leaves it to a page's own class where the words in its table's cells break", () => {
+    // Cells have the default above from their table. Said again for `.table td` it outranks the one
+    // class of a column of release names: they did not break, and "Why" beside them was out of view.
+    expect(ui).not.toMatch(/\.table td[^{}]*\{[^}]*overflow-wrap/);
+  });
+
   it("keeps a count on its icon's corner in one piece", () => {
     const shell = fs.readFileSync("src/app/Shell.module.css", "utf8");
     expect(block(shell, ".navCount")).toContain("white-space: nowrap;");

@@ -1,4 +1,4 @@
-import { type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { useClock } from "../../lib/clock";
 import { formatCount, formatDateTime, formatRelative } from "../../lib/format";
 import { StatusIcon } from "../icons";
@@ -82,4 +82,14 @@ export function Lang({ code, title }: { code: string; title?: string }) {
       {code}
     </span>
   );
+}
+
+/** A release name that wraps after its dots, dashes and underscores, not inside a word. */
+export function ReleaseName({ text }: { text: string }) {
+  return text.split(/(?<=[._-])/).map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
 }

@@ -732,10 +732,6 @@ textarea.input {
   vertical-align: top;
 }
 
-.table td {
-  overflow-wrap: break-word;
-}
-
 /* A row with buttons: they are higher than a line of text, so the row's cells share the buttons'
    baseline; at the top of the row the text stood 5px above them. */
 .table tr:where(:has(> td:last-child .sm)) > * {

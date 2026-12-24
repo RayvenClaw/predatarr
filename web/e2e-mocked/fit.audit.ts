@@ -237,6 +237,30 @@ test("what uses the space: a row ends on one line, whatever its columns hold", a
   expect(last!.width).toBeGreaterThan(150);
 });
 
+// A release's name is one long word. Its column has to give way, or the one that says why goes out of
+// view. The walk above never meets this table: its request is one for capabilities, which lists none.
+test("a search's releases: long names leave the column that says why in view", async ({ page }) => {
+  const title =
+    "The.Painted.Valley.2011.German.DL.2160p.UHD.BluRay.x265.10bit.HDR.DTS-HD.MA.5.1-PAPERBOAT";
+  const rule = "quality_not_allowed";
+  const request = fake<{ kind: string; releases: object[] }>("GET", "/indexers/requests/arr/1");
+  request.kind = "search";
+  request.releases = request.releases.map((r) => ({ ...r, title, sent_title: title, rule }));
+  await mount(page, { "GET /indexers/requests/arr/{id}": request });
+  await page.goto("/indexers/requests/arr/1");
+  const table = page.getByRole("table", { name: "Releases" });
+  await expect(table).toBeVisible();
+  const hidden: Record<number, number> = {};
+  for (const width of [1180, 1280, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    hidden[width] = await table.evaluate((t) => {
+      const box = t.parentElement!;
+      return box.scrollWidth - box.clientWidth;
+    });
+  }
+  expect(hidden).toEqual({ 1180: 0, 1280: 0, 1440: 0, 1920: 0 });
+});
+
 test("a dialog's fields stand apart", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await mount(page);

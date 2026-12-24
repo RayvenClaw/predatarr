@@ -8,6 +8,7 @@ import {
   EmptyState,
   ErrorState,
   PageHeader,
+  ReleaseName,
   RelTime,
   Select,
   Skeleton,
@@ -107,9 +108,17 @@ function ReleaseRow({ r }: { r: Release }) {
         </Chip>
       </td>
       <td className={s.title}>
-        {r.sent_title ?? r.title}
-        {r.sent_title && <span className={s.was}>Renamed from {r.title}</span>}
-        {r.would_title && <span className={s.was}>Would be renamed to {r.would_title}</span>}
+        <ReleaseName text={r.sent_title ?? r.title} />
+        {r.sent_title && (
+          <span className={s.was}>
+            Renamed from <ReleaseName text={r.title} />
+          </span>
+        )}
+        {r.would_title && (
+          <span className={s.was}>
+            Would be renamed to <ReleaseName text={r.would_title} />
+          </span>
+        )}
       </td>
       <td>{r.indexer_name ?? "A deleted indexer"}</td>
       <td className={ui.num}>{formatBytes(r.size)}</td>

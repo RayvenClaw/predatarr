@@ -3,7 +3,7 @@ import s from "../ui.module.css";
 export { s as ui };
 export { cx } from "./cx";
 export { type ButtonProps, buttonClass, Button } from "./Button";
-export { type Tone, Chip, Badge, RelTime, Lang } from "./Chip";
+export { type Tone, Chip, Badge, RelTime, Lang, ReleaseName } from "./Chip";
 export { Card } from "./Card";
 export { labelTableCells, Table, trackScrollCue, trackSaveBarHeight } from "./Table";
 export { useDocumentTitle, type Crumb, PageHeader, PageHelp, HelpTerms } from "./Page";
