@@ -254,6 +254,9 @@ services:
     volumes:
       - .:/src:ro,Z
       - smoke-secrets:/run/secrets:ro
+      # Makes Docker create web/node_modules, which a fresh clone lacks: the tmpfs below needs it as its
+      # mount point, and nothing can be created inside a read-only mount.
+      - ./web/node_modules:/mnt/node_modules:ro
       # tmpfs is noexec: Playwright runs through `node`, never a shim.
       - type: tmpfs
         target: /src/web/node_modules
