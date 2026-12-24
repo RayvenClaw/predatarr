@@ -18,6 +18,7 @@
 #   PREDATARR_PUBLIC_ORIGIN=https://predatarr.lan:9797  (unset: derived from the Host header)
 #   PREDATARR_TLS_CERT_FILE / PREDATARR_TLS_KEY_FILE    (your own certificate; mount it below)
 #   PREDATARR_CONTACT=you@example.org                   (Wikimedia's policy asks for one)
+#   every other variable of docs/configuration.md
 #
 # Offline copies of NZB Library entries (encrypted videos, so they grow large) have a mount of their
 # own, apart from the database: the volume predatarr-offline, or a directory of the host set in .env:
@@ -32,6 +33,11 @@ services:
     security_opt: ["no-new-privileges:true"]
     ports:
       - "${PREDATARR_HOST_IP:-127.0.0.1}:9797:9797"
+    # Whatever else .env holds (docs/configuration.md) reaches predatarr too: the previous key while you
+    # change it, the log level, a reverse proxy's address.
+    env_file:
+      - path: .env
+        required: false
     environment:
       PREDATARR_SECRET_KEY: ${PREDATARR_SECRET_KEY:?set PREDATARR_SECRET_KEY (predatarr gen-key)}
       PREDATARR_ADMIN_PASSWORD: ${PREDATARR_ADMIN_PASSWORD:?set PREDATARR_ADMIN_PASSWORD}
@@ -39,7 +45,7 @@ services:
       PREDATARR_TLS_CERT_FILE: ${PREDATARR_TLS_CERT_FILE:-}
       PREDATARR_TLS_KEY_FILE: ${PREDATARR_TLS_KEY_FILE:-}
       PREDATARR_PUBLIC_ORIGIN: ${PREDATARR_PUBLIC_ORIGIN:-}
-      PREDATARR_TLS_HOSTS: ${PREDATARR_HOST_IP:-}
+      PREDATARR_TLS_HOSTS: ${PREDATARR_HOST_IP:-}${PREDATARR_TLS_HOSTS:+,${PREDATARR_TLS_HOSTS}}
       PREDATARR_CONTACT: ${PREDATARR_CONTACT:-}
       PREDATARR_OFFLINE_DIR: /offline
     volumes:

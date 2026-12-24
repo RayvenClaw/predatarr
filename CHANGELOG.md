@@ -130,6 +130,11 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- `compose.deploy.yaml` passes every variable in `.env` on to predatarr. Until now a new secret key could
+  not be brought in as [described](docs/backups.md#changing-the-secret-key), because the previous key never
+  arrived.
+- The command in [Upgrading](docs/upgrading.md#roll-back) that archives the data volume finds the volume of a
+  Compose install. It used to archive a new, empty one.
 - The log follows its end again. On a phone it stopped by itself as soon as the page opened, on a desktop
   after the first line longer than its row; "Kept across restarts" did not open at its newest line.
 - No column is cut between a tablet and a wide screen: Findings gives up its last columns one by one and

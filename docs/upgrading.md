@@ -70,5 +70,12 @@ keeps its own state.
 The same command restores a scheduled snapshot from `/data/backups/`. Those have sessions, API keys
 and the indexer cache removed, so you sign in again and make new API keys.
 
-The data volume itself is the other backup: `docker run --rm -v predatarr-data:/data -v "$PWD":/out
-alpine tar czf /out/predatarr-data.tgz -C /data .` while predatarr is stopped.
+The data volume itself is the other backup. With predatarr stopped:
+
+```sh
+docker run --rm --volumes-from "$(docker compose -f compose.deploy.yaml ps -aq predatarr)" \
+  -v "$PWD":/out alpine tar czf /out/predatarr-data.tgz -C /data .
+```
+
+It takes the volume from the container, because Compose puts the project's name in front of the volume's.
+The archive also holds the private keys of the generated certificates, so keep it to yourself.
