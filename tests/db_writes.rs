@@ -8,6 +8,11 @@ use predatarr::titles::index::MediaKind;
 use predatarr::titles::library::LibraryTitle;
 
 const ITEMS: usize = 40_000;
+/// Bare cache rows go so fast that `ITEMS` of them fit into one transaction on a fast host.
+const CACHE_ENTRIES: usize = 4 * ITEMS;
+/// Three times what a `Bulk` transaction holds the lock for (250 ms). A write that is over sooner
+/// may rightly have been a single transaction, and kept nobody out for long.
+const ONE_HOLD_MAY_DO: Duration = Duration::from_millis(750);
 
 fn item(i: usize) -> lib::ItemRecord {
     lib::ItemRecord {
@@ -58,6 +63,7 @@ static HEAVY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// the last must show up: the bulk write committed part by part. In one transaction or one
 /// statement nothing in between was ever visible, and the small writes failed once they had
 /// waited the busy timeout. How long they wait depends on the host's load, so it is only shown.
+/// `Bulk` splits by time, so a host that is done within [`ONE_HOLD_MAY_DO`] need not show a part.
 async fn alongside<F>(pool: &sqlx::SqlitePool, id: i64, what: &str, progress: &str, bulk: F)
 where
     F: Future<Output = Result<(), sqlx::Error>> + Send + 'static,
@@ -75,13 +81,14 @@ where
         seen.push(count().await.unwrap());
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    let took = started.elapsed();
     bulk.await.unwrap().unwrap();
     let last = count().await.unwrap();
     seen.dedup();
-    println!("{what} in {:?}; {writes} small writes, the slowest {worst:?}", started.elapsed());
+    println!("{what} in {took:?}; {writes} small writes, the slowest {worst:?}");
     assert_ne!(first, last, "{what} changed nothing");
     assert!(
-        seen.iter().any(|n| *n != first && *n != last),
+        took < ONE_HOLD_MAY_DO || seen.iter().any(|n| *n != first && *n != last),
         "{what} committed at once: {first} → {last}, seen {seen:?}"
     );
 }
@@ -207,7 +214,7 @@ async fn deleting_an_indexer_with_a_large_cache_lets_other_writers_in() {
          INSERT INTO cache_entry (key, indexer_id, kind, bytes, created_at, fresh_until, stale_until, last_hit_at)
          SELECT randomblob(32), ?, 'search', 1024, 1, 1, 1, 1 FROM c",
     )
-    .bind(ITEMS as i64)
+    .bind(CACHE_ENTRIES as i64)
     .bind(indexer)
     .execute(&pool)
     .await
