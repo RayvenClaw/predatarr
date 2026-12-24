@@ -1,13 +1,20 @@
 # Runs the Rust and web gates and builds and smoke-tests the runtime image, side by side, and then
-# publishes the tested image to GitHub's container registry as ghcr.io/<owner>/<repository>.
+# publishes the tested image.
 #
 # Runs only when a v* tag is pushed (git tag v1.0.0 && git push origin v1.0.0). The image is published
 # as :<tag> (e.g. :v1.0.0), :latest and :sha-<commit> for linux/amd64, with an SBOM and a provenance
 # attestation, and only after both gates and the smoke test have passed. The tag (without its v) and
 # the commit are built into the binary (Settings, System, Status; `predatarr --version`).
 #
-# There is nothing to set up: the publish job's own token may write packages. It is the only job whose
-# token may, and it runs nothing from this repository.
+# Nothing here names an owner: where the image goes is read from the repository's settings (Secrets
+# and variables, Actions). None of them has to be set; without them it is ghcr.io/<owner>/<repository>.
+#
+#   variable REGISTRY        the registry's host, without https:// (else ghcr.io)
+#   variable IMAGE_NAME      the image's name there (else <owner>/<repository>)
+#   variable REGISTRY_USER   who signs in there (else whoever pushed the tag)
+#   secret   REGISTRY_TOKEN  their password or access token. Any registry but ghcr.io needs it; there the
+#                            run's own token will do. Only the publish job's may write packages, and that
+#                            job runs nothing from this repository.
 #
 # Every job has a machine of its own that is thrown away afterwards, so nothing is cleaned up here. And
 # nothing is cached: GitHub keeps caches apart per tag, and every release is a new tag.
@@ -86,10 +93,12 @@ jobs:
   image:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    outputs:
+      name: ${{ steps.settings.outputs.name }}
     env:
-      # Tag and commit reach the scripts through the environment and are never spliced into their text:
-      # a tag name may hold `$(...)`, which the shell would run before the check below. A build argument
-      # without a value is read from the environment.
+      # Tag, commit and settings reach the scripts through the environment and are never spliced into
+      # their text: a tag name may hold `$(...)`, which the shell would run before the check below. A
+      # build argument without a value is read from the environment.
       TAG: ${{ github.ref_name }}
       COMMIT: ${{ github.sha }}
       BUILD: >-
@@ -101,10 +110,29 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the version tag
+      # Here, not only before the push: a wrong setting fails in seconds and not after the build.
+      - name: Check the version tag and where the image goes
+        id: settings
+        env:
+          REGISTRY: ${{ vars.REGISTRY || 'ghcr.io' }}
+          IMAGE_NAME: ${{ vars.IMAGE_NAME || github.repository }}
+          REGISTRY_USER: ${{ vars.REGISTRY_USER || github.actor }}
+          HAS_TOKEN: ${{ secrets.REGISTRY_TOKEN != '' }}
         run: |
-          [[ $TAG =~ ^v[0-9A-Za-z._-]{1,120}$ ]] || { echo "::error::not a version tag"; exit 1; }
+          fail() { echo "::error::$1"; exit 1; }
+          [[ $TAG =~ ^v[0-9A-Za-z._-]{1,120}$ ]] || fail "not a version tag"
+          registry=${REGISTRY,,} name=${IMAGE_NAME,,}
+          [[ $registry =~ ^[a-z0-9]([a-z0-9.-]{0,250}[a-z0-9])?(:[0-9]{1,5})?$ ]] ||
+            fail "The variable REGISTRY must be a host name such as registry.example.org, without https:// or a path."
+          part='[a-z0-9]+((\.|__?|-+)[a-z0-9]+)*'
+          [[ ${#name} -le 200 && $name =~ ^$part(/$part)*$ ]] ||
+            fail "The variable IMAGE_NAME must be an image name such as owner/predatarr, without a tag."
+          [[ $REGISTRY_USER =~ ^[[:graph:]]{1,255}$ ]] ||
+            fail "The variable REGISTRY_USER must be a user name without spaces."
+          [[ $registry == ghcr.io || $HAS_TOKEN == true ]] ||
+            fail "Publishing to $registry needs the secret REGISTRY_TOKEN."
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "name=$registry/$name" >> "$GITHUB_OUTPUT"
       - name: Build the runtime image
         run: |
           docker buildx create --name ci --driver docker-container --driver-opt "image=$BUILDKIT_IMAGE"
@@ -149,18 +177,21 @@ jobs:
       # rather than change a digest.
       - name: Publish it
         env:
-          TAG: ${{ github.ref_name }} # checked by the image job
+          # All checked by the image job.
+          IMAGE: ${{ needs.image.outputs.name }}
+          TAG: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
-          REPOSITORY: ${{ github.repository }}
-          ACTOR: ${{ github.actor }}
-          TOKEN: ${{ github.token }}
+          REGISTRY_USER: ${{ vars.REGISTRY_USER || github.actor }}
+          # The run's own token belongs to GitHub and is sent to no other registry.
+          TOKEN: ${{ secrets.REGISTRY_TOKEN || (startsWith(needs.image.outputs.name, 'ghcr.io/') && github.token) || '' }}
         run: |
-          image=ghcr.io/${REPOSITORY,,}
+          [[ $IMAGE == */* && -n $TOKEN ]] || { echo "::error::no registry or no token to publish with"; exit 1; }
           auth=$RUNNER_TEMP/auth.json
           trap 'rm -f "$auth"' EXIT
-          printf '%s' "$TOKEN" | skopeo login --authfile "$auth" --username "$ACTOR" --password-stdin ghcr.io
+          printf '%s' "$TOKEN" |
+            skopeo login --authfile "$auth" --username "$REGISTRY_USER" --password-stdin "${IMAGE%%/*}"
           for tag in "$TAG" "sha-${COMMIT::12}" latest; do
             skopeo copy --all --preserve-digests --authfile "$auth" --digestfile "$RUNNER_TEMP/digest" \
-              "oci-archive:$RUNNER_TEMP/image.tar" "docker://$image:$tag"
+              "oci-archive:$RUNNER_TEMP/image.tar" "docker://$IMAGE:$tag"
           done
-          echo "Published \`$image:$TAG\` (\`$(cat "$RUNNER_TEMP/digest")\`)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published \`$IMAGE:$TAG\` (\`$(cat "$RUNNER_TEMP/digest")\`)" >> "$GITHUB_STEP_SUMMARY"

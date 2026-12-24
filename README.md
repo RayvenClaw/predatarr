@@ -608,13 +608,25 @@ The dev containers run as uid 1000. If your checkout belongs to another uid, set
     git tag v1.0.0 && git push origin v1.0.0
 
 It runs the Rust gate and the web gate, and builds and smoke-tests the image beside them. When all of that
-passes, it publishes the tested image to GitHub's container registry as
-`ghcr.io/<owner>/<repository>:v1.0.0`, `:latest` and `:sha-<commit>` (owner and repository in lower case),
-with a provenance attestation and an SBOM.
+passes, it publishes the tested image as `:v1.0.0`, `:latest` and `:sha-<commit>`, with a provenance
+attestation and an SBOM.
 
-There is nothing to set up: the workflow signs in with the token GitHub gives each run. If the image of the
-first release cannot be pulled without signing in, make it public once: open the package from the
-repository's page, then *Package settings → Change visibility*.
+The workflow names no owner. Where the image goes is read from the repository's *Settings → Secrets and
+variables → Actions*, and none of these has to be set:
+
+| Name | Kind | What it is | Without it |
+|---|---|---|---|
+| `REGISTRY` | variable | the registry's host, without `https://` | `ghcr.io`, GitHub's own registry |
+| `IMAGE_NAME` | variable | the image's name there, without a tag | `<owner>/<repository>` |
+| `REGISTRY_USER` | variable | who signs in | whoever pushed the tag |
+| `REGISTRY_TOKEN` | secret | their password or access token | the token GitHub gives each run, for `ghcr.io` only |
+
+Any registry but `ghcr.io` therefore needs `REGISTRY_TOKEN`: GitHub's own token is sent to no other. The
+registry and the name become lower case. A value that cannot be right fails the image job before it builds
+anything, and nothing is published.
+
+If the image of the first release on `ghcr.io` cannot be pulled without signing in, make it public once: open
+the package from the repository's page, then *Package settings → Change visibility*.
 
 ## License
 

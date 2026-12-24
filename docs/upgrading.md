@@ -2,8 +2,9 @@
 
 ## Images and versions
 
-Releases are tagged `vMAJOR.MINOR.PATCH`. The image of each is published to GitHub's container registry as
-`:vX.Y.Z`, `:latest` and `:sha-<commit>`. Set the image you want in `.env`:
+Releases are tagged `vMAJOR.MINOR.PATCH`. The image of each is published to GitHub's container registry (or
+where the repository's [settings](../README.md#ci) send it) as `:vX.Y.Z`, `:latest` and `:sha-<commit>`. Set
+the image you want in `.env`:
 
 ```sh
 PREDATARR_IMAGE=ghcr.io/OWNER/predatarr:v4.9.0
