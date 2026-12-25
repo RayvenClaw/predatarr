@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<CommunityApplications>
-  <!-- Who submits the templates in templates/ to Unraid's Community Apps. It describes the submitter, not the app. -->
-  <Profile>
-    Hi, I'm RayvenClaw. I write predatarr and maintain its Unraid template here, next to the source code. Questions, bug reports and ideas are welcome on GitHub.
-  </Profile>
-  <Icon>https://raw.githubusercontent.com/RayvenClaw/predatarr/main/web/public/icon-512.png</Icon>
-  <WebPage>https://github.com/RayvenClaw</WebPage>
-</CommunityApplications>

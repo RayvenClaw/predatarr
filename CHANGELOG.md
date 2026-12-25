@@ -6,6 +6,11 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
+  templates of other apps.
+
 ## [6.1.0] - 2026-12-25
 
 ### Added

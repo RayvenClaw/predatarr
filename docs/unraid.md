@@ -1,6 +1,7 @@
 # Unraid
 
-predatarr has a template for Unraid's Community Apps: [templates/predatarr.xml](../templates/predatarr.xml).
+predatarr has a template for Unraid's Community Apps. It lives with the templates of RayvenClaw's other apps in
+[RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca/blob/main/templates/predatarr.xml).
 
 ## Install it
 

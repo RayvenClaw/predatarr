@@ -1517,9 +1517,10 @@ secrets:
   predatarr_admin_password: { file: ./secrets/admin_password }
 ```
 
-- **Unraid:** `templates/predatarr.xml` starts the published image with the same hardening, but as `99:100`
-  (`nobody:users`), because Unraid gives a new appdata folder to that user. `ca_profile.xml` must stay in the
-  repository root under that name; Community Apps reads it there. `tests/unraid.rs` checks both.
+- **Unraid:** the template (`templates/predatarr.xml` in
+  [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca)) starts the published image with the same
+  hardening, but as `99:100` (`nobody:users`), because Unraid gives a new appdata folder to that user. A port, path
+  or variable renamed here must be changed there too.
 
 ## 11. Testing (all in containers; CI runs the gates and the image test on a release tag)
 
