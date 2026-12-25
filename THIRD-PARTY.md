@@ -19,4 +19,4 @@ The decoders and encoders for AC-3, E-AC-3, DTS and H.264 are written from the p
 does not grant patents that others may hold on such formats.
 
 Why version 3 only: Sonarr and Radarr name version 3 without "or any later version", so the ported parser cannot be
-offered under a later one. Apache-2.0 dependencies (`ring`, hls.js, Video.js) rule out version 2.
+offered under a later one. Apache-2.0 dependencies (`aws-lc-rs`, `ring`, hls.js, Video.js) rule out version 2.

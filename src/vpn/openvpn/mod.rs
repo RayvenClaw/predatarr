@@ -1,5 +1,5 @@
 //! OpenVPN in user space: a client of the protocol, with no `openvpn` binary and no TUN device. No
-//! Rust implementation exists to build on, so the protocol is here, on rustls and ring: TLS control
+//! Rust implementation exists to build on, so the protocol is here, on rustls and aws-lc-rs: TLS control
 //! channel with tls-auth or tls-crypt, key method 2, pushed options, AEAD data channel, rekeying,
 //! over UDP or TCP. Legacy CBC ciphers, tap and tls-crypt-v2 are refused (see `config`).
 

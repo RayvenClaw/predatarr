@@ -31,9 +31,9 @@ const DAY_SECS: i64 = 86_400;
 const SELF_SIGNED_FROM: i64 = 157_766_400;
 const SELF_SIGNED_UNTIL: i64 = 67_090_118_400;
 
-/// Install the `ring` crypto provider process-wide. Idempotent.
+/// Install the `aws-lc-rs` crypto provider process-wide. Idempotent.
 pub fn install_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 fn parsed_hosts(hosts: &[String]) -> Result<Vec<Host>, String> {
@@ -228,12 +228,13 @@ pub async fn load(cert: &Path, key: &Path) -> std::io::Result<Arc<rustls::Server
 pub fn from_pem(cert: &[u8], key: &[u8]) -> std::io::Result<Arc<rustls::ServerConfig>> {
     let chain = CertificateDer::pem_slice_iter(cert).collect::<Result<Vec<_>, _>>().map_err(std::io::Error::other)?;
     let key = PrivateKeyDer::from_pem_slice(key).map_err(std::io::Error::other)?;
-    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .with_safe_default_protocol_versions()
-        .map_err(std::io::Error::other)?
-        .with_no_client_auth()
-        .with_single_cert(chain, key)
-        .map_err(std::io::Error::other)?;
+    let mut config =
+        rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(std::io::Error::other)?
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .map_err(std::io::Error::other)?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }
@@ -241,11 +242,11 @@ pub fn from_pem(cert: &[u8], key: &[u8]) -> std::io::Result<Arc<rustls::ServerCo
 /// Client config for the container HEALTHCHECK, which probes the server's own loopback listener.
 /// It accepts any certificate: nothing leaves the host, and the probe sends no secrets.
 pub fn loopback_probe_config() -> Arc<rustls::ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(AcceptAny(provider.signature_verification_algorithms.supported_schemes()));
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .expect("ring supports the default protocol versions")
+        .expect("aws-lc-rs supports the default protocol versions")
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
@@ -415,6 +416,39 @@ mod tests {
         assert!(key.starts_with("-----BEGIN PRIVATE KEY-----"));
     }
 
+    /// Traffic recorded today must not open to a quantum computer later: both ends prefer the hybrid
+    /// of X25519 and ML-KEM.
+    #[test]
+    fn a_handshake_agrees_on_a_post_quantum_key_exchange() {
+        let (cert, key) = generate(&["localhost".into()]).unwrap();
+        let mut server = rustls::ServerConnection::new(from_pem(cert.as_bytes(), key.as_bytes()).unwrap()).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let mut client = rustls::ClientConnection::new(loopback_probe_config(), name).unwrap();
+        for _ in 0..10 {
+            let mut wire = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut wire).unwrap();
+            }
+            let mut sent = &wire[..];
+            while !sent.is_empty() {
+                server.read_tls(&mut sent).unwrap();
+                server.process_new_packets().unwrap();
+            }
+            let mut wire = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut wire).unwrap();
+            }
+            let mut sent = &wire[..];
+            while !sent.is_empty() {
+                client.read_tls(&mut sent).unwrap();
+                client.process_new_packets().unwrap();
+            }
+        }
+        assert!(!client.is_handshaking() && !server.is_handshaking());
+        let group = client.negotiated_key_exchange_group().unwrap().name();
+        assert_eq!(group, rustls::NamedGroup::X25519MLKEM768);
+    }
+
     fn hosts(list: &[&str]) -> Vec<String> {
         list.iter().map(ToString::to_string).collect()
     }
@@ -427,7 +461,7 @@ mod tests {
     fn verify(ca: &str, cert: &str, name: &str) -> Result<(), rustls::Error> {
         let mut roots = rustls::RootCertStore::empty();
         roots.add(der(ca)).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let verifier =
             rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider).build().unwrap();
         let name = ServerName::try_from(name.to_owned()).unwrap();

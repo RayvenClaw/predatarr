@@ -1,6 +1,6 @@
 //! The data channel: AEAD only, as OpenVPN 2.4+ negotiates it, and the key material behind it.
 
-use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
+use aws_lc_rs::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
 use zeroize::Zeroizing;
 
 use crate::hash::Hmac;

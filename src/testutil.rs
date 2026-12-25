@@ -51,8 +51,8 @@ mod tests {
 /// platform authenticator with user verification, so the server's checks meet real signatures.
 pub mod passkey {
     use crate::hash::Sha256;
-    use ring::rand::SystemRandom;
-    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
+    use aws_lc_rs::rand::SystemRandom;
+    use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, Ed25519KeyPair, KeyPair};
 
     use crate::webauthn::b64;
 
@@ -125,9 +125,7 @@ pub mod passkey {
             let key = match kind {
                 Kind::Es256 => {
                     let doc = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).expect("a key");
-                    Key::Es256(
-                        EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, doc.as_ref(), &rng).expect("a key"),
-                    )
+                    Key::Es256(EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, doc.as_ref()).expect("a key"))
                 }
                 Kind::Ed25519 => {
                     let doc = Ed25519KeyPair::generate_pkcs8(&rng).expect("a key");
@@ -135,7 +133,7 @@ pub mod passkey {
                 }
             };
             let mut credential_id = vec![0u8; 32];
-            ring::rand::SecureRandom::fill(&rng, &mut credential_id).expect("random bytes");
+            aws_lc_rs::rand::SecureRandom::fill(&rng, &mut credential_id).expect("random bytes");
             Self { key, credential_id, flags: 0x05, counter: 1 }
         }
 
