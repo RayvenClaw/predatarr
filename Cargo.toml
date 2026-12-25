@@ -90,7 +90,7 @@ name = "system_api"
 path = "tests/system_api.rs"
 
 [dependencies]
-nix = { version = "0.31", default-features = false, features = ["fs", "term"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "term"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "matched-path"] }
 bytes = "1"
@@ -125,8 +125,8 @@ fancy-regex = "0.20"
 zeroize = "1.9"
 aes = { version = "0.9.3", features = ["zeroize"] }
 cipher = "0.5.2"
-qrcode = { version = "0.14.1", default-features = false }
-base64 = "0.22"
+qrcode = { version = "0.15.0", default-features = false }
+base64 = "0.23"
 boringtun = { version = "0.7", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "proto-dns", "socket-tcp", "socket-udp", "socket-dns", "async", "assembler-max-segment-count-32", "dns-max-server-count-4", "dns-max-result-count-8"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
@@ -135,7 +135,7 @@ webpki = { package = "rustls-webpki", version = "0.103", default-features = fals
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 ravif = { version = "0.13", default-features = false, features = ["asm"] }
 rgb = "0.8"
-moxcms = "0.8"
+moxcms = "0.9"
 
 [dev-dependencies]
 # Independent implementations: the oracle for src/hash.rs's own MD5 and HMAC, and for the TOTP

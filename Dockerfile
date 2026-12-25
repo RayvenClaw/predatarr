@@ -3,7 +3,7 @@
 #   docker build -t predatarr:local .
 #   docker run --rm --network none predatarr:local gen-key > secrets/predatarr_key
 
-FROM node:26-alpine3.24@sha256:c6ad9e9c1d80f6eb607c26b4b0a132ff7a2344fad1c78ea3baa2a7d4c8de6d94 AS web
+FROM node:26-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS web
 WORKDIR /web
 # pnpm comes through corepack at the version and integrity hash pinned in web/package.json
 # ("packageManager"); the install fails on any mismatch and on a lockfile that is out of date.
@@ -24,7 +24,7 @@ COPY web/ ./
 COPY LICENSE /LICENSE
 RUN pnpm run build && node scripts/licenses.mjs /LICENSE dist/licenses.txt && node scripts/precompress.mjs dist
 
-FROM rust:1.99-alpine3.24@sha256:7e9e2d068a107a2adafd19930011178d14a78326053cd4c3a9f7ad3fd049557d AS build
+FROM rust:1.99-alpine3.24@sha256:44819b27be4c97b0e4d7203bd2e02c4820f97700211b6a37fb4c246a2de59383 AS build
 # nasm: the assembly of rav1e, the AVIF encoder of the release pictures.
 RUN apk add --no-cache musl-dev nasm
 WORKDIR /src
