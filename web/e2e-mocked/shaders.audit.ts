@@ -432,7 +432,8 @@ for (const [size, vp] of [
       paint();
       video.srcObject = src.captureStream(30);
       video.muted = true;
-      void video.play();
+      // The player may load its own source again meanwhile, which rejects this; it plays by autoplay.
+      video.play().catch(() => {});
       const track = video.addTextTrack("subtitles", "English", "en");
       track.mode = "showing";
       track.addCue(new VTTCue(0, 10_000, "Hello <i>world</i>"));
