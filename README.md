@@ -220,8 +220,8 @@ before the upgrade ([Upgrading](docs/upgrading.md)).
 
 Open `https://<PREDATARR_HOST_IP>:9797`, accept its certificate once and sign in as `admin`. Then connect a Radarr or
 Sonarr and make a target; the dashboard walks you through it. The [quickstart](docs/quickstart.md) covers the rest:
-building the image yourself, installing the certificate, and running it without Compose. Every other setting is in
-[Configuration](docs/configuration.md).
+building the image yourself, installing the certificate, and running it without Compose. On Unraid, use the
+[template](docs/unraid.md) instead. Every other setting is in [Configuration](docs/configuration.md).
 
 You can start carefully. Nothing is searched before an instance has a target. Whatever writes into Radarr or Sonarr is
 off until you switch it on, and most features can first only propose or record what they would do.
@@ -230,7 +230,7 @@ off until you switch it on, and most features can first only propose or record w
 
 | | Pages |
 |---|---|
-| **Set up** | [Quickstart](docs/quickstart.md) · [Configuration](docs/configuration.md) · [HTTPS and the phone app](docs/https.md) · [Reverse proxy](docs/reverse-proxy.md) |
+| **Set up** | [Quickstart](docs/quickstart.md) · [Unraid](docs/unraid.md) · [Configuration](docs/configuration.md) · [HTTPS and the phone app](docs/https.md) · [Reverse proxy](docs/reverse-proxy.md) |
 | **Hunt** | [Targets and findings](docs/targets.md) · [Hunting](docs/hunting.md) · [Download queue](docs/downloads.md) · [Subtitles](docs/subtitles.md) · [Radarr and Sonarr](docs/radarr-sonarr.md) |
 | **Find and watch** | [Library](docs/library.md) · [Upcoming titles](docs/discovery.md) · [Indexers](docs/indexers.md) · [Language titles](docs/language-titles.md) · [Release filter](docs/release-filter.md) · [Streaming](docs/streaming.md) |
 | **Run** | [Users, sign-in and keys](docs/accounts.md) · [Notifications, media servers, proxies](docs/connections.md) · [Backups](docs/backups.md) · [Upgrading](docs/upgrading.md) · [Troubleshooting](docs/troubleshooting.md) |

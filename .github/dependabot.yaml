@@ -1,88 +1,64 @@
-# Dependabot proposes dependency updates as pull requests, once a week. Security updates do not wait
-# for the week or the cooldown.
+# Dependabot proposes all dependency updates in one pull request, once a week, major versions
+# included. Security updates do not wait for the week or the cooldown, and may come on their own.
 #
-# The gates run on a release tag only (workflows/container.yaml), so nothing tests these pull
-# requests by itself: run the gates (CONTRIBUTING.md) before merging one.
+# The gates run on a release tag only (workflows/container.yaml), so nothing tests that pull request
+# by itself: run the gates (CONTRIBUTING.md) before merging it.
 #
 # Left out: the compose files and Dockerfiles in docs/specs/, which record what a probe ran against,
 # and the BuildKit image in the workflow's environment, which Dependabot does not read.
 # Playwright is ignored: its version in web/package.json and its image in compose.test.yaml and
 # web/e2e-mocked/run.sh have to match, so they are raised together by hand.
-#
-# The repeated blocks are written out because Dependabot refuses YAML aliases.
 version: 2
 
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:17"
+      timezone: Etc/UTC
+
+# Each entry belongs to the group and takes its schedule. The cooldown is there because a hijacked
+# release is usually found and pulled within days.
 updates:
   - package-ecosystem: cargo
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:17"
-      timezone: Etc/UTC
-    # A hijacked release is usually found and pulled within days.
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 7
-    groups:
-      cargo:
-        update-types: [minor, patch]
 
   - package-ecosystem: npm # pnpm, by its lockfile
     directory: /web
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:17"
-      timezone: Etc/UTC
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 7
     ignore:
       - dependency-name: "@playwright/test"
-    groups:
-      web:
-        update-types: [minor, patch]
 
-  # Together, so that the runtime image and the dev images keep the same Rust, Node and Alpine.
   - package-ecosystem: docker
     directories:
       - /
       - /docker
       - /docker/e2e
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:17"
-      timezone: Etc/UTC
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 7
-    groups:
-      base-images:
-        patterns: ["*"]
 
   - package-ecosystem: docker-compose
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:17"
-      timezone: Etc/UTC
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 7
     ignore:
       - dependency-name: "playwright"
-    groups:
-      test-stack:
-        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:17"
-      timezone: Etc/UTC
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
     cooldown:
       default-days: 7
-    groups:
-      actions:
-        patterns: ["*"]
