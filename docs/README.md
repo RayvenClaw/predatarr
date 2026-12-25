@@ -7,6 +7,7 @@ For people who run predatarr. A tour with pictures is in the [README](../README.
 | Page | What it covers |
 |---|---|
 | [Quickstart](quickstart.md) | Run it with Docker Compose, sign in, connect Sonarr and Radarr |
+| [Unraid](unraid.md) | Install it from Community Apps |
 | [Configuration](configuration.md) | Every environment variable and command |
 | [HTTPS and the phone app](https.md) | Certificates, and installing predatarr on a phone |
 | [Reverse proxy and forward auth](reverse-proxy.md) | nginx, Caddy, Traefik, Authelia, Authentik |

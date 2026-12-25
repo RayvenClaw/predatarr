@@ -15,6 +15,7 @@ Everything runs in containers. The host needs only Docker with Compose.
 | `docs/SPEC.md`, `docs/specs/` | The specification, and one file per feature with the decisions behind it |
 | `docs/design/DESIGN.md` | How the interface looks and behaves |
 | `docker/` | The development images and the checks |
+| `templates/`, `ca_profile.xml` | The [Unraid](unraid.md) template, and who submits it to Community Apps |
 
 ## Common tasks
 
