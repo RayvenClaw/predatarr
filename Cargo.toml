@@ -90,7 +90,7 @@ name = "system_api"
 path = "tests/system_api.rs"
 
 [dependencies]
-nix = { version = "0.31", default-features = false, features = ["fs", "term"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "term"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash", "zeroize"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "json", "query", "tokio", "matched-path"] }
 bytes = "1"
