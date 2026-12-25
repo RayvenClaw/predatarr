@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Unraid Community Apps template. docs/unraid.md explains it; tests/unraid.rs checks it. -->
+<Container version="2">
+  <Name>predatarr</Name>
+  <Repository>ghcr.io/rayvenclaw/predatarr:latest</Repository>
+  <Registry>https://github.com/RayvenClaw/predatarr/pkgs/container/predatarr</Registry>
+  <Network>bridge</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/RayvenClaw/predatarr/issues</Support>
+  <Project>https://github.com/RayvenClaw/predatarr</Project>
+  <ReadMe>https://github.com/RayvenClaw/predatarr/blob/main/docs/unraid.md</ReadMe>
+  <License>GPL-3.0-only</License>
+  <Overview>Finds the movies and episodes in Radarr and Sonarr that lack the audio language, subtitles or quality you want, and hunts for better files until they are right.
+
+You say what a good file has, in any language. predatarr compares your whole library with that, asks Radarr and Sonarr to search for what falls short, a few titles at a time, and checks that the new file really fixed it. It also looks after the download queue, the indexers and upcoming titles, shows the whole library in one place, and plays Usenet releases in the browser.
+
+Needs Radarr 5 or Sonarr 4, or newer. Nothing is searched before you set a target.</Overview>
+  <Category>Downloaders: MediaApp:Video</Category>
+  <ExtraSearchTerms>radarr sonarr arr language audio subtitles upgrade indexer prowlarr usenet nzb</ExtraSearchTerms>
+  <WebUI>https://[IP]:[PORT:9797]</WebUI>
+  <Icon>https://raw.githubusercontent.com/RayvenClaw/predatarr/main/web/public/icon-512.png</Icon>
+  <Screenshot>https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/dashboard-dark.webp</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/findings-dark.webp</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/target-dark.webp</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/library-dark.webp</Screenshot>
+  <!-- 99:100 is Unraid's nobody:users, the owner of the appdata folder Unraid makes; the image's own user could not write there. -->
+  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges:true</ExtraParams>
+  <Config Name="WebUI Port" Target="9797" Default="9797" Mode="tcp" Description="Port for the web interface (https)." Type="Port" Display="always" Required="true" Mask="false"/>
+  <Config Name="Appdata" Target="/data" Default="/mnt/user/appdata/predatarr" Mode="rw" Description="The database, certificates and backups." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Secret Key" Target="PREDATARR_SECRET_KEY" Default="" Mode="" Description="Encrypts every API key and password predatarr stores: 64 hex characters. Make one in the Unraid terminal with: openssl rand -hex 32. Keep a copy somewhere else. Without it, every stored key and password has to be entered again." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Admin Password" Target="PREDATARR_ADMIN_PASSWORD" Default="" Mode="" Description="Password of the first user, admin: 12 to 256 characters. Read only while no user exists, so changing it here later has no effect." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Server Address" Target="PREDATARR_TLS_HOSTS" Default="" Mode="" Description="The address or name you open predatarr with, such as 192.168.1.20 or tower.local. Separate several with commas. The generated certificate is made valid for them, which installing predatarr on a phone needs." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Offline Videos" Target="/data/offline" Default="" Mode="rw" Description="Optional folder for videos you keep on the server from the NZB library. They can grow large. It must be writable by nobody:users. Left empty, they go into the appdata folder." Type="Path" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Public Address" Target="PREDATARR_PUBLIC_ORIGIN" Default="" Mode="" Description="Optional. How users reach predatarr, such as https://predatarr.example.org, for links in notifications and behind a reverse proxy. Left empty, it is taken from the address you type." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Log Level" Target="PREDATARR_LOG" Default="info|warn|error|debug|trace" Mode="" Description="How much to log." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>
