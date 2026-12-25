@@ -6,9 +6,23 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-25
+
 ### Added
 
 - A template for Unraid's Community Apps ([guide](docs/unraid.md)).
+
+### Changed
+
+- Encrypted connections use a key exchange that later quantum computers cannot undo wherever the other
+  side offers it too (TLS 1.3 with X25519MLKEM768). The cryptography now comes from `aws-lc-rs` in
+  place of `ring`, which only the WireGuard library still uses; stored secrets, certificates and
+  passkeys stay valid.
+
+## [6.0.0] - 2026-12-25
+
+### Added
+
 - An indexer that only lets Sonarr in can be told predatarr is Sonarr (Indexers → Edit → Identify as
   Sonarr, off by default) ([spec §9.1](docs/specs/indexer-proxy.md)).
 - A series' page in the Library points out episodes that differ from the rest of their season in
@@ -85,10 +99,6 @@ All notable changes are listed here, newest first. The format follows
 
 ### Changed
 
-- Encrypted connections use a key exchange that later quantum computers cannot undo wherever the other
-  side offers it too (TLS 1.3 with X25519MLKEM768). The cryptography now comes from `aws-lc-rs` in
-  place of `ring`, which only the WireGuard library still uses; stored secrets, certificates and
-  passkeys stay valid.
 - Releases are tested, built and published by GitHub Actions: the image is `ghcr.io/<owner>/<repository>`, and
   nothing has to be set up for it. The variables `REGISTRY`, `IMAGE_NAME` and `REGISTRY_USER` and the secret
   `REGISTRY_TOKEN` of the repository send it elsewhere ([development](docs/development.md#releases)).
