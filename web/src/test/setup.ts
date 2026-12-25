@@ -16,19 +16,20 @@ if (typeof window !== "undefined") {
   }
   globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
 
-  if (!window.matchMedia) {
-    window.matchMedia = (query: string) =>
-      ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        addListener: () => {},
-        removeListener: () => {},
-        dispatchEvent: () => false,
-      }) as MediaQueryList;
-  }
+  // Tests see a wide desktop with a mouse, where none of the app's queries (narrow, coarse, reduced
+  // motion, installed) match; one about a phone stubs its own. jsdom's matchMedia answers for a
+  // screen of 1024 x 768 that cannot be changed, on which the tables turn into cards.
+  window.matchMedia = (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList;
 
   // TanStack Virtual sizes its viewport from clientWidth/clientHeight, which jsdom
   // reports as 0; give scroll containers (role=grid) a desktop-sized box.
