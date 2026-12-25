@@ -96,22 +96,24 @@ export function NextUp({ info, video }: { info: StreamInfo; video: HTMLVideoElem
       : `e${target.id}`
     : "";
   useEffect(() => {
-    setLeft(null);
     if (!video || !autoplay || !target) return;
     const ended = () => setLeft(COUNTDOWN_S);
     video.addEventListener("ended", ended);
-    return () => video.removeEventListener("ended", ended);
+    return () => {
+      video.removeEventListener("ended", ended);
+      // Another video, another next one or no autoplay: a countdown under way is off.
+      setLeft(null);
+    };
     // `target` is read through its key: a new object each render must not rebind the listener.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [video, autoplay, targetKey]);
   useEffect(() => {
     if (left === null || !target) return;
-    if (left <= 0) {
+    const tick = setTimeout(() => {
+      if (left > 1) return setLeft(left - 1);
       setLeft(null);
       go(target);
-      return;
-    }
-    const tick = setTimeout(() => setLeft(left - 1), 1000);
+    }, 1000);
     return () => clearTimeout(tick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [left]);

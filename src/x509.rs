@@ -3,15 +3,15 @@
 //!
 //! The writer emits one fixed shape. The reader is strict DER and answers `None` for anything else:
 //! a file it cannot read is replaced or reported, never half understood. Signing and key handling
-//! stay in `ring`.
+//! stay in `aws-lc-rs`.
 
 use std::net::IpAddr;
 
 use crate::hash::Sha256;
+use aws_lc_rs::rand::SystemRandom;
+use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use ring::rand::SystemRandom;
-use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use rustls::pki_types::pem::PemObject;
@@ -170,7 +170,7 @@ impl Key {
     }
 
     fn from_pkcs8(pkcs8: &[u8]) -> Option<Self> {
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &SystemRandom::new()).ok()?;
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8).ok()?;
         Some(Self { pair, pkcs8: Zeroizing::new(pkcs8.to_vec()) })
     }
 
@@ -572,6 +572,23 @@ mod tests {
         let role = Role::Ca { permitted };
         let params = Params { common_name: "a CA", hosts: &[], not_before: 1000, not_after: 2_000_000_000, role };
         issue(&params, key).unwrap()
+    }
+
+    /// Installs from before aws-lc-rs hold a CA key that `ring` wrote. One that no longer read would
+    /// be replaced, and every device that trusts the CA would have to be set up again.
+    #[test]
+    fn a_key_written_by_ring_is_read_and_signs() {
+        use ring::signature::KeyPair as _;
+        let rng = ring::rand::SystemRandom::new();
+        let algorithm = &ring::signature::ECDSA_P256_SHA256_ASN1_SIGNING;
+        let old = ring::signature::EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let theirs = ring::signature::EcdsaKeyPair::from_pkcs8(algorithm, old.as_ref(), &rng).unwrap();
+        let key = Key::from_pem(&pem("PRIVATE KEY", old.as_ref())).expect("the key reads");
+        assert_eq!(key.pair.public_key().as_ref(), theirs.public_key().as_ref());
+        let signature = key.pair.sign(&SystemRandom::new(), b"a certificate").unwrap();
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ECDSA_P256_SHA256_ASN1, theirs.public_key().as_ref())
+            .verify(b"a certificate", signature.as_ref())
+            .unwrap();
     }
 
     #[test]

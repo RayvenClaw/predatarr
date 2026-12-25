@@ -978,7 +978,7 @@ multicast addresses are refused, in the URL of every scheme and for every VPN se
 - **VPNs.** WireGuard (a wg-quick `.conf`) and OpenVPN (an `.ovpn` with everything inline) run inside the
   process, in user space, so the image needs no TUN device, capability or VPN binary, and only what is sent
   through one takes it. `src/vpn/` has the sessions (`boringtun` for WireGuard's Noise; the OpenVPN client is
-  our own, on rustls and ring, as no Rust one exists), a TCP/IP stack (`smoltcp`) and a SOCKS5 port on loopback
+  our own, on rustls and aws-lc-rs, as no Rust one exists), a TCP/IP stack (`smoltcp`) and a SOCKS5 port on loopback
   with a login made per tunnel. A saved VPN opens as a `socks5h` proxy on that port, so reqwest and the NNTP
   tunnels use it like any other, and the only sockets a tunnel owns are that port and the one to its server:
   when it is down there is no way out, and what is open fails. Names resolve through the tunnel, at its pushed
@@ -1244,7 +1244,7 @@ index sync off, preview writes nothing); `src/main.rs` parses the command.
   - Database snapshots keep the sealed secret and the digests, so a restore keeps 2FA on, and drop challenges.
 - **Passkeys (WebAuthn, 2026-11-13):** a local user can add passkeys under Settings → Account and
   then sign in with one instead of the password: the device's fingerprint, face or PIN (or a
-  security key with its PIN) signs a challenge. Written against WebAuthn Level 2 with `ring` for
+  security key with its PIN) signs a challenge. Written against WebAuthn Level 2 with `aws-lc-rs` for
   the signatures and an own CBOR reader (`src/webauthn.rs`): no new dependency.
   - **What a passkey replaces.** Only discoverable credentials with user verification are made and
     accepted (`residentKey: required`, `userVerification: required`; an assertion without the UV
@@ -1516,6 +1516,10 @@ secrets:
   predatarr_key: { file: ./secrets/predatarr_key }          # docker run --rm --network none <image> gen-key
   predatarr_admin_password: { file: ./secrets/admin_password }
 ```
+
+- **Unraid:** `templates/predatarr.xml` starts the published image with the same hardening, but as `99:100`
+  (`nobody:users`), because Unraid gives a new appdata folder to that user. `ca_profile.xml` must stay in the
+  repository root under that name; Community Apps reads it there. `tests/unraid.rs` checks both.
 
 ## 11. Testing (all in containers; CI runs the gates and the image test on a release tag)
 

@@ -97,6 +97,9 @@ p.meta {
   background: #000;
   border-radius: var(--radius);
   --media-accent-color: var(--accent);
+  /* The control bar shows before the video starts, too: a release can take a while to, and
+     subtitles, chapters and moments are in the bar. The skin hides it by default. */
+  --media-controls-before-start: visible;
   /* A flat tint instead of the skin's blur: over a playing video a browser's GPU compositor left
      stretches of the control bar unblurred, with hard edges through it. */
   --media-popover: rgb(0 0 0 / 0.65);
@@ -348,6 +351,27 @@ dialog .password {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-shadow: 0 1px 0 rgb(0 0 0 / 0.25);
+}
+
+/* The skin's play and seek buttons over the middle of the film would lie under our buttons there on a
+   phone; the bar and the keyboard have both. */
+.skin [class~="video-controls-center"] {
+  display: none;
+}
+
+/* A phone's bar has no room for the time beside our buttons: it left the seek bar 7 px. */
+@container media-root (width < 32rem) {
+  .skin
+    [class~="video-time-slider-group"]
+    :is([class~="media-time-value"], [class~="media-time-toggle"]) {
+    display: none;
+  }
+}
+
+@container media-root (width < 22rem) {
+  .skin [class~="video-time-slider-group"] {
+    padding-inline: 0.125rem;
+  }
 }
 
 /* A player too narrow to give its bar's room to a name: the chapter stands over the bar's start,
