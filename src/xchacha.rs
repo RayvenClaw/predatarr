@@ -1,12 +1,12 @@
-//! XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha) on `ring`'s ChaCha20-Poly1305.
+//! XChaCha20-Poly1305 (draft-irtf-cfrg-xchacha) on `aws-lc-rs`'s ChaCha20-Poly1305.
 //!
-//! ring has the 12-byte-nonce cipher only. The extended-nonce form needs one extra step: HChaCha20
+//! aws-lc-rs has the 12-byte-nonce cipher only. The extended-nonce form needs one extra step: HChaCha20
 //! turns the key and the first 16 bytes of the 24-byte nonce into a subkey, and the cipher then runs
 //! with that subkey and the nonce `00 00 00 00 ‖ last 8 bytes`. Sealed values on disk are in this
 //! format, so a test holds the output byte-for-byte against the `chacha20poly1305` crate (a
 //! dev-dependency) on random inputs.
 
-use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
+use aws_lc_rs::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
 use zeroize::Zeroizing;
 
 pub const KEY_LEN: usize = 32;
@@ -52,7 +52,7 @@ fn hchacha20(key: &[u8; KEY_LEN], nonce: &[u8; 16]) -> Zeroizing<[u8; 32]> {
     out
 }
 
-/// The ring key and 12-byte nonce for an extended nonce. `None` only if ring refuses the key size,
+/// The cipher key and 12-byte nonce for an extended nonce. `None` only if aws-lc-rs refuses the key size,
 /// which a 32-byte subkey never does.
 fn derive(key: &[u8; KEY_LEN], nonce: &[u8; NONCE_LEN]) -> Option<(LessSafeKey, Nonce)> {
     let (head, tail) = nonce.split_at(16);

@@ -1,17 +1,17 @@
-//! Digests, message authentication and constant-time comparison, all on `ring`.
+//! Digests, message authentication and constant-time comparison, all on `aws-lc-rs`.
 //!
-//! `ring` is the one cryptographic backend predatarr links (TLS, WireGuard keys, sealed values), so
-//! these types replace the separate `sha2`, `sha1`, `hmac` and `md-5` crates: one
-//! implementation of each primitive to audit. Comparison stays on `subtle`: ring's own
-//! `constant_time` module is deprecated ("no promises regarding side channels"), so it is not used.
+//! `aws-lc-rs` is the one cryptographic backend predatarr's own code uses (TLS, sealed values,
+//! passkeys, certificates), so these types replace the separate `sha2`, `sha1`, `hmac` and `md-5`
+//! crates: one implementation of each primitive to audit. `ring` is linked for `boringtun`'s
+//! WireGuard alone. Comparison stays on `subtle`.
 //! Call sites keep the shape they had with those crates (`Sha256::new()`, `update`, `finalize`,
 //! `Sha256::digest`).
 //!
 //! SHA-1 is here because TOTP (RFC 6238) and the RAR 3 and OpenVPN formats still use it; it never
 //! protects anything new.
 
-use ring::rand::{SecureRandom, SystemRandom};
-use ring::{digest, hmac};
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use aws_lc_rs::{digest, hmac};
 use subtle::ConstantTimeEq;
 
 macro_rules! hasher {
@@ -190,21 +190,21 @@ impl AsRef<[u8]> for Tag {
 }
 
 /// HMAC (RFC 2104), keyed once and cloneable, so a key-derivation loop can copy the keyed state
-/// instead of rehashing the key each round. SHA-256 and SHA-1 run on ring; MD5, which ring lacks,
+/// instead of rehashing the key each round. SHA-256 and SHA-1 run on aws-lc-rs; MD5, which it lacks,
 /// on the own digest above.
 #[derive(Clone)]
 pub enum Hmac {
-    Ring(hmac::Context),
+    AwsLc(hmac::Context),
     Md5 { inner: Md5, outer: Md5 },
 }
 
 impl Hmac {
     pub fn sha256(key: &[u8]) -> Self {
-        Self::Ring(hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, key)))
+        Self::AwsLc(hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, key)))
     }
 
     pub fn sha1(key: &[u8]) -> Self {
-        Self::Ring(hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key)))
+        Self::AwsLc(hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key)))
     }
 
     /// For the TLS 1.0 PRF only (see [`Md5`]).
@@ -225,7 +225,7 @@ impl Hmac {
 
     pub fn update(&mut self, data: impl AsRef<[u8]>) {
         match self {
-            Self::Ring(ctx) => ctx.update(data.as_ref()),
+            Self::AwsLc(ctx) => ctx.update(data.as_ref()),
             Self::Md5 { inner, .. } => inner.update(data),
         }
     }
@@ -233,7 +233,7 @@ impl Hmac {
     pub fn finalize(self) -> Tag {
         let mut bytes = [0u8; 64];
         let len = match self {
-            Self::Ring(ctx) => {
+            Self::AwsLc(ctx) => {
                 let tag = ctx.sign();
                 let tag = tag.as_ref();
                 bytes[..tag.len()].copy_from_slice(tag);

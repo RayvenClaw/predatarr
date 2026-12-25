@@ -9,9 +9,9 @@
 //! object is skipped, only the authenticator data is read.
 
 use crate::hash::Sha256;
+use aws_lc_rs::signature::{self, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use ring::signature::{self, UnparsedPublicKey};
 use serde::Deserialize;
 
 /// Random bytes in a challenge.

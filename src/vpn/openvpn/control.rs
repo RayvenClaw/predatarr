@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use aes::Aes256;
+use aws_lc_rs::hmac;
 use cipher::{BlockCipherEncrypt, KeyInit};
-use ring::hmac;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{
@@ -250,7 +250,7 @@ impl ServerCertVerifier for Verifier {
 
 fn private_key(der: &[u8]) -> Option<PrivateKeyDer<'static>> {
     // The stored form lost its label; try the three kinds a PEM block can hold.
-    let provider = rustls::crypto::ring::default_provider();
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
     let kinds: [PrivateKeyDer<'static>; 3] = [
         PrivatePkcs8KeyDer::from(der.to_vec()).into(),
         PrivatePkcs1KeyDer::from(der.to_vec()).into(),
@@ -260,7 +260,7 @@ fn private_key(der: &[u8]) -> Option<PrivateKeyDer<'static>> {
 }
 
 pub fn tls_config(config: &Config) -> Result<Arc<ClientConfig>, VpnError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(Verifier {
         roots: config.ca.clone(),
         name: config.name_check.clone(),
