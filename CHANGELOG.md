@@ -6,6 +6,12 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The release filter can judge an RSS release that surely names one library item by that item's profile, and a
+  movie's by its file, instead of by every profile in use. It needs language titles. At first it only records
+  what that would remove as well ([spec §3.1](docs/specs/release-filter.md)).
+
 ### Changed
 
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the

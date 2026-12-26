@@ -417,6 +417,125 @@ async fn a_text_search_that_names_one_item_is_judged_by_that_items_profile_and_f
     assert_eq!(rules, ["quality_not_allowed", "not_an_upgrade", ""], "{d}");
 }
 
+/// How RSS releases that name an item are judged, beside the settings of
+/// [`enable_two_profiles_with_titles`].
+async fn set_rss_items(s: &Setup, mode: FilterMode, rss_items: FilterMode) {
+    let settings = InstanceSettings {
+        filter_mode: mode,
+        filter_rss_items: rss_items,
+        titles_enabled: true,
+        titles_languages: vec!["en".into()],
+        ..InstanceSettings::default()
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+/// An RSS page of releases the "Any" profile takes. The first two surely name The Godfather, whose
+/// HD profile and file reject them; the others are an upgrade for it or name nothing for sure.
+const RSS_MIX: [&str; 7] = [
+    "The.Godfather.1972.720p.BluRay.x264-GRP",
+    "The.Godfather.1972.1080p.WEB-DL.DD5.1.H.264-GRP",
+    "The.Godfather.1972.1080p.BluRay.REMUX.AVC-GRP",
+    "The.Godfather.720p.BluRay.x264-GRP",
+    "The.Godfather.1972.720p.BluRay.x264-OTHERID",
+    "Unknown.Movie.2020.720p.BluRay.x264-GRP",
+    "Old.Movie.2019.1080p.BluRay.x264-GRP",
+];
+
+async fn mount_rss_mix(s: &Setup) {
+    let h = s.upstream.uri();
+    let items: Vec<String> = RSS_MIX
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let day = if i + 1 == RSS_MIX.len() { "Mon, 12" } else { "Mon, 19" };
+            let it = item(&h, &format!("i{i}"), t, &format!("{day} Oct 2026 10:00:00 +0000"));
+            // The indexer says this one is another film.
+            let id =
+                if t.ends_with("OTHERID") { r#"<torznab:attr name="tmdbid" value="999"/></item>"# } else { "</item>" };
+            it.replace("</item>", id)
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(feed(&items))
+        .with_priority(2)
+        .mount(&s.upstream)
+        .await;
+}
+
+#[tokio::test]
+async fn an_rss_release_that_surely_names_an_item_is_judged_by_that_item() {
+    let s = setup().await;
+    mount_rss_mix(&s).await;
+    enable_two_profiles_with_titles(&s).await;
+
+    // Off: every profile in use judges, and "Any" takes them all.
+    set_rss_items(&s, FilterMode::On, FilterMode::Off).await;
+    assert_eq!(titles_of(&s.api(RSS).await), RSS_MIX);
+    assert!(s.app.state.filter.recent(s.instance).is_empty());
+
+    set_rss_items(&s, FilterMode::On, FilterMode::On).await;
+    let r = s.api(RSS).await;
+    assert_eq!(titles_of(&r), &RSS_MIX[2..], "no year, another id and an unknown film stay: {}", r.raw);
+    let d = s.last_arr_request().await;
+    let rules: Vec<_> =
+        d["releases"].as_array().unwrap().iter().filter(|x| x["decision"] == "filtered").map(|x| &x["rule"]).collect();
+    assert_eq!(rules, ["quality_not_allowed", "not_an_upgrade"], "{d}");
+    let base = format!("/api/v1/instances/{}/release-filter", s.instance);
+    let diag = s.app.send(get(&format!("{base}/diagnostics")).cookie(&s.cookie)).await;
+    let scope = |name: &str| {
+        let t = &diag.body["scopes"][name];
+        (t["judged"].as_u64(), t["removed"].as_u64())
+    };
+    assert_eq!(scope("rss_item"), (Some(3), Some(2)), "{}", diag.raw);
+    assert_eq!(scope("rss"), (Some(7 + 4), Some(0)), "the first poll and the rest of this one: {}", diag.raw);
+
+    let e = s.app.send(get(&format!("{base}/explain?title={}", RSS_MIX[1])).cookie(&s.cookie)).await;
+    assert_eq!((&e.body["verdict"], &e.body["recorded"]), (&json!("remove"), &json!(false)), "{}", e.raw);
+    assert_eq!((&e.body["item"], &e.body["rule"]), (&json!("The Godfather"), &json!("not_an_upgrade")));
+    let e = s.app.send(get(&format!("{base}/explain?title={}", RSS_MIX[3])).cookie(&s.cookie)).await;
+    assert_eq!((&e.body["verdict"], e.body["profiles"].as_array().unwrap().len()), (&json!("keep"), 2), "{}", e.raw);
+}
+
+#[tokio::test]
+async fn judging_rss_by_the_item_can_be_recorded_before_it_removes_anything() {
+    assert_eq!(InstanceSettings::default().filter_rss_items, FilterMode::Log);
+    let s = setup().await;
+    mount_rss_mix(&s).await;
+    enable_two_profiles_with_titles(&s).await;
+
+    // The filter removes, but what only the item rejects is recorded: listed and marked in the
+    // request log, not counted as removed.
+    set_rss_items(&s, FilterMode::On, FilterMode::Log).await;
+    assert_eq!(titles_of(&s.api(RSS).await), RSS_MIX);
+    let (judged, removed, ..) = counters(&s).await;
+    assert_eq!((judged, removed), (7, 0));
+    let recent = s.app.state.filter.recent(s.instance);
+    let would: Vec<_> = recent.iter().rev().map(|r| (r.title.as_str(), r.rule.as_str(), r.would)).collect();
+    assert_eq!(would, [(RSS_MIX[0], "quality_not_allowed", true), (RSS_MIX[1], "not_an_upgrade", true)]);
+    let d = s.last_arr_request().await;
+    assert_eq!((d["sent"].clone(), d["filtered"].clone()), (json!(7), json!(0)));
+    let marked: Vec<_> = decisions(&d).into_iter().filter(|r| r.3.as_deref() == Some("would_filter")).collect();
+    assert_eq!(marked.len(), 2, "{d}");
+    let explain = format!("/api/v1/instances/{}/release-filter/explain?title={}", s.instance, RSS_MIX[0]);
+    let e = s.app.send(get(&explain).cookie(&s.cookie)).await;
+    assert_eq!((&e.body["verdict"], &e.body["recorded"]), (&json!("remove"), &json!(true)), "{}", e.raw);
+
+    // The whole filter only records: what it would remove is counted, and nothing goes.
+    set_rss_items(&s, FilterMode::Log, FilterMode::On).await;
+    assert_eq!(titles_of(&s.api(RSS).await), RSS_MIX);
+    let (judged, removed, ..) = counters(&s).await;
+    assert_eq!((judged, removed), (14, 2));
+}
+
 /// The HD profile asks for a German audio track: the "German" language format scores 200 against a
 /// minimum of 100. The Godfather's original language is English, so a release that names no
 /// language is English for the *arr (release-filter §6.5).

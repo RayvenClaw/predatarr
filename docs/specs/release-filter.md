@@ -53,10 +53,11 @@ same `Release` fields the *arr will see: `title` (possibly renamed), `size`, `ca
 | Search with `tvdbid` (+ `season`, no `ep`) that resolves to a library series | The series' profile | No (a season pack covers many files) |
 | Search with text (`q`) beside a movie id, or text that surely names one library movie (its title, optionally with its year) | That movie's profile | Yes, against the movie's file |
 | Search with text beside `tvdbid` (an anime search's absolute number), or text that surely names one library series (its title, optionally with its year, an episode number, or both: `Title 05`) | The series' profile | No: the text names no one episode for sure (below) |
-| RSS (no `q`, no ids), text that names no one item, or ids that resolve to nothing | **Every** profile used by an item of the instance | No |
+| RSS, a release that surely names one library item (below), with `filter_rss_items` on | That item's profile | A movie: yes, against its file. A series: no |
+| RSS (no `q`, no ids) otherwise, text that names no one item, or ids that resolve to nothing | **Every** profile used by an item of the instance | No |
 
 With several profiles a release is removed only if **every** one of them rejects it: predatarr does not
-know which item an RSS release belongs to, so a release some profile could want stays. An instance whose
+know which item such a release belongs to, so a release some profile could want stays. An instance whose
 items use no known profile (sync not run yet, profile deleted) filters nothing. Items are resolved through
 the filter's own snapshot (`src/filter/service.rs`): `media_title` ids joined with `item` profiles and files, built
 only for instances whose filter is not `off` (the titles index covers only instances with titles on). A
@@ -84,6 +85,30 @@ the parser is sure of; a file picked by the wrong numbering would remove a wante
 releases an item already had are left out by name instead (indexer-proxy §5.12). Diagnostics count
 these requests under `season_search` (a series) or `item_with_file`/`item_without_file` (a movie);
 `text_search` is what is left: text that names no one item.
+
+**RSS releases that name an item (2026-12-26).** With every profile in use as the judge, one
+permissive profile lets most of an RSS page through. The *arr maps each of those releases to an item by
+its name, and the title index can do the same for many. So a release that surely names one library item
+is judged by that item alone. "Surely" is the title index's `sure`, and all of this must hold:
+
+- the release carries the *arr's own title of the item (`TitleIndex::find` → `Own`; after a rename that
+  is the renamed name), and a movie's release also its year, one more or less;
+- no other reading leads to another item: not a shorter title in front of a number (`Area - 88` with
+  `Area` and `Area 88` in the library), not a title that is no match key but that the *arr knows its item
+  by (one of a single season, one a person blocked, one in a language the instance did not ask for, one
+  too short, too common or too long);
+- no id the feed attaches (`tmdbid`, `imdbid`, `tvdbid`) is another one than the item's;
+- the filter's snapshot has the item and its profile.
+
+Anything else is judged by every profile in use, as before. It needs language titles on for the instance
+(the index covers only those). A movie's file counts as in a search. A series' does not: a release may
+carry the scene's episode numbers, which predatarr does not store, and a file picked by the wrong number
+would remove a wanted release. The guards of §3.2 hold as for every RSS page. Diagnostics count these
+releases under `rss_item`.
+
+`filter_rss_items` (§7) is `log` at first: whatever the item's profile would remove beyond the others is
+listed in the recent removals (`would`) and marked `would_filter` in the request log, but it stays on the
+page and does not count as removed.
 
 ### 3.2 Paging (the *arr's search loop)
 
@@ -163,7 +188,7 @@ warning `file_revision`, and the instance's profile check counts them and warns
 | Size outside the quality definition (`/api/v3/qualitydefinition` × runtime) | Needs runtime per item and the definitions; easy follow-up (F5) |
 | Release profiles / restrictions (required and ignored terms) | Plain term lists, a good next rule (F5) |
 | Profile language (Radarr's own profile setting) | Language custom formats are judged (§6.5); the profile's language field is a follow-up on the same facts |
-| Unknown movie or series, not monitored, not wanted | Matching every RSS release to an item: a separate, riskier decision (§14 D3) |
+| Unknown movie or series, not monitored, not wanted | A release that surely names an item is judged by it (§3.1); that a release names none is a separate, riskier decision (§14 D3) |
 | Blocklist, history, delay profiles, seeders, free space, age | The *arr's own state |
 | Names the *arr parses higher than their files turn out (`HR.WS.PDTV` grabbed as HDTV-720p, refused as SDTV) | No evidence yet which markers always over-claim. predatarr records each listed download's claimed and actual quality first (queue-automation §10, `GET /queue/quality-claims/summary`); a rule follows only for markers whose files are nearly all `lower` |
 
@@ -402,6 +427,7 @@ Instance settings (flat, like `titles_*`):
 |---|---|---|
 | `filter_mode` | `off` (nothing judged), `log` (judge and count, remove nothing), `on` (remove) | `off` |
 | `filter_upgrades` | apply R3 | `true` |
+| `filter_rss_items` | an RSS release that surely names one library item (§3.1): `off` (every profile in use judges it), `log` (as `off`, and record what the item's profile would remove as well), `on` (the item's profile judges it). `filter_mode` still decides whether anything is removed | `log` |
 
 Counting, per instance and UTC day, in memory and flushed with the other indexer counters (every 2 s):
 `judged`, `removed`, `kept_unknown` (kept because something was *unknown*), `kept_guard` (kept by the RSS guards of §3.2), and
@@ -430,7 +456,7 @@ examples of one key at a time.
 
 | Part | What it counts |
 |---|---|
-| `scopes` | every judgement by case of §3.1 (`rss`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
+| `scopes` | every judgement by case of §3.1 (`rss`, `rss_item`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
 | `routes` | unsure releases per rule that could not decide for some profile: `quality_unparsed`, `quality_not_listed`, `score` (the interval straddles `minFormatScore`), `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`, `no_profiles` |
 | `only` | releases with exactly one route: deciding that one would decide them |
 | `quality_unparsed` | why the quality is unknown (`Parsed::unparsed`, the reasons of §5.3) |
@@ -450,7 +476,7 @@ unknown format's `unknown` conditions.
 |---|---|
 | `GET /api/v1/instances/{id}/release-filter?days=1–90` | mode, the per-day counters, the recent removals, and the engine state: profiles known, formats known, specifications *unknown* by implementation, patterns that failed to compile (names only) |
 | `GET /api/v1/instances/{id}/release-filter/rules` | the quality profiles (with `minFormatScore`, cutoffs, format scores) and custom formats (with specifications) the filter judges with, as read at the last sync, and the profiles in use; 404 while the filter is off |
-| `GET /api/v1/instances/{id}/release-filter/explain?title=&size=&indexer=&query=` | one release judged as the proxy would judge it in an answer to `query` (the *arr's Torznab query as the request log shows it; absent: RSS) from `indexer`: parsed quality, group, revision, languages and other facts, the library item and file used, and for **every** judging profile the quality's place (allowed, not allowed, not listed, unknown), the score interval, each scored format's answer and the rule that rejects it or whether it stayed unsure. The feed's attributes are not known here, so none are assumed (flags and feed languages differ from a real answer) |
+| `GET /api/v1/instances/{id}/release-filter/explain?title=&size=&indexer=&query=` | one release judged as the proxy would judge it in an answer to `query` (the *arr's Torznab query as the request log shows it; absent: RSS) from `indexer`: parsed quality, group, revision, languages and other facts, the library item and file used, and for **every** judging profile the quality's place (allowed, not allowed, not listed, unknown), the score interval, each scored format's answer and the rule that rejects it or whether it stayed unsure. The feed's attributes are not known here, so none are assumed (flags and feed languages differ from a real answer). `recorded`: the verdict is that of the item an RSS release names, which the instance only records (`filter_rss_items` `log`) |
 
 Session cookie or API key, read permission like the other instance reads; the AI API (`/api/v1/ai`)
 mirrors all three, so a running server's judgements can be checked against the real profiles. No writes besides the settings
@@ -501,7 +527,7 @@ with an indexer call, which takes hundreds of milliseconds anyway.
 | `src/filter/language.rs`, `facts.rs`, `pattern.rs` unit tests | parser cases (German DL/ML, `WEB-DL`, Sonarr's first case-sensitive match), the aggregation order, the versions, flags, episode forms, languages beside an absolute number, editions, .NET pattern translation and refused lookbehinds |
 | `src/filter/formats.rs` unit tests | group semantics with `required` and `negate`; three-valued results; score interval; unusable and catastrophic patterns become *unknown* within the time limit |
 | `src/filter/judge.rs` unit tests | R1–R3 table-driven, several profiles (RSS), the upgrade cases of §4.3 |
-| `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a language format judged with the item's original language in a search and, by the title index, in RSS; MULTi by the indexer's multi-language setting; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
+| `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a language format judged with the item's original language in a search and, by the title index, in RSS; MULTi by the indexer's multi-language setting; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; an RSS release that surely names an item is judged by that item, or that is only recorded, and one without a year or with another film's id is not; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
 | `tests/filter_api.rs` | settings validation, report shape, auth |
 | `tests/bench.rs` addition | §10 budgets |
 | web tests | settings section, report page, flow stage |

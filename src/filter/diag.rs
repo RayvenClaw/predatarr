@@ -30,6 +30,8 @@ pub const RECENT_KEEP: usize = 50;
 pub enum Scope {
     /// An RSS poll: every profile in use judges.
     Rss,
+    /// An RSS release that surely names one library item: that item's profile judges.
+    RssItem,
     /// A text search: every profile in use judges.
     TextSearch,
     /// Ids that name no library item: every profile in use judges.

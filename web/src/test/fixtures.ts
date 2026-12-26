@@ -16,6 +16,7 @@ export const SETTINGS: Instance["settings"] = {
   titles_languages: ["de", "en", "ja"],
   filter_mode: "off",
   filter_upgrades: true,
+  filter_rss_items: "log",
   refuse_no_upgrade_grabs: false,
   check_grab_audio: false,
   formats_mode: "off",

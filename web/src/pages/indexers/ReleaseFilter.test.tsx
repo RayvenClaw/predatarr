@@ -59,6 +59,7 @@ const RECORDING = instance({
 const EXPLAINED = {
   instance_id: 1,
   verdict: "remove",
+  recorded: false,
   rule: "below_min_format_score",
   profile_id: 4,
   quality: "WEBDL-1080p",
@@ -112,6 +113,45 @@ describe("Release filter tester and rules", () => {
       "GET /instances/{id}/release-filter": { status: 200, body: report() },
       ...extra,
     });
+
+  it("says when the item's judgement of an RSS release is only recorded", async () => {
+    server({
+      "GET /instances": {
+        status: 200,
+        body: [{ ...RECORDING, settings: { ...SETTINGS, filter_mode: "on" } }],
+      },
+      "GET /instances/{id}/release-filter": {
+        status: 200,
+        body: {
+          ...report(),
+          mode: "on",
+          recent: [
+            {
+              at: 1_760_000_000,
+              indexer_id: 3,
+              title: "The.Matrix.1999.720p.BluRay.x264-GRP",
+              rule: "quality_not_allowed",
+              profile_id: 4,
+              would: true,
+            },
+          ],
+        },
+      },
+      "GET /instances/{id}/release-filter/explain": {
+        status: 200,
+        body: { ...EXPLAINED, recorded: true },
+      },
+    });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const box = await screen.findByRole("region", { name: "Try a release" });
+    expect(screen.getByText(/Only recorded: judged by the item it names/)).toBeTruthy();
+    fireEvent.change(within(box).getByLabelText("Release name"), {
+      target: { value: "The.Matrix" },
+    });
+    fireEvent.click(within(box).getByRole("button", { name: "Judge it" }));
+    expect(await within(box).findByText("Would be removed")).toBeTruthy();
+    expect(within(box).getByText(/only records that for RSS/)).toBeTruthy();
+  });
 
   it("judges a name and says what each profile answered", async () => {
     const api = server({
