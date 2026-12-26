@@ -20,7 +20,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)), sending one release the user picked to a download client or an *arr's release push, opt-in and off by default (§6.3, [feature spec](specs/nzb-library.md#sending-a-release-on)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases on its own (§6.3) |
 | Auth | local users (admins, and viewers who only watch, §8.1.2), optional TOTP with recovery codes, passkeys (WebAuthn), reverse-proxy header, API keys | finer roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
+| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime, series and movies → Sonarr and Radarr ([anime](specs/anime-discovery.md), [series and movies](specs/discovery-catalogs.md)) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
@@ -691,12 +691,12 @@ back; the *arr's own automatic search stays the only thing that grabs.
 | Concern | Choice |
 |---|---|
 | Language | Rust stable, edition 2024, single binary crate |
-| HTTP server | `axum` + `tower-http` (limits, timeouts, request-id, trace, `ServeDir` with SPA fallback); optional in-process TLS with our own accept loop (`src/listener.rs`) over hyper and rustls. The GUI is compressed at image build time (`web/scripts/precompress.mjs`, brotli + gzip) and `ServeDir` sends those copies; hashed `assets/` files are `Cache-Control: public, max-age=31536000, immutable` and a missing one is a 404, everything else `no-cache` |
+| HTTP server | `axum`, with our own layers (`src/http/layers.rs`: limits, timeouts, request ids) and static files with SPA fallback (`src/http/files.rs`); in-process TLS with our own accept loop (`src/listener.rs`) over hyper and rustls. The GUI is compressed at image build time (`web/scripts/precompress.mjs`, brotli + gzip) and those copies are sent; hashed `assets/` files are `Cache-Control: public, max-age=31536000, immutable` and a missing one is a 404, everything else `no-cache` |
 | Outbound | `reqwest`, `rustls-tls` only, `redirect::Policy::none()`, https-only unless the instance opts in |
 | Storage | SQLite via `sqlx` (WAL, `foreign_keys=ON`, embedded migrations, offline query data committed) |
 | Serialization | `serde`, `serde_json` |
 | OpenAPI | `utoipa`; the frontend's types are generated from it |
-| Crypto | `argon2` (argon2id), `chacha20poly1305` (XChaCha20-Poly1305), `subtle`, `secrecy`, OS RNG |
+| Crypto | `argon2` (argon2id), `aws-lc-rs` (TLS, digests, certificates, passkeys, and the ChaCha20-Poly1305 under our XChaCha20, `src/xchacha.rs`), `subtle` |
 | Logs | `tracing` with our own subscriber (`src/logger.rs`: JSON lines) + in-memory ring buffer (10 000 entries) for the UI |
 
 ### 7.2 Layout
@@ -830,7 +830,6 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET, POST /targets` · `GET, PUT, DELETE /targets/{id}` | |
 | `POST /targets/preview` | Dry-run of a target definition: counts + 50 sample items. Writes nothing. |
 | `GET /targets/export?ids=` · `POST /targets/import` | A preset file of targets with no id, instance or key, and taking one in, all or none ([feature spec](specs/target-presets.md)). |
-| `GET /targets/export?ids=` · `POST /targets/import` | A preset file of targets with no id, instance or key, and taking one in, all or none ([feature spec](specs/target-presets.md)). |
 | `GET /items` | Filters: `instance`, `status`, `kind`, `audio_has`, `audio_lacks`, `sub_has`, `sub_lacks`, `quality`, `target`, `hunt_state`, `blocked`, `blocked_reason` (comma list, §6.2), `q` (≤ 200 chars). `sort`. Keyset `cursor`. `limit` ≤ 500. |
 | `GET /items/facets` | counts for the same filters; `blocked_reasons` counts the blocked items per reason, whatever the `blocked` filters say |
 | `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history, last release check |
@@ -845,8 +844,6 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /library/storage?instance=&media=&quality=&target=&q=&sort=&offset=&limit=` | What fills the disks, by title, quality, target and instance ([feature spec](specs/storage.md)). |
 | `GET /moments` · `GET, PATCH, DELETE /moments/{id}` · `GET, POST /stream/{id}/moments` | Spots saved in videos, each person's own ([feature spec](specs/moments.md)). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
-| `GET /stats/compliance?days=&instance=` | The share of files meeting their target per day, per instance and target, with marks for rule changes and new versions ([feature spec](specs/compliance-trend.md)). |
-| `GET, POST /media-servers` · `PUT, DELETE /media-servers/{id}` · `POST /media-servers/{id}/test` | Jellyfin, Emby and Plex servers told to look at a title again after an import ([feature spec](specs/media-servers.md)); address and key are write-only. |
 | `GET /stats/compliance?days=&instance=` | The share of files meeting their target per day, per instance and target, with marks for rule changes and new versions ([feature spec](specs/compliance-trend.md)). |
 | `GET, POST /media-servers` · `PUT, DELETE /media-servers/{id}` · `POST /media-servers/{id}/test` | Jellyfin, Emby and Plex servers told to look at a title again after an import ([feature spec](specs/media-servers.md)); address and key are write-only. |
 | `GET /stats/forecast?instance=` | How long the backlog takes at the current limits, what holds it, what a change would do, and each target's share of the searches (§7.12). |
@@ -1346,7 +1343,7 @@ passkeys, so the player can be shared with a household.
 | Input (instance URL) | `http`/`https` only, no userinfo/query/fragment, path ≤ 256, `169.254.0.0/16` and `fe80::/10` rejected. |
 | Input (*arr responses) | Typed serde, ids > 0, strings ≤ 4 KiB, language lists ≤ 64 entries, body caps (§7.6). A bad record is skipped. Filenames from extrafile are parsed as strings, never opened. |
 | Injection | `sqlx` bind parameters only. No subprocesses in v1 (deep probe will use an argv array). No `eval`. Frontend never uses `dangerouslySetInnerHTML`. |
-| Secrets | *arr keys encrypted at rest with XChaCha20-Poly1305 under the key file, never returned by the API. `secrecy` newtypes redact in `Debug`/`Display`. No header logging. URLs never carry keys. |
+| Secrets | *arr keys encrypted at rest with XChaCha20-Poly1305 under the key file, never returned by the API. The newtypes of `src/secrets.rs` redact in `Debug`/`Display`. No header logging. URLs never carry keys. |
 | Auth | §8.1 |
 | Transport | Outbound https with verification. `allow_http` per instance is an explicit, UI-flagged opt-in for same-host/docker-network *arrs. Browser access from another machine needs TLS: built-in or a reverse proxy. The `Secure` cookie enforces it. |
 | Errors | Generic message + `request_id` to the client. Details to logs, scrubbed. |
@@ -1551,6 +1548,6 @@ secrets:
 |---|---|
 | Subtitle-only findings | `report` by default; Bazarr (`subtitle_fix = bazarr`) fetches the subtitle alone. |
 | Multi-user roles | Admin and viewer (§8.1.2). Per-folder limits wait until someone needs them. |
-| Embed the web build in the binary vs `/web` in the image | `/web` + `ServeDir`, no extra dependency |
+| Embed the web build in the binary vs `/web` in the image | `/web` in the image, no extra dependency |
 | License | GPL-3.0-only (`LICENSE`), as Radarr and Sonarr |
 | Default port | 9797 |
