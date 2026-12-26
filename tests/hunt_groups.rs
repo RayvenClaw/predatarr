@@ -271,3 +271,28 @@ async fn an_episode_scanned_with_its_series_is_not_due_on_its_own_date() {
     let next = due(now + cycle::RESCAN_INTERVAL).await.unwrap();
     assert_eq!((next.len(), next[0].items.len()), (1, 6), "a week later, all of them together");
 }
+
+#[tokio::test]
+async fn a_season_larger_than_a_days_upgrades_is_searched_episode_by_episode() {
+    let (app, id) = library(&[(1, 1, 12), (2, 1, 3)]).await;
+    let cap = |n: i64| json!({ "batch_missing": 0, "batch_upgrade": 5, "daily_upgrade_cap": n });
+    // Twelve upgrades in one search can never fit a limit of ten a day: as one search the season
+    // would wait forever.
+    let p = plan(&app, id, cap(10)).await;
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert_eq!((&p[0].spec, p[0].items.len()), (&Spec::EpisodeSearch(vec![10, 20, 30, 40, 50]), 5));
+    // One that fits an unspent day stays one search, and waits when the day is partly spent.
+    let p = plan(&app, id, cap(12)).await;
+    assert_eq!(p.iter().map(|p| p.spec.clone()).collect::<Vec<_>>(), [Spec::SeasonSearch { series: 1, season: 1 }]);
+    sqlx::query(
+        "INSERT INTO grab (instance_id, item_id, indexer, grabbed_at, upgrade, result, finished_at)
+         VALUES (?, 13, 'x', ?2, 1, 'fixed', ?2)",
+    )
+    .bind(id)
+    .bind(predatarr::now() - 60)
+    .execute(&app.state.db)
+    .await
+    .unwrap();
+    let p = plan(&app, id, cap(12)).await;
+    assert_eq!(p.iter().map(|p| p.spec.clone()).collect::<Vec<_>>(), [Spec::SeasonSearch { series: 2, season: 1 }]);
+}

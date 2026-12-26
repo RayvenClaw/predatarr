@@ -286,6 +286,7 @@ pub async fn preview_target(
                 policy: Policy { monitored_only: s.monitored_only, skip_unreleased: s.skip_unreleased },
                 cutoff_scores: crate::hunt::preflight::Preflight::new(&meta).cutoff_scores(),
                 season_pack: s.season_pack_threshold,
+                upgrade_cap: s.daily_upgrade_cap as usize,
                 hunted: [&def.hunt, &old.as_ref().and_then(|(_, d)| d.hunt.clone())].map(|h| hunted(h.as_ref(), &s)),
             },
         );
@@ -324,6 +325,8 @@ struct InstanceRules {
     /// Quality profile id to its cutoff format score (above 0 only).
     cutoff_scores: HashMap<i64, i64>,
     season_pack: f64,
+    /// `daily_upgrade_cap`: a season with more findings than it is searched episode by episode.
+    upgrade_cap: usize,
     /// Kinds the hunt searches for, with the new definition and with the stored one.
     hunted: [u8; 2],
 }
@@ -393,7 +396,7 @@ impl Diff {
         let units = |(seasons, movies): &(Seasons, usize), sizes: &Seasons| {
             let of = |(key, n): (&(i64, i64, i64), &usize)| {
                 let share = *n as f64 / sizes.get(key).copied().unwrap_or(0).max(1) as f64;
-                let pack = rules.get(&key.0).is_some_and(|r| share >= r.season_pack);
+                let pack = rules.get(&key.0).is_some_and(|r| share >= r.season_pack && *n <= r.upgrade_cap);
                 if *n >= 2 && pack { 1 } else { *n }
             };
             movies + seasons.iter().map(of).sum::<usize>()

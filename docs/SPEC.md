@@ -363,7 +363,8 @@ to SSE.
   the limit survives restarts). Items that were only searched, and grabs that failed or stalled,
   don't count. Before picking, the cycle also sets aside the upgrade items an automatic search is
   still running for, since each may still grab; a season pack must fit in what is left as a whole.
-  Missing items and manual hunts don't count.
+  A season with more episodes to upgrade than the limit itself never could, so its episodes are
+  searched one by one. Missing items and manual hunts don't count.
 - **Sonarr grouping:** if ≥ `season_pack_threshold` of a season's aired, monitored episodes share
   the same violation kind, send one `SeasonSearch` instead of per-episode searches.
 - **Already downloading:** each cycle reads the *arr's queue (one request) and remembers the movies and

@@ -766,8 +766,10 @@ fn share_out(picks: Vec<Pick>, long: &HashSet<i64>, batch: u32, share: u32, room
     likely.into_iter().chain(far).chain(rest).collect()
 }
 
-/// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2).
-fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, threshold: f64) -> Vec<Pick> {
+/// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2). A
+/// season with more than `most` of them stays single episodes: as one search it would never fit the
+/// limit `most` stands for, and wait forever.
+fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, threshold: f64, most: i64) -> Vec<Pick> {
     let missing = cands.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING != 0);
     let mut groups: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (i, c) in cands.iter().enumerate() {
@@ -778,7 +780,8 @@ fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, thresho
     let mut packed: HashMap<usize, (i64, i64)> = HashMap::new();
     for ((series, season), idx) in &groups {
         let size = sizes.get(&(*series, *season)).copied().unwrap_or(0);
-        if idx.len() >= 2 && size > 0 && idx.len() as f64 / size as f64 >= threshold {
+        let enough = idx.len() >= 2 && size > 0 && idx.len() as f64 / size as f64 >= threshold;
+        if enough && idx.len() as i64 <= most {
             for &i in idx {
                 packed.insert(i, (*series, *season));
             }
@@ -1043,15 +1046,17 @@ pub async fn plan(
     let long_room = super::chance::long_shot_room(settings.long_shot_share, units, spent);
     // Only real upgrades use up the day's limit, plus what a running search may still grab.
     let upgrades_today = outcomes::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
-    let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today.reserved()).max(0);
+    let cap = i64::from(settings.daily_upgrade_cap);
+    let upgrade_room = (cap - upgrades_today.reserved()).max(0);
     let sizes: HashMap<(i64, i64), i64> =
         hdb::season_sizes(&deps.db, inst.id).await?.into_iter().map(|(s, n, c)| ((s, n), c)).collect();
     let mut picks = Vec::new();
-    let groups = [(missing, settings.batch_missing, i64::MAX), (upgrade, settings.batch_upgrade, upgrade_room)];
-    for (group, batch, item_room) in groups {
+    let groups =
+        [(missing, settings.batch_missing, i64::MAX, i64::MAX), (upgrade, settings.batch_upgrade, cap, upgrade_room)];
+    for (group, batch, most, item_room) in groups {
         let upgrades = group.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING == 0);
         let mut grouped = match kind {
-            ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold),
+            ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold, most),
             ArrKind::Radarr => group.into_iter().map(Pick::One).collect(),
         };
         // What a futile release check leaves out takes no place a long shot could have.
@@ -1498,13 +1503,16 @@ mod tests {
             cand(4, Some(7), Some(2), 4, None, None),
         ];
         // Season 1: 2 of 4 = 0.5 ≥ 0.5 → pack. Season 2: 2 of 10 → singles.
-        let picks = season_packs(cands, &sizes, 0.5);
+        let picks = season_packs(cands.clone(), &sizes, 0.5, 2);
         let planned = commands(ArrKind::Sonarr, picks, "auto", &HashSet::from([1]));
         assert_eq!(planned[1].long_shots, [1], "a season search is one unit");
         assert_eq!(planned.len(), 2);
         assert_eq!(planned[0].spec, Spec::EpisodeSearch(vec![30, 40]));
         assert_eq!(planned[1].spec, Spec::SeasonSearch { series: 7, season: 1 });
         assert_eq!(planned[1].items, [1, 2]);
+        // Two in one search are more than a limit of one can ever take: single episodes.
+        let planned = commands(ArrKind::Sonarr, season_packs(cands, &sizes, 0.5, 1), "auto", &HashSet::new());
+        assert_eq!(planned.iter().map(|p| &p.spec).collect::<Vec<_>>(), [&Spec::EpisodeSearch(vec![10, 20, 30, 40])]);
     }
 
     #[test]
