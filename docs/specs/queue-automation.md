@@ -152,10 +152,13 @@ demand (approval, "scan now").
    snapshot, as paging a queue that changes meanwhile drops or repeats entries. Sonarr lists one
    entry per episode; entries sharing a `downloadId` form one *download* (group).
 2. **Remember** (`queue_seen`): first seen, last progress (the left-to-download size shrank),
-   when an import wait began. Survives restarts.
+   since when its client has been working on it without a break (`active_since`), when an import
+   wait began. Survives restarts.
 3. **Classify** (`src/queue/classify.rs`): `failed` (client state failed), `stalled`
    (downloading/warning with no progress for `queue_stalled_after`; paused, queued and delayed
-   never stall), `import_wait` (completed with state importPending/importBlocked/importFailed),
+   never stall, and the time spent so does not count once it starts: a torrent client that runs three
+   at a time shows the fourth, days later, as stalled while it looks for its first peers. While the
+   client cannot be reached the count neither ends a download nor starts afresh), `import_wait` (completed with state importPending/importBlocked/importFailed),
    else healthy. A group is failed if any entry failed, otherwise stalled/waiting only if all are.
    For a waiting group the *arr's own reason is read from its `statusMessages` lines (not
    their file titles) into `arr_block`: `not_upgrade` when every line says the existing file is
@@ -322,8 +325,8 @@ Tested against a mock SABnzbd and recorded answers shaped as the clients' API do
 ## 6. Storage (migration 0007)
 
 - `queue_seen(instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
-  last_progress_at, sizeleft, blocked_since, class, note, arr_block, arr_message)`: replaced
-  wholesale each scan (`arr_*` since migration 0017).
+  last_progress_at, sizeleft, blocked_since, active_since, class, note, arr_block, arr_message)`:
+  replaced wholesale each scan (`arr_*` since migration 0017, `active_since` since 0138).
 - `queue_action(id, instance_id, group_key, queue_ids_json, title, action import|remove,
   reason better_download|arr_upgrade|failed|stalled|unimportable|not_upgrade|pending_not_upgrade|no_progress|manual_import|manual_remove, item_ids_json, detail_json, state, trigger
   auto|manual, error, created_at, updated_at, finished_at)`. States: `proposed → approved →

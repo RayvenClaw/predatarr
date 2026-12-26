@@ -15,6 +15,10 @@ All notable changes are listed here, newest first. The format follows
 
 - Posters and backdrops show for a Radarr or Sonarr that is opened under a URL base (`/radarr`); there were
   none at all. With Radarr 7 a cover follows a change of its image again.
+- A download that waited its turn or was paused for longer than a day is no longer taken for a stalled one
+  the moment it starts. With automatic removal it was removed and blocklisted while it looked for its first
+  peers. Only time in which its client works on it counts now
+  ([spec §5](docs/specs/queue-automation.md)).
 - Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25

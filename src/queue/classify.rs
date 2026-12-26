@@ -10,7 +10,7 @@ pub enum Class {
     Healthy,
     /// The download client reports the download as failed.
     Failed,
-    /// Downloading, but no byte arrived for the configured time.
+    /// The client works on it, but no byte arrived for the configured time.
     Stalled,
     /// Finished, and the *arr has not imported it.
     ImportWait,
@@ -97,6 +97,27 @@ pub struct Seen {
     pub last_progress_at: i64,
     pub sizeleft: Option<i64>,
     pub blocked_since: Option<i64>,
+    /// Since when the client has been working on the download without a break; `None` while it
+    /// waits its turn, is paused or is done.
+    pub active_since: Option<i64>,
+}
+
+impl Seen {
+    /// Since when the client works on the download and no byte came; `None` while it does not. Time
+    /// spent waiting is no part of it: a torrent that queued for two days and then looks for its
+    /// first peer has only just begun.
+    pub fn still_since(&self) -> Option<i64> {
+        self.active_since.map(|a| a.max(self.last_progress_at))
+    }
+}
+
+/// Is the download client working on the entry? `None` when the *arr cannot ask it right now.
+fn working(rec: &QueueRecord) -> Option<bool> {
+    match rec.status.as_str() {
+        "downloading" | "warning" => Some(matches!(rec.state(), "" | "downloading")),
+        "downloadClientUnavailable" => None,
+        _ => Some(false),
+    }
 }
 
 /// Finished, not imported, and the *arr is not (or no longer) trying.
@@ -116,11 +137,19 @@ pub fn next_seen(prev: Option<&Seen>, rec: &QueueRecord, now: i64) -> Seen {
         // No size to compare: a change of the reported figure is as good as progress.
         (before, after) => before != after,
     };
+    let prev_active = prev.and_then(|p| p.active_since);
     Seen {
         first_seen_at,
         last_progress_at: if progressed { now } else { last_progress_at },
         sizeleft: left,
         blocked_since: waits_for_import(rec).then(|| prev_blocked.unwrap_or(now)),
+        active_since: match working(rec) {
+            Some(true) => Some(prev_active.unwrap_or(now)),
+            Some(false) => None,
+            // Nothing is known of it, so nothing changes: a client that restarts every night would
+            // otherwise start the count of a dead download again every night.
+            None => prev_active,
+        },
     }
 }
 
@@ -129,10 +158,7 @@ pub fn class_of(rec: &QueueRecord, seen: &Seen, now: i64, stalled_after: i64) ->
         Class::Failed
     } else if waits_for_import(rec) {
         Class::ImportWait
-    } else if matches!(rec.status.as_str(), "downloading" | "warning")
-        && matches!(rec.state(), "" | "downloading")
-        && now - seen.last_progress_at >= stalled_after
-    {
+    } else if working(rec) == Some(true) && seen.still_since().is_some_and(|t| now - t >= stalled_after) {
         Class::Stalled
     } else {
         Class::Healthy
@@ -278,6 +304,41 @@ mod tests {
             let s = next_seen(None, &r, 0);
             assert_eq!(class_of(&r, &s, 1000 * H, H), Class::Healthy, "{status}");
         }
+    }
+
+    /// qBittorrent runs three downloads at once unless told otherwise, and shows one that looks for
+    /// its first peers as stalled (`warning`): such a torrent was removed and blocklisted minutes
+    /// after its turn came.
+    #[test]
+    fn time_in_the_line_or_paused_is_no_stall() {
+        for waiting in ["queued", "paused", "delay"] {
+            let mut r = rec(1, waiting, "downloading", 900.0);
+            let mut s = next_seen(None, &r, 0);
+            s = next_seen(Some(&s), &r, 48 * H);
+            r.status = "warning".into();
+            s = next_seen(Some(&s), &r, 49 * H);
+            assert_eq!(class_of(&r, &s, 49 * H, 24 * H), Class::Healthy, "its turn has only just come: {waiting}");
+            assert_eq!(s.still_since(), Some(49 * H));
+            assert_eq!(s.last_progress_at, 0, "no byte has moved since it was first seen");
+            s = next_seen(Some(&s), &r, 72 * H);
+            assert_eq!(class_of(&r, &s, 72 * H, 24 * H), Class::Healthy);
+            s = next_seen(Some(&s), &r, 73 * H);
+            assert_eq!(class_of(&r, &s, 73 * H, 24 * H), Class::Stalled, "a day of nothing while it could");
+        }
+    }
+
+    #[test]
+    fn a_client_that_cannot_be_asked_neither_stalls_a_download_nor_clears_it() {
+        let dead = rec(1, "downloading", "downloading", 900.0);
+        let away = rec(1, "downloadClientUnavailable", "downloading", 900.0);
+        let mut s = next_seen(None, &dead, 0);
+        s = next_seen(Some(&s), &away, 23 * H);
+        assert_eq!(class_of(&away, &s, 30 * H, 24 * H), Class::Healthy, "nobody knows");
+        s = next_seen(Some(&s), &dead, 25 * H);
+        assert_eq!(class_of(&dead, &s, 25 * H, 24 * H), Class::Stalled, "the client's restart is no progress");
+        // One that was away from the start begins its count once it answers.
+        let s = next_seen(Some(&next_seen(None, &away, 0)), &dead, 30 * H);
+        assert_eq!(s.active_since, Some(30 * H));
     }
 
     #[test]
