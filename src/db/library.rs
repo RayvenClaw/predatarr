@@ -203,9 +203,14 @@ pub async fn resume_after_auth_retry(db: &SqlitePool, id: i64) -> Result<bool, s
     Ok(res.rows_affected() == 1)
 }
 
-pub async fn set_version(db: &SqlitePool, id: i64, version: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE instance SET version = ? WHERE id = ?").bind(version).bind(id).execute(db).await?;
-    Ok(())
+/// Whether it was another version before.
+pub async fn set_version(db: &SqlitePool, id: i64, version: &str) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("UPDATE instance SET version = ?1 WHERE id = ?2 AND version IS NOT ?1")
+        .bind(version)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected() > 0)
 }
 
 /// Delete an instance with everything of it. The tables that grow with its library or its age go

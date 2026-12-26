@@ -1607,9 +1607,16 @@ async fn only_a_number_the_arr_stumbles_over_is_asked_about() {
         .unwrap();
     assert_eq!(approve("d:S5").await.status, 400);
     assert_eq!(approve("d:S4").await.status, 200);
-    q.offer(vec![other_number(56, "S6", "- 17", und())]);
+    // A season beside the absolute number is another numbering than none.
+    q.offer(vec![other_number(56, "S6", "- 17", und()), other_number(57, "S7", "S2 - 17", und())]);
     q.scan(s.clone(), 3 * HOUR).await;
     q.scan(s, 6 * HOUR).await;
-    let again = q.actions().await.into_iter().find(|a| a.group_key == "d:S6").unwrap();
+    let actions = q.actions().await;
+    let action = |key: &str| actions.iter().find(|a| a.group_key == key).unwrap();
+    let (again, other) = (action("d:S6"), action("d:S7"));
     assert_eq!(again.reason, "episode_offset", "{}", again.detail_json);
+    assert_eq!(other.reason, "episode_mismatch", "{}", other.detail_json);
+    let detail: Value = serde_json::from_str(&other.detail_json).unwrap();
+    let n = &detail["files"][0]["numbering"];
+    assert_eq!((n["name"].as_str(), n["name_season"].as_i64()), (Some("17"), Some(2)), "{detail}");
 }

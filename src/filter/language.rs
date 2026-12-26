@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 
+use super::{Version, title};
 use crate::arr::ArrKind;
 
 /// A language by the *arr's name for it ("German", "Portuguese (Brazil)").
@@ -461,13 +462,20 @@ pub struct MediaFacts {
     pub original: Option<Lang>,
 }
 
+/// The first versions whose `LanguageParser` is the one ported here; the ones before read fewer
+/// languages, and some no `German.DL`.
+const PORTED_RADARR: Version = [5, 27, 5, 10184];
+const PORTED_SONARR: Version = [4, 0, 10, 2656];
+/// Radarr reads `irish` since then.
+const IRISH_RADARR: Version = [7, 0, 0, 10815];
+
 /// Everything `AggregateLanguages` reads.
 pub struct Inputs<'a> {
     pub kind: ArrKind,
+    /// `None` is read as a current one here: before it, hardly a language is read alike.
+    pub version: Option<Version>,
     /// The title the *arr receives.
     pub title: &'a str,
-    /// The release group the quality parser is sure of.
-    pub group: Option<&'a str>,
     /// Languages from the feed's attributes (`from_attrs`).
     pub indexer: &'a [Lang],
     /// The item the *arr will match the release to, if predatarr knows it.
@@ -483,31 +491,25 @@ pub struct Inputs<'a> {
 fn readings(i: &Inputs<'_>) -> Vec<String> {
     match i.kind {
         // Sonarr parses the `ReleaseTokens`, from the end of the last season/episode number on.
-        ArrKind::Sonarr => match episode_end(i.title) {
-            Some(end) => vec![i.title.to_owned(), i.title[end..].to_owned()],
-            None => Vec::new(),
-        },
-        // Radarr parses its simple title (the name replaced by `A.Movie`; the corpus proves ours
-        // the same), the group replaced by `RlsGrp` (C# `string.Replace`: ordinal, every
-        // occurrence).
-        ArrKind::Radarr => {
-            let Some(simple) = super::formats::simple_title(i.title) else { return Vec::new() };
-            match i.group {
-                Some(g) if !g.is_empty() => vec![simple.replace(g, "RlsGrp")],
-                Some(_) => vec![simple],
-                None => {
-                    // Not sure of the group: with and without the last dash-word replaced.
-                    let mut out = Vec::new();
-                    if let Some(at) = simple.rfind('-') {
-                        let word = &simple[at + 1..];
-                        if !word.is_empty() && word.chars().all(char::is_alphanumeric) {
-                            out.push(simple.replace(word, "RlsGrp"));
-                        }
-                    }
-                    out.push(simple);
-                    out
-                }
+        ArrKind::Sonarr => {
+            let mut out = Vec::new();
+            for t in title::sonarr_titles(i.title).unwrap_or_default() {
+                let Some(end) = episode_end(&t) else { return Vec::new() };
+                out.push(t[end..].to_owned());
+                out.push(t.into_owned());
             }
+            out
+        }
+        // Radarr parses its simple title, the group replaced by `RlsGrp` (C# `string.Replace`:
+        // ordinal, every occurrence).
+        ArrKind::Radarr => {
+            let Some((simple, groups)) = title::simple_title(i.title).zip(title::groups(i.title, i.kind)) else {
+                // Wherever the movie's name ends, a title without a language word names none.
+                let release = title::without_extension(i.title, i.kind).trim_matches(['-', '_']);
+                let none = title::unreadable(release).is_none() && !names_one(i.kind, release);
+                return if none { vec![release.to_owned()] } else { Vec::new() };
+            };
+            groups.iter().map(|g| if g.is_empty() { simple.clone() } else { simple.replace(g, "RlsGrp") }).collect()
         }
     }
 }
@@ -536,7 +538,7 @@ fn episode_end(title: &str) -> Option<usize> {
 /// title, Sonarr's tokens from the last episode number on)? Without one the *arr lists the item's
 /// original language in its place. `None` when predatarr cannot tell.
 pub fn title_names_language(kind: ArrKind, title: &str) -> Option<bool> {
-    let i = Inputs { kind, title, group: None, indexer: &[], media: None, episode_titles: None, multi: None };
+    let i = Inputs { kind, version: None, title, indexer: &[], media: None, episode_titles: None, multi: None };
     let named: Vec<bool> = readings(&i).iter().map(|t| parse(kind, t).iter().any(|l| *l != UNKNOWN)).collect();
     let first = *named.first()?;
     named.iter().all(|n| *n == first).then_some(first)
@@ -547,7 +549,9 @@ pub fn title_names_language(kind: ArrKind, title: &str) -> Option<bool> {
 pub enum Unsure {
     /// A MULTi title from an indexer whose multi-language setting predatarr does not know.
     MultiSetting,
-    /// No text to parse: Sonarr found no episode number, Radarr no single year.
+    /// The *arr is older than the language parser predatarr has.
+    OldVersion,
+    /// No text to parse: Sonarr found no episode number, Radarr no sure end of the movie's name.
     NoText,
     /// The texts the *arr may parse give different languages.
     Readings,
@@ -567,6 +571,7 @@ impl Unsure {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::MultiSetting => "multi_setting_unknown",
+            Self::OldVersion => "old_version",
             Self::NoText => "no_text",
             Self::Readings => "readings_disagree",
             Self::MovieName => "movie_name_language",
@@ -596,10 +601,17 @@ pub fn decide_why(i: &Inputs<'_>) -> Result<Vec<Lang>, Unsure> {
     let mut langs: Vec<Lang> = if !feed.is_empty() {
         feed.to_vec()
     } else {
+        let older_than = |v: Version| i.version.is_some_and(|version| version < v);
+        if older_than(if i.kind == ArrKind::Radarr { PORTED_RADARR } else { PORTED_SONARR }) {
+            return Err(Unsure::OldVersion);
+        }
         let mut answers = readings(i).into_iter().map(|t| parse(i.kind, &t));
         let first = answers.next().ok_or(Unsure::NoText)?;
         if answers.any(|a| !same_set(&a, &first)) {
             return Err(Unsure::Readings);
+        }
+        if first.contains(&"Irish") && older_than(IRISH_RADARR) {
+            return Err(Unsure::OldVersion);
         }
         let named = |l: &Lang| *l != UNKNOWN;
         if first.iter().any(named) {
@@ -610,7 +622,7 @@ pub fn decide_why(i: &Inputs<'_>) -> Result<Vec<Lang>, Unsure> {
                 // Radarr's text is the simple title, where the name already is `A.Movie`: the name
                 // is in it only when repeated after the year (`NormalizeMovieTitle` + IndexOf).
                 ArrKind::Radarr => {
-                    if let (Some(m), Some(simple)) = (media, super::formats::simple_title(i.title)) {
+                    if let (Some(m), Some(simple)) = (media, title::simple_title(i.title)) {
                         let in_name = parse(i.kind, &m.title);
                         let shared = !in_name.contains(&UNKNOWN) && in_name.iter().any(|l| first.contains(l));
                         if shared && normalize_movie_title(&simple).contains(&normalize_movie_title(&m.title)) {
@@ -621,7 +633,7 @@ pub fn decide_why(i: &Inputs<'_>) -> Result<Vec<Lang>, Unsure> {
                 ArrKind::Sonarr => {
                     for n in i.episode_titles.ok_or(Unsure::EpisodeTitles)? {
                         let in_name = parse(i.kind, n);
-                        if !in_name.contains(&UNKNOWN) && in_name.iter().any(|l| first.contains(l)) {
+                        if in_name.iter().any(|l| named(l) && first.contains(l)) {
                             return Err(Unsure::EpisodeTitle);
                         }
                     }
@@ -693,6 +705,58 @@ mod tests {
         assert_eq!(r("A.Movie.1999.SK.SUB.1080p"), [UNKNOWN], "a subtitle tag is no audio language");
     }
 
+    /// Radarr before 5.27.5 and Sonarr before 4.0.10 read fewer languages (Sonarr 4.0.0 no `German.DL`).
+    #[test]
+    fn an_older_arr_leaves_the_languages_of_a_title_unsure() {
+        let media = MediaFacts { title: "Name".into(), year: Some(2020), original: Some("English") };
+        let of = |kind, v: &str, title, feed: &[Lang]| {
+            decide_why(&Inputs {
+                version: crate::filter::version(v),
+                indexer: feed,
+                ..inputs(kind, title, Some(&media))
+            })
+        };
+        let (movie, show) = ("Name.2020.German.DL.1080p.WEB.h264-GRP", "Name.S01E01.German.DL.1080p.WEB.h264-GRP");
+        let both = || Ok(vec!["German", "English"]);
+        for (kind, title, old, new) in [
+            (ArrKind::Radarr, movie, "5.27.4.10176", "5.27.5.10184"),
+            (ArrKind::Sonarr, show, "4.0.10.2624", "4.0.10.2656"),
+        ] {
+            assert_eq!(of(kind, old, title, &[]), Err(Unsure::OldVersion));
+            assert_eq!(of(kind, new, title, &[]), both());
+            assert_eq!(of(kind, "9.0.0.1", title, &[]), both());
+            assert_eq!(of(kind, old, title, &["French"]), Ok(vec!["French"]), "the feed names them");
+        }
+        let irish = "Name.2020.Irish.1080p.WEB.h264-GRP";
+        assert_eq!(of(ArrKind::Radarr, "6.4.4.10685", irish, &[]), Err(Unsure::OldVersion));
+        assert_eq!(of(ArrKind::Radarr, "7.0.3.10918", irish, &[]), Ok(vec!["Irish"]));
+    }
+
+    /// Radarr reads them behind the movie's name. A name without one of the words has none, wherever that
+    /// ends; what Radarr cuts off the ends is no word's border.
+    #[test]
+    fn a_title_without_a_language_word_names_none() {
+        let media = MediaFacts { title: "Name".into(), year: Some(2020), original: Some("Korean") };
+        let of = |title| decide_why(&inputs(ArrKind::Radarr, title, Some(&media)));
+        for title in ["Movie.1080p.WEB.h264-GRP", "(Pack) Name 2020 1080p", "[Group][Second] Name (2020) [1080p]"] {
+            assert_eq!(of(title), Ok(vec!["Korean"]), "{title}");
+        }
+        for title in ["(Pack) Name German 2020 1080p", "[Group][Second] Name 1080p FLAC-GER_"] {
+            assert_eq!(of(title), Err(Unsure::NoText), "{title}");
+        }
+    }
+
+    /// Radarr replaces the group everywhere before it reads languages, even inside a word.
+    #[test]
+    fn the_group_hides_a_language_in_radarr() {
+        let media = MediaFacts { title: "Name".into(), year: Some(2020), original: Some("English") };
+        let of = |title| decide_why(&inputs(ArrKind::Radarr, title, Some(&media)));
+        assert_eq!(of("Name 2020 PERSiAN 2160p DVD-R MPEG2"), Ok(vec!["English"]), "`PERlsGrpSiAN` is no language");
+        assert_eq!(of("Name.2020.Catalan.1080p.WEB.h264-GRP"), Ok(vec!["Catalan"]));
+        // `Tigole` is the group to some versions, `Catalan-VHSRip` to the others.
+        assert_eq!(of("Name.2020-Catalan-VHSRip.Tigole"), Err(Unsure::Readings));
+    }
+
     #[test]
     fn ids_and_names() {
         assert_eq!(by_id(ArrKind::Sonarr, 33), Some("Portuguese (Brazil)"));
@@ -707,7 +771,7 @@ mod tests {
     }
 
     fn inputs<'a>(kind: ArrKind, title: &'a str, media: Option<&'a MediaFacts>) -> Inputs<'a> {
-        Inputs { kind, title, group: None, indexer: &[], media, episode_titles: Some(&[]), multi: Some(&[]) }
+        Inputs { kind, version: None, title, indexer: &[], media, episode_titles: Some(&[]), multi: Some(&[]) }
     }
 
     #[test]
@@ -752,7 +816,7 @@ mod tests {
         i.multi = None;
         assert_eq!(why(&i), Some("multi_setting_unknown"));
         assert_eq!(why(&inputs(ArrKind::Sonarr, "Show.Name.1080p.WEB.h264-GRP", None)), Some("no_text"));
-        assert_eq!(why(&inputs(ArrKind::Radarr, "Movie.1080p.WEB.h264-GRP", None)), Some("no_text"));
+        assert_eq!(why(&inputs(ArrKind::Radarr, "Movie.German.1080p.WEB.h264-GRP", None)), Some("no_text"));
         assert_eq!(why(&inputs(ArrKind::Sonarr, "Show.S01E01.1080p.WEB.h264-GRP", None)), Some("no_item"));
         let unknown = MediaFacts { title: "Show".into(), year: None, original: None };
         let i = inputs(ArrKind::Sonarr, "Show.S01E01.1080p.WEB.h264-GRP", Some(&unknown));

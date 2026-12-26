@@ -156,6 +156,15 @@ pub async fn check_status(client: &ArrClient) -> Result<SystemStatus, ArrError> 
     }
 }
 
+/// Store the version an *arr reported. The release filter reads some titles as that version does.
+pub async fn note_version(db: &sqlx::SqlitePool, instance_id: i64, version: &str) -> Result<(), sqlx::Error> {
+    let version: String = version.chars().take(32).collect();
+    if db::set_version(db, instance_id, &version).await? {
+        crate::filter::instance_changed(instance_id);
+    }
+    Ok(())
+}
+
 /// Parse each element on its own so one bad record doesn't sink the sync.
 pub(crate) fn parse_each<T: DeserializeOwned>(
     values: Vec<Value>,
@@ -352,7 +361,7 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     let client = client_for(deps, inst)?;
     progress.set_phase("connecting", 0);
     let status = check_status(&client).await?;
-    db::set_version(&deps.db, inst.id, &status.version.chars().take(32).collect::<String>()).await?;
+    note_version(&deps.db, inst.id, &status.version).await?;
     progress.set_phase("metadata", 0);
     let (meta, print) = fetch_meta_print(&client, now, true).await?;
     let resolver = Resolver::load(&deps.db, inst.id).await?;

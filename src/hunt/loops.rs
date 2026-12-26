@@ -185,9 +185,7 @@ fn one_episode(release: &str) -> bool {
         return false;
     }
     match crate::filter::facts::episodes(release) {
-        Some(e) if !e.full_season => e.numbers.len() == 1,
-        // `Title S4 - 02 (1080p)` reads as a season to it.
-        Some(_) => has_episode_number(release),
+        Some(e) => e.numbers.len() == 1,
         None => {
             let read = crate::indexers::relinfo::parse(release);
             has_episode_number(release) || read.episode.is_some() && !read.season_pack

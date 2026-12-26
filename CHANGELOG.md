@@ -10,12 +10,21 @@ All notable changes are listed here, newest first. The format follows
 
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
   templates of other apps.
+- The release filter reads names by Radarr's and Sonarr's own rules instead of a small table of markers,
+  and counts as sure only what the version in use and every later one read alike. Fewer releases stay
+  unsure: of the names recorded for its tests it knows the quality of 93 % (82 % before), the release group
+  of 96 % (76 %) and for movies the languages of 99 % (90 %). The reasons it gives for the rest have new
+  names ([spec §5](docs/specs/release-filter.md)).
 - The release filter and the dub check know the languages of anime releases with an absolute episode
   number (`[Group] Name - 05 [German]`), unless the title of one of the series' episodes names the same
   language ([spec §6.5](docs/specs/release-filter.md)).
 
 ### Fixed
 
+- The release filter was sure of a wrong quality for some names and could remove releases Radarr or Sonarr
+  would have taken, among them `BDLight`, `HDTVRip`, Blu-rays with `XviD` in the name and German discs.
+- An anime episode named `[Group] Name S2 - 05` is read as that episode, no longer as the whole second
+  season. The refusal of grabs that are no upgrade judged it as a season pack.
 - A video in a damaged compressed archive ends at the damage with an error wherever it is read from. Read on
   behind it, it could return made-up data.
 - Posters and backdrops show for a Radarr or Sonarr that is opened under a URL base (`/radarr`); there were

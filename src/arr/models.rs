@@ -914,7 +914,7 @@ pub fn release_group_of(title: &str) -> Option<String> {
     let title = title.trim();
     let title = title.strip_suffix(".mkv").or_else(|| title.strip_suffix(".mp4")).unwrap_or(title);
     // A poster's own word is not the group (`…-GROUP-xpost`); there may be more than one.
-    let title = (0..3).fold(title, |t, _| crate::filter::quality::without_poster_word(t));
+    let title = (0..3).fold(title, |t, _| crate::filter::title::without_poster_word(t));
     let (_, group) = title.rsplit_once('-')?;
     let group = group.split_once('[').map_or(group, |(g, _)| g).trim();
     let word = !group.is_empty() && group.chars().all(|c| c.is_alphanumeric() || c == '_');

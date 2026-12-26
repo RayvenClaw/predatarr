@@ -478,10 +478,11 @@ Sonarr knows what it grabbed and matches the file to that episode, but its impor
   automatic**, whatever the modes say: only a person can tell which number is right. The card shows
   both. *Import anyway* takes such a file as well.
 - **Remembered.** When the name gives one certain number (`SxxEyy`, or an absolute one) for one
-  episode, approving can also keep the numbering: series, the season in the name, Sonarr's season and
-  the difference of the two episode numbers (`episode_offset`, migration 0133, at most 2 000 per
-  instance; `POST /queue/actions/{id}/approve?remember=true`). A later file of that series with
-  exactly the same difference is chosen like any other: `better_download` when it is better, else
+  episode, approving can also keep the numbering: series, the season in the name (also of `S2 - 05`,
+  which Sonarr reads as the absolute 5), Sonarr's season and the difference of the two episode
+  numbers (`episode_offset`, migration 0133, at most 2 000 per instance;
+  `POST /queue/actions/{id}/approve?remember=true`). A later file of that series with exactly the
+  same difference is chosen like any other: `better_download` when it is better, else
   `episode_offset`, both under the import mode. Another difference is asked about again.
 - **Undone** on the Downloads page (*confirmed episode numberings*, *Forget*):
   `GET /queue/episode-offsets`, `DELETE /queue/episode-offsets/{id}`. Both ways are audited. The AI

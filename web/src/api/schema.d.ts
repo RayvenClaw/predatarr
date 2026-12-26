@@ -6631,7 +6631,10 @@ export interface components {
             profiles: components["schemas"]["ProfileAnswer"][];
             /** @description The parsed quality, `None` when predatarr is not sure of it. */
             quality?: string | null;
-            /** @description Why the quality is unknown (the parser's reason, e.g. `marker:dvd`, `bare_web`). */
+            /**
+             * @description Why the quality is unknown (the parser's reason, e.g. `no_source_no_resolution`,
+             *     `versions_differ`).
+             */
             quality_unparsed?: string | null;
             /**
              * Format: int64

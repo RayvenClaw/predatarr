@@ -232,7 +232,8 @@ pub struct Explanation {
     pub profile_id: Option<i64>,
     /// The parsed quality, `None` when predatarr is not sure of it.
     pub quality: Option<String>,
-    /// Why the quality is unknown (the parser's reason, e.g. `marker:dvd`, `bare_web`).
+    /// Why the quality is unknown (the parser's reason, e.g. `no_source_no_resolution`,
+    /// `versions_differ`).
     pub quality_unparsed: Option<String>,
     pub revised: bool,
     pub group: Option<String>,
@@ -352,9 +353,9 @@ pub async fn filter_explain(
         rule,
         profile_id,
         quality: e.parsed.quality.map(|q| q.name(f.kind).to_owned()),
-        quality_unparsed: e.parsed.unparsed.map(|u| u.to_string()),
+        quality_unparsed: e.parsed.unparsed.map(|u| u.as_str().to_owned()),
         revised: e.parsed.revised,
-        group: e.parsed.group.clone(),
+        group: e.parsed.group.clone().filter(|g| !g.is_empty()),
         languages: e.facts.languages.as_ref().map(|l| l.iter().map(|x| lang(x)).collect()),
         languages_unknown: e.facts.languages_unknown.map(|l| l.as_str().to_owned()),
         original_language: e.facts.original.map(lang),

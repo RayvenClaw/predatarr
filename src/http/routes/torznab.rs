@@ -640,7 +640,7 @@ impl Ctx<'_> {
             };
             let Some(media) = media else { continue };
             let episodes = crate::filter::facts::episodes(&r.title);
-            match episodes.as_ref().and_then(|e| e.season.map(|s| (i64::from(s), &e.numbers))) {
+            match episodes.as_ref().and_then(|e| e.named_season().map(|s| (i64::from(s), &e.numbers))) {
                 Some((season, numbers)) if !numbers.is_empty() => {
                     for &n in numbers.iter().take(FRESH_EPISODES_MAX) {
                         self.st.dubs.note_fresh(media, season, i64::from(n), published);

@@ -212,7 +212,7 @@ fn renumbered(fe: &FileEval, title: &str, known: &HashSet<Numbering>) -> Option<
     let (season, episode) = (item.season?, item.episode?);
     let numbering = Numbering {
         series_arr_id: fe.series_arr_id?,
-        name_season: named.season.map_or(-1, i64::from),
+        name_season: named.named_season().map_or(-1, i64::from),
         season,
         shift: i64::from(*number).checked_sub(episode)?,
     };

@@ -469,9 +469,10 @@ count goes back to 0 on evidence that something changed:
   that was published after the item was last searched and within the last 30 days. Only a release
   that surely is the title counts: the searched one by its ids or names, otherwise one the language
   titles index names as its own (so RSS needs the instance's language titles). A movie's release counts
-  for the movie, a series release for the episode it names, or for its season when it names only that
-  (a pack); one that names no season (an absolute anime number) counts for nothing, as an ongoing show
-  would otherwise keep every old episode from waiting longer. The publication date stands for "first
+  for the movie, a series release for the episode it names (`Name S2 - 05` for the fifth of season 2),
+  or for its season when it names only that (a pack); one that names no season (an absolute anime
+  number) counts for nothing, as an ongoing show would otherwise keep every old episode from waiting
+  longer. The publication date stands for "first
   seen": a release cannot be seen before it is published, and a date more than an hour ahead is not
   believed. Releases the filter removed are not counted; what the *arr would make of the rest is not
   known.

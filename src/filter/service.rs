@@ -122,6 +122,8 @@ pub struct Feed<'a> {
 #[derive(Clone)]
 pub struct Inst {
     pub kind: ArrKind,
+    /// The *arr's version at its last sync.
+    version: Option<super::Version>,
     pub mode: FilterMode,
     /// The proxy collects dub evidence for this instance (docs/specs/dub-availability.md).
     pub dubs: bool,
@@ -153,6 +155,7 @@ pub struct Inst {
 /// What the *arr's own settings add to how its library is judged.
 #[derive(Default)]
 struct Setup {
+    version: Option<super::Version>,
     /// The multi-language setting of each proxied entry in the *arr.
     multi: HashMap<Proxied, Option<Vec<Lang>>>,
     /// `MediaManagement::prefers_revisions`.
@@ -338,6 +341,7 @@ impl Inst {
     ) -> Self {
         let mut inst = Self {
             kind,
+            version: setup.version,
             mode: s.filter_mode,
             dubs: s.dub_mode != crate::settings::DubMode::Off,
             upgrades: s.filter_upgrades,
@@ -492,11 +496,11 @@ impl Inst {
         title: &str,
         attrs: &[(String, String)],
     ) -> (quality::Parsed, Facts) {
-        let parsed = quality::parse(title, self.kind);
+        let parsed = quality::parse_since(title, self.kind, self.version);
         let facts = self.formats.facts(&Source {
             kind: self.kind,
+            version: self.version,
             title,
-            parsed: &parsed,
             attrs,
             torrent,
             media: item.map(|i| i.media),
@@ -553,12 +557,11 @@ impl Inst {
         attrs: &[(String, String)],
     ) -> Option<DubReading> {
         let item = self.item_by_media(media_id)?;
-        let parsed = quality::parse(title, self.kind);
         let facts = super::facts::gather(
             &Source {
                 kind: self.kind,
+                version: self.version,
                 title,
-                parsed: &parsed,
                 attrs,
                 torrent,
                 media: Some(item.media),
@@ -569,7 +572,9 @@ impl Inst {
         );
         let season = match self.kind {
             ArrKind::Radarr => None,
-            ArrKind::Sonarr => super::facts::episodes(title).and_then(|e| e.season).map(i64::from),
+            ArrKind::Sonarr => {
+                super::facts::episodes_since(title, self.version).and_then(|e| e.named_season()).map(i64::from)
+            }
         };
         let langs = match facts.languages {
             Some(mut langs) => {
@@ -753,7 +758,8 @@ impl Filter {
             let revisions = serde_json::from_str::<crate::arr::models::MediaManagement>(&cache.media_mgmt_json)
                 .ok()
                 .and_then(|m| m.prefers_revisions());
-            Inst::build(kind, &s, profiles, formats, items, media, Setup { multi, revisions })
+            let version = row.version.as_deref().and_then(super::version);
+            Inst::build(kind, &s, profiles, formats, items, media, Setup { version, multi, revisions })
         })
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
@@ -1128,6 +1134,27 @@ mod tests {
                 .collect();
         let q = Query::parse(&pairs).unwrap();
         inst.subject(&q, None).0.profiles.iter().map(|p| p.id).collect()
+    }
+
+    /// Older versions read fewer languages, so an updated *arr is judged anew, also when nothing of
+    /// its library changed.
+    #[tokio::test]
+    async fn an_updated_arr_rebuilds_its_filter() {
+        let db = crate::db::open_memory().await.unwrap();
+        // An id no other test marks: the marks are the process's.
+        let id = 990_001;
+        sqlx::query(
+            "INSERT INTO instance (id, kind, name, base_url, api_key_enc, settings_json, created_at, updated_at)
+             VALUES (?, 'sonarr', 's', 'http://s', x'', '{}', 0, 0)",
+        )
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+        for (version, marked) in [("4.0.9.2244", true), ("4.0.9.2244", false), ("4.0.15.2941", true)] {
+            crate::hunt::sync::note_version(&db, id, version).await.unwrap();
+            assert_eq!(DIRTY.lock().unwrap().full.remove(&id), marked, "{version}");
+        }
     }
 
     #[test]

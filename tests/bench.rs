@@ -329,8 +329,8 @@ fn release_filter_judges_a_page_within_budget() {
             // The facts are part of the per-release cost, as in the proxy (no library item here).
             let facts = engine.facts(&Source {
                 kind: ArrKind::Radarr,
+                version: None,
                 title,
-                parsed: &parsed,
                 attrs: &[],
                 torrent: true,
                 media: None,

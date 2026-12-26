@@ -433,7 +433,7 @@ fn without_tail(title: &str) -> &str {
         {
             rest = rest.get(..open).unwrap_or(rest).trim_end();
         }
-        rest = crate::filter::quality::without_poster_word(rest).trim_end();
+        rest = crate::filter::title::without_poster_word(rest).trim_end();
         if rest == before {
             break;
         }
@@ -1632,18 +1632,20 @@ mod tests {
             let Some(q) = quality::parse(e.t, ArrKind::Radarr).quality else { continue };
             let mine = parse(e.t);
             compared += 1;
-            if q.resolution > 0 && mine.resolution.is_some() {
+            // At 480p the *arr also files the names whose resolution it does not know (`720p50`, a lone `4K`).
+            if q.resolution > 480 && mine.resolution.is_some() {
                 assert_eq!(mine.resolution, Some(q.resolution), "{}", e.t);
             }
             let theirs = match q.source {
                 Source::Cam => "cam",
                 Source::Telesync => "telesync",
-                Source::Hdtv => "hdtv",
+                Source::Hdtv | Source::RawHd => "hdtv",
                 Source::WebDl => "web-dl",
                 Source::WebRip => "webrip",
-                Source::Bluray => "bluray",
+                Source::Bluray | Source::BrDisk => "bluray",
                 Source::Remux => "remux",
                 Source::Dvd => "dvd",
+                other => panic!("{}: {other:?}", e.t),
             };
             if let Some(s) = mine.source.as_deref() {
                 assert_eq!(s, theirs, "{}", e.t);
