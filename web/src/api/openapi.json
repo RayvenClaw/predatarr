@@ -9487,6 +9487,48 @@
         }
       }
     },
+    "/api/v1/nzb-library/delete": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Deletes NZBs and folders. What is gone already is skipped. The NZBs in a deleted folder go to\nUnsorted, unless they are named too.",
+        "operationId": "delete_many_nzbs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NzbDeleteMany"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "Nothing chosen",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The default folder is among them; nothing was deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nzb-library/folders": {
       "get": {
         "tags": [
@@ -9914,6 +9956,58 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Past four levels, inside itself, or the default folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nzb-library/move": {
+      "post": {
+        "tags": [
+          "nzb-library"
+        ],
+        "summary": "Moves NZBs and folders into one folder: all of them, or none when one of them cannot go there.",
+        "operationId": "move_many_nzbs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NzbMoveMany"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "400": {
+            "description": "Nothing chosen, or an NZB for the top",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "One of them, or the target, is gone",
             "content": {
               "application/json": {
                 "schema": {
@@ -29067,6 +29161,33 @@
           }
         }
       },
+      "NzbDeleteMany": {
+        "type": "object",
+        "description": "A selection of the library, deleted in one step.",
+        "required": [
+          "entries",
+          "folders"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Ids of saved NZBs, 5000 at most."
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Ids of folders, 1000 at most. The NZBs in them go to Unsorted unless `entries` names them."
+          }
+        },
+        "additionalProperties": false
+      },
       "NzbEntry": {
         "type": "object",
         "required": [
@@ -29301,6 +29422,41 @@
           "folder_id": {
             "type": "integer",
             "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NzbMoveMany": {
+        "type": "object",
+        "description": "A selection of the library, moved in one step.",
+        "required": [
+          "entries",
+          "folders"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Ids of saved NZBs, 5000 at most."
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Ids of folders, 1000 at most. Each goes with all it holds."
+          },
+          "target": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The folder they go into; `null` for the top, which takes folders only."
           }
         },
         "additionalProperties": false

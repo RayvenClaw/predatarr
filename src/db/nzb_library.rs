@@ -453,21 +453,84 @@ const SUBTREE: &str = "WITH RECURSIVE subtree(id) AS (
 /// transaction: deleting a folder never deletes a saved release. Unsorted cannot be in the subtree,
 /// because it stays at the top.
 pub async fn delete_folder(db: &SqlitePool, id: i64) -> Result<(), FolderError> {
+    let mut tx = super::begin_write(db).await?;
+    if !remove_folder(&mut tx, id).await? {
+        return Err(FolderError::NotFound);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The writes of [`delete_folder`]. Whether the folder existed.
+async fn remove_folder(tx: &mut sqlx::SqliteConnection, id: i64) -> Result<bool, FolderError> {
     if id == UNSORTED {
         return Err(FolderError::Unsorted);
     }
-    let mut tx = super::begin_write(db).await?;
     let (rehome, remove) = (
         format!("{SUBTREE} UPDATE nzb_library SET folder_id = {UNSORTED} WHERE folder_id IN subtree"),
         format!("{SUBTREE} DELETE FROM nzb_folder WHERE id IN subtree"),
     );
     sqlx::query(sqlx::AssertSqlSafe(rehome)).bind(id).execute(&mut *tx).await?;
     let done = sqlx::query(sqlx::AssertSqlSafe(remove)).bind(id).execute(&mut *tx).await?;
-    if done.rows_affected() == 0 {
+    Ok(done.rows_affected() > 0)
+}
+
+/// Moves entries and folders into `target` in one transaction: all of them, or none when one cannot go.
+/// Entries need a folder, so with any of them the top (`None`) is no such place.
+pub async fn move_many(
+    db: &SqlitePool,
+    entries: &[i64],
+    folders: &[i64],
+    target: Option<i64>,
+) -> Result<(), FolderError> {
+    let mut tx = super::begin_write(db).await?;
+    let mut tree = tree(&mut tx).await?;
+    if target.is_some_and(|t| !tree.contains_key(&t)) || (target.is_none() && !entries.is_empty()) {
         return Err(FolderError::NotFound);
+    }
+    for &id in folders {
+        if id == UNSORTED {
+            return Err(FolderError::Unsorted);
+        }
+        if !tree.contains_key(&id) {
+            return Err(FolderError::NotFound);
+        }
+        // Against the tree as the folders before it left it.
+        place(&tree, id, target)?;
+        tree.insert(id, target);
+        sqlx::query("UPDATE nzb_folder SET parent_id = ? WHERE id = ?").bind(target).bind(id).execute(&mut *tx).await?;
+    }
+    for &id in entries {
+        let done = sqlx::query("UPDATE nzb_library SET folder_id = ? WHERE id = ?")
+            .bind(target)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if done.rows_affected() == 0 {
+            return Err(FolderError::NotFound);
+        }
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Deletes entries and folders in one transaction, folders as [`delete_folder`] does. What is gone
+/// already is no failure: it is what was asked for. Returns the digests of the entries it deleted.
+pub async fn delete_many(db: &SqlitePool, entries: &[i64], folders: &[i64]) -> Result<Vec<Vec<u8>>, FolderError> {
+    let mut tx = super::begin_write(db).await?;
+    let mut digests = Vec::new();
+    for &id in entries {
+        let digest: Option<Vec<u8>> = sqlx::query_scalar("DELETE FROM nzb_library WHERE id = ? RETURNING digest")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        digests.extend(digest);
+    }
+    for &id in folders {
+        remove_folder(&mut tx, id).await?;
+    }
+    tx.commit().await?;
+    Ok(digests)
 }
 
 /// Shows an icon of the library, or the plain folder with `None`. Any image goes. Whether it existed.

@@ -520,6 +520,116 @@ async fn a_deleted_folder_takes_its_folders_and_leaves_the_nzbs_in_unsorted() {
     assert_eq!(code(&r.delete("/api/v1/nzb-library/folders/1").await), (StatusCode::CONFLICT, Some("folder_unsorted")));
 }
 
+/// Entries with nothing behind them, for what only moves or deletes rows.
+async fn bare_entries(r: &Rig, n: i64) -> Vec<i64> {
+    sqlx::query_scalar(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+         INSERT INTO nzb_library (name, digest, files, posted_bytes, nzb_bytes, created_at, body_enc)
+         SELECT 'x', randomblob(32), 1, 1, 1, 1, x'00' FROM n RETURNING id",
+    )
+    .bind(n)
+    .fetch_all(&r.app.state.db)
+    .await
+    .unwrap()
+}
+
+/// Where each entry sits, by id.
+async fn places(r: &Rig) -> std::collections::BTreeMap<i64, i64> {
+    let list = r.get("/api/v1/nzb-library").await;
+    let of = |e: &Value, key: &str| e[key].as_i64().unwrap();
+    list.body.as_array().unwrap().iter().map(|e| (of(e, "id"), of(e, "folder_id"))).collect()
+}
+
+async fn folder_ids(r: &Rig) -> Vec<i64> {
+    let list = r.get("/api/v1/nzb-library/folders").await;
+    let mut ids: Vec<i64> = list.body.as_array().unwrap().iter().map(|f| f["id"].as_i64().unwrap()).collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[tokio::test]
+async fn a_selection_moves_as_a_whole_or_not_at_all() {
+    let r = rig().await;
+    let ids = bare_entries(&r, 3).await;
+    let a = r.folder("a", None).await;
+    let b = r.folder("b", Some(a)).await;
+    let c = r.folder("c", Some(b)).await;
+    let x = r.folder("x", None).await;
+    let y = r.folder("y", Some(x)).await;
+    let path = "/api/v1/nzb-library/move";
+    let moving = async |entries: &[i64], folders: &[i64], target: Option<i64>| {
+        r.send(Method::POST, path, json!({ "entries": entries, "folders": folders, "target": target })).await
+    };
+
+    assert_eq!(moving(&ids[..2], &[x], Some(b)).await.status, StatusCode::NO_CONTENT);
+    let at = places(&r).await;
+    assert_eq!((at[&ids[0]], at[&ids[1]], at[&ids[2]]), (b, b, 1));
+    let folders = r.get("/api/v1/nzb-library/folders").await;
+    let parent =
+        |id: i64| folders.body.as_array().unwrap().iter().find(|f| f["id"] == id).unwrap()["parent_id"].clone();
+    assert_eq!((parent(x), parent(y)), (json!(b), json!(x)), "y stays inside x");
+
+    // One that cannot go keeps the others where they are.
+    for (entries, folders, target, status, why) in [
+        (vec![ids[2], 999], vec![], Some(a), StatusCode::NOT_FOUND, "a missing entry"),
+        (vec![ids[2]], vec![999], Some(a), StatusCode::NOT_FOUND, "a missing folder"),
+        (vec![ids[2]], vec![], Some(999), StatusCode::NOT_FOUND, "a missing target"),
+        (vec![ids[2]], vec![x], Some(c), StatusCode::CONFLICT, "a fifth level"),
+        (vec![ids[2]], vec![a], Some(c), StatusCode::CONFLICT, "into itself"),
+        (vec![ids[2]], vec![1], Some(a), StatusCode::CONFLICT, "Unsorted"),
+        (vec![ids[2]], vec![x], None, StatusCode::BAD_REQUEST, "an entry at the top"),
+        (vec![], vec![], Some(a), StatusCode::BAD_REQUEST, "nothing"),
+        (vec![-1], vec![], Some(a), StatusCode::NOT_FOUND, "no id"),
+    ] {
+        assert_eq!(moving(&entries, &folders, target).await.status, status, "{why}");
+        assert_eq!(places(&r).await, at, "{why}");
+    }
+
+    assert_eq!(moving(&[], &[x, b], None).await.status, StatusCode::NO_CONTENT, "folders go to the top together");
+    let audit: Vec<(Option<String>, String)> =
+        sqlx::query_as("SELECT target, detail_json FROM audit WHERE action = 'nzb_library.move_many' ORDER BY id")
+            .fetch_all(&r.app.state.db)
+            .await
+            .unwrap();
+    assert_eq!(audit.len(), 2, "one line for each selection that moved");
+    assert_eq!(audit[0].0, None);
+    assert_eq!(serde_json::from_str::<Value>(&audit[0].1).unwrap(), json!({ "entries": 2, "folders": 1 }));
+}
+
+#[tokio::test]
+async fn a_selection_is_deleted_in_one_step_and_its_folders_leave_their_nzbs() {
+    let r = rig().await;
+    let ids = bare_entries(&r, 3).await;
+    let gone = r.folder("gone", None).await;
+    let inner = r.folder("inner", Some(gone)).await;
+    let keep = r.folder("keep", None).await;
+    r.move_entry(ids[0], inner).await;
+    let path = "/api/v1/nzb-library/delete";
+
+    let refused = r.send(Method::POST, path, json!({ "entries": [ids[1]], "folders": [keep, 1] })).await;
+    assert_eq!(code(&refused), (StatusCode::CONFLICT, Some("folder_unsorted")));
+    assert_eq!((places(&r).await.len(), folder_ids(&r).await), (3, vec![1, gone, inner, keep]), "nothing went");
+    let none = r.send(Method::POST, path, json!({ "entries": [], "folders": [] })).await;
+    assert_eq!(none.status, StatusCode::BAD_REQUEST);
+
+    // What another tab deleted already is no reason to keep the rest; `inner` goes with `gone`.
+    let body = json!({ "entries": [ids[1], 999], "folders": [gone, inner] });
+    assert_eq!(r.send(Method::POST, path, body).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(places(&r).await, [(ids[0], 1), (ids[2], 1)].into(), "the NZB of a deleted folder is in Unsorted");
+    assert_eq!(folder_ids(&r).await, [1, keep]);
+}
+
+#[tokio::test]
+async fn a_whole_library_moves_in_one_request() {
+    let r = rig().await;
+    let ids = bare_entries(&r, 5000).await;
+    let films = r.folder("Films", None).await;
+    let body = json!({ "entries": ids, "folders": [], "target": films });
+    let moved = r.send(Method::POST, "/api/v1/nzb-library/move", body).await;
+    assert_eq!(moved.status, StatusCode::NO_CONTENT, "{}", moved.raw);
+    assert!(places(&r).await.values().all(|f| *f == films));
+}
+
 #[tokio::test]
 async fn every_folder_can_be_renamed_and_get_an_icon_or_an_image() {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n a very small picture";
@@ -602,6 +712,8 @@ async fn the_folder_limit_holds_and_every_folder_route_needs_a_login() {
         req(Method::DELETE, "/api/v1/nzb-library/folders/2"),
         post("/api/v1/nzb-library/folders/2/move", json!({ "parent_id": null })),
         post("/api/v1/nzb-library/1/move", json!({ "folder_id": 1 })),
+        post("/api/v1/nzb-library/move", json!({ "entries": [1], "folders": [], "target": 1 })),
+        post("/api/v1/nzb-library/delete", json!({ "entries": [1], "folders": [] })),
         req(Method::PUT, "/api/v1/nzb-library/folders/1/icon").body(json!({ "icon": "Film" }).to_string()),
         req(Method::DELETE, "/api/v1/nzb-library/folders/1/icon"),
         req(Method::PUT, "/api/v1/nzb-library/folders/1/image").body(json!({ "data": "00" }).to_string()),
@@ -980,6 +1092,8 @@ async fn a_viewer_plays_a_saved_film_and_takes_nothing_else() {
         (Method::POST, format!("/api/v1/stream/{id}/save")),
         (Method::GET, format!("/api/v1/nzb-library/{entry}/download")),
         (Method::DELETE, format!("/api/v1/nzb-library/{entry}")),
+        (Method::POST, "/api/v1/nzb-library/move".to_owned()),
+        (Method::POST, "/api/v1/nzb-library/delete".to_owned()),
         (Method::PUT, format!("/api/v1/nzb-library/{entry}/offline")),
     ] {
         let r = send(m.clone(), path.clone(), json!({})).await;

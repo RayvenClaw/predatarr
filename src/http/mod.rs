@@ -439,6 +439,8 @@ fn api_parts() -> (Router<AppState>, Router<AppState>, OpenApiDoc) {
         .routes(routes!(routes::sendto::update_download_client, routes::sendto::delete_download_client))
         .routes(routes!(routes::sendto::test_download_client))
         .routes(routes!(routes::nzb_library::move_saved_nzb))
+        .routes(routes!(routes::nzb_library::move_many_nzbs))
+        .routes(routes!(routes::nzb_library::delete_many_nzbs))
         .routes(routes!(routes::nzb_library::list_nzb_folders, routes::nzb_library::create_nzb_folder))
         .routes(routes!(routes::nzb_library::rename_nzb_folder, routes::nzb_library::delete_nzb_folder))
         .routes(routes!(routes::nzb_library::move_nzb_folder))
