@@ -19,6 +19,8 @@ All notable changes are listed here, newest first. The format follows
   the moment it starts. With automatic removal it was removed and blocklisted while it looked for its first
   peers. Only time in which its client works on it counts now
   ([spec §5](docs/specs/queue-automation.md)).
+- Asking for a rescan of a whole season, or a series whose files Sonarr never analysed, sends one rescan of
+  the series instead of one per episode, a cycle apart, which kept the disk and the hunt busy for hours.
 - Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25

@@ -133,6 +133,21 @@ pub async fn begin_hunt(db: &SqlitePool, h: &NewHunt<'_>, now: i64) -> Result<i6
             .await?;
         }
     }
+    // The scan reads every file of the series: its other episodes are not due on a date of their own.
+    if h.command == "RescanSeries" {
+        sqlx::query(
+            "UPDATE item_hunt SET last_rescan_at = ?, updated_at = ?
+             WHERE last_rescan_at < ?
+               AND item_id IN (SELECT id FROM item WHERE instance_id = ? AND kind = 'episode' AND series_arr_id = ?)",
+        )
+        .bind(now)
+        .bind(now)
+        .bind(now)
+        .bind(h.instance_id)
+        .bind(h.series_arr_id)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(id)
 }

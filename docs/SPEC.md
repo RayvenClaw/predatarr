@@ -422,10 +422,12 @@ target can take most of a month's searches for few of the fixes.
   3. Store the command id and set `dispatched`.
   - On restart, a `dispatching` row is matched against `GET /api/v3/command`. If no match is found,
     it becomes `dispatch_unknown` and its items enter cooldown, never a blind resend.
-- Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. A
-  rescan costs no indexer hits but still counts as the outstanding command. While the *arr's
-  "Analyse video files" is off (`enableMediaInfo: false`, §6.2 `media_info_off`) a rescan cannot bring
-  mediaInfo, so no automatic one is sent; one a person asks for still is.
+- Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. Sonarr
+  rescans a series as a whole, so one `RescanSeries` answers for every episode of it that waits for one,
+  by itself or because a person asked. A rescan costs no indexer hits but still counts as the
+  outstanding command. While the *arr's "Analyse video files" is off (`enableMediaInfo: false`, §6.2
+  `media_info_off`) a rescan cannot bring mediaInfo, so no automatic one is sent; one a person asks for
+  still is.
 - The *arr's health list can hold automatic searches back (`health_gate`, `download_client_gate`, `import_gate`;
   [arr-health](specs/arr-health.md) §4): no indexer that can search, or no download client that works.
 

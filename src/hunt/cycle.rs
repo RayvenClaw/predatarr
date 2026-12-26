@@ -951,24 +951,35 @@ pub async fn plan(
         .await?
         .and_then(|c| serde_json::from_str::<crate::arr::models::MediaManagement>(&c.media_mgmt_json).ok())
         .is_some_and(|m| super::preflight::media_info_off(Some(&m)));
-    let mut seen_series = HashSet::new();
-    for r in
-        hdb::rescan_candidates(&deps.db, inst.id, now, RESCAN_INTERVAL).await?.into_iter().take(RESCANS_PER_CYCLE * 20)
-    {
+    // Sonarr rescans a series whole, so one command answers for every episode of it that waits for
+    // one: sent per episode, a season asked for was scanned once a cycle for each of its episodes.
+    let mut rescans: Vec<Planned> = Vec::new();
+    let mut of_series: HashMap<i64, usize> = HashMap::new();
+    for r in hdb::rescan_candidates(&deps.db, inst.id, now, RESCAN_INTERVAL).await? {
         if (!open || analysis_off) && !r.requested {
             continue;
         }
-        let spec = match (kind, r.series_arr_id) {
-            (ArrKind::Radarr, _) => Spec::RescanMovie(r.arr_id),
-            (ArrKind::Sonarr, Some(s)) if seen_series.insert(s) => Spec::RescanSeries(s),
-            _ => continue,
-        };
-        let trigger = if r.requested { "manual" } else { "auto" };
-        out.push(Planned { spec, items: vec![r.item_id], trigger, upgrades: vec![], long_shots: vec![] });
-        if out.iter().filter(|p| !p.spec.is_search()).count() >= RESCANS_PER_CYCLE {
-            break;
+        let series = r.series_arr_id.filter(|_| kind == ArrKind::Sonarr);
+        if let Some(&at) = series.and_then(|s| of_series.get(&s)) {
+            rescans[at].items.push(r.item_id);
+            continue;
         }
+        if rescans.len() >= RESCANS_PER_CYCLE {
+            continue;
+        }
+        let spec = match (kind, series) {
+            (ArrKind::Radarr, _) => Spec::RescanMovie(r.arr_id),
+            (ArrKind::Sonarr, Some(s)) => {
+                of_series.insert(s, rescans.len());
+                Spec::RescanSeries(s)
+            }
+            (ArrKind::Sonarr, None) => continue,
+        };
+        // What a person asked for comes first in the list, so it also names the series' command.
+        let trigger = if r.requested { "manual" } else { "auto" };
+        rescans.push(Planned { spec, items: vec![r.item_id], trigger, upgrades: vec![], long_shots: vec![] });
     }
+    out.extend(rescans);
 
     if !open {
         return Ok(out);
