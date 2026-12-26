@@ -1,5 +1,6 @@
-// Asks a real Radarr and Sonarr what they make of releases for an item whose file is a PROPER,
-// under each "Propers and Repacks" setting (docs/specs/release-filter.md §13 P12). Run by probe.sh.
+// Asks a real Radarr and Sonarr what they make of releases for an item whose file is a PROPER, and for
+// one whose file is a first release, below and at the profile's cutoff, under each "Propers and
+// Repacks" setting (docs/specs/release-filter.md §13 P12 and P17). Run by probe.sh.
 const [RK, SK] = [process.env.KEY_RADARR, process.env.KEY_SONARR];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const api = (base, key) => async (method, path, body) => {
@@ -23,48 +24,71 @@ async function setup(a, kind) {
     fields: [{ name: "baseUrl", value: "http://mock:8080" }, { name: "apiPath", value: "/api" }, { name: "apiKey", value: "x" }, { name: "categories", value: kind === "radarr" ? [2000, 2040] : [5000, 5040] }] });
   return p;
 }
-const show = (rs) => rs.map((r) => `    ${r.title}\n      quality=${r.quality.quality.name} v${r.quality.revision.version} cf=${r.customFormatScore} rejected=${r.rejected} ${JSON.stringify(r.rejections)}`).join("\n");
+const show = (rs) => rs.map((r) => `    ${r.title}\n      quality=${r.quality.quality.name} v${r.quality.revision.version}${r.quality.revision.real ? ` real=${r.quality.revision.real}` : ""} cf=${r.customFormatScore} rejected=${r.rejected} ${JSON.stringify(r.rejections)}`).join("\n");
+const showFiles = (name, files) => console.log(`${name} file:`, [...new Map(files.map((f) => [f.id, f])).values()].map((f) => `${f.relativePath} quality=${f.quality.quality.name} revision=${JSON.stringify(f.quality.revision)} cf=${f.customFormatScore} cutoffNotMet=${f.qualityCutoffNotMet}`));
+
+// Every setting for every item: `items` are [what the file is, release query, title prefix].
+async function ask(a, name, items) {
+  for (const [what, query, prefix] of items) {
+    for (const mode of ["preferAndUpgrade", "doNotUpgrade", "doNotPrefer"]) {
+      const mm = await a("GET", "/config/mediamanagement");
+      mm.downloadPropersAndRepacks = mode;
+      await a("PUT", `/config/mediamanagement/${mm.id}`, mm);
+      const rs = (await a("GET", `/release?${query}`)).filter((r) => r.title.startsWith(prefix));
+      console.log(`${name} ${what} downloadPropersAndRepacks=${mode}:\n${show(rs)}`);
+    }
+  }
+}
+// First with a score the files (cf 0) do not reach, then with one they do: only then is the whole
+// cutoff met, as the *arr sees it.
+async function askAtBothCutoffs(a, name, p, items) {
+  for (const score of [500, 0]) {
+    const now = await a("GET", `/qualityprofile/${p.id}`);
+    now.cutoffFormatScore = score;
+    const saved = await a("PUT", `/qualityprofile/${p.id}`, now);
+    console.log(`== ${name} cutoffFormatScore=${saved.cutoffFormatScore}: cutoff ${score > 0 ? "not met (score)" : "met"}`);
+    await ask(a, name, items);
+  }
+}
 
 async function radarr() {
   const a = api("http://radarr:7878", RK);
   const p = await setup(a, "radarr");
-  const [m] = await a("GET", "/movie/lookup?term=tmdb%3A603");
-  const movie = await a("POST", "/movie", { ...m, qualityProfileId: p.id, rootFolderPath: "/media/movies", monitored: true, minimumAvailability: "released", addOptions: { searchForMovie: false } });
-  const cmd = await a("POST", "/command", { name: "RescanMovie", movieId: movie.id });
-  console.log("radarr rescan:", await waitCommand(a, cmd.id));
-  let files = [];
-  for (let i = 0; i < 30 && files.length === 0; i++) { files = await a("GET", `/moviefile?movieId=${movie.id}`); if (!files.length) await sleep(2000); }
-  console.log("radarr file:", [...new Map(files.map((f) => [f.id, f])).values()].map((f) => `${f.relativePath} quality=${f.quality.quality.name} revision=${JSON.stringify(f.quality.revision)} cf=${f.customFormatScore} cutoffNotMet=${f.qualityCutoffNotMet}`));
-  for (const mode of ["preferAndUpgrade", "doNotUpgrade", "doNotPrefer"]) {
-    const mm = await a("GET", "/config/mediamanagement");
-    mm.downloadPropersAndRepacks = mode;
-    await a("PUT", `/config/mediamanagement/${mm.id}`, mm);
-    const rs = await a("GET", `/release?movieId=${movie.id}`);
-    console.log(`radarr downloadPropersAndRepacks=${mode}:\n${show(rs)}`);
+  const items = [];
+  for (const [tmdb, what, prefix] of [[603, "PROPER file", "The.Matrix.1999."], [604, "first-release file", "The.Matrix.Reloaded.2003."]]) {
+    // A library that already has the title needs no lookup (a run without the egress network).
+    const [own] = await a("GET", `/movie?tmdbId=${tmdb}`);
+    const [m] = own ? [] : await a("GET", `/movie/lookup?term=tmdb%3A${tmdb}`);
+    const movie = own ?? await a("POST", "/movie", { ...m, qualityProfileId: p.id, rootFolderPath: "/media/movies", monitored: true, minimumAvailability: "released", addOptions: { searchForMovie: false } });
+    const cmd = await a("POST", "/command", { name: "RescanMovie", movieId: movie.id });
+    console.log("radarr rescan:", await waitCommand(a, cmd.id));
+    let files = [];
+    for (let i = 0; i < 30 && files.length === 0; i++) { files = await a("GET", `/moviefile?movieId=${movie.id}`); if (!files.length) await sleep(2000); }
+    showFiles("radarr", files);
+    items.push([what, `movieId=${movie.id}`, prefix]);
   }
+  await askAtBothCutoffs(a, "radarr", p, items);
 }
 async function sonarr() {
   const a = api("http://sonarr:8989", SK);
   const p = await setup(a, "sonarr");
-  const [s] = await a("GET", "/series/lookup?term=tvdb%3A81189");
-  const series = await a("POST", "/series", { ...s, qualityProfileId: p.id, rootFolderPath: "/media/tv", path: "/media/tv/Breaking Bad", monitored: true, seasonFolder: true, addOptions: { searchForMissingEpisodes: false, monitor: "all" } });
+  const [own] = await a("GET", "/series?tvdbId=81189");
+  const [s] = own ? [] : await a("GET", "/series/lookup?term=tvdb%3A81189");
+  const series = own ?? await a("POST", "/series", { ...s, qualityProfileId: p.id, rootFolderPath: "/media/tv", path: "/media/tv/Breaking Bad", monitored: true, seasonFolder: true, addOptions: { searchForMissingEpisodes: false, monitor: "all" } });
   let files = [];
-  for (let i = 0; i < 60 && files.length === 0; i++) {
+  for (let i = 0; i < 60 && files.length < 2; i++) {
     const cmd = await a("POST", "/command", { name: "RescanSeries", seriesId: series.id });
     await waitCommand(a, cmd.id);
     files = await a("GET", `/episodefile?seriesId=${series.id}`);
-    if (!files.length) await sleep(3000);
+    if (files.length < 2) await sleep(3000);
   }
-  console.log("sonarr file:", [...new Map(files.map((f) => [f.id, f])).values()].map((f) => `${f.relativePath} quality=${f.quality.quality.name} revision=${JSON.stringify(f.quality.revision)} cf=${f.customFormatScore} cutoffNotMet=${f.qualityCutoffNotMet}`));
+  showFiles("sonarr", files);
   const eps = await a("GET", `/episode?seriesId=${series.id}`);
-  const ep = eps.find((e) => e.seasonNumber === 1 && e.episodeNumber === 1);
-  for (const mode of ["preferAndUpgrade", "doNotUpgrade", "doNotPrefer"]) {
-    const mm = await a("GET", "/config/mediamanagement");
-    mm.downloadPropersAndRepacks = mode;
-    await a("PUT", `/config/mediamanagement/${mm.id}`, mm);
-    const rs = await a("GET", `/release?episodeId=${ep.id}`);
-    console.log(`sonarr downloadPropersAndRepacks=${mode}:\n${show(rs)}`);
-  }
+  const id = (n) => eps.find((e) => e.seasonNumber === 1 && e.episodeNumber === n).id;
+  await askAtBothCutoffs(a, "sonarr", p, [
+    ["PROPER file", `episodeId=${id(1)}`, "Breaking.Bad.S01E01."],
+    ["first-release file", `episodeId=${id(2)}`, "Breaking.Bad.S01E02."],
+  ]);
 }
 for (const [name, f] of [["radarr", radarr], ["sonarr", sonarr]]) {
   try { await f(); } catch (e) { console.log(`${name} probe failed: ${e.message}`); }

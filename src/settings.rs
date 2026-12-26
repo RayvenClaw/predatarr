@@ -301,6 +301,10 @@ pub struct InstanceSettings {
     /// Also drop releases that are surely no upgrade of the item's file (hides them from
     /// interactive searches too).
     pub filter_upgrades: bool,
+    /// Judge an RSS release that surely names one library item by that item's profile (and a
+    /// movie's file) instead of by every profile in use. `log`: only record what that would remove
+    /// as well. Needs language titles, and `filter_mode` still decides whether anything is removed.
+    pub filter_rss_items: FilterMode,
     /// Refuse a grab that surely cannot improve its item before any bytes are fetched (opt-in;
     /// docs/specs/queue-automation.md §11). Off: the *arr gets every release it asks for.
     #[serde(default)]
@@ -432,6 +436,7 @@ impl Default for InstanceSettings {
             titles_languages: vec!["en".into()],
             filter_mode: FilterMode::Off,
             filter_upgrades: true,
+            filter_rss_items: FilterMode::Log,
             refuse_no_upgrade_grabs: false,
             check_grab_audio: false,
             formats_mode: ArrWriteMode::Off,

@@ -1,4 +1,4 @@
-"""Asks a real Sonarr to search episodes and prints what it asked the indexer (release-filter.md §13 P17). Run by probe.sh."""
+"""Asks a real Sonarr to search episodes and prints what it asked the indexer (release-filter.md §13 P18). Run by probe.sh."""
 import json, os, time, urllib.request
 
 KEY = os.environ["KEY_SONARR"]

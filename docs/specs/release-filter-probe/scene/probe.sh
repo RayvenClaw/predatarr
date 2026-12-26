@@ -1,5 +1,5 @@
 #!/bin/sh
-# Probes a real Sonarr for docs/specs/release-filter.md §13 P17: which season and episode does it ask
+# Probes a real Sonarr for docs/specs/release-filter.md §13 P18: which season and episode does it ask
 # an indexer for when a series has scene numbering, or an alternate title with a season of its own?
 # The library is written into Sonarr's database while it is stopped (seed.py), as the numbering comes
 # from services that change; the searches and the answers are Sonarr's own (probe.py). Needs: docker.

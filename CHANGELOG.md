@@ -6,6 +6,12 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The release filter can judge an RSS release that surely names one library item by that item's profile, and a
+  movie's by its file, instead of by every profile in use. It needs language titles. At first it only records
+  what that would remove as well ([spec §3.1](docs/specs/release-filter.md)).
+
 ### Changed
 
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
@@ -25,6 +31,9 @@ All notable changes are listed here, newest first. The format follows
   with the file of another episode and could remove a wanted one. It now knows the numbers Sonarr searches
   each episode by. Every Sonarr is synced in full once after the update to read them
   ([spec §3.1](docs/specs/release-filter.md)).
+- The release filter removed every PROPER and REPACK for a file that already meets its cutoff, although Radarr
+  and Sonarr still take one of the file's own quality. It keeps them now, unless "Propers and Repacks" is
+  "Do not Prefer" ([spec §4.3](docs/specs/release-filter.md)).
 - The release filter was sure of a wrong quality for some names and could remove releases Radarr or Sonarr
   would have taken, among them `BDLight`, `HDTVRip`, Blu-rays with `XviD` in the name and German discs.
 - An anime episode named `[Group] Name S2 - 05` is read as that episode, no longer as the whole second

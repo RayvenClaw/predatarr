@@ -206,6 +206,7 @@ mod tests {
                     season_bound: false,
                 })
                 .collect(),
+            left_out: Vec::new(),
         }])
         .finish();
         idx.item(0).clone()

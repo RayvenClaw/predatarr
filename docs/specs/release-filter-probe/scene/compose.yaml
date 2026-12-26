@@ -1,4 +1,4 @@
-# Disposable stack for docs/specs/release-filter.md §13 P17. Run via probe.sh. No container has internet.
+# Disposable stack for docs/specs/release-filter.md §13 P18. Run via probe.sh. No container has internet.
 name: predatarr-scene-probe
 networks:
   probe: { internal: true }

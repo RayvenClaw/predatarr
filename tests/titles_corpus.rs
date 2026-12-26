@@ -72,6 +72,7 @@ fn index() -> TitleIndex {
                         season_bound: false,
                     })
                     .collect(),
+                left_out: Vec::new(),
             })
             .collect(),
     )

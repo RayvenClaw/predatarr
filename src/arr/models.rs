@@ -584,7 +584,7 @@ pub struct Episode {
 impl Episode {
     /// Every season and episode Sonarr may search this episode by, in a series with these alternate
     /// titles; empty when that is its own number alone. This follows Sonarr's `GetSceneEpisodeMappings`
-    /// (docs/specs/release-filter.md §13 P17). Sonarr leaves out the first number when an alternate
+    /// (docs/specs/release-filter.md §13 P18). Sonarr leaves out the first number when an alternate
     /// title of the series' own name replaces it, which its API does not tell for sure: it stays here.
     pub fn search_numbers(&self, alternates: &[AlternateTitle]) -> Vec<(i64, i64)> {
         let own = (self.season_number, self.episode_number);

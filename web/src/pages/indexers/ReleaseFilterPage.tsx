@@ -190,7 +190,12 @@ function Recent({ report, name }: { report: Report; name: string }) {
                 <td className={s.release}>
                   <ReleaseName text={x.title} />
                 </td>
-                <td>{ruleText(x.rule)}</td>
+                <td>
+                  {ruleText(x.rule)}
+                  {x.would && report.mode === "on" && (
+                    <span className={ui.hint}> Only recorded: judged by the item it names.</span>
+                  )}
+                </td>
                 <td>
                   <RelTime at={x.at} />
                 </td>

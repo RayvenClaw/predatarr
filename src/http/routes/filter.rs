@@ -13,7 +13,7 @@ use crate::db::indexers as idx_db;
 use crate::db::library as lib_db;
 use crate::filter::diag;
 use crate::filter::judge::{self, Doubt, FileFacts, Placement, Verdict};
-use crate::filter::service::Removal;
+use crate::filter::service::{Feed, Removal};
 use crate::http::auth::Principal;
 use crate::http::{ApiError, AppState, ErrorBody};
 use crate::indexers::params::Query as TorznabQuery;
@@ -228,6 +228,9 @@ pub struct Explanation {
     pub instance_id: i64,
     /// `remove`, `keep` or `keep_unsure`.
     pub verdict: String,
+    /// An RSS release judged by the library item it names, which the instance only records
+    /// (`filter_rss_items` is `log`): nothing is removed for it.
+    pub recorded: bool,
     pub rule: Option<String>,
     pub profile_id: Option<i64>,
     /// The parsed quality, `None` when predatarr is not sure of it.
@@ -304,7 +307,10 @@ pub async fn filter_explain(
         }
     };
     let text_item = titles.text_item(id, &query, &mut Scratch::default());
-    let e = f.explain(&query, indexer_id, torrent, &q.title, q.size.unwrap_or(0), text_item, &mut media_of);
+    let mut sure = Scratch::default();
+    let mut sure_item = |title: &str| titles.release_item(id, title, &mut sure);
+    let feed = Feed { torrent, media_of: &mut media_of, text_item, sure_item: &mut sure_item };
+    let e = f.explain(&query, indexer_id, &q.title, q.size.unwrap_or(0), feed);
     let name_of = |fid: i64| f.custom_formats.iter().find(|c| c.id == fid).map(|c| c.name.clone()).unwrap_or_default();
     let profiles = e
         .profiles
@@ -350,6 +356,7 @@ pub async fn filter_explain(
     Ok(Json(Explanation {
         instance_id: id,
         verdict: verdict.to_owned(),
+        recorded: e.recorded,
         rule,
         profile_id,
         quality: e.parsed.quality.map(|q| q.name(f.kind).to_owned()),

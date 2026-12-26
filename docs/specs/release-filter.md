@@ -53,10 +53,11 @@ same `Release` fields the *arr will see: `title` (possibly renamed), `size`, `ca
 | Search with `tvdbid` (+ `season`, no `ep`) that resolves to a library series | The series' profile | No (a season pack covers many files) |
 | Search with text (`q`) beside a movie id, or text that surely names one library movie (its title, optionally with its year) | That movie's profile | Yes, against the movie's file |
 | Search with text beside `tvdbid` (an anime search's absolute number), or text that surely names one library series (its title, optionally with its year, an episode number, or both: `Title 05`) | The series' profile | No: the text names no one episode for sure (below) |
-| RSS (no `q`, no ids), text that names no one item, or ids that resolve to nothing | **Every** profile used by an item of the instance | No |
+| RSS, a release that surely names one library item (below), with `filter_rss_items` on | That item's profile | A movie: yes, against its file. A series: no |
+| RSS (no `q`, no ids) otherwise, text that names no one item, or ids that resolve to nothing | **Every** profile used by an item of the instance | No |
 
 With several profiles a release is removed only if **every** one of them rejects it: predatarr does not
-know which item an RSS release belongs to, so a release some profile could want stays. An instance whose
+know which item such a release belongs to, so a release some profile could want stays. An instance whose
 items use no known profile (sync not run yet, profile deleted) filters nothing. Items are resolved through
 the filter's own snapshot (`src/filter/service.rs`): `media_title` ids joined with `item` profiles and files, built
 only for instances whose filter is not `off` (the titles index covers only instances with titles on). A
@@ -79,7 +80,7 @@ in the filter's snapshot.
 
 **Scene numbers (2026-12-26).** Sonarr does not search an episode by its TVDB number but by the
 scene's (`sceneSeasonNumber`, `sceneEpisodeNumber`) where the series has them, and by the season of an
-alternate title (`sceneSeasonNumber` of `alternateTitles`) where one is mapped (§13 P17). Until then the
+alternate title (`sceneSeasonNumber` of `alternateTitles`) where one is mapped (§13 P18). Until then the
 filter took the numbers for TVDB's, compared a release with the file of another episode, and could remove
 a wanted one. The library sync now works out what Sonarr may search each episode by
 (`Episode::search_numbers`) and keeps it in `item.search_numbers` (migration `0139`, `NULL` for the
@@ -96,6 +97,30 @@ the parser is sure of; a file picked by the wrong numbering would remove a wante
 releases an item already had are left out by name instead (indexer-proxy §5.12). Diagnostics count
 these requests under `season_search` (a series) or `item_with_file`/`item_without_file` (a movie);
 `text_search` is what is left: text that names no one item.
+
+**RSS releases that name an item (2026-12-26).** With every profile in use as the judge, one
+permissive profile lets most of an RSS page through. The *arr maps each of those releases to an item by
+its name, and the title index can do the same for many. So a release that surely names one library item
+is judged by that item alone. "Surely" is the title index's `sure`, and all of this must hold:
+
+- the release carries the *arr's own title of the item (`TitleIndex::find` → `Own`; after a rename that
+  is the renamed name), and a movie's release also its year, one more or less;
+- no other reading leads to another item: not a shorter title in front of a number (`Area - 88` with
+  `Area` and `Area 88` in the library), not a title that is no match key but that the *arr knows its item
+  by (one of a single season, one a person blocked, one in a language the instance did not ask for, one
+  too short, too common or too long);
+- no id the feed attaches (`tmdbid`, `imdbid`, `tvdbid`) is another one than the item's;
+- the filter's snapshot has the item and its profile.
+
+Anything else is judged by every profile in use, as before. It needs language titles on for the instance
+(the index covers only those). A movie's file counts as in a search. A series' does not: a release may
+carry the scene's episode numbers, which predatarr does not store, and a file picked by the wrong number
+would remove a wanted release. The guards of §3.2 hold as for every RSS page. Diagnostics count these
+releases under `rss_item`.
+
+`filter_rss_items` (§7) is `log` at first: whatever the item's profile would remove beyond the others is
+listed in the recent removals (`would`) and marked `would_filter` in the request log, but it stays on the
+page and does not count as removed.
 
 ### 3.2 Paging (the *arr's search loop)
 
@@ -143,7 +168,10 @@ custom-format score (the per-file score comes from `GET /api/v3/moviefile`, see 
 
 - the profile does not allow upgrades; or
 - the file meets the cutoff: the *arr says `qualityCutoffNotMet = false` and the file's score is at least
-  `cutoffFormatScore`; or
+  `cutoffFormatScore`. One release passes all the same: a revision (`PROPER`/`REPACK`/`v2`+, §5.4) of
+  the file's own quality, which both *arr take at the cutoff whatever it scores (§13 P17). It is
+  *unknown* (`upgrade_revision`), as is a revision whose quality predatarr cannot read, unless
+  "Propers and Repacks" is `doNotPrefer`: then the cutoff refuses it too; or
 - the release's quality is known and ranks **below** the file's in the profile; or
 - the qualities rank equal (same quality, or same group), the release carries no revision above the
   file's (no `PROPER`/`REPACK`/`v2`+, §5.4), and the release's `high` score is below
@@ -175,7 +203,7 @@ warning `file_revision`, and the instance's profile check counts them and warns
 | Size outside the quality definition (`/api/v3/qualitydefinition` × runtime) | Needs runtime per item and the definitions; easy follow-up (F5) |
 | Release profiles / restrictions (required and ignored terms) | Plain term lists, a good next rule (F5) |
 | Profile language (Radarr's own profile setting) | Language custom formats are judged (§6.5); the profile's language field is a follow-up on the same facts |
-| Unknown movie or series, not monitored, not wanted | Matching every RSS release to an item: a separate, riskier decision (§14 D3) |
+| Unknown movie or series, not monitored, not wanted | A release that surely names an item is judged by it (§3.1); that a release names none is a separate, riskier decision (§14 D3) |
 | Blocklist, history, delay profiles, seeders, free space, age | The *arr's own state |
 | Names the *arr parses higher than their files turn out (`HR.WS.PDTV` grabbed as HDTV-720p, refused as SDTV) | No evidence yet which markers always over-claim. predatarr records each listed download's claimed and actual quality first (queue-automation §10, `GET /queue/quality-claims/summary`); a rule follows only for markers whose files are nearly all `lower` |
 
@@ -261,7 +289,8 @@ disc's codec is a remux to Radarr (`2020.German.DL.1080p.BluRay.AVC`).
 
 **Revision.** `PROPER`, `REPACK`, `RERIP`, `v2`…`v9` or a `REAL` in capitals put the release above the
 first (the *arr: version 2, or `real` 1). R3 needs no more than that: such a release makes it *unknown*
-at equal quality (§4.3), because it may be the *arr's "proper" upgrade. The other way round is certain: a
+at equal quality (§4.3), also when the file meets the cutoff, because it may be the *arr's "proper"
+upgrade. The other way round is certain: a
 release without one never replaces a file that has one while the *arr prefers revisions (§4.3).
 
 **A `[Group]` in front** (anime): the text of the first bracket, when it has no `.` (a name such as
@@ -414,6 +443,7 @@ Instance settings (flat, like `titles_*`):
 |---|---|---|
 | `filter_mode` | `off` (nothing judged), `log` (judge and count, remove nothing), `on` (remove) | `off` |
 | `filter_upgrades` | apply R3 | `true` |
+| `filter_rss_items` | an RSS release that surely names one library item (§3.1): `off` (every profile in use judges it), `log` (as `off`, and record what the item's profile would remove as well), `on` (the item's profile judges it). `filter_mode` still decides whether anything is removed | `log` |
 
 Counting, per instance and UTC day, in memory and flushed with the other indexer counters (every 2 s):
 `judged`, `removed`, `kept_unknown` (kept because something was *unknown*), `kept_guard` (kept by the RSS guards of §3.2), and
@@ -442,7 +472,7 @@ examples of one key at a time.
 
 | Part | What it counts |
 |---|---|
-| `scopes` | every judgement by case of §3.1 (`rss`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
+| `scopes` | every judgement by case of §3.1 (`rss`, `rss_item`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
 | `routes` | unsure releases per rule that could not decide for some profile: `quality_unparsed`, `quality_not_listed`, `score` (the interval straddles `minFormatScore`), `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`, `no_profiles` |
 | `only` | releases with exactly one route: deciding that one would decide them |
 | `quality_unparsed` | why the quality is unknown (`Parsed::unparsed`, the reasons of §5.3) |
@@ -462,7 +492,7 @@ unknown format's `unknown` conditions.
 |---|---|
 | `GET /api/v1/instances/{id}/release-filter?days=1–90` | mode, the per-day counters, the recent removals, and the engine state: profiles known, formats known, specifications *unknown* by implementation, patterns that failed to compile (names only) |
 | `GET /api/v1/instances/{id}/release-filter/rules` | the quality profiles (with `minFormatScore`, cutoffs, format scores) and custom formats (with specifications) the filter judges with, as read at the last sync, and the profiles in use; 404 while the filter is off |
-| `GET /api/v1/instances/{id}/release-filter/explain?title=&size=&indexer=&query=` | one release judged as the proxy would judge it in an answer to `query` (the *arr's Torznab query as the request log shows it; absent: RSS) from `indexer`: parsed quality, group, revision, languages and other facts, the library item and file used, and for **every** judging profile the quality's place (allowed, not allowed, not listed, unknown), the score interval, each scored format's answer and the rule that rejects it or whether it stayed unsure. The feed's attributes are not known here, so none are assumed (flags and feed languages differ from a real answer) |
+| `GET /api/v1/instances/{id}/release-filter/explain?title=&size=&indexer=&query=` | one release judged as the proxy would judge it in an answer to `query` (the *arr's Torznab query as the request log shows it; absent: RSS) from `indexer`: parsed quality, group, revision, languages and other facts, the library item and file used, and for **every** judging profile the quality's place (allowed, not allowed, not listed, unknown), the score interval, each scored format's answer and the rule that rejects it or whether it stayed unsure. The feed's attributes are not known here, so none are assumed (flags and feed languages differ from a real answer). `recorded`: the verdict is that of the item an RSS release names, which the instance only records (`filter_rss_items` `log`) |
 
 Session cookie or API key, read permission like the other instance reads; the AI API (`/api/v1/ai`)
 mirrors all three, so a running server's judgements can be checked against the real profiles. No writes besides the settings
@@ -513,7 +543,7 @@ with an indexer call, which takes hundreds of milliseconds anyway.
 | `src/filter/language.rs`, `facts.rs`, `pattern.rs` unit tests | parser cases (German DL/ML, `WEB-DL`, Sonarr's first case-sensitive match), the aggregation order, the versions, flags, episode forms, languages beside an absolute number, editions, .NET pattern translation and refused lookbehinds |
 | `src/filter/formats.rs` unit tests | group semantics with `required` and `negate`; three-valued results; score interval; unusable and catastrophic patterns become *unknown* within the time limit |
 | `src/filter/judge.rs` unit tests | R1–R3 table-driven, several profiles (RSS), the upgrade cases of §4.3 |
-| `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a language format judged with the item's original language in a search and, by the title index, in RSS; MULTi by the indexer's multi-language setting; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
+| `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a language format judged with the item's original language in a search and, by the title index, in RSS; MULTi by the indexer's multi-language setting; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; an RSS release that surely names an item is judged by that item, or that is only recorded, and one without a year or with another film's id is not; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
 | `tests/filter_api.rs` | settings validation, report shape, auth |
 | `tests/bench.rs` addition | §10 budgets |
 | web tests | settings section, report page, flow stage |
@@ -550,7 +580,8 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P14 | Has Radarr 7.0.3 (the probe ran 6.4.4) changed the language or quality parser? | Probed 2026-11-30 (the probe now pins Radarr 7.0.3; every earlier entry of both *arr byte-identical, so no quality, group, language or format answer changed). The only difference: `LanguageSpecification` lists `Irish` (id 58), and Radarr reads the words `irish` and `gaeilge` as Irish (`Irish-Gaelic`, `Irish.German` in title order), not `GLE`, `Gaelic`, `Irishman`, `IrishTown` or a group named `Irish` (18 + 14 new titles per *arr). Sonarr 4.0.20 reads none of them |
 | P15 | How do the two *arr read underscores in a quality, and which group do they name behind a word such as `MSubs-` or a tail like `-GRP-FTP`? | Probed 2026-12-01 (round 7 of `GAP_SHAPES`, about 120 new titles per *arr, Radarr 7.0.3 and Sonarr 4.0.20, every earlier entry byte-identical; four group formats added at the end of the probe's list). **Underscores**: both turn `_` into a space before they read a quality, so `Show_-_05_1080p_WEB-DL_AAC2.0_H.264-GRP` is `WEBDL-1080p`, `_HDTV_` and `_480p_x264_GRP` read as with dots; `WEB_DL`, `WEB_Rip` and `DTS_HD` are read as with dashes; the only difference is `Blu_Ray` (Radarr Blu-ray, Sonarr no source: `HDTV-1080p`). **Groups**: Sonarr and Radarr read `H264-GRP-FTP` as `GRP-FTP`, `x264-GRP-Raws (VOSTFR, …)` as `GRP-Raws`, `MSubs-GRP` as `GRP`, `-GRP-NLsubs-Retail` as `Retail`, and no group in a title ending in `WEB-DL` or with the group in front without brackets (`Erai-raws Show - 05 1080p …`, `SubsPlease Show - 05 …`). Every group in the corpus is one word of the title or two joined by a dash |
 | P16 | Do the supported versions read names alike, and does the filter read them as they do? | Probed 2026-12-26 through `/parse` of Radarr 5.0.3, 5.14.0, 5.28.0, 6.0.4, 6.4.4, 7.0.3 and 7.1.2 and Sonarr 4.0.0, 4.0.5, 4.0.9, 4.0.15, 4.0.19 and 4.0.20, with about 240 000 new names: random ones, every pair of known tags, and ones made to be difficult (years, editions and websites in the name, odd groups and numbers, Unicode damage). **The versions** read the quality of 2 to 8 % of them differently, always by the words of §5.1; the group by the lists of known groups and, since Radarr 5.28, by language words; the end of a movie's name around brackets, rows of years and `Encore`; the languages nearly everywhere before Radarr 5.27.5 and Sonarr 4.0.10. **The table of markers** the filter used until then was sure of 3 438 qualities in 11 029 random names, and 111 of those were wrong (a Blu-ray with `XviD` is 480p, `BDLight` a Blu-ray, `HDTVRip` nothing, a German disc a remux); 5 940 of the 9 357 names all versions read alike it left unknown. It also took `[Group] Name S2 - 05` for a season pack, missed `REAL`, and expected `A.Movie` where Radarr puts `A Movie`. **The port** gave no wrong answer in any of them, for quality, revision, group, simple title, edition, year, episodes and languages from every version on, and for the corpus's 49 custom formats. Recorded: 1 000 names per *arr in `tests/fixtures/filter-versions.json`, the output of `release-filter-probe/versions/probe.sh` beside it |
-| P17 | Which season and episode does Sonarr ask for when a series has scene numbering or an alternate title with a season? | Probed 2026-12-26 with Sonarr 4.0.20 (`release-filter-probe/scene/probe.sh`: made-up series written into its database, a Torznab mock that records the requests, no internet). **The scene's**: TVDB's S01E03 that the scene has as S02E01 is asked as `tvdbid&season=2&ep=1`, S02E01 (scene S03E01) as `season=3&ep=1`; a season search asks once per scene season; an anime's `season`/`ep` searches do the same. Without scene numbers it asks its own. **An alternate title** with `seasonNumber` 2 and `sceneSeasonNumber` 5 and the series' own name makes S02E01 `season=5&ep=1` in place of `season=2`; with another name it is searched by text (`q=<title>&season=…`) beside the id search. Its `seasonNumber` is the scene's season where the episode has one, and TVDB's with `sceneOrigin` `tvdb`. The release `Splitshow.S02E01…` in the search of S01E03 is mapped to S01E03 and accepted, although TVDB's S02E01 has a file. `/api/v3/episode` and `/api/v3/series` give all of these numbers |
+| P17 | Does a PROPER or REPACK replace a file that meets the cutoff, and what does "Propers and Repacks" change? | Probed 2026-12-26 with Radarr 6.4.4 and Sonarr 4.0.20 (`release-filter-probe/revision/probe.sh`: beside P12's PROPER file a first-release file per *arr, each asked with `cutoffFormatScore` above the file's score and at it; the two *arr agree). With `preferAndUpgrade`, a `PROPER` and a `REPACK` of the file's own quality are accepted at the cutoff, also with the file's own score; a first release, a better quality (`PROPER` too) and a lower one are rejected, "Existing file meets cutoff". A `REPACK` by another group than the file's is rejected for that ("Release is a repack for a different release group"). With `doNotUpgrade` the `PROPER` is still accepted in a search, the `REPACK` not ("Repack downloading is disabled"). With `doNotPrefer` nothing is accepted at the cutoff. Beside a file that is a PROPER (version 2) only a higher revision is accepted (`REAL.PROPER`), not another `PROPER` |
+| P18 | Which season and episode does Sonarr ask for when a series has scene numbering or an alternate title with a season? | Probed 2026-12-26 with Sonarr 4.0.20 (`release-filter-probe/scene/probe.sh`: made-up series written into its database, a Torznab mock that records the requests, no internet). **The scene's**: TVDB's S01E03 that the scene has as S02E01 is asked as `tvdbid&season=2&ep=1`, S02E01 (scene S03E01) as `season=3&ep=1`; a season search asks once per scene season; an anime's `season`/`ep` searches do the same. Without scene numbers it asks its own. **An alternate title** with `seasonNumber` 2 and `sceneSeasonNumber` 5 and the series' own name makes S02E01 `season=5&ep=1` in place of `season=2`; with another name it is searched by text (`q=<title>&season=…`) beside the id search. Its `seasonNumber` is the scene's season where the episode has one, and TVDB's with `sceneOrigin` `tvdb`. The release `Splitshow.S02E01…` in the search of S01E03 is mapped to S01E03 and accepted, although TVDB's S02E01 has a file. `/api/v3/episode` and `/api/v3/series` give all of these numbers |
 
 ## 14. Open decisions
 
