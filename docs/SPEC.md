@@ -65,7 +65,7 @@ to log. Redirects are not followed.
 | Version check | `GET /api/v3/system/status` | same |
 | Library | `GET /api/v3/movie` (one call; embeds `movieFile` incl. `mediaInfo`) | `GET /api/v3/series`, then per series `GET /api/v3/episode?seriesId=` and `GET /api/v3/episodefile?seriesId=` |
 | Single item refresh | `GET /api/v3/movie/{id}` | `GET /api/v3/episodefile?seriesId=` |
-| External subtitles | `GET /api/v3/extrafile?movieId=` (per movie, lazy, §5.1) | `GET /api/v3/filesystem?path=<episode folder>/&includeFiles=true` (Sonarr 4 has no extra-file API; see §3.1) |
+| External subtitles | `GET /api/v3/extrafile?movieId=` (per movie, lazy, §5.1) | `GET /api/v3/filesystem?path=<episode folder>/&includeFiles=true` (Sonarr 4 has no extra-file API; see §3.1). The path ends in the separator of the system Sonarr runs on, `\` on Windows |
 | Incremental changes | `GET /api/v3/history/since?date=` | same |
 | Languages (id ↔ name) | `GET /api/v3/language` | same |
 | Quality profiles, custom formats | `GET /api/v3/qualityprofile`, `GET /api/v3/customformat` | same |

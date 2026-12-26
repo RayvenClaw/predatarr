@@ -23,6 +23,7 @@ All notable changes are listed here, newest first. The format follows
   the series instead of one per episode, a cycle apart, which kept the disk and the hunt busy for hours.
 - A season with more episodes to upgrade than "Upgrades per day" allows is searched episode by episode. As
   one search it never fitted the limit and was never searched at all.
+- External subtitles of a Sonarr that runs on Windows are found.
 - Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25

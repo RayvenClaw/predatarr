@@ -703,7 +703,7 @@ async fn series_subtitles(client: &ArrClient, files: &[MediaFile]) -> Result<Has
     dirs.dedup();
     let mut names: HashMap<&str, Vec<String>> = HashMap::new();
     for dir in dirs.into_iter().take(MAX_DIRS_PER_SERIES) {
-        let q = [("path", format!("{dir}/")), ("includeFiles", "true".to_owned())];
+        let q = [("path", dir.to_owned()), ("includeFiles", "true".to_owned())];
         let listing: FsListing = client.get("/api/v3/filesystem", &q).await?;
         names.insert(dir, listing.subtitle_names());
     }

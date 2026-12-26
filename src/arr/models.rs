@@ -222,10 +222,21 @@ impl MediaFile {
             && self.media_info.as_ref().is_none_or(|m| ok_opt(&m.audio_languages) && ok_opt(&m.subtitles))
     }
 
-    /// The directory holding the file (absolute, no trailing slash).
+    /// The directory holding the file, absolute and ending in the separator of the system the *arr
+    /// runs on, as its folder listing wants it: `/tv/Show/Season 01/`, or on Windows
+    /// `D:\TV\Show\Season 01\` and `\\nas\tv\Show\Season 01\`.
     pub fn directory(&self) -> Option<&str> {
         let path = self.path.as_deref()?;
-        path.rsplit_once('/').map(|(dir, _)| dir).filter(|d| d.starts_with('/'))
+        let drive = matches!(path.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic());
+        // On other systems a backslash is a character of the name.
+        let separator = if path.starts_with('/') {
+            '/'
+        } else if drive || path.starts_with(r"\\") {
+            '\\'
+        } else {
+            return None;
+        };
+        path.rfind(separator).and_then(|at| path.get(..=at))
     }
 
     /// File name without directory and extension: the stem subtitles share.
@@ -1526,7 +1537,24 @@ mod tests {
         let f: MediaFile =
             serde_json::from_value(serde_json::json!({ "id": 1, "path": "/tv/Show/Season 01/Show - S01E01.mkv" }))
                 .unwrap();
-        assert_eq!(f.directory(), Some("/tv/Show/Season 01"));
+        assert_eq!(f.directory(), Some("/tv/Show/Season 01/"));
+    }
+
+    #[test]
+    fn a_files_folder_ends_as_the_arrs_system_writes_it() {
+        let dir = |path: &str| {
+            let f: MediaFile = serde_json::from_value(serde_json::json!({ "id": 1, "path": path })).unwrap();
+            f.directory().map(str::to_owned)
+        };
+        assert_eq!(dir("/tv/Show/S01E01.mkv").as_deref(), Some("/tv/Show/"));
+        assert_eq!(dir("/S01E01.mkv").as_deref(), Some("/"));
+        // A backslash is part of a name here, not a folder.
+        assert_eq!(dir(r"/tv/AC\DC/S01E01.mkv").as_deref(), Some(r"/tv/AC\DC/"));
+        assert_eq!(dir(r"D:\TV\Show\Season 01\S01E01.mkv").as_deref(), Some(r"D:\TV\Show\Season 01\"));
+        assert_eq!(dir(r"\\nas\tv\Show\S01E01.mkv").as_deref(), Some(r"\\nas\tv\Show\"));
+        for none in ["", "S01E01.mkv", "tv/S01E01.mkv", "D:S01E01.mkv", r"5:\x.mkv"] {
+            assert_eq!(dir(none), None, "{none}");
+        }
     }
 
     /// As Radarr 7.0.3 and Sonarr 4.0.20 answer with and without a URL base.

@@ -137,6 +137,40 @@ async fn an_unchanged_library_is_not_written_again() {
     assert_eq!(lib::item_count(db, id).await.unwrap(), items, "nothing was deleted either");
 }
 
+/// Sonarr on Windows: the folder of a file ends in a backslash, for its listing as well.
+#[tokio::test]
+async fn external_subtitles_are_found_on_windows() {
+    let app = common::app_with_user(&[]).await;
+    let server = wiremock::MockServer::start().await;
+    let get = |path: &'static str, key: &'static str, value: &'static str| {
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path(path))
+            .and(wiremock::matchers::query_param(key, value))
+    };
+    let mut files = arr::fixture("sonarr", "episodefile_1");
+    for f in files.as_array_mut().unwrap() {
+        let name = f["relativePath"].as_str().unwrap().rsplit('/').next().unwrap().to_owned();
+        f["relativePath"] = format!(r"Season 01\{name}").into();
+        f["path"] = format!(r"D:\TV\The Show\Season 01\{name}").into();
+    }
+    let ok = |body: serde_json::Value| wiremock::ResponseTemplate::new(200).set_body_json(body);
+    arr::meta(&server, "sonarr").await;
+    let mut series = arr::fixture("sonarr", "series");
+    series.as_array_mut().unwrap().truncate(1);
+    wiremock::Mock::given(wiremock::matchers::path("/api/v3/series")).respond_with(ok(series)).mount(&server).await;
+    get("/api/v3/episode", "seriesId", "1").respond_with(ok(arr::fixture("sonarr", "episode_1"))).mount(&server).await;
+    get("/api/v3/episodefile", "seriesId", "1").respond_with(ok(files)).mount(&server).await;
+    get("/api/v3/filesystem", "path", r"D:\TV\The Show\Season 01\")
+        .respond_with(ok(arr::fixture("sonarr", "filesystem_1")))
+        .mount(&server)
+        .await;
+    let id = arr::add_instance(&app.state, "sonarr", &server.uri()).await;
+    let inst = lib::get_instance(&app.state.db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    let f = arr::findings(&app.state, id).await;
+    assert_eq!(f["The Show S01E01"], row("ok", 0, false, None), "eng + external de.srt");
+}
+
 #[tokio::test]
 async fn sonarr_library_and_partial_failures() {
     let app = common::app_with_user(&[]).await;
