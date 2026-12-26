@@ -15,6 +15,7 @@ import {
   ui,
 } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
+import { LANGUAGES_UNKNOWN, QUALITY_UNREAD } from "./filterReasons";
 import s from "./Indexers.module.css";
 import { ruleText, useIndexers } from "./queries";
 
@@ -87,6 +88,10 @@ function FormatList({ p }: { p: ProfileAnswer }) {
   );
 }
 
+/** `why` is missing for languages no custom format asks for. */
+const notSure = (reasons: Record<string, string>, why: string | null | undefined) =>
+  why ? `Not sure. ${reasons[why] ?? why}.` : "Not looked at: no custom format needs them.";
+
 function Result({ e, recording }: { e: Explanation; recording: boolean }) {
   return (
     <div className={s.stack} role="status">
@@ -95,7 +100,7 @@ function Result({ e, recording }: { e: Explanation; recording: boolean }) {
       </p>
       <dl className={s.factList}>
         <dt>Quality</dt>
-        <dd>{e.quality ?? `Not sure (${e.quality_unparsed ?? "no reason given"})`}</dd>
+        <dd>{e.quality ?? notSure(QUALITY_UNREAD, e.quality_unparsed)}</dd>
         {e.group && (
           <>
             <dt>Group</dt>
@@ -103,7 +108,7 @@ function Result({ e, recording }: { e: Explanation; recording: boolean }) {
           </>
         )}
         <dt>Languages</dt>
-        <dd>{e.languages?.join(", ") || `Not sure (${e.languages_unknown ?? "none named"})`}</dd>
+        <dd>{e.languages?.join(", ") || notSure(LANGUAGES_UNKNOWN, e.languages_unknown)}</dd>
         {e.item && (
           <>
             <dt>Library item</dt>

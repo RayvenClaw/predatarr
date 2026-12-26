@@ -145,6 +145,34 @@ describe("Release filter tester and rules", () => {
     expect(within(rows[2] as HTMLElement).getByText(/x265 \(\+80\), could not tell/)).toBeTruthy();
   });
 
+  it("says in words why it is not sure of a quality or the languages", async () => {
+    const unsure = {
+      ...EXPLAINED,
+      verdict: "keep_unsure",
+      rule: null,
+      quality: null,
+      languages: null,
+    };
+    let body = { ...unsure, quality_unparsed: "versions_differ", languages_unknown: "no_item" };
+    server({ "GET /instances/{id}/release-filter/explain": () => ({ status: 200, body }) });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const box = await screen.findByRole("region", { name: "Try a release" });
+    fireEvent.change(within(box).getByLabelText("Release name"), { target: { value: "A" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Judge it" }));
+    expect(
+      await within(box).findByText(
+        "Not sure. Versions of Radarr and Sonarr read the name differently.",
+      ),
+    ).toBeTruthy();
+    expect(within(box).getByText("Not sure. No library item to compare with.")).toBeTruthy();
+
+    // A reason this page does not know yet, and an instance whose formats ask for no language.
+    body = { ...unsure, quality_unparsed: "something_new", languages_unknown: null as never };
+    fireEvent.click(within(box).getByRole("button", { name: "Judge it" }));
+    expect(await within(box).findByText("Not sure. something_new.")).toBeTruthy();
+    expect(within(box).getByText(/no custom format needs them/)).toBeTruthy();
+  });
+
   it("refuses a size that is not one and shows a failed judgement", async () => {
     const api = server({
       "GET /instances/{id}/release-filter/explain": {
@@ -243,12 +271,12 @@ const SAMPLE = {
   at: 1_700_000_000,
   indexer_id: 3,
   scope: "text_search",
-  title: "The.Godfather.1972.DVDRip.XviD",
+  title: "The.Godfather.1972.UHDBDRip.x265",
   size: 0,
   item: null,
   file: null,
   quality: null,
-  quality_unparsed: "marker:dvdrip",
+  quality_unparsed: "versions_differ",
   group: null,
   languages: null,
   languages_unknown: null,
@@ -278,7 +306,7 @@ const DIAG = {
     { key: "score", count: 1 },
   ],
   only: [{ key: "score", count: 1 }],
-  quality_unparsed: [{ key: "marker:dvdrip", count: 1 }],
+  quality_unparsed: [{ key: "versions_differ", count: 1 }],
   quality_not_listed: [{ key: "HDTV-1080p", count: 1 }],
   languages_unknown: [{ key: "no_item", count: 1 }],
   upgrade: [],
@@ -334,15 +362,16 @@ describe("why releases stay unsure", () => {
         "The score depends on a format that could not be decided (the only doubt for 1)",
       ),
     ).toBeTruthy();
+    const unread = within(card).getByRole("table", { name: "Why the quality could not be read" });
     expect(
-      within(card).getByRole("table", { name: "Why the quality could not be read" }),
+      within(unread).getByText("Versions of Radarr and Sonarr read the name differently"),
     ).toBeTruthy();
     expect(within(card).getByText("No library item to compare with")).toBeTruthy();
     const formats = within(card).getByRole("table", { name: "Custom formats left undecided" });
     expect(within(formats).getByText("ReleaseGroupSpecification '': no_group ×1")).toBeTruthy();
     const recent = within(card).getByRole("list", { name: "The last releases kept unsure" });
-    expect(within(recent).getByText("The.Godfather.1972.DVDRip.XviD")).toBeTruthy();
-    expect(within(recent).getByText(/quality not read \(marker:dvdrip\)/)).toBeTruthy();
+    expect(within(recent).getByText("The.Godfather.1972.UHDBDRip.x265")).toBeTruthy();
+    expect(within(recent).getByText(/quality not read: Versions of Radarr/)).toBeTruthy();
     expect(
       api.find("GET", "/instances/1/release-filter/diagnostics")[0]?.url.searchParams.get("recent"),
     ).toBe("10");
