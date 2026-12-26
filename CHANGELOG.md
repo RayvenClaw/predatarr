@@ -15,6 +15,7 @@ All notable changes are listed here, newest first. The format follows
 
 - Posters and backdrops show for a Radarr or Sonarr that is opened under a URL base (`/radarr`); there were
   none at all. With Radarr 7 a cover follows a change of its image again.
+- Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25
 

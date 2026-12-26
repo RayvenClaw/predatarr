@@ -631,28 +631,31 @@ pub struct RemoveOptions {
 /// outside the allowlist, and bodies that ask for `deleteFiles`. Checked on
 /// every request, whatever the caller.
 fn guard_request(method: &Method, url: &Url, body: Option<&serde_json::Value>) -> Result<(), ArrError> {
-    let path = url.path().to_ascii_lowercase();
+    let whole = url.path().to_ascii_lowercase();
+    // The *arr's own part of the address. What a user put before it is no endpoint: an *arr under
+    // `/files/radarr` could not be sent a single command.
+    let path = whole.find("/api/v3/").map_or(whole.as_str(), |at| &whole[at..]);
     match *method {
         Method::GET => return Ok(()),
         Method::DELETE if path.contains("/api/v3/indexer/") => {
-            return guard_id_deletion(&path, url, "/api/v3/indexer/");
+            return guard_id_deletion(path, url, "/api/v3/indexer/");
         }
         Method::DELETE if path.contains("/api/v3/notification/") => {
-            return guard_id_deletion(&path, url, "/api/v3/notification/");
+            return guard_id_deletion(path, url, "/api/v3/notification/");
         }
         Method::DELETE if path.contains("/api/v3/customformat/") => {
-            return guard_id_deletion(&path, url, "/api/v3/customformat/");
+            return guard_id_deletion(path, url, "/api/v3/customformat/");
         }
         Method::DELETE if path.contains("/api/v3/delayprofile/") => {
-            return guard_id_deletion(&path, url, "/api/v3/delayprofile/");
+            return guard_id_deletion(path, url, "/api/v3/delayprofile/");
         }
-        Method::DELETE => return guard_queue_removal(&path, url),
+        Method::DELETE => return guard_queue_removal(path, url),
         Method::POST | Method::PUT => {}
         _ => return Err(ArrError::Forbidden("method")),
     }
     // A quality profile is written whole, by id (arr-language-formats.md §5.1); "profile" holds "file".
     let profile_put = (*method == Method::PUT
-        && (ends_with_id(&path, "/api/v3/qualityprofile/") || ends_with_id(&path, "/api/v3/delayprofile/")))
+        && (ends_with_id(path, "/api/v3/qualityprofile/") || ends_with_id(path, "/api/v3/delayprofile/")))
         || (*method == Method::POST && path.ends_with("/api/v3/delayprofile"));
     if path.ends_with("/bulk") || path.contains("/editor") || (path.contains("file") && !profile_put) {
         return Err(ArrError::Forbidden("endpoint"));
@@ -1021,6 +1024,26 @@ mod tests {
         assert!(!forbidden(Method::DELETE, "/api/v3/customformat/4", None));
         assert!(forbidden(Method::DELETE, "/api/v3/qualityprofile/4", None));
         assert!(!forbidden(Method::PUT, "/api/v3/config/mediamanagement/1", Some(json!({ "id": 1 }))));
+    }
+
+    /// What stands before the *arr's API in its address is the user's own, not an endpoint.
+    #[test]
+    fn a_url_base_is_no_endpoint() {
+        use serde_json::json;
+        for base in ["/files/radarr", "/editor", "/profiles/Sonarr", "/a/bulk"] {
+            let forbidden = |m: Method, p: &str, b: Option<serde_json::Value>| {
+                let url = Url::parse(&format!("https://arr.test{base}{p}")).unwrap();
+                matches!(guard_request(&m, &url, b.as_ref()), Err(ArrError::Forbidden(_)))
+            };
+            let search = json!({ "name": "MoviesSearch", "movieIds": [1] });
+            assert!(!forbidden(Method::POST, "/api/v3/command", Some(search)), "{base}");
+            assert!(!forbidden(Method::PUT, "/api/v3/series/1", Some(json!({ "monitored": true }))), "{base}");
+            assert!(!forbidden(Method::DELETE, "/api/v3/queue/12", None), "{base}");
+            assert!(forbidden(Method::POST, "/api/v3/episodefile/bulk", Some(json!({}))), "{base}");
+            assert!(forbidden(Method::PUT, "/api/v3/series/editor", Some(json!({}))), "{base}");
+            assert!(forbidden(Method::DELETE, "/api/v3/moviefile/1", None), "{base}");
+            assert!(forbidden(Method::POST, "/api/v3/command", Some(json!({ "name": "DeleteFiles" }))), "{base}");
+        }
     }
 
     #[test]
