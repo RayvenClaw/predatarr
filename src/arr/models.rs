@@ -286,19 +286,24 @@ pub fn poster_path(images: &[Image]) -> Option<String> {
 }
 
 /// The local `/MediaCover/...` path of one cover type (`poster`, `fanart`, …), if it is one
-/// predatarr may proxy, and its version: the `lastWrite` the *arr appends, which changes whenever
-/// the image does (`0` when it is missing).
+/// predatarr may proxy, and its version, which changes whenever the image does (`0` when it is
+/// missing): the time or, since Radarr 7, the hash the *arr appends (`?lastWrite=…`, `?h=…`).
+///
+/// An *arr with a URL base puts it in front (`/radarr/MediaCover/…`). It is left out here: the
+/// instance's own address holds it already.
 pub fn cover(images: &[Image], cover_type: &str) -> Option<(String, String)> {
     let url = images.iter().find(|i| i.cover_type == cover_type)?.url.as_deref()?;
-    let (path, query) = url.split_once('?').unwrap_or((url, ""));
-    let safe = path.starts_with("/MediaCover/")
+    let (whole, query) = url.split_once('?').unwrap_or((url, ""));
+    let path = whole.get(whole.rfind("/MediaCover/")?..)?;
+    let safe = whole.starts_with('/')
+        && !whole.starts_with("//")
         && path.len() <= 256
         && !path.contains("..")
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'));
     let version = query
         .split('&')
-        .find_map(|kv| kv.strip_prefix("lastWrite="))
-        .filter(|v| !v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_digit()))
+        .find_map(|kv| kv.strip_prefix("lastWrite=").or_else(|| kv.strip_prefix("h=")))
+        .filter(|v| (1..=64).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric()))
         .unwrap_or("0");
     safe.then(|| (path.to_owned(), version.to_owned()))
 }
@@ -1393,9 +1398,14 @@ mod tests {
             poster_path(&img("/MediaCover/12/poster.jpg?lastWrite=1")).as_deref(),
             Some("/MediaCover/12/poster.jpg")
         );
-        for bad in
-            ["https://evil/MediaCover/1/p.jpg", "/MediaCover/../api/v3/system", "/api/v3/x", "/MediaCover/1/p q.jpg"]
-        {
+        for bad in [
+            "https://evil/MediaCover/1/p.jpg",
+            "//evil/MediaCover/1/p.jpg",
+            "/MediaCover/../api/v3/system",
+            "/radarr/MediaCover/../../api/v3/system",
+            "/api/v3/x",
+            "/MediaCover/1/p q.jpg",
+        ] {
             assert_eq!(poster_path(&img(bad)), None, "{bad}");
         }
     }
@@ -1517,6 +1527,25 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "id": 1, "path": "/tv/Show/Season 01/Show - S01E01.mkv" }))
                 .unwrap();
         assert_eq!(f.directory(), Some("/tv/Show/Season 01"));
+    }
+
+    /// As Radarr 7.0.3 and Sonarr 4.0.20 answer with and without a URL base.
+    #[test]
+    fn covers_are_found_under_a_url_base_and_know_when_they_changed() {
+        let img = |url: &str| vec![Image { cover_type: "poster".into(), url: Some(url.into()) }];
+        let found = |url: &str| cover(&img(url), "poster").map(|(path, version)| format!("{path} {version}"));
+        for (url, want) in [
+            ("/MediaCover/1/poster.jpg?lastWrite=639338357115880000", "/MediaCover/1/poster.jpg 639338357115880000"),
+            ("/sonarr/MediaCover/1/poster.jpg?lastWrite=63933", "/MediaCover/1/poster.jpg 63933"),
+            ("/radarr/MediaCover/1/poster.jpg?h=340a5ffa546ac99b1ece", "/MediaCover/1/poster.jpg 340a5ffa546ac99b1ece"),
+            ("/apps/tv/MediaCover/1/clearlogo.png", "/MediaCover/1/clearlogo.png 0"),
+            ("/MediaCover/MediaCover/1/poster.jpg?h=ab", "/MediaCover/1/poster.jpg ab"),
+            // The version names a file: only plain characters.
+            ("/MediaCover/1/poster.jpg?h=../../x", "/MediaCover/1/poster.jpg 0"),
+            ("/MediaCover/1/poster.jpg?h=", "/MediaCover/1/poster.jpg 0"),
+        ] {
+            assert_eq!(found(url).as_deref(), Some(want), "{url}");
+        }
     }
 
     #[test]

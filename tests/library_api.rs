@@ -222,6 +222,56 @@ async fn covers_are_fetched_once_per_version_and_kept_on_disk() {
     assert_eq!(r.status, StatusCode::ACCEPTED, "{}", r.raw);
 }
 
+/// As Radarr 7 answers under a URL base: the base stands before the cover's path, and a hash of the
+/// image says when it changed.
+#[tokio::test]
+async fn covers_show_for_an_arr_under_a_url_base_and_follow_a_new_image() {
+    use std::sync::{Arc, Mutex};
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let app = common::app_with_user(&[("PREDATARR_DATA_DIR", dir.path().to_str().unwrap())]).await;
+    let cookie = app.login().await;
+    let radarr = arr::radarr().await;
+    let hash = Arc::new(Mutex::new("340a5ffa546ac99b1ece"));
+    let now = Arc::clone(&hash);
+    Mock::given(path("/api/v3/movie"))
+        .respond_with(move |_: &wiremock::Request| {
+            let mut movies = arr::fixture("radarr", "movie");
+            let url = format!("/radarr/MediaCover/1/poster.jpg?h={}", now.lock().unwrap());
+            let first = movies.as_array_mut().unwrap().iter_mut().find(|m| m["id"] == 1).unwrap();
+            first["images"] = serde_json::json!([{ "coverType": "poster", "url": url }]);
+            ResponseTemplate::new(200).set_body_json(movies)
+        })
+        .with_priority(1)
+        .mount(&radarr)
+        .await;
+    Mock::given(path("/api/v3/mediacover/1/poster-500.jpg"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(JPEG))
+        .mount(&radarr)
+        .await;
+    let fetched = || async {
+        radarr.received_requests().await.unwrap().iter().filter(|r| r.url.path().contains("/mediacover/")).count()
+    };
+    let shown =
+        || async { app.send(get("/api/v1/library?q=eng%20only").cookie(&cookie)).await.body["items"][0].clone() };
+
+    let rid = synced(&app, "radarr", &radarr.uri()).await;
+    let eng = shown().await;
+    assert_eq!(eng["images"]["poster"], "340a5ffa546ac99b1ece", "{eng}");
+    let url = format!("/api/v1/library/{}/images/poster", eng["id"]);
+    assert_eq!(app.send(get(&url).cookie(&cookie)).await.bytes, JPEG);
+    let finding = app.send(get("/api/v1/items?q=eng%20only").cookie(&cookie)).await;
+    assert_eq!(finding.body["items"][0]["has_poster"], true, "{}", finding.raw);
+    app.send(get(&url).cookie(&cookie)).await;
+    assert_eq!(fetched().await, 1);
+
+    *hash.lock().unwrap() = "9c1185a5c5e9fc54612808977ee8f548";
+    let inst = lib::get_instance(&app.state.db, rid).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    assert_eq!(shown().await["images"]["poster"], "9c1185a5c5e9fc54612808977ee8f548");
+    assert_eq!(app.send(get(&url).cookie(&cookie)).await.bytes, JPEG);
+    assert_eq!(fetched().await, 2, "the new image was asked for");
+}
+
 /// Format counts (library-browser §7): the sync writes the columns, labels group the *arr's
 /// spellings, and the answer is per instance and in total.
 #[tokio::test]

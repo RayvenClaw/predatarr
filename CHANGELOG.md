@@ -11,6 +11,11 @@ All notable changes are listed here, newest first. The format follows
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
   templates of other apps.
 
+### Fixed
+
+- Posters and backdrops show for a Radarr or Sonarr that is opened under a URL base (`/radarr`); there were
+  none at all. With Radarr 7 a cover follows a change of its image again.
+
 ## [6.1.0] - 2026-12-25
 
 ### Added
