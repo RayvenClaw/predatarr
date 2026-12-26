@@ -21,6 +21,9 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- The release filter removed every PROPER and REPACK for a file that already meets its cutoff, although Radarr
+  and Sonarr still take one of the file's own quality. It keeps them now, unless "Propers and Repacks" is
+  "Do not Prefer" ([spec §4.3](docs/specs/release-filter.md)).
 - The release filter was sure of a wrong quality for some names and could remove releases Radarr or Sonarr
   would have taken, among them `BDLight`, `HDTVRip`, Blu-rays with `XviD` in the name and German discs.
 - An anime episode named `[Group] Name S2 - 05` is read as that episode, no longer as the whole second

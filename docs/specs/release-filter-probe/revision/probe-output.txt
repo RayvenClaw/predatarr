@@ -1,11 +1,17 @@
 radarr rescan: completed
 radarr file: [
-  'The.Matrix.1999.PROPER.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":2,"real":0,"isRepack":false} cf=0 cutoffNotMet=false',
   'The.Matrix.1999.PROPER.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":2,"real":0,"isRepack":false} cf=0 cutoffNotMet=false'
 ]
-radarr downloadPropersAndRepacks=preferAndUpgrade:
+radarr rescan: completed
+radarr file: [
+  'The.Matrix.Reloaded.2003.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":1,"real":0,"isRepack":false} cf=0 cutoffNotMet=false'
+]
+== radarr cutoffFormatScore=500: cutoff not met (score)
+radarr PROPER file downloadPropersAndRepacks=preferAndUpgrade:
     The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
       quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
     The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
       quality=Bluray-1080p v2 cf=500 rejected=false []
     The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
@@ -16,9 +22,11 @@ radarr downloadPropersAndRepacks=preferAndUpgrade:
       quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
     The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
       quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
-radarr downloadPropersAndRepacks=doNotUpgrade:
+radarr PROPER file downloadPropersAndRepacks=doNotUpgrade:
     The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
       quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file on disk is of equal or higher revision: v2"]
+    The.Matrix.1999.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
     The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
       quality=Bluray-1080p v2 cf=500 rejected=false []
     The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
@@ -29,7 +37,7 @@ radarr downloadPropersAndRepacks=doNotUpgrade:
       quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
     The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
       quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
-radarr downloadPropersAndRepacks=doNotPrefer:
+radarr PROPER file downloadPropersAndRepacks=doNotPrefer:
     The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
       quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file on disk meets quality cutoff: Bluray-1080p"]
     The.Matrix.1999.German.DL.1080p.BluRay.x264-PLAIN
@@ -40,12 +48,166 @@ radarr downloadPropersAndRepacks=doNotPrefer:
       quality=Bluray-1080p v2 cf=500 rejected=false []
     The.Matrix.1999.1080p.BluRay.x264-ENGPLAIN
       quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.1999.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
     The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
       quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
+radarr first-release file downloadPropersAndRepacks=preferAndUpgrade:
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Remux-1080p v2 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Remux-1080p v1 cf=500 rejected=true ["Existing file on disk meets quality cutoff: Bluray-1080p"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Release is a repack for a different release group. Release Group: REPACKGRP. File release group: OLD"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file on disk is of equal or higher preference: Bluray-1080p v1"]
+radarr first-release file downloadPropersAndRepacks=doNotUpgrade:
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Remux-1080p v2 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Remux-1080p v1 cf=500 rejected=true ["Existing file on disk meets quality cutoff: Bluray-1080p"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file on disk is of equal or higher preference: Bluray-1080p v1"]
+radarr first-release file downloadPropersAndRepacks=doNotPrefer:
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Remux-1080p v1 cf=500 rejected=true ["Existing file on disk meets quality cutoff: Bluray-1080p"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Remux-1080p v2 cf=500 rejected=true ["Existing file on disk meets quality cutoff: Bluray-1080p"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file on disk is of equal or higher preference: Bluray-1080p v1"]
+== radarr cutoffFormatScore=0: cutoff met
+radarr PROPER file downloadPropersAndRepacks=preferAndUpgrade:
+    The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
+      quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
+    The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file meets cutoff: Bluray-1080p []"]
+radarr PROPER file downloadPropersAndRepacks=doNotUpgrade:
+    The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
+      quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
+    The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file meets cutoff: Bluray-1080p []"]
+radarr PROPER file downloadPropersAndRepacks=doNotPrefer:
+    The.Matrix.1999.German.DL.2160p.UHD.BluRay.x265-UHDGRP
+      quality=Bluray-2160p v1 cf=500 rejected=true ["Bluray-2160p is not wanted in profile","Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.1999.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.1999.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file meets cutoff: Bluray-1080p []"]
+radarr first-release file downloadPropersAndRepacks=preferAndUpgrade:
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Remux-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Remux-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Release is a repack for a different release group. Release Group: REPACKGRP. File release group: OLD"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+radarr first-release file downloadPropersAndRepacks=doNotUpgrade:
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Remux-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Remux-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    The.Matrix.Reloaded.2003.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+radarr first-release file downloadPropersAndRepacks=doNotPrefer:
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Remux-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Remux-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file on disk meets Custom Format cutoff: 0"]
+    The.Matrix.Reloaded.2003.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.Reloaded.2003.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    The.Matrix.Reloaded.2003.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: Bluray-1080p []"]
 sonarr file: [
-  'Season 01/Breaking.Bad.S01E01.PROPER.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":2,"real":0,"isRepack":false} cf=0 cutoffNotMet=false'
+  'Season 01/Breaking.Bad.S01E01.PROPER.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":2,"real":0,"isRepack":false} cf=0 cutoffNotMet=false',
+  'Season 01/Breaking.Bad.S01E02.1080p.BluRay.x264-OLD.mkv quality=Bluray-1080p revision={"version":1,"real":0,"isRepack":false} cf=0 cutoffNotMet=false'
 ]
-sonarr downloadPropersAndRepacks=preferAndUpgrade:
+== sonarr cutoffFormatScore=500: cutoff not met (score)
+sonarr PROPER file downloadPropersAndRepacks=preferAndUpgrade:
+    Breaking.Bad.S01E01.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
     Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
       quality=Bluray-1080p v2 cf=500 rejected=false []
     Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
@@ -56,7 +218,9 @@ sonarr downloadPropersAndRepacks=preferAndUpgrade:
       quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
     Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
       quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
-sonarr downloadPropersAndRepacks=doNotUpgrade:
+sonarr PROPER file downloadPropersAndRepacks=doNotUpgrade:
+    Breaking.Bad.S01E01.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
     Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
       quality=Bluray-1080p v2 cf=500 rejected=false []
     Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
@@ -67,7 +231,7 @@ sonarr downloadPropersAndRepacks=doNotUpgrade:
       quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk is of equal or higher revision: v2"]
     Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
       quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
-sonarr downloadPropersAndRepacks=doNotPrefer:
+sonarr PROPER file downloadPropersAndRepacks=doNotPrefer:
     Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-PLAIN
       quality=Bluray-1080p v1 cf=500 rejected=false []
     Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
@@ -76,5 +240,149 @@ sonarr downloadPropersAndRepacks=doNotPrefer:
       quality=Bluray-1080p v2 cf=500 rejected=false []
     Breaking.Bad.S01E01.1080p.BluRay.x264-ENGPLAIN
       quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E01.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
     Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
       quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file on disk is of equal or higher preference: Bluray-1080p v2"]
+sonarr first-release file downloadPropersAndRepacks=preferAndUpgrade:
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Bluray-1080p Remux v2 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Bluray-1080p Remux v1 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file on disk meets quality cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E02.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Release is a repack for a different release group. Release Group: REPACKGRP. File release group: OLD"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file on disk is of equal or higher preference: Bluray-1080p v1"]
+sonarr first-release file downloadPropersAndRepacks=doNotUpgrade:
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Bluray-1080p Remux v2 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Bluray-1080p Remux v1 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file on disk meets quality cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E02.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file on disk is of equal or higher preference: Bluray-1080p v1"]
+sonarr first-release file downloadPropersAndRepacks=doNotPrefer:
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Bluray-1080p Remux v1 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file on disk meets quality cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Bluray-1080p Remux v2 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file on disk meets quality cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=false []
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E02.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file on disk is of equal or higher preference: Bluray-1080p v1"]
+== sonarr cutoffFormatScore=0: cutoff met
+sonarr PROPER file downloadPropersAndRepacks=preferAndUpgrade:
+    Breaking.Bad.S01E01.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
+    Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+sonarr PROPER file downloadPropersAndRepacks=doNotUpgrade:
+    Breaking.Bad.S01E01.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=false []
+    Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+sonarr PROPER file downloadPropersAndRepacks=doNotPrefer:
+    Breaking.Bad.S01E01.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.German.DL.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.1080p.BluRay.x264-ENGPLAIN
+      quality=Bluray-1080p v1 cf=0 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E01.REAL.PROPER.1080p.BluRay.x264-REALGRP
+      quality=Bluray-1080p v2 real=1 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E01.German.DL.720p.BluRay.x264-LOWGRP
+      quality=Bluray-720p v1 cf=500 rejected=true ["Bluray-720p is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+sonarr first-release file downloadPropersAndRepacks=preferAndUpgrade:
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Bluray-1080p Remux v2 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Bluray-1080p Remux v1 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E02.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Release is a repack for a different release group. Release Group: REPACKGRP. File release group: OLD"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+sonarr first-release file downloadPropersAndRepacks=doNotUpgrade:
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Bluray-1080p Remux v2 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Bluray-1080p Remux v1 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=false []
+    Breaking.Bad.S01E02.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=false []
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Repack downloading is disabled"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+sonarr first-release file downloadPropersAndRepacks=doNotPrefer:
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.REMUX.AVC-REMUXGRP
+      quality=Bluray-1080p Remux v1 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.REMUX.AVC-REMUXPROPER
+      quality=Bluray-1080p Remux v2 cf=500 rejected=true ["Bluray-1080p Remux is not wanted in profile","Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.1080p.BluRay.x264-PLAIN
+      quality=Bluray-1080p v1 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.BluRay.x264-PROPERGRP
+      quality=Bluray-1080p v2 cf=500 rejected=true ["Existing file on disk meets Custom Format cutoff: 0"]
+    Breaking.Bad.S01E02.PROPER.1080p.BluRay.x264-ENGPROPER
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-OLD
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E02.REPACK.1080p.BluRay.x264-REPACKGRP
+      quality=Bluray-1080p v2 cf=0 rejected=true ["Existing file on disk has a equal or higher Custom Format score: 0"]
+    Breaking.Bad.S01E02.German.DL.PROPER.1080p.WEB-DL.H264-WEBGRP
+      quality=WEBDL-1080p v2 cf=500 rejected=true ["Existing file meets cutoff: HDTV-1080p"]
