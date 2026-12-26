@@ -302,6 +302,9 @@ to SSE.
   - Sonarr per-series calls share a per-instance semaphore (`http_concurrency`).
   - Radarr extrafiles are fetched lazily: only for items whose target has a subtitle clause that
     embedded tracks don't already satisfy. They're cached for 24 h.
+  - External subtitles that cannot be read this time stay as last known while the file is the same one
+    (counted in the report's `extras_failed`). A new target takes unread subtitles for missing ones
+    (§4.1), so one failed request would otherwise have files with their subtitle beside them hunted.
   - Rows that read as stored are not written again.
 - **Incremental** (every cycle): `history/since` from the last checkpoint. Items touched by
   `grabbed`, `downloadFolderImported`, `downloadFailed`, `*FileDeleted`, `*FileRenamed` or

@@ -161,6 +161,51 @@ async fn an_unchanged_series_library_is_not_written_again() {
     );
 }
 
+/// A new target takes subtitles it cannot see for missing ones. A request that fails once must not
+/// turn a file with its subtitle beside it into one the hunt replaces.
+#[tokio::test]
+async fn subtitles_that_cannot_be_read_stay_as_last_known() {
+    for (kind, path, title) in
+        [("radarr", "/api/v3/extrafile", "External Full"), ("sonarr", "/api/v3/filesystem", "The Show S01E01")]
+    {
+        let app = common::app_with_user(&[]).await;
+        let db = &app.state.db;
+        let server = if kind == "radarr" { arr::radarr().await } else { arr::sonarr(false).await };
+        let id = arr::add_instance(&app.state, kind, &server.uri()).await;
+        sqlx::query(
+            "UPDATE target SET definition_json = json_set(definition_json, '$.undetermined_subtitles', 'fail')",
+        )
+        .execute(db)
+        .await
+        .unwrap();
+        let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+        app.state.hunt.sync_now(&inst).await.unwrap();
+        assert_eq!(arr::findings(&app.state, id).await[title], row("ok", 0, false, None), "{kind}");
+
+        // A day later (the movies' lists are kept that long) the *arr fails to list them.
+        let again = arr::broken_at(kind, path).await;
+        sqlx::query("UPDATE instance SET base_url = ?").bind(again.uri()).execute(db).await.unwrap();
+        sqlx::query(
+            "UPDATE item SET file_json = json_set(file_json, '$.external_fetched_at', 1)
+             WHERE json_extract(file_json, '$.external_fetched_at') IS NOT NULL",
+        )
+        .execute(db)
+        .await
+        .unwrap();
+        let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+        let report = app.state.hunt.sync_now(&inst).await.unwrap();
+        assert!(report.extras_failed > 0, "{kind}: {report:?}");
+        assert_eq!(arr::findings(&app.state, id).await[title], row("ok", 0, false, None), "{kind}: known before");
+        // Another file is another matter: nothing is known of the subtitles beside it.
+        sqlx::query("UPDATE item SET file_json = json_set(file_json, '$.file_id', 999999) WHERE file_json IS NOT NULL")
+            .execute(db)
+            .await
+            .unwrap();
+        app.state.hunt.sync_now(&inst).await.unwrap();
+        assert_eq!(arr::findings(&app.state, id).await[title].status, "violation", "{kind}: a new file");
+    }
+}
+
 /// Sonarr on Windows: the folder of a file ends in a backslash, for its listing as well.
 #[tokio::test]
 async fn external_subtitles_are_found_on_windows() {

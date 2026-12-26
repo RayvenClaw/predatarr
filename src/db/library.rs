@@ -482,6 +482,39 @@ pub async fn existing_files(db: &SqlitePool, instance_id: i64, kind: &str) -> Re
     Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
 }
 
+/// [`existing_files`] of these movies only.
+pub async fn existing_movie_files(
+    db: &SqlitePool,
+    instance_id: i64,
+    movies: &[i64],
+) -> Result<Vec<ExistingFile>, sqlx::Error> {
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT arr_id, file_json FROM item
+         WHERE instance_id = ? AND kind = 'movie' AND arr_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(instance_id)
+    .bind(serde_json::to_string(movies).unwrap_or_else(|_| "[]".into()))
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
+}
+
+/// [`existing_files`] of one series' episodes.
+pub async fn existing_series_files(
+    db: &SqlitePool,
+    instance_id: i64,
+    series: i64,
+) -> Result<Vec<ExistingFile>, sqlx::Error> {
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT arr_id, file_json FROM item WHERE instance_id = ? AND kind = 'episode' AND series_arr_id = ?",
+    )
+    .bind(instance_id)
+    .bind(series)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
+}
+
 /// The movies and series (by *arr id) whose rows a library write inserted, changed or deleted.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ItemChanges {

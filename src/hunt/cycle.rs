@@ -597,11 +597,8 @@ async fn refetch_with(
     let mut n = 0;
     let mut skipped = 0;
     if !movies.is_empty() {
-        let prev = if fresh_extras {
-            HashMap::new()
-        } else {
-            sync::previous_files(db::existing_files(&deps.db, inst.id, "movie").await?)
-        };
+        let ids: Vec<i64> = movies.iter().copied().collect();
+        let prev = sync::previous_files(db::existing_movie_files(&deps.db, inst.id, &ids).await?);
         let mut records = Vec::new();
         for &id in movies {
             let m: Movie = match client.get(&format!("/api/v3/movie/{id}"), &[]).await {
@@ -621,12 +618,19 @@ async fn refetch_with(
             let [m] = one;
             let (title, file) = crate::media::movie(&m);
             shelve_title(deps, inst.id, &title, file.as_slice(), now).await;
-            let (rec, mut file, fetch) = movie_record(m, prev.get(&id), &resolver, now);
-            if let (Some(stem), Some(f)) = (fetch, file.as_mut())
-                && let Ok(subs) = movie_extras(client, id, f.file_id, stem.as_deref(), &mut skipped).await
-            {
-                f.external_subs = Some(subs);
-                f.external_fetched_at = Some(now);
+            let known = prev.get(&id);
+            let (rec, mut file, fetch) = movie_record(m, known.filter(|_| !fresh_extras), &resolver, now);
+            if let (Some(stem), Some(f)) = (fetch, file.as_mut()) {
+                match movie_extras(client, id, f.file_id, stem.as_deref(), &mut skipped).await {
+                    Ok(subs) => {
+                        f.external_subs = Some(subs);
+                        f.external_fetched_at = Some(now);
+                    }
+                    Err(e) => {
+                        tracing::warn!(instance = inst.id, error = %e, "fetching external subtitles failed");
+                        sync::keep_extras(f, known);
+                    }
+                }
             }
             records.push(finish(rec, file));
         }
@@ -649,11 +653,11 @@ async fn refetch_with(
             continue;
         }
         let want = sync::wants_extras(&resolver, &s.tags, SeriesType::of(s.info.series_type.as_deref()));
-        let (_, res) = fetch_series(client, s, want).await;
+        let (_, res) = fetch_series(&deps.db, inst.id, client, s, want).await;
         let (s, episodes, files, extras) = res?;
         let (title, shelved) = crate::media::series(&s, &episodes, &files, now);
         shelve_title(deps, inst.id, &title, &shelved, now).await;
-        let records = series_records(&s, episodes, &files, extras.as_ref(), now);
+        let records = series_records(&s, episodes, &files, &extras, now);
         let keep: Vec<i64> = records.iter().map(|r| r.arr_id).collect();
         n += records.len();
         db::upsert_items(&deps.db, inst.id, &records, now).await?;

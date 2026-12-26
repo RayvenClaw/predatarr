@@ -23,6 +23,8 @@ All notable changes are listed here, newest first. The format follows
   the series instead of one per episode, a cycle apart, which kept the disk and the hunt busy for hours.
 - A season with more episodes to upgrade than "Upgrades per day" allows is searched episode by episode. As
   one search it never fitted the limit and was never searched at all.
+- External subtitles that Radarr or Sonarr could not list for a moment stay as last known, instead of making
+  files that have them count as lacking them until the next sync.
 - External subtitles of a Sonarr that runs on Windows are found.
 - A sync of a Sonarr whose target looks for external subtitles no longer writes every episode again and has
   the release filter read the whole library after it.
