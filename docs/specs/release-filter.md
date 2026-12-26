@@ -131,7 +131,10 @@ custom-format score (the per-file score comes from `GET /api/v3/moviefile`, see 
 
 - the profile does not allow upgrades; or
 - the file meets the cutoff: the *arr says `qualityCutoffNotMet = false` and the file's score is at least
-  `cutoffFormatScore`; or
+  `cutoffFormatScore`. One release passes all the same: a revision (`PROPER`/`REPACK`/`v2`+, §5.4) of
+  the file's own quality, which both *arr take at the cutoff whatever it scores (§13 P17). It is
+  *unknown* (`upgrade_revision`), as is a revision whose quality predatarr cannot read, unless
+  "Propers and Repacks" is `doNotPrefer`: then the cutoff refuses it too; or
 - the release's quality is known and ranks **below** the file's in the profile; or
 - the qualities rank equal (same quality, or same group), the release carries no revision above the
   file's (no `PROPER`/`REPACK`/`v2`+, §5.4), and the release's `high` score is below
@@ -249,7 +252,8 @@ disc's codec is a remux to Radarr (`2020.German.DL.1080p.BluRay.AVC`).
 
 **Revision.** `PROPER`, `REPACK`, `RERIP`, `v2`…`v9` or a `REAL` in capitals put the release above the
 first (the *arr: version 2, or `real` 1). R3 needs no more than that: such a release makes it *unknown*
-at equal quality (§4.3), because it may be the *arr's "proper" upgrade. The other way round is certain: a
+at equal quality (§4.3), also when the file meets the cutoff, because it may be the *arr's "proper"
+upgrade. The other way round is certain: a
 release without one never replaces a file that has one while the *arr prefers revisions (§4.3).
 
 **A `[Group]` in front** (anime): the text of the first bracket, when it has no `.` (a name such as
@@ -538,6 +542,7 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P14 | Has Radarr 7.0.3 (the probe ran 6.4.4) changed the language or quality parser? | Probed 2026-11-30 (the probe now pins Radarr 7.0.3; every earlier entry of both *arr byte-identical, so no quality, group, language or format answer changed). The only difference: `LanguageSpecification` lists `Irish` (id 58), and Radarr reads the words `irish` and `gaeilge` as Irish (`Irish-Gaelic`, `Irish.German` in title order), not `GLE`, `Gaelic`, `Irishman`, `IrishTown` or a group named `Irish` (18 + 14 new titles per *arr). Sonarr 4.0.20 reads none of them |
 | P15 | How do the two *arr read underscores in a quality, and which group do they name behind a word such as `MSubs-` or a tail like `-GRP-FTP`? | Probed 2026-12-01 (round 7 of `GAP_SHAPES`, about 120 new titles per *arr, Radarr 7.0.3 and Sonarr 4.0.20, every earlier entry byte-identical; four group formats added at the end of the probe's list). **Underscores**: both turn `_` into a space before they read a quality, so `Show_-_05_1080p_WEB-DL_AAC2.0_H.264-GRP` is `WEBDL-1080p`, `_HDTV_` and `_480p_x264_GRP` read as with dots; `WEB_DL`, `WEB_Rip` and `DTS_HD` are read as with dashes; the only difference is `Blu_Ray` (Radarr Blu-ray, Sonarr no source: `HDTV-1080p`). **Groups**: Sonarr and Radarr read `H264-GRP-FTP` as `GRP-FTP`, `x264-GRP-Raws (VOSTFR, …)` as `GRP-Raws`, `MSubs-GRP` as `GRP`, `-GRP-NLsubs-Retail` as `Retail`, and no group in a title ending in `WEB-DL` or with the group in front without brackets (`Erai-raws Show - 05 1080p …`, `SubsPlease Show - 05 …`). Every group in the corpus is one word of the title or two joined by a dash |
 | P16 | Do the supported versions read names alike, and does the filter read them as they do? | Probed 2026-12-26 through `/parse` of Radarr 5.0.3, 5.14.0, 5.28.0, 6.0.4, 6.4.4, 7.0.3 and 7.1.2 and Sonarr 4.0.0, 4.0.5, 4.0.9, 4.0.15, 4.0.19 and 4.0.20, with about 240 000 new names: random ones, every pair of known tags, and ones made to be difficult (years, editions and websites in the name, odd groups and numbers, Unicode damage). **The versions** read the quality of 2 to 8 % of them differently, always by the words of §5.1; the group by the lists of known groups and, since Radarr 5.28, by language words; the end of a movie's name around brackets, rows of years and `Encore`; the languages nearly everywhere before Radarr 5.27.5 and Sonarr 4.0.10. **The table of markers** the filter used until then was sure of 3 438 qualities in 11 029 random names, and 111 of those were wrong (a Blu-ray with `XviD` is 480p, `BDLight` a Blu-ray, `HDTVRip` nothing, a German disc a remux); 5 940 of the 9 357 names all versions read alike it left unknown. It also took `[Group] Name S2 - 05` for a season pack, missed `REAL`, and expected `A.Movie` where Radarr puts `A Movie`. **The port** gave no wrong answer in any of them, for quality, revision, group, simple title, edition, year, episodes and languages from every version on, and for the corpus's 49 custom formats. Recorded: 1 000 names per *arr in `tests/fixtures/filter-versions.json`, the output of `release-filter-probe/versions/probe.sh` beside it |
+| P17 | Does a PROPER or REPACK replace a file that meets the cutoff, and what does "Propers and Repacks" change? | Probed 2026-12-26 with Radarr 6.4.4 and Sonarr 4.0.20 (`release-filter-probe/revision/probe.sh`: beside P12's PROPER file a first-release file per *arr, each asked with `cutoffFormatScore` above the file's score and at it; the two *arr agree). With `preferAndUpgrade`, a `PROPER` and a `REPACK` of the file's own quality are accepted at the cutoff, also with the file's own score; a first release, a better quality (`PROPER` too) and a lower one are rejected, "Existing file meets cutoff". A `REPACK` by another group than the file's is rejected for that ("Release is a repack for a different release group"). With `doNotUpgrade` the `PROPER` is still accepted in a search, the `REPACK` not ("Repack downloading is disabled"). With `doNotPrefer` nothing is accepted at the cutoff. Beside a file that is a PROPER (version 2) only a higher revision is accepted (`REAL.PROPER`), not another `PROPER` |
 
 ## 14. Open decisions
 
