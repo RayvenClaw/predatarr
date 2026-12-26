@@ -999,7 +999,8 @@ release?") predatarr also keeps, per request an *arr made (`arr_request`, migrat
   named it, the title the *arr got when language titles renamed it (`sent_title`) or would rename it
   in log mode (`would_title`), whether the title fitted several items and was left alone, size and
   seeders, and the decision: `sent`, `filtered` (with the rule, `quality_not_allowed`,
-  `below_min_format_score` or `not_an_upgrade`, and the quality profile it was judged by),
+  `below_min_format_score`, `size_limit`, `release_profile` or `not_an_upgrade`, and the quality
+  profile it was judged by),
   `min_seeders` (below the link's minimum behind a combined entry) or `no_link` (no download link
   could be made). A sent release can carry a note: `would_filter` (the filter only logs, with the
   rule), `kept_guard` (the RSS guard kept it), `unsure` (a rule could not be decided) or

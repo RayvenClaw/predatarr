@@ -40,11 +40,13 @@
   --brand: #0b6e6a;
   --kind-radarr: #5f5b53;
   --kind-sonarr: #5f5b53;
-  /* Chart series: the accent teal, copper and a blue-violet, apart for every kind of colour
+  /* Chart series: the accent teal, copper, a blue-violet, ochre and plum, apart for every kind of colour
      vision; fixed per entity, never by rank. */
   --viz-1: #0b6e6a;
   --viz-2: #c4622d;
   --viz-3: #5b6bb8;
+  --viz-4: #94830f;
+  --viz-5: #b0437f;
   --shadow-sm: 0 1px 2px rgb(40 32 20 / 6%), 0 4px 14px -4px rgb(40 32 20 / 10%);
   --shadow-lg: 0 24px 48px -16px rgb(40 32 20 / 32%), 0 6px 14px -4px rgb(40 32 20 / 10%);
 
@@ -164,6 +166,8 @@
     --viz-1: #4fb5ad;
     --viz-2: #e0925a;
     --viz-3: #8b9ef0;
+    --viz-4: #a89428;
+    --viz-5: #cf6fa5;
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px -4px rgb(0 0 0 / 45%);
     --shadow-lg: 0 28px 56px -16px rgb(0 0 0 / 75%), 0 6px 14px rgb(0 0 0 / 40%);
     color-scheme: dark;
@@ -204,6 +208,8 @@
   --viz-1: #4fb5ad;
   --viz-2: #e0925a;
   --viz-3: #8b9ef0;
+  --viz-4: #a89428;
+  --viz-5: #cf6fa5;
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px -4px rgb(0 0 0 / 45%);
   --shadow-lg: 0 28px 56px -16px rgb(0 0 0 / 75%), 0 6px 14px rgb(0 0 0 / 40%);
   color-scheme: dark;

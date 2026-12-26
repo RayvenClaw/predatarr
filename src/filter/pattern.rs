@@ -23,11 +23,18 @@ pub struct Pattern {
 }
 
 impl Pattern {
+    /// A custom format's pattern: in any case.
     pub fn compile(src: &str) -> Option<Self> {
+        Self::compile_with(src, "i")
+    }
+
+    /// With the inline `modifiers` of both .NET and Rust: `i`, `m` and `s`.
+    pub fn compile_with(src: &str, modifiers: &str) -> Option<Self> {
         if src.len() > MAX_PATTERN {
             return None;
         }
-        let src = format!("(?i){}", translate(src)?);
+        let flags = if modifiers.is_empty() { String::new() } else { format!("(?{modifiers})") };
+        let src = format!("{flags}{}", translate(src)?);
         let tree = Expr::parse_tree(&src).ok()?;
         if unsafe_lookbehind(&tree.expr, false) {
             return None;

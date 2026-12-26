@@ -10,6 +10,7 @@ use utoipa::ToSchema;
 
 use super::formats::{Formats, Release, SpecDoubt};
 use super::judge::{self, Doubt, FileFacts, QualityDoubt, Rule, Subject, UpgradeDoubt};
+use super::limits::{Bounds, SizeDoubt, WordsDoubt};
 use super::service::Counts;
 use crate::arr::models::CustomFormat;
 use crate::rules::Tri;
@@ -57,6 +58,8 @@ pub struct Tally {
     pub quality_not_allowed: u64,
     pub below_min_format_score: u64,
     pub not_an_upgrade: u64,
+    pub size_limit: u64,
+    pub release_profile: u64,
 }
 
 impl Tally {
@@ -70,6 +73,8 @@ impl Tally {
         self.quality_not_allowed += n(c.by_rule[0]);
         self.below_min_format_score += n(c.by_rule[1]);
         self.not_an_upgrade += n(c.by_rule[2]);
+        self.size_limit += n(c.by_rule[3]);
+        self.release_profile += n(c.by_rule[4]);
     }
 }
 
@@ -85,7 +90,15 @@ pub fn routes(d: &Doubt) -> impl Iterator<Item = &'static str> {
         UpgradeDoubt::Revision => "upgrade_revision",
         UpgradeDoubt::Score => "upgrade_score",
     });
-    quality.into_iter().chain(d.score.then_some("score")).chain(upgrade)
+    let size = d.size.map(|s| match s {
+        SizeDoubt::Runtime => "size_runtime",
+        SizeDoubt::Definition => "size_quality_not_listed",
+    });
+    let words = d.words.map(|w| match w {
+        WordsDoubt::Indexer => "release_profile_indexer",
+        WordsDoubt::Term => "release_profile_word",
+    });
+    quality.into_iter().chain(d.score.then_some("score")).chain(size).chain(words).chain(upgrade)
 }
 
 /// A custom format of one profile that was unknown for an example release.
@@ -167,6 +180,7 @@ pub fn diagnose(
     formats: &Formats,
     names: &[CustomFormat],
     release: &Release<'_>,
+    bounds: Bounds,
     cx: &Context<'_>,
 ) -> Unsure {
     let kind = subject.kind;
@@ -200,7 +214,7 @@ pub fn diagnose(
         return u;
     }
     let matches = formats.evaluate(release);
-    let answers = judge::each(subject, &matches, release.parsed);
+    let answers = judge::each(subject, &matches, release.parsed, bounds);
     let doubts = answers.iter().any(|(_, _, a)| a.as_ref().is_err_and(|d| d.score)).then(|| formats.doubts(release));
     let name_of = |id: i64| names.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_default();
     for (p, (low, high), answer) in &answers {

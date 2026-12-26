@@ -39,6 +39,9 @@ impl SystemStatus {
 /// its multi-language setting. The entry's API key is never read into it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ArrIndexer {
+    /// The *arr's id of the entry, which release profiles name; 0 in a cache from before it was read.
+    #[serde(default)]
+    pub id: i64,
     pub base_url: String,
     pub multi_languages: Vec<i64>,
 }
@@ -68,7 +71,108 @@ impl ArrIndexer {
                     None | Some(serde_json::Value::Null) => Vec::new(),
                     Some(_) => return None,
                 };
-                Some(Self { base_url, multi_languages })
+                let id = r.get("id").and_then(|i| i.as_i64()).unwrap_or(0);
+                Some(Self { id, base_url, multi_languages })
+            })
+            .collect()
+    }
+}
+
+/// What the *arr refuses whatever the quality profile says: sizes and the words of its release
+/// profiles (docs/specs/release-filter.md §4.4, §4.5). A part that could not be read is `None`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct ArrLimits {
+    #[serde(default)]
+    pub sizes: Option<Vec<SizeLimit>>,
+    /// The largest release taken at all, in MB; 0: any (Settings → Indexers → Maximum Size).
+    #[serde(default)]
+    pub maximum_size: Option<i64>,
+    /// The enabled release profiles.
+    #[serde(default)]
+    pub release_profiles: Option<Vec<ReleaseProfile>>,
+}
+
+/// The sizes the *arr takes for a quality (Settings → Quality), in MB per minute.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct SizeLimit {
+    pub quality: String,
+    /// None or 0: no limit.
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+impl SizeLimit {
+    /// The sizes in a `GET /api/v3/qualitydefinition` answer; anything malformed is skipped.
+    pub fn from_list(raw: &[serde_json::Value]) -> Vec<Self> {
+        let limit = |r: &serde_json::Value, name: &str| match r.get(name) {
+            None | Some(serde_json::Value::Null) => Some(None),
+            Some(v) => v.as_f64().filter(|n| (0.0..=1e6).contains(n)).map(Some),
+        };
+        raw.iter()
+            .take(256)
+            .filter_map(|r| {
+                let quality = r.get("quality")?.get("name")?.as_str().filter(|n| n.len() <= 64)?.to_owned();
+                Some(Self { quality, min: limit(r, "minSize")?, max: limit(r, "maxSize")? })
+            })
+            .collect()
+    }
+}
+
+/// An enabled release profile: a release must hold one of `required` and none of `ignored`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ReleaseProfile {
+    pub id: i64,
+    pub name: String,
+    pub required: Vec<String>,
+    pub ignored: Vec<String>,
+    /// The *arr's indexer entry it is for; 0: all.
+    pub indexer_id: i64,
+    /// The items it is for: those with one of the tags; none: all.
+    pub tags: Vec<i64>,
+    /// It has a setting predatarr does not know, so what it refuses is not sure.
+    pub unfamiliar: bool,
+}
+
+impl ReleaseProfile {
+    /// The enabled profiles of a `GET /api/v3/releaseprofile` answer; anything malformed is skipped.
+    pub fn from_list(raw: &[serde_json::Value]) -> Vec<Self> {
+        use serde_json::Value;
+        const KNOWN: [&str; 7] = ["id", "name", "enabled", "required", "ignored", "indexerId", "tags"];
+        let unset = |v: &Value| match v {
+            Value::Null | Value::Bool(false) => true,
+            Value::Number(n) => n.as_f64() == Some(0.0),
+            Value::String(s) => s.is_empty(),
+            Value::Array(a) => a.is_empty(),
+            Value::Bool(true) | Value::Object(_) => false,
+        };
+        let terms = |r: &Value, name: &str| match r.get(name) {
+            None | Some(Value::Null) => Some(Vec::new()),
+            Some(Value::Array(a)) if a.len() <= 1000 => a.iter().map(|t| t.as_str().map(str::to_owned)).collect(),
+            Some(_) => None,
+        };
+        let tags = |r: &Value| match r.get("tags") {
+            None | Some(Value::Null) => Some(Vec::new()),
+            Some(Value::Array(a)) if a.len() <= 1024 => a.iter().map(Value::as_i64).collect(),
+            Some(_) => None,
+        };
+        raw.iter()
+            .take(500)
+            .filter_map(Value::as_object)
+            .filter(|o| o.get("enabled").and_then(Value::as_bool) == Some(true))
+            .filter_map(|o| {
+                let r = &Value::Object(o.clone());
+                Some(Self {
+                    id: o.get("id")?.as_i64()?,
+                    name: o.get("name").and_then(Value::as_str).unwrap_or_default().chars().take(256).collect(),
+                    required: terms(r, "required")?,
+                    ignored: terms(r, "ignored")?,
+                    indexer_id: match o.get("indexerId") {
+                        None | Some(Value::Null) => 0,
+                        Some(v) => v.as_i64()?,
+                    },
+                    tags: tags(r)?,
+                    unfamiliar: o.iter().any(|(k, v)| !KNOWN.contains(&k.as_str()) && !unset(v)),
+                })
             })
             .collect()
     }
@@ -534,11 +638,19 @@ pub struct Series {
     pub imdb_id: Option<String>,
     #[serde(default)]
     pub alternate_titles: Vec<AlternateTitle>,
+    /// Releases number the episodes in their own way, which Sonarr maps to its own.
+    #[serde(default, deserialize_with = "lenient")]
+    pub use_scene_numbering: Option<bool>,
     #[serde(flatten)]
     pub info: TitleInfo,
 }
 
 impl Series {
+    /// Whether a release's season and episode numbers may mean others of Sonarr's.
+    pub fn renumbered(&self) -> bool {
+        self.use_scene_numbering != Some(false) || self.alternate_titles.iter().any(AlternateTitle::season_bound)
+    }
+
     pub fn valid(&self) -> bool {
         self.id > 0
             && ok_str(&self.title)
@@ -565,6 +677,9 @@ pub struct Episode {
     pub title: Option<String>,
     #[serde(default)]
     pub air_date_utc: Option<String>,
+    /// Minutes; 0 when not known, then Sonarr counts the series' runtime.
+    #[serde(default, deserialize_with = "lenient")]
+    pub runtime: Option<i64>,
     #[serde(default)]
     pub monitored: bool,
     #[serde(default)]
@@ -1596,10 +1711,37 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                ArrIndexer { base_url: "https://p/torznab/1/2".into(), multi_languages: vec![4, 2] },
-                ArrIndexer { base_url: "https://p/torznab/1/3".into(), multi_languages: vec![] },
+                ArrIndexer { id: 0, base_url: "https://p/torznab/1/2".into(), multi_languages: vec![4, 2] },
+                ArrIndexer { id: 0, base_url: "https://p/torznab/1/3".into(), multi_languages: vec![] },
             ]
         );
         assert!(!serde_json::to_string(&got).unwrap().contains("SECRET"));
+    }
+
+    #[test]
+    fn size_limits_and_release_profiles_as_listed() {
+        let raw = serde_json::json!([
+            { "id": 1, "quality": { "id": 3, "name": "WEBDL-1080p" }, "minSize": 10.3, "maxSize": 33.35, "preferredSize": 20 },
+            { "id": 2, "quality": { "id": 4, "name": "HDTV-720p" }, "minSize": 0, "maxSize": null },
+            { "id": 3, "quality": { "id": 5, "name": "Odd" }, "minSize": "ten" },
+            { "id": 4 }
+        ]);
+        let limit = |q: &str, min, max| SizeLimit { quality: q.into(), min, max };
+        assert_eq!(
+            SizeLimit::from_list(raw.as_array().unwrap()),
+            [limit("WEBDL-1080p", Some(10.3), Some(33.35)), limit("HDTV-720p", Some(0.0), None)]
+        );
+        let raw = serde_json::json!([
+            { "id": 1, "name": "Words", "enabled": true, "required": ["a"], "ignored": ["/b/i"], "indexerId": 2, "tags": [3] },
+            { "id": 2, "enabled": true, "required": null, "ignored": [], "indexerId": 0, "tags": [] },
+            { "id": 3, "enabled": false, "required": ["a"], "ignored": [], "indexerId": 0, "tags": [] },
+            { "id": 4, "enabled": true, "required": "a", "ignored": [], "indexerId": 0, "tags": [] },
+            { "id": 5, "enabled": true, "required": ["a"], "ignored": [], "excludedTags": [], "new": 0 },
+            { "id": 6, "enabled": true, "required": ["a"], "ignored": [], "excludedTags": [4] }
+        ]);
+        let got = ReleaseProfile::from_list(raw.as_array().unwrap());
+        let brief: Vec<_> = got.iter().map(|p| (p.id, p.required.len(), p.indexer_id, p.unfamiliar)).collect();
+        assert_eq!(brief, [(1, 1, 2, false), (2, 0, 0, false), (5, 1, 0, false), (6, 1, 0, true)]);
+        assert_eq!((got[0].ignored[0].as_str(), &got[0].tags), ("/b/i", &vec![3]));
     }
 }

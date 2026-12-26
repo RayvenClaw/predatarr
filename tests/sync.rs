@@ -271,6 +271,62 @@ async fn sonarr_library_and_partial_failures() {
     assert_eq!(f.len(), 5);
 }
 
+/// What the release filter judges sizes and words with (docs/specs/release-filter.md §4.4, §4.5).
+#[tokio::test]
+async fn runtimes_and_the_limits_of_the_arr_are_kept() {
+    use serde_json::json;
+    use wiremock::matchers::{method, path};
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let (radarr, sonarr) = (arr::radarr().await, arr::sonarr(false).await);
+    for (at, body) in [
+        (
+            "/api/v3/qualitydefinition",
+            json!([{ "id": 1, "quality": { "id": 3, "name": "WEBDL-1080p" }, "minSize": 10.3, "maxSize": null }]),
+        ),
+        ("/api/v3/config/indexer", json!({ "id": 1, "maximumSize": 9000 })),
+        (
+            "/api/v3/releaseprofile",
+            json!([{ "id": 2, "name": "Words", "enabled": true, "required": [], "ignored": ["cam"], "indexerId": 0, "tags": [] }]),
+        ),
+    ] {
+        wiremock::Mock::given(method("GET"))
+            .and(path(at))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(body))
+            .mount(&radarr)
+            .await;
+    }
+    let mut limits = Vec::new();
+    for (kind, server) in [("radarr", &radarr), ("sonarr", &sonarr)] {
+        let id = arr::add_instance(&app.state, kind, &server.uri()).await;
+        let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+        app.state.hunt.sync_now(&inst).await.unwrap();
+        let raw: String = sqlx::query_scalar("SELECT limits_json FROM arr_cache WHERE instance_id = ?")
+            .bind(id)
+            .fetch_one(db)
+            .await
+            .unwrap();
+        limits.push(serde_json::from_str::<serde_json::Value>(&raw).unwrap());
+    }
+    assert_eq!(limits[0]["sizes"], json!([{ "quality": "WEBDL-1080p", "min": 10.3, "max": null }]));
+    assert_eq!(limits[0]["maximum_size"], 9000);
+    assert_eq!(limits[0]["release_profiles"][0]["ignored"], json!(["cam"]));
+    // An *arr that does not answer: nothing is judged by them.
+    assert_eq!(limits[1], json!({ "sizes": null, "maximum_size": null, "release_profiles": null }));
+
+    let known = async |title: &str| -> (Option<i64>, bool) {
+        sqlx::query_as("SELECT runtime, renumbered FROM item WHERE ? IN (title, episode_title)")
+            .bind(title)
+            .fetch_one(db)
+            .await
+            .unwrap()
+    };
+    assert_eq!(known("Eng Only").await.0, Some(97));
+    assert_eq!(known("French").await.0, None, "the *arr lists none");
+    assert_eq!(known("Pilot").await, (Some(50), false));
+    assert_eq!(known("Second").await, (Some(45), false), "the series' runtime");
+}
+
 #[tokio::test]
 async fn auth_failure_pauses_the_instance() {
     let app = common::app_with_user(&[]).await;

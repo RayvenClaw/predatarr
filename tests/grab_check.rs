@@ -269,6 +269,7 @@ async fn wants_german(r: &Rig, file_quality: &str, check: bool) {
         tags_json: "[]".into(),
         media_mgmt_json: json!({ "importExtraFiles": false, "extraFileExtensions": "" }).to_string(),
         indexers_json: "[]".into(),
+        limits_json: "{}".into(),
         fetched_at: now,
     };
     lib_db::put_cache(db, r.instance, &cache).await.unwrap();

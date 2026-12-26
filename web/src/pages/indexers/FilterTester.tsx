@@ -14,13 +14,14 @@ import {
   cx,
   ui,
 } from "../../components/ui";
-import { formatCount, plural } from "../../lib/format";
+import { formatBytes, formatCount, plural } from "../../lib/format";
 import { LANGUAGES_UNKNOWN, QUALITY_UNREAD } from "./filterReasons";
 import s from "./Indexers.module.css";
 import { ruleText, useIndexers } from "./queries";
 
 type Explanation = Schemas["Explanation"];
 type ProfileAnswer = Schemas["ProfileAnswer"];
+type ReleaseProfileAnswer = Schemas["ReleaseProfileAnswer"];
 
 const GIB = 1024 ** 3;
 /** The API's limit on a title, in bytes. */
@@ -48,6 +49,10 @@ const DOUBT: Record<string, string> = {
   upgrade_file_quality: "the quality of the file on disk",
   upgrade_revision: "the revision of the file on disk",
   upgrade_score: "whether the score is an upgrade",
+  size_runtime: "the size, as the length of the item is not known",
+  size_quality_not_listed: "the size, as the instance lists none for the quality",
+  release_profile_indexer: "a release profile for one indexer, as the one asking is not known",
+  release_profile_word: "a word of a release profile that could not be decided",
 };
 
 function verdictChip(e: Explanation, recording: boolean) {
@@ -92,6 +97,23 @@ function FormatList({ p }: { p: ProfileAnswer }) {
 const notSure = (reasons: Record<string, string>, why: string | null | undefined) =>
   why ? `Not sure. ${reasons[why] ?? why}.` : "Not looked at: no custom format needs them.";
 
+/** The sizes the instance takes, like "1.0 GiB to 5.0 GiB for 97 minutes". */
+function sizeText({ min, max, minutes_low: low, minutes_high: high }: Schemas["SizeAnswer"]) {
+  const range =
+    min != null && max != null
+      ? `${formatBytes(min)} to ${formatBytes(max)}`
+      : min != null
+        ? `At least ${formatBytes(min)}`
+        : `At most ${formatBytes(max ?? 0)}`;
+  return `${range} for ${low === high ? plural(low, "minute") : `${formatCount(low)} to ${plural(high, "minute")}`}`;
+}
+
+function wordsText(w: ReleaseProfileAnswer) {
+  if (w.ignored.length > 0) return `holds ${w.ignored.join(", ")}`;
+  if (w.has_required === "fail") return `holds none of ${w.required.join(", ")}`;
+  return w.refuses === "unknown" ? "could not tell" : "takes it";
+}
+
 function Result({ e, recording }: { e: Explanation; recording: boolean }) {
   return (
     <div className={s.stack} role="status">
@@ -120,6 +142,32 @@ function Result({ e, recording }: { e: Explanation; recording: boolean }) {
             <dt>File on disk</dt>
             <dd>
               {e.file.quality}, score {formatCount(e.file.cf_score)}
+            </dd>
+          </>
+        )}
+        {e.size_limit && (
+          <>
+            <dt>Sizes taken</dt>
+            <dd>{sizeText(e.size_limit)}</dd>
+          </>
+        )}
+        {e.size_maximum != null && (
+          <>
+            <dt>Largest release taken</dt>
+            <dd>{formatBytes(e.size_maximum)}</dd>
+          </>
+        )}
+        {e.release_profiles.length > 0 && (
+          <>
+            <dt>Release profiles</dt>
+            <dd>
+              <ul className={s.formats} aria-label="Answer of each release profile">
+                {e.release_profiles.map((w) => (
+                  <li key={w.id}>
+                    {w.name || `#${w.id}`}: {wordsText(w)}
+                  </li>
+                ))}
+              </ul>
             </dd>
           </>
         )}
@@ -273,6 +321,28 @@ interface RuleFormat {
   specifications: unknown[];
 }
 
+/** As kept in the cache; a part that could not be read from the instance is null. */
+interface Limits {
+  sizes: { min: number | null; max: number | null }[] | null;
+  maximum_size: number | null;
+  release_profiles: { id: number; name: string }[] | null;
+}
+
+function limitsText({ sizes, maximum_size: maximum, release_profiles: words }: Limits) {
+  const limited = sizes?.filter((q) => q.min || q.max).length;
+  return [
+    limited == null
+      ? "Size limits not read yet."
+      : `Size limits for ${limited === 1 ? "1 quality" : `${formatCount(limited)} qualities`}.`,
+    maximum ? `No release over ${formatBytes(maximum * 1024 ** 2)}.` : "",
+    words == null
+      ? "Release profiles not read yet."
+      : `${plural(words.length, "release profile")}${words.length > 0 ? `: ${words.map((w) => w.name || `#${w.id}`).join(", ")}` : ""}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function RulesTable({ id }: { id: number }) {
   const rules = useQuery({
     queryKey: ["release-filter-rules", id],
@@ -340,6 +410,7 @@ function RulesTable({ id }: { id: number }) {
           .join(", ") || "none"}
         .
       </p>
+      <p className={cx(ui.hint, ui.flush)}>{limitsText(rules.data.limits as unknown as Limits)}</p>
     </div>
   );
 }

@@ -91,6 +91,7 @@ fn cache(now: i64) -> CacheRow {
         tags_json: "[]".into(),
         media_mgmt_json: json!({ "importExtraFiles": false, "extraFileExtensions": "" }).to_string(),
         indexers_json: "[]".into(),
+        limits_json: "{}".into(),
         fetched_at: now,
     }
 }

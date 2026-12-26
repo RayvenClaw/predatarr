@@ -144,7 +144,7 @@ pub struct Formats {
 /// What a release's name says by itself.
 struct Name {
     parsed: Parsed,
-    /// Sonarr's, when the facts need them.
+    /// Sonarr's.
     episodes: Option<Episodes>,
 }
 
@@ -351,13 +351,21 @@ impl Formats {
         })
     }
 
+    fn name(&self, title: &str, version: Option<super::Version>) -> Arc<Name> {
+        self.names.get(title.to_owned(), || {
+            let episodes = (self.kind == ArrKind::Sonarr).then(|| facts::episodes_since(title, version)).flatten();
+            Arc::new(Name { parsed: quality::parse_since(title, self.kind, version), episodes })
+        })
+    }
+
+    /// The episodes a Sonarr release is for, when that is sure.
+    pub fn episodes(&self, title: &str, version: Option<super::Version>) -> Option<Episodes> {
+        self.name(title, version).episodes.clone()
+    }
+
     /// The quality, revision and group of a release, and the facts (spec §6.5) that these conditions read.
     pub fn read(&self, s: &Source<'_>) -> (Parsed, Facts) {
-        let wants_episodes = self.needs.languages && s.kind == ArrKind::Sonarr;
-        let name = self.names.get(s.title.to_owned(), || {
-            let episodes = wants_episodes.then(|| facts::episodes_since(s.title, s.version)).flatten();
-            Arc::new(Name { parsed: quality::parse_since(s.title, s.kind, s.version), episodes })
-        });
+        let name = self.name(s.title, s.version);
         let relevant = |k: &str| {
             ["language", "downloadvolumefactor", "uploadvolumefactor", "tag"].iter().any(|n| k.eq_ignore_ascii_case(n))
         };
@@ -366,7 +374,7 @@ impl Formats {
             torrent: s.torrent,
             attrs: s.attrs.iter().filter(|(k, _)| relevant(k)).cloned().collect(),
             media: s.media.cloned(),
-            episode_titles: facts::episode_titles(s, name.episodes.as_ref()),
+            episode_titles: facts::episode_titles(s, name.episodes.as_ref().filter(|_| self.needs.languages)),
             multi: s.multi.map(<[Lang]>::to_vec),
         };
         (name.parsed.clone(), self.facts.get(key, || facts::gather(s, self.needs)))

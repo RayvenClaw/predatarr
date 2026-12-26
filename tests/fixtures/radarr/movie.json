@@ -1,5 +1,5 @@
 [
-  { "id": 1, "title": "Eng Only", "sortTitle": "eng only", "year": 2020, "monitored": true, "isAvailable": true, "hasFile": true,
+  { "id": 1, "title": "Eng Only", "sortTitle": "eng only", "year": 2020, "runtime": 97, "monitored": true, "isAvailable": true, "hasFile": true,
     "qualityProfileId": 1, "tags": [], "originalLanguage": { "id": 1, "name": "English" }, "added": "2024-01-01T00:00:00Z",
     "images": [ { "coverType": "poster", "url": "/MediaCover/1/poster.jpg?lastWrite=638000000000000000", "remoteUrl": "https://image.tmdb.org/t/p/original/x.jpg" } ],
     "movieFile": { "id": 101, "movieId": 1, "relativePath": "Eng Only (2020).mkv", "size": 1000, "languages": [ { "id": 1, "name": "English" } ],

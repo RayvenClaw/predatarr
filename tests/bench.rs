@@ -278,10 +278,12 @@ async fn parsing_and_re_emitting_a_page_stays_within_the_budget() {
 #[ignore = "release-mode benchmark; see the module docs"]
 fn release_filter_judges_a_page_within_budget() {
     use predatarr::arr::ArrKind;
+    use predatarr::arr::models::{ArrLimits, ReleaseProfile, SizeLimit};
     use predatarr::arr::models::{CustomFormat, QualityProfile};
     use predatarr::filter::facts::Source;
     use predatarr::filter::formats::{Formats, Release};
     use predatarr::filter::judge::{self, Subject};
+    use predatarr::filter::limits::{Bounds, Length, Limits, Named};
 
     let corpus: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/filter-corpus.json")).unwrap(),
@@ -321,6 +323,17 @@ fn release_filter_judges_a_page_within_budget() {
         .take(100)
         .map(|t| t["title"].as_str().unwrap().to_owned())
         .collect();
+    // Release profiles with 50 words and patterns, none of which the titles hold.
+    let words = |id: i64| ReleaseProfile {
+        id,
+        ignored: (0..20).map(|i| format!("word{i}")).chain((0..5).map(|i| format!("/\\bword[{i}x]\\b/i"))).collect(),
+        ..ReleaseProfile::default()
+    };
+    let limits = Limits::build(&ArrLimits {
+        sizes: Some(vec![SizeLimit { quality: "Bluray-1080p".into(), min: Some(1.0), max: Some(400.0) }]),
+        maximum_size: Some(100_000),
+        release_profiles: Some(vec![words(1), words(2)]),
+    });
     let page = |engine: &Formats, subject: &Subject<'_>| {
         let t = Instant::now();
         for title in &titles {
@@ -336,7 +349,12 @@ fn release_filter_judges_a_page_within_budget() {
                 multi: None,
             });
             let release = Release { title, size: 4_000_000_000, parsed: &parsed, facts: &facts };
-            std::hint::black_box(judge::judge(subject, engine, &release));
+            let quality = parsed.quality.map(|q| q.name(ArrKind::Radarr));
+            let bounds = Bounds {
+                size: limits.size(release.size, quality, Some(Length::Movie(Some(120))), None),
+                words: limits.words(Named { title, tags: None, entries: &[] }),
+            };
+            std::hint::black_box(judge::judge(subject, engine, &release, bounds));
         }
         t.elapsed()
     };

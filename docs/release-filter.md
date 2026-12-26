@@ -9,11 +9,17 @@ What it removes:
 
 - a **quality** the profile does not allow;
 - a **custom-format score** that cannot reach the profile's minimum;
+- a **size** outside the instance's limits for that quality (Settings → Quality) and the length of the movie or
+  episodes, or over the largest size in its indexer settings;
+- a title without the **required** or with the **ignored words** of a release profile;
 - a release that is **no upgrade** for the item's file by the rules of Radarr or Sonarr (this has its own
   switch, because such releases then disappear from their interactive search too).
 
 **Only when sure.** Every check answers yes, no or unknown, and only a sure "no" removes a release. What
 predatarr cannot read passes. For RSS, a release goes only when every quality profile in use rejects it.
+For RSS, the size
+limits of a quality and release profiles with tags count only when predatarr finds the movie or series by the
+release's title, which needs the instance's language titles switched on.
 Names are read by Radarr's and Sonarr's own rules. Their versions differ in places, so only what yours and
 every later one read alike counts as sure, which is checked against the real programs.
 

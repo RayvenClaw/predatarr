@@ -17,9 +17,10 @@ use super::facts::{EpisodeTitles, Facts, Needs, Source};
 use super::formats::{Doubts, Formats, Matches, Release};
 use super::judge::{self, FileFacts, Rule, Subject, Verdict};
 use super::language::{self, Lang, MediaFacts};
+use super::limits::{Bounds, Length, Limits, Named, Runtimes, SizeDoubt, SizeRange, WordsAnswer};
 use super::quality;
 use crate::arr::ArrKind;
-use crate::arr::models::{ArrIndexer, CustomFormat, QualityProfile};
+use crate::arr::models::{ArrIndexer, ArrLimits, CustomFormat, QualityProfile};
 use crate::db::library as lib_db;
 use crate::indexers::params::{Kind, Query};
 use crate::indexers::xml::Page;
@@ -80,6 +81,9 @@ struct Movie {
     profile: Option<i64>,
     file: Option<FileFacts>,
     media: MediaFacts,
+    /// Minutes.
+    runtime: Option<u32>,
+    tags: Arc<[i64]>,
 }
 
 #[derive(Clone)]
@@ -88,7 +92,9 @@ struct Series {
     episodes: HashMap<(u32, u32), Option<FileFacts>>,
     /// Episode titles, for the language words they may hold.
     titles: EpisodeTitles,
+    runtimes: Runtimes,
     media: MediaFacts,
+    tags: Arc<[i64]>,
 }
 
 /// The library item a release is judged against, for the facts that need it.
@@ -96,6 +102,20 @@ struct Series {
 struct Item<'a> {
     media: &'a MediaFacts,
     titles: Option<&'a EpisodeTitles>,
+    length: Length<'a>,
+    tags: &'a [i64],
+}
+
+impl<'a> From<&'a Movie> for Item<'a> {
+    fn from(m: &'a Movie) -> Self {
+        Self { media: &m.media, titles: None, length: Length::Movie(m.runtime), tags: &m.tags }
+    }
+}
+
+impl<'a> From<&'a Series> for Item<'a> {
+    fn from(s: &'a Series) -> Self {
+        Self { media: &s.media, titles: Some(&s.titles), length: Length::Series(&s.runtimes), tags: &s.tags }
+    }
 }
 
 /// What a release says about dubs (docs/specs/dub-availability.md).
@@ -147,6 +167,12 @@ pub struct Inst {
     series_at: HashMap<i64, usize>,
     /// The multi-language setting of each proxied entry in the *arr.
     multi: HashMap<Proxied, Option<Vec<Lang>>>,
+    /// The *arr's ids of its entries for each proxied one.
+    entries: HashMap<Proxied, Vec<i64>>,
+    /// The *arr's sizes and release profiles.
+    pub limits: Arc<Limits>,
+    /// As read, for the rules view.
+    pub raw_limits: Arc<ArrLimits>,
     /// Whether the *arr holds a PROPER or REPACK above a first release of the same quality
     /// (`MediaManagement::prefers_revisions`); `None`: not known.
     revisions: Option<bool>,
@@ -158,6 +184,9 @@ struct Setup {
     version: Option<super::Version>,
     /// The multi-language setting of each proxied entry in the *arr.
     multi: HashMap<Proxied, Option<Vec<Lang>>>,
+    /// The *arr's ids of its entries for each proxied one.
+    entries: HashMap<Proxied, Vec<i64>>,
+    limits: ArrLimits,
     /// `MediaManagement::prefers_revisions`.
     revisions: Option<bool>,
 }
@@ -175,6 +204,10 @@ pub struct Explained<'a> {
     pub doubts: Doubts,
     /// Every judging profile with its score interval and answer (`judge::each`).
     pub profiles: Vec<judge::Answer<'a>>,
+    /// The sizes the *arr takes for the release, `Ok(None)` when the rule does not apply or has no limit.
+    pub sizes: Result<Option<SizeRange>, SizeDoubt>,
+    /// The release profiles for its item and indexer.
+    pub words: Vec<WordsAnswer<'a>>,
     pub verdict: Verdict,
 }
 
@@ -189,7 +222,8 @@ pub struct Counts {
     pub removed: i64,
     pub kept_unknown: i64,
     pub kept_guard: i64,
-    pub by_rule: [i64; 3],
+    /// In the order of [`Rule::ALL`].
+    pub by_rule: [i64; 5],
 }
 
 impl Counts {
@@ -243,6 +277,8 @@ fn rule_index(r: Rule) -> usize {
         Rule::QualityNotAllowed => 0,
         Rule::BelowMinFormatScore => 1,
         Rule::NotAnUpgrade => 2,
+        Rule::SizeLimit => 3,
+        Rule::ReleaseProfile => 4,
     }
 }
 
@@ -251,7 +287,8 @@ fn id(n: Option<i64>) -> Option<u64> {
 }
 
 const ITEM_COLS: &str = "SELECT kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
-                               quality_profile_id, original_lang_raw, file_json FROM item";
+                               quality_profile_id, original_lang_raw, file_json, tags_json, runtime, renumbered
+                        FROM item";
 const MEDIA_COLS: &str = "SELECT id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year FROM media_title";
 
 #[derive(sqlx::FromRow)]
@@ -269,6 +306,9 @@ struct ItemRow {
     /// The *arr's name of the original language.
     original_lang_raw: Option<String>,
     file_json: Option<String>,
+    tags_json: String,
+    runtime: Option<i64>,
+    renumbered: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -324,6 +364,18 @@ fn multi_languages(kind: ArrKind, instance_id: i64, indexers_json: &str) -> Hash
     out
 }
 
+/// The *arr's ids of its entries for each proxied one. Unknown ids leave the entry out.
+fn entry_ids(instance_id: i64, indexers_json: &str) -> HashMap<Proxied, Vec<i64>> {
+    let list: Vec<ArrIndexer> = serde_json::from_str(indexers_json).unwrap_or_default();
+    let mut out: HashMap<Proxied, Vec<i64>> = HashMap::new();
+    for e in list.iter().filter(|e| e.id > 0) {
+        if let Some(target) = proxied(&e.base_url, instance_id) {
+            out.entry(target).or_default().push(e.id);
+        }
+    }
+    out
+}
+
 fn facts(file_json: Option<&str>, prefers_revisions: Option<bool>) -> Option<FileFacts> {
     let file = serde_json::from_str::<FileEvidence>(file_json?).ok()?;
     FileFacts::of(&file, prefers_revisions)
@@ -358,6 +410,9 @@ impl Inst {
             movie_at: HashMap::new(),
             series_at: HashMap::new(),
             multi: setup.multi,
+            entries: setup.entries,
+            limits: Arc::new(Limits::build(&setup.limits)),
+            raw_limits: Arc::new(setup.limits),
             revisions: setup.revisions,
         };
         inst.add(items, media);
@@ -380,6 +435,7 @@ impl Inst {
                 s.profile = None;
                 s.episodes.clear();
                 s.titles.clear();
+                s.runtimes.clear();
             }
         }
         inst.add(items, media);
@@ -404,7 +460,10 @@ impl Inst {
             year: it.year.and_then(|y| i32::try_from(y).ok()),
             original: original(it.original_lang_raw.as_deref()),
         };
+        let tags =
+            |it: &ItemRow| -> Arc<[i64]> { serde_json::from_str::<Vec<i64>>(&it.tags_json).unwrap_or_default().into() };
         for it in items {
+            let runtime = it.runtime.and_then(|m| u32::try_from(m).ok());
             match (kind, it.kind.as_str()) {
                 (ArrKind::Radarr, "movie") => {
                     self.movie_at.insert(it.arr_id, self.movies.len());
@@ -413,6 +472,8 @@ impl Inst {
                         profile: it.quality_profile_id,
                         file: facts(it.file_json.as_deref()),
                         media,
+                        runtime,
+                        tags: tags(&it),
                     });
                 }
                 (ArrKind::Sonarr, "episode") => {
@@ -422,6 +483,8 @@ impl Inst {
                             profile: None,
                             episodes: HashMap::new(),
                             titles: EpisodeTitles::default(),
+                            runtimes: Runtimes::new(it.renumbered),
+                            tags: tags(&it),
                             media: media_facts(&it),
                         });
                         self.series.len() - 1
@@ -432,6 +495,7 @@ impl Inst {
                         && let (Ok(se), Ok(ep)) = (u32::try_from(se), u32::try_from(ep))
                     {
                         s.episodes.insert((se, ep), facts(it.file_json.as_deref()));
+                        s.runtimes.insert(se, ep, runtime);
                         if let Some(t) = it.episode_title {
                             s.titles.insert(se, ep, t);
                         }
@@ -486,6 +550,32 @@ impl Inst {
         }
     }
 
+    /// The *arr's entries a request for `indexer_id` may have come through: its own and its protocol's
+    /// combined one.
+    fn entries_of(&self, indexer_id: i64, torrent: bool) -> Vec<i64> {
+        let of = |p| self.entries.get(&p).into_iter().flatten().copied();
+        of(Proxied::Indexer(indexer_id)).chain(of(Proxied::Combined { torrent })).collect()
+    }
+
+    /// What the *arr's sizes and release profiles say about a release (spec §4.4, §4.5).
+    fn bounds(&self, item: Option<Item<'_>>, entries: &[i64], release: &Release<'_>) -> Bounds {
+        let quality = release.parsed.quality.map(|q| q.name(self.kind));
+        let named = Named { title: release.title, tags: item.map(|i| i.tags), entries };
+        Bounds {
+            size: self.limits.size(release.size, quality, item.map(|i| i.length), self.sized(item, release).as_ref()),
+            words: self.limits.words(named),
+        }
+    }
+
+    /// The episodes whose minutes the size of `release` is measured by.
+    fn sized(&self, item: Option<Item<'_>>, release: &Release<'_>) -> Option<super::facts::Episodes> {
+        let wanted = self.kind == ArrKind::Sonarr
+            && item.is_some()
+            && self.limits.sized()
+            && !super::limits::names_a_special(release.title);
+        wanted.then(|| self.formats.episodes(release.title, self.version)).flatten()
+    }
+
     /// What predatarr reads of a release: its quality, group and revision, and the facts its
     /// formats need.
     fn read(
@@ -529,9 +619,18 @@ impl Inst {
             let release = Release { title, size, parsed: &parsed, facts: &facts };
             let matches = self.formats.evaluate(&release);
             let doubts = self.formats.doubts(&release);
-            let verdict = judge::judge(&subject, &self.formats, &release);
-            let profiles = judge::each(&subject, &matches, &parsed);
+            let entries = self.entries_of(indexer_id, torrent);
+            let bounds = self.bounds(item, &entries, &release);
+            let verdict = judge::judge(&subject, &self.formats, &release, bounds);
+            let profiles = judge::each(&subject, &matches, &parsed, bounds);
+            let sizes = match parsed.quality.map(|q| q.name(self.kind)).zip(item) {
+                Some((quality, i)) => self.limits.range(quality, i.length, self.sized(item, &release).as_ref()),
+                None => Ok(None),
+            };
+            let words = self.limits.explain_words(Named { title, tags: item.map(|i| i.tags), entries: &entries });
             Explained {
+                sizes,
+                words,
                 item: item.map(|i| i.media),
                 file: subject.file,
                 matches,
@@ -608,11 +707,11 @@ impl Inst {
         let (profile, file, item) = match self.kind {
             ArrKind::Radarr => {
                 let m = self.movies.get(at)?;
-                (m.profile?, m.file.as_ref(), Item { media: &m.media, titles: None })
+                (m.profile?, m.file.as_ref(), Item::from(m))
             }
             ArrKind::Sonarr => {
                 let s = self.series.get(at)?;
-                (s.profile?, None, Item { media: &s.media, titles: Some(&s.titles) })
+                (s.profile?, None, Item::from(s))
             }
         };
         let id = profile;
@@ -620,7 +719,8 @@ impl Inst {
         let (parsed, facts) = self.read(Some(item), self.multi_of(indexer_id, torrent), torrent, title, attrs);
         let release = Release { title, size, parsed: &parsed, facts: &facts };
         let subject = Subject { kind: self.kind, profiles: vec![profile], file };
-        match judge::judge(&subject, &self.formats, &release) {
+        // Sizes and release profiles are no answer of the quality profile: another release passes them.
+        match judge::judge(&subject, &self.formats, &release, Bounds::default()) {
             Verdict::Remove { rule, .. } => Some((id, Some(rule))),
             Verdict::Keep { .. } => Some((id, None)),
         }
@@ -641,8 +741,8 @@ impl Inst {
     fn item_by_media(&self, media_id: i64) -> Option<Item<'_>> {
         let &at = self.by_media.get(&media_id)?;
         Some(match self.kind {
-            ArrKind::Radarr => Item { media: &self.movies[at].media, titles: None },
-            ArrKind::Sonarr => Item { media: &self.series[at].media, titles: Some(&self.series[at].titles) },
+            ArrKind::Radarr => Item::from(&self.movies[at]),
+            ArrKind::Sonarr => Item::from(&self.series[at]),
         })
     }
 
@@ -672,8 +772,7 @@ impl Inst {
                 let Some(movie) = at.and_then(|&i| self.movies.get(i)) else { return whole(unknown) };
                 let Some(profiles) = one(movie.profile) else { return whole(Scope::ItemWithoutProfile) };
                 let file = movie.file.as_ref().filter(|_| self.upgrades);
-                let item = Item { media: &movie.media, titles: None };
-                (Subject { kind: self.kind, profiles, file }, Some(item), with_file(file))
+                (Subject { kind: self.kind, profiles, file }, Some(Item::from(movie)), with_file(file))
             }
             ArrKind::Sonarr => {
                 let at = num(&q.tvdbid).and_then(|t| self.by_tvdb.get(&t)).or(named);
@@ -687,9 +786,8 @@ impl Inst {
                     .and_then(|(s, e)| Some((u32::try_from(s).ok()?, u32::try_from(e).ok()?)));
                 let file = episode.and_then(|e| series.episodes.get(&e)).and_then(Option::as_ref);
                 let file = file.filter(|_| self.upgrades);
-                let item = Item { media: &series.media, titles: Some(&series.titles) };
                 let scope = if episode.is_some() { with_file(file) } else { Scope::SeasonSearch };
-                (Subject { kind: self.kind, profiles, file }, Some(item), scope)
+                (Subject { kind: self.kind, profiles, file }, Some(Item::from(series)), scope)
             }
         }
     }
@@ -757,7 +855,10 @@ impl Filter {
                 .ok()
                 .and_then(|m| m.prefers_revisions());
             let version = row.version.as_deref().and_then(super::version);
-            Inst::build(kind, &s, profiles, formats, items, media, Setup { version, multi, revisions })
+            let entries = entry_ids(row.id, &cache.indexers_json);
+            let limits = serde_json::from_str(&cache.limits_json).unwrap_or_default();
+            let setup = Setup { version, multi, entries, limits, revisions };
+            Inst::build(kind, &s, profiles, formats, items, media, setup)
         })
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
@@ -901,6 +1002,7 @@ impl Filter {
         }
         let (subject, searched, scope) = inst.subject(query, feed.text_item);
         let multi = inst.multi_of(indexer_id, feed.torrent);
+        let entries = inst.entries_of(indexer_id, feed.torrent);
         let now = crate::now();
         let mut unsure = Vec::new();
         let verdicts: Vec<Verdict> = page
@@ -911,10 +1013,11 @@ impl Filter {
                 let item = searched.or_else(|| (feed.media_of)(&r.title).and_then(|m| inst.item_by_media(m)));
                 let (parsed, facts) = inst.read(item, multi, feed.torrent, &r.title, &r.attrs);
                 let release = Release { title: &r.title, size: r.size, parsed: &parsed, facts: &facts };
-                let verdict = judge::judge(&subject, &inst.formats, &release);
+                let bounds = inst.bounds(item, &entries, &release);
+                let verdict = judge::judge(&subject, &inst.formats, &release, bounds);
                 if verdict == (Verdict::Keep { unsure: true }) {
                     let cx = diag::Context { at: now, indexer_id, scope, item: item.map(|i| i.media.title.as_str()) };
-                    unsure.push(diag::diagnose(&subject, &inst.formats, &inst.custom_formats, &release, &cx));
+                    unsure.push(diag::diagnose(&subject, &inst.formats, &inst.custom_formats, &release, bounds, &cx));
                 }
                 verdict
             })
@@ -1020,14 +1123,17 @@ impl Filter {
         for ((instance_id, day), c) in rows {
             let r = sqlx::query(
                 "INSERT INTO filter_day (instance_id, day, judged, removed, kept_unknown, kept_guard,
-                                         quality_not_allowed, below_min_format_score, not_an_upgrade)
-                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM instance WHERE id = ?)
+                                         quality_not_allowed, below_min_format_score, not_an_upgrade, size_limit,
+                                         release_profile)
+                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM instance WHERE id = ?)
                  ON CONFLICT (instance_id, day) DO UPDATE SET judged = judged + excluded.judged,
                    removed = removed + excluded.removed, kept_unknown = kept_unknown + excluded.kept_unknown,
                    kept_guard = kept_guard + excluded.kept_guard,
                    quality_not_allowed = quality_not_allowed + excluded.quality_not_allowed,
                    below_min_format_score = below_min_format_score + excluded.below_min_format_score,
-                   not_an_upgrade = not_an_upgrade + excluded.not_an_upgrade",
+                   not_an_upgrade = not_an_upgrade + excluded.not_an_upgrade,
+                   size_limit = size_limit + excluded.size_limit,
+                   release_profile = release_profile + excluded.release_profile",
             )
             .bind(instance_id)
             .bind(day)
@@ -1038,6 +1144,8 @@ impl Filter {
             .bind(c.by_rule[0])
             .bind(c.by_rule[1])
             .bind(c.by_rule[2])
+            .bind(c.by_rule[3])
+            .bind(c.by_rule[4])
             .bind(instance_id)
             .execute(&self.db)
             .await;
@@ -1052,7 +1160,7 @@ impl Filter {
         self.flush().await;
         let rows: Vec<DayRow> = sqlx::query_as(
             "SELECT day, judged, removed, kept_unknown, kept_guard, quality_not_allowed, below_min_format_score,
-                    not_an_upgrade
+                    not_an_upgrade, size_limit, release_profile
              FROM filter_day WHERE instance_id = ? AND day >= ? ORDER BY day",
         )
         .bind(instance_id)
@@ -1062,7 +1170,13 @@ impl Filter {
         Ok(rows
             .into_iter()
             .map(|r| {
-                let by_rule = [r.quality_not_allowed, r.below_min_format_score, r.not_an_upgrade];
+                let by_rule = [
+                    r.quality_not_allowed,
+                    r.below_min_format_score,
+                    r.not_an_upgrade,
+                    r.size_limit,
+                    r.release_profile,
+                ];
                 (
                     r.day,
                     Counts {
@@ -1088,6 +1202,8 @@ struct DayRow {
     quality_not_allowed: i64,
     below_min_format_score: i64,
     not_an_upgrade: i64,
+    size_limit: i64,
+    release_profile: i64,
 }
 
 #[cfg(test)]
@@ -1107,6 +1223,9 @@ mod tests {
             quality_profile_id: Some(profile),
             original_lang_raw: None,
             file_json: None,
+            tags_json: "[]".into(),
+            runtime: None,
+            renumbered: false,
         }
     }
 
