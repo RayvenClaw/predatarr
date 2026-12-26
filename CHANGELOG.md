@@ -10,6 +10,9 @@ All notable changes are listed here, newest first. The format follows
 
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
   templates of other apps.
+- The release filter and the dub check know the languages of anime releases with an absolute episode
+  number (`[Group] Name - 05 [German]`), unless the title of one of the series' episodes names the same
+  language ([spec §6.5](docs/specs/release-filter.md)).
 
 ### Fixed
 

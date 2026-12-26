@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use utoipa::ToSchema;
 
 use super::diag::{self, Diag, Scope};
-use super::facts::{EpisodeTitle, Facts, Needs, Source};
+use super::facts::{EpisodeTitles, Facts, Needs, Source};
 use super::formats::{Doubts, Formats, Matches, Release};
 use super::judge::{self, FileFacts, Rule, Subject, Verdict};
 use super::language::{self, Lang, MediaFacts};
@@ -87,7 +87,7 @@ struct Series {
     profile: Option<i64>,
     episodes: HashMap<(u32, u32), Option<FileFacts>>,
     /// Episode titles, for the language words they may hold.
-    titles: HashMap<(u32, u32), String>,
+    titles: EpisodeTitles,
     media: MediaFacts,
 }
 
@@ -95,7 +95,7 @@ struct Series {
 #[derive(Clone, Copy)]
 struct Item<'a> {
     media: &'a MediaFacts,
-    titles: Option<&'a HashMap<(u32, u32), String>>,
+    titles: Option<&'a EpisodeTitles>,
 }
 
 /// What a release says about dubs (docs/specs/dub-availability.md).
@@ -417,7 +417,7 @@ impl Inst {
                         self.series.push(Series {
                             profile: None,
                             episodes: HashMap::new(),
-                            titles: HashMap::new(),
+                            titles: EpisodeTitles::default(),
                             media: media_facts(&it),
                         });
                         self.series.len() - 1
@@ -429,7 +429,7 @@ impl Inst {
                     {
                         s.episodes.insert((se, ep), facts(it.file_json.as_deref()));
                         if let Some(t) = it.episode_title {
-                            s.titles.insert((se, ep), t);
+                            s.titles.insert(se, ep, t);
                         }
                     }
                 }
@@ -493,8 +493,6 @@ impl Inst {
         attrs: &[(String, String)],
     ) -> (quality::Parsed, Facts) {
         let parsed = quality::parse(title, self.kind);
-        let titles = item.and_then(|i| i.titles);
-        let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
         let facts = self.formats.facts(&Source {
             kind: self.kind,
             title,
@@ -502,7 +500,7 @@ impl Inst {
             attrs,
             torrent,
             media: item.map(|i| i.media),
-            episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
+            episode_titles: item.and_then(|i| i.titles),
             multi,
         });
         (parsed, facts)
@@ -556,8 +554,6 @@ impl Inst {
     ) -> Option<DubReading> {
         let item = self.item_by_media(media_id)?;
         let parsed = quality::parse(title, self.kind);
-        let titles = item.titles;
-        let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
         let facts = super::facts::gather(
             &Source {
                 kind: self.kind,
@@ -566,7 +562,7 @@ impl Inst {
                 attrs,
                 torrent,
                 media: Some(item.media),
-                episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
+                episode_titles: item.titles,
                 multi: self.multi_of(indexer_id, torrent),
             },
             Needs { languages: true, ..Needs::default() },

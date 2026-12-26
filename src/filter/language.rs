@@ -345,6 +345,11 @@ fn is_match(r: &Regex, s: &str) -> bool {
     r.is_match(s).unwrap_or(false)
 }
 
+/// Whether a name holds a language word at all.
+pub fn names_one(kind: ArrKind, text: &str) -> bool {
+    !parse(kind, text).contains(&UNKNOWN)
+}
+
 /// `LanguageParser.ParseLanguages`: the languages a text names, with `Unknown` when none.
 pub fn parse(kind: ArrKind, text: &str) -> Vec<Lang> {
     let p: &Parser = match kind {

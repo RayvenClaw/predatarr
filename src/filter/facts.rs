@@ -3,7 +3,8 @@
 //! flags, Sonarr's release type, Radarr's edition and year. Each is the *arr's value or `None`
 //! when predatarr cannot be sure.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, OnceLock};
 
 use fancy_regex::Regex;
 
@@ -30,8 +31,50 @@ pub struct Facts {
     pub year: Option<i32>,
 }
 
-/// The library's title of an episode (season, episode).
-pub type EpisodeTitle<'a> = dyn Fn(u32, u32) -> Option<&'a str> + 'a;
+/// The library's episode titles of one series: Sonarr drops the language words of a release that are its
+/// episode's title.
+#[derive(Debug, Clone, Default)]
+pub struct EpisodeTitles {
+    /// By season and episode.
+    titles: HashMap<(u32, u32), String>,
+    any: OnceLock<AnyEpisode>,
+}
+
+/// What an absolute number needs, which may be any episode's.
+#[derive(Debug, Clone)]
+struct AnyEpisode {
+    /// Episodes beside the specials.
+    count: usize,
+    naming_a_language: Vec<String>,
+}
+
+impl EpisodeTitles {
+    pub fn insert(&mut self, season: u32, episode: u32, title: String) {
+        self.titles.insert((season, episode), title);
+        self.any.take();
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The titles whose language words may be the release's, `None` when they are not all known.
+    fn of(&self, e: &Episodes) -> Option<Vec<String>> {
+        if let Some(season) = e.season {
+            return e.numbers.iter().map(|n| self.titles.get(&(season, *n)).cloned()).collect();
+        }
+        let any = self.any.get_or_init(|| {
+            let mut naming: Vec<String> =
+                self.titles.values().filter(|t| language::names_one(ArrKind::Sonarr, t)).cloned().collect();
+            naming.sort_unstable();
+            naming.dedup();
+            AnyEpisode { count: self.titles.keys().filter(|(s, _)| *s > 0).count(), naming_a_language: naming }
+        });
+        // A number past the last one is an episode the library does not have yet.
+        let known = usize::try_from(*e.numbers.last()?).is_ok_and(|last| last <= any.count);
+        known.then(|| any.naming_a_language.clone())
+    }
+}
 
 /// Where the facts come from.
 pub struct Source<'a> {
@@ -44,8 +87,8 @@ pub struct Source<'a> {
     /// Whether the *arr reads the feed as Torznab (else Newznab).
     pub torrent: bool,
     pub media: Option<&'a MediaFacts>,
-    /// Sonarr: the library's episode title for (season, episode), if the item is known.
-    pub episode_title: Option<&'a EpisodeTitle<'a>>,
+    /// Sonarr: the series' episode titles, if the item is known.
+    pub episode_titles: Option<&'a EpisodeTitles>,
     /// The indexer's multi-language setting in the *arr, if known.
     pub multi: Option<&'a [Lang]>,
 }
@@ -63,16 +106,12 @@ impl Needs {
     pub const ALL: Self = Self { languages: true, release_type: true, edition: true, year: true };
 }
 
-/// The episode titles a Sonarr release's languages may depend on: `Some(vec![])` when it names no
-/// episode, `None` when they are not all known.
+/// The episode titles a Sonarr release's languages may depend on, `None` when they are not all known.
 pub fn episode_titles(s: &Source<'_>, episodes: Option<&Episodes>) -> Option<Vec<String>> {
-    match (episodes, s.episode_title) {
-        (Some(e), Some(lookup)) if e.season.is_some() => {
-            e.numbers.iter().map(|n| lookup(e.season.unwrap_or_default(), *n).map(str::to_owned)).collect()
-        }
+    match episodes? {
         // A season pack names no episode, so no episode title can drop a language.
-        (Some(e), _) if e.numbers.is_empty() && e.full_season => Some(Vec::new()),
-        _ => None,
+        e if e.full_season => Some(Vec::new()),
+        e => s.episode_titles?.of(e),
     }
 }
 
@@ -393,6 +432,64 @@ mod tests {
         assert_eq!(e("Show.2024.01.05.1080p"), None);
         assert_eq!(e("Show.S01.Part.2.1080p"), None);
         assert_eq!(e("Show.1x05.720p"), None);
+    }
+
+    /// Sonarr drops a language word that is the episode's title. Which episode an absolute number means
+    /// is not known here, so every title of the series could be the one.
+    #[test]
+    fn the_languages_of_a_release_with_an_absolute_number() {
+        let titles = |names: [&str; 3]| {
+            let mut t = EpisodeTitles::default();
+            (1..).zip(names).for_each(|(n, name)| t.insert(1, n, name.to_owned()));
+            t.insert(0, 1, "Making the German Show".to_owned());
+            t
+        };
+        let langs = |title: &str, titles: &EpisodeTitles| {
+            let media = MediaFacts { title: "Show".into(), year: None, original: Some("Japanese") };
+            let parsed = Parsed::default();
+            let s = Source {
+                kind: ArrKind::Sonarr,
+                title,
+                parsed: &parsed,
+                attrs: &[],
+                torrent: true,
+                media: Some(&media),
+                episode_titles: Some(titles),
+                multi: Some(&[]),
+            };
+            let f = gather(&s, Needs { languages: true, ..Needs::default() });
+            f.languages.ok_or_else(|| f.languages_unknown.unwrap())
+        };
+        use language::Unsure;
+        let mut known = EpisodeTitles::default();
+        known.insert(1, 1, "Pilot".to_owned());
+        known.insert(1, 2, "The Storm".to_owned());
+        known.insert(2, 1, "The French Doctor".to_owned());
+        for title in [
+            "[Grp] Show - 02 [1080p][German]",
+            "[Grp] Show S2 - 02 [1080p][German]",
+            "[Grp] Show - 01-03 [1080p][German]",
+        ] {
+            assert_eq!(langs(title, &known), Ok(vec!["German"]), "{title}");
+        }
+        assert_eq!(langs("[Grp] Show - 02 [1080p][French]", &known), Err(Unsure::EpisodeTitle));
+        assert_eq!(langs("[Grp] Show - 02 [1080p]", &known), Ok(vec!["Japanese"]), "no language word, no doubt");
+        // The library does not have that many episodes: one more may be out, with any title.
+        assert_eq!(langs("[Grp] Show - 04 [1080p][German]", &known), Err(Unsure::EpisodeTitles));
+        // A special's title counts as well, though not for the number of episodes.
+        assert_eq!(
+            langs("[Grp] Show - 02 [1080p][German]", &titles(["Pilot", "The Storm", "Home"])),
+            Err(Unsure::EpisodeTitle)
+        );
+        // A season and episode name one title.
+        assert_eq!(
+            langs("Show.S01E01.German.1080p.WEB.h264-GRP", &titles(["Pilot", "The Storm", "Home"])),
+            Ok(vec!["German"])
+        );
+        assert_eq!(langs("Show.S01E09.German.1080p.WEB.h264-GRP", &known), Err(Unsure::EpisodeTitles));
+        // One more title is seen at once.
+        known.insert(2, 2, "The German Doctor".to_owned());
+        assert_eq!(langs("[Grp] Show - 02 [1080p][German]", &known), Err(Unsure::EpisodeTitle));
     }
 
     #[test]

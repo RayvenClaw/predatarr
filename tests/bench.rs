@@ -334,7 +334,7 @@ fn release_filter_judges_a_page_within_budget() {
                 attrs: &[],
                 torrent: true,
                 media: None,
-                episode_title: None,
+                episode_titles: None,
                 multi: None,
             });
             let release = Release { title, size: 4_000_000_000, parsed: &parsed, facts: &facts };

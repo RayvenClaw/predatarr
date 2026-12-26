@@ -6,7 +6,7 @@
 
 use predatarr::arr::ArrKind;
 use predatarr::arr::models::CustomFormat;
-use predatarr::filter::facts::{self, Facts, Source};
+use predatarr::filter::facts::{self, EpisodeTitles, Facts, Source};
 use predatarr::filter::formats::{Formats, Release};
 use predatarr::filter::language::{self, Lang, MediaFacts};
 use predatarr::filter::quality;
@@ -70,11 +70,13 @@ fn gather(
     media: Option<&MediaFacts>,
     episode_titles: &[String],
 ) -> Facts {
-    let numbers = facts::episodes(title).map(|e| e.numbers).unwrap_or_default();
     // The probe recorded the matched episodes' titles in the order of their numbers.
-    let lookup =
-        |_: u32, e: u32| numbers.iter().position(|n| *n == e).and_then(|i| episode_titles.get(i)).map(String::as_str);
-    let lookup: &facts::EpisodeTitle<'_> = &lookup;
+    let mut titles = EpisodeTitles::default();
+    if let Some(e) = facts::episodes(title) {
+        for (n, t) in e.numbers.iter().zip(episode_titles) {
+            titles.insert(e.season.unwrap_or(1), *n, t.clone());
+        }
+    }
     facts::gather(
         &Source {
             kind,
@@ -83,7 +85,7 @@ fn gather(
             attrs: feed.attrs,
             torrent: feed.torrent,
             media,
-            episode_title: media.map(|_| lookup),
+            episode_titles: media.map(|_| &titles),
             multi: Some(feed.multi),
         },
         facts::Needs::ALL,

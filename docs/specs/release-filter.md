@@ -346,7 +346,8 @@ corpus (§11). Each fact is the *arr's value or *unknown*.
    when all agree. Language words of an episode title (Sonarr) or of the movie's name repeated after the
    year (Radarr) are dropped by the *arr: when such a name names a language the title also names, the
    answer is *unknown*; Sonarr needs the episode titles for that, so a title that names a language and
-   whose episodes are not known is *unknown*.
+   whose episodes are not known is *unknown*. An absolute number may mean any episode: there every title
+   of the series that names a language counts, provided the library has that many episodes.
 4. No language, or only `Unknown`: the item's original language (needs the item).
 5. `Original` in the list (German `DL`, `ORIGINAL`): replaced by the original language, or by `Unknown`
    when that is already in the list.

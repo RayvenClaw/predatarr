@@ -357,7 +357,7 @@ impl Formats {
         let relevant = |k: &str| {
             ["language", "downloadvolumefactor", "uploadvolumefactor", "tag"].iter().any(|n| k.eq_ignore_ascii_case(n))
         };
-        let episodes = (self.needs.languages && s.kind == ArrKind::Sonarr && s.episode_title.is_some())
+        let episodes = (self.needs.languages && s.kind == ArrKind::Sonarr && s.episode_titles.is_some())
             .then(|| facts::episodes(s.title))
             .flatten();
         let key = FactsKey {
