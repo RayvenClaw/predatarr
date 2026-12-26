@@ -282,7 +282,6 @@ fn release_filter_judges_a_page_within_budget() {
     use predatarr::filter::facts::Source;
     use predatarr::filter::formats::{Formats, Release};
     use predatarr::filter::judge::{self, Subject};
-    use predatarr::filter::quality;
 
     let corpus: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/filter-corpus.json")).unwrap(),
@@ -325,9 +324,8 @@ fn release_filter_judges_a_page_within_budget() {
     let page = |engine: &Formats, subject: &Subject<'_>| {
         let t = Instant::now();
         for title in &titles {
-            let parsed = quality::parse(title, ArrKind::Radarr);
-            // The facts are part of the per-release cost, as in the proxy (no library item here).
-            let facts = engine.facts(&Source {
+            // As the proxy does it (no library item here).
+            let (parsed, facts) = engine.read(&Source {
                 kind: ArrKind::Radarr,
                 version: None,
                 title,

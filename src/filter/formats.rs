@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -10,10 +11,10 @@ use crate::arr::ArrKind;
 use crate::arr::models::{CustomFormat, QualityProfile, Specification};
 use crate::rules::Tri;
 
-use super::facts::{self, Facts, Needs, Source};
+use super::facts::{self, Episodes, Facts, Needs, Source};
 use super::language::{self, Lang, MediaFacts, ORIGINAL, UNKNOWN};
 pub use super::pattern::{MAX_PATTERN, Pattern};
-use super::quality::Parsed;
+use super::quality::{self, Parsed};
 use super::title;
 
 /// Most specifications compiled per instance; the rest are unknown.
@@ -21,10 +22,35 @@ pub const MAX_SPECS: usize = 2000;
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 /// Sizes this close to a size limit are unknown (rounding in the *arr is not ours).
 const SIZE_SLACK: f64 = 1024.0 * 1024.0;
-/// Each format with its match, in the order of the instance's formats.
+/// Each format with its match, by id.
 pub type Matches = Arc<[(i64, Tri)]>;
-/// Titles whose results are remembered per instance; the memo is emptied when full.
+/// Results remembered per instance and [`Memo`].
 const MEMO_MAX: usize = 20_000;
+
+/// Results by what they were made from. Emptied when full.
+struct Memo<K, V>(Mutex<HashMap<K, V>>);
+
+impl<K, V> Default for Memo<K, V> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> Memo<K, V> {
+    /// The lock is not held while `make` runs.
+    fn get(&self, key: K, make: impl FnOnce() -> V) -> V {
+        if let Some(hit) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return hit.clone();
+        }
+        let made = make();
+        let mut memo = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if memo.len() >= MEMO_MAX {
+            memo.clear();
+        }
+        memo.insert(key, made.clone());
+        made
+    }
+}
 
 enum Check {
     Title(Pattern),
@@ -105,12 +131,21 @@ pub struct Formats {
     /// Names of formats with a pattern that did not compile.
     pub broken: Vec<String>,
     blown: AtomicU64,
-    memo: Mutex<HashMap<(String, u64, Facts), Matches>>,
-    /// The unknown conditions of each unknown format, for the diagnostics; remembered like `memo`.
-    doubts_memo: Mutex<HashMap<(String, u64, Facts), Doubts>>,
     /// The release facts the conditions read.
     pub needs: Needs,
-    facts_memo: Mutex<HashMap<FactsKey, Facts>>,
+    // RSS polls and cache hits bring the same releases again and again.
+    names: Memo<String, Arc<Name>>,
+    facts: Memo<FactsKey, Facts>,
+    matches: Memo<(String, u64, Facts), Matches>,
+    /// The unknown conditions of each unknown format, for the diagnostics.
+    doubts: Memo<(String, u64, Facts), Doubts>,
+}
+
+/// What a release's name says by itself.
+struct Name {
+    parsed: Parsed,
+    /// Sonarr's, when the facts need them.
+    episodes: Option<Episodes>,
 }
 
 /// Everything the facts of a release depend on.
@@ -136,10 +171,11 @@ impl Formats {
             unsupported: Vec::new(),
             broken: Vec::new(),
             blown: AtomicU64::new(0),
-            memo: Mutex::default(),
-            doubts_memo: Mutex::default(),
             needs: Needs::default(),
-            facts_memo: Mutex::default(),
+            names: Memo::default(),
+            facts: Memo::default(),
+            matches: Memo::default(),
+            doubts: Memo::default(),
         };
         let mut budget = MAX_SPECS;
         for cf in formats {
@@ -221,6 +257,7 @@ impl Formats {
             }
             out.formats.push(Format { id: cf.id, groups: groups.into_iter().map(|(_, g)| g).collect() });
         }
+        out.formats.sort_by_key(|f| f.id);
         out
     }
 
@@ -306,49 +343,33 @@ impl Formats {
         if s.negate { not(raw) } else { raw }
     }
 
-    /// Every format with its match: `Pass`, `Fail` or `Unknown`. Remembered per title, size and facts:
-    /// RSS polls and cache hits bring the same releases again and again.
+    /// Every format with its match: `Pass`, `Fail` or `Unknown`.
     pub fn evaluate(&self, r: &Release<'_>) -> Matches {
-        let key = (r.title.to_owned(), r.size, r.facts.clone());
-        if let Some(hit) = self.memo.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            return hit.clone();
-        }
-        let seen = self.seen(r);
-        let out: Matches = self.formats.iter().map(|f| (f.id, self.format(f, r, &seen))).collect();
-        let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
-        if memo.len() >= MEMO_MAX {
-            memo.clear();
-        }
-        memo.insert(key, out.clone());
-        out
+        self.matches.get((r.title.to_owned(), r.size, r.facts.clone()), || {
+            let seen = self.seen(r);
+            self.formats.iter().map(|f| (f.id, self.format(f, r, &seen))).collect()
+        })
     }
 
-    /// The facts of a release (spec §6.5) that these conditions read, remembered like the matches.
-    pub fn facts(&self, s: &Source<'_>) -> Facts {
+    /// The quality, revision and group of a release, and the facts (spec §6.5) that these conditions read.
+    pub fn read(&self, s: &Source<'_>) -> (Parsed, Facts) {
+        let wants_episodes = self.needs.languages && s.kind == ArrKind::Sonarr;
+        let name = self.names.get(s.title.to_owned(), || {
+            let episodes = wants_episodes.then(|| facts::episodes_since(s.title, s.version)).flatten();
+            Arc::new(Name { parsed: quality::parse_since(s.title, s.kind, s.version), episodes })
+        });
         let relevant = |k: &str| {
             ["language", "downloadvolumefactor", "uploadvolumefactor", "tag"].iter().any(|n| k.eq_ignore_ascii_case(n))
         };
-        let episodes = (self.needs.languages && s.kind == ArrKind::Sonarr && s.episode_titles.is_some())
-            .then(|| facts::episodes_since(s.title, s.version))
-            .flatten();
         let key = FactsKey {
             title: s.title.to_owned(),
             torrent: s.torrent,
             attrs: s.attrs.iter().filter(|(k, _)| relevant(k)).cloned().collect(),
             media: s.media.cloned(),
-            episode_titles: facts::episode_titles(s, episodes.as_ref()),
+            episode_titles: facts::episode_titles(s, name.episodes.as_ref()),
             multi: s.multi.map(<[Lang]>::to_vec),
         };
-        if let Some(hit) = self.facts_memo.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            return hit.clone();
-        }
-        let out = facts::gather(s, self.needs);
-        let mut memo = self.facts_memo.lock().unwrap_or_else(|e| e.into_inner());
-        if memo.len() >= MEMO_MAX {
-            memo.clear();
-        }
-        memo.insert(key, out.clone());
-        out
+        (name.parsed.clone(), self.facts.get(key, || facts::gather(s, self.needs)))
     }
 
     fn format(&self, f: &Format, r: &Release<'_>, seen: &Seen<'_>) -> Tri {
@@ -393,12 +414,12 @@ pub struct SpecDoubt {
 impl Formats {
     /// For every format that is unknown for `r`, the conditions that made it so: those that
     /// answered unknown in a group that answered unknown. Off the judging path (only unsure
-    /// releases are asked about), remembered like the matches.
+    /// releases are asked about).
     pub fn doubts(&self, r: &Release<'_>) -> Doubts {
-        let key = (r.title.to_owned(), r.size, r.facts.clone());
-        if let Some(hit) = self.doubts_memo.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            return hit.clone();
-        }
+        self.doubts.get((r.title.to_owned(), r.size, r.facts.clone()), || self.doubts_of(r))
+    }
+
+    fn doubts_of(&self, r: &Release<'_>) -> Doubts {
         let seen = &self.seen(r);
         let mut out = Vec::new();
         for f in &self.formats {
@@ -420,13 +441,7 @@ impl Formats {
             }
             out.push((f.id, specs));
         }
-        let out: Doubts = out.into();
-        let mut memo = self.doubts_memo.lock().unwrap_or_else(|e| e.into_inner());
-        if memo.len() >= MEMO_MAX {
-            memo.clear();
-        }
-        memo.insert(key, out.clone());
-        out
+        out.into()
     }
 
     /// Why a condition that answered unknown did.
@@ -474,7 +489,7 @@ fn not(t: Tri) -> Tri {
 }
 
 /// The score interval of a release under `profile` (spec §6.3): formats not in the profile, or
-/// scored 0, count nothing.
+/// scored 0, count nothing. `matches` are sorted by id, as [`Formats::evaluate`] gives them.
 pub fn score(profile: &QualityProfile, matches: &[(i64, Tri)]) -> (i64, i64) {
     let mut low = 0i64;
     let mut high = 0i64;
@@ -482,7 +497,7 @@ pub fn score(profile: &QualityProfile, matches: &[(i64, Tri)]) -> (i64, i64) {
         if item.score == 0 {
             continue;
         }
-        match matches.iter().find(|(id, _)| *id == item.format).map(|(_, t)| *t) {
+        match matches.binary_search_by_key(&item.format, |(id, _)| *id).ok().map(|at| matches[at].1) {
             Some(Tri::Pass) => {
                 low = low.saturating_add(item.score);
                 high = high.saturating_add(item.score);
@@ -805,6 +820,66 @@ mod tests {
         let easy = Release { title: "aab", size: 0, parsed: &parsed, facts: &facts };
         assert_eq!(f.evaluate(&easy)[0].1, Tri::Unknown);
         assert_eq!(f.blown(), 1);
+    }
+
+    #[test]
+    fn what_is_remembered_belongs_to_the_release_asked_about() {
+        let f = Formats::build(
+            ArrKind::Sonarr,
+            &[cf(1, serde_json::json!([spec("LanguageSpecification", 4.into(), false, false)]))],
+        );
+        let korean = MediaFacts { title: "Show".into(), year: None, original: Some("Korean") };
+        let feed = [("language".to_owned(), "French".to_owned())];
+        let titles = ["Show.S01E05.German.1080p.WEB.h264-GRP", "Show.S01E05.1080p.BluRay.x264-OTHER", "Show.S01.720p"];
+        let named = |name: &str| {
+            let mut t = facts::EpisodeTitles::default();
+            t.insert(1, 5, name.to_owned());
+            t
+        };
+        let episodes = [named("Pilot"), named("The German Doctor")];
+        // Twice: the second time everything is known.
+        for _ in 0..2 {
+            for title in titles {
+                for media in [None, Some(&korean)] {
+                    for attrs in [&[][..], &feed] {
+                        for named in &episodes {
+                            let s = Source {
+                                kind: ArrKind::Sonarr,
+                                version: None,
+                                title,
+                                attrs,
+                                torrent: true,
+                                media,
+                                episode_titles: Some(named),
+                                multi: None,
+                            };
+                            let fresh = (quality::parse(title, ArrKind::Sonarr), facts::gather(&s, f.needs));
+                            assert_eq!(f.read(&s), fresh, "{title} {attrs:?} {named:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_score_finds_its_formats_in_any_order() {
+        let group = |id: i64, name: &str| {
+            cf(id, serde_json::json!([spec("ReleaseGroupSpecification", name.into(), false, false)]))
+        };
+        let f = Formats::build(ArrKind::Radarr, &[group(9, "^GRP$"), group(2, "^NOPE$"), group(5, "GR")]);
+        let title = "Movie.2020.1080p.BluRay.x264-GRP";
+        let parsed = quality::parse(title, ArrKind::Radarr);
+        let matches = f.evaluate(&Release { title, size: 0, parsed: &parsed, facts: &Facts::default() });
+        assert_eq!(*matches, [(2, Tri::Fail), (5, Tri::Pass), (9, Tri::Pass)]);
+        let profile: QualityProfile = serde_json::from_value(serde_json::json!({
+            "id": 1, "formatItems": [
+                { "format": 5, "score": 1 }, { "format": 9, "score": 10 }, { "format": 2, "score": 100 },
+                { "format": 7, "score": 1000 }
+            ]
+        }))
+        .unwrap();
+        assert_eq!(score(&profile, &matches), (11, 11));
     }
 
     #[test]

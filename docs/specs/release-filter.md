@@ -478,18 +478,18 @@ mirrors all three, so a running server's judgements can be checked against the r
 
 ## 10. Performance
 
-| Measure | Budget | Measured 2026-10-25 (`tests/bench.rs`, release build, host load ≈ 9 on 6 cores) |
+| Measure | Budget | Measured 2026-12-26 (`tests/bench.rs`, release build) |
 |---|---|---|
-| Parse and judge 100 releases never seen before, 46 scored formats (the corpus formats twice), 1 or 6 profiles | p99 < 10 ms | 4.8–5.4 ms, one outlier run 21 ms before the warm-up page was added |
-| The same 100 releases again (RSS polls, cache hits) | p99 < 2 ms | 0.4–0.8 ms |
-| Engine build (compile all patterns) | < 200 ms, off the request path | 11–19 ms |
+| Read and judge 100 releases never seen before, 46 scored formats (the corpus formats twice), 1 or 6 profiles | p99 < 10 ms | 4.8–5.8 ms |
+| The same 100 releases again (RSS polls, cache hits) | p99 < 2 ms | 0.2 ms with 1 profile, 0.55–0.8 ms with 6 |
+| Engine build (compile all patterns) | < 200 ms, off the request path | 10–11 ms |
 
-The first draft's 2 ms budget for a cold page was missed: Radarr's title formats run twice per release
-(full and name-blanked title, §6.2) and patterns with lookarounds go through fancy-regex's backtracking
-VM, about 50 µs per release for 46 formats. Two measures keep it off the common path: the results of
-each `(title, size)` are remembered per instance (up to 20 000 titles, emptied when full, rebuilt with
-the engine), and a group stops at its first failing required or first passing optional specification.
-A cold page only comes with an indexer call, which takes hundreds of milliseconds anyway.
+The first draft's 2 ms budget for a cold page was missed: patterns with lookarounds go through
+fancy-regex's backtracking VM, about 50 µs per release for 46 formats. Two measures keep that off the
+common path: what a name says, its facts and its matches are remembered per instance (up to 20 000 each,
+emptied when full, rebuilt with the engine), and a group stops at its first failing required or first
+passing optional specification. Reading a name costs 4–7 µs, its facts 9–14 µs. A cold page only comes
+with an indexer call, which takes hundreds of milliseconds anyway.
 
 ## 11. Tests (all in containers)
 

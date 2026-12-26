@@ -496,8 +496,7 @@ impl Inst {
         title: &str,
         attrs: &[(String, String)],
     ) -> (quality::Parsed, Facts) {
-        let parsed = quality::parse_since(title, self.kind, self.version);
-        let facts = self.formats.facts(&Source {
+        self.formats.read(&Source {
             kind: self.kind,
             version: self.version,
             title,
@@ -506,8 +505,7 @@ impl Inst {
             media: item.map(|i| i.media),
             episode_titles: item.and_then(|i| i.titles),
             multi,
-        });
-        (parsed, facts)
+        })
     }
 
     /// One release judged as `apply` would judge it in an answer to `query` from `indexer_id`
