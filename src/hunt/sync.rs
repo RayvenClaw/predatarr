@@ -608,6 +608,7 @@ pub(crate) fn series_records(
     episodes
         .into_iter()
         .map(|ep| {
+            let search_numbers = ep.search_numbers(&s.alternate_titles);
             let media = (ep.has_file && ep.episode_file_id > 0).then(|| files.get(&ep.episode_file_id)).flatten();
             let file = media.map(|mf| {
                 let mut ev = mf.evidence();
@@ -627,6 +628,7 @@ pub(crate) fn series_records(
                 season: Some(ep.season_number),
                 episode: Some(ep.episode_number),
                 absolute_episode: ep.absolute_episode_number.filter(|n| (1..=100_000).contains(n)),
+                search_numbers,
                 title: s.title.clone(),
                 episode_title: ep.title,
                 year: s.year,

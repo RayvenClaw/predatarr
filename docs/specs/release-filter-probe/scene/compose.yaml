@@ -1,0 +1,20 @@
+# Disposable stack for docs/specs/release-filter.md §13 P17. Run via probe.sh. No container has internet.
+name: predatarr-scene-probe
+networks:
+  probe: { internal: true }
+services:
+  mock:
+    build: { context: ../../indexer-proxy-probe, dockerfile: mock.Dockerfile }
+    image: predatarr-probe-mock:local
+    networks: [probe]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:uid=65532,gid=65532"]
+  sonarr:
+    image: linuxserver/sonarr:version-4.0.20.3014@sha256:44b06045a98bc1f237b9ffefc4b28dab64cb29305e4a2a94875ae93b5224e4cc
+    networks: [probe]
+    environment: { PUID: "1000", PGID: "1000", TZ: Etc/UTC }
+    volumes: ["cfg-sonarr:/config"]
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://localhost:8989/ping"], interval: 3s, retries: 60 }
+volumes: { cfg-sonarr: {} }

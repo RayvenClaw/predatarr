@@ -444,6 +444,9 @@ pub struct AlternateTitle {
     /// Sonarr: the season releases under this title number themselves as; absent or -1 for any.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub scene_season_number: Option<i64>,
+    /// Sonarr: whose numbering the title's releases follow (`tvdb`, `unknown:tvdb`); else the scene's.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub scene_origin: Option<String>,
 }
 
 impl AlternateTitle {
@@ -561,6 +564,11 @@ pub struct Episode {
     /// The episode's number across the whole series, which anime searches and releases use.
     #[serde(default)]
     pub absolute_episode_number: Option<i64>,
+    /// The season and episode the scene gives it, where that differs from TVDB for the series.
+    #[serde(default, deserialize_with = "lenient")]
+    pub scene_season_number: Option<i64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub scene_episode_number: Option<i64>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -574,6 +582,30 @@ pub struct Episode {
 }
 
 impl Episode {
+    /// Every season and episode Sonarr may search this episode by, in a series with these alternate
+    /// titles; empty when that is its own number alone. This follows Sonarr's `GetSceneEpisodeMappings`
+    /// (docs/specs/release-filter.md §13 P17). Sonarr leaves out the first number when an alternate
+    /// title of the series' own name replaces it, which its API does not tell for sure: it stays here.
+    pub fn search_numbers(&self, alternates: &[AlternateTitle]) -> Vec<(i64, i64)> {
+        let own = (self.season_number, self.episode_number);
+        let scene = (self.scene_season_number.unwrap_or(own.0), self.scene_episode_number.unwrap_or(own.1));
+        let mut out = vec![scene];
+        for a in alternates {
+            let tvdb = matches!(a.scene_origin.as_deref(), Some("tvdb" | "unknown:tvdb"));
+            let (season, episode) = if tvdb { own } else { scene };
+            let named = a.season_number.filter(|n| *n >= 0);
+            let asked = match a.scene_season_number.filter(|n| *n >= 0) {
+                Some(release) if named.unwrap_or(release) == season => (release, episode),
+                None if named.is_none_or(|n| n == own.0) => (season, episode),
+                _ => continue,
+            };
+            if !out.contains(&asked) {
+                out.push(asked);
+            }
+        }
+        if out == [own] { Vec::new() } else { out }
+    }
+
     pub fn valid(&self) -> bool {
         self.id > 0
             && self.series_id > 0
@@ -1369,6 +1401,34 @@ mod tests {
         assert_eq!(p.place("WEBDL-1080p"), Some((1, true)));
         assert_eq!(p.place("Bluray-1080p"), Some((2, true)));
         assert_eq!(p.place("Remux-1080p"), None);
+    }
+
+    /// The numbers a real Sonarr asked an indexer for (docs/specs/release-filter-probe/scene).
+    #[test]
+    fn an_episode_is_searched_by_the_numbers_sonarr_asks_for() {
+        let asked = |season: i64, episode: i64, scene: Option<(i64, i64)>, alternates: serde_json::Value| {
+            let e: Episode = serde_json::from_value(serde_json::json!({
+                "id": 1, "seriesId": 1, "seasonNumber": season, "episodeNumber": episode,
+                "sceneSeasonNumber": scene.map(|s| s.0), "sceneEpisodeNumber": scene.map(|s| s.1),
+            }))
+            .unwrap();
+            e.search_numbers(&serde_json::from_value::<Vec<AlternateTitle>>(alternates).unwrap())
+        };
+        let alt = |season: i64, scene: i64, origin: Option<&str>| serde_json::json!([{ "title": "Show", "seasonNumber": season, "sceneSeasonNumber": scene, "sceneOrigin": origin }]);
+        let none = serde_json::json!([]);
+        assert_eq!(asked(1, 3, None, none.clone()), [], "its own number alone");
+        assert_eq!(asked(1, 1, Some((1, 1)), none.clone()), [], "the scene agrees");
+        assert_eq!(asked(1, 3, Some((2, 1)), none), [(2, 1)]);
+        // An alternate title whose releases count season 2 as 5; it says nothing about season 1.
+        assert_eq!(asked(2, 1, None, alt(2, 5, None)), [(2, 1), (5, 1)]);
+        assert_eq!(asked(1, 1, None, alt(2, 5, None)), []);
+        // Beside scene numbers, the title's season is the scene's, or TVDB's when its origin says so.
+        assert_eq!(asked(2, 1, Some((3, 1)), alt(3, 7, None)), [(3, 1), (7, 1)]);
+        assert_eq!(asked(2, 4, Some((3, 1)), alt(2, 7, Some("tvdb"))), [(3, 1), (7, 4)]);
+        assert_eq!(asked(1, 3, Some((2, 1)), alt(2, 7, Some("tvdb"))), [(2, 1)]);
+        // A title for the whole series changes nothing, unless it follows TVDB beside scene numbers.
+        assert_eq!(asked(1, 3, None, alt(-1, -1, None)), []);
+        assert_eq!(asked(1, 3, Some((2, 1)), alt(-1, -1, Some("tvdb"))), [(2, 1), (1, 3)]);
     }
 
     #[test]

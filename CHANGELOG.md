@@ -21,6 +21,10 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- For a series the scene numbers otherwise than TVDB, the release filter compared the releases of a search
+  with the file of another episode and could remove a wanted one. It now knows the numbers Sonarr searches
+  each episode by. Every Sonarr is synced in full once after the update to read them
+  ([spec §3.1](docs/specs/release-filter.md)).
 - The release filter was sure of a wrong quality for some names and could remove releases Radarr or Sonarr
   would have taken, among them `BDLight`, `HDTVRip`, Blu-rays with `XviD` in the name and German discs.
 - An anime episode named `[Group] Name S2 - 05` is read as that episode, no longer as the whole second

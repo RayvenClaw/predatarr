@@ -4,6 +4,7 @@
 use crate::common;
 
 use axum::http::StatusCode;
+use common::arr;
 use common::indexer::*;
 use common::*;
 use predatarr::db::library::{self as lib_db, CacheRow};
@@ -853,4 +854,88 @@ async fn items_a_preferred_proper_holds_back_are_counted_for_the_instance() {
     proper_file(&s, Some("doNotPrefer")).await;
     let free = s.app.send(get(&preflight).cookie(&s.cookie)).await;
     assert_eq!((&free.body["held_by_revision"], warned(&free)), (&json!(0), false), "{}", free.raw);
+}
+
+/// The scene counts TVDB's two seasons of this series as three, and Sonarr searches by the scene's
+/// numbers (docs/specs/release-filter-probe/scene): `season=2&ep=1` is TVDB's S01E03, which has no
+/// file, and not S02E01, which has a better one than the release.
+#[tokio::test]
+async fn a_search_by_scene_numbers_is_compared_with_the_file_of_its_own_episode() {
+    let s = setup().await;
+    let db = &s.app.state.db;
+    let sonarr = MockServer::start().await;
+    let get_json = |p: &str, body: serde_json::Value| {
+        Mock::given(method("GET"))
+            .and(path(p.to_owned()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .with_priority(1)
+    };
+    let episode = |id: i64, own: (i64, i64), scene: (i64, i64), file: i64| {
+        json!({ "id": id, "seriesId": 1, "seasonNumber": own.0, "episodeNumber": own.1, "sceneSeasonNumber": scene.0,
+                "sceneEpisodeNumber": scene.1, "title": "Part", "airDateUtc": "2020-01-01T00:00:00Z", "monitored": true,
+                "hasFile": file > 0, "episodeFileId": file })
+    };
+    get_json(
+        "/api/v3/series",
+        json!([{ "id": 1, "title": "Splitshow", "tvdbId": 900002, "monitored": true, "qualityProfileId": 1,
+                 "useSceneNumbering": true, "alternateTitles": [] }]),
+    )
+    .mount(&sonarr)
+    .await;
+    get_json(
+        "/api/v3/episode",
+        json!([
+            episode(11, (1, 1), (1, 1), 0),
+            episode(12, (1, 2), (1, 2), 0),
+            episode(13, (1, 3), (2, 1), 0),
+            episode(21, (2, 1), (3, 1), 501)
+        ]),
+    )
+    .mount(&sonarr)
+    .await;
+    get_json(
+        "/api/v3/episodefile",
+        json!([{ "id": 501, "seriesId": 1, "seasonNumber": 2, "relativePath": "S02E01.mkv", "size": 500,
+                 "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
+                 "customFormatScore": 0, "qualityCutoffNotMet": true, "mediaInfo": { "audioLanguages": "eng" } }]),
+    )
+    .mount(&sonarr)
+    .await;
+    get_json("/api/v3/filesystem", json!({ "files": [] })).mount(&sonarr).await;
+    get_json("/api/v3/qualityprofile", profiles()).mount(&sonarr).await;
+    get_json("/api/v3/customformat", formats()).mount(&sonarr).await;
+    arr::meta(&sonarr, "sonarr").await;
+    sqlx::query("UPDATE instance SET kind = 'sonarr', base_url = ? WHERE id = ?")
+        .bind(sonarr.uri())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    let inst = lib_db::get_instance(db, s.instance).await.unwrap().unwrap();
+    s.app.state.hunt.sync_now(&inst).await.unwrap();
+    set_mode(&s, FilterMode::On, true).await;
+
+    let h = s.upstream.uri();
+    for (season, name) in
+        [("2", "Splitshow.S02E01.1080p.WEB-DL.x264-GRP"), ("3", "Splitshow.S03E01.1080p.WEB-DL.x264-GRP")]
+    {
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "tvsearch"))
+            .and(query_param("season", season))
+            .respond_with(feed(&[rel(&h, name, name).replace("2040", "5040")]))
+            .with_priority(1)
+            .mount(&s.upstream)
+            .await;
+    }
+    let search = |season: i64| {
+        format!("t=tvsearch&cat=5000,5040&extended=1&offset=0&limit=100&tvdbid=900002&season={season}&ep=1")
+    };
+    assert_eq!(titles_of(&s.api(&search(2)).await), ["Splitshow.S02E01.1080p.WEB-DL.x264-GRP"], "S01E03 has no file");
+    assert!(titles_of(&s.api(&search(3)).await).is_empty(), "S02E01 has a better one");
+
+    // Without the numbers the search would be taken for TVDB's S02E01, and the wanted release removed.
+    sqlx::query("UPDATE item SET search_numbers = NULL").execute(db).await.unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+    assert!(titles_of(&s.api(&search(2)).await).is_empty());
 }
