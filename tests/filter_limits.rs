@@ -1,5 +1,5 @@
 //! Sizes and release profiles against what every supported version of Radarr and Sonarr answered
-//! (docs/specs/release-filter.md §4.4, §4.5, §13 P17, P18). Recorded by
+//! (docs/specs/release-filter.md §4.4, §4.5, §13 P19, P20). Recorded by
 //! `docs/specs/release-filter-probe/limits/probe.sh` into `tests/fixtures/filter-limits.json`.
 //!
 //! predatarr may answer "unknown" anywhere; wherever it answers for sure, it must agree.

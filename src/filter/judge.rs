@@ -58,6 +58,9 @@ pub struct FileFacts {
     pub cf_score: i64,
     pub cutoff_not_met: bool,
     pub revision: FileRevision,
+    /// `MediaManagement::prefers_revisions` of the file's *arr; `None`: not known.
+    #[serde(skip)]
+    pub prefers_revisions: Option<bool>,
 }
 
 /// Where an item's file stands against a first release of its own quality, as the *arr's upgrade
@@ -89,6 +92,7 @@ impl FileFacts {
             cf_score: e.cf_score,
             cutoff_not_met: e.cutoff_not_met,
             revision,
+            prefers_revisions,
         })
     }
 }
@@ -132,8 +136,8 @@ pub enum UpgradeDoubt {
     ReleaseQuality,
     /// The file's quality is not in the profile.
     FileQuality,
-    /// Equal quality and a PROPER/REPACK/v2: maybe the *arr's revision upgrade. Or the file is
-    /// one, and whether the *arr prefers revisions is not known.
+    /// Equal quality and a PROPER/REPACK/v2: maybe the *arr's revision upgrade, which it takes even
+    /// at the cutoff. Or the file is one, and whether the *arr prefers revisions is not known.
     Revision,
     /// Equal quality, and the score interval straddles the file's score + the minimum step.
     Score,
@@ -212,13 +216,16 @@ fn not_an_upgrade(
     if !p.upgrade_allowed {
         return Ok(true);
     }
-    if !file.cutoff_not_met && file.cf_score >= p.cutoff_format_score {
+    // At the cutoff only a higher revision of the file's own quality is still taken, and only by an
+    // *arr that prefers revisions (spec §13 P17).
+    let cutoff_met = !file.cutoff_not_met && file.cf_score >= p.cutoff_format_score;
+    if cutoff_met && (!revised || file.prefers_revisions == Some(false)) {
         return Ok(true);
     }
     let release = release_rank.ok_or(UpgradeDoubt::ReleaseQuality)?;
     let (current, _) = rank(p, &file.quality).ok_or(UpgradeDoubt::FileQuality)?;
     if release != current {
-        return Ok(release < current);
+        return Ok(cutoff_met || release < current);
     }
     if revised {
         return Err(UpgradeDoubt::Revision);
@@ -461,6 +468,54 @@ mod tests {
         let first = FileFacts::of(&evidence("Bluray-1080p", 0, true), Some(true)).unwrap();
         assert_eq!(first.revision, FileRevision::First);
         assert_eq!(verdict(&ps, Some(&first), better), Verdict::Keep { unsure: false });
+    }
+
+    #[test]
+    fn a_revision_may_replace_a_file_at_its_cutoff() {
+        // Probed (spec §13 P17): at the cutoff Radarr and Sonarr still take a PROPER or REPACK of the
+        // file's own quality, whatever it scores, unless "Propers and Repacks" is "Do not Prefer".
+        let p = profile(1);
+        let ps = [&p];
+        let facts = |revised, prefers| {
+            FileFacts::of(&FileEvidence { revised, ..evidence("Bluray-1080p", 120, false) }, prefers).unwrap()
+        };
+        let kept = Verdict::Keep { unsure: true };
+        let gone = Verdict::Remove { rule: Rule::NotAnUpgrade, profile: 1 };
+        // (the file is a revision itself, what the *arr prefers, what becomes of a PROPER); beside a
+        // PROPER file the *arr takes only a higher one (REAL), which the filter does not tell apart.
+        let table = [
+            (false, Some(true), kept),
+            (false, None, kept),
+            (false, Some(false), gone),
+            (true, Some(true), kept),
+            (true, None, kept),
+            (true, Some(false), gone),
+        ];
+        for (revised, prefers, want) in table {
+            let met = facts(revised, prefers);
+            for tag in ["PROPER", "REPACK", "REAL.PROPER"] {
+                let title = format!("Movie.2020.{tag}.1080p.BluRay.x264-GRP");
+                assert_eq!(verdict(&ps, Some(&met), &title), want, "{tag} {revised} {prefers:?}");
+            }
+            // Everything else stays refused: a first release however it scores, and a revision of a
+            // better or a lower quality.
+            for title in [
+                "Movie.2020.1080p.BluRay.x265-GRP",
+                "Movie.2020.1080p.Remux.AVC-GRP",
+                "Movie.2020.PROPER.1080p.Remux.AVC-GRP",
+                "Movie.2020.PROPER.1080p.WEB-DL.x264-GRP",
+            ] {
+                assert_eq!(verdict(&ps, Some(&met), title), gone, "{title} {revised} {prefers:?}");
+            }
+        }
+        // A revision whose quality predatarr cannot read may be of the file's.
+        let met = facts(false, Some(true));
+        assert_eq!(verdict(&ps, Some(&met), "Movie.2020.PROPER.1080p.x264-GRP"), kept);
+        assert_eq!(verdict(&ps, Some(&met), "Movie.2020.1080p.x264-GRP"), gone);
+        // Without upgrades in the profile nothing replaces a file.
+        let mut frozen = profile(1);
+        frozen.upgrade_allowed = false;
+        assert_eq!(verdict(&[&frozen], Some(&met), "Movie.2020.PROPER.1080p.BluRay.x264-GRP"), gone);
     }
 
     #[test]

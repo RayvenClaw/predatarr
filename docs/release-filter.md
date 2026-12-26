@@ -16,10 +16,9 @@ What it removes:
   switch, because such releases then disappear from their interactive search too).
 
 **Only when sure.** Every check answers yes, no or unknown, and only a sure "no" removes a release. What
-predatarr cannot read passes. For RSS, a release goes only when every quality profile in use rejects it.
-For RSS, the size
-limits of a quality and release profiles with tags count only when predatarr finds the movie or series by the
-release's title, which needs the instance's language titles switched on.
+predatarr cannot read passes. For RSS, a release goes only when every quality profile in use rejects it, unless
+its name surely means one item of your library (see below).
+For RSS, the size limits of a quality and release profiles with tags count only for such a release.
 Names are read by Radarr's and Sonarr's own rules. Their versions differ in places, so only what yours and
 every later one read alike counts as sure, which is checked against the real programs.
 
@@ -35,5 +34,16 @@ per day and why, and the conditions of your custom formats it cannot judge. Each
 
 Custom formats are regular expressions written for .NET. One that does not work here is reported, and one that
 takes too long is switched off until the next sync.
+
+## RSS releases that name an item
+
+One permissive profile keeps most of an RSS feed. With [language titles](language-titles.md) on, predatarr can
+judge a release that surely names one item of your library by that item's profile alone, and for a movie by its
+file too. "Surely" means the exact title Radarr or Sonarr uses, for a movie also the year, and nothing else in
+the library it could mean. Every other release is judged by all profiles as before.
+
+The setting *RSS releases that name a library item* starts at *Only record*: the Release filter page then lists what
+this would remove as well, marked as only recorded, and nothing goes. Choose *Judge by their item* when the list
+looks right.
 
 The rules in full: [specs/release-filter.md](specs/release-filter.md).

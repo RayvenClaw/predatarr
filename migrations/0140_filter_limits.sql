@@ -10,3 +10,6 @@ ALTER TABLE item ADD COLUMN runtime INTEGER CHECK (runtime IS NULL OR runtime BE
 ALTER TABLE item ADD COLUMN renumbered INTEGER NOT NULL DEFAULT 1 CHECK (renumbered IN (0, 1));
 ALTER TABLE filter_day ADD COLUMN size_limit INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE filter_day ADD COLUMN release_profile INTEGER NOT NULL DEFAULT 0;
+
+-- Read the runtimes now, not with the next daily sync.
+UPDATE checkpoint SET last_full_sync_at = NULL;

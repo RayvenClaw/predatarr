@@ -37,6 +37,7 @@ const ROUTE: Record<string, string> = {
 
 const SCOPE: Record<string, string> = {
   rss: "RSS",
+  rss_item: "RSS, by the item named",
   text_search: "Text searches",
   id_not_in_library: "Ids not in the library",
   item_without_profile: "Items without a known profile",

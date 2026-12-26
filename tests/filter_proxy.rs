@@ -4,6 +4,7 @@
 use crate::common;
 
 use axum::http::StatusCode;
+use common::arr;
 use common::indexer::*;
 use common::*;
 use predatarr::db::library::{self as lib_db, CacheRow};
@@ -418,6 +419,125 @@ async fn a_text_search_that_names_one_item_is_judged_by_that_items_profile_and_f
     assert_eq!(rules, ["quality_not_allowed", "not_an_upgrade", ""], "{d}");
 }
 
+/// How RSS releases that name an item are judged, beside the settings of
+/// [`enable_two_profiles_with_titles`].
+async fn set_rss_items(s: &Setup, mode: FilterMode, rss_items: FilterMode) {
+    let settings = InstanceSettings {
+        filter_mode: mode,
+        filter_rss_items: rss_items,
+        titles_enabled: true,
+        titles_languages: vec!["en".into()],
+        ..InstanceSettings::default()
+    };
+    sqlx::query("UPDATE instance SET settings_json = ? WHERE id = ?")
+        .bind(serde_json::to_string(&settings).unwrap())
+        .bind(s.instance)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+/// An RSS page of releases the "Any" profile takes. The first two surely name The Godfather, whose
+/// HD profile and file reject them; the others are an upgrade for it or name nothing for sure.
+const RSS_MIX: [&str; 7] = [
+    "The.Godfather.1972.720p.BluRay.x264-GRP",
+    "The.Godfather.1972.1080p.WEB-DL.DD5.1.H.264-GRP",
+    "The.Godfather.1972.1080p.BluRay.REMUX.AVC-GRP",
+    "The.Godfather.720p.BluRay.x264-GRP",
+    "The.Godfather.1972.720p.BluRay.x264-OTHERID",
+    "Unknown.Movie.2020.720p.BluRay.x264-GRP",
+    "Old.Movie.2019.1080p.BluRay.x264-GRP",
+];
+
+async fn mount_rss_mix(s: &Setup) {
+    let h = s.upstream.uri();
+    let items: Vec<String> = RSS_MIX
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let day = if i + 1 == RSS_MIX.len() { "Mon, 12" } else { "Mon, 19" };
+            let it = item(&h, &format!("i{i}"), t, &format!("{day} Oct 2026 10:00:00 +0000"));
+            // The indexer says this one is another film.
+            let id =
+                if t.ends_with("OTHERID") { r#"<torznab:attr name="tmdbid" value="999"/></item>"# } else { "</item>" };
+            it.replace("</item>", id)
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(feed(&items))
+        .with_priority(2)
+        .mount(&s.upstream)
+        .await;
+}
+
+#[tokio::test]
+async fn an_rss_release_that_surely_names_an_item_is_judged_by_that_item() {
+    let s = setup().await;
+    mount_rss_mix(&s).await;
+    enable_two_profiles_with_titles(&s).await;
+
+    // Off: every profile in use judges, and "Any" takes them all.
+    set_rss_items(&s, FilterMode::On, FilterMode::Off).await;
+    assert_eq!(titles_of(&s.api(RSS).await), RSS_MIX);
+    assert!(s.app.state.filter.recent(s.instance).is_empty());
+
+    set_rss_items(&s, FilterMode::On, FilterMode::On).await;
+    let r = s.api(RSS).await;
+    assert_eq!(titles_of(&r), &RSS_MIX[2..], "no year, another id and an unknown film stay: {}", r.raw);
+    let d = s.last_arr_request().await;
+    let rules: Vec<_> =
+        d["releases"].as_array().unwrap().iter().filter(|x| x["decision"] == "filtered").map(|x| &x["rule"]).collect();
+    assert_eq!(rules, ["quality_not_allowed", "not_an_upgrade"], "{d}");
+    let base = format!("/api/v1/instances/{}/release-filter", s.instance);
+    let diag = s.app.send(get(&format!("{base}/diagnostics")).cookie(&s.cookie)).await;
+    let scope = |name: &str| {
+        let t = &diag.body["scopes"][name];
+        (t["judged"].as_u64(), t["removed"].as_u64())
+    };
+    assert_eq!(scope("rss_item"), (Some(3), Some(2)), "{}", diag.raw);
+    assert_eq!(scope("rss"), (Some(7 + 4), Some(0)), "the first poll and the rest of this one: {}", diag.raw);
+
+    let e = s.app.send(get(&format!("{base}/explain?title={}", RSS_MIX[1])).cookie(&s.cookie)).await;
+    assert_eq!((&e.body["verdict"], &e.body["recorded"]), (&json!("remove"), &json!(false)), "{}", e.raw);
+    assert_eq!((&e.body["item"], &e.body["rule"]), (&json!("The Godfather"), &json!("not_an_upgrade")));
+    let e = s.app.send(get(&format!("{base}/explain?title={}", RSS_MIX[3])).cookie(&s.cookie)).await;
+    assert_eq!((&e.body["verdict"], e.body["profiles"].as_array().unwrap().len()), (&json!("keep"), 2), "{}", e.raw);
+}
+
+#[tokio::test]
+async fn judging_rss_by_the_item_can_be_recorded_before_it_removes_anything() {
+    assert_eq!(InstanceSettings::default().filter_rss_items, FilterMode::Log);
+    let s = setup().await;
+    mount_rss_mix(&s).await;
+    enable_two_profiles_with_titles(&s).await;
+
+    // The filter removes, but what only the item rejects is recorded: listed and marked in the
+    // request log, not counted as removed.
+    set_rss_items(&s, FilterMode::On, FilterMode::Log).await;
+    assert_eq!(titles_of(&s.api(RSS).await), RSS_MIX);
+    let (judged, removed, ..) = counters(&s).await;
+    assert_eq!((judged, removed), (7, 0));
+    let recent = s.app.state.filter.recent(s.instance);
+    let would: Vec<_> = recent.iter().rev().map(|r| (r.title.as_str(), r.rule.as_str(), r.would)).collect();
+    assert_eq!(would, [(RSS_MIX[0], "quality_not_allowed", true), (RSS_MIX[1], "not_an_upgrade", true)]);
+    let d = s.last_arr_request().await;
+    assert_eq!((d["sent"].clone(), d["filtered"].clone()), (json!(7), json!(0)));
+    let marked: Vec<_> = decisions(&d).into_iter().filter(|r| r.3.as_deref() == Some("would_filter")).collect();
+    assert_eq!(marked.len(), 2, "{d}");
+    let explain = format!("/api/v1/instances/{}/release-filter/explain?title={}", s.instance, RSS_MIX[0]);
+    let e = s.app.send(get(&explain).cookie(&s.cookie)).await;
+    assert_eq!((&e.body["verdict"], &e.body["recorded"]), (&json!("remove"), &json!(true)), "{}", e.raw);
+
+    // The whole filter only records: what it would remove is counted, and nothing goes.
+    set_rss_items(&s, FilterMode::Log, FilterMode::On).await;
+    assert_eq!(titles_of(&s.api(RSS).await), RSS_MIX);
+    let (judged, removed, ..) = counters(&s).await;
+    assert_eq!((judged, removed), (14, 2));
+}
+
 /// The HD profile asks for a German audio track: the "German" language format scores 200 against a
 /// minimum of 100. The Godfather's original language is English, so a release that names no
 /// language is English for the *arr (release-filter §6.5).
@@ -766,8 +886,20 @@ async fn an_rss_release_is_judged_by_its_own_movies_length_and_tags() {
     let limits = json!({ "sizes": [{ "quality": "WEBDL-1080p", "min": null, "max": 10.0 }], "maximum_size": 0,
                          "release_profiles": [profile(1, "never", json!([])), profile(2, "2020", json!([7]))] });
     limit(&s, limits, json!([])).await;
+    // What the item a release names would remove is only recorded at first.
+    assert_eq!(titles_of(&s.api(RSS).await), [titles[0], titles[1], titles[3]]);
+    assert_eq!(limit_counters(&s).await, (0, 1));
+    let recent = s.app.state.filter.recent(s.instance);
+    assert!(recent.iter().any(|r| r.title == titles[0] && r.rule == "size_limit" && r.would), "{recent:?}");
+
+    sqlx::query("UPDATE instance SET settings_json = json_set(settings_json, '$.filter_rss_items', 'on') WHERE id = ?")
+        .bind(s.instance)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
     assert_eq!(titles_of(&s.api(RSS).await), [titles[1], titles[3]]);
-    assert_eq!(limit_counters(&s).await, (1, 1));
+    assert_eq!(limit_counters(&s).await, (1, 2));
 }
 
 #[tokio::test]
@@ -1037,4 +1169,88 @@ async fn items_a_preferred_proper_holds_back_are_counted_for_the_instance() {
     proper_file(&s, Some("doNotPrefer")).await;
     let free = s.app.send(get(&preflight).cookie(&s.cookie)).await;
     assert_eq!((&free.body["held_by_revision"], warned(&free)), (&json!(0), false), "{}", free.raw);
+}
+
+/// The scene counts TVDB's two seasons of this series as three, and Sonarr searches by the scene's
+/// numbers (docs/specs/release-filter-probe/scene): `season=2&ep=1` is TVDB's S01E03, which has no
+/// file, and not S02E01, which has a better one than the release.
+#[tokio::test]
+async fn a_search_by_scene_numbers_is_compared_with_the_file_of_its_own_episode() {
+    let s = setup().await;
+    let db = &s.app.state.db;
+    let sonarr = MockServer::start().await;
+    let get_json = |p: &str, body: serde_json::Value| {
+        Mock::given(method("GET"))
+            .and(path(p.to_owned()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .with_priority(1)
+    };
+    let episode = |id: i64, own: (i64, i64), scene: (i64, i64), file: i64| {
+        json!({ "id": id, "seriesId": 1, "seasonNumber": own.0, "episodeNumber": own.1, "sceneSeasonNumber": scene.0,
+                "sceneEpisodeNumber": scene.1, "title": "Part", "airDateUtc": "2020-01-01T00:00:00Z", "monitored": true,
+                "hasFile": file > 0, "episodeFileId": file })
+    };
+    get_json(
+        "/api/v3/series",
+        json!([{ "id": 1, "title": "Splitshow", "tvdbId": 900002, "monitored": true, "qualityProfileId": 1,
+                 "useSceneNumbering": true, "alternateTitles": [] }]),
+    )
+    .mount(&sonarr)
+    .await;
+    get_json(
+        "/api/v3/episode",
+        json!([
+            episode(11, (1, 1), (1, 1), 0),
+            episode(12, (1, 2), (1, 2), 0),
+            episode(13, (1, 3), (2, 1), 0),
+            episode(21, (2, 1), (3, 1), 501)
+        ]),
+    )
+    .mount(&sonarr)
+    .await;
+    get_json(
+        "/api/v3/episodefile",
+        json!([{ "id": 501, "seriesId": 1, "seasonNumber": 2, "relativePath": "S02E01.mkv", "size": 500,
+                 "quality": { "quality": { "id": 7, "name": "Bluray-1080p", "source": "bluray", "resolution": 1080 } },
+                 "customFormatScore": 0, "qualityCutoffNotMet": true, "mediaInfo": { "audioLanguages": "eng" } }]),
+    )
+    .mount(&sonarr)
+    .await;
+    get_json("/api/v3/filesystem", json!({ "files": [] })).mount(&sonarr).await;
+    get_json("/api/v3/qualityprofile", profiles()).mount(&sonarr).await;
+    get_json("/api/v3/customformat", formats()).mount(&sonarr).await;
+    arr::meta(&sonarr, "sonarr").await;
+    sqlx::query("UPDATE instance SET kind = 'sonarr', base_url = ? WHERE id = ?")
+        .bind(sonarr.uri())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    let inst = lib_db::get_instance(db, s.instance).await.unwrap().unwrap();
+    s.app.state.hunt.sync_now(&inst).await.unwrap();
+    set_mode(&s, FilterMode::On, true).await;
+
+    let h = s.upstream.uri();
+    for (season, name) in
+        [("2", "Splitshow.S02E01.1080p.WEB-DL.x264-GRP"), ("3", "Splitshow.S03E01.1080p.WEB-DL.x264-GRP")]
+    {
+        Mock::given(method("GET"))
+            .and(path("/api"))
+            .and(query_param("t", "tvsearch"))
+            .and(query_param("season", season))
+            .respond_with(feed(&[rel(&h, name, name).replace("2040", "5040")]))
+            .with_priority(1)
+            .mount(&s.upstream)
+            .await;
+    }
+    let search = |season: i64| {
+        format!("t=tvsearch&cat=5000,5040&extended=1&offset=0&limit=100&tvdbid=900002&season={season}&ep=1")
+    };
+    assert_eq!(titles_of(&s.api(&search(2)).await), ["Splitshow.S02E01.1080p.WEB-DL.x264-GRP"], "S01E03 has no file");
+    assert!(titles_of(&s.api(&search(3)).await).is_empty(), "S02E01 has a better one");
+
+    // Without the numbers the search would be taken for TVDB's S02E01, and the wanted release removed.
+    sqlx::query("UPDATE item SET search_numbers = NULL").execute(db).await.unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+    assert!(titles_of(&s.api(&search(2)).await).is_empty());
 }

@@ -1,5 +1,5 @@
 """What each version of Radarr and Sonarr answers about the size of a release and about release profiles
-(docs/specs/release-filter.md §13 P17, P18). Run by probe.sh, which names the containers as `app:version`
+(docs/specs/release-filter.md §13 P19, P20). Run by probe.sh, which names the containers as `app:version`
 arguments, oldest first, and mounts their /config below /work. This process is also the Newznab indexer
 they search. Writes /out/filter-limits.json and prints what the versions answer differently.
 

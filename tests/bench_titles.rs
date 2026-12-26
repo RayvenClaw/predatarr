@@ -51,6 +51,7 @@ fn library(items: usize, aliases: usize) -> Vec<MediaInput> {
                     season_bound: false,
                 })
                 .collect(),
+            left_out: Vec::new(),
         })
         .collect()
 }

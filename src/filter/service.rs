@@ -90,11 +90,27 @@ struct Movie {
 struct Series {
     profile: Option<i64>,
     episodes: HashMap<(u32, u32), Option<FileFacts>>,
+    /// What Sonarr may search an episode by, for each episode where that is not its own number alone.
+    renumbered: HashMap<(u32, u32), Vec<(u32, u32)>>,
     /// Episode titles, for the language words they may hold.
     titles: EpisodeTitles,
     runtimes: Runtimes,
     media: MediaFacts,
     tags: Arc<[i64]>,
+}
+
+impl Series {
+    /// The episode a search for `asked` is about, by its own number. `None` when it may be one of
+    /// several: a file picked by the wrong numbering would remove a wanted release.
+    fn searched(&self, asked: (u32, u32)) -> Option<(u32, u32)> {
+        let own = (!self.renumbered.contains_key(&asked)).then_some(asked);
+        let mut others = self.renumbered.iter().filter(|(_, n)| n.contains(&asked)).map(|(e, _)| *e);
+        match (own.filter(|e| self.episodes.contains_key(e)), others.next(), others.next()) {
+            (None, None, _) => own,
+            (Some(one), None, _) | (None, Some(one), None) => Some(one),
+            _ => None,
+        }
+    }
 }
 
 /// The library item a release is judged against, for the facts that need it.
@@ -136,6 +152,9 @@ pub struct Feed<'a> {
     /// The one library item a text search surely names (the title index's media id): its profile
     /// judges, as in a search by id.
     pub text_item: Option<i64>,
+    /// The one library item an RSS release surely names by itself (the title index's media id): see
+    /// [`Inst::rss_item`].
+    pub sure_item: &'a mut dyn FnMut(&str) -> Option<i64>,
 }
 
 /// What one instance filters with.
@@ -148,6 +167,9 @@ pub struct Inst {
     /// The proxy collects dub evidence for this instance (docs/specs/dub-availability.md).
     pub dubs: bool,
     pub upgrades: bool,
+    /// Whether an RSS release that surely names an item is judged by that item's profile; `Log`:
+    /// what that adds is only recorded.
+    pub rss_items: FilterMode,
     pub formats: Arc<Formats>,
     /// The *arr's custom formats as read, for their names and the rules view.
     pub custom_formats: Arc<[CustomFormat]>,
@@ -209,6 +231,8 @@ pub struct Explained<'a> {
     /// The release profiles for its item and indexer.
     pub words: Vec<WordsAnswer<'a>>,
     pub verdict: Verdict,
+    /// The verdict comes from the item an RSS release names, which the instance only records.
+    pub recorded: bool,
 }
 
 #[derive(Clone, Default)]
@@ -287,8 +311,8 @@ fn id(n: Option<i64>) -> Option<u64> {
 }
 
 const ITEM_COLS: &str = "SELECT kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
-                               quality_profile_id, original_lang_raw, file_json, tags_json, runtime, renumbered
-                        FROM item";
+                               quality_profile_id, original_lang_raw, file_json, search_numbers, tags_json, runtime,
+                               renumbered FROM item";
 const MEDIA_COLS: &str = "SELECT id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year FROM media_title";
 
 #[derive(sqlx::FromRow)]
@@ -309,6 +333,7 @@ struct ItemRow {
     tags_json: String,
     runtime: Option<i64>,
     renumbered: bool,
+    search_numbers: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -397,6 +422,7 @@ impl Inst {
             mode: s.filter_mode,
             dubs: s.dub_mode != crate::settings::DubMode::Off,
             upgrades: s.filter_upgrades,
+            rss_items: s.filter_rss_items,
             formats: Arc::new(Formats::build(kind, &custom_formats)),
             custom_formats: custom_formats.into(),
             profiles: profiles.into_iter().map(|p| (p.id, p)).collect(),
@@ -434,6 +460,7 @@ impl Inst {
                 let s = &mut inst.series[at];
                 s.profile = None;
                 s.episodes.clear();
+                s.renumbered.clear();
                 s.titles.clear();
                 s.runtimes.clear();
             }
@@ -482,6 +509,7 @@ impl Inst {
                         self.series.push(Series {
                             profile: None,
                             episodes: HashMap::new(),
+                            renumbered: HashMap::new(),
                             titles: EpisodeTitles::default(),
                             runtimes: Runtimes::new(it.renumbered),
                             tags: tags(&it),
@@ -496,6 +524,9 @@ impl Inst {
                     {
                         s.episodes.insert((se, ep), facts(it.file_json.as_deref()));
                         s.runtimes.insert(se, ep, runtime);
+                        if let Some(asked) = it.search_numbers {
+                            s.renumbered.insert((se, ep), serde_json::from_str(&asked).unwrap_or_default());
+                        }
                         if let Some(t) = it.episode_title {
                             s.titles.insert(se, ep, t);
                         }
@@ -602,32 +633,40 @@ impl Inst {
     /// (0: none), with every profile's answer kept (the explain view, spec §8). The feed's
     /// attributes are not known here: none are assumed.
     #[allow(clippy::too_many_arguments)]
-    pub fn explain(
-        &self,
-        query: &Query,
-        indexer_id: i64,
-        torrent: bool,
-        title: &str,
-        size: u64,
-        text_item: Option<i64>,
-        media_of: &mut dyn FnMut(&str) -> Option<i64>,
-    ) -> Explained<'_> {
+    pub fn explain(&self, query: &Query, indexer_id: i64, title: &str, size: u64, feed: Feed<'_>) -> Explained<'_> {
         super::pattern::trial(|| {
-            let (subject, searched, _) = self.subject(query, text_item);
-            let item = searched.or_else(|| media_of(title).and_then(|m| self.item_by_media(m)));
+            let torrent = feed.torrent;
+            let (mut subject, searched, _) = self.subject(query, feed.text_item);
+            // The item whose length and tags count: one that is sure.
+            let mut known = searched;
+            let mut item = searched.or_else(|| (feed.media_of)(title).and_then(|m| self.item_by_media(m)));
+            let mut by_all = None;
+            if query.kind() == Kind::Rss
+                && self.rss_items != FilterMode::Off
+                && let Some((own, it)) = (feed.sure_item)(title).and_then(|m| self.rss_item(m, &[]))
+            {
+                (item, known) = (Some(it), Some(it));
+                let all = std::mem::replace(&mut subject, own);
+                by_all = (self.rss_items == FilterMode::Log).then_some(all);
+            }
             let (parsed, facts) = self.read(item, self.multi_of(indexer_id, torrent), torrent, title, &[]);
             let release = Release { title, size, parsed: &parsed, facts: &facts };
             let matches = self.formats.evaluate(&release);
             let doubts = self.formats.doubts(&release);
             let entries = self.entries_of(indexer_id, torrent);
-            let bounds = self.bounds(item, &entries, &release);
+            let bounds = self.bounds(known, &entries, &release);
             let verdict = judge::judge(&subject, &self.formats, &release, bounds);
             let profiles = judge::each(&subject, &matches, &parsed, bounds);
-            let sizes = match parsed.quality.map(|q| q.name(self.kind)).zip(item) {
-                Some((quality, i)) => self.limits.range(quality, i.length, self.sized(item, &release).as_ref()),
+            // Recorded only, unless every profile in use rejects it too.
+            let recorded = by_all.is_some_and(|all| {
+                let bounds = self.bounds(None, &entries, &release);
+                matches!(judge::judge(&all, &self.formats, &release, bounds), Verdict::Keep { .. })
+            });
+            let sizes = match parsed.quality.map(|q| q.name(self.kind)).zip(known) {
+                Some((quality, i)) => self.limits.range(quality, i.length, self.sized(known, &release).as_ref()),
                 None => Ok(None),
             };
-            let words = self.limits.explain_words(Named { title, tags: item.map(|i| i.tags), entries: &entries });
+            let words = self.limits.explain_words(Named { title, tags: known.map(|i| i.tags), entries: &entries });
             Explained {
                 sizes,
                 words,
@@ -637,6 +676,7 @@ impl Inst {
                 doubts,
                 profiles,
                 verdict,
+                recorded,
                 parsed,
                 facts,
             }
@@ -746,6 +786,35 @@ impl Inst {
         })
     }
 
+    /// Whom an RSS release is judged for when it surely names the library item `media_id` (spec
+    /// §3.1): the item's profile, and a movie's file. A series' release has no file to compare with:
+    /// its episode number may be the scene's, which is not always the *arr's. `None`, so that every
+    /// profile in use judges, when the item or its profile is not known, and when an id the feed
+    /// attaches (`attrs`) is not the item's.
+    fn rss_item(&self, media_id: i64, attrs: &[(String, String)]) -> Option<(Subject<'_>, Item<'_>)> {
+        let &at = self.by_media.get(&media_id)?;
+        let agrees = |names: &[&str], ids: &HashMap<u64, usize>| {
+            attrs
+                .iter()
+                .filter(|(k, _)| names.contains(&k.as_str()))
+                .filter_map(|(_, v)| v.trim().trim_start_matches("tt").parse::<u64>().ok())
+                .all(|id| id == 0 || ids.get(&id) == Some(&at))
+        };
+        let (profile, file, same) = match self.kind {
+            ArrKind::Radarr => {
+                let movie = self.movies.get(at)?;
+                let same = agrees(&["tmdbid", "tmdb"], &self.by_tmdb) && agrees(&["imdbid", "imdb"], &self.by_imdb);
+                (movie.profile?, movie.file.as_ref().filter(|_| self.upgrades), same)
+            }
+            ArrKind::Sonarr => (self.series.get(at)?.profile?, None, agrees(&["tvdbid"], &self.by_tvdb)),
+        };
+        if !same {
+            return None;
+        }
+        let profile = self.profiles.get(&profile)?;
+        Some((Subject { kind: self.kind, profiles: vec![profile], file }, self.item_by_media(media_id)?))
+    }
+
     /// The profiles and file that judge the releases of `q` (spec §3.1), with the library item
     /// the search names. `text_item` is the title index's media id of the one item a text search
     /// surely names, if it does.
@@ -784,6 +853,8 @@ impl Inst {
                     .zip(num(&q.ep))
                     .filter(|_| !text)
                     .and_then(|(s, e)| Some((u32::try_from(s).ok()?, u32::try_from(e).ok()?)));
+                // Sonarr asks by the scene's numbers where a series has them.
+                let episode = episode.and_then(|e| series.searched(e));
                 let file = episode.and_then(|e| series.episodes.get(&e)).and_then(Option::as_ref);
                 let file = file.filter(|_| self.upgrades);
                 let scope = if episode.is_some() { with_file(file) } else { Scope::SeasonSearch };
@@ -800,6 +871,29 @@ fn day_of(t: i64) -> i64 {
 /// Unix seconds of an RSS `pubDate`, if it parses.
 fn pub_time(s: Option<&str>) -> Option<i64> {
     crate::date::parse_rfc2822(s?)
+}
+
+/// Which releases of `page` go by these verdicts, with the RSS guards (spec §3.2): an RSS answer
+/// never becomes empty, and its oldest release stays.
+fn removable(verdicts: &[Verdict], rss: bool, page: &Page) -> Vec<bool> {
+    let mut remove: Vec<bool> = verdicts.iter().map(|v| matches!(v, Verdict::Remove { .. })).collect();
+    if !rss {
+        return remove;
+    }
+    if remove.iter().all(|r| *r) {
+        remove.fill(false);
+        return remove;
+    }
+    let oldest = page
+        .releases
+        .iter()
+        .enumerate()
+        .min_by_key(|(i, r)| (pub_time(r.pub_date.as_deref()).unwrap_or(i64::MAX), usize::MAX - i))
+        .map(|(i, _)| i);
+    if let Some(i) = oldest {
+        remove[i] = false;
+    }
+    remove
 }
 
 impl Filter {
@@ -1004,80 +1098,106 @@ impl Filter {
         let multi = inst.multi_of(indexer_id, feed.torrent);
         let entries = inst.entries_of(indexer_id, feed.torrent);
         let now = crate::now();
-        let mut unsure = Vec::new();
-        let verdicts: Vec<Verdict> = page
-            .releases
-            .iter()
-            .map(|r| {
-                // A search names its item; an RSS release names one by its title, if any.
-                let item = searched.or_else(|| (feed.media_of)(&r.title).and_then(|m| inst.item_by_media(m)));
-                let (parsed, facts) = inst.read(item, multi, feed.torrent, &r.title, &r.attrs);
-                let release = Release { title: &r.title, size: r.size, parsed: &parsed, facts: &facts };
-                let bounds = inst.bounds(item, &entries, &release);
-                let verdict = judge::judge(&subject, &inst.formats, &release, bounds);
-                if verdict == (Verdict::Keep { unsure: true }) {
-                    let cx = diag::Context { at: now, indexer_id, scope, item: item.map(|i| i.media.title.as_str()) };
-                    unsure.push(diag::diagnose(&subject, &inst.formats, &inst.custom_formats, &release, bounds, &cx));
-                }
-                verdict
-            })
-            .collect();
-        let mut remove: Vec<bool> = verdicts.iter().map(|v| matches!(v, Verdict::Remove { .. })).collect();
-        let mut c = Counts { judged: verdicts.len() as i64, ..Counts::default() };
-        // RSS guards (spec §3.2): never empty, and the oldest release stays.
-        if query.kind() == Kind::Rss {
-            if remove.iter().all(|r| *r) {
-                c.kept_guard += remove.len() as i64;
-                remove.iter_mut().for_each(|r| *r = false);
-            } else {
-                let oldest = page
-                    .releases
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(i, r)| (pub_time(r.pub_date.as_deref()).unwrap_or(i64::MAX), usize::MAX - i))
-                    .map(|(i, _)| i);
-                if let Some(i) = oldest
-                    && remove[i]
-                {
-                    remove[i] = false;
-                    c.kept_guard += 1;
-                }
+        let rss = query.kind() == Kind::Rss;
+        let by_item = if rss { inst.rss_items } else { FilterMode::Off };
+        let mut unsure: [Vec<diag::Unsure>; 2] = Default::default();
+        // What each release's own item says, where that is only recorded.
+        let mut trial: Vec<Option<Verdict>> = Vec::new();
+        // Whether a release is judged by its own item.
+        let mut own: Vec<bool> = Vec::new();
+        let mut verdicts: Vec<Verdict> = Vec::with_capacity(page.releases.len());
+        for r in &page.releases {
+            let named = (by_item != FilterMode::Off)
+                .then(|| (feed.sure_item)(&r.title))
+                .flatten()
+                .and_then(|m| inst.rss_item(m, &r.attrs));
+            // A search names its item; an RSS release names one by its title, if any.
+            let item = searched
+                .or(named.as_ref().map(|(_, item)| *item))
+                .or_else(|| (feed.media_of)(&r.title).and_then(|m| inst.item_by_media(m)));
+            let (parsed, facts) = inst.read(item, multi, feed.torrent, &r.title, &r.attrs);
+            let release = Release { title: &r.title, size: r.size, parsed: &parsed, facts: &facts };
+            // Its length and its tags count only where the item is sure (spec §3.1).
+            let (named, own_bounds) =
+                named.map(|(subject, item)| (subject, inst.bounds(Some(item), &entries, &release))).unzip();
+            trial.push(
+                named
+                    .as_ref()
+                    .filter(|_| by_item == FilterMode::Log)
+                    .zip(own_bounds)
+                    .map(|(own, bounds)| judge::judge(own, &inst.formats, &release, bounds)),
+            );
+            let named = named.filter(|_| by_item == FilterMode::On);
+            own.push(named.is_some());
+            let (subject, scope) = named.as_ref().map_or((&subject, scope), |s| (s, Scope::RssItem));
+            let bounds =
+                own_bounds.filter(|_| named.is_some()).unwrap_or_else(|| inst.bounds(searched, &entries, &release));
+            let verdict = judge::judge(subject, &inst.formats, &release, bounds);
+            if verdict == (Verdict::Keep { unsure: true }) {
+                let cx = diag::Context { at: now, indexer_id, scope, item: item.map(|i| i.media.title.as_str()) };
+                let why = diag::diagnose(subject, &inst.formats, &inst.custom_formats, &release, bounds, &cx);
+                unsure[usize::from(named.is_some())].push(why);
             }
+            verdicts.push(verdict);
         }
+        let remove = removable(&verdicts, rss, page);
+        // What judging by the item would remove as well, behind the same guards.
+        let as_tried: Vec<Verdict> = verdicts.iter().zip(&trial).map(|(v, t)| t.unwrap_or(*v)).collect();
+        let tried = removable(&as_tried, rss, page);
         let would = inst.mode != FilterMode::On;
         let mut removals = Vec::new();
         let mut marks = Vec::with_capacity(verdicts.len());
-        for ((v, r), rel) in verdicts.iter().zip(&remove).zip(&page.releases) {
-            marks.push(match *v {
-                Verdict::Remove { rule, profile } if *r && would => Mark::Would { rule, profile },
-                Verdict::Remove { rule, profile } if *r => Mark::Removed { rule, profile },
+        // The page's counters, apart for the releases judged by their own item.
+        let mut counts = [Counts::default(); 2];
+        for (i, (v, rel)) in verdicts.iter().zip(&page.releases).enumerate() {
+            let c = &mut counts[usize::from(own[i])];
+            c.judged += 1;
+            match *v {
+                Verdict::Remove { rule, .. } if remove[i] => {
+                    c.removed += 1;
+                    c.by_rule[rule_index(rule)] += 1;
+                }
+                Verdict::Remove { .. } => c.kept_guard += 1,
+                Verdict::Keep { unsure: true } => c.kept_unknown += 1,
+                Verdict::Keep { unsure: false } => {}
+            }
+            // Recorded only: listed and marked, never counted as removed.
+            let recorded = tried[i] && !remove[i];
+            let decided = if recorded { as_tried[i] } else { *v };
+            marks.push(match decided {
+                Verdict::Remove { rule, profile } if recorded || (remove[i] && would) => Mark::Would { rule, profile },
+                Verdict::Remove { rule, profile } if remove[i] => Mark::Removed { rule, profile },
                 Verdict::Remove { rule, profile } => Mark::Guarded { rule, profile },
                 Verdict::Keep { unsure } => Mark::Keep { unsure },
             });
-            match v {
-                Verdict::Remove { rule, profile } if *r => {
-                    c.removed += 1;
-                    c.by_rule[rule_index(*rule)] += 1;
-                    removals.push(Removal {
-                        at: now,
-                        indexer_id,
-                        title: rel.title.clone(),
-                        rule: rule.as_str().to_owned(),
-                        profile_id: *profile,
-                        would,
-                    });
-                }
-                Verdict::Keep { unsure: true } => c.kept_unknown += 1,
-                _ => {}
+            if let Verdict::Remove { rule, profile } = decided
+                && (remove[i] || recorded)
+            {
+                removals.push(Removal {
+                    at: now,
+                    indexer_id,
+                    title: rel.title.clone(),
+                    rule: rule.as_str().to_owned(),
+                    profile_id: profile,
+                    would: would || recorded,
+                });
             }
         }
-        self.count(instance_id, now, &c, removals);
-        self.diag
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .entry(instance_id)
-            .or_insert_with(|| Diag::new(now))
-            .page(scope, &c, unsure);
+        let [by_scope, by_own] = counts;
+        let mut all = by_scope;
+        all.add(&by_own);
+        self.count(instance_id, now, &all, removals);
+        {
+            let mut diag = self.diag.lock().unwrap_or_else(|e| e.into_inner());
+            let diag = diag.entry(instance_id).or_insert_with(|| Diag::new(now));
+            let [unsure, unsure_own] = unsure;
+            if by_scope.judged > 0 {
+                diag.page(scope, &by_scope, unsure);
+            }
+            if by_own.judged > 0 {
+                diag.page(Scope::RssItem, &by_own, unsure_own);
+            }
+        }
         if !would {
             let mut it = remove.iter();
             page.releases.retain(|_| !it.next().copied().unwrap_or(false));
@@ -1226,6 +1346,7 @@ mod tests {
             tags_json: "[]".into(),
             runtime: None,
             renumbered: false,
+            search_numbers: None,
         }
     }
 
@@ -1346,6 +1467,71 @@ mod tests {
         assert_eq!(judged(&text, Some(99)), (vec![1, 2], false, false, Scope::TextSearch), "not in the snapshot");
         // The text item counts for nothing in a search without text.
         assert_eq!(judged(&[("t", "tvsearch"), ("tvdbid", "9")], Some(11)).3, Scope::IdNotInLibrary);
+    }
+
+    #[test]
+    fn a_search_by_scene_numbers_finds_its_episode_or_none() {
+        let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
+        let numbered = |id: i64, own: (i64, i64), asked: Option<&str>| ItemRow {
+            arr_id: id,
+            season: Some(own.0),
+            episode: Some(own.1),
+            search_numbers: asked.map(str::to_owned),
+            ..episode(10, 1, 1)
+        };
+        let items = vec![
+            numbered(1, (1, 1), None),
+            numbered(2, (1, 2), None),
+            numbered(3, (1, 3), Some("[[2,1]]")),
+            numbered(4, (2, 1), Some("[[3,1],[7,1]]")),
+            // Two episodes the scene has as one, and one it counts as another's own number.
+            numbered(5, (2, 2), Some("[[3,2]]")),
+            numbered(6, (2, 3), Some("[[3,2]]")),
+            numbered(7, (2, 4), Some("[[1,2]]")),
+            // Not readable: sure of nothing.
+            numbered(8, (4, 1), Some("[[-1,1]]")),
+        ];
+        let inst =
+            Inst::build(ArrKind::Sonarr, &s, Vec::new(), Vec::new(), items, vec![series_media(10)], Setup::default());
+        let found = |season, ep| inst.series[0].searched((season, ep));
+        assert_eq!(found(1, 1), Some((1, 1)));
+        assert_eq!(found(2, 1), Some((1, 3)), "not TVDB's 2x1");
+        assert_eq!((found(3, 1), found(7, 1)), (Some((2, 1)), Some((2, 1))));
+        assert_eq!((found(3, 2), found(1, 2)), (None, None), "one of two");
+        assert_eq!((found(1, 3), found(4, 1)), (None, None), "never searched by this");
+        assert_eq!(found(9, 9), Some((9, 9)), "not in the library: no file either");
+    }
+
+    #[test]
+    fn an_rss_release_of_a_series_is_judged_by_its_profile_and_no_file() {
+        let profile = serde_json::from_value(serde_json::json!({ "id": 1, "name": "P1", "items": [] })).unwrap();
+        let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
+        let mut with_file = episode(10, 1, 1);
+        let file = FileEvidence { scored: true, ..FileEvidence::default() };
+        with_file.file_json = Some(serde_json::to_string(&file).unwrap());
+        // Series 11's profile is not among the instance's.
+        let inst = Inst::build(
+            ArrKind::Sonarr,
+            &s,
+            vec![profile],
+            Vec::new(),
+            vec![with_file, episode(11, 1, 2)],
+            vec![series_media(10), series_media(11)],
+            Setup::default(),
+        );
+        assert!(inst.series[0].episodes[&(1, 1)].is_some());
+        let judged = |media: i64, id: Option<&str>| {
+            let attrs: Vec<_> = id.map(|v| ("tvdbid".to_owned(), v.to_owned())).into_iter().collect();
+            inst.rss_item(media, &attrs).map(|(subject, item)| {
+                (subject.profiles.iter().map(|p| p.id).collect::<Vec<_>>(), subject.file.is_some(), &item.media.title)
+            })
+        };
+        let show = "Show 10".to_owned();
+        for id in [None, Some("1010"), Some("0")] {
+            assert_eq!(judged(10, id), Some((vec![1], false, &show)), "{id:?}");
+        }
+        assert_eq!(judged(10, Some("1011")), None, "the feed names another series");
+        assert_eq!((judged(11, None), judged(99, None)), (None, None), "no known profile, not in the library");
     }
 
     #[test]

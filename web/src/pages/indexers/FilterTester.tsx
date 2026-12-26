@@ -118,8 +118,14 @@ function Result({ e, recording }: { e: Explanation; recording: boolean }) {
   return (
     <div className={s.stack} role="status">
       <p className={cx(ui.flush, s.verdict)}>
-        {verdictChip(e, recording)} {e.rule && ruleText(e.rule)}
+        {verdictChip(e, recording || e.recorded)} {e.rule && ruleText(e.rule)}
       </p>
+      {e.recorded && (
+        <p className={cx(ui.hint, ui.flush)}>
+          Judged by the library item it names. This instance only records that for RSS, so the
+          release stays.
+        </p>
+      )}
       <dl className={s.factList}>
         <dt>Quality</dt>
         <dd>{e.quality ?? notSure(QUALITY_UNREAD, e.quality_unparsed)}</dd>

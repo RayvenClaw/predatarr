@@ -1,6 +1,6 @@
 #!/bin/sh
 # Asks every supported generation of Radarr and Sonarr which releases it refuses for their size and for
-# its release profiles, for docs/specs/release-filter.md §13 P17 and P18, and records the answers the
+# its release profiles, for docs/specs/release-filter.md §13 P19 and P20, and records the answers the
 # filter's tests compare against (tests/fixtures/filter-limits.json). Everything runs in containers on an
 # internal Docker network; nothing is asked of the internet, the library is written into the databases.
 # Needs: docker, about 6 GB of memory.

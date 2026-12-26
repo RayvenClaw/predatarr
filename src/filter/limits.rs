@@ -1,6 +1,6 @@
 //! What an *arr refuses whatever the quality profile says (docs/specs/release-filter.md §4.4, §4.5): a
 //! size outside the limits of the release's quality, and the words of its release profiles. Checked
-//! against the answers of every supported version (§13 P17, P18).
+//! against the answers of every supported version (§13 P19, P20).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -212,7 +212,7 @@ pub struct Named<'a> {
 
 impl Limits {
     pub fn build(raw: &ArrLimits) -> Self {
-        // Both round the limit to bytes per minute and multiply then (P17); C# rounds halves to even.
+        // Both round the limit to bytes per minute and multiply then (P19); C# rounds halves to even.
         let bytes = |mb: Option<f64>| mb.map(|n| (n * MB).round_ties_even() as u64).filter(|n| *n > 0);
         let mut budget = MAX_TERMS;
         let mut terms = |list: &[String]| -> Vec<Term> {
@@ -384,7 +384,7 @@ impl Words {
 
 impl Term {
     /// `/pattern/` with the modifiers `i`, `m` and `s` is a regular expression, in this case as written
-    /// without `i`; anything else without two slashes is text (P18). What the *arr make of a pattern with
+    /// without `i`; anything else without two slashes is text (P20). What the *arr make of a pattern with
     /// text around it, or refuse to run, is not sure.
     fn read(term: &str) -> Self {
         if term.matches('/').count() < 2 {
@@ -423,7 +423,7 @@ impl Term {
 }
 
 /// Whether a name may be a special's to Sonarr, whose size it does not check for some (`- 01 OVA`, but
-/// not `S01E01.OVA`, P17).
+/// not `S01E01.OVA`, P19).
 pub fn names_a_special(title: &str) -> bool {
     title.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| {
         let word = word.trim_end_matches(|c: char| c.is_ascii_digit()).to_ascii_lowercase();
