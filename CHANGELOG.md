@@ -27,6 +27,10 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- For a series the scene numbers otherwise than TVDB, the release filter compared the releases of a search
+  with the file of another episode and could remove a wanted one. It now knows the numbers Sonarr searches
+  each episode by. Every Sonarr is synced in full once after the update to read them
+  ([spec §3.1](docs/specs/release-filter.md)).
 - The release filter removed every PROPER and REPACK for a file that already meets its cutoff, although Radarr
   and Sonarr still take one of the file's own quality. It keeps them now, unless "Propers and Repacks" is
   "Do not Prefer" ([spec §4.3](docs/specs/release-filter.md)).

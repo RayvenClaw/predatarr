@@ -1,0 +1,68 @@
+Sonarr 4.0.20.3014
+
+Plainshow (tvdbid 900001, standard) useSceneNumbering=False alternateTitles=[]
+  episode 1x1 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900001 season=1 ep=1
+  episode 1x2 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900001 season=1 ep=2
+  episode 2x1 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900001 season=2 ep=1
+  episode 2x2 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900001 season=2 ep=2
+  season 1 asks: t=tvsearch tvdbid=900001 season=1
+  season 2 asks: t=tvsearch tvdbid=900001 season=2
+
+Splitshow (tvdbid 900002, standard) useSceneNumbering=True alternateTitles=[]
+  episode 1x1 (API scene 1x1, file False) asks: t=tvsearch tvdbid=900002 season=1 ep=1
+  episode 1x2 (API scene 1x2, file False) asks: t=tvsearch tvdbid=900002 season=1 ep=2
+  episode 1x3 (API scene 2x1, file False) asks: t=tvsearch tvdbid=900002 season=2 ep=1
+  episode 1x4 (API scene 2x2, file False) asks: t=tvsearch tvdbid=900002 season=2 ep=2
+  episode 2x1 (API scene 3x1, file True) asks: t=tvsearch tvdbid=900002 season=3 ep=1
+  episode 2x2 (API scene 3x2, file False) asks: t=tvsearch tvdbid=900002 season=3 ep=2
+  season 1 asks: t=tvsearch tvdbid=900002 season=1 | t=tvsearch tvdbid=900002 season=2
+  season 2 asks: t=tvsearch tvdbid=900002 season=3
+
+Splitanime (tvdbid 900003, anime) useSceneNumbering=True alternateTitles=[]
+  episode 1x1 (API scene 1x1, file False) asks: t=tvsearch tvdbid=900003 q=01 | t=tvsearch tvdbid=900003 season=1 ep=1 | t=search q=Splitanime 01 | t=tvsearch q=Splitanime season=1 ep=1
+  episode 1x2 (API scene 1x2, file False) asks: t=tvsearch tvdbid=900003 q=02 | t=tvsearch tvdbid=900003 season=1 ep=2 | t=search q=Splitanime 02 | t=tvsearch q=Splitanime season=1 ep=2
+  episode 1x3 (API scene 2x1, file False) asks: t=tvsearch tvdbid=900003 q=03 | t=tvsearch tvdbid=900003 season=2 ep=1 | t=search q=Splitanime 03 | t=tvsearch q=Splitanime season=2 ep=1
+  episode 1x4 (API scene 2x2, file False) asks: t=tvsearch tvdbid=900003 q=04 | t=tvsearch tvdbid=900003 season=2 ep=2 | t=search q=Splitanime 04 | t=tvsearch q=Splitanime season=2 ep=2
+  episode 2x1 (API scene 3x1, file True) asks: t=tvsearch tvdbid=900003 q=05 | t=tvsearch tvdbid=900003 season=3 ep=1 | t=search q=Splitanime 05 | t=tvsearch q=Splitanime season=3 ep=1
+  episode 2x2 (API scene 3x2, file False) asks: t=tvsearch tvdbid=900003 q=06 | t=tvsearch tvdbid=900003 season=3 ep=2 | t=search q=Splitanime 06 | t=tvsearch q=Splitanime season=3 ep=2
+  season 1 asks: t=tvsearch tvdbid=900003 season=1 | t=tvsearch q=Splitanime season=1 | t=tvsearch tvdbid=900003 season=2 | t=tvsearch q=Splitanime season=2 | t=tvsearch tvdbid=900003 q=01 | t=tvsearch tvdbid=900003 season=1 ep=1 | t=search q=Splitanime 01 | t=tvsearch q=Splitanime season=1 ep=1 | t=tvsearch tvdbid=900003 q=02 | t=tvsearch tvdbid=900003 season=1 ep=2 | t=search q=Splitanime 02 | t=tvsearch q=Splitanime season=1 ep=2 | t=tvsearch tvdbid=900003 q=03 | t=tvsearch tvdbid=900003 season=2 ep=1 | t=search q=Splitanime 03 | t=tvsearch q=Splitanime season=2 ep=1 | t=tvsearch tvdbid=900003 q=04 | t=tvsearch tvdbid=900003 season=2 ep=2 | t=search q=Splitanime 04 | t=tvsearch q=Splitanime season=2 ep=2
+  season 2 asks: t=tvsearch tvdbid=900003 season=3 | t=tvsearch q=Splitanime season=3 | t=tvsearch tvdbid=900003 q=05 | t=tvsearch tvdbid=900003 season=3 ep=1 | t=search q=Splitanime 05 | t=tvsearch q=Splitanime season=3 ep=1 | t=tvsearch tvdbid=900003 q=06 | t=tvsearch tvdbid=900003 season=3 ep=2 | t=search q=Splitanime 06 | t=tvsearch q=Splitanime season=3 ep=2
+
+Aliasshow (tvdbid 900004, standard) useSceneNumbering=False alternateTitles=[{"title": "Aliasshow", "seasonNumber": 2, "sceneSeasonNumber": 5, "sceneOrigin": null}]
+  episode 1x1 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900004 season=1 ep=1
+  episode 1x2 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900004 season=1 ep=2
+  episode 2x1 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900004 season=5 ep=1
+  episode 2x2 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900004 season=5 ep=2
+  season 1 asks: t=tvsearch tvdbid=900004 season=1
+  season 2 asks: t=tvsearch tvdbid=900004 season=5
+
+Renamedshow (tvdbid 900005, standard) useSceneNumbering=False alternateTitles=[{"title": "Renamedshow Next", "seasonNumber": 2, "sceneSeasonNumber": 1, "sceneOrigin": null}]
+  episode 1x1 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900005 season=1 ep=1
+  episode 1x2 (API scene NonexNone, file False) asks: t=tvsearch tvdbid=900005 season=1 ep=2
+  episode 2x1 (API scene NonexNone, file False) asks: t=tvsearch q=Renamedshow Next season=1 ep=1 | t=tvsearch tvdbid=900005 season=2 ep=1
+  episode 2x2 (API scene NonexNone, file False) asks: t=tvsearch q=Renamedshow Next season=1 ep=2 | t=tvsearch tvdbid=900005 season=2 ep=2
+  season 1 asks: t=tvsearch tvdbid=900005 season=1
+  season 2 asks: t=tvsearch q=Renamedshow Next season=1 | t=tvsearch tvdbid=900005 season=2
+
+Mixedscene (tvdbid 900006, standard) useSceneNumbering=True alternateTitles=[{"title": "Mixedscene", "seasonNumber": 3, "sceneSeasonNumber": 7, "sceneOrigin": null}]
+  episode 1x1 (API scene 1x1, file False) asks: t=tvsearch tvdbid=900006 season=1 ep=1
+  episode 1x2 (API scene 1x2, file False) asks: t=tvsearch tvdbid=900006 season=1 ep=2
+  episode 1x3 (API scene 2x1, file False) asks: t=tvsearch tvdbid=900006 season=2 ep=1
+  episode 1x4 (API scene 2x2, file False) asks: t=tvsearch tvdbid=900006 season=2 ep=2
+  episode 2x1 (API scene 3x1, file True) asks: t=tvsearch tvdbid=900006 season=7 ep=1
+  episode 2x2 (API scene 3x2, file False) asks: t=tvsearch tvdbid=900006 season=7 ep=2
+  season 1 asks: t=tvsearch tvdbid=900006 season=1 | t=tvsearch tvdbid=900006 season=2
+  season 2 asks: t=tvsearch tvdbid=900006 season=7
+
+Mixedtvdb (tvdbid 900007, standard) useSceneNumbering=True alternateTitles=[{"title": "Mixedtvdb", "seasonNumber": 2, "sceneSeasonNumber": 7, "sceneOrigin": "tvdb"}]
+  episode 1x1 (API scene 1x1, file False) asks: t=tvsearch tvdbid=900007 season=1 ep=1
+  episode 1x2 (API scene 1x2, file False) asks: t=tvsearch tvdbid=900007 season=1 ep=2
+  episode 1x3 (API scene 2x1, file False) asks: t=tvsearch tvdbid=900007 season=2 ep=1
+  episode 1x4 (API scene 2x2, file False) asks: t=tvsearch tvdbid=900007 season=2 ep=2
+  episode 2x1 (API scene 3x1, file True) asks: t=tvsearch tvdbid=900007 season=7 ep=1
+  episode 2x2 (API scene 3x2, file False) asks: t=tvsearch tvdbid=900007 season=7 ep=2
+  season 1 asks: t=tvsearch tvdbid=900007 season=1 | t=tvsearch tvdbid=900007 season=2
+  season 2 asks: t=tvsearch tvdbid=900007 season=7
+
+What Sonarr makes of Splitshow.S02E01.1080p.WEB-DL.x264-GRP:
+  in the search of 1x3: episodes ['1x3'] rejected=False []

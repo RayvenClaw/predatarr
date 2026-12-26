@@ -86,9 +86,25 @@ struct Movie {
 struct Series {
     profile: Option<i64>,
     episodes: HashMap<(u32, u32), Option<FileFacts>>,
+    /// What Sonarr may search an episode by, for each episode where that is not its own number alone.
+    renumbered: HashMap<(u32, u32), Vec<(u32, u32)>>,
     /// Episode titles, for the language words they may hold.
     titles: EpisodeTitles,
     media: MediaFacts,
+}
+
+impl Series {
+    /// The episode a search for `asked` is about, by its own number. `None` when it may be one of
+    /// several: a file picked by the wrong numbering would remove a wanted release.
+    fn searched(&self, asked: (u32, u32)) -> Option<(u32, u32)> {
+        let own = (!self.renumbered.contains_key(&asked)).then_some(asked);
+        let mut others = self.renumbered.iter().filter(|(_, n)| n.contains(&asked)).map(|(e, _)| *e);
+        match (own.filter(|e| self.episodes.contains_key(e)), others.next(), others.next()) {
+            (None, None, _) => own,
+            (Some(one), None, _) | (None, Some(one), None) => Some(one),
+            _ => None,
+        }
+    }
 }
 
 /// The library item a release is judged against, for the facts that need it.
@@ -259,7 +275,7 @@ fn id(n: Option<i64>) -> Option<u64> {
 }
 
 const ITEM_COLS: &str = "SELECT kind, arr_id, series_arr_id, season, episode, title, episode_title, year,
-                               quality_profile_id, original_lang_raw, file_json FROM item";
+                               quality_profile_id, original_lang_raw, file_json, search_numbers FROM item";
 const MEDIA_COLS: &str = "SELECT id, kind, arr_id, tvdb_id, tmdb_id, imdb_id, title, year FROM media_title";
 
 #[derive(sqlx::FromRow)]
@@ -277,6 +293,7 @@ struct ItemRow {
     /// The *arr's name of the original language.
     original_lang_raw: Option<String>,
     file_json: Option<String>,
+    search_numbers: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -388,6 +405,7 @@ impl Inst {
                 let s = &mut inst.series[at];
                 s.profile = None;
                 s.episodes.clear();
+                s.renumbered.clear();
                 s.titles.clear();
             }
         }
@@ -430,6 +448,7 @@ impl Inst {
                         self.series.push(Series {
                             profile: None,
                             episodes: HashMap::new(),
+                            renumbered: HashMap::new(),
                             titles: EpisodeTitles::default(),
                             media: media_facts(&it),
                         });
@@ -441,6 +460,9 @@ impl Inst {
                         && let (Ok(se), Ok(ep)) = (u32::try_from(se), u32::try_from(ep))
                     {
                         s.episodes.insert((se, ep), facts(it.file_json.as_deref()));
+                        if let Some(asked) = it.search_numbers {
+                            s.renumbered.insert((se, ep), serde_json::from_str(&asked).unwrap_or_default());
+                        }
                         if let Some(t) = it.episode_title {
                             s.titles.insert(se, ep, t);
                         }
@@ -728,6 +750,8 @@ impl Inst {
                     .zip(num(&q.ep))
                     .filter(|_| !text)
                     .and_then(|(s, e)| Some((u32::try_from(s).ok()?, u32::try_from(e).ok()?)));
+                // Sonarr asks by the scene's numbers where a series has them.
+                let episode = episode.and_then(|e| series.searched(e));
                 let file = episode.and_then(|e| series.episodes.get(&e)).and_then(Option::as_ref);
                 let file = file.filter(|_| self.upgrades);
                 let item = Item { media: &series.media, titles: Some(&series.titles) };
@@ -1195,6 +1219,7 @@ mod tests {
             quality_profile_id: Some(profile),
             original_lang_raw: None,
             file_json: None,
+            search_numbers: None,
         }
     }
 
@@ -1315,6 +1340,39 @@ mod tests {
         assert_eq!(judged(&text, Some(99)), (vec![1, 2], false, false, Scope::TextSearch), "not in the snapshot");
         // The text item counts for nothing in a search without text.
         assert_eq!(judged(&[("t", "tvsearch"), ("tvdbid", "9")], Some(11)).3, Scope::IdNotInLibrary);
+    }
+
+    #[test]
+    fn a_search_by_scene_numbers_finds_its_episode_or_none() {
+        let s = InstanceSettings { filter_mode: FilterMode::On, ..InstanceSettings::default() };
+        let numbered = |id: i64, own: (i64, i64), asked: Option<&str>| ItemRow {
+            arr_id: id,
+            season: Some(own.0),
+            episode: Some(own.1),
+            search_numbers: asked.map(str::to_owned),
+            ..episode(10, 1, 1)
+        };
+        let items = vec![
+            numbered(1, (1, 1), None),
+            numbered(2, (1, 2), None),
+            numbered(3, (1, 3), Some("[[2,1]]")),
+            numbered(4, (2, 1), Some("[[3,1],[7,1]]")),
+            // Two episodes the scene has as one, and one it counts as another's own number.
+            numbered(5, (2, 2), Some("[[3,2]]")),
+            numbered(6, (2, 3), Some("[[3,2]]")),
+            numbered(7, (2, 4), Some("[[1,2]]")),
+            // Not readable: sure of nothing.
+            numbered(8, (4, 1), Some("[[-1,1]]")),
+        ];
+        let inst =
+            Inst::build(ArrKind::Sonarr, &s, Vec::new(), Vec::new(), items, vec![series_media(10)], Setup::default());
+        let found = |season, ep| inst.series[0].searched((season, ep));
+        assert_eq!(found(1, 1), Some((1, 1)));
+        assert_eq!(found(2, 1), Some((1, 3)), "not TVDB's 2x1");
+        assert_eq!((found(3, 1), found(7, 1)), (Some((2, 1)), Some((2, 1))));
+        assert_eq!((found(3, 2), found(1, 2)), (None, None), "one of two");
+        assert_eq!((found(1, 3), found(4, 1)), (None, None), "never searched by this");
+        assert_eq!(found(9, 9), Some((9, 9)), "not in the library: no file either");
     }
 
     #[test]
