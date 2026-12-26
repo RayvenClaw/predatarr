@@ -1,5 +1,6 @@
 /** What the NZB Library page shows and how it narrows it (docs/specs/nzb-library.md). */
 import type { Schemas } from "../../api/client";
+import { plural } from "../../lib/format";
 import { NZB_FILTER_KEY } from "../../lib/traces";
 
 export type NzbEntry = Schemas["NzbEntry"];
@@ -21,6 +22,65 @@ export const SORTS = [
   { value: "size", label: "Largest first" },
 ] as const;
 export type Sort = (typeof SORTS)[number]["value"];
+
+/** Entries and folders on the move, each with the place it leaves. */
+export interface Dragged {
+  entries: { id: number; folder: number }[];
+  folders: { id: number; parent: number | null }[];
+}
+
+/** A row of the list. */
+export type Item =
+  | { key: string; kind: "folder"; name: string; folder: NzbFolder }
+  | { key: string; kind: "entry"; name: string; entry: NzbEntry };
+
+export const folderItem = (folder: NzbFolder): Item => ({
+  key: `f${folder.id}`,
+  kind: "folder",
+  name: folder.name,
+  folder,
+});
+export const entryItem = (entry: NzbEntry): Item => ({
+  key: `e${entry.id}`,
+  kind: "entry",
+  name: entry.name,
+  entry,
+});
+
+export const draggedOf = (items: Item[]): Dragged => ({
+  entries: items.flatMap((i) =>
+    i.kind === "entry" ? [{ id: i.entry.id, folder: i.entry.folder_id }] : [],
+  ),
+  folders: items.flatMap((i) =>
+    i.kind === "folder" ? [{ id: i.folder.id, parent: i.folder.parent_id ?? null }] : [],
+  ),
+});
+
+/** "2 folders and 3 NZBs". */
+export function countText({ entries, folders }: Dragged): string {
+  return [
+    folders.length > 0 && plural(folders.length, "folder", "folders"),
+    entries.length > 0 && plural(entries.length, "NZB", "NZBs"),
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/** The one item by its name, several by their count. */
+export const itemsText = (items: Item[]) =>
+  items.length === 1 && items[0] ? items[0].name : countText(draggedOf(items));
+
+/** Moves that put `d` back where it was: one for each place something came from. */
+export function movesBack(d: Dragged): { what: Dragged; target: number | null }[] {
+  const from = new Set([...d.folders.map((f) => f.parent), ...d.entries.map((e) => e.folder)]);
+  return [...from].map((target) => ({
+    target,
+    what: {
+      entries: d.entries.filter((e) => e.folder === target),
+      folders: d.folders.filter((f) => f.parent === target),
+    },
+  }));
+}
 
 const byId = (folders: NzbFolder[], id: number | null | undefined) =>
   folders.find((f) => f.id === id);
@@ -100,6 +160,15 @@ export function arrange(entries: NzbEntry[], filter: string, sort: Sort): NzbEnt
     size: (a, b) => b.posted_bytes - a.posted_bytes,
   };
   return [...kept].sort(by[sort]);
+}
+
+/**
+ * The address that starts a stream of an entry, so a reload or a bookmark works. The folder and the
+ * sort go along, for the way back; the filter stays out of the address.
+ */
+export function watchAddress(id: number, from: { pathname: string; search: string }): string {
+  const back = from.search ? `?back=${encodeURIComponent(`${from.pathname}${from.search}`)}` : "";
+  return `/watch/library/${id}${back}`;
 }
 
 /**

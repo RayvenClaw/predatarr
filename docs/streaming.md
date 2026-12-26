@@ -72,6 +72,9 @@ why and offers **Try another copy**.
 **Save NZB** on the player keeps a release under **Media → NZB library**. Watching it again needs no search and none of
 the indexer's downloads. **Play your own NZB** opens one from a file, pasted text or an address.
 
+- It works like a file browser: a click picks a row, Ctrl or Shift picks several, a double click opens. Drag what you
+  picked onto a folder, use **Move**, or cut it and paste it in another folder (Ctrl+X, Ctrl+V). **Undo** puts it back. A
+  right click opens a row's menu; F2 renames, Delete deletes, Alt+Up goes one folder up.
 - Sort entries into folders, give them a poster (a picture, or a frame of the film), or let **Suggest names** tidy up.
 - **Keep on this server** downloads an entry, encrypted, so that it plays even when Usenet has lost it. These copies
   are large: `PREDATARR_OFFLINE_DIR` can put them on another disk ([configuration](configuration.md)).

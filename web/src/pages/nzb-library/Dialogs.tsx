@@ -3,18 +3,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ChangeEvent, type DragEvent, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
-import {
-  Button,
-  buttonClass,
-  cx,
-  ErrorText,
-  Field,
-  Loading,
-  Modal,
-  Select,
-  ui,
-} from "../../components/ui";
+import { Button, buttonClass, cx, ErrorText, Field, Loading, Modal, ui } from "../../components/ui";
 import { plural } from "../../lib/format";
+import { takes } from "./dnd";
 import { FolderIcon, useIconLibrary } from "./FolderIcon";
 import { fitted, hex, IMAGE_TYPES, posterFrom, setPoster } from "./image";
 import {
@@ -23,6 +14,7 @@ import {
   NAME_MAX,
   NZB_LIBRARY_KEY,
   pathTo,
+  type Dragged,
   type NzbEntry,
   type NzbFolder,
 } from "./model";
@@ -113,72 +105,123 @@ function outline(folders: NzbFolder[], parent: number | null = null): NzbFolder[
 }
 
 /**
- * Moving without dragging: for a keyboard, and for a touch screen on which holding a row does not
- * start a drag. `allowed` says which folders it can go to.
+ * Moving without dragging: for a keyboard, a touch screen, and a folder far down a long list. A folder
+ * that cannot take all of `what` is there but cannot be chosen, so the tree reads as it is.
  */
 export function MoveDialog({
   title,
+  what,
   folders,
-  allowed,
-  allowTop = false,
   move,
+  create,
   onClose,
 }: {
   title: string;
+  what: Dragged;
   folders: NzbFolder[];
-  allowed: (id: number) => boolean;
-  allowTop?: boolean;
   move: (target: number | null) => Promise<unknown>;
+  /** Makes a folder and answers with its id. */
+  create: (name: string, parent: number | null) => Promise<number>;
   onClose: () => void;
 }) {
-  const options = outline(folders).filter((f) => allowed(f.id));
-  const [target, setTarget] = useState(allowTop ? "top" : String(options[0]?.id ?? ""));
-  const run = useMutation({
-    mutationFn: () => move(target === "top" ? null : Number(target)),
-    onSuccess: onClose,
+  // `undefined`: nothing chosen yet.
+  const [target, setTarget] = useState<number | null>();
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const group = useId();
+  const run = useMutation({ mutationFn: (to: number | null) => move(to), onSuccess: onClose });
+  const inside = target === undefined ? null : target;
+  const make = useMutation({
+    mutationFn: () => create(name.trim(), inside),
+    onSuccess: (id) => {
+      setNaming(false);
+      setName("");
+      setTarget(id);
+    },
   });
-  const nothing = !allowTop && options.length === 0;
+  const busy = run.isPending || make.isPending;
+  const deep = inside !== null && pathTo(folders, inside).length >= MAX_DEPTH;
+  const makeIt = (e: FormEvent) => {
+    e.preventDefault();
+    if (name.trim() && !busy) make.mutate();
+  };
+  const place = (id: number | null, label: string, level: number, icon?: NzbFolder) => (
+    <label
+      key={id ?? "top"}
+      className={s.place}
+      style={{ paddingInlineStart: `${level * 1.25}rem` }}
+    >
+      <input
+        type="radio"
+        name={group}
+        checked={target === id}
+        disabled={busy || !takes(folders, what, id)}
+        onChange={() => setTarget(id)}
+      />
+      {icon && <FolderIcon folder={icon} />}
+      <span className={s.placeName}>{label}</span>
+    </label>
+  );
   return (
     <Modal
       open
       onOpenChange={(open) => !open && onClose()}
       title={title}
-      busy={run.isPending}
+      busy={busy}
       footer={
         <>
-          <Button disabled={run.isPending} onClick={onClose}>
+          <Button disabled={busy} onClick={onClose}>
             Cancel
           </Button>
           <Button
             variant="primary"
             busy={run.isPending}
-            disabled={nothing}
-            onClick={() => run.mutate()}
+            disabled={busy || target === undefined || !takes(folders, what, target)}
+            onClick={() => target !== undefined && run.mutate(target)}
           >
             Move here
           </Button>
         </>
       }
     >
-      {nothing ? (
-        <p>There is no other folder it can go to. Folders go {MAX_DEPTH} levels deep at most.</p>
+      <div className={s.places} role="radiogroup" aria-label="Move to">
+        {what.entries.length === 0 && place(null, "Library (top level)", 0)}
+        {outline(folders).map((f) => place(f.id, f.name, pathTo(folders, f.id).length - 1, f))}
+      </div>
+      {naming ? (
+        <form className={s.newPlace} onSubmit={makeIt}>
+          <Field
+            label={`New folder in ${folders.find((f) => f.id === inside)?.name ?? "the library"}`}
+          >
+            {(props) => (
+              <input
+                {...props}
+                className={ui.input}
+                value={name}
+                autoComplete="off"
+                maxLength={NAME_MAX}
+                autoFocus
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
+          </Field>
+          <Button type="submit" busy={make.isPending} disabled={busy || !name.trim()}>
+            Create
+          </Button>
+        </form>
       ) : (
-        <Field label="Move to">
-          {(props) => (
-            <Select {...props} value={target} onChange={(e) => setTarget(e.target.value)}>
-              {allowTop && <option value="top">Top level</option>}
-              {options.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {pathTo(folders, f.id)
-                    .map((p) => p.name)
-                    .join(" / ")}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
+        <div>
+          <Button
+            size="sm"
+            disabled={busy || deep}
+            title={deep ? `Folders go ${MAX_DEPTH} levels deep at most` : undefined}
+            onClick={() => setNaming(true)}
+          >
+            New folder here
+          </Button>
+        </div>
       )}
-      {run.error && <ErrorText error={run.error} />}
+      {(run.error ?? make.error) && <ErrorText error={run.error ?? make.error} />}
     </Modal>
   );
 }

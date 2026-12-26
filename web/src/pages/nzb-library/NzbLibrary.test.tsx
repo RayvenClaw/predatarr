@@ -5,7 +5,7 @@ import type { Schemas } from "../../api/client";
 import { apiError, mockApi } from "../../test/mockApi";
 import { currentLocation, renderPage } from "../../test/render";
 import { takes } from "./dnd";
-import { fits, pathTo, subtree, arrange, type NzbEntry, type NzbFolder } from "./model";
+import { fits, movesBack, pathTo, subtree, arrange, type NzbEntry, type NzbFolder } from "./model";
 import { NzbLibraryPage } from "./NzbLibraryPage";
 
 /** Picks one of a row's actions from its More menu. */
@@ -63,9 +63,22 @@ function page(routes: Parameters<typeof mockApi>[0], path = "/nzb-library") {
   return api;
 }
 
+/** Picks one of the open folder's actions from its menu. */
+async function pickForFolder(user: ReturnType<typeof userEvent.setup>, item: string) {
+  await user.click(await screen.findByRole("button", { name: "Folder options" }));
+  await user.click(screen.getByRole("menuitem", { name: item }));
+}
+
 /** The browser's drag, as far as jsdom has one: the same events, with a data transfer to fill. */
+const dragData = () => ({
+  setData: () => {},
+  setDragImage: () => {},
+  effectAllowed: "",
+  dropEffect: "",
+});
+
 function drag(from: HTMLElement, to: HTMLElement) {
-  const dataTransfer = { setData: () => {}, effectAllowed: "", dropEffect: "" };
+  const dataTransfer = dragData();
   fireEvent.dragStart(from, { dataTransfer });
   const accepted = !fireEvent.dragOver(to, { dataTransfer });
   if (accepted) fireEvent.drop(to, { dataTransfer });
@@ -133,10 +146,36 @@ describe("folder limits", () => {
   });
 
   it("takes an entry in any other folder, and not at the top", () => {
-    const dragged = { kind: "entry", id: 9, folder: 2 } as const;
+    const dragged = { entries: [{ id: 9, folder: 2 }], folders: [] };
     expect(takes(tree, dragged, 3)).toBe(true);
     expect(takes(tree, dragged, 2)).toBe(false);
     expect(takes(tree, dragged, null)).toBe(false);
+  });
+
+  it("takes a selection only when all of it can go", () => {
+    const z = { id: 8, parent: null };
+    const some = { entries: [{ id: 9, folder: 4 }], folders: [z] };
+    expect(takes(tree, some, 4)).toBe(true);
+    expect(takes(tree, some, 5)).toBe(false);
+    expect(takes(tree, some, null)).toBe(false);
+    // What sits there already comes along, unless nothing would move.
+    expect(takes(tree, { entries: [], folders: [z, { id: 7, parent: 6 }] }, null)).toBe(true);
+    expect(takes(tree, { entries: [], folders: [z] }, null)).toBe(false);
+  });
+
+  it("knows the way back of a selection from several folders", () => {
+    const from = {
+      entries: [
+        { id: 1, folder: 2 },
+        { id: 2, folder: 3 },
+      ],
+      folders: [{ id: 8, parent: null }],
+    };
+    expect(movesBack(from)).toEqual([
+      { target: null, what: { entries: [], folders: [{ id: 8, parent: null }] } },
+      { target: 2, what: { entries: [{ id: 1, folder: 2 }], folders: [] } },
+      { target: 3, what: { entries: [{ id: 2, folder: 3 }], folders: [] } },
+    ]);
   });
 });
 
@@ -162,8 +201,17 @@ describe("the NZB Library's folders", () => {
     expect(await screen.findByRole("rowheader", { name: "In.Films" })).toBeTruthy();
     expect(screen.queryByRole("rowheader", { name: "In.Unsorted" })).toBeNull();
     expect(currentLocation()).toBe("/nzb-library?folder=2");
-    const tiles = screen.getByRole("list", { name: "Folders inside" });
-    expect(within(tiles).getByRole("link", { name: /^Old/ })).toBeTruthy();
+    const old = screen.getByRole("rowheader", { name: "Old" });
+    await user.click(within(old).getByRole("link"));
+    expect(await screen.findByText("This folder is empty")).toBeTruthy();
+    // Up to the top, where the folders of the first level are.
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Folder path" })).getByRole("link", {
+        name: "Library",
+      }),
+    );
+    expect(await screen.findByRole("rowheader", { name: "Unsorted" })).toBeTruthy();
+    expect(currentLocation()).toBe("/nzb-library?folder=top");
   });
 
   it("creates a subfolder in the folder shown, and stops at the fourth level", async () => {
@@ -201,15 +249,19 @@ describe("the NZB Library's folders", () => {
     const api = page({
       "GET /nzb-library/folders": { status: 200, body: [folder(), sub(2, "Films")] },
       "GET /nzb-library": () => ({ status: 200, body: [entry({ folder_id: held })] }),
-      "POST /nzb-library/{id}/move": () => {
+      "POST /nzb-library/move": () => {
         held = 2;
-        return { status: 200, body: entry({ folder_id: 2 }) };
+        return { status: 204 };
       },
     });
     const name = await screen.findByRole("rowheader", { name: entry().name });
     expect(drag(name.closest("tr") as HTMLElement, treeNode("Films"))).toBe(true);
-    await waitFor(() => expect(screen.getByText("This folder holds no NZBs")).toBeTruthy());
-    expect(api.find("POST", "/nzb-library/1/move")[0]?.body).toEqual({ folder_id: 2 });
+    await waitFor(() => expect(screen.getByText("This folder is empty")).toBeTruthy());
+    expect(api.find("POST", "/nzb-library/move")[0]?.body).toEqual({
+      entries: [1],
+      folders: [],
+      target: 2,
+    });
   });
 
   it("moves an entry up the path it sits on", async () => {
@@ -220,7 +272,7 @@ describe("the NZB Library's folders", () => {
           body: [folder(), sub(2, "Films"), sub(3, "Old", 2)],
         },
         "GET /nzb-library": { status: 200, body: [entry({ folder_id: 3 })] },
-        "POST /nzb-library/{id}/move": { status: 200, body: entry({ folder_id: 2 }) },
+        "POST /nzb-library/move": { status: 204 },
       },
       "/nzb-library?folder=3",
     );
@@ -232,7 +284,7 @@ describe("the NZB Library's folders", () => {
       },
     );
     expect(drag(name.closest("tr") as HTMLElement, crumb.parentElement as HTMLElement)).toBe(true);
-    await waitFor(() => expect(api.find("POST", "/nzb-library/1/move")).toHaveLength(1));
+    await waitFor(() => expect(api.find("POST", "/nzb-library/move")).toHaveLength(1));
   });
 
   it("moves a folder by dragging, refuses a fifth level, and offers the top level", async () => {
@@ -242,17 +294,21 @@ describe("the NZB Library's folders", () => {
         body: [folder(), sub(2, "a"), sub(3, "b", 2), sub(4, "c", 3), sub(5, "d", 4), sub(6, "x")],
       },
       "GET /nzb-library": { status: 200, body: [entry()] },
-      "POST /nzb-library/folders/{id}/move": { status: 200, body: sub(6, "x", 4) },
+      "POST /nzb-library/move": { status: 204 },
     });
     await screen.findByRole("rowheader", { name: entry().name });
     expect(treeNode("Unsorted").getAttribute("draggable")).toBeNull();
     expect(drag(treeNode("x"), treeNode("d"))).toBe(false);
-    expect(api.find("POST", "/nzb-library/folders/6/move")).toHaveLength(0);
+    expect(api.find("POST", "/nzb-library/move")).toHaveLength(0);
     expect(drag(treeNode("x"), treeNode("c"))).toBe(true);
-    await waitFor(() => expect(api.find("POST", "/nzb-library/folders/6/move")).toHaveLength(1));
-    expect(api.find("POST", "/nzb-library/folders/6/move")[0]?.body).toEqual({ parent_id: 4 });
+    await waitFor(() => expect(api.find("POST", "/nzb-library/move")).toHaveLength(1));
+    expect(api.find("POST", "/nzb-library/move")[0]?.body).toEqual({
+      entries: [],
+      folders: [6],
+      target: 4,
+    });
 
-    const dataTransfer = { setData: () => {}, effectAllowed: "", dropEffect: "" };
+    const dataTransfer = dragData();
     fireEvent.dragStart(treeNode("b"), { dataTransfer });
     expect(await screen.findByText("Top level")).toBeTruthy();
     fireEvent.dragEnd(treeNode("b"), { dataTransfer });
@@ -267,7 +323,7 @@ describe("the NZB Library's folders", () => {
         body: [folder(), sub(2, "a"), sub(3, "x", parent)],
       }),
       "GET /nzb-library": { status: 200, body: [entry()] },
-      "POST /nzb-library/folders/{id}/move": {
+      "POST /nzb-library/move": {
         status: 409,
         body: apiError("folder_too_deep", "Folders go at most four levels deep."),
       },
@@ -287,17 +343,21 @@ describe("the NZB Library's folders", () => {
         body: [folder(), sub(2, "Films"), sub(3, "Old", 2)],
       },
       "GET /nzb-library": { status: 200, body: [entry()] },
-      "POST /nzb-library/{id}/move": { status: 200, body: entry({ folder_id: 3 }) },
+      "POST /nzb-library/move": { status: 204 },
     });
     await pick(user, entry().name, "Move…");
     const dialog = screen.getByRole("dialog");
-    await user.selectOptions(
-      within(dialog).getByRole("combobox", { name: "Move to" }),
-      "Films / Old",
+    expect(within(dialog).getByRole<HTMLInputElement>("radio", { name: "Unsorted" }).disabled).toBe(
+      true,
     );
+    await user.click(within(dialog).getByRole("radio", { name: "Old" }));
     await user.click(within(dialog).getByRole("button", { name: "Move here" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(api.find("POST", "/nzb-library/1/move")[0]?.body).toEqual({ folder_id: 3 });
+    expect(api.find("POST", "/nzb-library/move")[0]?.body).toEqual({
+      entries: [1],
+      folders: [],
+      target: 3,
+    });
   });
 
   it("renames any folder, Unsorted too", async () => {
@@ -306,14 +366,17 @@ describe("the NZB Library's folders", () => {
       "GET /nzb-library": { status: 200, body: [entry()] },
       "PATCH /nzb-library/folders/{id}": { status: 200, body: folder({ name: "Inbox" }) },
     });
-    await user.click(await screen.findByRole("button", { name: "Rename folder" }));
+    await pickForFolder(user, "Rename folder…");
     const input = within(screen.getByRole("dialog")).getByRole("textbox", { name: "Name" });
     await user.clear(input);
     await user.type(input, "Inbox{Enter}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(api.find("PATCH", "/nzb-library/folders/1")[0]?.body).toEqual({ name: "Inbox" });
-    expect(screen.queryByRole("button", { name: "Delete folder" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Move folder" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Folder options" }));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Rename folder…",
+      "Change icon…",
+    ]);
   });
 
   it("says what deleting a folder does to what it holds", async () => {
@@ -325,17 +388,17 @@ describe("the NZB Library's folders", () => {
           body: [folder(), sub(2, "Films"), sub(3, "Old", 2)],
         },
         "GET /nzb-library": { status: 200, body: [entry({ folder_id: 3 }), entry({ id: 2 })] },
-        "DELETE /nzb-library/folders/{id}": { status: 204 },
+        "POST /nzb-library/delete": { status: 204 },
       },
       "/nzb-library?folder=2",
     );
-    await user.click(await screen.findByRole("button", { name: "Delete folder" }));
+    await pickForFolder(user, "Delete folder…");
     const dialog = screen.getByRole("alertdialog");
-    expect(within(dialog).getByText(/Films and the 1 folder inside it/)).toBeTruthy();
+    expect(within(dialog).getByText(/Films and the 1 folder inside will/)).toBeTruthy();
     expect(within(dialog).getByText(/The 1 NZB in there will move to Unsorted/)).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(api.find("DELETE", "/nzb-library/folders/2")).toHaveLength(1));
-    await waitFor(() => expect(currentLocation()).toBe("/nzb-library"));
+    await waitFor(() => expect(currentLocation()).toBe("/nzb-library?folder=top"));
+    expect(api.find("POST", "/nzb-library/delete")[0]?.body).toEqual({ entries: [], folders: [2] });
   });
 
   it("picks an icon from the library by searching for it", async () => {
@@ -344,7 +407,7 @@ describe("the NZB Library's folders", () => {
       "GET /nzb-library": { status: 200, body: [entry()] },
       "PUT /nzb-library/folders/{id}/icon": { status: 200, body: folder({ icon: "Clapperboard" }) },
     });
-    await user.click(await screen.findByRole("button", { name: "Change icon" }));
+    await pickForFolder(user, "Change icon…");
     const dialog = screen.getByRole("dialog");
     await user.type(
       await within(dialog).findByRole("searchbox", { name: "Search icons" }),
@@ -367,7 +430,7 @@ describe("the NZB Library's folders", () => {
       "GET /nzb-library": { status: 200, body: [entry()] },
       "PUT /nzb-library/folders/{id}/image": { status: 200, body: folder({ image_version: "ab" }) },
     });
-    await user.click(await screen.findByRole("button", { name: "Change icon" }));
+    await pickForFolder(user, "Change icon…");
     const dialog = screen.getByRole("dialog");
     const file = new File([new Uint8Array([0x89, 0x50, 0xff])], "a.png", { type: "image/png" });
     await user.upload(within(dialog).getByLabelText("Upload image"), file);
@@ -405,6 +468,157 @@ describe("the NZB Library's folders", () => {
     const row = await screen.findByRole("rowheader", { name: /Hidden.Movie/ });
     expect(within(row).getByText("Films / Old")).toBeTruthy();
     expect(screen.getByText("1 of 2 entries, in all folders")).toBeTruthy();
+  });
+});
+
+describe("picking several", () => {
+  beforeEach(() => sessionStorage.clear());
+
+  const five = [1, 2, 3, 4, 5].map((id) => entry({ id, name: `Film.${id}`, saved_at: 100 - id }));
+  const routes = {
+    "GET /nzb-library/folders": {
+      status: 200,
+      body: [sub(2, "Films"), sub(3, "Inner", 1), folder()],
+    },
+    "GET /nzb-library": { status: 200, body: five },
+    "POST /nzb-library/move": { status: 204 },
+    "POST /nzb-library/delete": { status: 204 },
+  };
+  const rowOf = (name: string) =>
+    screen.getByRole("rowheader", { name }).closest("tr") as HTMLElement;
+  const checked = () =>
+    screen
+      .getAllByRole<HTMLInputElement>("checkbox", { name: /^Select (?!all)/ })
+      .filter((c) => c.checked)
+      .map((c) => c.getAttribute("aria-label")?.slice(7));
+
+  it("picks one by a click, more with Ctrl, a range with Shift, all by the box above", async () => {
+    const user = userEvent.setup();
+    page(routes);
+    await screen.findByRole("rowheader", { name: "Film.1" });
+    await user.click(rowOf("Film.2"));
+    await user.click(rowOf("Film.1"));
+    expect(checked()).toEqual(["Film.1"]);
+    await user.keyboard("{Control>}");
+    await user.click(rowOf("Film.3"));
+    await user.keyboard("{/Control}{Shift>}");
+    await user.click(rowOf("Film.5"));
+    await user.keyboard("{/Shift}");
+    expect(checked()).toEqual(["Film.3", "Film.4", "Film.5"]);
+    await user.click(screen.getByRole("checkbox", { name: "Select Film.4" }));
+    expect(checked()).toEqual(["Film.3", "Film.5"]);
+    expect(screen.getByText("2 NZBs")).toBeTruthy();
+    await user.click(screen.getByRole("checkbox", { name: "Select all" }));
+    expect(checked()).toEqual(["Inner", "Film.1", "Film.2", "Film.3", "Film.4", "Film.5"]);
+    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    expect(checked()).toEqual([]);
+  });
+
+  it("drags the whole selection, and any other row alone; Undo puts it back", async () => {
+    const user = userEvent.setup();
+    const api = page(routes);
+    await screen.findByRole("rowheader", { name: "Film.1" });
+    await user.click(rowOf("Inner"));
+    await user.keyboard("{Shift>}");
+    await user.click(rowOf("Film.2"));
+    await user.keyboard("{/Shift}");
+    expect(drag(rowOf("Film.1"), treeNode("Films"))).toBe(true);
+    const moves = () => api.find("POST", "/nzb-library/move").map((c) => c.body);
+    await waitFor(() => expect(moves()).toEqual([{ entries: [1, 2], folders: [3], target: 2 }]));
+    expect(await screen.findByText(/Moved 1 folder and 2 NZBs to Films/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(moves()[1]).toEqual({ entries: [1, 2], folders: [3], target: 1 }));
+
+    await user.click(rowOf("Film.1"));
+    drag(rowOf("Film.4"), rowOf("Inner"));
+    await waitFor(() => expect(moves()[2]).toEqual({ entries: [4], folders: [], target: 3 }));
+  });
+
+  it("works by keyboard: arrows, cut, paste in another folder, delete", async () => {
+    const user = userEvent.setup();
+    const api = page(routes);
+    await screen.findByRole("rowheader", { name: "Film.1" });
+    await user.click(rowOf("Film.1"));
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(checked()).toEqual(["Film.1", "Film.2"]);
+    await user.keyboard("{Control>}x{/Control}");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Paste here" }).disabled).toBe(
+      true,
+    );
+    await user.click(within(treeNode("Films")).getByRole("link"));
+    await user.keyboard("{Control>}v{/Control}");
+    await waitFor(() =>
+      expect(api.find("POST", "/nzb-library/move")[0]?.body).toEqual({
+        entries: [1, 2],
+        folders: [],
+        target: 2,
+      }),
+    );
+    await user.click(within(treeNode("Unsorted")).getByRole("link"));
+    await screen.findByRole("rowheader", { name: "Film.3" });
+    await user.keyboard("{Control>}a{/Control}{Delete}");
+    const dialog = screen.getByRole("alertdialog");
+    expect(within(dialog).getByText(/Inner will be gone. It holds no NZBs/)).toBeTruthy();
+    // The dialog has the keys now: the list behind it does nothing.
+    await user.keyboard("{Escape}");
+    expect(checked().length).toBeGreaterThan(1);
+  });
+
+  it("leaves the keys to a field that is typed in", async () => {
+    const user = userEvent.setup();
+    page(routes);
+    await screen.findByRole("rowheader", { name: "Film.1" });
+    await user.click(rowOf("Film.1"));
+    await user.type(screen.getByRole("searchbox", { name: "Filter by name" }), "film{Delete}");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("speaks for the selection in a right-click's menu, and for one row outside it", async () => {
+    const user = userEvent.setup();
+    page(routes);
+    await screen.findByRole("rowheader", { name: "Film.1" });
+    await user.click(rowOf("Film.1"));
+    await user.keyboard("{Shift>}");
+    await user.click(rowOf("Film.2"));
+    await user.keyboard("{/Shift}");
+    fireEvent.contextMenu(rowOf("Film.2"));
+    expect(screen.getByRole("menuitem", { name: "Move 2 NZBs…" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.contextMenu(rowOf("Film.4"));
+    expect(checked()).toEqual(["Film.4"]);
+    expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+  });
+
+  it("makes a folder in the move dialog and moves there", async () => {
+    const user = userEvent.setup();
+    let made: NzbFolder[] = [];
+    const api = page({
+      ...routes,
+      "GET /nzb-library/folders": () => ({
+        status: 200,
+        body: [sub(2, "Films"), folder(), ...made],
+      }),
+      "POST /nzb-library/folders": () => {
+        made = [sub(9, "New", 2)];
+        return { status: 201, body: made[0] };
+      },
+    });
+    await pick(user, "Film.1", "Move…");
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("radio", { name: "Films" }));
+    await user.click(within(dialog).getByRole("button", { name: "New folder here" }));
+    await user.type(within(dialog).getByLabelText("New folder in Films"), "New{Enter}");
+    const place = await within(dialog).findByRole<HTMLInputElement>("radio", { name: "New" });
+    expect(place.checked).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Move here" }));
+    await waitFor(() =>
+      expect(api.find("POST", "/nzb-library/move")[0]?.body).toEqual({
+        entries: [1],
+        folders: [],
+        target: 9,
+      }),
+    );
   });
 });
 
@@ -549,26 +763,26 @@ describe("the NZB Library page", () => {
     let body = [entry()];
     const api = page({
       "GET /nzb-library": () => ({ status: 200, body }),
-      "DELETE /nzb-library/{id}": () => {
+      "POST /nzb-library/delete": () => {
         body = [];
         return { status: 204 };
       },
     });
     await pick(user, entry().name, "Delete…");
-    expect(api.find("DELETE", "/nzb-library/1")).toHaveLength(0);
+    expect(api.find("POST", "/nzb-library/delete")).toHaveLength(0);
     await user.click(
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }),
     );
     expect(await screen.findByText("Nothing saved yet")).toBeTruthy();
-    expect(api.find("DELETE", "/nzb-library/1")).toHaveLength(1);
+    expect(api.find("POST", "/nzb-library/delete")).toHaveLength(1);
   });
 
-  it("drops an entry another tab deleted when deleting it here fails", async () => {
+  it("loads the list again when deleting fails", async () => {
     const user = userEvent.setup();
     let body = [entry()];
     page({
       "GET /nzb-library": () => ({ status: 200, body }),
-      "DELETE /nzb-library/{id}": { status: 404, body: apiError("not_found", "Not found.") },
+      "POST /nzb-library/delete": { status: 500, body: apiError("internal") },
     });
     await pick(user, entry().name, "Delete…");
     body = [];

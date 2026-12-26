@@ -3,16 +3,17 @@
  * the indexer (docs/specs/nzb-library.md).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useId, useMemo, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router";
-import { api, baseUrl, unwrap } from "../../api/client";
+import { LibraryBig } from "lucide-react";
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { api, unwrap } from "../../api/client";
 import { SearchBox } from "../../components/SearchBox";
 import { Menu, MenuItem, MenuSeparator } from "../../components/Menu";
+import { ToastProvider, useToast } from "../../components/Toast";
 import {
   Button,
   buttonClass,
   Card,
-  Chip,
   Confirm,
   cx,
   EmptyState,
@@ -21,36 +22,46 @@ import {
   Loading,
   NoMatches,
   PageHeader,
-  RelTime,
   Select,
   ui,
 } from "../../components/ui";
-import { formatBytes, formatCount, NO_VALUE, plural } from "../../lib/format";
+import { formatCount, plural } from "../../lib/format";
 import { IconDialog, MoveDialog, NameDialog, PosterDialog } from "./Dialogs";
-import { DragProvider, takes, useDragSource, type Dragged } from "./dnd";
+import { DragProvider, takes } from "./dnd";
 import { FindDialog, findToResume } from "./Find";
 import { FolderIcon } from "./FolderIcon";
-import { FolderPath, FolderTiles, FolderTree, type Go } from "./Folders";
+import { FolderPath, FolderTree, type Go } from "./Folders";
 import {
   arrange,
   childrenOf,
-  fits,
+  countText,
+  draggedOf,
+  entryItem,
+  folderItem,
+  itemsText,
   loadFilter,
   MAX_DEPTH,
+  movesBack,
+  named,
   NZB_FOLDERS_KEY,
   NZB_LIBRARY_KEY,
   pathTo,
   saveFilter,
   SORTS,
   subtree,
+  watchAddress,
+  type Dragged,
+  type Item,
   type NzbEntry,
   type NzbFolder,
   type Sort,
 } from "./model";
 import s from "./NzbLibrary.module.css";
 import { OwnNzbButton } from "../watch/OwnNzb";
-import { posterUrl, PosterThumb } from "./Poster";
-import { PROGRESS_KEY, useProgress, where, type EntryProgress } from "./progress";
+import { useProgress } from "./progress";
+import { EntryRow, FolderRow, type Holds, type Pick } from "./Rows";
+import { SelectionBar } from "./SelectionBar";
+import { useSelection } from "./selection";
 import { useSendTargets } from "./sendTargets";
 
 // Rarely opened, and drawn from a long list: its own chunk keeps the page light.
@@ -63,260 +74,13 @@ const ROWS = 200;
 
 /** A dialog of the page: what it works on. */
 type Open =
-  | { what: "rename-entry" | "move-entry" | "poster"; entry: NzbEntry }
+  | { what: "rename-entry" | "poster"; entry: NzbEntry }
+  | { what: "move" | "delete"; items: Item[] }
   | { what: "new-folder"; parent: number | null }
   | { what: "suggest"; ids?: number[] }
   | { what: "find" }
   | { what: "send" | "replace"; entry: NzbEntry }
-  | { what: "rename-folder" | "move-folder" | "icon"; folder: NzbFolder };
-
-/** What the last availability check found, and the age hint (spec nzb-library.md). */
-function Availability({ entry }: { entry: NzbEntry }) {
-  const gone = entry.missing_articles;
-  const asked = entry.checked_articles;
-  return (
-    <>
-      {entry.availability === "ok" && (
-        <Chip tone="ok" title={`${asked} articles asked about`}>
-          Checked: all there
-        </Chip>
-      )}
-      {entry.availability === "partial" && (
-        <Chip tone="warn" title={`${gone} of ${asked} articles asked about are gone`}>
-          Partly gone
-        </Chip>
-      )}
-      {entry.availability === "expired" && <Chip tone="warn">Gone from Usenet</Chip>}
-      {entry.beyond_retention && !entry.availability && (
-        <Chip tone="warn" title={`Posted ${entry.age_days} days ago`}>
-          Older than your provider keeps
-        </Chip>
-      )}
-    </>
-  );
-}
-
-const OFFLINE_ERRORS: Record<string, string> = {
-  disk_full: "the disk is full",
-  write_failed: "the folder is not writable",
-  no_provider: "no Usenet provider can be used",
-  providers_unavailable: "the providers could not be asked",
-  unreadable: "the NZB cannot be read",
-  files_missing: "the files are gone",
-};
-
-/** Where the entry's copy on this server stands. */
-function OfflineChip({ copy }: { copy: NonNullable<NzbEntry["offline"]> }) {
-  if (copy.state === "queued") return <Chip>Waiting to download</Chip>;
-  if (copy.state === "downloading") {
-    const percent = copy.total > 0 ? Math.floor((100 * copy.done) / copy.total) : 0;
-    return <Chip>Downloading {percent}%</Chip>;
-  }
-  if (copy.state === "failed") {
-    return (
-      <Chip tone="warn">
-        Download failed: {OFFLINE_ERRORS[copy.error ?? ""] ?? copy.error ?? "unknown"}
-      </Chip>
-    );
-  }
-  return copy.missing > 0 ? (
-    <Chip tone="warn">
-      On this server, {copy.missing} of {copy.total} articles missing
-    </Chip>
-  ) : (
-    <Chip tone="ok">On this server · {formatBytes(copy.bytes)}</Chip>
-  );
-}
-
-function Row({
-  entry,
-  progress,
-  path,
-  onRename,
-  onMove,
-  onPoster,
-  onSuggest,
-  onSend,
-  onReplace,
-}: {
-  entry: NzbEntry;
-  /** Where the viewer is in it, if they started. */
-  progress?: EntryProgress;
-  /** Where it sits, when the list spans several folders. */
-  path?: string;
-  onRename: () => void;
-  onMove: () => void;
-  onPoster: () => void;
-  onSuggest: () => void;
-  /** Absent when nothing is set up to send to. */
-  onSend?: () => void;
-  /** Finds another copy for an entry whose articles are gone. */
-  onReplace?: () => void;
-}) {
-  const queryClient = useQueryClient();
-  const { pathname, search } = useLocation();
-  const params = { params: { path: { id: entry.id } } };
-  // Asks the providers now whether the NZB is still there; the answer lands in the list at once.
-  const check = useMutation({
-    mutationFn: () =>
-      unwrap(api.POST("/api/v1/nzb-library/{id}/check", { params: { path: { id: entry.id } } })),
-    onSuccess: (next) =>
-      queryClient.setQueryData<NzbEntry[]>(NZB_LIBRARY_KEY, (old) =>
-        old?.map((e) => (e.id === next.id ? next : e)),
-      ),
-  });
-  const mark = useMutation({
-    mutationFn: (watched: boolean) =>
-      unwrap(
-        api.PUT("/api/v1/nzb-library/{id}/watched", {
-          params: { path: { id: entry.id } },
-          body: { watched },
-        }),
-      ),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PROGRESS_KEY }),
-  });
-  // The address starts the stream, so a reload or a bookmark works. The folder and the sort go
-  // along, for the way back; the filter stays out of the address.
-  const back = search ? `?back=${encodeURIComponent(`${pathname}${search}`)}` : "";
-  const watch = `/watch/library/${entry.id}${back}`;
-  // Starts, retries or removes the copy on this server.
-  const offline = useMutation({
-    mutationFn: (keep: boolean) =>
-      keep
-        ? unwrap(api.PUT("/api/v1/nzb-library/{id}/offline", params))
-        : unwrap(api.DELETE("/api/v1/nzb-library/{id}/offline", params)),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
-  });
-  const retry =
-    entry.offline?.state === "failed" ||
-    (entry.offline?.state === "done" && entry.offline.missing > 0);
-  const source = useDragSource({ kind: "entry", id: entry.id, folder: entry.folder_id });
-  // The row is named by the release alone; the chips and the line under it are its content.
-  const nameId = useId();
-  const [deleting, setDeleting] = useState(false);
-  return (
-    <tr className={s.row} {...source}>
-      <td className={s.posterCell}>
-        <button
-          type="button"
-          className={s.posterButton}
-          onClick={onPoster}
-          aria-label={`Poster of ${entry.name}`}
-        >
-          <PosterThumb src={posterUrl(entry)} />
-        </button>
-      </td>
-      <th scope="row" className={s.name} aria-labelledby={nameId}>
-        <span className={s.release} id={nameId}>
-          {entry.name}
-        </span>
-        <span className={s.badges}>
-          {progress?.watched && <Chip tone="ok">Watched</Chip>}
-          <Availability entry={entry} />
-          {entry.offline && <OfflineChip copy={entry.offline} />}
-        </span>
-        {/* The columns this replaces are hidden where the table is too narrow for them. */}
-        <span className={s.meta}>
-          {entry.indexer ?? NO_VALUE} · saved <RelTime at={entry.saved_at} empty={NO_VALUE} />
-          {entry.last_played_at != null && (
-            <>
-              {" "}
-              · watched <RelTime at={entry.last_played_at} />
-            </>
-          )}
-        </span>
-        {progress && !progress.watched && progress.seconds > 0 && (
-          <span className={s.where}>{where(progress)}</span>
-        )}
-        {path && <span className={s.where}>{path}</span>}
-      </th>
-      <td className={s.wide}>{entry.indexer ?? NO_VALUE}</td>
-      <td className={cx(ui.num, s.size)}>{formatBytes(entry.posted_bytes)}</td>
-      <td className={s.wide}>
-        <RelTime at={entry.saved_at} empty={NO_VALUE} />
-      </td>
-      <td className={s.wide}>
-        <RelTime at={entry.last_played_at} />
-      </td>
-      <td className={s.actions}>
-        {check.error && <ErrorText error={check.error} />}
-        {mark.error && <ErrorText error={mark.error} />}
-        {offline.error && <ErrorText error={offline.error} />}
-        <div className={s.actionButtons}>
-          <Link
-            className={buttonClass("primary", "sm")}
-            draggable={false}
-            to={watch}
-            aria-label={`Watch ${entry.name}`}
-          >
-            Watch
-          </Link>
-          <a
-            className={buttonClass("secondary", "sm")}
-            draggable={false}
-            href={`${baseUrl()}/api/v1/nzb-library/${entry.id}/download`}
-            download
-            aria-label={`Download ${entry.name}`}
-          >
-            Download
-          </a>
-          {onReplace && (entry.availability === "partial" || entry.availability === "expired") && (
-            <Button
-              size="sm"
-              onClick={onReplace}
-              aria-label={`Find a replacement for ${entry.name}`}
-            >
-              Replace…
-            </Button>
-          )}
-          {/* The rest sits in a menu: ten buttons a row wrapped differently in every row. Busy
-              until a check answers or the progress reloads, so a second pick cannot cross it. */}
-          <Menu
-            align="end"
-            button={{
-              size: "sm",
-              busy: check.isPending || mark.isPending || offline.isPending,
-              "aria-label": `More actions for ${entry.name}`,
-              children: "More",
-            }}
-          >
-            <MenuItem onSelect={() => check.mutate()}>Check it is still there</MenuItem>
-            <MenuItem onSelect={() => mark.mutate(!progress?.watched)}>
-              {progress?.watched ? "Mark unwatched" : "Mark watched"}
-            </MenuItem>
-            {(!entry.offline || retry) && (
-              <MenuItem onSelect={() => offline.mutate(true)}>
-                {retry ? "Try the download again" : "Keep on this server"}
-              </MenuItem>
-            )}
-            {entry.offline && (
-              <MenuItem onSelect={() => offline.mutate(false)}>Remove from this server</MenuItem>
-            )}
-            <MenuSeparator />
-            <MenuItem onSelect={onMove}>Move…</MenuItem>
-            <MenuItem onSelect={onRename}>Rename…</MenuItem>
-            <MenuItem onSelect={onSuggest}>Suggest a name…</MenuItem>
-            {onSend && <MenuItem onSelect={onSend}>Send…</MenuItem>}
-            <MenuSeparator />
-            <MenuItem onSelect={() => setDeleting(true)}>Delete…</MenuItem>
-          </Menu>
-          <Confirm
-            shown={deleting}
-            onHide={() => setDeleting(false)}
-            title="Delete this NZB?"
-            description={`${entry.name} leaves the library, and the moments saved in it go too. You would have to find it on an indexer again.`}
-            confirmLabel="Delete"
-            onConfirm={() =>
-              settled(unwrap(api.DELETE("/api/v1/nzb-library/{id}", params)), () =>
-                queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY }),
-              )
-            }
-          />
-        </div>
-      </td>
-    </tr>
-  );
-}
+  | { what: "rename-folder" | "icon"; folder: NzbFolder };
 
 /** Runs `write`, then `after` (a refetch) whether or not it worked; the write's error stays. */
 async function settled(write: Promise<unknown>, after: () => Promise<unknown>): Promise<void> {
@@ -327,45 +91,104 @@ async function settled(write: Promise<unknown>, after: () => Promise<unknown>): 
   }
 }
 
+type Step = { what: Dragged; target: number | null };
+
+/** Moves a selection. It lands at once, and comes back if the server refuses. */
 function useMoves() {
   const queryClient = useQueryClient();
   const refresh = () => queryClient.invalidateQueries({ queryKey: NZB_LIBRARY_KEY });
-  const run = async (d: Dragged, target: number | null) => {
-    const path = { params: { path: { id: d.id } } };
-    if (d.kind === "folder") {
-      await unwrap(
-        api.POST("/api/v1/nzb-library/folders/{id}/move", {
-          ...path,
-          body: { parent_id: target },
-        }),
-      );
-    } else if (target !== null) {
-      await unwrap(
-        api.POST("/api/v1/nzb-library/{id}/move", { ...path, body: { folder_id: target } }),
-      );
-    }
-  };
   const move = useMutation({
-    mutationFn: ({ d, target }: { d: Dragged; target: number | null }) => run(d, target),
-    // It lands at once, and comes back if the server refuses.
-    onMutate: async ({ d, target }) => {
+    // One step for a move; putting it back takes one for each folder something came from.
+    mutationFn: async (steps: Step[]) => {
+      for (const { what, target } of steps) {
+        await unwrap(
+          api.POST("/api/v1/nzb-library/move", {
+            body: {
+              entries: what.entries.map((e) => e.id),
+              folders: what.folders.map((f) => f.id),
+              target,
+            },
+          }),
+        );
+      }
+    },
+    onMutate: async (steps) => {
       await queryClient.cancelQueries({ queryKey: NZB_LIBRARY_KEY });
-      if (d.kind === "entry" && target !== null) {
-        queryClient.setQueryData<NzbEntry[]>(NZB_LIBRARY_KEY, (old) =>
-          old?.map((e) => (e.id === d.id ? { ...e, folder_id: target } : e)),
-        );
-      } else if (d.kind === "folder") {
-        queryClient.setQueryData<NzbFolder[]>(NZB_FOLDERS_KEY, (old) =>
-          old?.map((f) => (f.id === d.id ? { ...f, parent_id: target } : f)),
-        );
+      for (const { what, target } of steps) {
+        const entries = new Set(what.entries.map((e) => e.id));
+        const folders = new Set(what.folders.map((f) => f.id));
+        if (target !== null && entries.size > 0) {
+          queryClient.setQueryData<NzbEntry[]>(NZB_LIBRARY_KEY, (old) =>
+            old?.map((e) => (entries.has(e.id) ? { ...e, folder_id: target } : e)),
+          );
+        }
+        if (folders.size > 0) {
+          queryClient.setQueryData<NzbFolder[]>(NZB_FOLDERS_KEY, (old) =>
+            old?.map((f) => (folders.has(f.id) ? { ...f, parent_id: target } : f)),
+          );
+        }
       }
     },
     onSettled: refresh,
   });
-  return { move, run, refresh };
+  return { move, refresh };
 }
 
+/** What deleting `items` does, for the confirmation. */
+function deleteText(
+  items: Item[],
+  folders: NzbFolder[],
+  entries: NzbEntry[],
+  unsorted: string,
+): { title: string; description: string } {
+  const what = draggedOf(items);
+  const [first] = items;
+  const text: string[] = [];
+  if (what.entries.length > 0) {
+    text.push(
+      items.length === 1 && first
+        ? `${first.name} leaves the library, and the moments saved in it go too. You would have to find it on an indexer again.`
+        : `${plural(what.entries.length, "NZB leaves", "NZBs leave")} the library, and the moments saved in them go too. You would have to find them on an indexer again.`,
+    );
+  }
+  if (what.folders.length > 0) {
+    const within = new Set(what.folders.flatMap((f) => subtree(folders, f.id)));
+    const chosen = new Set(what.entries.map((e) => e.id));
+    const inner = within.size - what.folders.length;
+    const left = entries.filter((e) => within.has(e.folder_id) && !chosen.has(e.id)).length;
+    const names =
+      what.folders.length === 1
+        ? items.find((i) => i.kind === "folder")?.name
+        : plural(what.folders.length, "folder", "folders");
+    text.push(
+      `${names}${inner > 0 ? ` and the ${plural(inner, "folder", "folders")} inside` : ""} will be gone.`,
+      left > 0
+        ? `The ${plural(left, "NZB", "NZBs")} in there will move to ${unsorted}.`
+        : what.folders.length === 1
+          ? "It holds no NZBs."
+          : "They hold no NZBs.",
+    );
+  }
+  const title =
+    items.length === 1
+      ? `Delete this ${first?.kind === "folder" ? "folder" : "NZB"}?`
+      : `Delete ${itemsText(items)}?`;
+  return { title, description: text.join(" ") };
+}
+
+/** Where typing belongs to a field, a menu or a dialog, and not to the list. */
+const TYPING =
+  "input:not([type=checkbox]), textarea, select, [contenteditable], [role=menu], dialog";
+
 export function NzbLibraryPage() {
+  return (
+    <ToastProvider>
+      <Library />
+    </ToastProvider>
+  );
+}
+
+function Library() {
   const q = useQuery({
     queryKey: NZB_LIBRARY_KEY,
     queryFn: ({ signal }) => unwrap(api.GET("/api/v1/nzb-library", { signal })),
@@ -393,41 +216,99 @@ export function NzbLibraryPage() {
   };
   const [shown, setShown] = useState(ROWS);
   // Back from a watch page opened out of "Search all NZBs" reopens it where it was left.
-  const here = useLocation().key;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const here = location.key;
   const [open, setOpen] = useState<Open | null>(() =>
     findToResume(here) ? { what: "find" } : null,
   );
-  const close = () => setOpen(null);
-  const { move, run, refresh } = useMoves();
+  const close = () => {
+    setOpen(null);
+    // The dialog has shown it.
+    if (move.isError) move.reset();
+  };
+  const { move, refresh } = useMoves();
+  const toast = useToast();
   /** A write, then the list again whatever came of it: a 404 means another tab removed it. */
   const write = (p: Promise<unknown>) => settled(p, refresh);
   const sendTargets = useSendTargets();
-  const { mutate } = move;
-  const onDrop = useCallback(
-    (d: Dragged, target: number | null) => mutate({ d, target }),
-    [mutate],
-  );
 
   const entries = q.data ?? [];
   const watching = useProgress();
   const progressOf = new Map((watching.data ?? []).map((p) => [p.library_id, p]));
   const folders = useMemo(() => foldersQuery.data ?? [], [foldersQuery.data]);
   const unsorted = folders.find((f) => f.is_default);
-  const asked = Number(params.get("folder"));
+  const asked = params.get("folder");
+  const atTop = asked === "top";
   // A folder deleted meanwhile, or none asked for, is Unsorted.
-  const folder = folders.find((f) => f.id === asked) ?? unsorted;
+  const folder = atTop ? undefined : (folders.find((f) => f.id === Number(asked)) ?? unsorted);
   const filtering = filter.trim() !== "";
   const rows = arrange(
     filtering ? entries : entries.filter((e) => e.folder_id === folder?.id),
     filter,
     sort,
   );
+  const inside = filtering
+    ? folders.filter((f) => named(f.name, filter))
+    : childrenOf(folders, folder?.id ?? null);
+  // One list as in a file browser: folders first, then the NZBs.
+  const items = [...inside.map(folderItem), ...rows.map(entryItem)];
   const counts = new Map<number, number>();
-  for (const e of entries) counts.set(e.folder_id, (counts.get(e.folder_id) ?? 0) + 1);
+  const sizes = new Map<number, number>();
+  for (const e of entries) {
+    counts.set(e.folder_id, (counts.get(e.folder_id) ?? 0) + 1);
+    sizes.set(e.folder_id, (sizes.get(e.folder_id) ?? 0) + e.posted_bytes);
+  }
+  const holdsOf = (id: number): Holds => {
+    const within = subtree(folders, id);
+    const sum = (of: Map<number, number>) => within.reduce((n, f) => n + (of.get(f) ?? 0), 0);
+    return { nzbs: sum(counts), folders: within.length - 1, bytes: sum(sizes) };
+  };
 
-  const address = (id: number | null, nextSort: Sort = sort) => {
+  // Unsorted neither moves nor goes away, so there is nothing to pick it for.
+  const order = items.filter((i) => i.kind === "entry" || !i.folder.is_default).map((i) => i.key);
+  const pickable = order.length;
+  const selection = useSelection(filtering ? "filter" : String(folder?.id ?? "top"), order);
+  const picked = items.filter((i) => selection.keys.has(i.key));
+  // What was cut waits here until it is pasted, across folders.
+  const [cut, setCut] = useState<Item[]>([]);
+  const cutKeys = new Set(cut.map((i) => i.key));
+  const pasteTo = folder?.id ?? null;
+  const canPaste = cut.length > 0 && !filtering && takes(folders, draggedOf(cut), pasteTo);
+
+  const [undoable, setUndoable] = useState<Step[] | null>(null);
+  const undo = (steps: Step[]) => {
+    setUndoable(null);
+    move.mutate(steps, { onSuccess: () => toast("Moved back.") });
+  };
+  const nameOf = (id: number | null) =>
+    id === null ? "the top level" : (folders.find((f) => f.id === id)?.name ?? "the folder");
+  const moveTo = async (what: Dragged, target: number | null) => {
+    // What sits there already stays out of it, and out of the way back.
+    const moving = {
+      entries: what.entries.filter((e) => e.folder !== target),
+      folders: what.folders.filter((f) => f.parent !== target),
+    };
+    await move.mutateAsync([{ what: moving, target }]);
+    const back = movesBack(moving);
+    setUndoable(back);
+    setCut([]);
+    selection.clear();
+    toast(
+      <span className={s.moved}>
+        Moved {countText(moving)} to {nameOf(target)}.
+        <Button size="sm" onClick={() => undo(back)}>
+          Undo
+        </Button>
+      </span>,
+    );
+  };
+  /** For a drop or a paste: the page shows the reason of a move that was refused. */
+  const drop = (what: Dragged, target: number | null) => void moveTo(what, target).catch(() => {});
+
+  const address = (id: number | "top", nextSort: Sort = sort) => {
     const next = new URLSearchParams();
-    if (id !== null && id !== unsorted?.id) next.set("folder", String(id));
+    if (id !== unsorted?.id) next.set("folder", String(id));
     if (nextSort !== "new") next.set("sort", nextSort);
     return next;
   };
@@ -436,6 +317,97 @@ export function NzbLibraryPage() {
     // Choosing a folder is the end of a search across all of them.
     onClick: () => narrow(""),
   });
+  const openFolder = (id: number | "top") => {
+    narrow("");
+    setParams(address(id));
+  };
+
+  const ask = {
+    move: (which: Item[]) => setOpen({ what: "move", items: which }),
+    delete: (which: Item[]) => setOpen({ what: "delete", items: which }),
+    cut: (which: Item[]) => setCut(which),
+    rename: (i: Item) =>
+      setOpen(
+        i.kind === "folder"
+          ? { what: "rename-folder", folder: i.folder }
+          : { what: "rename-entry", entry: i.entry },
+      ),
+    suggest: (which: Item[]) =>
+      setOpen({ what: "suggest", ids: draggedOf(which).entries.map((e) => e.id) }),
+  };
+  const remove = async (which: Item[]) => {
+    const what = draggedOf(which);
+    const ids = what.folders.map((f) => f.id);
+    await write(
+      unwrap(
+        api.POST("/api/v1/nzb-library/delete", {
+          body: { entries: what.entries.map((e) => e.id), folders: ids },
+        }),
+      ),
+    );
+    setCut([]);
+    // What was moved may be what is gone.
+    setUndoable(null);
+    if (folder && ids.includes(folder.id)) setParams(address(folder.parent_id ?? "top"));
+  };
+
+  const list = useRef<HTMLTableSectionElement>(null);
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    const at = e.target instanceof Element ? e.target : document.body;
+    if (e.defaultPrevented || at.closest(TYPING) || document.querySelector("dialog[open]")) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const row = at.matches("[data-key]")
+      ? items.find((i) => i.key === at.getAttribute("data-key"))
+      : undefined;
+    const act = (): (() => void) | undefined => {
+      if (mod && !e.shiftKey && !e.altKey) {
+        // Text marked on the page is what a cut or copy is about.
+        const text = window.getSelection()?.isCollapsed === false;
+        if (e.key === "a" && items.length > 0) return selection.all;
+        if (e.key === "x" && picked.length > 0 && !text) return () => setCut(picked);
+        if (e.key === "v" && canPaste) return () => drop(draggedOf(cut), pasteTo);
+        if (e.key === "z" && undoable && !move.isPending) return () => undo(undoable);
+        return undefined;
+      }
+      if (e.altKey) {
+        if (e.key !== "ArrowUp" || !folder) return undefined;
+        return () => openFolder(folder.parent_id ?? "top");
+      }
+      if (e.key === "Escape" && cut.length > 0) return () => setCut([]);
+      if (e.key === "Escape" && picked.length > 0) return selection.clear;
+      if (e.key === "Delete" && picked.length > 0) return () => ask.delete(picked);
+      const [one] = picked;
+      if (e.key === "F2" && one && picked.length === 1) return () => ask.rename(one);
+      if (!row) return undefined;
+      if (e.key === " ") return () => selection.toggle(row.key);
+      if (e.key === "Enter") {
+        return () =>
+          row.kind === "folder"
+            ? openFolder(row.folder.id)
+            : void navigate(watchAddress(row.entry.id, location));
+      }
+      const steps = { ArrowUp: -1, ArrowDown: 1, Home: -Infinity, End: Infinity }[e.key];
+      if (steps === undefined) return undefined;
+      return () => {
+        const drawn = [...(list.current?.querySelectorAll<HTMLElement>("[data-key]") ?? [])];
+        const from = drawn.indexOf(at as HTMLElement);
+        const next = drawn[Math.max(0, Math.min(drawn.length - 1, from + steps))];
+        const key = next?.dataset.key;
+        if (!next || !key) return;
+        next.focus();
+        if (e.shiftKey) selection.rangeTo(key);
+        else selection.only(key);
+      };
+    };
+    const run = act();
+    if (!run) return;
+    e.preventDefault();
+    run();
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   const pathName = (id: number) =>
     pathTo(folders, id)
@@ -454,14 +426,46 @@ export function NzbLibraryPage() {
         }}
       />
     );
-  } else if (!q.data || !folder) {
+  } else if (!q.data || !(folder ?? atTop)) {
     body = <Loading />;
   } else {
-    const inside = childrenOf(folders, folder.id);
-    const within = subtree(folders, folder.id);
-    const emptied = entries.filter((e) => within.includes(e.folder_id)).length;
-    const list =
-      entries.length === 0 ? (
+    const pickOf = (i: Item, n: number): Pick => {
+      const is = selection.keys.has(i.key);
+      return {
+        picked: is,
+        many: is && picked.length > 1,
+        cut: cutKeys.has(i.key),
+        focusable: drawn.some((d) => d.key === selection.cursor)
+          ? selection.cursor === i.key
+          : n === 0,
+        onPick: (how) => {
+          if (i.kind === "folder" && i.folder.is_default) return;
+          if (how === "only") selection.only(i.key);
+          else if (how === "toggle") selection.toggle(i.key);
+          else selection.rangeTo(i.key);
+        },
+        // Dragging one of the selection takes all of it; any other row is picked by dragging it.
+        pickUp: () => {
+          const which = is ? picked : [i];
+          if (!is) selection.only(i.key);
+          return { what: draggedOf(which), label: itemsText(which) };
+        },
+        menu: (
+          <>
+            <MenuItem onSelect={() => ask.move(picked)}>Move {itemsText(picked)}…</MenuItem>
+            <MenuItem onSelect={() => ask.cut(picked)}>Cut</MenuItem>
+            {picked.some((p) => p.kind === "entry") && (
+              <MenuItem onSelect={() => ask.suggest(picked)}>Suggest names…</MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem onSelect={() => ask.delete(picked)}>Delete…</MenuItem>
+          </>
+        ),
+      };
+    };
+    const drawn = items.slice(0, shown);
+    const content =
+      entries.length === 0 && items.length === 0 ? (
         <Card>
           <EmptyState
             title="Nothing saved yet"
@@ -488,7 +492,7 @@ export function NzbLibraryPage() {
               <span>Sort</span>
               <Select
                 value={sort}
-                onChange={(e) => setParams(address(folder.id, e.target.value as Sort))}
+                onChange={(e) => setParams(address(folder?.id ?? "top", e.target.value as Sort))}
               >
                 {SORTS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -498,18 +502,41 @@ export function NzbLibraryPage() {
               </Select>
             </label>
             <span className={ui.hint} aria-live="polite">
-              {filtering
-                ? `${formatCount(rows.length)} of ${formatCount(entries.length)} entries, in all folders`
-                : plural(rows.length, "entry", "entries")}
+              {filtering &&
+                `${formatCount(rows.length)} of ${formatCount(entries.length)} entries, in all folders`}
             </span>
           </div>
-          {rows.length === 0 ? (
+          {(items.length > 0 || cut.length > 0) && (
+            <SelectionBar
+              picked={picked}
+              total={items.length}
+              bytes={picked.reduce(
+                (n, i) =>
+                  n + (i.kind === "entry" ? i.entry.posted_bytes : holdsOf(i.folder.id).bytes),
+                0,
+              )}
+              all={selection.keys.size > 0 && selection.keys.size === pickable}
+              cut={cut}
+              busy={move.isPending}
+              canPaste={canPaste}
+              onAll={() => (selection.keys.size === pickable ? selection.clear() : selection.all())}
+              onClear={selection.clear}
+              onMove={() => ask.move(picked)}
+              onCut={() => ask.cut(picked)}
+              onSuggest={() => ask.suggest(picked)}
+              onDelete={() => ask.delete(picked)}
+              onPaste={() => drop(draggedOf(cut), pasteTo)}
+              onCancelCut={() => setCut([])}
+            />
+          )}
+          {items.length === 0 ? (
             <Card>
               {filtering ? (
                 <NoMatches onClear={() => narrow("")}>Try fewer words.</NoMatches>
               ) : (
-                <EmptyState title="This folder holds no NZBs">
-                  Drag one from another folder onto it in the folder list.
+                <EmptyState title="This folder is empty">
+                  Drag NZBs from another folder onto it in the folder list, or cut them there and
+                  paste them here.
                 </EmptyState>
               )}
             </Card>
@@ -518,6 +545,9 @@ export function NzbLibraryPage() {
               <table className={cx(ui.table, s.list)} aria-label="Saved NZB files">
                 <thead>
                   <tr>
+                    <th scope="col">
+                      <span className="visually-hidden">Select</span>
+                    </th>
                     <th scope="col">
                       <span className="visually-hidden">Poster</span>
                     </th>
@@ -539,37 +569,62 @@ export function NzbLibraryPage() {
                     </th>
                   </tr>
                 </thead>
-                <tbody>
-                  {rows.slice(0, shown).map((e) => (
-                    <Row
-                      key={e.id}
-                      entry={e}
-                      progress={progressOf.get(e.id)}
-                      path={filtering ? pathName(e.folder_id) : undefined}
-                      onRename={() => setOpen({ what: "rename-entry", entry: e })}
-                      onMove={() => setOpen({ what: "move-entry", entry: e })}
-                      onPoster={() => setOpen({ what: "poster", entry: e })}
-                      onSuggest={() => setOpen({ what: "suggest", ids: [e.id] })}
-                      onReplace={() => setOpen({ what: "replace", entry: e })}
-                      onSend={
-                        sendTargets.any ? () => setOpen({ what: "send", entry: e }) : undefined
-                      }
-                    />
-                  ))}
+                <tbody ref={list}>
+                  {drawn.map((i, n) => {
+                    const shared = {
+                      item: i,
+                      pick: pickOf(i, n),
+                      onRename: () => ask.rename(i),
+                      onMove: () => ask.move([i]),
+                      onCut: () => ask.cut([i]),
+                      onDelete: () => ask.delete([i]),
+                    };
+                    if (i.kind === "folder") {
+                      const up = i.folder.parent_id;
+                      return (
+                        <FolderRow
+                          key={i.key}
+                          {...shared}
+                          folder={i.folder}
+                          holds={holdsOf(i.folder.id)}
+                          path={filtering && up != null ? pathName(up) : undefined}
+                          go={go}
+                          onOpen={() => openFolder(i.folder.id)}
+                          onIcon={() => setOpen({ what: "icon", folder: i.folder })}
+                        />
+                      );
+                    }
+                    const e = i.entry;
+                    return (
+                      <EntryRow
+                        key={i.key}
+                        {...shared}
+                        entry={e}
+                        progress={progressOf.get(e.id)}
+                        path={filtering ? pathName(e.folder_id) : undefined}
+                        onPoster={() => setOpen({ what: "poster", entry: e })}
+                        onSuggest={() => ask.suggest([i])}
+                        onReplace={() => setOpen({ what: "replace", entry: e })}
+                        onSend={
+                          sendTargets.any ? () => setOpen({ what: "send", entry: e }) : undefined
+                        }
+                      />
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
-          {rows.length > shown && (
+          {items.length > shown && (
             <div className={s.more}>
               <Button onClick={() => setShown((n) => n + ROWS)}>Load more</Button>
             </div>
           )}
         </>
       );
-    const deep = pathTo(folders, folder.id).length;
+    const deep = folder ? pathTo(folders, folder.id).length : 0;
     body = (
-      <DragProvider folders={folders} onDrop={onDrop}>
+      <DragProvider folders={folders} onDrop={drop}>
         <div className={s.layout}>
           <aside className={s.side} aria-label="Folders">
             <div className={s.sideHead}>
@@ -578,71 +633,54 @@ export function NzbLibraryPage() {
                 New folder
               </Button>
             </div>
-            <FolderTree folders={folders} counts={counts} current={folder.id} go={go} />
+            <FolderTree folders={folders} counts={counts} current={folder?.id ?? null} go={go} />
           </aside>
           <div className={s.main}>
             <div className={s.mainHead}>
               <span className={s.mainIcon}>
-                <FolderIcon folder={folder} size={24} />
-              </span>
-              <FolderPath folders={folders} current={folder.id} go={go} />
-              <div className={s.folderActions} role="group" aria-label="This folder">
-                <Button
-                  size="sm"
-                  disabled={deep >= MAX_DEPTH}
-                  title={
-                    deep >= MAX_DEPTH ? `Folders go ${MAX_DEPTH} levels deep at most` : undefined
-                  }
-                  onClick={() => setOpen({ what: "new-folder", parent: folder.id })}
-                >
-                  New subfolder
-                </Button>
-                <Button size="sm" onClick={() => setOpen({ what: "rename-folder", folder })}>
-                  Rename folder
-                </Button>
-                <Button size="sm" onClick={() => setOpen({ what: "icon", folder })}>
-                  Change icon
-                </Button>
-                {!folder.is_default && (
-                  <>
-                    <Button size="sm" onClick={() => setOpen({ what: "move-folder", folder })}>
-                      Move folder
-                    </Button>
-                    <Confirm
-                      trigger={
-                        <Button size="sm" variant="danger">
-                          Delete folder
-                        </Button>
-                      }
-                      title="Delete this folder?"
-                      description={`${folder.name}${
-                        within.length > 1
-                          ? ` and the ${plural(within.length - 1, "folder", "folders")} inside it`
-                          : ""
-                      } will be gone. ${
-                        emptied > 0
-                          ? `The ${plural(emptied, "NZB", "NZBs")} in there will move to ${unsorted?.name ?? "the default folder"}.`
-                          : "It holds no NZBs."
-                      }`}
-                      confirmLabel="Delete"
-                      onConfirm={async () => {
-                        await write(
-                          unwrap(
-                            api.DELETE("/api/v1/nzb-library/folders/{id}", {
-                              params: { path: { id: folder.id } },
-                            }),
-                          ),
-                        );
-                        setParams(address(folder.parent_id ?? null));
-                      }}
-                    />
-                  </>
+                {folder ? (
+                  <FolderIcon folder={folder} size={24} />
+                ) : (
+                  <LibraryBig size={24} aria-hidden="true" />
                 )}
-              </div>
+              </span>
+              <FolderPath folders={folders} current={folder?.id ?? null} go={go} />
+              {folder && (
+                <div className={s.folderActions} role="group" aria-label="This folder">
+                  <Button
+                    size="sm"
+                    disabled={deep >= MAX_DEPTH}
+                    title={
+                      deep >= MAX_DEPTH ? `Folders go ${MAX_DEPTH} levels deep at most` : undefined
+                    }
+                    onClick={() => setOpen({ what: "new-folder", parent: folder.id })}
+                  >
+                    New subfolder
+                  </Button>
+                  <Menu align="end" button={{ size: "sm", children: "Folder options" }}>
+                    <MenuItem onSelect={() => setOpen({ what: "rename-folder", folder })}>
+                      Rename folder…
+                    </MenuItem>
+                    <MenuItem onSelect={() => setOpen({ what: "icon", folder })}>
+                      Change icon…
+                    </MenuItem>
+                    {!folder.is_default && (
+                      <>
+                        <MenuItem onSelect={() => ask.move([folderItem(folder)])}>
+                          Move folder…
+                        </MenuItem>
+                        <MenuSeparator />
+                        <MenuItem onSelect={() => ask.delete([folderItem(folder)])}>
+                          Delete folder…
+                        </MenuItem>
+                      </>
+                    )}
+                  </Menu>
+                </div>
+              )}
             </div>
-            {move.error && <ErrorText error={move.error} />}
-            {!filtering && <FolderTiles folders={inside} counts={counts} go={go} />}
-            {list}
+            {move.error && open === null && <ErrorText error={move.error} />}
+            {content}
           </div>
         </div>
       </DragProvider>
@@ -749,31 +787,33 @@ export function NzbLibraryPage() {
           }}
         />
       )}
-      {open?.what === "move-entry" && (
+      {open?.what === "move" && (
         <MoveDialog
-          title="Move this NZB"
-          folders={folders}
-          allowed={(id) =>
-            takes(folders, { kind: "entry", id: open.entry.id, folder: open.entry.folder_id }, id)
+          title={
+            open.items.length === 1
+              ? `Move this ${open.items[0]?.kind === "folder" ? "folder" : "NZB"}`
+              : `Move ${itemsText(open.items)}`
           }
+          what={draggedOf(open.items)}
+          folders={folders}
           onClose={close}
-          move={async (target) => {
-            await write(
-              run({ kind: "entry", id: open.entry.id, folder: open.entry.folder_id }, target),
+          move={(target) => moveTo(draggedOf(open.items), target)}
+          create={async (name, parent) => {
+            const made = await unwrap(
+              api.POST("/api/v1/nzb-library/folders", { body: { name, parent_id: parent } }),
             );
+            await refresh();
+            return made.id;
           }}
         />
       )}
-      {open?.what === "move-folder" && (
-        <MoveDialog
-          title="Move this folder"
-          folders={folders}
-          allowed={(id) => fits(folders, open.folder.id, id)}
-          allowTop={open.folder.parent_id !== null}
-          onClose={close}
-          move={async (target) => {
-            await write(run({ kind: "folder", id: open.folder.id }, target));
-          }}
+      {open?.what === "delete" && (
+        <Confirm
+          shown
+          onHide={close}
+          {...deleteText(open.items, folders, entries, unsorted?.name ?? "the default folder")}
+          confirmLabel="Delete"
+          onConfirm={() => remove(open.items)}
         />
       )}
       {open?.what === "icon" && (
