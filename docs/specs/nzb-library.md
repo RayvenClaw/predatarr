@@ -245,9 +245,10 @@ the work and the user chooses it: nothing is renamed, moved or given a poster on
 - **Reading a name** (`src/suggest.rs`). The title is whatever stands before the first marker: a year, a
   season and episode (`S01E02`, `S01`, `1x02`, a date), a resolution, a source, a codec, a language tag
   or a release flag. A leading `[Group]`, a `{{key}}` and a file extension are dropped; dots and
-  underscores become spaces. The quality is read by the filter's title parser (`filter::quality`), the
-  one the release filter already trusts. A year or an episode makes it a movie or a series; a name with
-  neither is left alone, because a guess would rename the wrong thing.
+  underscores become spaces. The quality is read by the filter's title parser (`filter::quality`, as
+  Radarr reads it), without the extension of a file, which Radarr would count. A year or an episode
+  makes it a movie or a series; a name with neither is left alone, because a guess would rename the
+  wrong thing.
 - **The clean name.** A movie: `Title (2019) 2160p BluRay`. A series: `Title S01E02 1080p WEB-DL`, `S01`
   for a season pack, `2024-05-12` for a dated show. The quality part is left out when the parser is not
   sure of it. The proposal reads back as itself (a clean name is never proposed again).

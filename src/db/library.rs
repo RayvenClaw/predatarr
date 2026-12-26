@@ -203,9 +203,14 @@ pub async fn resume_after_auth_retry(db: &SqlitePool, id: i64) -> Result<bool, s
     Ok(res.rows_affected() == 1)
 }
 
-pub async fn set_version(db: &SqlitePool, id: i64, version: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE instance SET version = ? WHERE id = ?").bind(version).bind(id).execute(db).await?;
-    Ok(())
+/// Whether it was another version before.
+pub async fn set_version(db: &SqlitePool, id: i64, version: &str) -> Result<bool, sqlx::Error> {
+    let res = sqlx::query("UPDATE instance SET version = ?1 WHERE id = ?2 AND version IS NOT ?1")
+        .bind(version)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected() > 0)
 }
 
 /// Delete an instance with everything of it. The tables that grow with its library or its age go
@@ -479,6 +484,39 @@ pub async fn existing_files(db: &SqlitePool, instance_id: i64, kind: &str) -> Re
             .bind(kind)
             .fetch_all(db)
             .await?;
+    Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
+}
+
+/// [`existing_files`] of these movies only.
+pub async fn existing_movie_files(
+    db: &SqlitePool,
+    instance_id: i64,
+    movies: &[i64],
+) -> Result<Vec<ExistingFile>, sqlx::Error> {
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT arr_id, file_json FROM item
+         WHERE instance_id = ? AND kind = 'movie' AND arr_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(instance_id)
+    .bind(serde_json::to_string(movies).unwrap_or_else(|_| "[]".into()))
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
+}
+
+/// [`existing_files`] of one series' episodes.
+pub async fn existing_series_files(
+    db: &SqlitePool,
+    instance_id: i64,
+    series: i64,
+) -> Result<Vec<ExistingFile>, sqlx::Error> {
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT arr_id, file_json FROM item WHERE instance_id = ? AND kind = 'episode' AND series_arr_id = ?",
+    )
+    .bind(instance_id)
+    .bind(series)
+    .fetch_all(db)
+    .await?;
     Ok(rows.into_iter().map(|(arr_id, file_json)| ExistingFile { arr_id, file_json }).collect())
 }
 

@@ -20,7 +20,7 @@ predatarr finds Radarr movies and Sonarr episodes whose file is missing or misse
 | Detect | missing, quality, audio language, subtitle language | per-track forced/commentary flags via ffprobe ("deep probe") | — |
 | Fix | *arr search commands, *arr rescan, release check (§6.4), Bazarr subtitle download ([feature spec](specs/bazarr.md)), sending one release the user picked to a download client or an *arr's release push, opt-in and off by default (§6.3, [feature spec](specs/nzb-library.md#sending-a-release-on)) | webhook-triggered re-evaluation ([feature spec](specs/arr-webhook.md)) | predatarr choosing and grabbing releases on its own (§6.3) |
 | Auth | local users (admins, and viewers who only watch, §8.1.2), optional TOTP with recovery codes, passkeys (WebAuthn), reverse-proxy header, API keys | finer roles | "no auth" or "local network bypass" mode |
-| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
+| Ops | Web GUI, SSE live updates, JSON logs, History charts (§7.9), quiet hours (§5.6), scheduled database snapshots (§7.5), outbound proxies (§7.11), notifications by ntfy, webhook or email ([feature spec](specs/notifications.md)), media servers told to refresh a replaced title ([feature spec](specs/media-servers.md)), shareable target presets ([feature spec](specs/target-presets.md)), a compliance trend ([feature spec](specs/compliance-trend.md)), a configuration file that rebuilds a fresh install from typed keys ([feature spec](specs/config-transfer.md)) | Prometheus `/metrics` | — |
 | Queue | import verifiably better stuck downloads, remove failed/stalled ones ([feature spec](specs/queue-automation.md)) | — | removing library files, blocklist management, speed limits |
 | Discover | — | upcoming anime, series and movies → Sonarr and Radarr ([anime](specs/anime-discovery.md), [series and movies](specs/discovery-catalogs.md)) | auto-adding by title match |
 | Indexers | — | index sync, Torznab/Newznab proxy and query cache, to replace Prowlarr ([feature spec, proposed](specs/indexer-proxy.md)) | Cardigann scraping engine (undecided, spec §14 D1) |
@@ -65,7 +65,7 @@ to log. Redirects are not followed.
 | Version check | `GET /api/v3/system/status` | same |
 | Library | `GET /api/v3/movie` (one call; embeds `movieFile` incl. `mediaInfo`) | `GET /api/v3/series`, then per series `GET /api/v3/episode?seriesId=` and `GET /api/v3/episodefile?seriesId=` |
 | Single item refresh | `GET /api/v3/movie/{id}` | `GET /api/v3/episodefile?seriesId=` |
-| External subtitles | `GET /api/v3/extrafile?movieId=` (per movie, lazy, §5.1) | `GET /api/v3/filesystem?path=<episode folder>/&includeFiles=true` (Sonarr 4 has no extra-file API; see §3.1) |
+| External subtitles | `GET /api/v3/extrafile?movieId=` (per movie, lazy, §5.1) | `GET /api/v3/filesystem?path=<episode folder>/&includeFiles=true` (Sonarr 4 has no extra-file API; see §3.1). The path ends in the separator of the system Sonarr runs on, `\` on Windows |
 | Incremental changes | `GET /api/v3/history/since?date=` | same |
 | Languages (id ↔ name) | `GET /api/v3/language` | same |
 | Quality profiles, custom formats | `GET /api/v3/qualityprofile`, `GET /api/v3/customformat` | same |
@@ -302,6 +302,10 @@ to SSE.
   - Sonarr per-series calls share a per-instance semaphore (`http_concurrency`).
   - Radarr extrafiles are fetched lazily: only for items whose target has a subtitle clause that
     embedded tracks don't already satisfy. They're cached for 24 h.
+  - External subtitles that cannot be read this time stay as last known while the file is the same one
+    (counted in the report's `extras_failed`). A new target takes unread subtitles for missing ones
+    (§4.1), so one failed request would otherwise have files with their subtitle beside them hunted.
+  - Rows that read as stored are not written again.
 - **Incremental** (every cycle): `history/since` from the last checkpoint. Items touched by
   `grabbed`, `downloadFolderImported`, `downloadFailed`, `*FileDeleted`, `*FileRenamed` or
   `*FolderImported` are refetched.
@@ -363,7 +367,8 @@ to SSE.
   the limit survives restarts). Items that were only searched, and grabs that failed or stalled,
   don't count. Before picking, the cycle also sets aside the upgrade items an automatic search is
   still running for, since each may still grab; a season pack must fit in what is left as a whole.
-  Missing items and manual hunts don't count.
+  A season with more episodes to upgrade than the limit itself never could, so its episodes are
+  searched one by one. Missing items and manual hunts don't count.
 - **Sonarr grouping:** if ≥ `season_pack_threshold` of a season's aired, monitored episodes share
   the same violation kind, send one `SeasonSearch` instead of per-episode searches.
 - **Already downloading:** each cycle reads the *arr's queue (one request) and remembers the movies and
@@ -422,10 +427,12 @@ target can take most of a month's searches for few of the fixes.
   3. Store the command id and set `dispatched`.
   - On restart, a `dispatching` row is matched against `GET /api/v3/command`. If no match is found,
     it becomes `dispatch_unknown` and its items enter cooldown, never a blind resend.
-- Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. A
-  rescan costs no indexer hits but still counts as the outstanding command. While the *arr's
-  "Analyse video files" is off (`enableMediaInfo: false`, §6.2 `media_info_off`) a rescan cannot bring
-  mediaInfo, so no automatic one is sent; one a person asks for still is.
+- Items whose finding is `unknown` because mediaInfo is absent get one `Rescan*` per 7 days. Sonarr
+  rescans a series as a whole, so one `RescanSeries` answers for every episode of it that waits for one,
+  by itself or because a person asked. A rescan costs no indexer hits but still counts as the
+  outstanding command. While the *arr's "Analyse video files" is off (`enableMediaInfo: false`, §6.2
+  `media_info_off`) a rescan cannot bring mediaInfo, so no automatic one is sent; one a person asks for
+  still is.
 - The *arr's health list can hold automatic searches back (`health_gate`, `download_client_gate`, `import_gate`;
   [arr-health](specs/arr-health.md) §4): no indexer that can search, or no download client that works.
 
@@ -462,9 +469,10 @@ count goes back to 0 on evidence that something changed:
   that was published after the item was last searched and within the last 30 days. Only a release
   that surely is the title counts: the searched one by its ids or names, otherwise one the language
   titles index names as its own (so RSS needs the instance's language titles). A movie's release counts
-  for the movie, a series release for the episode it names, or for its season when it names only that
-  (a pack); one that names no season (an absolute anime number) counts for nothing, as an ongoing show
-  would otherwise keep every old episode from waiting longer. The publication date stands for "first
+  for the movie, a series release for the episode it names (`Name S2 - 05` for the fifth of season 2),
+  or for its season when it names only that (a pack); one that names no season (an absolute anime
+  number) counts for nothing, as an ongoing show would otherwise keep every old episode from waiting
+  longer. The publication date stands for "first
   seen": a release cannot be seen before it is published, and a date more than an hour ahead is not
   believed. Releases the filter removed are not counted; what the *arr would make of the rest is not
   known.
@@ -691,12 +699,12 @@ back; the *arr's own automatic search stays the only thing that grabs.
 | Concern | Choice |
 |---|---|
 | Language | Rust stable, edition 2024, single binary crate |
-| HTTP server | `axum` + `tower-http` (limits, timeouts, request-id, trace, `ServeDir` with SPA fallback); optional in-process TLS with our own accept loop (`src/listener.rs`) over hyper and rustls. The GUI is compressed at image build time (`web/scripts/precompress.mjs`, brotli + gzip) and `ServeDir` sends those copies; hashed `assets/` files are `Cache-Control: public, max-age=31536000, immutable` and a missing one is a 404, everything else `no-cache` |
+| HTTP server | `axum`, with our own layers (`src/http/layers.rs`: limits, timeouts, request ids) and static files with SPA fallback (`src/http/files.rs`); in-process TLS with our own accept loop (`src/listener.rs`) over hyper and rustls. The GUI is compressed at image build time (`web/scripts/precompress.mjs`, brotli + gzip) and those copies are sent; hashed `assets/` files are `Cache-Control: public, max-age=31536000, immutable` and a missing one is a 404, everything else `no-cache` |
 | Outbound | `reqwest`, `rustls-tls` only, `redirect::Policy::none()`, https-only unless the instance opts in |
 | Storage | SQLite via `sqlx` (WAL, `foreign_keys=ON`, embedded migrations, offline query data committed) |
 | Serialization | `serde`, `serde_json` |
 | OpenAPI | `utoipa`; the frontend's types are generated from it |
-| Crypto | `argon2` (argon2id), `chacha20poly1305` (XChaCha20-Poly1305), `subtle`, `secrecy`, OS RNG |
+| Crypto | `argon2` (argon2id), `aws-lc-rs` (TLS, digests, certificates, passkeys, and the ChaCha20-Poly1305 under our XChaCha20, `src/xchacha.rs`), `subtle` |
 | Logs | `tracing` with our own subscriber (`src/logger.rs`: JSON lines) + in-memory ring buffer (10 000 entries) for the UI |
 
 ### 7.2 Layout
@@ -830,7 +838,6 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET, POST /targets` · `GET, PUT, DELETE /targets/{id}` | |
 | `POST /targets/preview` | Dry-run of a target definition: counts + 50 sample items. Writes nothing. |
 | `GET /targets/export?ids=` · `POST /targets/import` | A preset file of targets with no id, instance or key, and taking one in, all or none ([feature spec](specs/target-presets.md)). |
-| `GET /targets/export?ids=` · `POST /targets/import` | A preset file of targets with no id, instance or key, and taking one in, all or none ([feature spec](specs/target-presets.md)). |
 | `GET /items` | Filters: `instance`, `status`, `kind`, `audio_has`, `audio_lacks`, `sub_has`, `sub_lacks`, `quality`, `target`, `hunt_state`, `blocked`, `blocked_reason` (comma list, §6.2), `q` (≤ 200 chars). `sort`. Keyset `cursor`. `limit` ≤ 500. |
 | `GET /items/facets` | counts for the same filters; `blocked_reasons` counts the blocked items per reason, whatever the `blocked` filters say |
 | `GET /items/{id}` | Item, file evidence, trace, fixability, hunt history, last release check |
@@ -845,8 +852,6 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET /library/storage?instance=&media=&quality=&target=&q=&sort=&offset=&limit=` | What fills the disks, by title, quality, target and instance ([feature spec](specs/storage.md)). |
 | `GET /moments` · `GET, PATCH, DELETE /moments/{id}` · `GET, POST /stream/{id}/moments` | Spots saved in videos, each person's own ([feature spec](specs/moments.md)). |
 | `GET /stats/outcomes?days=&instance=` | Time to fix, cost per fix, targets and indexers over 1–365 days (§7.10). |
-| `GET /stats/compliance?days=&instance=` | The share of files meeting their target per day, per instance and target, with marks for rule changes and new versions ([feature spec](specs/compliance-trend.md)). |
-| `GET, POST /media-servers` · `PUT, DELETE /media-servers/{id}` · `POST /media-servers/{id}/test` | Jellyfin, Emby and Plex servers told to look at a title again after an import ([feature spec](specs/media-servers.md)); address and key are write-only. |
 | `GET /stats/compliance?days=&instance=` | The share of files meeting their target per day, per instance and target, with marks for rule changes and new versions ([feature spec](specs/compliance-trend.md)). |
 | `GET, POST /media-servers` · `PUT, DELETE /media-servers/{id}` · `POST /media-servers/{id}/test` | Jellyfin, Emby and Plex servers told to look at a title again after an import ([feature spec](specs/media-servers.md)); address and key are write-only. |
 | `GET /stats/forecast?instance=` | How long the backlog takes at the current limits, what holds it, what a change would do, and each target's share of the searches (§7.12). |
@@ -1346,7 +1351,7 @@ passkeys, so the player can be shared with a household.
 | Input (instance URL) | `http`/`https` only, no userinfo/query/fragment, path ≤ 256, `169.254.0.0/16` and `fe80::/10` rejected. |
 | Input (*arr responses) | Typed serde, ids > 0, strings ≤ 4 KiB, language lists ≤ 64 entries, body caps (§7.6). A bad record is skipped. Filenames from extrafile are parsed as strings, never opened. |
 | Injection | `sqlx` bind parameters only. No subprocesses in v1 (deep probe will use an argv array). No `eval`. Frontend never uses `dangerouslySetInnerHTML`. |
-| Secrets | *arr keys encrypted at rest with XChaCha20-Poly1305 under the key file, never returned by the API. `secrecy` newtypes redact in `Debug`/`Display`. No header logging. URLs never carry keys. |
+| Secrets | *arr keys encrypted at rest with XChaCha20-Poly1305 under the key file, never returned by the API. The newtypes of `src/secrets.rs` redact in `Debug`/`Display`. No header logging. URLs never carry keys. |
 | Auth | §8.1 |
 | Transport | Outbound https with verification. `allow_http` per instance is an explicit, UI-flagged opt-in for same-host/docker-network *arrs. Browser access from another machine needs TLS: built-in or a reverse proxy. The `Secure` cookie enforces it. |
 | Errors | Generic message + `request_id` to the client. Details to logs, scrubbed. |
@@ -1551,6 +1556,6 @@ secrets:
 |---|---|
 | Subtitle-only findings | `report` by default; Bazarr (`subtitle_fix = bazarr`) fetches the subtitle alone. |
 | Multi-user roles | Admin and viewer (§8.1.2). Per-folder limits wait until someone needs them. |
-| Embed the web build in the binary vs `/web` in the image | `/web` + `ServeDir`, no extra dependency |
+| Embed the web build in the binary vs `/web` in the image | `/web` in the image, no extra dependency |
 | License | GPL-3.0-only (`LICENSE`), as Radarr and Sonarr |
 | Default port | 9797 |

@@ -295,7 +295,7 @@ indexer's "Anime Standard Format Search" is on). Replacing `q` with a title used
 so every extra search asked for the newest releases of the whole series and older German episodes
 were never found. Such a query (id, no season or episode, `q` of 1 to 4 digits) now gets, per
 title, the season/episode form when the library knows which episode the number is (`q = title`,
-`season`/`ep` set, or `title S01E04` on plain search: German releases mostly use it), then the
+`season`/`ep` set, or `title S01E04` where the search takes no numbers: German releases mostly use it), then the
 absolute form (`q = title 04`). Sonarr's `absoluteEpisodeNumber` is synced into
 `item.absolute_episode` (migration `0112`) for this; with no single episode of that number in the
 series only the absolute form is sent. Both forms count against `max_extra_queries` like any other

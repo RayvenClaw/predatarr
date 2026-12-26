@@ -222,10 +222,21 @@ impl MediaFile {
             && self.media_info.as_ref().is_none_or(|m| ok_opt(&m.audio_languages) && ok_opt(&m.subtitles))
     }
 
-    /// The directory holding the file (absolute, no trailing slash).
+    /// The directory holding the file, absolute and ending in the separator of the system the *arr
+    /// runs on, as its folder listing wants it: `/tv/Show/Season 01/`, or on Windows
+    /// `D:\TV\Show\Season 01\` and `\\nas\tv\Show\Season 01\`.
     pub fn directory(&self) -> Option<&str> {
         let path = self.path.as_deref()?;
-        path.rsplit_once('/').map(|(dir, _)| dir).filter(|d| d.starts_with('/'))
+        let drive = matches!(path.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic());
+        // On other systems a backslash is a character of the name.
+        let separator = if path.starts_with('/') {
+            '/'
+        } else if drive || path.starts_with(r"\\") {
+            '\\'
+        } else {
+            return None;
+        };
+        path.rfind(separator).and_then(|at| path.get(..=at))
     }
 
     /// File name without directory and extension: the stem subtitles share.
@@ -286,19 +297,24 @@ pub fn poster_path(images: &[Image]) -> Option<String> {
 }
 
 /// The local `/MediaCover/...` path of one cover type (`poster`, `fanart`, …), if it is one
-/// predatarr may proxy, and its version: the `lastWrite` the *arr appends, which changes whenever
-/// the image does (`0` when it is missing).
+/// predatarr may proxy, and its version, which changes whenever the image does (`0` when it is
+/// missing): the time or, since Radarr 7, the hash the *arr appends (`?lastWrite=…`, `?h=…`).
+///
+/// An *arr with a URL base puts it in front (`/radarr/MediaCover/…`). It is left out here: the
+/// instance's own address holds it already.
 pub fn cover(images: &[Image], cover_type: &str) -> Option<(String, String)> {
     let url = images.iter().find(|i| i.cover_type == cover_type)?.url.as_deref()?;
-    let (path, query) = url.split_once('?').unwrap_or((url, ""));
-    let safe = path.starts_with("/MediaCover/")
+    let (whole, query) = url.split_once('?').unwrap_or((url, ""));
+    let path = whole.get(whole.rfind("/MediaCover/")?..)?;
+    let safe = whole.starts_with('/')
+        && !whole.starts_with("//")
         && path.len() <= 256
         && !path.contains("..")
         && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'-' | b'_'));
     let version = query
         .split('&')
-        .find_map(|kv| kv.strip_prefix("lastWrite="))
-        .filter(|v| !v.is_empty() && v.len() <= 32 && v.bytes().all(|b| b.is_ascii_digit()))
+        .find_map(|kv| kv.strip_prefix("lastWrite=").or_else(|| kv.strip_prefix("h=")))
+        .filter(|v| (1..=64).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_alphanumeric()))
         .unwrap_or("0");
     safe.then(|| (path.to_owned(), version.to_owned()))
 }
@@ -898,7 +914,7 @@ pub fn release_group_of(title: &str) -> Option<String> {
     let title = title.trim();
     let title = title.strip_suffix(".mkv").or_else(|| title.strip_suffix(".mp4")).unwrap_or(title);
     // A poster's own word is not the group (`…-GROUP-xpost`); there may be more than one.
-    let title = (0..3).fold(title, |t, _| crate::filter::quality::without_poster_word(t));
+    let title = (0..3).fold(title, |t, _| crate::filter::title::without_poster_word(t));
     let (_, group) = title.rsplit_once('-')?;
     let group = group.split_once('[').map_or(group, |(g, _)| g).trim();
     let word = !group.is_empty() && group.chars().all(|c| c.is_alphanumeric() || c == '_');
@@ -1393,9 +1409,14 @@ mod tests {
             poster_path(&img("/MediaCover/12/poster.jpg?lastWrite=1")).as_deref(),
             Some("/MediaCover/12/poster.jpg")
         );
-        for bad in
-            ["https://evil/MediaCover/1/p.jpg", "/MediaCover/../api/v3/system", "/api/v3/x", "/MediaCover/1/p q.jpg"]
-        {
+        for bad in [
+            "https://evil/MediaCover/1/p.jpg",
+            "//evil/MediaCover/1/p.jpg",
+            "/MediaCover/../api/v3/system",
+            "/radarr/MediaCover/../../api/v3/system",
+            "/api/v3/x",
+            "/MediaCover/1/p q.jpg",
+        ] {
             assert_eq!(poster_path(&img(bad)), None, "{bad}");
         }
     }
@@ -1516,7 +1537,43 @@ mod tests {
         let f: MediaFile =
             serde_json::from_value(serde_json::json!({ "id": 1, "path": "/tv/Show/Season 01/Show - S01E01.mkv" }))
                 .unwrap();
-        assert_eq!(f.directory(), Some("/tv/Show/Season 01"));
+        assert_eq!(f.directory(), Some("/tv/Show/Season 01/"));
+    }
+
+    #[test]
+    fn a_files_folder_ends_as_the_arrs_system_writes_it() {
+        let dir = |path: &str| {
+            let f: MediaFile = serde_json::from_value(serde_json::json!({ "id": 1, "path": path })).unwrap();
+            f.directory().map(str::to_owned)
+        };
+        assert_eq!(dir("/tv/Show/S01E01.mkv").as_deref(), Some("/tv/Show/"));
+        assert_eq!(dir("/S01E01.mkv").as_deref(), Some("/"));
+        // A backslash is part of a name here, not a folder.
+        assert_eq!(dir(r"/tv/AC\DC/S01E01.mkv").as_deref(), Some(r"/tv/AC\DC/"));
+        assert_eq!(dir(r"D:\TV\Show\Season 01\S01E01.mkv").as_deref(), Some(r"D:\TV\Show\Season 01\"));
+        assert_eq!(dir(r"\\nas\tv\Show\S01E01.mkv").as_deref(), Some(r"\\nas\tv\Show\"));
+        for none in ["", "S01E01.mkv", "tv/S01E01.mkv", "D:S01E01.mkv", r"5:\x.mkv"] {
+            assert_eq!(dir(none), None, "{none}");
+        }
+    }
+
+    /// As Radarr 7.0.3 and Sonarr 4.0.20 answer with and without a URL base.
+    #[test]
+    fn covers_are_found_under_a_url_base_and_know_when_they_changed() {
+        let img = |url: &str| vec![Image { cover_type: "poster".into(), url: Some(url.into()) }];
+        let found = |url: &str| cover(&img(url), "poster").map(|(path, version)| format!("{path} {version}"));
+        for (url, want) in [
+            ("/MediaCover/1/poster.jpg?lastWrite=639338357115880000", "/MediaCover/1/poster.jpg 639338357115880000"),
+            ("/sonarr/MediaCover/1/poster.jpg?lastWrite=63933", "/MediaCover/1/poster.jpg 63933"),
+            ("/radarr/MediaCover/1/poster.jpg?h=340a5ffa546ac99b1ece", "/MediaCover/1/poster.jpg 340a5ffa546ac99b1ece"),
+            ("/apps/tv/MediaCover/1/clearlogo.png", "/MediaCover/1/clearlogo.png 0"),
+            ("/MediaCover/MediaCover/1/poster.jpg?h=ab", "/MediaCover/1/poster.jpg ab"),
+            // The version names a file: only plain characters.
+            ("/MediaCover/1/poster.jpg?h=../../x", "/MediaCover/1/poster.jpg 0"),
+            ("/MediaCover/1/poster.jpg?h=", "/MediaCover/1/poster.jpg 0"),
+        ] {
+            assert_eq!(found(url).as_deref(), Some(want), "{url}");
+        }
     }
 
     #[test]

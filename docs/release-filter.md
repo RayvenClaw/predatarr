@@ -13,8 +13,9 @@ What it removes:
   switch, because such releases then disappear from their interactive search too).
 
 **Only when sure.** Every check answers yes, no or unknown, and only a sure "no" removes a release. What
-predatarr cannot read passes. For RSS, a release goes only when every quality profile in use rejects it. The
-quality parser was checked against what real Radarr and Sonarr make of recorded titles.
+predatarr cannot read passes. For RSS, a release goes only when every quality profile in use rejects it.
+Names are read by Radarr's and Sonarr's own rules. Their versions differ in places, so only what yours and
+every later one read alike counts as sure, which is checked against the real programs.
 
 The cache keeps what the indexer sent. Each instance gets its own filtered copy, so a changed profile applies at
 the next request.

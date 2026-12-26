@@ -9,8 +9,8 @@ use predatarr::usenet::nntp::{Fed, MultiLine};
 use predatarr::usenet::nzb::{self, Segment};
 use predatarr::usenet::yenc;
 use predatarr::vfs::layout::FileLayout;
-use predatarr::vfs::rar;
 use predatarr::vfs::read::{Composite, MemFile, ReadAt};
+use predatarr::vfs::{rar, rarcrypt::KeyRing, sevenz, zip::Zip};
 use proptest::collection::vec;
 use proptest::prelude::*;
 
@@ -169,5 +169,89 @@ proptest! {
             }
             let _ = mkv::MkvError::NoCues;
         });
+    }
+}
+
+/// Archives with a compressed member: RAR 4 (LZ, and PPMd), RAR 5, 7z (LZMA, LZMA2) and ZIP (an EPUB).
+const PACKED: [&[u8]; 6] = [
+    include_bytes!("fixtures/rar/compressed/test_read_format_rar_compress_normal.rar"),
+    include_bytes!("fixtures/rar/compressed/test_read_format_rar_compress_best.rar"),
+    include_bytes!("fixtures/rar/compressed/test_read_format_rar5_arm.rar"),
+    include_bytes!("fixtures/7z/lzma.7z"),
+    include_bytes!("fixtures/7z/film_lzma2.7z"),
+    include_bytes!("fixtures/epub/pandoc.epub"),
+];
+
+/// The largest compressed member of an archive, if its headers can still be read.
+async fn compressed_member(archive: Vec<u8>) -> Option<Arc<dyn ReadAt>> {
+    let magic = archive.get(..2)?.to_vec();
+    let src: Arc<dyn ReadAt> = Arc::new(MemFile(archive));
+    match &magic[..] {
+        b"Ra" => {
+            let files = rar::assemble(&[rar::read_volume(&*src).await.ok()?]).ok()?;
+            files.iter().max_by_key(|f| f.size)?.open(&[src], &KeyRing::new(&[])).ok()
+        }
+        b"7z" => {
+            let a = sevenz::read_archive(&*src, &[]).await.ok()?;
+            let i = (0..a.entries.len()).filter(|i| a.is_compressed(*i)).max_by_key(|i| a.entries[*i].size)?;
+            a.open(i, &src, None).ok()
+        }
+        _ => {
+            let z = Zip::open(src).await.ok()?;
+            let e = z.entries.iter().max_by_key(|e| e.size)?;
+            z.open_entry(e).await.ok()
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(150))]
+
+    /// Change bytes of a compressed archive and read a member here and there: every read is an error
+    /// or the bytes a reader from the front gets at that place, never what a decoder yields that goes
+    /// on after it failed.
+    #[test]
+    fn a_damaged_compressed_member_reads_the_same_from_anywhere(
+        which in 0..PACKED.len(),
+        flips in vec((any::<prop::sample::Index>(), 1u8..=255), 0..4),
+        reads in vec((any::<prop::sample::Index>(), 1usize..3000), 1..20),
+    ) {
+        let mut bytes = PACKED[which].to_vec();
+        for (at, x) in flips { let i = at.index(bytes.len()); bytes[i] ^= x; }
+        block_on(async {
+            let Some(member) = compressed_member(bytes).await else { return Ok(()) };
+            // A size the damage made up is not worth reading to its end.
+            let len = usize::try_from(member.len().min(4 << 20)).unwrap();
+            // Step by step up to the damage, and from there by the byte, to the very last good one.
+            let mut front: Vec<u8> = Vec::new();
+            for step in [500, 1] {
+                let Some(fresh) = member.own_reader() else { return Ok(()) };
+                let mut buf = vec![0u8; step];
+                while front.len() < len && let Ok(n) = fresh.read_at(front.len() as u64, &mut buf).await {
+                    front.extend_from_slice(&buf[..n]);
+                }
+            }
+            // How far reads have come, and must get again whatever fails further on.
+            let (mut good, mut failed) = (0, false);
+            for (at, want) in reads {
+                let off = at.index(len.max(1));
+                let mut buf = vec![0u8; want.min(len - off)];
+                let end = off + buf.len();
+                match member.read_at(off as u64, &mut buf).await {
+                    Ok(_) => {
+                        prop_assert!(end <= front.len(), "read up to {end}, the front ends at {}", front.len());
+                        prop_assert!(buf == front[off..end], "other bytes in {off}..{end}");
+                        good = good.max(end);
+                    }
+                    Err(e) => {
+                        prop_assert!(end > good, "{off}..{end}: {e}, although {good} bytes were read before");
+                        // A filter looks a few bytes ahead, so the damage shows that much earlier.
+                        prop_assert!(failed || end + 600 > front.len(), "{off}..{end}: {e}");
+                        failed = true;
+                    }
+                }
+            }
+            Ok(())
+        })?;
     }
 }

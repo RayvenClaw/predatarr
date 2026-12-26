@@ -33,7 +33,8 @@ pub fn shrink(bytes: &[u8]) -> Option<Vec<u8>> {
     reader.limits(limits());
     let mut decoder = reader.into_decoder().ok()?;
     let (width, height) = decoder.dimensions();
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+    // A damaged GIF can be 0 pixels wide, which the encoder panics on.
+    if !(1..=MAX_PIXELS).contains(&(u64::from(width) * u64::from(height))) {
         return None;
     }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
@@ -147,6 +148,9 @@ mod tests {
         assert_eq!(shrink(b""), None);
         // A header promising more pixels than the limit is refused before any are allocated.
         assert_eq!(shrink(&encoded(&DynamicImage::new_luma8(MAX_SIDE + 1, 1), ImageFormat::Png)), None);
+        let mut flat = encoded(&DynamicImage::ImageRgb8(scene(4, 4)), ImageFormat::Gif);
+        flat[6..8].fill(0);
+        assert_eq!(shrink(&flat), None, "a GIF without a width");
         let mut moving = Vec::new();
         let frames = [0u8, 200].map(|v| image::Frame::new(image::RgbaImage::from_pixel(64, 64, image::Rgba([v; 4]))));
         image::codecs::gif::GifEncoder::new(&mut moving).encode_frames(frames).unwrap();

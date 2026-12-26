@@ -556,7 +556,7 @@ pub async fn test_instance(
     let client = client_for(&st, &row)?;
     let result = run_test(&client).await;
     if let Some(v) = &result.version {
-        db::set_version(&st.db, row.id, v).await?;
+        crate::hunt::sync::note_version(&st.db, row.id, v).await?;
     }
     Ok(Json(result))
 }

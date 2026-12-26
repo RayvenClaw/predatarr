@@ -1427,6 +1427,36 @@ async fn a_download_that_stands_still_is_removed_only_when_asked_and_never_while
     assert_eq!((a[0].state.as_str(), a[0].error.as_deref()), ("expired", Some("no_longer_applies")));
 }
 
+/// A torrent that waited two days for its turn starts by looking for peers, which its client shows as
+/// stalled: it was removed and blocklisted at once, for the time it had waited.
+#[tokio::test]
+async fn a_download_whose_turn_has_just_come_is_not_stalled() {
+    let q = Q::new().await;
+    let entry = |status: &str| {
+        json!({
+            "id": 31, "downloadId": "T1", "movieId": 8, "title": "Queued.Torrent", "status": status,
+            "trackedDownloadStatus": "ok", "trackedDownloadState": "downloading", "size": 100.0, "sizeleft": 100.0
+        })
+    };
+    let auto = on(json!({ "queue_mode": "auto", "queue_stalled_after": 86_400 }));
+    let hold = |status: &str| q.arr.set(|s| s.queue = vec![entry(status)]);
+    hold("queued");
+    q.scan(auto.clone(), 0).await;
+    q.scan(auto.clone(), 48 * HOUR).await;
+    hold("warning");
+    let r = q.scan(auto.clone(), 48 * HOUR + 900).await;
+    assert_eq!((r.proposed, r.done), (0, 0), "{r:?}");
+    q.scan(auto.clone(), 71 * HOUR).await;
+    assert!(q.arr.deleted().is_empty());
+    // A day later there is still not a byte: now it has stalled, and the evidence says for how long.
+    let r = q.scan(auto, 73 * HOUR).await;
+    assert_eq!(r.done, 1, "{r:?}");
+    let a = q.actions().await;
+    assert_eq!((a.len(), a[0].reason.as_str(), a[0].state.as_str()), (1, "stalled", "done"));
+    let detail: Value = serde_json::from_str(&a[0].detail_json).unwrap();
+    assert_eq!(detail["waited_secs"], 73 * HOUR - (48 * HOUR + 900));
+}
+
 /// Episode 14 (S01E04) of the fixture's The Show, finished and held back by Sonarr because the
 /// release's name numbers it `named`.
 fn other_number(id: i64, dl: &str, named: &str, languages: Value) -> (Value, Value) {
@@ -1577,9 +1607,16 @@ async fn only_a_number_the_arr_stumbles_over_is_asked_about() {
         .unwrap();
     assert_eq!(approve("d:S5").await.status, 400);
     assert_eq!(approve("d:S4").await.status, 200);
-    q.offer(vec![other_number(56, "S6", "- 17", und())]);
+    // A season beside the absolute number is another numbering than none.
+    q.offer(vec![other_number(56, "S6", "- 17", und()), other_number(57, "S7", "S2 - 17", und())]);
     q.scan(s.clone(), 3 * HOUR).await;
     q.scan(s, 6 * HOUR).await;
-    let again = q.actions().await.into_iter().find(|a| a.group_key == "d:S6").unwrap();
+    let actions = q.actions().await;
+    let action = |key: &str| actions.iter().find(|a| a.group_key == key).unwrap();
+    let (again, other) = (action("d:S6"), action("d:S7"));
     assert_eq!(again.reason, "episode_offset", "{}", again.detail_json);
+    assert_eq!(other.reason, "episode_mismatch", "{}", other.detail_json);
+    let detail: Value = serde_json::from_str(&other.detail_json).unwrap();
+    let n = &detail["files"][0]["numbering"];
+    assert_eq!((n["name"].as_str(), n["name_season"].as_i64()), (Some("17"), Some(2)), "{detail}");
 }

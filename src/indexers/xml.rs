@@ -430,6 +430,18 @@ impl Caps {
     }
 }
 
+/// What a search function takes when its caps do not list it. Newznab knew the functions before it
+/// knew the list, and its own documentation shows caps without one; Radarr and Sonarr then send these
+/// (probed with Radarr 7.0.3 and Sonarr 4.0.20). Read as "takes nothing", such an indexer was never
+/// asked for anything but its feed.
+fn params_unless_listed(function: &str) -> &'static str {
+    match function {
+        "tv-search" => "q,rid,season,ep",
+        "movie-search" => "q,imdbid",
+        _ => "q",
+    }
+}
+
 pub fn parse_caps(xml: &[u8]) -> Result<Caps, ParseError> {
     let mut reader = Reader::from_reader(xml);
     let mut buf = Vec::new();
@@ -500,7 +512,7 @@ pub fn parse_caps(xml: &[u8]) -> Result<Caps, ParseError> {
                             && caps.modes.len() < 16 =>
                     {
                         let params = get(&a, "supportedParams")
-                            .unwrap_or_default()
+                            .unwrap_or_else(|| params_unless_listed(other))
                             .split(',')
                             .filter_map(|p| clean(p, 32))
                             .filter(|p| p.bytes().all(|b| b.is_ascii_alphanumeric()))
@@ -838,6 +850,23 @@ mod tests {
         );
         assert!(!all.contains("mock"), "upstream server details are not passed on");
         assert_eq!(parse_caps(all.as_bytes()).unwrap().modes.len(), 3);
+    }
+
+    #[test]
+    fn a_function_without_a_list_takes_what_the_arrs_assume() {
+        let caps = parse_caps(
+            br#"<caps><searching><search available="yes"/><tv-search available="yes"/>
+                <movie-search available="yes"/><book-search available="no"/></searching></caps>"#,
+        )
+        .unwrap();
+        let params = |mode: &str| caps.mode(mode).map(|m| m.params.join(","));
+        assert_eq!(params("search").as_deref(), Some("q"));
+        assert_eq!(params("tv-search").as_deref(), Some("q,rid,season,ep"));
+        assert_eq!(params("movie-search").as_deref(), Some("q,imdbid"));
+        assert_eq!(params("book-search"), None);
+        // An empty list is the indexer's own word: it takes nothing.
+        let none = parse_caps(br#"<caps><searching><search available="yes" supportedParams=""/></searching></caps>"#);
+        assert!(none.unwrap().mode("search").unwrap().params.is_empty());
     }
 
     #[test]

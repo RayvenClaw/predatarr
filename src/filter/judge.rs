@@ -424,9 +424,9 @@ mod tests {
         };
         let doubt = |quality, score, upgrade| Err(Doubt { quality, score, upgrade });
         // unknown quality; the group format (score -100) fails: no word of the title is its group
-        assert_eq!(answer(None, "Movie.2020.DVD9"), doubt(Some(QualityDoubt::Unparsed), false, None));
+        assert_eq!(answer(None, "Movie.2020.WEB.HEVC"), doubt(Some(QualityDoubt::Unparsed), false, None));
         // ... but a bracket might hold one, and the score stays open
-        assert_eq!(answer(None, "[Group][Second] Movie 2020 DVD9"), doubt(Some(QualityDoubt::Unparsed), true, None));
+        assert_eq!(answer(None, "[Group][Second] Movie 2020 XviD"), doubt(Some(QualityDoubt::Unparsed), true, None));
         assert_eq!(answer(None, "Movie.2020.2160p.WEB-DL.x265-GRP"), doubt(Some(QualityDoubt::NotListed), false, None));
         assert_eq!(answer(None, "Movie.2020.1080p.BluRay.x264-GRP"), doubt(None, false, None));
         let low = file("Bluray-1080p", 0, true);
@@ -437,7 +437,7 @@ mod tests {
             answer(Some(&odd), "Movie.2020.1080p.BluRay.x264-GRP"),
             doubt(None, false, Some(UpgradeDoubt::FileQuality))
         );
-        let unparsed = answer(Some(&low), "Movie.2020.1080p.BluRay.AVC-GRP");
+        let unparsed = answer(Some(&low), "Movie.2020.WEB.HEVC-GRP");
         assert_eq!(unparsed.unwrap_err().upgrade, Some(UpgradeDoubt::ReleaseQuality));
     }
 

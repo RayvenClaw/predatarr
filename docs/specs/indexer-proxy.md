@@ -147,7 +147,10 @@ categories it was not given. Modes the upstream's caps do not list are refused w
 
 `t=caps` is served from the cached upstream caps, **re-emitted** with: the link's categories only,
 only the search modes and parameters the upstream really supports, `limits` clamped to our caps,
-no upstream-specific `server` details. An unreachable upstream with no cached caps answers the last
+no upstream-specific `server` details. A function the upstream offers without listing what it takes
+(`<tv-search available="yes"/>`, as Newznab's own documentation shows it) takes what Radarr and Sonarr
+assume then: `q` for `search`, `q,rid,season,ep` for `tv-search`, `q,imdbid` for `movie-search` (probed
+with Radarr 7.0.3 and Sonarr 4.0.20). An unreachable upstream with no cached caps answers the last
 caps it gave (`indexer.caps_json`) or, for an indexer never reached, plain text search (`q`; `season`,
 `ep` for TV) in the link's categories, never an error (§5.5).
 
@@ -219,13 +222,15 @@ request from the *arr, however many indexers sit behind it, and predatarr fans i
   fails adds nothing (§5.5).
 - **Fitting the request.** The combined caps offer what any linked indexer offers, so a request may
   carry an id or a function one indexer lacks. Ids an indexer does not list for the mode are dropped;
-  a function it lacks becomes plain `search`, with the episode written into the text (`S01E02`), as the
-  *arr does itself. A search left with nothing to search by becomes a text search for the library's
-  title of the item (`media_title`, with the year for a movie); without one that indexer is not asked,
-  since an unrestricted search would bring the newest releases of anything. The text query keeps the
-  item's ids outside the cache key (`owner`), so a hunt still purges it (§7.5). Text the *arr sent
-  with the ids (an anime episode's absolute number, `q=08`) follows the title (`<title> 08`): on
-  its own it would match any series' episode 8.
+  a function it lacks becomes plain `search`. A season and episode the function has no parameter for are
+  written into the text (`S01E02`, for a daily show its date `2026 10 05`), in a title search the *arr
+  sent as well: without them the indexer answers with the newest episodes of the show. A search left
+  with nothing to search by becomes a text search for the library's title of the item (`media_title`,
+  with the year for a movie); without one that indexer is not asked, since an unrestricted search would
+  bring the newest releases of anything. The text query keeps the item's ids outside the cache key
+  (`owner`), so a hunt still purges it (§7.5). Text the *arr sent with the ids (an anime episode's
+  absolute number, `q=08`) follows the title (`<title> 08`): on its own it would match any series'
+  episode 8.
 - **Indexers that ignore ids** (`indexer.ignores_ids`, set by hand on the indexer, "Search by title,
   not by ids"). Some indexers list `tvdbid`,
   `imdbid`, … in their caps but answer an id search with the newest `S02E07` of every series. For

@@ -51,15 +51,24 @@ fn feed(items: &[String]) -> ResponseTemplate {
 async fn answer(server: &MockServer, mode: &str, titles: &[&str]) {
     let h = server.uri();
     let items: Vec<String> = titles.iter().enumerate().map(|(i, t)| rel(&h, &format!("g{i}{t}"), t)).collect();
+    answer_with(server, mode, &items).await;
+}
+
+async fn answer_with(server: &MockServer, mode: &str, items: &[String]) {
     server.reset().await;
     mount_ok(server).await;
     Mock::given(method("GET"))
         .and(path("/api"))
         .and(query_param("t", mode))
-        .respond_with(feed(&items))
+        .respond_with(feed(items))
         .with_priority(1)
         .mount(server)
         .await;
+}
+
+/// `item` with the id of [`series`]' Dark, which its name alone (`Dark S2`) does not say for sure.
+fn with_id(item: &str) -> String {
+    item.replace("</item>", r#"<torznab:attr name="tvdbid" value="81189"/></item>"#)
 }
 
 /// A profile that scores German, so that only dubs can stand in the hunt's way.
@@ -533,6 +542,13 @@ async fn seasons_are_their_own_scope() {
     s.api(&fresh(SEASON_2, 55)).await;
     assert_eq!(seen(&s).await, [(2, "deu".to_owned()), (2, "eng".to_owned())]);
     assert_eq!(blocked_seasons(&s).await, [(2, None)]);
+
+    // An anime's name with a season beside the absolute number speaks for that season, not for all:
+    // Sonarr's search for one names no season itself.
+    let french = rel(&s.upstream.uri(), "fr", "[Grp] Dark S2 - 01 [1080p][French]");
+    answer_with(&s.upstream, "tvsearch", &[with_id(&french)]).await;
+    s.api(&SEASON_2.replace("season=2", "q=01")).await;
+    assert_eq!(seen(&s).await, [(2, "deu".to_owned()), (2, "eng".to_owned()), (2, "fra".to_owned())]);
 }
 
 async fn library_title(s: &Setup) -> i64 {
@@ -706,15 +722,7 @@ async fn answer_at(server: &MockServer, mode: &str, releases: &[(&str, i64)]) {
     let h = server.uri();
     let items: Vec<String> =
         releases.iter().enumerate().map(|(i, (t, ago))| rel_at(&h, &format!("f{i}{t}"), t, *ago)).collect();
-    server.reset().await;
-    mount_ok(server).await;
-    Mock::given(method("GET"))
-        .and(path("/api"))
-        .and(query_param("t", mode))
-        .respond_with(feed(&items))
-        .with_priority(1)
-        .mount(server)
-        .await;
+    answer_with(server, mode, &items).await;
 }
 
 /// Give every item a hunt row: `empty` searches in a row found nothing, the last `searched_ago` ago.
@@ -781,6 +789,17 @@ async fn a_new_episode_release_counts_for_its_episode_only() {
 
     answer_at(&s.upstream, "tvsearch", &[("Dark.S02E01.1080p.WEB.x264-GRP", 60)]).await;
     s.api(&fresh(SEASON_2, 63)).await;
+    assert_eq!(empty_searches(&s).await, [(Some(1), 2), (Some(2), 0)]);
+
+    // So does an anime's, by the season in its name; it is no season pack.
+    searched_before(&s, 2, 2 * 86_400).await;
+    // Published after the one above, which is known already.
+    let anime = |title: &str| with_id(&rel_at(&s.upstream.uri(), title, title, 5));
+    answer_with(&s.upstream, "tvsearch", &[anime("[Grp] Dark S2 - 02 [1080p]")]).await;
+    s.api(&fresh(SEASON_2, 64)).await;
+    assert_eq!(empty_searches(&s).await, [(Some(1), 2), (Some(2), 2)], "the library has no second episode");
+    answer_with(&s.upstream, "tvsearch", &[anime("[Grp] Dark S2 - 01 [1080p]")]).await;
+    s.api(&fresh(SEASON_2, 65)).await;
     assert_eq!(empty_searches(&s).await, [(Some(1), 2), (Some(2), 0)]);
 }
 

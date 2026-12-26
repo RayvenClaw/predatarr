@@ -12,6 +12,7 @@ import {
   ui,
 } from "../../components/ui";
 import { formatCount, plural } from "../../lib/format";
+import { LANGUAGES_UNKNOWN, QUALITY_UNREAD } from "./filterReasons";
 import s from "./Indexers.module.css";
 
 type Diagnostics = Schemas["FilterDiagReport"];
@@ -40,17 +41,6 @@ const SCOPE: Record<string, string> = {
   item_with_file: "Items with a file",
 };
 
-const LANGUAGES: Record<string, string> = {
-  multi_setting_unknown: "The indexer's multi-language setting is not known",
-  no_text: "The name says nothing about languages",
-  readings_disagree: "The name can be read two ways",
-  movie_name_language: "A word of the title reads as a language",
-  episode_titles_unknown: "The episode titles are not known",
-  episode_title_language: "An episode title reads as a language",
-  no_item: "No library item to compare with",
-  original_unknown: "The original language is not known",
-};
-
 /** The examples' keys say what they are an example of: `route:score`, `format:12`, … */
 function keyText(key: string, d: Diagnostics): string {
   const [kind, rest = ""] = key.split(/:(.*)/s);
@@ -59,9 +49,9 @@ function keyText(key: string, d: Diagnostics): string {
     const f = d.formats.find((x) => String(x.id) === rest);
     return `Format ${f?.name || rest}`;
   }
-  if (kind === "quality") return `Quality not read: ${rest}`;
+  if (kind === "quality") return `Quality not read: ${QUALITY_UNREAD[rest] ?? rest}`;
   if (kind === "not_listed") return `Not in a profile: ${rest}`;
-  if (kind === "languages") return `Languages: ${LANGUAGES[rest] ?? rest}`;
+  if (kind === "languages") return `Languages: ${LANGUAGES_UNKNOWN[rest] ?? rest}`;
   return key;
 }
 
@@ -106,12 +96,13 @@ function Samples({ label, rows }: { label: string; rows: Sample[] }) {
           <code className={s.sampleTitle}>{x.title}</code>
           <span className={ui.hint}>
             <RelTime at={x.at} /> · {SCOPE[x.scope] ?? x.scope} ·{" "}
-            {x.quality ?? `quality not read (${x.quality_unparsed ?? "no reason"})`}
+            {x.quality ??
+              `quality not read: ${QUALITY_UNREAD[x.quality_unparsed ?? ""] ?? x.quality_unparsed ?? "no reason given"}`}
             {x.group ? ` · ${x.group}` : ""}
             {x.languages
               ? ` · ${x.languages.join(", ")}`
               : x.languages_unknown
-                ? ` · languages unknown: ${LANGUAGES[x.languages_unknown] ?? x.languages_unknown}`
+                ? ` · languages unknown: ${LANGUAGES_UNKNOWN[x.languages_unknown] ?? x.languages_unknown}`
                 : ""}
             {x.item ? ` · ${x.item}` : ""}
           </span>
@@ -243,12 +234,16 @@ function Report({ id }: { id: number }) {
           return `${ROUTE[k] ?? k}${only ? ` (the only doubt for ${formatCount(only)})` : ""}`;
         }}
       />
-      <Counts title="Why the quality could not be read" rows={d.quality_unparsed} />
+      <Counts
+        title="Why the quality could not be read"
+        rows={d.quality_unparsed}
+        text={(k) => QUALITY_UNREAD[k] ?? k}
+      />
       <Counts title="Qualities no judging profile lists" rows={d.quality_not_listed} />
       <Counts
         title="Why the languages were not known"
         rows={d.languages_unknown}
-        text={(k) => LANGUAGES[k] ?? k}
+        text={(k) => LANGUAGES_UNKNOWN[k] ?? k}
       />
       <Counts
         title="Why the upgrade rule could not decide"

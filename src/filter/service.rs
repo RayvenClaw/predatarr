@@ -13,7 +13,7 @@ use tokio::sync::Notify;
 use utoipa::ToSchema;
 
 use super::diag::{self, Diag, Scope};
-use super::facts::{EpisodeTitle, Facts, Needs, Source};
+use super::facts::{EpisodeTitles, Facts, Needs, Source};
 use super::formats::{Doubts, Formats, Matches, Release};
 use super::judge::{self, FileFacts, Rule, Subject, Verdict};
 use super::language::{self, Lang, MediaFacts};
@@ -87,7 +87,7 @@ struct Series {
     profile: Option<i64>,
     episodes: HashMap<(u32, u32), Option<FileFacts>>,
     /// Episode titles, for the language words they may hold.
-    titles: HashMap<(u32, u32), String>,
+    titles: EpisodeTitles,
     media: MediaFacts,
 }
 
@@ -95,7 +95,7 @@ struct Series {
 #[derive(Clone, Copy)]
 struct Item<'a> {
     media: &'a MediaFacts,
-    titles: Option<&'a HashMap<(u32, u32), String>>,
+    titles: Option<&'a EpisodeTitles>,
 }
 
 /// What a release says about dubs (docs/specs/dub-availability.md).
@@ -122,6 +122,8 @@ pub struct Feed<'a> {
 #[derive(Clone)]
 pub struct Inst {
     pub kind: ArrKind,
+    /// The *arr's version at its last sync.
+    version: Option<super::Version>,
     pub mode: FilterMode,
     /// The proxy collects dub evidence for this instance (docs/specs/dub-availability.md).
     pub dubs: bool,
@@ -153,6 +155,7 @@ pub struct Inst {
 /// What the *arr's own settings add to how its library is judged.
 #[derive(Default)]
 struct Setup {
+    version: Option<super::Version>,
     /// The multi-language setting of each proxied entry in the *arr.
     multi: HashMap<Proxied, Option<Vec<Lang>>>,
     /// `MediaManagement::prefers_revisions`.
@@ -338,6 +341,7 @@ impl Inst {
     ) -> Self {
         let mut inst = Self {
             kind,
+            version: setup.version,
             mode: s.filter_mode,
             dubs: s.dub_mode != crate::settings::DubMode::Off,
             upgrades: s.filter_upgrades,
@@ -417,7 +421,7 @@ impl Inst {
                         self.series.push(Series {
                             profile: None,
                             episodes: HashMap::new(),
-                            titles: HashMap::new(),
+                            titles: EpisodeTitles::default(),
                             media: media_facts(&it),
                         });
                         self.series.len() - 1
@@ -429,7 +433,7 @@ impl Inst {
                     {
                         s.episodes.insert((se, ep), facts(it.file_json.as_deref()));
                         if let Some(t) = it.episode_title {
-                            s.titles.insert((se, ep), t);
+                            s.titles.insert(se, ep, t);
                         }
                     }
                 }
@@ -492,20 +496,16 @@ impl Inst {
         title: &str,
         attrs: &[(String, String)],
     ) -> (quality::Parsed, Facts) {
-        let parsed = quality::parse(title, self.kind);
-        let titles = item.and_then(|i| i.titles);
-        let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
-        let facts = self.formats.facts(&Source {
+        self.formats.read(&Source {
             kind: self.kind,
+            version: self.version,
             title,
-            parsed: &parsed,
             attrs,
             torrent,
             media: item.map(|i| i.media),
-            episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
+            episode_titles: item.and_then(|i| i.titles),
             multi,
-        });
-        (parsed, facts)
+        })
     }
 
     /// One release judged as `apply` would judge it in an answer to `query` from `indexer_id`
@@ -555,25 +555,24 @@ impl Inst {
         attrs: &[(String, String)],
     ) -> Option<DubReading> {
         let item = self.item_by_media(media_id)?;
-        let parsed = quality::parse(title, self.kind);
-        let titles = item.titles;
-        let lookup = move |s: u32, e: u32| titles.and_then(|t| t.get(&(s, e))).map(String::as_str);
         let facts = super::facts::gather(
             &Source {
                 kind: self.kind,
+                version: self.version,
                 title,
-                parsed: &parsed,
                 attrs,
                 torrent,
                 media: Some(item.media),
-                episode_title: titles.map(|_| &lookup as &EpisodeTitle<'_>),
+                episode_titles: item.titles,
                 multi: self.multi_of(indexer_id, torrent),
             },
             Needs { languages: true, ..Needs::default() },
         );
         let season = match self.kind {
             ArrKind::Radarr => None,
-            ArrKind::Sonarr => super::facts::episodes(title).and_then(|e| e.season).map(i64::from),
+            ArrKind::Sonarr => {
+                super::facts::episodes_since(title, self.version).and_then(|e| e.named_season()).map(i64::from)
+            }
         };
         let langs = match facts.languages {
             Some(mut langs) => {
@@ -757,7 +756,8 @@ impl Filter {
             let revisions = serde_json::from_str::<crate::arr::models::MediaManagement>(&cache.media_mgmt_json)
                 .ok()
                 .and_then(|m| m.prefers_revisions());
-            Inst::build(kind, &s, profiles, formats, items, media, Setup { multi, revisions })
+            let version = row.version.as_deref().and_then(super::version);
+            Inst::build(kind, &s, profiles, formats, items, media, Setup { version, multi, revisions })
         })
         .await
         .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
@@ -1132,6 +1132,27 @@ mod tests {
                 .collect();
         let q = Query::parse(&pairs).unwrap();
         inst.subject(&q, None).0.profiles.iter().map(|p| p.id).collect()
+    }
+
+    /// Older versions read fewer languages, so an updated *arr is judged anew, also when nothing of
+    /// its library changed.
+    #[tokio::test]
+    async fn an_updated_arr_rebuilds_its_filter() {
+        let db = crate::db::open_memory().await.unwrap();
+        // An id no other test marks: the marks are the process's.
+        let id = 990_001;
+        sqlx::query(
+            "INSERT INTO instance (id, kind, name, base_url, api_key_enc, settings_json, created_at, updated_at)
+             VALUES (?, 'sonarr', 's', 'http://s', x'', '{}', 0, 0)",
+        )
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+        for (version, marked) in [("4.0.9.2244", true), ("4.0.9.2244", false), ("4.0.15.2941", true)] {
+            crate::hunt::sync::note_version(&db, id, version).await.unwrap();
+            assert_eq!(DIRTY.lock().unwrap().full.remove(&id), marked, "{version}");
+        }
     }
 
     #[test]

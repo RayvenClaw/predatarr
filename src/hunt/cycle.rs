@@ -597,11 +597,8 @@ async fn refetch_with(
     let mut n = 0;
     let mut skipped = 0;
     if !movies.is_empty() {
-        let prev = if fresh_extras {
-            HashMap::new()
-        } else {
-            sync::previous_files(db::existing_files(&deps.db, inst.id, "movie").await?)
-        };
+        let ids: Vec<i64> = movies.iter().copied().collect();
+        let prev = sync::previous_files(db::existing_movie_files(&deps.db, inst.id, &ids).await?);
         let mut records = Vec::new();
         for &id in movies {
             let m: Movie = match client.get(&format!("/api/v3/movie/{id}"), &[]).await {
@@ -621,12 +618,19 @@ async fn refetch_with(
             let [m] = one;
             let (title, file) = crate::media::movie(&m);
             shelve_title(deps, inst.id, &title, file.as_slice(), now).await;
-            let (rec, mut file, fetch) = movie_record(m, prev.get(&id), &resolver, now);
-            if let (Some(stem), Some(f)) = (fetch, file.as_mut())
-                && let Ok(subs) = movie_extras(client, id, f.file_id, stem.as_deref(), &mut skipped).await
-            {
-                f.external_subs = Some(subs);
-                f.external_fetched_at = Some(now);
+            let known = prev.get(&id);
+            let (rec, mut file, fetch) = movie_record(m, known.filter(|_| !fresh_extras), &resolver, now);
+            if let (Some(stem), Some(f)) = (fetch, file.as_mut()) {
+                match movie_extras(client, id, f.file_id, stem.as_deref(), &mut skipped).await {
+                    Ok(subs) => {
+                        f.external_subs = Some(subs);
+                        f.external_fetched_at = Some(now);
+                    }
+                    Err(e) => {
+                        tracing::warn!(instance = inst.id, error = %e, "fetching external subtitles failed");
+                        sync::keep_extras(f, known);
+                    }
+                }
             }
             records.push(finish(rec, file));
         }
@@ -649,11 +653,11 @@ async fn refetch_with(
             continue;
         }
         let want = sync::wants_extras(&resolver, &s.tags, SeriesType::of(s.info.series_type.as_deref()));
-        let (_, res) = fetch_series(client, s, want).await;
+        let (_, res) = fetch_series(&deps.db, inst.id, client, s, want).await;
         let (s, episodes, files, extras) = res?;
         let (title, shelved) = crate::media::series(&s, &episodes, &files, now);
         shelve_title(deps, inst.id, &title, &shelved, now).await;
-        let records = series_records(&s, episodes, &files, extras.as_ref(), now);
+        let records = series_records(&s, episodes, &files, &extras, now);
         let keep: Vec<i64> = records.iter().map(|r| r.arr_id).collect();
         n += records.len();
         db::upsert_items(&deps.db, inst.id, &records, now).await?;
@@ -766,8 +770,10 @@ fn share_out(picks: Vec<Pick>, long: &HashSet<i64>, batch: u32, share: u32, room
     likely.into_iter().chain(far).chain(rest).collect()
 }
 
-/// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2).
-fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, threshold: f64) -> Vec<Pick> {
+/// Group episodes into season packs where enough of a season needs the same fix (SPEC §5.2). A
+/// season with more than `most` of them stays single episodes: as one search it would never fit the
+/// limit `most` stands for, and wait forever.
+fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, threshold: f64, most: i64) -> Vec<Pick> {
     let missing = cands.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING != 0);
     let mut groups: BTreeMap<(i64, i64), Vec<usize>> = BTreeMap::new();
     for (i, c) in cands.iter().enumerate() {
@@ -778,7 +784,8 @@ fn season_packs(cands: Vec<Candidate>, sizes: &HashMap<(i64, i64), i64>, thresho
     let mut packed: HashMap<usize, (i64, i64)> = HashMap::new();
     for ((series, season), idx) in &groups {
         let size = sizes.get(&(*series, *season)).copied().unwrap_or(0);
-        if idx.len() >= 2 && size > 0 && idx.len() as f64 / size as f64 >= threshold {
+        let enough = idx.len() >= 2 && size > 0 && idx.len() as f64 / size as f64 >= threshold;
+        if enough && idx.len() as i64 <= most {
             for &i in idx {
                 packed.insert(i, (*series, *season));
             }
@@ -951,24 +958,35 @@ pub async fn plan(
         .await?
         .and_then(|c| serde_json::from_str::<crate::arr::models::MediaManagement>(&c.media_mgmt_json).ok())
         .is_some_and(|m| super::preflight::media_info_off(Some(&m)));
-    let mut seen_series = HashSet::new();
-    for r in
-        hdb::rescan_candidates(&deps.db, inst.id, now, RESCAN_INTERVAL).await?.into_iter().take(RESCANS_PER_CYCLE * 20)
-    {
+    // Sonarr rescans a series whole, so one command answers for every episode of it that waits for
+    // one: sent per episode, a season asked for was scanned once a cycle for each of its episodes.
+    let mut rescans: Vec<Planned> = Vec::new();
+    let mut of_series: HashMap<i64, usize> = HashMap::new();
+    for r in hdb::rescan_candidates(&deps.db, inst.id, now, RESCAN_INTERVAL).await? {
         if (!open || analysis_off) && !r.requested {
             continue;
         }
-        let spec = match (kind, r.series_arr_id) {
-            (ArrKind::Radarr, _) => Spec::RescanMovie(r.arr_id),
-            (ArrKind::Sonarr, Some(s)) if seen_series.insert(s) => Spec::RescanSeries(s),
-            _ => continue,
-        };
-        let trigger = if r.requested { "manual" } else { "auto" };
-        out.push(Planned { spec, items: vec![r.item_id], trigger, upgrades: vec![], long_shots: vec![] });
-        if out.iter().filter(|p| !p.spec.is_search()).count() >= RESCANS_PER_CYCLE {
-            break;
+        let series = r.series_arr_id.filter(|_| kind == ArrKind::Sonarr);
+        if let Some(&at) = series.and_then(|s| of_series.get(&s)) {
+            rescans[at].items.push(r.item_id);
+            continue;
         }
+        if rescans.len() >= RESCANS_PER_CYCLE {
+            continue;
+        }
+        let spec = match (kind, series) {
+            (ArrKind::Radarr, _) => Spec::RescanMovie(r.arr_id),
+            (ArrKind::Sonarr, Some(s)) => {
+                of_series.insert(s, rescans.len());
+                Spec::RescanSeries(s)
+            }
+            (ArrKind::Sonarr, None) => continue,
+        };
+        // What a person asked for comes first in the list, so it also names the series' command.
+        let trigger = if r.requested { "manual" } else { "auto" };
+        rescans.push(Planned { spec, items: vec![r.item_id], trigger, upgrades: vec![], long_shots: vec![] });
     }
+    out.extend(rescans);
 
     if !open {
         return Ok(out);
@@ -1032,15 +1050,17 @@ pub async fn plan(
     let long_room = super::chance::long_shot_room(settings.long_shot_share, units, spent);
     // Only real upgrades use up the day's limit, plus what a running search may still grab.
     let upgrades_today = outcomes::upgrades_since(&deps.db, inst.id, now - 86_400).await?;
-    let upgrade_room = (i64::from(settings.daily_upgrade_cap) - upgrades_today.reserved()).max(0);
+    let cap = i64::from(settings.daily_upgrade_cap);
+    let upgrade_room = (cap - upgrades_today.reserved()).max(0);
     let sizes: HashMap<(i64, i64), i64> =
         hdb::season_sizes(&deps.db, inst.id).await?.into_iter().map(|(s, n, c)| ((s, n), c)).collect();
     let mut picks = Vec::new();
-    let groups = [(missing, settings.batch_missing, i64::MAX), (upgrade, settings.batch_upgrade, upgrade_room)];
-    for (group, batch, item_room) in groups {
+    let groups =
+        [(missing, settings.batch_missing, i64::MAX, i64::MAX), (upgrade, settings.batch_upgrade, cap, upgrade_room)];
+    for (group, batch, most, item_room) in groups {
         let upgrades = group.first().is_some_and(|c| c.kinds as u8 & kinds::MISSING == 0);
         let mut grouped = match kind {
-            ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold),
+            ArrKind::Sonarr => season_packs(group, &sizes, settings.season_pack_threshold, most),
             ArrKind::Radarr => group.into_iter().map(Pick::One).collect(),
         };
         // What a futile release check leaves out takes no place a long shot could have.
@@ -1487,13 +1507,16 @@ mod tests {
             cand(4, Some(7), Some(2), 4, None, None),
         ];
         // Season 1: 2 of 4 = 0.5 ≥ 0.5 → pack. Season 2: 2 of 10 → singles.
-        let picks = season_packs(cands, &sizes, 0.5);
+        let picks = season_packs(cands.clone(), &sizes, 0.5, 2);
         let planned = commands(ArrKind::Sonarr, picks, "auto", &HashSet::from([1]));
         assert_eq!(planned[1].long_shots, [1], "a season search is one unit");
         assert_eq!(planned.len(), 2);
         assert_eq!(planned[0].spec, Spec::EpisodeSearch(vec![30, 40]));
         assert_eq!(planned[1].spec, Spec::SeasonSearch { series: 7, season: 1 });
         assert_eq!(planned[1].items, [1, 2]);
+        // Two in one search are more than a limit of one can ever take: single episodes.
+        let planned = commands(ArrKind::Sonarr, season_packs(cands, &sizes, 0.5, 1), "auto", &HashSet::new());
+        assert_eq!(planned.iter().map(|p| &p.spec).collect::<Vec<_>>(), [&Spec::EpisodeSearch(vec![10, 20, 30, 40])]);
     }
 
     #[test]

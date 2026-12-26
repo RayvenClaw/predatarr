@@ -474,7 +474,8 @@ pub struct FileEvidence {
     /// The *arr reported both `cf_score` and `cutoff_not_met` (they are 0 and false otherwise).
     #[serde(default)]
     pub scored: bool,
-    /// When `external_subs` was fetched (Unix seconds); reused for 24 h.
+    /// When a movie's `external_subs` were fetched (Unix seconds); reused for 24 h. An episode's are
+    /// read with every sync of its series and have no date.
     #[serde(default)]
     pub external_fetched_at: Option<i64>,
     /// The *arr holds the file to be a revision of its quality: a PROPER, REPACK, v2 or REAL. While

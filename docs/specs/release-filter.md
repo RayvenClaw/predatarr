@@ -1,6 +1,6 @@
 # Release filter: judge releases per instance before they reach it
 
-Status: draft 0.2, 2026-10-25 (probe F0 done, §13). Stage 5 of the Smart indexing flow (`/indexers/flow`). Companion to
+Status: draft 0.3, 2026-12-26. Stage 5 of the Smart indexing flow (`/indexers/flow`). Companion to
 [indexer-proxy.md](indexer-proxy.md) (the proxy and cache this runs inside) and
 [language-titles.md](language-titles.md) (stage 4, which runs just before it). Probe answers are in §13;
 open decisions in §14.
@@ -33,7 +33,7 @@ like stay the *arr's), filtering by release language (§4.4).
 |---|---|---|
 | predatarr parses titles and evaluates custom formats **itself**, in memory | The point is to spare the *arr; a judge must cost less than 2 ms for a page of 100 (§10) | Calling the *arr's `GET /api/v3/parse` per release: 100 calls back into the *arr while it waits for our answer, i.e. the work we meant to remove, plus latency. It stays the ground truth for the conformance tests (§11) |
 | One-sided, three-valued judgement: every check answers *yes*, *no* or *unknown*; only a definite *no* removes | A wrong removal loses a grab; a wrong keep costs nothing new | Best-effort parsing that guesses: a guessed quality that differs from the *arr's removes good releases |
-| The quality parser recognises a deliberately small set of patterns, and answers *unknown* for anything else (§5) | Each recognised pattern is checked against the real *arr's parser on a recorded corpus (§11); a pattern the *arr reads differently is a test failure | Porting the *arr's whole `QualityParser`: hundreds of special cases, and each one we get slightly wrong is a removed release |
+| Names are read with the *arr's own rules, ported, and an answer is sure only where every version the *arr may have gives it (§5) | What the *arr reads is decided by the order of its patterns and by its fallbacks, not by single tags. A port can be compared with the real parser on any name, and is, for every version (§11) | A small table of markers with *unknown* for the rest (until 2026-12-26). It agreed with the recorded corpus, whose names it was written for. In new random names 3 % of the qualities it was sure of were wrong, and it left 63 % of those the *arr read *unknown* (§13 P16) |
 | Filter **after** the cache and after renaming, per instance | The cache keeps the indexer's raw page, shared by every instance (indexer-proxy §2). Profiles and libraries differ per instance, and a profile change applies at the next request with no purge | Filtering before caching: one entry per instance, stale after any profile change |
 | Off by default; `log` mode first | Same rollout as title renaming (language-titles §6.6): see what would be removed before anything is | On by default: an upgrade changes what the *arr sees |
 | Custom-format regexes run under `fancy-regex` with a backtracking limit; a pattern that does not compile or hits the limit is *unknown* | The patterns are .NET regexes written by users and guides (lookarounds are common, so the plain `regex` crate cannot run them); they are external data and must not be able to stall the proxy | The `regex` crate alone: no lookaround, so most TRaSH formats would be *unknown*. PCRE bindings: a C dependency |
@@ -134,7 +134,7 @@ custom-format score (the per-file score comes from `GET /api/v3/moviefile`, see 
   `cutoffFormatScore`; or
 - the release's quality is known and ranks **below** the file's in the profile; or
 - the qualities rank equal (same quality, or same group), the release carries no revision above the
-  file's (no `PROPER`/`REPACK`/`v2`+, §5.3), and the release's `high` score is below
+  file's (no `PROPER`/`REPACK`/`v2`+, §5.4), and the release's `high` score is below
   `file score + max(1, minUpgradeFormatScore)`; or
 - the qualities rank equal, the release carries no revision, the file is one (the *arr's
   `quality.revision` of the file: version above 1, or `real`), and the *arr prefers revisions: its
@@ -167,105 +167,119 @@ warning `file_revision`, and the instance's profile check counts them and warns
 | Blocklist, history, delay profiles, seeders, free space, age | The *arr's own state |
 | Names the *arr parses higher than their files turn out (`HR.WS.PDTV` grabbed as HDTV-720p, refused as SDTV) | No evidence yet which markers always over-claim. predatarr records each listed download's claimed and actual quality first (queue-automation §10, `GET /queue/quality-claims/summary`); a rule follows only for markers whose files are nearly all `lower` |
 
-## 5. Quality parser
+## 5. What a name says
 
-`src/filter/quality.rs`. Input: the release title. Output: `Parsed { quality: Option<Quality>, revision:
-Revision, group: Option<String> }`. `quality` is `None` (*unknown*) unless the title matches exactly one
-source rule and, where the quality needs one, exactly one resolution rule, with none of the conflict
-markers below.
+`src/filter/quality.rs`, `src/filter/title.rs`, `src/filter/facts.rs`. What the *arr read in a name depends
+on the order of their patterns and on their fallbacks more than on the tags in it: the last source counts
+and the first resolution, `720p.WEB` is HDTV to Radarr and WEB-DL to Sonarr, a Blu-ray with `XviD` in its
+name is 480p whatever else it says. So predatarr runs their rules: the parts of `QualityParser`, `Parser`
+and `ReleaseGroupParser` that decide, ported from their source (GPL-3, THIRD-PARTY.md). Most lookarounds
+are checked in code, so nearly all patterns run on the `regex` crate's linear engine. Where a name takes
+a way the port does not follow, the answer is *unknown*.
 
-### 5.1 Tokens
+### 5.1 Versions
 
-The title is split on `.`, ` `, `_`, `-`, `[`, `]`, `(`, `)` into case-insensitive tokens, keeping their
-order; multi-token markers (`WEB-DL`, `Blu-Ray`, `HD-TS`) are matched on consecutive tokens. Both *arr
-turn `_` into a space before they read a quality (§13 P15), so `_` splits like the others, except
-that `Blu_Ray` is a Blu-ray to Radarr and no source to Sonarr (*unknown*). Titles over
-512 bytes, or with control characters, parse as *unknown*.
+The supported versions do not read alike. The quality patterns changed four times in each *arr; the
+versions are the oldest in which each change was seen:
 
-### 5.2 Source × resolution → quality
+| | Radarr | Sonarr |
+|---|---|---|
+| 0 | 5.0 | 4.0.0 |
+| 1 | 5.14: `WEB.AVC` and `WEB.HEVC` are WEB-DL, `480i` a resolution, `Hybrid-Remux` and a remux without a source remuxes; `TELESYNCH`, `NEWCAM` | 4.0.5: `480i`, a remux without a source |
+| 2 | 5.28: `1080p.Hybrid.WEB`, `UHDBDRip`, `HD-DVDRip`, `[4K]` | 4.0.9: `WEB.AVC`, `WEB.HEVC` |
+| 3 | 7.1: H.266 | 4.0.15: `Hybrid-Remux`, `Bluray-576p` |
 
-| Source marker (any) | Source | Resolution | Radarr quality | Sonarr quality |
-|---|---|---|---|---|
-| `REMUX` with or without a Blu-ray marker or `BD` | Remux | 1080p, 2160p | `Remux-1080p`, `Remux-2160p` | `Bluray-1080p Remux`, `Bluray-2160p Remux` |
-| `BluRay`, `Blu-Ray`, a `BD` that does not end the title | Bluray (disc) | 480p (`540p` too), 576p, 720p, 1080p, 2160p; **none is 720p** | `Bluray-<res>` | `Bluray-<res>` |
-| `BDRip`, `BRRip` | Bluray (rip) | 480p (`540p` too), 720p, 1080p, 2160p; **none is 480p**; `576p` unknown (Sonarr 480p, Radarr 576p) | `Bluray-<res>` | `Bluray-<res>` |
-| `WEB-DL`, `WEBDL`, a `WEB` of the patterns below, `WebHD`, `AmazonHD`, `AmazonSD`, `iTunesHD`, `NetflixHD` | WEBDL | 720p, 1080p, 2160p; **none, 480p, 540p, 576p are 480p** | `WEBDL-<res>` | `WEBDL-<res>` |
-| `WEBRip` (one word) | WEBRip | as WEBDL | `WEBRip-<res>` | `WEBRip-<res>` |
-| `HDTV`, `HDTVRiP` | HDTV | 720p, 1080p, 2160p; **none, 480p, 540p, 576p are `SDTV`** | `HDTV-<res>` | `HDTV-<res>` |
-| `PDTV`, `DSR`, `SDTV`, `TVRip` | HDTV (SD TV) | 720p, 1080p; **none, 480p, 540p, 576p are `SDTV`**; `HR` beside it unknown (Sonarr: `HR.WS.PDTV` is HDTV-720p, `HR.PDTV` SDTV), 2160p not probed | `SDTV`, `HDTV-<res>` | `SDTV`, `HDTV-<res>` |
-| `DVD`, `DVDRip`; `DVD-Rip` in Sonarr (Radarr: Unknown) | DVD | any, ignored (`720p.DVDRip`, `DVD 576p`); `UHD` unknown | `DVD` (resolution 0) | `DVD` (resolution 480) |
-| `CAM`, `HDCAM`, `CAMRip` | CAM | none | `CAM` | *unknown* without a resolution (Sonarr: `SDTV` or `Unknown`); with `720p` or `1080p` Sonarr files them as `HDTV-<res>`; Radarr names `1080p.CAM` CAM (corpus) |
-| `TS` (followed by `.`, `-` or a space), `TELESYNC`, `HDTS` | TELESYNC | none | `TELESYNC` | *unknown*; Sonarr with `720p` or `1080p`: `HDTV-<res>` |
-| no source marker at all | HDTV | 480p, 540p, 576p, 720p, 1080p, 2160p | `SDTV` (480p to 576p), `HDTV-<res>` | `SDTV` (480p to 576p), `HDTV-<res>` |
-| no source and no resolution, `x264` in the name | HDTV | none | `SDTV` | `SDTV` |
-| no source, ends in `.mkv` (nothing behind it) | file extension | 480p (`540p`, `576p` too), 720p, 1080p, 2160p; **none is 720p**, `x264` alone `SDTV` | `WEBDL-<res>` (`WEBDL-480p` for SD) | `HDTV-<res>`, `SDTV` for SD |
+A name with one of the words that changed is read by each of them **from the instance's version on**, and
+the quality is known only when they agree (`versions_differ` otherwise). The version is the one of the
+last sync. The *arr may have been updated since, but it never goes back, so the newer readings always
+count and the older ones do not: for an up-to-date *arr nothing differs. Without a version every supported
+one counts. The same bound holds for episodes (§6.5), editions and languages; groups and the movie's name
+are what all versions read.
 
-A bare `WEB` is WEB-DL where the *arr's patterns say so: a resolution right before or behind it, or
-dotted with an `x264`/`x265`/`h264`/`h265`/`AVC`/`HEVC` codec behind it (`WEB.x264`); any other `WEB`
-makes the title *unknown*. A resolution is `480p`, `540p`, `576p`, `720p`, `1080p`, `2160p`, or one of
-the sizes `640x480`, `848x480` (480p), `1280x720`, `1920x1080`, `3840x2160`, in either case. **Any
-other `WIDTHxHEIGHT` is no resolution to the *arr** (`BluRay.1440x1080.x264` is `Bluray-720p`, the
-default of a disc), and so is a size glued to other characters (`1920x1080p`). A token that starts
-like a resolution and is none of these (`720p50`, `4320p`, `720pWEB-DL`) makes the title *unknown*:
-the *arr reads some of them as no resolution, but the table does not know which. `UHD` alone is 2160p
-behind any source or none (`UHD.WEB-DL`, `UHD.BluRay`); `4K` names nothing when another resolution
-is given (`4K.Restoration.1080p.BluRay` is `Bluray-1080p`) and makes the title *unknown* when it is
-all there is. The rows with a default (a source without a resolution, the `x264` fallback) were added
-because most of Sonarr's judged releases were kept as *unknown*, anime above all
-(`[SubsPlease] Show - 05 (1080p)`, `[Moozzi2] Show - 12 [BD 1920x1080 x265-10Bit FLACx2]`, `Show.S01E01.HDTV.H264`); every default is the **same** in both *arr (§13 P10).
+A later version may read something else again. `docs/specs/release-filter-probe/versions/probe.sh` asks
+every version in its list the same 2 000 names and prints what changed from each to the next. Add a new
+version there; the test over its recording (§11) names every answer the port no longer gets right.
 
-Conflict markers that make the result *unknown*: two different sources (a service name such as
-`AmazonHD` beside `WEBRip` too), two different resolutions, disk images (`BR-DISK`, `BDMV`, `ISO`,
-`COMPLETE`, `BD25`, `BD50`; Radarr calls them `BR-DISK`, Sonarr `Bluray-<res>`), a Blu-ray naming
-`AVC` or `VC-1` without an x264 encode, a 2160p disc named `HEVC` but not `x265`/`H.265`/`AV1`
-(Radarr's BR-DISK, `MPEG-2` likewise), `Raw-HD`, `1080i`, the DVD images and screeners (`DVD-R`, `DVD9`, `DVD5`, `DVDSCR`, `PAL`, `NTSC`), `DSRip`, `SCR`/`SCREENER`, `R5`/`REGIONAL`,
-`WORKPRINT`, `TELECINE`, `HDRip`, `3D`, `WEB-Rip` (`720p.WEB-Rip`: Radarr reads it as WEBRip, Sonarr as WEBDL), a `BD` that ends the title (Sonarr's pattern is `BD(?!$)`), a `TS` with
-no separator behind it (`TS]`, a trailing `.ts`), a `.mkv` with something behind it (`.mkv-xpost`,
-not probed), an SD TV marker beside another source (`PDTV.WEB-DL` is WEB-DL in Sonarr) or a DVD
-marker beside one (`BluRay.DVDRip` is DVD, `DVDRip.WEB-DL` WEB-DL in Sonarr), and a resolution the table does not pair with the source. A title
-with no marker at all (`Show.S01E01.XviD-AFG`, `Show - 05`) is the *arr's `Unknown` quality, which
-predatarr does not claim: it cannot tell "no marker" from "a marker I do not know", and a wrong
-`Unknown` would remove releases the *arr accepts. Every row is a claim checked by the corpus test
-(§11): a title for which predatarr returns a quality must get the **same** quality name from the real
-*arr. Rows that fail are removed from the table, not patched with guesses.
+### 5.2 Qualities
 
-### 5.3 Revision
+As `ParseQualityName` does it, `_` being a space:
 
-`PROPER`, `REPACK` or a `v2`…`v9` token make the revision "above 1" (the *arr: version 2;
-`REAL.PROPER` adds `real = 1`). R3 needs no more than that: a revision above 1 makes R3 *unknown* at equal
-quality (§4.3), because it may be the *arr's "proper" upgrade. The other way round is certain: a
+1. `Raw-HD` is Raw-HD, unless the name is a disk image's (below).
+2. The **last** source marker, with the **first** resolution:
+
+| Marker | Quality | Without a resolution |
+|---|---|---|
+| `BluRay`, `HD-DVD`, `BDMux`, a `BD` that does not end the name; in Radarr also `BD25`, `BD50`, `BDISO`, `UHDBD`, `BR-DISK` | `Bluray-<res>`; a remux at 1080p or 2160p is `Remux-<res>` (Sonarr: `Bluray-<res> Remux`), a disk image in Radarr `BR-DISK`, and with `XviD` or `DivX` it is `Bluray-480p` | 720p, a remux 1080p |
+| `BDRip`, `BRRip`, `BDLight` | `Bluray-<res>` | 480p |
+| `WEB-DL`, `WebHD`, `AmazonHD`, `iTunesHD`, `NetflixHD` and the like; a bare `WEB` beside a resolution, in front of a codec (`.WEB.x264`), behind `AMZN`, `NF` or `DP`, or in capitals at the very end | `WEBDL-<res>` | 480p, `[WEBDL]` 720p |
+| `WEBRip`, `WEB-Rip` (behind a resolution, `1080p.WEB-Rip`, it is WEB-DL) | `WEBRip-<res>` | 480p |
+| `HDTV` | `HDTV-<res>`, with `MPEG2` in capitals `Raw-HD` | `SDTV`, `[HDTV]` 720p |
+| `PDTV`, `SDTV`, `TVRip`, `DSR` | `HDTV-1080p`, `HDTV-720p` (`HR.WS` too) or `SDTV` | `SDTV` |
+| `DVD`, `DVDRip`; in Sonarr also `PAL`, `NTSC` | `DVD` | `DVD` |
+| Radarr alone: `DVD-R`, `DVD5`, `DVD9`; `R5`, `REGIONAL`; `SCR`, `DVDSCR`; `TS` with a separator behind it, `TELESYNC`, `HDTS`; `TC`, `TELECINE`; `CAM`, `HDCAM`; `WORKPRINT` | `DVD-R`, `REGIONAL`, `DVDSCR`, `TELESYNC`, `TELECINE`, `CAM`, `WORKPRINT`; TELESYNC keeps the resolution for a resolution condition | the same |
+
+3. Without a source: a remux by its resolution; a `BD` or `WEB` in an anime's brackets (`[BD 1080p]`,
+   `(WEB 1080p)`); a resolution alone, as HDTV or as the source its file extension stands for (`.mkv` is
+   WEB-DL to Radarr and HDTV to Sonarr, `.m2ts` a Blu-ray, `.iso` a DVD); `x264` alone, `SDTV`; markers
+   joined to other words (`bluray1080p`, `HD-TV`); the extension alone.
+
+Below 720p everything is 480p, except `576p` on a Blu-ray (`Bluray-576p`; in Sonarr since 4.0.15 and
+never for a rip). A resolution is `360p` to `2160p`, `960p` (720p), `1440p`, `1080i` and `FHD` (1080p),
+one of the sizes `640x480`, `848x480`, `1280x720`, `1920x1080`, `3840x2160`, or `4K` next to `UHD`,
+`HEVC`, `BD` or `H.265`; `UHD`, and `[4K]` in brackets, count as 2160p when the name has none of these.
+Other sizes (`1440x1080`), `4K` alone and glued ones (`720p50`) are none.
+
+A **disk image** (`BRDISKRegex`, Radarr alone) is a Blu-ray named with a disc's codec (`AVC`, `HEVC`,
+`VC-1`, `MPEG-2`), `BDMV` or `ISO`, a `COMPLETE` or `Disc` one, or a name with `BD50`, `UHD66`, `3D BD`,
+`Full BluRay` and the like, when no word of an encode or a remux stands in it (`x264`, `H.265`, `720p`,
+`BDRip`, `REMUX`, `MKV`, `XviD`, `DVD`, `German … DL`, `1080p` with `HEVC`). A German Blu-ray with a
+disc's codec is a remux to Radarr (`2020.German.DL.1080p.BluRay.AVC`).
+
+### 5.3 What stays unknown
+
+| Reason | The name |
+|---|---|
+| `too_long`, `control_character` | is over 512 bytes; has a control character |
+| `odd_character` | has a character .NET takes for another kind than Rust does: combining marks, joiners, digits of other scripts, `²`, `½`, the Kelvin sign, the Turkish `İ` and `ı`, wide letters and those beyond 16 bits. Letters of every script are fine |
+| `reversed` | is written backwards (`p0801`, `20E10S`); both *arr turn it around, each in its own way |
+| `no_source_no_resolution` | is `Unknown` to every version. predatarr does not claim that: a newer version may know a marker these do not, and a wrong `Unknown` would remove releases it accepts |
+| `versions_differ` | is read differently by the versions the *arr may have (§5.1) |
+
+### 5.4 Revision and release group
+
+**Revision.** `PROPER`, `REPACK`, `RERIP`, `v2`…`v9` or a `REAL` in capitals put the release above the
+first (the *arr: version 2, or `real` 1). R3 needs no more than that: such a release makes it *unknown*
+at equal quality (§4.3), because it may be the *arr's "proper" upgrade. The other way round is certain: a
 release without one never replaces a file that has one while the *arr prefers revisions (§4.3).
-
-### 5.4 Release group
-
-Two readings, as in the *arr, and *unknown* wherever the two *arr could differ (§13 P10).
 
 **A `[Group]` in front** (anime): the text of the first bracket, when it has no `.` (a name such as
 `[Nekomoe.kissaten]` looks like a website and is dropped first), no inner bracket, no outer whitespace,
 is no checksum and no quality word (`[1080p]`, `[x264]`, `[BD]`: Sonarr reads them as a group, Radarr
-not), nothing but separators follows it before the name, and the title does not start with a space
-(Sonarr trims it, Radarr does not). `[Group][Second]` and `[Group] [Second]` are *unknown*: Sonarr
-reads both brackets as the group, Radarr the first. This reading wins over a `-GROUP` at the end.
+not), and the name follows it. `[Group][Second]` is *unknown*: Sonarr reads both brackets as the group,
+Radarr the first. This reading wins over a `-GROUP` at the end.
 
-**`-GROUP` at the end**: the text after the last `-`, when it is one token of 2–30 letters or digits,
-not a number and not eight hex digits (a CRC), and the token in front of the `-` is a number or a known
-codec, audio, source, HDR or resolution marker (`x264`, `HEVC`, `AV1`, `DTS`, `MA`, `10bit`, `HDR`,
-`BluRay`, `WEB`, `1080p`, …) that no dash joins to the word before it (`WEB-DL-DV-GRP` is the group
-`DV-GRP` to the *arr; `Show-05-1080p-GRP` is `GRP`). Dropped first, in any order and repeated:
-`[rartv]`, `[rarbg]`, `[eztv]`, `[ettv]`, `[cttv]`, `[TGx]`, a file extension (`.mkv`, `.nzb`,
-`.part01.rar`, … the list in `quality.rs`) and the words a poster adds after the group (`-xpost`,
-`-Obfuscated`, `-Scrambled`, `-sample`, `-Pre`, `-Rakuv…`, … ignoring case; `-Obfuscation` is not one).
-A group of two parts (`Goki-TAoE`: Sonarr both, Radarr the second) and `WEB-DL`/`Blu-Ray`/`DTS-HD`
-tails are *unknown*. Otherwise *unknown*: `BR-DISK-NOGRP` is group `DISK-NOGRP` to the *arr. Radarr
-refuses language words (`-GER`), Sonarr takes them. Checked against the *arr's `releaseGroup` in the corpus.
+**Any other name.** Both *arr first cut off the file extension, a torrent site's tag at the very end
+(`[rartv]`, `[rarbg]`, `[ettv]`, `[cttv]`, `[publichd]`) and the words a poster adds (`-xpost`,
+`-Obfuscated`, `-postbot`, `-Rakuv…`; `-Obfuscation` in Radarr alone). Then Radarr goes on with its simple
+title (§6.2) and Sonarr behind the episode number, so the name itself never gives a group (`Spider-Man`).
+What counts is, in this order:
 
-**A group the parser does not name** is not *unknown* for a format whose pattern no reading matches. In a
-title with no bracket and only ASCII characters the *arr's group is none, a word of the title or two
-words joined by one dash (every non-null group of the corpus, 2 150 Radarr and 2 296 Sonarr titles
-without a bracket, is one of those): a `ReleaseGroupSpecification` whose pattern matches none of them
-fails, as it does for no group; if one matches, the answer is *unknown* (diagnostics reason
-`group_may_match`). A bracket, a character outside ASCII or more than 120 words keep it *unknown*
-(`no_group`).
+1. a group they know by name, wherever it stands (`KRaLiMaRKo`, `E.N.D`, `D-Z0N3`, `YTS.MX`, `[QxR]`; the
+   lists grew with the versions);
+2. the last `-WORD` or `-TWO-WORDS` that is not the tail of a tag (`WEB-DL`, `Blu-Ray`, `DTS-HD`, `-ES`,
+   `-EN`, `-CAT`; in Radarr since 5.28 also `-GER`, `-ENG` and others) and has no resolution behind it, or
+   a `[WORD]` at the very end. A number, eight hex digits and `S01` are no group.
+
+`title::groups` collects what the versions read. One answer is the group; "" means that every version
+reads none, which fails every group condition; several are *unknown*, though the languages are read with
+each of them (§6.5).
+
+**A group that is not sure** still leaves many conditions sure. A `ReleaseGroupSpecification` is asked
+about every group a version may read (`title::possible_groups`) and is *unknown* only when they answer
+differently (diagnostics reason `group_may_match`). Where the port does not follow a name (a website in
+front, no year in a movie's), that is none, any word, any two joined by one dash and the groups known by
+name; there a bracket, a character outside ASCII or more than 120 words keep it *unknown* (`no_group`).
+
 ## 6. Custom formats
 
 `src/filter/formats.rs`. Built once per instance from `arr_cache.custom_formats_json` and rebuilt when
@@ -284,17 +298,17 @@ it *yes*; else an unknown spec makes it *unknown*; else *no*. A format is *yes* 
 
 | Implementation | Evaluated as | Unknown when |
 |---|---|---|
-| `ReleaseTitleSpecification` | regex, case-insensitive. Sonarr: on the full title. Radarr: on its `simpleReleaseTitle`, which replaces the movie name by `A.Movie` (§13 P5), so predatarr matches both the full title and the title with everything before the year replaced by `A.Movie` | the pattern does not compile, is over 1 000 chars, or hits the backtracking limit; Radarr: the two matches differ, or the title has no year |
+| `ReleaseTitleSpecification` | regex, case-insensitive, on the title without its file extension (`XviD`, `AVC` and `DV` at the end count as one). Sonarr: as it is, and a `[Group] Name [05]` also as its anime rules rewrite it. Radarr: its `simpleReleaseTitle` (§13 P5), with the movie's name replaced by `A Movie`, or `A.Movie` when the name has a dot. `title::simple_title` finds where the name ends: at the year, of a row of years at the last | the pattern does not compile, is over 1 000 chars, or hits the backtracking limit; Radarr: the end of the name is not sure (no year; a bracket or website in front; a resolution, a language or an edition in front of the year); Sonarr: the two forms answer differently, or a Chinese name behind the group |
 | `SourceSpecification` | the parsed source against the format's source value (Radarr and Sonarr enums, §13 P4) | the quality is *unknown* |
 | `ResolutionSpecification` | the parsed resolution | the resolution is *unknown* |
-| `QualityModifierSpecification` (Radarr) | `REMUX` modifier for Remux, none for the others | the quality is *unknown* |
+| `QualityModifierSpecification` (Radarr) | the quality's modifier: regional, screener, rawhd, brdisk, remux (a DVD image is the remux of a DVD) or none | the quality is *unknown* |
 | `SizeSpecification` | the release size against `min`/`max` (GB, as the *arr defines them) | the size is 0 |
-| `ReleaseGroupSpecification` | regex on the parsed group (§5.4) | a group the parser did not name when a word of the title could be it (§5.4), or the regex is unusable |
+| `ReleaseGroupSpecification` | regex on the parsed group (§5.4); fails for a release without one | a group that is not sure when a word of the title could be it (§5.4), or the regex is unusable |
 | `LanguageSpecification` | the release's languages (§6.5) contain the value; `exceptLanguage`: contain another; `Original` (-2) is the item's original language | the languages are *unknown*; `Original` without a known item; a language id the table lacks |
 | `IndexerFlagSpecification` | the flag bits of the release (§6.5) | — (always known: from the feed the proxy passes on) |
 | `ReleaseTypeSpecification` (Sonarr) | single episode, multi-episode or season pack from the title (§6.5) | a numbering predatarr does not read for sure |
-| `EditionSpecification` (Radarr) | regex on Radarr's parsed edition, "" when none (§6.5) | the two readings of the title disagree |
-| `YearSpecification` (Radarr) | the year in the title, else the movie's | no year and no known movie, or two years |
+| `EditionSpecification` (Radarr) | regex on Radarr's parsed edition, "" when none (§6.5) | an edition word in a name whose end is not sure; `Encore` and `Redux` before 7.1, which made them editions |
+| `YearSpecification` (Radarr) | the year in the title, else the movie's | no year and no known movie, or it is not sure which of two years it is |
 | anything else | — | always |
 
 ### 6.3 Score
@@ -310,7 +324,7 @@ at most 2 000 specifications per instance, compiled with `fancy-regex` with a ba
 steps and a compiled size limit of 1 MiB; a failure on any of these makes that specification *unknown*
 and is counted (shown on the report page, §8). A pattern that hits the backtracking limit once stays
 *unknown* until the engine is rebuilt: in the trial a pathological pattern took 3–5 ms per title to reach
-the limit, too much to pay on every release of every page. Titles are at most 512 bytes (§5.1). The title
+the limit, too much to pay on every release of every page. Titles are at most 512 bytes (§5.3). The title
 is matched as given, never interpolated into a pattern.
 
 The patterns are .NET regular expressions (`src/filter/pattern.rs`). Syntax with a clear Rust equivalent
@@ -324,7 +338,7 @@ therefore refused (*unknown*); fixed-length ones, and `(?<=^|[\s.-])`, run.
 ### 6.5 Release facts: languages, flags, release type, edition, year
 
 `src/filter/facts.rs` and `src/filter/language.rs`. The filter needs what the *arr will decide, not the
-truth, so these port the *arr's own code (Sonarr 4.0.20, Radarr 6.4.4) and are checked against it by the
+truth, so these port the *arr's own code and are checked against it by the
 corpus (§11). Each fact is the *arr's value or *unknown*.
 
 **Languages** (`AggregateLanguages`). In this order:
@@ -341,15 +355,21 @@ corpus (§11). Each fact is the *arr's value or *unknown*.
    asked) leave MULTi titles *unknown*.
 3. Otherwise `LanguageParser.ParseLanguages` on the text the *arr parses: Sonarr's release tokens (after
    the last season/episode number, an absolute one such as ` - 05` or `.-.05` included), Radarr's simple title with the release group replaced by `RlsGrp`.
-   predatarr reads every plausible cut (Sonarr: the whole title and the part after the episode number;
-   Radarr: with and without the last dash word replaced when it is not sure of the group) and answers only
-   when all agree. Language words of an episode title (Sonarr) or of the movie's name repeated after the
+   predatarr reads every text it can be (Sonarr: the whole title and the part after the episode number;
+   Radarr: with each group one of its versions reads, §5.4) and answers only when all agree. Language words of an episode title (Sonarr) or of the movie's name repeated after the
    year (Radarr) are dropped by the *arr: when such a name names a language the title also names, the
    answer is *unknown*; Sonarr needs the episode titles for that, so a title that names a language and
-   whose episodes are not known is *unknown*.
+   whose episodes are not known is *unknown*. An absolute number may mean any episode: there every title
+   of the series that names a language counts, provided the library has that many episodes.
 4. No language, or only `Unknown`: the item's original language (needs the item).
 5. `Original` in the list (German `DL`, `ORIGINAL`): replaced by the original language, or by `Unknown`
    when that is already in the list.
+
+**Versions.** The ported `LanguageParser` is the one of Radarr since 5.27.5 and Sonarr since 4.0.10. The
+ones before know fewer languages and partly no `German.DL`, so little would be left that all agree on.
+So for an instance of an older version every language that comes from the name is *unknown*
+(`old_version`), while the feed's and a MULTi setting's stay known. `Irish` needs Radarr 7.0. A new
+version rebuilds the filter.
 
 **The item.** A search names its item (§3.1). An RSS or text-search release names one when it carries the
 *arr's own title of exactly one library item (`TitleIndex::find` → `Own`, the language-titles index); only
@@ -359,12 +379,20 @@ for instances with `titles_enabled`. Original languages are the *arr's (`item.or
 freeleech75, 0.75 freeleech25; `uploadvolumefactor` 2 double upload; a `tag` attribute `internal` or
 `scene`. The proxy passes `tag` on for this. A Newznab feed gives no flags (P8). Bits per *arr as P4.
 
-**Release type** (Sonarr): one `SxxEyy` group (`E01E02` a list, `E01-E03`/`E01-03` a range) is single or
-multi-episode, a bare `Sxx` a season pack, an anime `[Group] Name - 12` a single episode; two numberings,
-a date, `Part`, `1x05` and the like are *unknown*.
+**Release type** (Sonarr): one `SxxEyy` group is a single episode or several (`E01E03`, `E01-E03` and
+`E01-03` all count from the first number to the last), a bare `Sxx` a season pack, an anime
+`[Group] Name - 12` a single episode. So is `[Group] Name S2 - 05`: Sonarr leaves the `S2` in the name and
+reads the absolute episode 5 (predatarr itself keeps the 2: for dubs, new releases and confirmed
+numberings such a name speaks for season 2). Sonarr tries about a hundred patterns in turn, so any other number one of them
+could take makes the answer *unknown*: a second numbering, a date, `S01.Part.2`, `1x05`, `S01E05_720`,
+`S03.720`, a number of the name beside a checksum. Since 4.0.9 an anime's season pack is one whatever
+numbers stand around it (`[Group] The 100 S02 [1080p HEVC-10]`); before, the `100` or the `10` was an
+episode.
 
-**Edition and year** (Radarr): `ParseEdition` (`^.+?` + `EditionRegex`) on the full and the simple title,
-sure when both agree ("" when neither has one); the year when the title has exactly one, else the movie's.
+**Edition and year** (Radarr): `ParseEdition` (`^.+?` + `EditionRegex`) on the simple title; the year at
+which the name ends, else the movie's. Where the end of the name is not sure (§6.2), a title without any
+edition word still has no edition, the only year in it is the year, and one without any language word
+names no language.
 
 ## 7. Modes, counting and the report
 
@@ -405,10 +433,10 @@ examples of one key at a time.
 | `scopes` | every judgement by case of §3.1 (`rss`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
 | `routes` | unsure releases per rule that could not decide for some profile: `quality_unparsed`, `quality_not_listed`, `score` (the interval straddles `minFormatScore`), `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`, `no_profiles` |
 | `only` | releases with exactly one route: deciding that one would decide them |
-| `quality_unparsed` | why the parser gave up (`Parsed::unparsed`): `marker:<token>` (a conflict marker of §5.2), `bare_web`, `lone_4k`, `lone_bd`, `bd_beside_source`, `many_sources`, `many_resolutions`, `no_source_no_resolution`, `cam_or_telesync`, `bluray_disk_codec`, `not_paired:<source>:<resolution>`, `regional`, `too_long`, `control_character` |
+| `quality_unparsed` | why the quality is unknown (`Parsed::unparsed`, the reasons of §5.3) |
 | `quality_not_listed` | parsed qualities a judging profile does not list |
-| `formats` | each scored format left unknown in a straddling score: how often, how often it was the only thing left (`only`), and its unknown conditions as `Implementation 'name': why` (`no_group`, `group_may_match`, `no_single_year`, `name_changes_match`, `pattern_limit`, `quality_unknown:<reason>`, `no_size`, `size_at_limit`, `languages:<reason>`, `original_language_unknown`, `edition_unknown`, `year_unknown`, `release_type_unknown`, and for conditions never evaluated `not_supported`, `invalid`, `unknown_language_id`, `over_spec_budget`) |
-| `languages_unknown` | why the languages were unknown (`language::Unsure`): `multi_setting_unknown`, `no_text`, `readings_disagree`, `movie_name_language`, `episode_titles_unknown`, `episode_title_language`, `no_item`, `original_unknown` |
+| `formats` | each scored format left unknown in a straddling score: how often, how often it was the only thing left (`only`), and its unknown conditions as `Implementation 'name': why` (`no_group`, `group_may_match`, `name_not_sure`, `name_changes_match`, `pattern_limit`, `quality_unknown:<reason>`, `no_size`, `size_at_limit`, `languages:<reason>`, `original_language_unknown`, `edition_unknown`, `year_unknown`, `release_type_unknown`, and for conditions never evaluated `not_supported`, `invalid`, `unknown_language_id`, `over_spec_budget`) |
+| `languages_unknown` | why the languages were unknown (`language::Unsure`): `multi_setting_unknown`, `old_version`, `no_text`, `readings_disagree`, `movie_name_language`, `episode_titles_unknown`, `episode_title_language`, `no_item`, `original_unknown` |
 | `upgrade`, `profiles` | upgrade-rule reasons; unsure releases per profile |
 | `sample_keys`, `samples`, `recent` | up to 5 examples per key (`route:`, `quality:`, `not_listed:`, `format:<id>`, `languages:`; at most 300 keys) and the last 50: title, scope, indexer, item and file, quality and its reason, group, languages and their reason, and every profile's answer with its unknown formats and conditions. `samples=` picks the keys by prefix |
 
@@ -450,26 +478,27 @@ mirrors all three, so a running server's judgements can be checked against the r
 
 ## 10. Performance
 
-| Measure | Budget | Measured 2026-10-25 (`tests/bench.rs`, release build, host load ≈ 9 on 6 cores) |
+| Measure | Budget | Measured 2026-12-26 (`tests/bench.rs`, release build) |
 |---|---|---|
-| Parse and judge 100 releases never seen before, 46 scored formats (the corpus formats twice), 1 or 6 profiles | p99 < 10 ms | 4.8–5.4 ms, one outlier run 21 ms before the warm-up page was added |
-| The same 100 releases again (RSS polls, cache hits) | p99 < 2 ms | 0.4–0.8 ms |
-| Engine build (compile all patterns) | < 200 ms, off the request path | 11–19 ms |
+| Read and judge 100 releases never seen before, 46 scored formats (the corpus formats twice), 1 or 6 profiles | p99 < 10 ms | 4.8–5.8 ms |
+| The same 100 releases again (RSS polls, cache hits) | p99 < 2 ms | 0.2 ms with 1 profile, 0.55–0.8 ms with 6 |
+| Engine build (compile all patterns) | < 200 ms, off the request path | 10–11 ms |
 
-The first draft's 2 ms budget for a cold page was missed: Radarr's title formats run twice per release
-(full and name-blanked title, §6.2) and patterns with lookarounds go through fancy-regex's backtracking
-VM, about 50 µs per release for 46 formats. Two measures keep it off the common path: the results of
-each `(title, size)` are remembered per instance (up to 20 000 titles, emptied when full, rebuilt with
-the engine), and a group stops at its first failing required or first passing optional specification.
-A cold page only comes with an indexer call, which takes hundreds of milliseconds anyway.
+The first draft's 2 ms budget for a cold page was missed: patterns with lookarounds go through
+fancy-regex's backtracking VM, about 50 µs per release for 46 formats. Two measures keep that off the
+common path: what a name says, its facts and its matches are remembered per instance (up to 20 000 each,
+emptied when full, rebuilt with the engine), and a group stops at its first failing required or first
+passing optional specification. Reading a name costs 4–7 µs, its facts 9–14 µs. A cold page only comes
+with an indexer call, which takes hundreds of milliseconds anyway.
 
 ## 11. Tests (all in containers)
 
 | Where | What |
 |---|---|
-| `src/filter/quality.rs` unit tests | every row, default and conflict of §5.2; sizes; revision; both group readings of §5.4; long and control-character titles |
-| `tests/filter_corpus.rs` | the recorded corpus (`tests/fixtures/filter-corpus.json`, made by `docs/specs/release-filter-probe/probe.sh` from the pinned Radarr 6.4.4 and Sonarr 4.0.20, with a small library of known original languages): for every title where predatarr returns a quality, the *arr's quality name, revision and group must be equal; where it returns languages, an edition, a year or a release type, those must be the *arr's; for every recorded custom format, predatarr's *yes*/*no* must equal the *arr's match, and *unknown* is allowed; the same for the attribute probe's releases (feed languages, flags, multi-language setting) that pass through the proxy. Zero disagreements is the exit criterion, and languages must be known for over 75 % of the titles with an item |
-| `src/filter/language.rs`, `facts.rs`, `pattern.rs` unit tests | parser cases (German DL/ML, `WEB-DL`, Sonarr's first case-sensitive match), the aggregation order, flags, episode forms, editions, .NET pattern translation and refused lookbehinds |
+| `src/filter/quality.rs`, `title.rs` unit tests | 121 name shapes with the quality, 47 with the group and 23 with the simple title that every probed version gives them; what the versions read differently; that they differ only by the words of `CHANGED`; revisions; the names of §5.3 |
+| `tests/filter_corpus.rs`, all versions | `tests/fixtures/filter-versions.json`, 1 000 names per *arr read by 7 versions of Radarr and 6 of Sonarr (`docs/specs/release-filter-probe/versions/probe.sh`): whatever predatarr is sure of for an instance of some version (quality with source, resolution and modifier, revision, group, simple title, edition, year, episodes, languages) must be the answer of that version and **each** later one, for every version and for an unknown one; a quality they all read alike must be known. A format for exactly the group a version reads must not fail |
+| `tests/filter_corpus.rs`, one version | the recorded corpus (`tests/fixtures/filter-corpus.json`, made by `docs/specs/release-filter-probe/probe.sh` from the pinned Radarr 7.0.3 and Sonarr 4.0.20, with a small library of known original languages): for every title where predatarr returns a quality, the *arr's quality name, revision and group must be equal; where it returns languages, an edition, a year or a release type, those must be the *arr's; for every recorded custom format, predatarr's *yes*/*no* must equal the *arr's match, and *unknown* is allowed; the same for the attribute probe's releases (feed languages, flags, multi-language setting) that pass through the proxy. Zero disagreements is the exit criterion, and languages must be known for over 75 % of the titles with an item |
+| `src/filter/language.rs`, `facts.rs`, `pattern.rs` unit tests | parser cases (German DL/ML, `WEB-DL`, Sonarr's first case-sensitive match), the aggregation order, the versions, flags, episode forms, languages beside an absolute number, editions, .NET pattern translation and refused lookbehinds |
 | `src/filter/formats.rs` unit tests | group semantics with `required` and `negate`; three-valued results; score interval; unusable and catastrophic patterns become *unknown* within the time limit |
 | `src/filter/judge.rs` unit tests | R1–R3 table-driven, several profiles (RSS), the upgrade cases of §4.3 |
 | `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a language format judged with the item's original language in a search and, by the title index, in RSS; MULTi by the indexer's multi-language setting; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
@@ -507,7 +536,8 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P12 | Does a first release replace a file that is a PROPER, and what does "Propers and Repacks" change? | Probed 2026-11-12 with Radarr 6.4.4 and Sonarr 4.0.20 (`release-filter-probe/revision/probe.sh`: a real 1080p file named `…PROPER.1080p.BluRay…` per *arr, which both store as `Bluray-1080p`, `revision.version` 2; a Newznab mock; the *arr's own interactive search read back). With `preferAndUpgrade` and with `doNotUpgrade`: a first release of the same quality is rejected in both, "Existing file on disk is of equal or higher revision: v2", although its custom format score is 500 against the file's 0; a `PROPER` and a `REPACK` of the same quality (both version 2) are accepted. With `doNotPrefer`: the first release with the score is accepted, the one without it rejected for its score. A lower quality is rejected for the quality in every setting |
 | P13 | Does Sonarr read an absolute episode number between dots or underscores (`Show.-.05.German`)? | Probed 2026-11-30 with Radarr 6.4.4 and Sonarr 4.0.20 (round 6 of `GAP_SHAPES`, 48 new titles per *arr; every earlier entry byte-identical). `.-.05`, `.-.05v2`, `.-.105`, `_-_05_` and `[Group].Show.-.05.[…]` are single episodes, as the spaced ` - 05` is; a language word *after* the number is read (`German`, `French`, `[ESP-ENG]`; `MULTi` is `Unknown`), one before it (`Show.German.-.05`) or between underscores (`_German_`) is not; `.-.5.` (one digit) is no episode at all |
 | P14 | Has Radarr 7.0.3 (the probe ran 6.4.4) changed the language or quality parser? | Probed 2026-11-30 (the probe now pins Radarr 7.0.3; every earlier entry of both *arr byte-identical, so no quality, group, language or format answer changed). The only difference: `LanguageSpecification` lists `Irish` (id 58), and Radarr reads the words `irish` and `gaeilge` as Irish (`Irish-Gaelic`, `Irish.German` in title order), not `GLE`, `Gaelic`, `Irishman`, `IrishTown` or a group named `Irish` (18 + 14 new titles per *arr). Sonarr 4.0.20 reads none of them |
-| P15 | How do the two *arr read underscores in a quality, and which group do they name behind a word such as `MSubs-` or a tail like `-GRP-FTP`? | Probed 2026-12-01 (round 7 of `GAP_SHAPES`, about 120 new titles per *arr, Radarr 7.0.3 and Sonarr 4.0.20, every earlier entry byte-identical; four group formats added at the end of the probe's list). **Underscores**: both turn `_` into a space before they read a quality, so `Show_-_05_1080p_WEB-DL_AAC2.0_H.264-GRP` is `WEBDL-1080p`, `_HDTV_` and `_480p_x264_GRP` read as with dots; `WEB_DL`, `WEB_Rip` and `DTS_HD` are read as with dashes; the only difference is `Blu_Ray` (Radarr Blu-ray, Sonarr no source: `HDTV-1080p`). **Groups**: Sonarr and Radarr read `H264-GRP-FTP` as `GRP-FTP`, `x264-GRP-Raws (VOSTFR, …)` as `GRP-Raws`, `MSubs-GRP` as `GRP`, `-GRP-NLsubs-Retail` as `Retail`, and no group in a title ending in `WEB-DL` or with the group in front without brackets (`Erai-raws Show - 05 1080p …`, `SubsPlease Show - 05 …`). Every group in the corpus is one word of the title or two joined by a dash | 
+| P15 | How do the two *arr read underscores in a quality, and which group do they name behind a word such as `MSubs-` or a tail like `-GRP-FTP`? | Probed 2026-12-01 (round 7 of `GAP_SHAPES`, about 120 new titles per *arr, Radarr 7.0.3 and Sonarr 4.0.20, every earlier entry byte-identical; four group formats added at the end of the probe's list). **Underscores**: both turn `_` into a space before they read a quality, so `Show_-_05_1080p_WEB-DL_AAC2.0_H.264-GRP` is `WEBDL-1080p`, `_HDTV_` and `_480p_x264_GRP` read as with dots; `WEB_DL`, `WEB_Rip` and `DTS_HD` are read as with dashes; the only difference is `Blu_Ray` (Radarr Blu-ray, Sonarr no source: `HDTV-1080p`). **Groups**: Sonarr and Radarr read `H264-GRP-FTP` as `GRP-FTP`, `x264-GRP-Raws (VOSTFR, …)` as `GRP-Raws`, `MSubs-GRP` as `GRP`, `-GRP-NLsubs-Retail` as `Retail`, and no group in a title ending in `WEB-DL` or with the group in front without brackets (`Erai-raws Show - 05 1080p …`, `SubsPlease Show - 05 …`). Every group in the corpus is one word of the title or two joined by a dash |
+| P16 | Do the supported versions read names alike, and does the filter read them as they do? | Probed 2026-12-26 through `/parse` of Radarr 5.0.3, 5.14.0, 5.28.0, 6.0.4, 6.4.4, 7.0.3 and 7.1.2 and Sonarr 4.0.0, 4.0.5, 4.0.9, 4.0.15, 4.0.19 and 4.0.20, with about 240 000 new names: random ones, every pair of known tags, and ones made to be difficult (years, editions and websites in the name, odd groups and numbers, Unicode damage). **The versions** read the quality of 2 to 8 % of them differently, always by the words of §5.1; the group by the lists of known groups and, since Radarr 5.28, by language words; the end of a movie's name around brackets, rows of years and `Encore`; the languages nearly everywhere before Radarr 5.27.5 and Sonarr 4.0.10. **The table of markers** the filter used until then was sure of 3 438 qualities in 11 029 random names, and 111 of those were wrong (a Blu-ray with `XviD` is 480p, `BDLight` a Blu-ray, `HDTVRip` nothing, a German disc a remux); 5 940 of the 9 357 names all versions read alike it left unknown. It also took `[Group] Name S2 - 05` for a season pack, missed `REAL`, and expected `A.Movie` where Radarr puts `A Movie`. **The port** gave no wrong answer in any of them, for quality, revision, group, simple title, edition, year, episodes and languages from every version on, and for the corpus's 49 custom formats. Recorded: 1 000 names per *arr in `tests/fixtures/filter-versions.json`, the output of `release-filter-probe/versions/probe.sh` beside it |
 
 ## 14. Open decisions
 
@@ -532,4 +562,5 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | F8 **[built]** | Parser gaps of the filter's diagnostics, round 2 (§5.2, §13 P11): a trailing `.mkv` read per *arr, SD TV markers, DVD | **Met 2026-11-05**: zero disagreements on the re-recorded corpus (2 649 Radarr and 2 940 Sonarr titles) |
 | F9 **[built]** | Parser gaps of the filter's diagnostics, round 3 (§6.5, §13 P13): an absolute episode number between dots or underscores ends the text Sonarr reads languages from | **Met 2026-11-30**: zero disagreements on the re-recorded corpus (2 697 Radarr and 2 988 Sonarr titles) |
 | F10 **[built]** | Radarr 7.0.3 (§13 P14): the Irish language and its words | **Met 2026-11-30**: zero disagreements on the re-recorded corpus (2 729 Radarr and 3 020 Sonarr titles, Radarr 7.0.3). The probe now runs Radarr 7.0.3 |
-| F11 **[built]** | Parser gaps of the filter's diagnostics, round 4 (§5.1, §5.4, §13 P15): underscores split words, and a group format no possible group matches fails | **Met 2026-12-01**: zero disagreements on the re-recorded corpus (2 853 Radarr and 3 142 Sonarr titles) |
+| F11 **[built]** | Parser gaps of the filter's diagnostics, round 4 (§5.4, §13 P15): underscores split words, and a group format no possible group matches fails | **Met 2026-12-01**: zero disagreements on the re-recorded corpus (2 853 Radarr and 3 142 Sonarr titles) |
+| F12 **[built]** | The *arr's own rules in place of the table of markers (§5), sure only where every version from the instance's on agrees (§5.1, §13 P16); simple title, groups, episodes and editions ported too; languages beside absolute numbers (§6.5) | **Met 2026-12-26**: zero disagreements with 13 versions, on the 2 000 recorded names and on all others of P16 |

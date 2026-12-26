@@ -1,0 +1,205 @@
+
+FINDING radarr: 1000 titles, 5.0.3.8127, 5.14.0.9383, 5.28.0.10274, 6.0.4.10291, 6.4.4.10685, 7.0.3.10918, 7.1.2.11103
+  5.14.0.9383, against 5.0.3.8127:
+    group: 13 titles, for example
+        (site.info) Dead_WALL-E_(1995)_1920x1080_WEBRip_AC3_x264 TAoE: null -> "E"
+        (site.info) Unrated.Tigole.2049.1920x1080.Extended.Cut.BDRip.TrueHD.7.1.Atmos.h264[Goki-TAoE: "TAoE" -> "Tigole"
+        A_300_WEBRip_10bit.x265_2160p_DTS-X_-_YIFY (2020): "YIFY" -> null
+    languages: 130 titles, for example
+         1899.Seven.Diamond.iTALiAN.[1080p].2001.Atmos.XviD.[1080p].FRENCH.BluRay_-_GRP-ES: ["French", "Italian"] -> ["Spanish", "Italian", "French"]
+         Dune.Web.Mr.300.(2049).480i.DTS.Extended.Remastered.v2.ES.AVC_-_ES: ["Unknown"] -> ["Spanish"]
+         Family Who? Love Café Joy ES 2049 WEBRip DTS-ES 1920x1080 XviD iTALiAN.GRP-ES: ["Italian"] -> ["Spanish", "Italian"]
+    modifier: 40 titles, for example
+         (Pack) 1984 Tigole Season Season Joy 2049 1080P COMPLETE BLURAY AC3 AV1.ENG.m2ts: null -> "brdisk"
+         [Group] 1984.Forces.2016.1996.ES.Black.and.Chrome.480p.TrueHD.7.1.Atmos.AV1.COMPLETE.BLURAY-YTS.MX.mk3d: null -> "brdisk"
+        #Alive.1997.[1080p].TrueFrench.REAL.COMPLETE.BLURAY.AAC.H.266-GRP-Rakuvabc: null -> "brdisk"
+    quality: 102 titles, for example
+         (Pack) 1984 Tigole Season Season Joy 2049 1080P COMPLETE BLURAY AC3 AV1.ENG.m2ts: "Bluray-1080p" -> "BR-DISK"
+         2049.S.T2.[2019].720p.iTALiAN.Remux.DTS-X.HEVC-4P.DV: "SDTV" -> "Bluray-720p"
+         Dune.Web.Mr.300.(2049).480i.DTS.Extended.Remastered.v2.ES.AVC_-_ES: "Unknown" -> "SDTV"
+    resolution: 71 titles, for example
+         2049.S.T2.[2019].720p.iTALiAN.Remux.DTS-X.HEVC-4P.DV: 480 -> 720
+         Dune.Web.Mr.300.(2049).480i.DTS.Extended.Remastered.v2.ES.AVC_-_ES: null -> 480
+         [Group] 1984.Forces.2016.1996.ES.Black.and.Chrome.480p.TrueHD.7.1.Atmos.AV1.COMPLETE.BLURAY-YTS.MX.mk3d: 480 -> 1080
+    simple: 19 titles, for example
+        (site.info) Dead_WALL-E_(1995)_1920x1080_WEBRip_AC3_x264 TAoE: "A.Movie_(1995)_1920x1080_WEBRip_AC3_x264 TAoE" -> "A Movie Dead_WALL-E_(1995)_1920x1080_WEBRip_AC3_x264 TAoE"
+        (site.info) Fan.S.2049.1920x1080.H.264.TrueHD.7.1.Atmos.Hybrid-Remux.D-Z0N3.iso: "A.Movie.2049.1920x1080.H.264.TrueHD.7.1.Atmos.Hybrid-Remux.D-Z0N3" -> "A.Movie.info) Fan.S.2049.1920x1080.H.264.TrueHD.7.1.Atmos.Hybrid-Remux.D-Z0N3"
+        (site.info) Joy.xXx.Day.1080.TrueFrench.2026.2000.576p.COMPLETE.BLURAY.DTS-HD.H.266 [Two-Part: "A.Movie.2000.576p.COMPLETE.BLURAY.DTS-HD.H.266 [Two-Part" -> "A.MoviexXx.Day.1080.TrueFrench.2026.2000.576p.COMPLETE.BLURAY.DTS-HD.H.266 [Two-Part"
+    source: 51 titles, for example
+         2049.S.T2.[2019].720p.iTALiAN.Remux.DTS-X.HEVC-4P.DV: "tv" -> "bluray"
+         Dune.Web.Mr.300.(2049).480i.DTS.Extended.Remastered.v2.ES.AVC_-_ES: "unknown" -> "tv"
+         Real.2012.Fan.Love.9/11.480p.1943.2160p.TRUEFRENCH.REAL.Hybrid-Remux.AAC.H.265-BEN.THE.MEN.mkv: "webdl" -> "bluray"
+  5.28.0.10274, against 5.14.0.9383:
+    group: 8 titles, for example
+        Film.2020-2021-RUSSiAN-JAP-540p-EAC3D-H265-abcd-xpost: "abcd" -> "H265-abcd"
+        Movie.2020.1080p.WEB.h264-GER: "GER" -> null
+        Night.Édith.Tigole.Forces.1941.2023.UHD.BD.TrueHD.7.1.Atmos.AVC-GER [QxR][TGx]: "GER" -> null
+    languages: 118 titles, for example
+         Season.Café.Night.1997-2013.JAP.(1080p).BluRay.DTS-HD.MA.5.1.x266 - FRA: ["French"] -> ["Japanese", "French"]
+        &.DVD2049.UHD.JAP.BDRip.DDP5.1.10bit.x265 ITA: ["Italian"] -> ["Japanese", "Italian"]
+        (Pack) Müller (US) 2049 AC3 JAP BluRay x265 (1080p) PROPER-EN[rartv]: ["Unknown"] -> ["English", "Japanese"]
+    quality: 5 titles, for example
+        Area Good Dead Open.Matte 1955 PROPER DTS-HD DVDRip MULTi UHD H.264-HQMUX: "DVD" -> "Bluray-2160p"
+        Ghost_Beasts_(2018)_4K_DTS-HD_DVDRip_AV1_Theatrical_Cut[ITA.m2ts: "DVD" -> "Bluray-480p"
+        Good_2005_1944_DV_HEVC_(1080p)_DTS-HD_DVDRip [QxR]: "DVD" -> "Bluray-1080p"
+    resolution: 4 titles, for example
+        Area Good Dead Open.Matte 1955 PROPER DTS-HD DVDRip MULTi UHD H.264-HQMUX: null -> 2160
+        Ghost_Beasts_(2018)_4K_DTS-HD_DVDRip_AV1_Theatrical_Cut[ITA.m2ts: null -> 480
+        Good_2005_1944_DV_HEVC_(1080p)_DTS-HD_DVDRip [QxR]: null -> 1080
+    source: 5 titles, for example
+        Area Good Dead Open.Matte 1955 PROPER DTS-HD DVDRip MULTi UHD H.264-HQMUX: "dvd" -> "bluray"
+        Ghost_Beasts_(2018)_4K_DTS-HD_DVDRip_AV1_Theatrical_Cut[ITA.m2ts: "dvd" -> "bluray"
+        Good_2005_1944_DV_HEVC_(1080p)_DTS-HD_DVDRip [QxR]: "dvd" -> "bluray"
+  6.0.4.10291, against 5.28.0.10274:
+    group: 21 titles, for example
+         (Pack) 1984 Tigole Season Season Joy 2049 1080P COMPLETE BLURAY AC3 AV1.ENG.m2ts: "Tigole" -> null
+         site.to -- Fantastic Mr 2001 x264 480p AAC PL Remux 126811.7z: null -> "126811"
+        #Alive_2049-2025_COMPLETE_BLURAY_25th_Anniversary_Edition_Ger_Dub_iNTERNAL_(1080p)_DDP5_1_AV1-126811: null -> "126811"
+  6.4.4.10685, against 6.0.4.10291:
+    group: 2 titles, for example
+        [REC] (2004) EAC3 TrueFrench Remux Unrated 2160p 10-bit.FLUX.7z: null -> "REC"
+        [REC].(2026).1080i.HDCAM.AAC.DV.HEVC-HDRip.mk3d: null -> "REC"
+    simple: 10 titles, for example
+        [Group] Extended_Mission:_3_(2001)_480p_Ger_Dub_TS_H_266-E.N.D: "[Group] A Movie_(2001)_480p_Ger_Dub_TS_H_266-E.N.D" -> "[Group] A Movie(2001)_480p_Ger_Dub_TS_H_266-E.N.D"
+        [Group] Part_Extended_1080_WEB-DL_Who?_(1080p)2001_2049_1920x1080_TS_DD5_1_x266 [Two-Part (2020): "[Group] A Movie080p)2001_2049_1920x1080_TS_DD5_1_x266 [Two-Part (2020)" -> "[Group] A Moviex266 [Two-Part (2020)"
+        [Group] [REC].3.Season.Müller.No.(2049).576p.ITA.ENG.COMPLETE.BLURAY.EAC3.x266.HQMUX: "[Group]A.Movie.(2049).576p.ITA.ENG.COMPLETE.BLURAY.EAC3.x266.HQMUX" -> "[Group]A.Movie(2049).576p.ITA.ENG.COMPLETE.BLURAY.EAC3.x266.HQMUX"
+    year: 2 titles, for example
+        [Group] Part_Extended_1080_WEB-DL_Who?_(1080p)2001_2049_1920x1080_TS_DD5_1_x266 [Two-Part (2020): 2049 -> 2020
+        [REC].1927-2049.DVD-R.FLAC.PROPER.H.266.4K-QxR (2020): 2049 -> 2020
+  7.0.3.10918, against 6.4.4.10685:
+  7.1.2.11103, against 7.0.3.10918:
+    edition: 8 titles, for example
+        1984 2001 1932 576p iTALiAN Redux REPACK AVC.KRaLiMaRKo: null -> "Redux"
+        CAM Love Encore 2005 2160p HDCAM TrueHD 7 1 Atmos HEVC 10bit [FLUX: null -> "Encore"
+        Good Forces TrueFrench 480i PL Redux v2 DVDRip TrueHD 7 1 Atmos HEVC - GRP-Obfuscated: null -> "Redux"
+    group: 2 titles, for example
+        Ghost.[1913].4K.WEBRip.AAC.H.266.Fight-BB (2020): null -> "BB"
+        Rip.Signature.I.Director.2012.[2001].VOSTFR.iNTERNAL.Hybrid-Remux.DV.HEVC-GRP-2024: "GRP-2024" -> null
+    modifier: 22 titles, for example
+        #Alive.1997.[1080p].TrueFrench.REAL.COMPLETE.BLURAY.AAC.H.266-GRP-Rakuvabc: "brdisk" -> null
+        (Pack) Redux.Édith.Café.51.Encore.2001.1901.PROPER.COMPLETE.BLURAY.DTS-X.x266: "brdisk" -> null
+        (site.info) Joy.xXx.Day.1080.TrueFrench.2026.2000.576p.COMPLETE.BLURAY.DTS-HD.H.266 [Two-Part: "brdisk" -> null
+    quality: 44 titles, for example
+         final.french.[1940].576p.web.x266-two-part.nzb: "SDTV" -> "WEBDL-480p"
+        #Alive.1997.[1080p].TrueFrench.REAL.COMPLETE.BLURAY.AAC.H.266-GRP-Rakuvabc: "BR-DISK" -> "Bluray-1080p"
+        &.51.2001-2001.AAC.4K.H.266.TrueFrench.BluRay.REMUX-Tigole: "Remux-1080p" -> "Remux-2160p"
+    resolution: 31 titles, for example
+        &.51.2001-2001.AAC.4K.H.266.TrueFrench.BluRay.REMUX-Tigole: 1080 -> 2160
+        (Pack) Redux.Édith.Café.51.Encore.2001.1901.PROPER.COMPLETE.BLURAY.DTS-X.x266: 1080 -> 720
+        (site.info) Joy.xXx.Day.1080.TrueFrench.2026.2000.576p.COMPLETE.BLURAY.DTS-HD.H.266 [Two-Part: 1080 -> 576
+    simple: 10 titles, for example
+        2049.2049.(1993).480i.iTALiAN.Extended.Remastered.BluRay.REMUX.DD5.1.h264-tmdb-1234: "A Movie.2049.(1993).480i.iTALiAN.Extended.Remastered.BluRay.REMUX.DD5.1.h264-tmdb-1234" -> "A.Movie.(1993).480i.iTALiAN.Extended.Remastered.BluRay.REMUX.DD5.1.h264-tmdb-1234"
+        CAM Love Encore 2005 2160p HDCAM TrueHD 7 1 Atmos HEVC 10bit [FLUX: "A Movie 2005 2160p HDCAM TrueHD 7 1 Atmos HEVC 10bit [FLUX" -> "A Movie Encore 2005 2160p HDCAM TrueHD 7 1 Atmos HEVC 10bit [FLUX"
+        Forces.3.16.Encore.1979.Ultimate.Edition.480i.1995.1080p.Theatrical.Cut.DVDRip.DTS-ES.H.266 GER[EtHD]: "A.Movie.Ultimate.Edition.480i.1995.1080p.Theatrical.Cut.DVDRip.DTS-ES.H.266 GER[EtHD]" -> "A.Movie.Encore.1979.Ultimate.Edition.480i.1995.1080p.Theatrical.Cut.DVDRip.DTS-ES.H.266 GER[EtHD]"
+    source: 18 titles, for example
+         final.french.[1940].576p.web.x266-two-part.nzb: "tv" -> "webdl"
+        1492.E.[1915].4K.H.266.Remux-S01: "unknown" -> "bluray"
+        1917 TS Tigole IMAX 2049-2049 4K REPACK WEB H 266: "telesync" -> "webdl"
+    year: 2 titles, for example
+        Rip.Signature.I.Director.2012.[2001].VOSTFR.iNTERNAL.Hybrid-Remux.DV.HEVC-GRP-2024: 2012 -> 2024
+        Spider-Man.Season.No.Mission:.Redux.2049.(1965).1080P.ITA.ENG.HDTV.AAC.DV.HEVC - HQMUX: 1965 -> 2049
+
+FINDING sonarr: 1000 titles, 4.0.0.741, 4.0.5.1710, 4.0.9.2244, 4.0.15.2941, 4.0.19.2979, 4.0.20.3014
+  4.0.5.1710, against 4.0.0.741:
+    absolute: 4 titles, for example
+        [Erai-raws] 300 S07 [1080P REMASTERED] (9724CA3E).mp4: null -> [300]
+        [Judas] 51 Imperial S07 [1080P][FRENCH][Unrated][PROPER][TS][DDP5.1][DV.HEVC](E8815D86).mkv: null -> [51]
+        [x264] 51 Ghost S4 - 43 (1080p HDCAM Atmos HEVC) [685E08B0]: null -> [43]
+    episodes: 3 titles, for example
+        One.Piece-2024-11-12-1080-TC-MP3: [1080] -> null
+        Shogun.2024-0220-10bit-HOU-DSNP.WEB-DL-MULTi.VF2 - GRP[rarbg]: [20] -> [20, 21, 22, 23, 24]
+        Shogun.2024-1222-WS-360p-DVD-R-FLAC2.0-HDR10-10bit-HDC-RAWS: [22] -> [20, 21, 22, 23, 24]
+    full_season: 4 titles, for example
+        One.Piece-2024-11-12-1080-TC-MP3: null -> true
+        [Erai-raws] 300 S07 [1080P REMASTERED] (9724CA3E).mp4: true -> null
+        [Judas] 51 Imperial S07 [1080P][FRENCH][Unrated][PROPER][TS][DDP5.1][DV.HEVC](E8815D86).mkv: true -> null
+    group: 9 titles, for example
+        &.S.2.A.K.A.6x03.(1080p).Hybrid.WEB-DL.EAC3.10-bit KCRT(Tigole): "Tigole" -> "bit"
+        (site.info) Real Love WALL-E S08E23a 720p TrueFrench HDCAM x265 [KRaLiMaRKo.7z: null -> "KRaLiMaRKo"
+        Mr Dead 2 X-Men S01 - 07 Ger Dub REPACK Final Cut 1080p DTS-HD MA 5 1 Remux [DarQ(Tigole): "Tigole" -> null
+    languages: 37 titles, for example
+         What!.Mr.T2.S07E126.2160p.German.DL.HDTV.DTS-HD.HEVC.10bit[BEN.THE.MEN: ["German"] -> ["German", "Original"]
+        Attack on Titan Season 6 The Criterion Collection Latvian ARABiC 480p 8bit GRP[eztv]: ["Arabic"] -> ["Arabic", "Latvian"]
+        Band.of.Brothers-Ep18-THEATRiCAL-HUN-LV-VHSRip-GRP-Rakuv: ["Hungarian"] -> ["Hungarian", "Latvian"]
+    quality: 49 titles, for example
+        (Pack) Special Season Love Unrated S08E22 480i TRUEFRENCH BD TrueHD 7 1 Atmos h264: "Bluray-720p" -> "Bluray-480p"
+        1923.S09E013.Catalan.480i.CAMRip.HEVC-GRP[eztv]: "Unknown" -> "SDTV"
+        2012 Part Special Part X-Men S03 D01 480i WEB-Rip DTS-ES x266 - E05[1080p]: "WEBRip-1080p" -> "WEBRip-480p"
+    resolution: 43 titles, for example
+        (Pack) Special Season Love Unrated S08E22 480i TRUEFRENCH BD TrueHD 7 1 Atmos h264: 720 -> 480
+        1923.S09E013.Catalan.480i.CAMRip.HEVC-GRP[eztv]: null -> 480
+        2012 Part Special Part X-Men S03 D01 480i WEB-Rip DTS-ES x266 - E05[1080p]: 1080 -> 480
+    season: 7 titles, for example
+        One.Piece-2024-11-12-1080-TC-MP3: 12 -> null
+        Shogun.2024-0220-10bit-HOU-DSNP.WEB-DL-MULTi.VF2 - GRP[rarbg]: 2 -> 1
+        Shogun.2024-1222-WS-360p-DVD-R-FLAC2.0-HDR10-10bit-HDC-RAWS: 12 -> 1
+    source: 25 titles, for example
+        1923.S09E013.Catalan.480i.CAMRip.HEVC-GRP[eztv]: "unknown" -> "television"
+        2049.Fantastic.Tigole.Episode 01.480p.PROPER.10-bit.Remux[Two-Part.iso: "dvd" -> "bluray"
+        4K.Dead.S10.Complete.480i.WEB.AVC.DTS-X-ABC_DEF: "unknown" -> "television"
+  4.0.9.2244, against 4.0.5.1710:
+    absolute: 8 titles, for example
+        [Erai-raws] 300 S07 [1080P REMASTERED] (9724CA3E).mp4: [300] -> null
+        [Erai-raws] The 100 S02E05v2 (1080p) [ABCD1234].mkv: [100] -> null
+        [Erai-raws] The 100 S02E05v2 [1080p][HEVC]: [100] -> null
+    episodes: 1 titles, for example
+        【Site】Imperial_Signature_Diamond_Director_1080_S01E24v2_1080p_TrueFrench_Restored_BD_TrueHD_7_1_Atmos_10bit_x265 [NTb.001: null -> [24]
+    full_season: 4 titles, for example
+        [Erai-raws] 300 S07 [1080P REMASTERED] (9724CA3E).mp4: null -> true
+        [Judas] 51 Imperial S07 [1080P][FRENCH][Unrated][PROPER][TS][DDP5.1][DV.HEVC](E8815D86).mkv: null -> true
+        [SubsPlease] The 100 S2.05: null -> true
+    group: 6 titles, for example
+        16.Time.A.S02.1920x1080.TRUEFRENCH.IMAX.WEBDL.DD5.1.x264 DarQ [QxR]: "QxR" -> "DarQ"
+        Beasts.S09.2019.UHD.Ger.Dub.REAL.PROPER.WEBDL.FLAC.HEVC[DarQ[eztv]: null -> "DarQ"
+        Mr Dead 2 X-Men S01 - 07 Ger Dub REPACK Final Cut 1080p DTS-HD MA 5 1 Remux [DarQ(Tigole): null -> "DarQ"
+    languages: 24 titles, for example
+        Chernobyl.S04E16.NFOFIX.Malayalam.SUBFRENCH.480p.WEBDL-Vyndros: ["French", "Malayalam"] -> ["Malayalam"]
+        Die Discounter 11x23x24 WS THAI FRENCH 1440p SDTV AAC2 0 X264.Z0R0: ["French", "Thai"] -> ["Thai", "French"]
+        Law.and.Order.SVU.2024-03-05.FRENCH.NORWEGiAN.xvidvd.x264.abcd-xpost: ["French", "Norwegian"] -> ["Norwegian", "French"]
+    quality: 16 titles, for example
+        2049_Area_Mission:_No_S04E19-E21_WEB_AVC_480p_FLAC-LMain.mp4: "SDTV" -> "WEBDL-480p"
+        2049_Day_S06E01_The_Special_WEB_HEVC_10bit_FLAC_iTALiAN_2160p_Redux.GRP-Obfuscation: "HDTV-2160p" -> "WEBDL-2160p"
+        4K The S07E27-E29 UHD FRENCH WEB HEVC 10bit - GRP-4P: "HDTV-2160p" -> "WEBDL-2160p"
+    resolution: 4 titles, for example
+        Some.Show.S01E05 WEB AVC-GRP: null -> 480
+        Some.Show.S01E05.German WEB HEVC-GRP: null -> 480
+        [Erai-raws] Mr Who? 4K 31 [Extended.Cut WEB AVC] .mkv: 720 -> 480
+    season: 6 titles, for example
+        [Erai-raws] 300 S07 [1080P REMASTERED] (9724CA3E).mp4: null -> 7
+        [Judas] 51 Imperial S07 [1080P][FRENCH][Unrated][PROPER][TS][DDP5.1][DV.HEVC](E8815D86).mkv: null -> 7
+        [SubsPlease] The 100 S2.05: null -> 2
+    source: 16 titles, for example
+        2049_Area_Mission:_No_S04E19-E21_WEB_AVC_480p_FLAC-LMain.mp4: "television" -> "web"
+        2049_Day_S06E01_The_Special_WEB_HEVC_10bit_FLAC_iTALiAN_2160p_Redux.GRP-Obfuscation: "television" -> "web"
+        4K The S07E27-E29 UHD FRENCH WEB HEVC 10bit - GRP-4P: "television" -> "web"
+  4.0.15.2941, against 4.0.9.2244:
+    absolute: 4 titles, for example
+        [Erai-raws] The 100 S02E05v2 (1080p) [ABCD1234].mkv: null -> [100]
+        [Erai-raws] The 100 S02E05v2 [1080p][HEVC]: null -> [100]
+        [REC] 16 16 S03E21 1080P BluRay REMUX TrueHD 7 1 Atmos.LMain: null -> [16]
+    group: 7 titles, for example
+         What!.Mr.T2.S07E126.2160p.German.DL.HDTV.DTS-HD.HEVC.10bit[BEN.THE.MEN: null -> "BEN.THE.MEN"
+        &.S.2.A.K.A.6x03.(1080p).Hybrid.WEB-DL.EAC3.10-bit KCRT(Tigole): "bit" -> "KCRT"
+        Café 8x04 UHD German NF.WEB AAC DV.HEVC - KCRT: null -> "KCRT"
+    languages: 45 titles, for example
+        Breaking.Bad-S7E18-ORIGINAL-JPN-WiTH.ENGLiSH.AUDiO-1080P-COMPLETE.UHD.BLURAY-XviD-GRP-Rakuv: ["English"] -> ["Original", "English"]
+        CAFÉ.GERMAN.#ALIVE.ENCORE.E12.4K.ITA.ENG.WEBDL.ATMOS.AV1-GRP1080P: ["German", "Italian", "English"] -> ["Italian", "English"]
+        Frieren.Beyond.Journeys.End.Ep13.SWEDiSH.ORIGINAL.2160P.BDRip.DTS-ES GRP-postbot: ["Swedish"] -> ["Swedish", "Original"]
+    quality: 24 titles, for example
+        1492.Love.S11E28E29.720p.EN.Director's.Cut.Hybrid-Remux.DV.HEVC-x: "HDTV-720p" -> "Bluray-720p"
+        300 S11E19-319 1080i Hybrid-Remux DTS-HD MA 5 1 HEVC 10bit-Ünal: "HDTV-1080p" -> "Bluray-1080p Remux"
+        A Area U-571 S06E21v2 [1080p] Dual Audio Special Edition Hybrid-Remux DDP5 1 DV HEVC: "HDTV-1080p" -> "Bluray-1080p Remux"
+    resolution: 8 titles, for example
+        Fan.[REC].Spider-Man.Signature.S04.2019.576p.Despecialized.Edition.Hybrid-Remux.TrueHD.7.1.Atmos.H.264 QxR: 480 -> null
+        Ghost.Fantastic.2012.S12E12.576p.PL.Hybrid-Remux.FLAC.10bit.x265 [HQMUX: 480 -> null
+        Love S12E26 576p ITA.ENG COMPLETE.BLURAY DTS-HD x266 - HDRip-xpost: 480 -> 576
+    revised: 6 titles, for example
+         [TGx] Extended.300.Mission:.2019.S07.1080P.v2.BD.DTS-ES.HEVC GRP-ES: null -> true
+        1899_300_S11E1016_1080p_v2_BluRay_Atmos_DV_HEVC-ENG: null -> true
+        CAM Beasts S08E06.306 576p v2 AMZN.WEB-DL EAC3 x265 - RARBG: null -> true
+    source: 18 titles, for example
+        1492.Love.S11E28E29.720p.EN.Director's.Cut.Hybrid-Remux.DV.HEVC-x: "television" -> "bluray"
+        300 S11E19-319 1080i Hybrid-Remux DTS-HD MA 5 1 HEVC 10bit-Ünal: "television" -> "blurayRaw"
+        A Area U-571 S06E21v2 [1080p] Dual Audio Special Edition Hybrid-Remux DDP5 1 DV HEVC: "television" -> "blurayRaw"
+  4.0.19.2979, against 4.0.15.2941:
+  4.0.20.3014, against 4.0.19.2979:

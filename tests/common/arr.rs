@@ -62,17 +62,34 @@ pub async fn meta(server: &MockServer, kind: &str) {
 
 pub async fn radarr() -> MockServer {
     let server = MockServer::start().await;
-    meta(&server, "radarr").await;
-    get(&server, "/api/v3/movie", fixture("radarr", "movie")).await;
-    get_q(&server, "/api/v3/extrafile", "movieId", "5", fixture("radarr", "extrafile_5")).await;
-    get_q(&server, "/api/v3/extrafile", "movieId", "6", fixture("radarr", "extrafile_6")).await;
+    mount_radarr(&server).await;
+    server
+}
+
+pub async fn mount_radarr(server: &MockServer) {
+    meta(server, "radarr").await;
+    get(server, "/api/v3/movie", fixture("radarr", "movie")).await;
+    get_q(server, "/api/v3/extrafile", "movieId", "5", fixture("radarr", "extrafile_5")).await;
+    get_q(server, "/api/v3/extrafile", "movieId", "6", fixture("radarr", "extrafile_6")).await;
     // Every other movie has no extra files.
     Mock::given(method("GET"))
         .and(path("/api/v3/extrafile"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
         .with_priority(5)
-        .mount(&server)
+        .mount(server)
         .await;
+}
+
+/// `radarr` or `sonarr`, whose every answer at `broken` is a 500 (mocks of one priority answer in
+/// the order they were mounted).
+pub async fn broken_at(kind: &str, broken: &str) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(path(broken)).respond_with(ResponseTemplate::new(500)).with_priority(1).mount(&server).await;
+    if kind == "radarr" {
+        mount_radarr(&server).await
+    } else {
+        mount_sonarr(&server, false, None).await
+    }
     server
 }
 
@@ -96,10 +113,19 @@ impl wiremock::Respond for Folder {
 /// Like `sonarr`; with `folder`, the pilot's subtitle shows up in the listing once the flag is set.
 pub async fn sonarr_with(series2_fails: bool, folder: Option<std::sync::Arc<std::sync::Mutex<bool>>>) -> MockServer {
     let server = MockServer::start().await;
-    meta(&server, "sonarr").await;
-    get(&server, "/api/v3/series", fixture("sonarr", "series")).await;
-    get_q(&server, "/api/v3/episode", "seriesId", "1", fixture("sonarr", "episode_1")).await;
-    get_q(&server, "/api/v3/episodefile", "seriesId", "1", fixture("sonarr", "episodefile_1")).await;
+    mount_sonarr(&server, series2_fails, folder).await;
+    server
+}
+
+async fn mount_sonarr(
+    server: &MockServer,
+    series2_fails: bool,
+    folder: Option<std::sync::Arc<std::sync::Mutex<bool>>>,
+) {
+    meta(server, "sonarr").await;
+    get(server, "/api/v3/series", fixture("sonarr", "series")).await;
+    get_q(server, "/api/v3/episode", "seriesId", "1", fixture("sonarr", "episode_1")).await;
+    get_q(server, "/api/v3/episodefile", "seriesId", "1", fixture("sonarr", "episodefile_1")).await;
     match folder {
         Some(flag) => {
             Mock::given(method("GET"))
@@ -107,12 +133,12 @@ pub async fn sonarr_with(series2_fails: bool, folder: Option<std::sync::Arc<std:
                 .and(query_param("path", "/media/tv/The Show/Season 01/"))
                 .respond_with(Folder(flag))
                 .with_priority(1)
-                .mount(&server)
+                .mount(server)
                 .await;
         }
         None => {
             get_q(
-                &server,
+                server,
                 "/api/v3/filesystem",
                 "path",
                 "/media/tv/The Show/Season 01/",
@@ -125,13 +151,13 @@ pub async fn sonarr_with(series2_fails: bool, folder: Option<std::sync::Arc<std:
         Mock::given(query_param("seriesId", "2"))
             .respond_with(ResponseTemplate::new(500))
             .with_priority(1)
-            .mount(&server)
+            .mount(server)
             .await;
     } else {
-        get_q(&server, "/api/v3/episode", "seriesId", "2", fixture("sonarr", "episode_2")).await;
-        get_q(&server, "/api/v3/episodefile", "seriesId", "2", fixture("sonarr", "episodefile_2")).await;
+        get_q(server, "/api/v3/episode", "seriesId", "2", fixture("sonarr", "episode_2")).await;
+        get_q(server, "/api/v3/episodefile", "seriesId", "2", fixture("sonarr", "episodefile_2")).await;
         get_q(
-            &server,
+            server,
             "/api/v3/filesystem",
             "path",
             "/media/tv/Other Show/Season 01/",
@@ -139,7 +165,6 @@ pub async fn sonarr_with(series2_fails: bool, folder: Option<std::sync::Arc<std:
         )
         .await;
     }
-    server
 }
 
 /// The SPEC §4.1 example target.

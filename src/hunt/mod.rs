@@ -565,7 +565,7 @@ impl Supervisor {
         }
         if hint.status {
             let status = sync::check_status(&client).await?;
-            db::set_version(&self.deps.db, inst.id, &status.version.chars().take(32).collect::<String>()).await?;
+            sync::note_version(&self.deps.db, inst.id, &status.version).await?;
             self.emit(Event::InstanceStatus { instance_id: inst.id });
         }
         Ok(())

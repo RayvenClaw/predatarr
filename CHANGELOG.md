@@ -10,6 +10,44 @@ All notable changes are listed here, newest first. The format follows
 
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
   templates of other apps.
+- The release filter reads names by Radarr's and Sonarr's own rules instead of a small table of markers,
+  and counts as sure only what the version in use and every later one read alike. Fewer releases stay
+  unsure: of the names recorded for its tests it knows the quality of 93 % (82 % before), the release group
+  of 96 % (76 %) and for movies the languages of 99 % (90 %). The reasons it gives for the rest have new
+  names ([spec §5](docs/specs/release-filter.md)).
+- The release filter and the dub check know the languages of anime releases with an absolute episode
+  number (`[Group] Name - 05 [German]`), unless the title of one of the series' episodes names the same
+  language ([spec §6.5](docs/specs/release-filter.md)).
+
+### Fixed
+
+- The release filter was sure of a wrong quality for some names and could remove releases Radarr or Sonarr
+  would have taken, among them `BDLight`, `HDTVRip`, Blu-rays with `XviD` in the name and German discs.
+- An anime episode named `[Group] Name S2 - 05` is read as that episode, no longer as the whole second
+  season. The refusal of grabs that are no upgrade judged it as a season pack.
+- A video in a damaged compressed archive ends at the damage with an error wherever it is read from. Read on
+  behind it, it could return made-up data.
+- Posters and backdrops show for a Radarr or Sonarr that is opened under a URL base (`/radarr`); there were
+  none at all. With Radarr 7 a cover follows a change of its image again.
+- A download that waited its turn or was paused for longer than a day is no longer taken for a stalled one
+  the moment it starts. With automatic removal it was removed and blocklisted while it looked for its first
+  peers. Only time in which its client works on it counts now
+  ([spec §5](docs/specs/queue-automation.md)).
+- Asking for a rescan of a whole season, or a series whose files Sonarr never analysed, sends one rescan of
+  the series instead of one per episode, a cycle apart, which kept the disk and the hunt busy for hours.
+- A season with more episodes to upgrade than "Upgrades per day" allows is searched episode by episode. As
+  one search it never fitted the limit and was never searched at all.
+- External subtitles that Radarr or Sonarr could not list for a moment stay as last known, instead of making
+  files that have them count as lacking them until the next sync.
+- External subtitles of a Sonarr that runs on Windows are found.
+- A sync of a Sonarr whose target looks for external subtitles no longer writes every episode again and has
+  the release filter read the whole library after it.
+- A search for an episode by the show's title names the episode to an indexer without TV search, which
+  answered with the newest episodes of the show; also in the manual search. A daily show is searched by its
+  date there ([spec §5.6](docs/specs/indexer-proxy.md)).
+- An indexer that offers its searches without listing what they take, as Newznab's documentation shows it, is
+  searched; only its feed was read.
+- Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25
 

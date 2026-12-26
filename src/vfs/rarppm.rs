@@ -938,12 +938,17 @@ impl Ppmd {
         bit
     }
 
-    /// One symbol: 0..=255, -1 for the end marker.
+    /// One symbol: 0..=255, -1 for the end marker. Behind the end marker or an error the model stands
+    /// in the middle of a symbol, where its counts do not add up: nothing more until [`Ppmd::init`].
     pub(crate) fn decode_symbol(&mut self, br: &mut BitReader) -> Result<i32, LzError> {
+        if self.fault {
+            return Err(LzError::Corrupt("PPMd model state"));
+        }
         let r = self.decode_symbol_inner(br);
         if self.fault {
             return Err(LzError::Corrupt("PPMd model state"));
         }
+        self.fault = !matches!(r, Ok(0..));
         r
     }
 
@@ -1115,6 +1120,40 @@ impl Ppmd {
             }
             num_masked = self.num_stats(self.min_ctx);
             let _ = num_masked;
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    /// Random bits decode to some symbols and then to the end of the data. Read on from there (as a
+    /// second read of a damaged file did), the model ran into contexts without a symbol: an overflow,
+    /// or four billion rounds of a loop.
+    #[test]
+    fn a_model_that_failed_gives_nothing_more() {
+        for order in [2, 6, 64] {
+            let mut x = u64::from(order);
+            let bits = std::iter::repeat_with(|| {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                (x >> 56) as u8
+            });
+            let mut br = BitReader::new(Box::new(Cursor::new(bits.take(1 << 18).collect::<Vec<u8>>())));
+            let mut p = Ppmd::new(1 << 20);
+            p.init_decoder(&mut br);
+            p.init(order);
+            let decoded = (0..1 << 18).take_while(|_| matches!(p.decode_symbol(&mut br), Ok(0..))).count();
+            assert!((1..1 << 18).contains(&decoded), "order {order}: {decoded} symbols");
+            for _ in 0..10_000 {
+                assert_eq!(p.decode_symbol(&mut br), Err(LzError::Corrupt("PPMd model state")), "order {order}");
+            }
+            p.init(order);
+            p.init_decoder(&mut br);
+            assert!(matches!(p.decode_symbol(&mut br), Ok(0..)), "order {order}: a new block starts it again");
         }
     }
 }

@@ -212,7 +212,7 @@ fn renumbered(fe: &FileEval, title: &str, known: &HashSet<Numbering>) -> Option<
     let (season, episode) = (item.season?, item.episode?);
     let numbering = Numbering {
         series_arr_id: fe.series_arr_id?,
-        name_season: named.season.map_or(-1, i64::from),
+        name_season: named.named_season().map_or(-1, i64::from),
         season,
         shift: i64::from(*number).checked_sub(episode)?,
     };
@@ -795,7 +795,7 @@ fn evidence(g: &Group, now: i64, seen: &HashMap<i64, Seen>) -> Value {
     let r = &g.records[0];
     let messages = evidence_messages(&g.records);
     let since = match g.class {
-        Class::Stalled => g.records.iter().filter_map(|r| seen.get(&r.id)).map(|s| s.last_progress_at).max(),
+        Class::Stalled => g.records.iter().filter_map(|r| seen.get(&r.id)?.still_since()).max(),
         _ => g.blocked_since,
     };
     serde_json::to_value(Evidence {
@@ -851,6 +851,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
             last_progress_at: p.last_progress_at,
             sizeleft: p.sizeleft,
             blocked_since: p.blocked_since,
+            active_since: p.active_since,
         });
         seen.insert(r.id, classify::next_seen(before.as_ref(), r, now));
     }
@@ -994,6 +995,7 @@ async fn scan(env: &Env<'_>, records: Vec<QueueRecord>, now: i64) -> Result<Repo
                     last_progress_at: s.last_progress_at,
                     sizeleft: s.sizeleft,
                     blocked_since: s.blocked_since,
+                    active_since: s.active_since,
                     class: g.class.as_str().into(),
                     note: note.clone(),
                     arr_block: arr_block.clone(),

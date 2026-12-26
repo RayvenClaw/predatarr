@@ -156,6 +156,15 @@ pub async fn check_status(client: &ArrClient) -> Result<SystemStatus, ArrError> 
     }
 }
 
+/// Store the version an *arr reported. The release filter reads some titles as that version does.
+pub async fn note_version(db: &sqlx::SqlitePool, instance_id: i64, version: &str) -> Result<(), sqlx::Error> {
+    let version: String = version.chars().take(32).collect();
+    if db::set_version(db, instance_id, &version).await? {
+        crate::filter::instance_changed(instance_id);
+    }
+    Ok(())
+}
+
 /// Parse each element on its own so one bad record doesn't sink the sync.
 pub(crate) fn parse_each<T: DeserializeOwned>(
     values: Vec<Value>,
@@ -305,10 +314,19 @@ pub(crate) fn previous_files(rows: Vec<db::ExistingFile>) -> HashMap<i64, FileEv
 
 /// Reuse a fresh external-subtitle list if the file is unchanged.
 fn reuse_extras(file: &mut FileEvidence, prev: Option<&FileEvidence>, now: i64) {
+    if prev.is_some_and(|p| p.external_fetched_at.is_some_and(|t| now - t < EXTRAS_TTL)) {
+        keep_extras(file, prev);
+    }
+}
+
+/// The external subtitles last known for an unchanged file, however old: for when they could not be
+/// read this time. Without them one failed request made a file with its subtitle beside it a file
+/// that lacks it, and the hunt went looking for another. They keep their date, so the next sync asks
+/// again.
+pub(crate) fn keep_extras(file: &mut FileEvidence, prev: Option<&FileEvidence>) {
     if let Some(prev) = prev
         && prev.file_id == file.file_id
         && prev.relative_path == file.relative_path
-        && prev.external_fetched_at.is_some_and(|t| now - t < EXTRAS_TTL)
     {
         file.external_subs = prev.external_subs.clone();
         file.external_fetched_at = prev.external_fetched_at;
@@ -343,7 +361,7 @@ pub async fn full(deps: &Deps, inst: &InstanceRow, progress: &Progress) -> Resul
     let client = client_for(deps, inst)?;
     progress.set_phase("connecting", 0);
     let status = check_status(&client).await?;
-    db::set_version(&deps.db, inst.id, &status.version.chars().take(32).collect::<String>()).await?;
+    note_version(&deps.db, inst.id, &status.version).await?;
     progress.set_phase("metadata", 0);
     let (meta, print) = fetch_meta_print(&client, now, true).await?;
     let resolver = Resolver::load(&deps.db, inst.id).await?;
@@ -571,12 +589,13 @@ pub(crate) async fn movie_extras(
         .collect())
 }
 
-/// Item records for every episode of a series.
+/// Item records for every episode of a series. Its external subtitles are read with it every time, so
+/// they carry no date: one changed every row of the library with every sync.
 pub(crate) fn series_records(
     s: &Series,
     episodes: Vec<Episode>,
     files: &[MediaFile],
-    extras: Option<&HashMap<i64, Vec<ExternalSub>>>,
+    extras: &Extras,
     now: i64,
 ) -> Vec<ItemRecord> {
     let (original_lang, original_lang_raw) = original(&s.original_language);
@@ -592,9 +611,11 @@ pub(crate) fn series_records(
             let media = (ep.has_file && ep.episode_file_id > 0).then(|| files.get(&ep.episode_file_id)).flatten();
             let file = media.map(|mf| {
                 let mut ev = mf.evidence();
-                if let Some(extras) = extras {
-                    ev.external_subs = Some(extras.get(&mf.id).cloned().unwrap_or_default());
-                    ev.external_fetched_at = Some(now);
+                match extras {
+                    Extras::Unwanted => {}
+                    // A file whose folder is not known was not looked for: that is not "none there".
+                    Extras::Read(subs) => ev.external_subs = subs.get(&mf.id).cloned(),
+                    Extras::Failed(known) => keep_extras(&mut ev, known.get(&ep.id)),
                 }
                 ev
             });
@@ -683,6 +704,10 @@ async fn radarr(
             Err(e) => {
                 tracing::warn!(instance = inst.id, error = %e, "fetching external subtitles failed");
                 report.extras_failed += 1;
+                let (rec, file) = &mut out[idx];
+                if let Some(f) = file {
+                    keep_extras(f, prev.get(&rec.arr_id));
+                }
             }
         }
     }
@@ -690,8 +715,18 @@ async fn radarr(
     Ok(out.into_iter().map(|(rec, file)| finish(rec, file)).collect())
 }
 
-/// A series with its episodes, files, and (if wanted) external subtitles per file id.
-type SeriesData = (Series, Vec<Episode>, Vec<MediaFile>, Option<HashMap<i64, Vec<ExternalSub>>>);
+/// The external subtitles of a series' files.
+pub(crate) enum Extras {
+    /// Its target looks for none.
+    Unwanted,
+    /// Per file id, for every file whose folder was listed.
+    Read(HashMap<i64, Vec<ExternalSub>>),
+    /// The folders could not be listed; what is stored for its episodes, by episode id.
+    Failed(HashMap<i64, FileEvidence>),
+}
+
+/// A series with its episodes, files and external subtitles.
+type SeriesData = (Series, Vec<Episode>, Vec<MediaFile>, Extras);
 
 /// Folders listed per series at most (one per season, usually).
 const MAX_DIRS_PER_SERIES: usize = 128;
@@ -703,7 +738,7 @@ async fn series_subtitles(client: &ArrClient, files: &[MediaFile]) -> Result<Has
     dirs.dedup();
     let mut names: HashMap<&str, Vec<String>> = HashMap::new();
     for dir in dirs.into_iter().take(MAX_DIRS_PER_SERIES) {
-        let q = [("path", format!("{dir}/")), ("includeFiles", "true".to_owned())];
+        let q = [("path", dir.to_owned()), ("includeFiles", "true".to_owned())];
         let listing: FsListing = client.get("/api/v3/filesystem", &q).await?;
         names.insert(dir, listing.subtitle_names());
     }
@@ -717,6 +752,8 @@ async fn series_subtitles(client: &ArrClient, files: &[MediaFile]) -> Result<Has
 }
 
 pub(crate) async fn fetch_series(
+    db: &sqlx::SqlitePool,
+    instance_id: i64,
     client: &ArrClient,
     series: Series,
     want_extras: bool,
@@ -729,24 +766,35 @@ pub(crate) async fn fetch_series(
         let files = parse_each(client.get_list("/api/v3/episodefile", &q).await?, MediaFile::valid, &mut skipped);
         let extras = if want_extras {
             match series_subtitles(client, &files).await {
-                Ok(subs) => Some(subs),
+                Ok(subs) => Extras::Read(subs),
                 Err(e @ ArrError::Auth(_)) => return Err(e),
                 Err(e) => {
                     tracing::warn!(series = id, error = %e, "fetching external subtitles failed");
-                    None
+                    Extras::Failed(known_files(db, instance_id, id).await)
                 }
             }
         } else {
-            None
+            Extras::Unwanted
         };
         Ok((series, episodes, files, extras))
     };
     (id, fut.await)
 }
 
+/// The stored evidence of a series' episodes, by episode id; none when that cannot be read either.
+async fn known_files(db: &sqlx::SqlitePool, instance_id: i64, series: i64) -> HashMap<i64, FileEvidence> {
+    match db::existing_series_files(db, instance_id, series).await {
+        Ok(rows) => previous_files(rows),
+        Err(e) => {
+            tracing::warn!(series, error = %e, "reading the subtitles known before failed");
+            HashMap::new()
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn sonarr(
-    _deps: &Deps,
+    deps: &Deps,
     inst: &InstanceRow,
     client: &ArrClient,
     resolver: &Resolver,
@@ -765,7 +813,7 @@ async fn sonarr(
 
     let jobs = series.into_iter().map(|s| {
         let want = wants_extras(resolver, &s.tags, SeriesType::of(s.info.series_type.as_deref()));
-        fetch_series(client, s, want)
+        fetch_series(&deps.db, inst.id, client, s, want)
     });
     let mut stream = stream::iter(jobs).buffer_unordered(settings.http_concurrency as usize);
     let mut items = Vec::new();
@@ -775,7 +823,8 @@ async fn sonarr(
         match res {
             Ok((s, episodes, files, extras)) => {
                 shelf.add_series(&s, &episodes, &files, now);
-                items.extend(series_records(&s, episodes, &files, extras.as_ref(), now));
+                report.extras_failed += usize::from(matches!(extras, Extras::Failed(_)));
+                items.extend(series_records(&s, episodes, &files, &extras, now));
             }
             Err(e @ ArrError::Auth(_)) => return Err(e.into()),
             Err(e) => {

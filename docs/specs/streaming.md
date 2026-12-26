@@ -995,6 +995,11 @@ controls the NZB, the articles and the video; the admin only chooses what to pla
   read decodes ahead, the last N MiB of output stay in a ring (backward reads inside it are free,
   earlier ones restart the decoder from the start), the decoder is never more than a read-ahead
   bound beyond what was asked, and dropping the reader stops the thread.
+- **Damage.** A decoder that failed is dropped and the place remembered. Reads past it fail the same
+  way at once; reads before it come from the window or a new decoder. Asked to go on, a decoder whose
+  state is broken makes up data, which a player that read on behind the damage got until 2026-12-26.
+  RAR's PPMd model could also run through memory that holds no symbols, for up to billions of rounds (a
+  debug build panicked there).
 - **7z reader.** Copy members are streamed by offset (extents of the packed streams, volumes joined
   with `Composite`); LZMA/LZMA2 members go through `seqread`. Anything not reachable without
   decoding something else first is refused with a reason: AES, solid folders where the wanted
@@ -1038,7 +1043,10 @@ Status: done and checked against libarchive on its own test archives.
   every member decodes to the same SHA-256 as `bsdtar` extracts, including the 20 MB many-block
   text and the 241 MB PPMd/LZ switching one (`cargo test --release -- --ignored`). 7-Zip (`7zz`)
   cannot open these RAR files and `unrar` is not packaged for Alpine, so libarchive is the oracle.
-  Damaged, cut and random inputs end in an error or in the right bytes, never a panic or a hang.
+  Damaged, cut and random inputs end in an error or in the right bytes, never a panic or a hang; a
+  member of a damaged archive gives the same bytes or an error wherever it is read from
+  (`tests/stream_props.rs`, over RAR, 7z and ZIP). The PPMd model reads 60 valid and 384 damaged
+  streams exactly as libarchive's does.
 
 ## 17. Transcoding MPEG-4 part 2 (XviD, DivX) to H.264 (written before the code)
 

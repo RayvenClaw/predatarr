@@ -7,6 +7,7 @@
 
 use crate::arr::ArrKind;
 use crate::filter::quality::{self, Source};
+use crate::filter::title;
 
 /// What a release name says, as far as it can be told for sure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,19 +164,22 @@ fn strip(t: &str) -> &str {
 }
 
 fn quality_label(title: &str) -> Option<String> {
+    // Radarr takes a file's extension for a quality (`.wmv` is SDTV); in a name it says nothing.
+    let title = title::without_extension(title, ArrKind::Radarr);
     let q = quality::parse(title, ArrKind::Radarr).quality?;
     use Source::*;
     let src = match q.source {
-        Cam => return Some("CAM".to_owned()),
-        Telesync => return Some("TELESYNC".to_owned()),
         Hdtv => "HDTV",
         WebDl => "WEB-DL",
         WebRip => "WEBRip",
         Bluray => "BluRay",
         Remux => "Remux",
-        Dvd => "DVD",
+        // Named by the source alone, whatever resolution the *arr files them under.
+        Workprint | Cam | Telesync | Telecine | Screener | Regional | Dvd | DvdR | RawHd | BrDisk => {
+            return Some(q.name(ArrKind::Radarr).to_owned());
+        }
     };
-    Some(if q.resolution == 0 { src.to_owned() } else { format!("{}p {src}", q.resolution) })
+    Some(format!("{}p {src}", q.resolution))
 }
 
 /// Reads a release name. `None` when there is no title to be sure of.
@@ -398,12 +402,25 @@ mod tests {
 
     #[test]
     fn the_proposal_is_stable() {
-        for release in [
-            "The.Show.2019.S01E02.German.DL.1080p.WEB.h264-GRP",
-            "The.Great.Film.2019.GERMAN.DL.2160p.UHD.BluRay.x265-GRP",
-            "Show.Name.S02.1080p.BluRay.x264-GRP",
+        for (release, proposal) in [
+            ("The.Show.2019.S01E02.German.DL.1080p.WEB.h264-GRP", "The Show S01E02 1080p WEB-DL"),
+            ("The.Great.Film.2019.GERMAN.DL.2160p.UHD.BluRay.x265-GRP", "The Great Film (2019) 2160p BluRay"),
+            ("Show.Name.S02.1080p.BluRay.x264-GRP", "Show Name S02 1080p BluRay"),
+            ("The.Film.2019.1080p.BluRay.REMUX.AVC-GRP", "The Film (2019) 1080p Remux"),
+            ("The.Film.2019.COMPLETE.UHD.BLURAY-GRP", "The Film (2019) BR-DISK"),
+            ("The.Film.1999.PAL.DVD9-GRP", "The Film (1999) DVD-R"),
+            ("The.Film.2005.DVDSCR.XviD-GRP", "The Film (2005) DVDSCR"),
+            ("The.Film.2001.R5.LiNE.XviD-GRP", "The Film (2001) REGIONAL"),
+            ("The.Film.2019.TELECINE.x264-GRP", "The Film (2019) TELECINE"),
+            ("The.Film.2019.WORKPRINT.XviD-GRP", "The Film (2019) WORKPRINT"),
+            ("Show.Name.S01E01.1080i.HDTV.MPEG2-GRP", "Show Name S01E01 Raw-HD"),
+            // The extension of a file is no quality.
+            ("The Film 2019.wmv", "The Film (2019)"),
+            ("The.Film.2019.1080p.ts", "The Film (2019) 1080p HDTV"),
+            ("The.Film.2019.x265.m2ts", "The Film (2019)"),
         ] {
             let once = name(release).unwrap();
+            assert_eq!(once, proposal, "{release}");
             assert_eq!(name(&once).as_deref(), Some(once.as_str()), "{once}");
         }
     }

@@ -110,8 +110,9 @@ codecs are left out: they vary within one source, or change along with what is c
 
 Covers are fetched from the *arr once per version and kept under
 `<PREDATARR_DATA_DIR>/library-images/<instance id>/<m|s><arr id>-<cover>-<version>`. The version
-is the `lastWrite` the *arr appends to each cover URL (it changes with the image); `0` when it has
-none. Only local `/MediaCover/…` paths are fetched (the same check as the Findings poster proxy),
+is what the *arr appends to each cover URL and changes with the image: `lastWrite` (a time), or in
+Radarr 7 `h` (a hash); `0` when it has none. Only local `/MediaCover/…` paths are fetched (the same
+check as the Findings poster proxy), a URL base in front of them left out (`/radarr/MediaCover/…`),
 and they are asked for at the API route `/api/v3/mediacover/…`: the `/MediaCover/…` route belongs
 to the *arr's web UI and redirects an API key to `/login` when forms or basic login is on. Only JPEG, PNG and WebP bodies (by magic bytes) are stored and served, at most 5 MiB each.
 

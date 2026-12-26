@@ -25,6 +25,8 @@ pub struct SeenRow {
     pub last_progress_at: i64,
     pub sizeleft: Option<i64>,
     pub blocked_since: Option<i64>,
+    /// Since when its client works on it (`queue::classify::Seen`).
+    pub active_since: Option<i64>,
     pub class: String,
     pub note: Option<String>,
     pub arr_block: Option<String>,
@@ -34,7 +36,7 @@ pub struct SeenRow {
 pub async fn load_seen(db: &SqlitePool, instance_id: i64) -> Result<Vec<SeenRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT queue_id, group_key, title, status, first_seen_at, last_seen_at, last_progress_at, sizeleft,
-                blocked_since, class, note, arr_block, arr_message
+                blocked_since, active_since, class, note, arr_block, arr_message
          FROM queue_seen WHERE instance_id = ? ORDER BY queue_id",
     )
     .bind(instance_id)
@@ -49,9 +51,9 @@ pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -
     for r in rows {
         sqlx::query(
             "INSERT INTO queue_seen (instance_id, queue_id, group_key, title, status, first_seen_at, last_seen_at,
-                                     last_progress_at, sizeleft, blocked_since, class, note, arr_block,
-                                     arr_message)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                     last_progress_at, sizeleft, blocked_since, active_since, class, note,
+                                     arr_block, arr_message)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(instance_id)
         .bind(r.queue_id)
@@ -63,6 +65,7 @@ pub async fn replace_seen(db: &SqlitePool, instance_id: i64, rows: &[SeenRow]) -
         .bind(r.last_progress_at)
         .bind(r.sizeleft)
         .bind(r.blocked_since)
+        .bind(r.active_since)
         .bind(&r.class)
         .bind(&r.note)
         .bind(&r.arr_block)
@@ -723,7 +726,7 @@ pub async fn forget_left(
 pub async fn seen_group(db: &SqlitePool, instance_id: i64, queue_id: i64) -> Result<Option<SeenRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT queue_id, group_key, title, status, first_seen_at, last_seen_at, last_progress_at, sizeleft,
-                blocked_since, class, note, arr_block, arr_message
+                blocked_since, active_since, class, note, arr_block, arr_message
          FROM queue_seen WHERE instance_id = ? AND queue_id = ?",
     )
     .bind(instance_id)

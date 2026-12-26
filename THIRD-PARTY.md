@@ -6,7 +6,7 @@ the image build collects their license texts (`docker/licenses.sh`, `web/scripts
 
 | Where | From | License |
 |---|---|---|
-| `src/filter/language.rs` | Ported from `LanguageParser` and `Language` of [Sonarr](https://github.com/Sonarr/Sonarr) and [Radarr](https://github.com/Radarr/Radarr), Copyright 2010-2025 their contributors | GPL-3.0 |
+| `src/filter/{language,quality,title,facts}.rs` | Ported from `LanguageParser`, `Language`, `QualityParser`, `MediaFileExtensions`, `Parser`, `ReleaseGroupParser` and `TorznabRssParser` of [Sonarr](https://github.com/Sonarr/Sonarr) and [Radarr](https://github.com/Radarr/Radarr), Copyright 2010-2025 their contributors | GPL-3.0 |
 | `src/codec/mpeg4/tables_data.rs` | Extracted from [FFmpeg](https://ffmpeg.org) 7.1 (`mpeg4data.h`, `h263data.c`, `mathtables.c`, `mpegvideodata.c`), Copyright 2000, 2001 Fabrice Bellard, 2002-2004 Michael Niedermayer | LGPL-2.1-or-later, used under GPL-3.0 |
 | `src/codec/mpeg4/idct.rs` | Follows Xvid's inverse DCT as in FFmpeg's `xvididct.c`, Copyright 2006-2011 Xvid Solutions GmbH | LGPL-2.1-or-later, used under GPL-3.0 |
 | `src/codec/mp3/tables.rs` | Copied from the `puremp3` crate 0.1.0 | MIT OR CC0-1.0, used under CC0-1.0 |
