@@ -212,6 +212,19 @@ impl Query {
         if bare { Kind::Rss } else { Kind::Search }
     }
 
+    /// How releases name what a TV search asks for by number, for a text search in its place:
+    /// `S01E02`, `S01`, or for a daily show (`season=2024&ep=10/05`) its date, `2024 10 05`. `None`
+    /// without a season, or for numbers that say none of these.
+    pub fn episode_text(&self) -> Option<String> {
+        let number = |v: &str| v.parse::<u32>().ok();
+        let s = number(self.season.as_deref()?)?;
+        let Some(ep) = self.ep.as_deref() else { return Some(format!("S{s:02}")) };
+        Some(match ep.split_once('/') {
+            Some((month, day)) => format!("{s} {:02} {:02}", number(month)?, number(day)?),
+            None => format!("S{s:02}E{:02}", number(ep)?),
+        })
+    }
+
     /// `imdb:… tmdb:…` tokens, for purging the cache by item (spec §7.5).
     pub fn terms(&self) -> String {
         let mut t = Vec::new();
@@ -458,5 +471,23 @@ mod tests {
     fn daily_show_episode_forms() {
         let q = parse("t=tvsearch&season=2024&ep=10/05").unwrap();
         assert_eq!(q.ep.as_deref(), Some("10/05"));
+    }
+
+    #[test]
+    fn an_episode_is_written_as_releases_name_it() {
+        for (query, text) in [
+            ("t=tvsearch&season=1&ep=2", Some("S01E02")),
+            ("t=tvsearch&season=12&ep=103", Some("S12E103")),
+            ("t=tvsearch&season=0&ep=4", Some("S00E04")),
+            ("t=tvsearch&season=3", Some("S03")),
+            ("t=tvsearch&season=2024&ep=10/05", Some("2024 10 05")),
+            ("t=tvsearch&season=2024&ep=1/5", Some("2024 01 05")),
+            ("t=tvsearch&ep=2", None),
+            ("t=tvsearch&season=1&ep=2-3", None),
+            ("t=tvsearch&season=1&ep=/", None),
+            ("t=tvsearch&q=x", None),
+        ] {
+            assert_eq!(parse(query).unwrap().episode_text().as_deref(), text, "{query}");
+        }
     }
 }

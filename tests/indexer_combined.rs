@@ -121,6 +121,20 @@ async fn one_request_reaches_every_linked_indexer_and_one_answer_comes_back() {
     assert_eq!((searches(&t.s.upstream).await, searches(&t.upstream2).await), (1, 1));
 }
 
+/// Sonarr searches an episode by the show's titles too. An indexer with nothing but plain search used
+/// to be asked for the show alone, and answered with its newest episodes.
+#[tokio::test]
+async fn a_title_search_for_an_episode_names_it_to_an_indexer_without_tv_search() {
+    let t = two(Some(TEXT_CAPS), json!({})).await;
+    let r = t.api("t=tvsearch&cat=2000&extended=1&offset=0&limit=100&q=mudlarks&season=2&ep=7").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+    let first = &received(&t.s.upstream).await[0];
+    let asked = |q: &[(String, String)]| ["t", "q", "season", "ep"].map(|k| param(q, k).map(str::to_owned));
+    let some = |v: [&str; 4]| v.map(|v| (!v.is_empty()).then(|| v.to_owned()));
+    assert_eq!(asked(first), some(["tvsearch", "mudlarks", "2", "7"]));
+    assert_eq!(asked(&received(&t.upstream2).await[0]), some(["search", "mudlarks S02E07", "", ""]));
+}
+
 #[tokio::test]
 async fn caps_offer_what_any_linked_indexer_offers() {
     let t = two(Some(TEXT_CAPS), json!({})).await;

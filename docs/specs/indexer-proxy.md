@@ -219,13 +219,15 @@ request from the *arr, however many indexers sit behind it, and predatarr fans i
   fails adds nothing (§5.5).
 - **Fitting the request.** The combined caps offer what any linked indexer offers, so a request may
   carry an id or a function one indexer lacks. Ids an indexer does not list for the mode are dropped;
-  a function it lacks becomes plain `search`, with the episode written into the text (`S01E02`), as the
-  *arr does itself. A search left with nothing to search by becomes a text search for the library's
-  title of the item (`media_title`, with the year for a movie); without one that indexer is not asked,
-  since an unrestricted search would bring the newest releases of anything. The text query keeps the
-  item's ids outside the cache key (`owner`), so a hunt still purges it (§7.5). Text the *arr sent
-  with the ids (an anime episode's absolute number, `q=08`) follows the title (`<title> 08`): on
-  its own it would match any series' episode 8.
+  a function it lacks becomes plain `search`. A season and episode the function has no parameter for are
+  written into the text (`S01E02`, for a daily show its date `2026 10 05`), in a title search the *arr
+  sent as well: without them the indexer answers with the newest episodes of the show. A search left
+  with nothing to search by becomes a text search for the library's title of the item (`media_title`,
+  with the year for a movie); without one that indexer is not asked, since an unrestricted search would
+  bring the newest releases of anything. The text query keeps the item's ids outside the cache key
+  (`owner`), so a hunt still purges it (§7.5). Text the *arr sent with the ids (an anime episode's
+  absolute number, `q=08`) follows the title (`<title> 08`): on its own it would match any series'
+  episode 8.
 - **Indexers that ignore ids** (`indexer.ignores_ids`, set by hand on the indexer, "Search by title,
   not by ids"). Some indexers list `tvdbid`,
   `imdbid`, … in their caps but answer an id search with the newest `S02E07` of every series. For

@@ -3,6 +3,7 @@
 
 use super::index::ItemData;
 use super::normalize;
+use crate::indexers::combine::takes_numbers;
 use crate::indexers::params::{Mode, Query};
 use crate::indexers::xml::Caps;
 
@@ -75,6 +76,10 @@ pub fn extra_plan(
     } else {
         return Vec::new();
     };
+    // Whether that function has parameters for a season and episode, or they go into the text.
+    let ep = base.ep.clone().or_else(|| episode.map(|(_, e)| e.to_string()));
+    let numbers = caps.map_or(mode == Mode::TvSearch, |c| takes_numbers(c, &Query { mode, ep, ..base.clone() }));
+    let via = Carrier { mode, numbers };
     let g = clean(first);
     let two_spellings = normalize::has_two_spellings(&g);
     let source_of = |i: usize| item.search_sources.get(i).cloned().unwrap_or_else(|| "arr".to_owned());
@@ -100,7 +105,7 @@ pub fn extra_plan(
             continue;
         }
         seen.push(key);
-        for query in forms(base, mode, &t, episode) {
+        for query in forms(base, via, &t, episode) {
             out.push(Extra { query, source: source.clone() });
             if out.len() >= max_extra {
                 return out;
@@ -110,13 +115,21 @@ pub fn extra_plan(
     out
 }
 
+/// The search function that carries a title as text.
+#[derive(Clone, Copy)]
+struct Carrier {
+    mode: Mode,
+    /// It has parameters for a season and episode; else they go into the text.
+    numbers: bool,
+}
+
 /// The searches for one title. An anime search keeps its episode number, in the form German
 /// releases mostly use (`S01E04`, when the library knows which episode the number is) and in the
 /// absolute one (`<title> 04`): without it the title alone asks for the newest releases of the
 /// whole series, and older episodes are never found.
-fn forms(base: &Query, mode: Mode, title: &str, episode: Option<(u32, u32)>) -> Vec<Query> {
+fn forms(base: &Query, via: Carrier, title: &str, episode: Option<(u32, u32)>) -> Vec<Query> {
     let Some(number) = anime_number(base) else {
-        return text_query(base, mode, title).into_iter().collect();
+        return text_query(base, via, title).into_iter().collect();
     };
     let mut out = Vec::new();
     if let Some((season, ep)) = episode {
@@ -124,11 +137,11 @@ fn forms(base: &Query, mode: Mode, title: &str, episode: Option<(u32, u32)>) -> 
         standard.q = None;
         standard.season = Some(season.to_string());
         standard.ep = Some(ep.to_string());
-        out.extend(text_query(&standard, mode, title));
+        out.extend(text_query(&standard, via, title));
     }
     let mut absolute = base.clone();
     absolute.q = None;
-    out.extend(text_query_in(&absolute, mode, &format!("{title} {number}"), true));
+    out.extend(text_query_in(&absolute, via, &format!("{title} {number}"), true));
     out
 }
 
@@ -137,14 +150,14 @@ fn clean(title: &str) -> String {
 }
 
 /// `base` as a text search for `title`: ids dropped, season and episode kept.
-fn text_query(base: &Query, mode: Mode, title: &str) -> Option<Query> {
-    text_query_in(base, mode, title, false)
+fn text_query(base: &Query, via: Carrier, title: &str) -> Option<Query> {
+    text_query_in(base, via, title, false)
 }
 
 /// [`text_query`]; `bare`: a plain search without a season is fine (the title carries the number).
-fn text_query_in(base: &Query, mode: Mode, title: &str, bare: bool) -> Option<Query> {
+fn text_query_in(base: &Query, via: Carrier, title: &str, bare: bool) -> Option<Query> {
     let mut q = base.clone();
-    q.mode = mode;
+    q.mode = via.mode;
     q.imdbid = None;
     q.tmdbid = None;
     q.tvdbid = None;
@@ -155,19 +168,13 @@ fn text_query_in(base: &Query, mode: Mode, title: &str, bare: bool) -> Option<Qu
     // The title replaces what the *arr searched for; an anime search's number goes with it
     // ([`forms`]), and the owner keeps the *arr's own terms.
     q.q = Some(title.to_owned());
-    if base.mode == Mode::TvSearch && mode == Mode::Search {
+    if base.mode == Mode::TvSearch && !via.numbers {
         // Plain search has no season or episode parameter: put them in the text.
         if bare && base.season.is_none() && base.ep.is_none() {
             return Some(q);
         }
-        let season: u32 = base.season.as_deref()?.parse().ok()?;
-        q.q = Some(match base.ep.as_deref().map(str::parse::<u32>) {
-            Some(Ok(ep)) => format!("{title} S{season:02}E{ep:02}"),
-            Some(Err(_)) => return None,
-            None => format!("{title} S{season:02}"),
-        });
-        q.season = None;
-        q.ep = None;
+        q.q = Some(format!("{title} {}", base.episode_text()?));
+        (q.season, q.ep) = (None, None);
     }
     Some(q)
 }
@@ -333,9 +340,20 @@ mod tests {
         let v = extra_queries(&it, &b, Some(&search_only), 1);
         assert_eq!(texts(&v), vec!["Schöne Biest S01E02"]);
         assert_eq!((v[0].season.as_deref(), v[0].ep.as_deref()), (None, None));
-        // a daily show's episode cannot be written that way: skipped
+        // A daily show has no such number; releases carry its date.
         let daily = base("t=tvsearch&tvdbid=5&season=2024&ep=10/05");
-        assert!(extra_queries(&it, &daily, Some(&search_only), 3).is_empty());
+        assert_eq!(texts(&extra_queries(&it, &daily, Some(&search_only), 1)), vec!["Schöne Biest 2024 10 05"]);
+        // Numbers that name no episode: skipped, the title alone would ask for anything of the show.
+        let odd = base("t=tvsearch&tvdbid=5&season=1&ep=2-3");
+        assert!(extra_queries(&it, &odd, Some(&search_only), 3).is_empty());
+        // A TV search that takes nothing but text gets them there as well.
+        let tv =
+            Caps { modes: vec![CapsMode { name: "tv-search".into(), params: vec!["q".into()] }], ..Caps::default() };
+        let v = extra_queries(&it, &b, Some(&tv), 1);
+        assert_eq!(
+            (texts(&v), v[0].mode, v[0].ep.as_deref()),
+            (vec!["Schöne Biest S01E02".into()], Mode::TvSearch, None)
+        );
     }
 
     #[test]

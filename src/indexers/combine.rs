@@ -28,7 +28,9 @@ fn takes(caps: &Caps, mode: Mode, param: &str) -> bool {
 /// one indexer for an id or a function it lacks: ids it does not take are dropped, and a search
 /// left with nothing to search by becomes a text search for `title` (the library's title of the
 /// item, with the year for a movie), the way the *arr itself searches an indexer without id
-/// search. Unknown caps (never reached) take the request as it is.
+/// search. A season and episode the function has no parameter for go into the text: dropped, the
+/// indexer would answer with the newest episodes of the show, whichever was asked for. Unknown caps
+/// (never reached) take the request as it is.
 pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Query> {
     let Some(caps) = caps else { return Some(query.clone()) };
     let mut q = query.clone();
@@ -40,9 +42,6 @@ pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Qu
             return None;
         }
         q.mode = Mode::Search;
-        // Plain search knows no seasons; the *arr's own fallback puts them in the text too.
-        q.season = None;
-        q.ep = None;
     }
     let had_ids = [&q.imdbid, &q.tmdbid, &q.tvdbid, &q.tvmazeid, &q.rid].iter().any(|v| v.is_some());
     for (param, v) in [
@@ -66,15 +65,9 @@ pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Qu
         if !takes(caps, q.mode, "q") {
             return None;
         }
-        let title = match &query.q {
+        q.q = Some(match &query.q {
             Some(text) => format!("{title} {text}"),
             None => title.to_owned(),
-        };
-        q.q = Some(match (&query.season, &query.ep, q.mode) {
-            // Plain search after a TV search: the episode goes into the text, as the *arr does.
-            (Some(s), Some(e), Mode::Search) => format!("{title} S{:0>2}E{:0>2}", s, e),
-            (Some(s), None, Mode::Search) => format!("{title} S{:0>2}", s),
-            _ => title,
         });
         // A hunt purges the cache by the item's ids (§7.5): they ride along, outside the key.
         q.owner = Some(query.terms()).filter(|t| !t.is_empty());
@@ -82,7 +75,19 @@ pub fn fit(query: &Query, caps: Option<&Caps>, title: Option<&str>) -> Option<Qu
     if q.q.is_some() && !takes(caps, q.mode, "q") && !has_ids {
         return None;
     }
+    if query.mode == Mode::TvSearch && !takes_numbers(caps, &q) && (q.mode == Mode::Search || !has_ids) {
+        if let (Some(text), Some(episode)) = (&mut q.q, query.episode_text()) {
+            text.push(' ');
+            text.push_str(&episode);
+        }
+        (q.season, q.ep) = (None, None);
+    }
     Some(q)
+}
+
+/// Whether the function `q` asks has parameters for the season and episode it names.
+pub(crate) fn takes_numbers(caps: &Caps, q: &Query) -> bool {
+    q.mode == Mode::TvSearch && takes(caps, q.mode, "season") && (q.ep.is_none() || takes(caps, q.mode, "ep"))
 }
 
 /// Search parameters that name an item by id.
@@ -252,6 +257,52 @@ mod tests {
         let q = fit(&query("t=tvsearch&tvdbid=81189&season=1&ep=2"), Some(&c), Some("Breaking Bad")).unwrap();
         assert_eq!((q.mode, q.q.as_deref(), q.season.as_deref()), (Mode::Search, Some("Breaking Bad S01E02"), None));
         assert!(fit(&query("t=movie&q=x"), Some(&caps(&[("tv-search", &["q"])])), None).is_none());
+    }
+
+    /// The *arr sends title searches beside its id searches, and all of them where no linked indexer
+    /// takes ids; the manual search does with an episode typed in.
+    #[test]
+    fn a_text_search_keeps_its_episode_where_the_function_has_no_place_for_it() {
+        let plain = caps(&[("search", &["q"])]);
+        let bare_tv = caps(&[("search", &["q"]), ("tv-search", &["q"])]);
+        let no_episodes = caps(&[("tv-search", &["q", "season"])]);
+        let all = caps(&[("tv-search", &["q", "season", "ep"])]);
+        let asked = |c: &Caps, query_text: &str| {
+            let q = fit(&query(query_text), Some(c), None).unwrap();
+            (q.mode, q.q.unwrap_or_default(), q.season, q.ep)
+        };
+        let text = |mode, t: &str| (mode, t.to_owned(), None, None);
+        let episode = "t=tvsearch&q=mudlarks&season=2&ep=7";
+        assert_eq!(asked(&plain, episode), text(Mode::Search, "mudlarks S02E07"));
+        assert_eq!(asked(&bare_tv, episode), text(Mode::TvSearch, "mudlarks S02E07"));
+        assert_eq!(asked(&no_episodes, episode), text(Mode::TvSearch, "mudlarks S02E07"));
+        assert_eq!(asked(&plain, "t=tvsearch&q=mudlarks&season=2"), text(Mode::Search, "mudlarks S02"));
+        // A season alone fits a function that knows seasons.
+        let season = asked(&no_episodes, "t=tvsearch&q=mudlarks&season=2");
+        assert_eq!(season, (Mode::TvSearch, "mudlarks".into(), Some("2".into()), None));
+        assert_eq!(asked(&all, episode), (Mode::TvSearch, "mudlarks".into(), Some("2".into()), Some("7".into())));
+        // An absolute number is in the text already; a feed asks for no episode.
+        assert_eq!(asked(&plain, "t=tvsearch&q=mudlarks+08"), text(Mode::Search, "mudlarks 08"));
+        assert_eq!(asked(&plain, "t=tvsearch&cat=5000"), text(Mode::Search, ""));
+        // With an id there is no text to hold it: the numbers go as they came, listed or not.
+        let by_id = caps(&[("tv-search", &["tvdbid"])]);
+        let q = fit(&query("t=tvsearch&tvdbid=5&season=2&ep=7"), Some(&by_id), None).unwrap();
+        assert_eq!((q.season.as_deref(), q.ep.as_deref(), q.q), (Some("2"), Some("7"), None));
+    }
+
+    #[test]
+    fn a_daily_show_is_searched_by_its_date() {
+        let plain = caps(&[("search", &["q"])]);
+        let daily = query("t=tvsearch&tvdbid=71256&season=2026&ep=10/05");
+        let q = fit(&daily, Some(&plain), Some("The Nightly Report")).unwrap();
+        assert_eq!((q.mode, q.q.as_deref(), q.ep), (Mode::Search, Some("The Nightly Report 2026 10 05"), None));
+        // Where the function takes them, the numbers go as the *arr sent them.
+        let tv = caps(&[("tv-search", &["q", "season", "ep"])]);
+        let q = fit(&daily, Some(&tv), Some("The Nightly Report")).unwrap();
+        assert_eq!((q.q.as_deref(), q.ep.as_deref()), (Some("The Nightly Report"), Some("10/05")));
+        // Numbers that name no episode are left out, not written down as one.
+        let odd = fit(&query("t=tvsearch&q=x&season=1&ep=2-3"), Some(&plain), None).unwrap();
+        assert_eq!((odd.q.as_deref(), odd.season, odd.ep), (Some("x"), None, None));
     }
 
     #[test]

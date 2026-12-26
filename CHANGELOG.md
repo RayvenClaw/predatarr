@@ -28,6 +28,9 @@ All notable changes are listed here, newest first. The format follows
 - External subtitles of a Sonarr that runs on Windows are found.
 - A sync of a Sonarr whose target looks for external subtitles no longer writes every episode again and has
   the release filter read the whole library after it.
+- A search for an episode by the show's title names the episode to an indexer without TV search, which
+  answered with the newest episodes of the show; also in the manual search. A daily show is searched by its
+  date there ([spec §5.6](docs/specs/indexer-proxy.md)).
 - Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25
