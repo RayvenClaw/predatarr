@@ -123,8 +123,6 @@ utoipa-axum = "0.3"
 quick-xml = "0.42"
 fancy-regex = "0.20"
 zeroize = "1.9"
-aes = { version = "0.9.3", features = ["zeroize"] }
-cipher = "0.5.2"
 base64 = "0.23"
 boringtun = { version = "0.7", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "proto-dns", "socket-tcp", "socket-udp", "socket-dns", "async", "assembler-max-segment-count-32", "dns-max-server-count-4", "dns-max-result-count-8"] }
@@ -170,10 +168,8 @@ opt-level = 0
 opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
-# 7z keys take 2^19 SHA-256 rounds, and encrypted files are AES-decrypted: debug builds would crawl.
+# 7z keys take 2^19 SHA-256 rounds: debug builds would crawl.
 [profile.dev.package.sha2]
-opt-level = 3
-[profile.dev.package.aes]
 opt-level = 3
 
 # Encoding and decoding pictures unoptimised takes seconds per picture.

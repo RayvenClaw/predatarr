@@ -2,8 +2,19 @@
 //! documents), and posting a file on the mock server as yEnc parts.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
+use aws_lc_rs::cipher::{AES_256, EncryptingKey, EncryptionContext, UnboundCipherKey};
+use aws_lc_rs::iv::FixedLength;
+
 use super::rar::{SIG4, SIG5};
 use crate::usenet::crc32::crc32;
+
+/// Whole blocks of `plain` under AES-256-CBC, without padding.
+pub(crate) fn cbc_encrypt(key: &[u8], iv: [u8; 16], plain: &[u8]) -> Vec<u8> {
+    let key = EncryptingKey::cbc(UnboundCipherKey::new(&AES_256, key).unwrap()).unwrap();
+    let mut out = plain.to_vec();
+    key.less_safe_encrypt(&mut out, EncryptionContext::Iv128(FixedLength::from(iv))).unwrap();
+    out
+}
 
 // ---- a small RAR writer, following the format documents, to build test volumes ----
 

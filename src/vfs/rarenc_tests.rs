@@ -230,11 +230,8 @@ async fn an_encryption_version_this_player_does_not_know_is_refused_by_name() {
 /// whether the next header decrypts to one whose CRC32 holds.
 #[tokio::test]
 async fn encrypted_headers_without_a_check_value_are_told_by_the_next_header() {
-    use aes::Aes256;
-    use cipher::{BlockCipherEncrypt, KeyInit};
-
     use crate::vfs::rarcrypt::derive5;
-    use crate::vfs::testkit::{block5, vint};
+    use crate::vfs::testkit::{block5, cbc_encrypt, vint};
     let salt = [3u8; 16];
     let key = derive5(b"s3cret-pw", &salt, 4).unwrap();
     let iv = [9u8; 16];
@@ -243,20 +240,7 @@ async fn encrypted_headers_without_a_check_value_are_told_by_the_next_header() {
         while !p.len().is_multiple_of(16) {
             p.push(0);
         }
-        let c = Aes256::new_from_slice(key.key.as_slice()).unwrap();
-        let mut prev = iv;
-        let mut out = iv.to_vec();
-        for chunk in p.chunks(16) {
-            let mut b = [0u8; 16];
-            for i in 0..16 {
-                b[i] = chunk[i] ^ prev[i];
-            }
-            let mut blk = aes::Block::from(b);
-            c.encrypt_block(&mut blk);
-            prev.copy_from_slice(blk.as_slice());
-            out.extend_from_slice(blk.as_slice());
-        }
-        out
+        [iv.to_vec(), cbc_encrypt(key.key.as_slice(), iv, &p)].concat()
     };
     let mut raw = super::rar::SIG5.to_vec();
     // The encryption header: version 0, no flags (no check value), 2^4 iterations, the salt.

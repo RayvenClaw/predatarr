@@ -1388,7 +1388,7 @@ decoders read the decrypted stream) and `release::from_sevenz` picks the key per
   works, cut and bit-flipped archives never panic; a crafted exponent above 22 is refused (the checksums are fixed up
   in the test); no password appears in an error, `Debug` or log text.
 - **Key derivation time at 2^19 rounds:** 42 ms in a release build on the test machine (SHA-256 with hardware
-  support). The dev-profile tests build `sha2` and `aes` with optimisation.
+  support). The dev-profile tests build `sha2` with optimisation.
 - **Not done / not verified:** 7-Zip never writes the plain key form (exponent 0x3F) or a salt, so those are checked
   against the format description in unit tests, not against an archive; a file in the middle of a solid compressed
   block stays unsupported as before; a compressed file's data CRC is not checked while streaming; multi-candidate
