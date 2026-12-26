@@ -999,7 +999,21 @@ multicast addresses are refused, in the URL of every scheme and for every VPN se
   against the `remote`'s host name. Scripts in a config never run, and a path in one is refused, never opened.
   WireGuard takes one `[Peer]`, and packets from outside its `AllowedIPs` are dropped. Keys of both are sealed
   like any proxy password. `docs/specs/vpn-probe/probe.sh` runs both against real servers.
-- **Test.** `POST /proxies/test` brings a VPN up first, so its failure gets a name. It tunnels to `www.cloudflare.com` with TLS verified, reads the address the
+- **A backup VPN.** A saved VPN may name another as its backup (`proxy_server.backup_id`, migration 0141);
+  both must be VPNs, of either kind. The switch is at the first one's loopback port, so everything that uses it
+  follows without knowing. A new connection takes the backup when the first one's connect failed or its session
+  was lost, or when a first connect has no result after 4 s. The backup connects only when it is needed. The
+  first VPN is tried again (5 to 60 s apart) while something wants it, and gets new connections back once it
+  has been up for 30 s, or at once if the backup fails. Connections open on the backup finish there, so for a
+  while a provider can see both exits. Those open on a VPN that is lost fail, and their callers connect again.
+  With a backup a dead server is given up sooner: WireGuard after 25 s with data unanswered (its own limit is
+  about 90 s of failed handshakes), OpenVPN after three of the server's pings, at least 25 s, when it pushed a
+  `ping`. A VPN that answers but reaches nothing beyond itself does not count as down. A backup's own backup is
+  not followed, so two VPNs may back each other; with both down, nothing gets out. A backup sees the same
+  traffic, so choosing one, or changing one, is refused (409 `proxy_carries_plain_key`) in the same cases as
+  moving the VPN itself. It cannot be deleted or become a plain proxy meanwhile (409 `proxy_in_use`).
+  `on_backup` in the list says that traffic takes the backup now.
+- **Test.** `POST /proxies/test` brings a VPN up first, so its failure gets a name, and leaves its backup out. It tunnels to `www.cloudflare.com` with TLS verified, reads the address the
   request came out of, then repeats it through the indexer path. That button is the only caller of that host.
 - **Backups.** Database snapshots keep proxies sealed. The configuration backup holds none, like every other
   credential; a restored indexer keeps the proxy it has.

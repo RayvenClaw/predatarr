@@ -13,6 +13,9 @@ All notable changes are listed here, newest first. The format follows
   report counts both, and the tester shows the sizes taken and what each release profile says. They apply to
   every instance whose filter already runs, from its next library sync
   ([spec §4.4, §4.5](docs/specs/release-filter.md)).
+- A WireGuard or OpenVPN connection can have a backup VPN, of either kind, that takes over while the first does
+  not answer and hands back once it does. With both down, still nothing goes out directly
+  ([spec §7.11](docs/SPEC.md)).
 - The release filter can judge an RSS release that surely names one library item by that item's profile, and a
   movie's by its file, instead of by every profile in use. It needs language titles. At first it only records
   what that would remove as well ([spec §3.1](docs/specs/release-filter.md)).

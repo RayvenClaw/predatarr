@@ -21,6 +21,9 @@ const PROXY = {
   usenet: false,
   notify_channels: 0,
   download_clients: 0,
+  backup_id: null,
+  backup_for: 0,
+  on_backup: false,
 };
 
 const SETTINGS = { convert_video: true, grab_check: true, cast_http: false, proxy_id: null };
@@ -76,6 +79,7 @@ describe("Proxies card", () => {
       name: "VPN gateway",
       scheme: "openvpn",
       username: "bob",
+      backup_id: null,
     });
   });
 
@@ -265,5 +269,52 @@ describe("what a proxy carries", () => {
     renderPage(<ProxiesCard />);
     expect(await screen.findByText("1 notification channel, 2 download clients")).toBeTruthy();
     expect(screen.queryByText("Nothing yet")).toBeNull();
+  });
+});
+
+describe("a backup VPN", () => {
+  const MAIN = { ...PROXY, id: 4, name: "Main", scheme: "wireguard", username: null };
+  const SPARE = { ...MAIN, id: 5, name: "Spare", scheme: "openvpn", indexers: 0, backup_for: 1 };
+
+  it("offers the other VPNs, and only those, and sends the choice", async () => {
+    const api = mockApi({
+      "GET /proxies": { status: 200, body: [PROXY, MAIN, SPARE] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+      "PUT /proxies/4": { status: 200, body: { ...MAIN, backup_id: 5 } },
+    });
+    renderPage(<ProxiesCard />);
+    const row = await screen.findByRole("row", { name: /^Main/ });
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const pick = screen.getByLabelText<HTMLSelectElement>("Backup VPN");
+    expect([...pick.options].map((o) => o.text)).toEqual(["None", "Spare"]);
+    type("Backup VPN", "5");
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/proxies/4").length).toBe(1));
+    expect(api.find("PUT", "/proxies/4")[0]?.body).toEqual({
+      name: "Main",
+      scheme: "wireguard",
+      backup_id: 5,
+    });
+  });
+
+  it("names the backup in the list, and says while it is in use", async () => {
+    mockApi({
+      "GET /proxies": { status: 200, body: [{ ...MAIN, backup_id: 5, on_backup: true }, SPARE] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+    });
+    renderPage(<ProxiesCard />);
+    expect(await screen.findByText(/Backup: Spare/)).toBeTruthy();
+    expect(screen.getByText("In use now")).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "backup of 1 VPN" })).toBeTruthy();
+  });
+
+  it("is not offered for a plain proxy", async () => {
+    mockApi({
+      "GET /proxies": { status: 200, body: [PROXY] },
+      "GET /usenet/settings": { status: 200, body: SETTINGS },
+    });
+    renderPage(<ProxiesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.queryByLabelText("Backup VPN")).toBeNull();
   });
 });

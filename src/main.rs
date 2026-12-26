@@ -362,6 +362,7 @@ async fn serve() -> Result<()> {
         }
     };
     predatarr::proxy::adopt_legacy(&pool, &key, predatarr::now()).await.context("moving indexer proxies")?;
+    predatarr::proxy::link_backups(&pool, &key, None).await.context("reading the backups of VPNs")?;
     let state = tokio::task::spawn_blocking(move || AppState::new(pool, cfg, key, http_client)).await?;
     tokio::spawn(purge_sessions(state.db.clone()));
     state.hunt.start_all().await.context("starting instance workers")?;

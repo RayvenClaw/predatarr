@@ -45,6 +45,12 @@ pub struct ProxyOut {
     pub notify_channels: i64,
     /// How many download clients go through it.
     pub download_clients: i64,
+    /// The saved VPN that takes over while this one does not answer.
+    pub backup_id: Option<i64>,
+    /// How many VPNs this one is the backup of.
+    pub backup_for: i64,
+    /// This VPN does not answer, and what goes through it takes its backup now.
+    pub on_backup: bool,
 }
 
 impl TryFrom<ProxyRow> for ProxyOut {
@@ -53,6 +59,9 @@ impl TryFrom<ProxyRow> for ProxyOut {
     fn try_from(r: ProxyRow) -> Result<Self, ApiError> {
         Ok(ProxyOut {
             id: r.id,
+            on_backup: r.backup_id.is_some() && vpn::on_backup(&r.url_enc),
+            backup_id: r.backup_id,
+            backup_for: r.backup_for,
             scheme: Scheme::parse(&r.scheme).ok_or(ApiError::INTERNAL)?,
             name: r.name,
             host: r.host,
@@ -86,6 +95,10 @@ pub struct ProxyIn {
     pub password: Option<String>,
     /// Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one.
     pub config: Option<String>,
+    /// For a VPN: another saved VPN that takes over while this one does not answer. Omit to keep the
+    /// stored choice; `null` for none.
+    #[serde(default, deserialize_with = "super::usenet::present")]
+    pub backup_id: Option<Option<i64>>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -308,6 +321,31 @@ fn from_form(req: &ProxyIn, saved: Option<&Saved>) -> Result<Made, ApiError> {
     )
 }
 
+/// The backup a form chooses for proxy `id`, checked: a VPN backs a VPN. Anything else has none.
+async fn backup(st: &AppState, req: &ProxyIn, row: Option<&ProxyRow>) -> Result<Option<i64>, ApiError> {
+    let kept = row.and_then(|r| r.backup_id).filter(|_| req.scheme.is_vpn());
+    let Some(id) = req.backup_id.unwrap_or(kept) else { return Ok(None) };
+    if !req.scheme.is_vpn() {
+        return Err(ApiError::invalid("Only a VPN can have a backup."));
+    }
+    if row.is_some_and(|r| r.id == id) {
+        return Err(ApiError::invalid("A VPN cannot be its own backup."));
+    }
+    let found = db::get(&st.db, id).await?.and_then(|b| Scheme::parse(&b.scheme));
+    if !found.is_some_and(Scheme::is_vpn) {
+        return Err(ApiError::invalid("The backup must be another saved VPN."));
+    }
+    Ok(Some(id))
+}
+
+fn carries_plain_key() -> ApiError {
+    ApiError::new(
+        StatusCode::CONFLICT,
+        "proxy_carries_plain_key",
+        "Something that may use plain http goes through this proxy, which sees its key or password. Take the proxy off it first.",
+    )
+}
+
 #[utoipa::path(
     post, path = "/api/v1/proxies", tag = "proxies", request_body = ProxyIn,
     responses((status = 201, body = ProxyOut), (status = 400, body = ErrorBody), (status = 409, body = ErrorBody)),
@@ -319,14 +357,18 @@ pub async fn create_proxy(
 ) -> Result<(StatusCode, Json<ProxyOut>), ApiError> {
     let name = check_name(&req.name)?;
     let made = from_form(&req, None)?;
+    let backup = backup(&st, &req, None).await?;
     if db::name_taken(&st.db, name, None).await? {
         return Err(name_taken());
     }
     let now = crate::now();
-    let id =
-        super::name_clash(db::insert(&st.db, name, &made.summary(), |id| made.seal(&st, id), now).await, name_taken)?;
+    let id = super::name_clash(
+        db::insert(&st.db, name, &made.summary(), backup, |id| made.seal(&st, id), now).await,
+        name_taken,
+    )?;
     audit(&st.db, now, &principal.actor(), "proxy_created", Some(&format!("proxy:{id}")), json!({ "name": name }))
         .await?;
+    proxy::link_backups(&st.db, &st.key, None).await?;
     Ok((StatusCode::CREATED, Json(load(&st, id).await?.try_into()?)))
 }
 
@@ -344,28 +386,42 @@ pub async fn update_proxy(
     let name = check_name(&req.name)?;
     let saved = unsealed(&st, &row)?;
     let made = from_form(&req, Some(&saved))?;
+    let backup = backup(&st, &req, Some(&row)).await?;
+    if row.backup_for > 0 && !req.scheme.is_vpn() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "proxy_in_use",
+            "This VPN is the backup of another, so it must stay a VPN. Choose another backup there first.",
+        ));
+    }
+    // A new backup sees what goes through this VPN, as a new server would.
+    let new_backup = backup.is_some() && backup != row.backup_id;
     if db::name_taken(&st.db, name, Some(id)).await? {
         return Err(name_taken());
     }
     let now = crate::now();
     if made.same_as(&saved) {
-        // A rename: the tunnel, the streams through it and its last test carry on.
-        super::name_clash(db::rename(&st.db, id, name, now).await, name_taken)?;
+        // A new name or backup: the tunnel, the streams through it and its last test carry on.
+        if !super::name_clash(db::rename(&st.db, id, name, backup, new_backup, now).await, name_taken)? {
+            return Err(carries_plain_key());
+        }
+        proxy::link_backups(&st.db, &st.key, None).await?;
+        // Unless some may still go through the backup it no longer has.
+        if row.usenet && row.backup_id.is_some() && row.backup_id != backup {
+            st.streams.drop_all().await;
+        }
     } else {
         // A proxy reads a plain http request whole, its key or password included. Choosing a proxy
         // for such a connection asks for the secret again; moving the proxy must not get around that.
-        let moves = made.moves_from(&saved);
+        let moves = made.moves_from(&saved) || new_backup;
         let sealed = made.seal(&st, id);
-        if !super::name_clash(db::update(&st.db, id, name, &made.summary(), &sealed, moves, now).await, name_taken)? {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "proxy_carries_plain_key",
-                "Something that may use plain http goes through this proxy, which sees its key or password. Take the proxy off it first.",
-            ));
+        let written = db::update(&st.db, id, name, &made.summary(), backup, &sealed, moves, now).await;
+        if !super::name_clash(written, name_taken)? {
+            return Err(carries_plain_key());
         }
         // Its old tunnel must not carry on: what uses this proxy now goes the new way or fails.
-        vpn::forget(&row.url_enc);
-        if row.usenet {
+        proxy::link_backups(&st.db, &st.key, Some(&row.url_enc)).await?;
+        if row.usenet || row.backs_usenet {
             st.streams.drop_all().await;
         }
     }
@@ -391,7 +447,7 @@ pub async fn delete_proxy(
             "Something still goes through this proxy. Choose another for it first.",
         ));
     }
-    vpn::forget(&row.url_enc);
+    proxy::link_backups(&st.db, &st.key, Some(&row.url_enc)).await?;
     audit(
         &st.db,
         crate::now(),
@@ -420,12 +476,16 @@ fn failed(code: &str, message: &str) -> ProxyTestResult {
     ProxyTestResult { ok: false, code: Some(code.into()), message: message.into(), exit_ip: None, latency_ms: None }
 }
 
-/// Bring a VPN up first, so its failure is named, then test it as any proxy.
+/// Bring a VPN up first, so its failure is named, then test it as any proxy. Its backup stays out of
+/// it: a pass must mean that this VPN works.
 async fn run_vpn_test(st: &AppState, tunnel: &Tunnel) -> ProxyTestResult {
     if let Err(e) = tunnel.wait_up().await {
         return failed(e.code(), e.message());
     }
-    run_test(st, tunnel.endpoint()).await
+    match tunnel.alone() {
+        Ok(door) => run_test(st, door.endpoint()).await,
+        Err(e) => failed(e.code(), e.message()),
+    }
 }
 
 async fn run_test(st: &AppState, endpoint: &Endpoint) -> ProxyTestResult {

@@ -160,6 +160,9 @@ describe("beside the proxy list", () => {
       usenet: false,
       notify_channels: 0,
       download_clients: 0,
+      backup_id: null,
+      backup_for: 0,
+      on_backup: false,
     };
     mockApi({
       "GET /notifications": () => ({ status: 200, body: saved }),

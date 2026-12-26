@@ -26,6 +26,11 @@ pub struct ProxyRow {
     /// Notification channels and download clients that go through it.
     pub notify_channels: i64,
     pub download_clients: i64,
+    /// The VPN that takes over while this one does not answer.
+    pub backup_id: Option<i64>,
+    /// VPNs this one is the backup of, and whether Usenet goes through one of them.
+    pub backup_for: i64,
+    pub backs_usenet: bool,
 }
 
 const SELECT: &str = "SELECT id, name, scheme, host, port, username, url_enc, has_password, created_at, updated_at,
@@ -33,7 +38,11 @@ const SELECT: &str = "SELECT id, name, scheme, host, port, username, url_enc, ha
         (SELECT COUNT(*) FROM indexer i WHERE i.proxy_id = proxy_server.id) AS indexers,
         EXISTS (SELECT 1 FROM stream_settings s WHERE s.proxy_id = proxy_server.id) AS usenet,
         (SELECT COUNT(*) FROM notify_channel n WHERE n.proxy_id = proxy_server.id) AS notify_channels,
-        (SELECT COUNT(*) FROM download_client d WHERE d.proxy_id = proxy_server.id) AS download_clients
+        (SELECT COUNT(*) FROM download_client d WHERE d.proxy_id = proxy_server.id) AS download_clients,
+        backup_id,
+        (SELECT COUNT(*) FROM proxy_server m WHERE m.backup_id = proxy_server.id) AS backup_for,
+        EXISTS (SELECT 1 FROM stream_settings s JOIN proxy_server m ON m.id = s.proxy_id
+                WHERE m.backup_id = proxy_server.id) AS backs_usenet
     FROM proxy_server";
 
 pub async fn list(db: &SqlitePool) -> Result<Vec<ProxyRow>, sqlx::Error> {
@@ -47,12 +56,14 @@ pub async fn get(db: &SqlitePool, id: i64) -> Result<Option<ProxyRow>, sqlx::Err
 /// How many users of this proxy may send a key or password through it in the clear: indexers on
 /// plain http or with `allow_http` (an https one may still hand out http links), and notification
 /// channels and download clients with `allow_http`. The same cases make their forms ask for the
-/// secret again when they choose a proxy.
+/// secret again when they choose a proxy. A backup sees what the VPNs it stands in for see.
 pub async fn plain_key_users(db: impl SqliteExecutor<'_>, id: i64) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT (SELECT COUNT(*) FROM indexer WHERE proxy_id = ?1 AND (base_url LIKE 'http://%' OR allow_http = 1))
-              + (SELECT COUNT(*) FROM notify_channel WHERE proxy_id = ?1 AND allow_http = 1)
-              + (SELECT COUNT(*) FROM download_client WHERE proxy_id = ?1 AND allow_http = 1)",
+        "WITH via (id) AS (SELECT ?1 UNION SELECT id FROM proxy_server WHERE backup_id = ?1)
+         SELECT (SELECT COUNT(*) FROM indexer
+                 WHERE proxy_id IN via AND (base_url LIKE 'http://%' OR allow_http = 1))
+              + (SELECT COUNT(*) FROM notify_channel WHERE proxy_id IN via AND allow_http = 1)
+              + (SELECT COUNT(*) FROM download_client WHERE proxy_id IN via AND allow_http = 1)",
     )
     .bind(id)
     .fetch_one(db)
@@ -73,13 +84,15 @@ pub async fn insert(
     db: &SqlitePool,
     name: &str,
     summary: &Summary<'_>,
+    backup: Option<i64>,
     seal: impl FnOnce(i64) -> Vec<u8>,
     now: i64,
 ) -> Result<i64, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
     let id = sqlx::query(
-        "INSERT INTO proxy_server (name, scheme, host, port, username, url_enc, has_password, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, x'', ?, ?, ?)",
+        "INSERT INTO proxy_server (name, scheme, host, port, username, url_enc, has_password, backup_id,
+             created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, x'', ?, ?, ?, ?)",
     )
     .bind(name)
     .bind(summary.scheme.as_str())
@@ -87,6 +100,7 @@ pub async fn insert(
     .bind(i64::from(summary.port))
     .bind(summary.username)
     .bind(summary.has_password)
+    .bind(backup)
     .bind(now)
     .bind(now)
     .execute(&mut *tx)
@@ -97,14 +111,16 @@ pub async fn insert(
     Ok(id)
 }
 
-/// Write what a proxy now holds. With `moves`, refused (`Ok(false)`) while something sends a key
-/// through it in the clear: counted in the same write, so none can be added between the check
-/// and the move.
+/// Write what a proxy now holds. With `moves` (it or its backup is now someone else), refused
+/// (`Ok(false)`) while something sends a key through it in the clear: counted in the same write, so
+/// none can be added between the check and the move.
+#[allow(clippy::too_many_arguments)]
 pub async fn update(
     db: &SqlitePool,
     id: i64,
     name: &str,
     summary: &Summary<'_>,
+    backup: Option<i64>,
     sealed: &[u8],
     moves: bool,
     now: i64,
@@ -115,7 +131,7 @@ pub async fn update(
     }
     sqlx::query(
         "UPDATE proxy_server SET name = ?, scheme = ?, host = ?, port = ?, username = ?, url_enc = ?, has_password = ?,
-             updated_at = ?, last_test_at = NULL, last_test_ok = NULL, last_exit_ip = NULL
+             backup_id = ?, updated_at = ?, last_test_at = NULL, last_test_ok = NULL, last_exit_ip = NULL
          WHERE id = ?",
     )
     .bind(name)
@@ -125,6 +141,7 @@ pub async fn update(
     .bind(summary.username)
     .bind(sealed)
     .bind(summary.has_password)
+    .bind(backup)
     .bind(now)
     .bind(id)
     .execute(&mut *tx)
@@ -133,15 +150,29 @@ pub async fn update(
     Ok(true)
 }
 
-/// A new name and nothing else: the sealed endpoint, its tunnel and its last test stay.
-pub async fn rename(db: &SqlitePool, id: i64, name: &str, now: i64) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE proxy_server SET name = ?, updated_at = ? WHERE id = ?")
+/// A new name or backup and nothing else: the sealed endpoint, its tunnel and its last test stay.
+/// With `moves`, refused as in [`update`].
+pub async fn rename(
+    db: &SqlitePool,
+    id: i64,
+    name: &str,
+    backup: Option<i64>,
+    moves: bool,
+    now: i64,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = super::begin_write(db).await?;
+    if moves && plain_key_users(&mut *tx, id).await? > 0 {
+        return Ok(false);
+    }
+    sqlx::query("UPDATE proxy_server SET name = ?, backup_id = ?, updated_at = ? WHERE id = ?")
         .bind(name)
+        .bind(backup)
         .bind(now)
         .bind(id)
-        .execute(db)
+        .execute(&mut *tx)
         .await?;
-    Ok(())
+    tx.commit().await?;
+    Ok(true)
 }
 
 pub async fn record_test(

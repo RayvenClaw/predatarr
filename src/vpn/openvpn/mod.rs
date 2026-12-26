@@ -22,7 +22,7 @@ use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::{FALLBACK_DNS, Params, Pipe, VpnError};
+use super::{Backup, FALLBACK_DNS, Params, Pipe, SILENT, VpnError};
 
 /// Inner packets stay small enough that the tunnel's own headers never fragment on a 1500 path.
 const MTU: usize = 1400;
@@ -211,6 +211,8 @@ pub struct Session {
     data: Data,
     ping: Duration,
     dead_after: Duration,
+    /// The same with a backup to go to: three of the server's own pings, if it said that it pings.
+    silent: Duration,
     reneg: Duration,
 }
 
@@ -292,7 +294,8 @@ fn finish(link: Link, mut control: Control, config: &Config, text: &str) -> Resu
     let params = Params { addresses: pushed.addresses, allowed: Vec::new(), dns, mtu: MTU };
     let ping = pushed.ping.unwrap_or(PING_EVERY);
     let dead_after = pushed.dead_after.unwrap_or(PING_DEAD);
-    Ok((Session { link, control, data, ping, dead_after, reneg: config.reneg }, params))
+    let silent = pushed.ping.map_or(dead_after, |p| p.saturating_mul(3).max(SILENT).min(dead_after));
+    Ok((Session { link, control, data, ping, dead_after, silent, reneg: config.reneg }, params))
 }
 
 impl Session {
@@ -309,14 +312,14 @@ impl Session {
         Err(last)
     }
 
-    pub async fn run(mut self, mut pipe: Pipe) -> VpnError {
-        match self.pump(&mut pipe).await {
+    pub async fn run(mut self, mut pipe: Pipe, backup: Backup) -> VpnError {
+        match self.pump(&mut pipe, backup).await {
             Ok(never) => match never {},
             Err(e) => e,
         }
     }
 
-    async fn pump(&mut self, pipe: &mut Pipe) -> Result<std::convert::Infallible, VpnError> {
+    async fn pump(&mut self, pipe: &mut Pipe, backup: Backup) -> Result<std::convert::Infallible, VpnError> {
         let mut tick = tokio::time::interval(TICK);
         let mut heard = Instant::now();
         let mut sent = Instant::now();
@@ -345,7 +348,9 @@ impl Session {
                 }
                 _ = tick.tick() => {
                     let now = Instant::now();
-                    if now.saturating_duration_since(heard) > self.dead_after
+                    let quiet = now.saturating_duration_since(heard);
+                    if quiet > self.dead_after
+                        || (quiet > self.silent && backup.exists())
                         || self.control.stuck(now, REKEY_LIMIT)
                     {
                         return Err(VpnError::Lost);

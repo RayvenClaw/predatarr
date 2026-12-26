@@ -93,6 +93,26 @@ async fn real_wireguard() {
     fails("wrong key", wireguard("wg-wrong.conf"), VpnError::Unreachable).await;
 }
 
+/// The first server is not there; the door leads through the other kind of VPN, to the same target.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the VPN lab; see the header"]
+async fn a_backup_takes_over() {
+    for (name, first, spare) in [
+        ("wireguard, then openvpn", wireguard("wg-wrong.conf"), login("crypt.ovpn")),
+        ("openvpn, then wireguard", ovpn("crypt.ovpn", Some("bob"), Some("wrong")), wireguard("wg.conf")),
+    ] {
+        let (main, other) = (format!("{name} main"), format!("{name} spare"));
+        predatarr::vpn::set_backup(main.as_bytes(), Some((other.as_bytes(), spare)));
+        let tunnel = predatarr::vpn::saved(main.as_bytes(), &first).unwrap();
+        let answer = client(&tunnel).get("http://target.lab:8080/hello").send().await.unwrap();
+        assert_eq!(answer.text().await.unwrap(), "inside\n", "{name}");
+        assert!(tunnel.on_backup() && tunnel.wait_up().await.is_err(), "{name}");
+        println!("ok: backup: {name}");
+        predatarr::vpn::forget(main.as_bytes());
+        predatarr::vpn::forget(other.as_bytes());
+    }
+}
+
 /// Either side rekeys every 15 s here. A download that outlives two rekeys must arrive whole.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the VPN lab; see the header"]

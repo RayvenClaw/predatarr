@@ -31706,6 +31706,14 @@
           "scheme"
         ],
         "properties": {
+          "backup_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "For a VPN: another saved VPN that takes over while this one does not answer. Omit to keep the\nstored choice; `null` for none."
+          },
           "config": {
             "type": [
               "string",
@@ -31817,9 +31825,24 @@
           "indexers",
           "usenet",
           "notify_channels",
-          "download_clients"
+          "download_clients",
+          "backup_for",
+          "on_backup"
         ],
         "properties": {
+          "backup_for": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many VPNs this one is the backup of."
+          },
+          "backup_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The saved VPN that takes over while this one does not answer."
+          },
           "created_at": {
             "type": "integer",
             "format": "int64"
@@ -31871,6 +31894,10 @@
             "type": "integer",
             "format": "int64",
             "description": "How many notification channels go through it."
+          },
+          "on_backup": {
+            "type": "boolean",
+            "description": "This VPN does not answer, and what goes through it takes its backup now."
           },
           "port": {
             "type": "integer",
