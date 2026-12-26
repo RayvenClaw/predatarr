@@ -13,6 +13,8 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- A video in a damaged compressed archive ends at the damage with an error wherever it is read from. Read on
+  behind it, it could return made-up data.
 - Posters and backdrops show for a Radarr or Sonarr that is opened under a URL base (`/radarr`); there were
   none at all. With Radarr 7 a cover follows a change of its image again.
 - A download that waited its turn or was paused for longer than a day is no longer taken for a stalled one

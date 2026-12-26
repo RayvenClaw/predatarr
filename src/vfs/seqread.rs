@@ -1,6 +1,7 @@
 //! Random access over a stream that can only be decoded front to back (docs/specs/streaming.md
 //! §15.5): the decoder runs on a blocking thread, a window of the latest output serves nearby
 //! re-reads, a forward seek decodes and discards, and a seek behind the window restarts the decoder.
+//! A decoder that failed is never read from again: what lies past the damage is an error every time.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,8 @@ struct State {
     pos: u64,
     /// The last `WINDOW` bytes ending at `pos`.
     window: Vec<u8>,
+    /// How far the decoder came before it failed, and why. It would fail there again.
+    broken: Option<(u64, ReadError)>,
 }
 
 struct Inner {
@@ -56,7 +59,7 @@ impl SeqFile {
             inner: Arc::new(Inner {
                 make,
                 window,
-                state: Mutex::new(State { producer: None, pos: 0, window: Vec::new() }),
+                state: Mutex::new(State { producer: None, pos: 0, window: Vec::new(), broken: None }),
             }),
         }
     }
@@ -66,8 +69,14 @@ impl Inner {
     fn read(&self, handle: Handle, off: u64, n: usize, cancelled: &AtomicBool) -> Result<Vec<u8>, ReadError> {
         let mut st = self.state.lock().map_err(|_| ReadError::Corrupt("decoder state"))?;
         let end = off.checked_add(n as u64).ok_or(ReadError::Corrupt("offset"))?;
+        if let Some((at, why)) = st.broken
+            && end > at
+        {
+            return Err(why);
+        }
         let window_start = st.pos.saturating_sub(st.window.len() as u64);
-        if st.producer.is_none() || off < window_start {
+        // Without a decoder (none yet, or it failed) the window still serves what it holds.
+        if off < window_start || (st.producer.is_none() && end > st.pos) {
             st.producer = Some((self.make)(handle)?);
             st.pos = 0;
             st.window.clear();
@@ -88,9 +97,16 @@ impl Inner {
             let want = usize::try_from(end.saturating_sub(st.pos)).unwrap_or(usize::MAX).min(STEP);
             let mut chunk = Vec::with_capacity(want);
             let State { producer, .. } = &mut *st;
-            producer.as_mut().ok_or(ReadError::Corrupt("decoder"))?.produce(want, &mut chunk)?;
-            if chunk.is_empty() {
-                return Err(ReadError::Corrupt("the decoded data ends early"));
+            let made = match producer.as_mut().ok_or(ReadError::Corrupt("decoder"))?.produce(want, &mut chunk) {
+                Ok(()) if chunk.is_empty() => Err(ReadError::Corrupt("the decoded data ends early")),
+                made => made,
+            };
+            if let Err(why) = made {
+                // It stands somewhere inside this chunk, or in no valid state at all: going on with
+                // it would serve bytes of another place.
+                st.producer = None;
+                st.broken = Some((st.pos.saturating_add(chunk.len() as u64), why));
+                return Err(why);
             }
             let chunk_start = st.pos;
             st.pos = st.pos.saturating_add(chunk.len() as u64);
@@ -254,6 +270,55 @@ mod tests {
         let f = SeqFile::new(1000, Arc::new(|_| Ok(Box::new(Counter { at: 0, total: 10 }) as Box<dyn Producer>)));
         let mut buf = [0u8; 50];
         assert!(f.read_at(0, &mut buf).await.is_err());
+    }
+
+    /// A [`Counter`] over damaged data: it hands out the bytes before `fail_at`, then fails. Asked
+    /// again, it goes on behind the damage, as a decoder does whose state is no longer right.
+    struct Damaged {
+        decoder: Counter,
+        fail_at: usize,
+    }
+
+    impl Producer for Damaged {
+        fn produce(&mut self, want: usize, out: &mut Vec<u8>) -> Result<(), ReadError> {
+            let good = self.fail_at.saturating_sub(self.decoder.at);
+            if self.decoder.at < self.fail_at && good < want.min(1000) {
+                self.decoder.produce(good, out)?;
+                return Err(ReadError::Corrupt("damaged"));
+            }
+            self.decoder.produce(want, out)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_decoder_that_failed_is_not_read_from_again() {
+        let starts = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&starts);
+        let f = SeqFile::with_window(
+            100_000,
+            Arc::new(move |_| {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let decoder = Counter { at: 0, total: 100_000 };
+                Ok(Box::new(Damaged { decoder, fail_at: 50_500 }) as Box<dyn Producer>)
+            }),
+            5000,
+        );
+        let damaged = Err(ReadError::Corrupt("damaged"));
+        let mut buf = [0u8; 2000];
+        check(&f, 0, 50_000).await;
+        assert_eq!(f.read_at(50_000, &mut buf).await, damaged, "across the damage");
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        // Everything past it stays an error, without decoding for nothing.
+        for off in [50_000, 50_499, 50_500, 70_000, 99_999] {
+            assert_eq!(f.read_at(off, &mut buf).await, damaged, "at {off}");
+        }
+        // What was decoded before it is still right: from the window, then decoded again.
+        check(&f, 49_000, 900).await;
+        assert_eq!(starts.load(Ordering::SeqCst), 1, "the window needs no decoder");
+        check(&f, 50_000, 500).await;
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
+        check(&f, 100, 50).await;
+        assert_eq!(f.read_at(50_400, &mut buf).await, damaged);
     }
 
     static STEPS: AtomicUsize = AtomicUsize::new(0);
