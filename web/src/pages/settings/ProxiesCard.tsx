@@ -56,6 +56,8 @@ interface Draft {
   username: string;
   password: string;
   config: string;
+  /** The VPN that takes over while this one does not answer. */
+  backup: number | null;
 }
 
 const EMPTY: Draft = {
@@ -66,6 +68,7 @@ const EMPTY: Draft = {
   username: "",
   password: "",
   config: "",
+  backup: null,
 };
 
 function draftOf(p: Proxy): Draft {
@@ -77,6 +80,7 @@ function draftOf(p: Proxy): Draft {
     username: p.username ?? "",
     password: "",
     config: "",
+    backup: p.backup_id ?? null,
   };
 }
 
@@ -189,6 +193,46 @@ function VpnConfig({
   );
 }
 
+/** Which saved VPN stands in for this one. */
+function BackupVpn({
+  self,
+  value,
+  onChange,
+}: {
+  self: number | undefined;
+  value: number | null;
+  onChange: (backup: number | null) => void;
+}) {
+  const others = (useProxies().data ?? []).filter((p) => isVpn(p.scheme) && p.id !== self);
+  return (
+    <Field
+      label="Backup VPN"
+      hint={
+        others.length === 0
+          ? "To have a second VPN take over when this one stops answering, save that one first."
+          : "Takes over while this VPN does not answer, and hands back once it does. With both down, nothing goes out."
+      }
+    >
+      {(p) => (
+        <select
+          {...p}
+          className={ui.select}
+          disabled={others.length === 0}
+          value={value ?? ""}
+          onChange={(ev) => onChange(ev.target.value ? Number(ev.target.value) : null)}
+        >
+          <option value="">None</option>
+          {others.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </Field>
+  );
+}
+
 function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose: () => void }) {
   const qc = useQueryClient();
   const initial = editing ? draftOf(editing) : EMPTY;
@@ -216,7 +260,11 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
   });
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: draft.name.trim(), ...fields() };
+      const body = {
+        name: draft.name.trim(),
+        ...fields(),
+        ...(vpn ? { backup_id: draft.backup } : {}),
+      };
       return editing
         ? unwrap(api.PUT("/api/v1/proxies/{id}", { params: { path: { id: editing.id } }, body }))
         : unwrap(api.POST("/api/v1/proxies", { body }));
@@ -392,6 +440,13 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
             </Field>
           </div>
         )}
+        {vpn && (
+          <BackupVpn
+            self={editing?.id}
+            value={draft.backup}
+            onChange={(backup) => set({ backup })}
+          />
+        )}
         <div className={s.testResult} aria-live="polite">
           {test.data && <Outcome result={test.data} />}
           <ErrorText error={test.error} />
@@ -402,7 +457,15 @@ function ProxyModal({ editing, onClose }: { editing: Proxy | undefined; onClose:
   );
 }
 
-function ProxyRow({ p, onEdit }: { p: Proxy; onEdit: (p: Proxy) => void }) {
+function ProxyRow({
+  p,
+  backup,
+  onEdit,
+}: {
+  p: Proxy;
+  backup: string | undefined;
+  onEdit: (p: Proxy) => void;
+}) {
   const qc = useQueryClient();
   const test = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/proxies/test", { body: { id: p.id } })),
@@ -418,12 +481,26 @@ function ProxyRow({ p, onEdit }: { p: Proxy; onEdit: (p: Proxy) => void }) {
     ...(p.download_clients > 0
       ? [`${p.download_clients} download ${p.download_clients === 1 ? "client" : "clients"}`]
       : []),
+    ...(p.backup_for > 0
+      ? [`backup of ${p.backup_for} ${p.backup_for === 1 ? "VPN" : "VPNs"}`]
+      : []),
   ];
   return (
     <tr>
       <td>
         {p.name}
         <code className={s.rowAddress}>{addressOf(p)}</code>
+        {backup !== undefined && (
+          <div className={ui.hint}>
+            Backup: {backup}
+            {p.on_backup && (
+              <>
+                {" "}
+                <Chip tone="warn">In use now</Chip>
+              </>
+            )}
+          </div>
+        )}
       </td>
       <td>{uses.join(", ") || "Nothing yet"}</td>
       <td>
@@ -574,6 +651,7 @@ export function ProxiesCard() {
                 <ProxyRow
                   key={`${p.id}-${p.updated_at}`}
                   p={p}
+                  backup={q.data.find((b) => b.id === p.backup_id)?.name}
                   onEdit={(editing) => setDialog({ editing })}
                 />
               ))}

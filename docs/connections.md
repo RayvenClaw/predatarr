@@ -50,6 +50,14 @@ keys inside. predatarr runs the VPN itself. The container needs no extra rights,
 container, and only what you send through it takes the tunnel, name lookups included. OpenVPN needs a tun server with
 an AES-GCM or ChaCha20 data cipher.
 
-**A failed proxy stops the traffic.** It never goes out directly instead, and a proxy in use cannot be deleted.
+**A second VPN can stand by.** Save both, then edit the first and pick the other under **Backup VPN**. When the first
+does not answer any more, new connections go through the backup, and return once the first has been back for half a
+minute. A server that goes silent is noticed after about 25 seconds, for OpenVPN after three of its pings if that is
+longer; what was open through it fails and connects again. The list says **In use now** while the backup carries the
+traffic. **Test** always tests the one VPN alone. A VPN that still answers but has no internet behind it is not
+noticed.
+
+**A failed proxy stops the traffic.** Without a backup VPN, or with both down, it never goes out directly instead,
+and a proxy in use cannot be deleted.
 `socks5h` also leaves name lookups to the proxy. Logins are not in the configuration backup, so add proxies again
 after rebuilding an install. The details: [SPEC §7.11](SPEC.md).

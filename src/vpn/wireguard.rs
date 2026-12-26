@@ -10,9 +10,10 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use ipnet::IpNet;
 use tokio::net::UdpSocket;
+use tokio::time::Instant;
 use zeroize::Zeroizing;
 
-use super::{FALLBACK_DNS, Params, Pipe, VpnError};
+use super::{Backup, FALLBACK_DNS, Params, Pipe, SILENT, VpnError};
 use crate::arr::validate_proxy_url;
 
 /// wg-quick's default on an ethernet path.
@@ -212,10 +213,13 @@ impl Session {
         Err(VpnError::Unreachable)
     }
 
-    pub async fn run(mut self, mut pipe: Pipe) -> VpnError {
+    pub async fn run(mut self, mut pipe: Pipe, backup: Backup) -> VpnError {
         let mut out = vec![0u8; BUFFER];
         let mut datagram = vec![0u8; BUFFER];
         let mut tick = tokio::time::interval(TICK);
+        // Since when the peer owes an answer: it says something within 10 s of any data it gets, a
+        // keepalive if nothing else. WireGuard itself gives up only after a minute and a half.
+        let mut owed: Option<Instant> = None;
         loop {
             tokio::select! {
                 got = self.udp.recv(&mut datagram) => {
@@ -223,7 +227,11 @@ impl Session {
                     let Some(data) = datagram.get(..got) else { continue };
                     let mut src = Some(data);
                     while let Some(data) = src.take() {
-                        match self.tunn.decapsulate(None, data, &mut out) {
+                        let result = self.tunn.decapsulate(None, data, &mut out);
+                        if !matches!(result, TunnResult::Err(_)) {
+                            owed = None;
+                        }
+                        match result {
                             TunnResult::WriteToNetwork(reply) => {
                                 let _ = self.udp.send(reply).await;
                                 src = Some(&[]);
@@ -241,8 +249,12 @@ impl Session {
                 packet = pipe.from_stack.recv() => {
                     let Some(packet) = packet else { return VpnError::Local };
                     send(&self.udp, self.tunn.encapsulate(&packet, &mut out)).await;
+                    owed.get_or_insert_with(Instant::now);
                 }
                 _ = tick.tick() => {
+                    if owed.is_some_and(|since| since.elapsed() >= SILENT) && backup.exists() {
+                        return VpnError::Lost;
+                    }
                     match self.tunn.update_timers(&mut out) {
                         TunnResult::Err(WireGuardError::ConnectionExpired) => return VpnError::Lost,
                         result => { send(&self.udp, result).await; }
@@ -329,9 +341,17 @@ mod tests {
         assert_eq!(c.dns, FALLBACK_DNS.to_vec());
     }
 
+    /// A running [`server`]. Its socket outlives the session: a closed one would answer "refused",
+    /// and a dead host says nothing at all.
+    struct Peer {
+        session: tokio::task::JoinHandle<()>,
+        _socket: Arc<UdpSocket>,
+    }
+
     /// A WireGuard peer on loopback with a network behind it: a real handshake, real encryption.
-    async fn server(secret: &str, client: &str) -> (u16, Arc<Net>) {
-        let udp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    async fn server(secret: &str, client: &str) -> (u16, Arc<Net>, Peer) {
+        let udp = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let socket = Arc::clone(&udp);
         let port = udp.local_addr().unwrap().port();
         let net = Net::new(&Params {
             addresses: vec!["10.9.0.1/24".parse().unwrap()],
@@ -350,7 +370,7 @@ mod tests {
             7,
             None,
         );
-        tokio::spawn(async move {
+        let session = tokio::spawn(async move {
             let mut buf = vec![0u8; BUFFER];
             let mut out = vec![0u8; BUFFER];
             loop {
@@ -382,7 +402,7 @@ mod tests {
                 }
             }
         });
-        (port, net)
+        (port, net, Peer { session, _socket: socket })
     }
 
     fn start(private: &str, peer: &str, port: u16) -> Arc<Tunnel> {
@@ -396,7 +416,7 @@ mod tests {
     async fn a_connection_crosses_the_tunnel_from_the_proxy_door() {
         let (client_private, client_public) = keypair();
         let (server_private, server_public) = keypair();
-        let (port, net) = server(&server_private, &client_public).await;
+        let (port, net, _session) = server(&server_private, &client_public).await;
         let mut far = net.listen(563);
         tokio::spawn(async move {
             let mut got = [0u8; 4];
@@ -424,5 +444,78 @@ mod tests {
         let wrong = crate::proxy::Endpoint::new(crate::proxy::Scheme::Socks5h, "127.0.0.1", port, Some("a"), Some("b"));
         let got = crate::proxy::dial(Some(&wrong.unwrap()), "10.9.0.1", 563).await;
         assert_eq!(got.err(), Some(crate::proxy::DialError::ProxyAuth));
+    }
+
+    async fn echo(tunnel: &Tunnel) -> Option<String> {
+        let mut stream = crate::proxy::dial(Some(tunnel.endpoint()), "10.9.0.1", 563).await.ok()?;
+        let mut name = String::new();
+        stream.read_to_string(&mut name).await.ok()?;
+        Some(name)
+    }
+
+    /// Every connection to port 563 is told `name`, so a client knows which server it reached.
+    fn answers(net: Arc<Net>, name: &'static str) {
+        for _ in 0..4 {
+            let mut far = net.listen(563);
+            tokio::spawn(async move {
+                far.write_all(name.as_bytes()).await.unwrap();
+                far.shutdown().await.unwrap();
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            });
+        }
+    }
+
+    /// Two real servers; the first stops answering mid-session, as a dead host does: no word of it.
+    /// Slow by nature: silence is only known to be silence after `SILENT`.
+    #[tokio::test]
+    async fn a_server_that_goes_silent_is_replaced_by_the_backup_at_the_same_door() {
+        let (client_private, client_public) = keypair();
+        let (first_private, first_public) = keypair();
+        let (second_private, second_public) = keypair();
+        let (first_port, first_net, first) = server(&first_private, &client_public).await;
+        let (second_port, second_net, _second) = server(&second_private, &client_public).await;
+        answers(first_net, "first");
+        answers(second_net, "second");
+        let secret = |peer: &str, port| VpnSecret {
+            kind: crate::proxy::Scheme::Wireguard,
+            config: conf(&client_private, peer, &format!("127.0.0.1:{port}")),
+            username: None,
+            password: None,
+        };
+        crate::vpn::set_backup(b"silent-main", Some((b"silent-spare", secret(&second_public, second_port))));
+        let tunnel = crate::vpn::saved(b"silent-main", &secret(&first_public, first_port)).unwrap();
+        assert_eq!(echo(&tunnel).await.as_deref(), Some("first"));
+
+        first.session.abort();
+        let died = Instant::now();
+        let took_over = loop {
+            if let Some(name) = echo(&tunnel).await {
+                break name;
+            }
+            assert!(died.elapsed() < SILENT * 2, "the backup never took over");
+        };
+        assert_eq!(took_over, "second");
+        assert!(died.elapsed() > SILENT / 2, "that was a refusal, not silence");
+        assert!(tunnel.on_backup());
+    }
+
+    /// A first server that was dead from the start: the backup answers within one dial.
+    #[tokio::test]
+    async fn a_first_connection_does_not_wait_for_a_dead_server() {
+        let (client_private, client_public) = keypair();
+        let (spare_private, spare_public) = keypair();
+        let (port, net, _session) = server(&spare_private, &client_public).await;
+        answers(net, "spare");
+        let nobody = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let secret = |port| VpnSecret {
+            kind: crate::proxy::Scheme::Wireguard,
+            config: conf(&client_private, &spare_public, &format!("127.0.0.1:{port}")),
+            username: None,
+            password: None,
+        };
+        crate::vpn::set_backup(b"dead-main", Some((b"dead-spare", secret(port))));
+        let tunnel = crate::vpn::saved(b"dead-main", &secret(nobody.local_addr().unwrap().port())).unwrap();
+        assert_eq!(echo(&tunnel).await.as_deref(), Some("spare"));
+        assert!(tunnel.on_backup(), "even before the first try has failed");
     }
 }

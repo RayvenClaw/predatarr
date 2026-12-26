@@ -9,6 +9,10 @@
 //! Fail closed. The only sockets here are the one to the VPN server and the loopback port: a tunnel
 //! that is down has no route anywhere else. DNS inside a tunnel goes to the tunnel's own servers,
 //! never to the host's.
+//!
+//! A saved VPN may name another as its backup. The door is where that happens: while the first does
+//! not answer, a new connection at its port goes into the backup's tunnel, so what uses the VPN sees
+//! no change. A backup's own backup is not followed, and with both down nothing gets out.
 
 pub mod openvpn;
 pub mod socks;
@@ -17,7 +21,7 @@ pub mod wireguard;
 
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -25,6 +29,7 @@ use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
 
 use self::stack::{Net, NetError, TcpConn};
@@ -43,6 +48,15 @@ const IDLE: Duration = Duration::from_secs(10 * 60);
 /// Waits between attempts while something still wants the tunnel.
 const RETRY_MIN: Duration = Duration::from_secs(5);
 const RETRY_MAX: Duration = Duration::from_secs(60);
+/// How long a first try may take before a VPN's backup is asked too: longer than a handshake needs,
+/// and short enough that the backup still comes up within a caller's own timeout.
+const HEAD_START: Duration = Duration::from_secs(4);
+/// A VPN that came back takes over from a working backup only after this long, so one that keeps
+/// dropping does not take every new connection with it.
+const SETTLE: Duration = Duration::from_secs(30);
+/// With a backup, a server that owes an answer for this long is gone. Long enough for WireGuard's
+/// keepalive (10 s) and two new handshakes (15 s, 20 s) to be tried first.
+pub(crate) const SILENT: Duration = Duration::from_secs(25);
 /// Packets queued between a session and the stack; past it, they are lost, as on any network.
 pub(crate) const QUEUE: usize = 1024;
 
@@ -186,10 +200,10 @@ impl Session {
         }
     }
 
-    async fn run(self, pipe: Pipe) -> VpnError {
+    async fn run(self, pipe: Pipe, backup: Backup) -> VpnError {
         match self {
-            Self::Wireguard(s) => s.run(pipe).await,
-            Self::Openvpn(s) => s.run(pipe).await,
+            Self::Wireguard(s) => s.run(pipe, backup).await,
+            Self::Openvpn(s) => s.run(pipe, backup).await,
         }
     }
 }
@@ -197,24 +211,74 @@ impl Session {
 #[derive(Clone)]
 enum Status {
     Idle,
-    Connecting,
-    Up(Arc<Net>),
+    /// `again`: the try before this one failed, or the session was lost.
+    Connecting {
+        again: bool,
+    },
+    Up {
+        net: Arc<Net>,
+        /// From when it is preferred to a backup that works.
+        settled: Instant,
+    },
     Failed(VpnError),
+}
+
+/// What a tunnel is sealed as, and so what names it in [`TUNNELS`].
+type Id = [u8; 32];
+
+/// The backup of a saved VPN, looked up each time: it can be chosen or dropped while a tunnel runs.
+#[derive(Clone, Copy)]
+pub struct Backup(Option<Id>);
+
+impl Backup {
+    /// For a VPN that is not saved, or that is to be used alone.
+    pub const NONE: Self = Self(None);
+
+    pub fn exists(self) -> bool {
+        self.0.is_some_and(|id| registry().backups.contains_key(&id))
+    }
+
+    /// Its tunnel, started if it was not.
+    fn tunnel(self) -> Option<Arc<Tunnel>> {
+        let mut registry = registry();
+        let (id, secret) = registry.backups.get(&self.0?)?;
+        let (id, secret) = (*id, Arc::clone(secret));
+        registry.tunnel(id, &secret)
+    }
 }
 
 /// One VPN: its loopback port, and a session that comes up when something wants it and closes when
 /// nothing has for a while. The port stays the same, so clients built on it stay valid.
 pub struct Tunnel {
     endpoint: Endpoint,
-    status: watch::Receiver<Status>,
-    used: Arc<Used>,
+    gate: Gate,
     tasks: [AbortHandle; 2],
+}
+
+/// A way into a tunnel that leads nowhere else, its backup included. It closes when dropped.
+pub struct Alone {
+    endpoint: Endpoint,
+    task: AbortHandle,
+}
+
+impl Alone {
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 #[derive(Default)]
 struct Used {
     last: AtomicU64,
     wanted: Notify,
+    /// The last connection went through the backup.
+    detour: AtomicBool,
 }
 
 impl Used {
@@ -231,24 +295,15 @@ impl Used {
 impl Tunnel {
     /// Bind the port and start waiting for the first connection. Needs the runtime.
     pub fn start(config: Config) -> Result<Arc<Self>, VpnError> {
-        let bound = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|_| VpnError::Local)?;
-        bound.set_nonblocking(true).map_err(|_| VpnError::Local)?;
-        let port = bound.local_addr().map_err(|_| VpnError::Local)?.port();
-        let listener = tokio::net::TcpListener::from_std(bound).map_err(|_| VpnError::Local)?;
+        Self::start_with(config, Backup::NONE)
+    }
 
-        // A local program that finds the port still needs these to use the tunnel.
-        let user = SecretString::from(random_token());
-        let pass = SecretString::from(random_token());
-        let endpoint =
-            Endpoint::new(Scheme::Socks5h, "127.0.0.1", port, Some(user.expose_secret()), Some(pass.expose_secret()))
-                .map_err(|_| VpnError::Local)?;
-
-        let (tx, rx) = watch::channel(Status::Idle);
-        let used = Arc::new(Used::default());
-        let supervise = tokio::spawn(supervise(config, tx, Arc::clone(&used)));
-        let gate = Gate { status: rx.clone(), used: Arc::clone(&used) };
-        let serve = tokio::spawn(socks::serve(listener, user, pass, gate));
-        Ok(Arc::new(Self { endpoint, status: rx, used, tasks: [supervise.abort_handle(), serve.abort_handle()] }))
+    fn start_with(config: Config, backup: Backup) -> Result<Arc<Self>, VpnError> {
+        let (tx, status) = watch::channel(Status::Idle);
+        let gate = Gate { status, used: Arc::default(), backup };
+        let (endpoint, serve) = door(gate.clone())?;
+        let supervise = tokio::spawn(supervise(config, tx, Arc::clone(&gate.used), backup));
+        Ok(Arc::new(Self { endpoint, gate, tasks: [supervise.abort_handle(), serve] }))
     }
 
     /// The `socks5h` proxy this tunnel is to everything that uses it.
@@ -256,11 +311,43 @@ impl Tunnel {
         &self.endpoint
     }
 
-    /// Wait for the tunnel to come up: nothing, or why it did not.
-    pub async fn wait_up(&self) -> Result<(), VpnError> {
-        let gate = Gate { status: self.status.clone(), used: Arc::clone(&self.used) };
-        gate.net().await.map(|_| ())
+    /// Another door into this tunnel, for a test of it and not of its backup.
+    pub fn alone(&self) -> Result<Alone, VpnError> {
+        let (endpoint, task) = door(Gate { backup: Backup::NONE, ..self.gate.clone() })?;
+        Ok(Alone { endpoint, task })
     }
+
+    /// Wait for the tunnel itself to come up: nothing, or why it did not.
+    pub async fn wait_up(&self) -> Result<(), VpnError> {
+        self.gate.net().await.map(|_| ())
+    }
+
+    /// Whether what goes through this VPN takes its backup now.
+    pub fn on_backup(&self) -> bool {
+        let away = match &*self.gate.status.borrow() {
+            Status::Idle => false,
+            Status::Connecting { .. } | Status::Failed(_) => true,
+            Status::Up { settled, .. } => Instant::now() < *settled,
+        };
+        away && self.gate.used.detour.load(Ordering::Relaxed) && self.gate.backup.exists()
+    }
+}
+
+/// A SOCKS port on loopback that leads through `gate`.
+fn door(gate: Gate) -> Result<(Endpoint, AbortHandle), VpnError> {
+    let bound = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|_| VpnError::Local)?;
+    bound.set_nonblocking(true).map_err(|_| VpnError::Local)?;
+    let port = bound.local_addr().map_err(|_| VpnError::Local)?.port();
+    let listener = tokio::net::TcpListener::from_std(bound).map_err(|_| VpnError::Local)?;
+
+    // A local program that finds the port still needs these to use the tunnel.
+    let user = SecretString::from(random_token());
+    let pass = SecretString::from(random_token());
+    let endpoint =
+        Endpoint::new(Scheme::Socks5h, "127.0.0.1", port, Some(user.expose_secret()), Some(pass.expose_secret()))
+            .map_err(|_| VpnError::Local)?;
+    let serve = tokio::spawn(socks::serve(listener, user, pass, gate));
+    Ok((endpoint, serve.abort_handle()))
 }
 
 impl Drop for Tunnel {
@@ -276,9 +363,68 @@ impl Drop for Tunnel {
 pub struct Gate {
     status: watch::Receiver<Status>,
     used: Arc<Used>,
+    backup: Backup,
 }
 
 impl Gate {
+    /// The network a new connection goes into: this VPN's, or its backup's while this one does not
+    /// answer. This one is wanted either way, so it is tried again all the while.
+    async fn route(&self) -> Result<Arc<Net>, VpnError> {
+        let Some(backup) = self.backup.tunnel() else { return self.net().await };
+        self.used.touch();
+        let seen = self.status.borrow().clone();
+        match seen {
+            Status::Up { net, settled } if Instant::now() >= settled || !backup.gate.is_up() => {
+                return Ok(self.took(net, false));
+            }
+            Status::Idle | Status::Connecting { again: false } => {
+                let mut status = self.status.clone();
+                let answered = status.wait_for(|s| matches!(s, Status::Up { .. } | Status::Failed(_)));
+                if let Ok(Ok(seen)) = tokio::time::timeout(HEAD_START, answered).await
+                    && let Status::Up { net, .. } = &*seen
+                {
+                    return Ok(self.took(Arc::clone(net), false));
+                }
+            }
+            _ => {}
+        }
+        // One that has yet to settle is not waited for; it still serves if the backup fails.
+        let mut status = self.status.clone();
+        let returned = async {
+            match status.wait_for(|s| matches!(s, Status::Up { settled, .. } if Instant::now() >= *settled)).await {
+                Ok(seen) => match &*seen {
+                    Status::Up { net, .. } => Some(Arc::clone(net)),
+                    _ => None,
+                },
+                Err(_) => None,
+            }
+        };
+        tokio::select! {
+            Some(net) = returned => return Ok(self.took(net, false)),
+            other = backup.gate.net() => if let Ok(net) = other {
+                return Ok(self.took(net, true));
+            }
+        }
+        self.net().await.map(|net| self.took(net, false))
+    }
+
+    /// Remember which way a connection went, and log a change.
+    fn took(&self, net: Arc<Net>, detour: bool) -> Arc<Net> {
+        if self.used.detour.swap(detour, Ordering::Relaxed) != detour {
+            if detour {
+                tracing::warn!("a VPN does not answer: its backup takes over");
+            } else {
+                tracing::info!("a VPN answers again: new connections leave its backup");
+            }
+        }
+        net
+    }
+
+    fn is_up(&self) -> bool {
+        matches!(*self.status.borrow(), Status::Up { .. })
+    }
+
+    /// This VPN's own network, once it is up.
     async fn net(&self) -> Result<Arc<Net>, VpnError> {
         self.used.touch();
         let mut status = self.status.clone();
@@ -286,17 +432,17 @@ impl Gate {
             // A try is due; a caller should see that one, not the last one's result.
             let _ = tokio::time::timeout(Duration::from_millis(200), status.changed()).await;
         }
-        let wait = status.wait_for(|s| matches!(s, Status::Up(_) | Status::Failed(_)));
+        let wait = status.wait_for(|s| matches!(s, Status::Up { .. } | Status::Failed(_)));
         let seen = tokio::time::timeout(UP_TIMEOUT, wait).await.map_err(|_| VpnError::Unreachable)?;
         match &*seen.map_err(|_| VpnError::Local)? {
-            Status::Up(net) => Ok(Arc::clone(net)),
+            Status::Up { net, .. } => Ok(Arc::clone(net)),
             Status::Failed(e) => Err(*e),
-            Status::Idle | Status::Connecting => Err(VpnError::Local),
+            Status::Idle | Status::Connecting { .. } => Err(VpnError::Local),
         }
     }
 
     pub async fn connect(&self, host: &str, port: u16) -> Result<TcpConn, ConnectFailed> {
-        let net = self.net().await.map_err(ConnectFailed::Tunnel)?;
+        let net = self.route().await.map_err(ConnectFailed::Tunnel)?;
         net.connect(host, port).await.map_err(ConnectFailed::Net)
     }
 }
@@ -306,19 +452,22 @@ pub enum ConnectFailed {
     Net(NetError),
 }
 
-async fn supervise(config: Config, status: watch::Sender<Status>, used: Arc<Used>) {
+async fn supervise(config: Config, status: watch::Sender<Status>, used: Arc<Used>, backup: Backup) {
     let mut wait = RETRY_MIN;
+    let mut again = false;
     loop {
         if used.idle_for() >= IDLE || used.last.load(Ordering::Relaxed) == 0 {
             status.send_replace(Status::Idle);
             used.wanted.notified().await;
+            again = false;
         }
-        status.send_replace(Status::Connecting);
+        status.send_replace(Status::Connecting { again });
         let (session, params) = match Session::open(&config).await {
             Ok(opened) => opened,
             Err(e) => {
                 tracing::warn!(error = %e, "a VPN did not connect");
                 status.send_replace(Status::Failed(e));
+                again = true;
                 tokio::time::sleep(wait).await;
                 wait = wait.saturating_mul(2).min(RETRY_MAX);
                 continue;
@@ -326,13 +475,14 @@ async fn supervise(config: Config, status: watch::Sender<Status>, used: Arc<Used
         };
         wait = RETRY_MIN;
         tracing::info!("a VPN connected");
+        let settled = if again { Instant::now().checked_add(SETTLE) } else { None }.unwrap_or_else(Instant::now);
 
         let (to_stack, from_session) = mpsc::channel(QUEUE);
         let (to_session, from_stack) = mpsc::channel(QUEUE);
         let net = Net::new(&params);
-        status.send_replace(Status::Up(Arc::clone(&net)));
+        status.send_replace(Status::Up { net: Arc::clone(&net), settled });
         let ended = tokio::select! {
-            e = session.run(Pipe { to_stack, from_stack }) => Some(e),
+            e = session.run(Pipe { to_stack, from_stack }, backup) => Some(e),
             () = Arc::clone(&net).run(from_session, to_session) => Some(VpnError::Local),
             () = closes_when_idle(&net, &used) => None,
         };
@@ -342,10 +492,12 @@ async fn supervise(config: Config, status: watch::Sender<Status>, used: Arc<Used
             Some(e) => {
                 tracing::warn!(error = %e, "a VPN went down");
                 status.send_replace(Status::Failed(e));
+                again = true;
                 tokio::time::sleep(RETRY_MIN).await;
             }
             None => {
                 tracing::info!("a VPN closed: nothing used it");
+                again = false;
             }
         }
     }
@@ -362,29 +514,61 @@ async fn closes_when_idle(net: &Net, used: &Used) {
     }
 }
 
-/// Running tunnels by what is sealed, so a changed config can never reach one started from the old.
-static TUNNELS: LazyLock<Mutex<HashMap<[u8; 32], Arc<Tunnel>>>> = LazyLock::new(Mutex::default);
+/// Running tunnels by what is sealed, so a changed config can never reach one started from the old,
+/// and the backup of each saved VPN that has one.
+#[derive(Default)]
+struct Registry {
+    running: HashMap<Id, Arc<Tunnel>>,
+    backups: HashMap<Id, (Id, Arc<VpnSecret>)>,
+}
 
-fn tunnels() -> std::sync::MutexGuard<'static, HashMap<[u8; 32], Arc<Tunnel>>> {
+impl Registry {
+    fn tunnel(&mut self, id: Id, secret: &VpnSecret) -> Option<Arc<Tunnel>> {
+        if let Some(tunnel) = self.running.get(&id) {
+            return Some(Arc::clone(tunnel));
+        }
+        let config =
+            secret.parse().map_err(|e| tracing::error!(error = e, "a saved VPN config cannot be used")).ok()?;
+        let tunnel = Tunnel::start_with(config, Backup(Some(id))).ok()?;
+        self.running.insert(id, Arc::clone(&tunnel));
+        Some(tunnel)
+    }
+}
+
+static TUNNELS: LazyLock<Mutex<Registry>> = LazyLock::new(Mutex::default);
+
+fn registry() -> std::sync::MutexGuard<'static, Registry> {
     TUNNELS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The tunnel of a saved VPN. `None`: its config cannot be used, and neither can what names it.
 pub fn saved(sealed: &[u8], secret: &VpnSecret) -> Option<Arc<Tunnel>> {
-    let id = sha256(sealed);
-    let mut running = tunnels();
-    if let Some(tunnel) = running.get(&id) {
-        return Some(Arc::clone(tunnel));
-    }
-    let config = secret.parse().map_err(|e| tracing::error!(error = e, "a saved VPN config cannot be used")).ok()?;
-    let tunnel = Tunnel::start(config).ok()?;
-    running.insert(id, Arc::clone(&tunnel));
-    Some(tunnel)
+    registry().tunnel(sha256(sealed), secret)
 }
 
-/// End the tunnel of a VPN that was changed or deleted. Clients still on its port fail.
+/// Whether the traffic of a saved VPN takes its backup now. Starts nothing.
+pub fn on_backup(sealed: &[u8]) -> bool {
+    let tunnel = registry().running.get(&sha256(sealed)).map(Arc::clone);
+    tunnel.is_some_and(|t| t.on_backup())
+}
+
+/// Give a saved VPN its backup, sealed and open, or take it away. New connections follow at once.
+pub fn set_backup(sealed: &[u8], backup: Option<(&[u8], VpnSecret)>) {
+    let id = sha256(sealed);
+    let mut registry = registry();
+    match backup {
+        Some((sealed, secret)) => registry.backups.insert(id, (sha256(sealed), Arc::new(secret))),
+        None => registry.backups.remove(&id),
+    };
+}
+
+/// End the tunnel of a VPN that was changed or deleted. Clients still on its port fail, and it is
+/// no VPN's backup any more.
 pub fn forget(sealed: &[u8]) {
-    tunnels().remove(&sha256(sealed));
+    let id = sha256(sealed);
+    let mut registry = registry();
+    registry.running.remove(&id);
+    registry.backups.retain(|main, (backup, _)| *main != id && *backup != id);
 }
 
 /// Open what proxy `id` has sealed, when that is a VPN.
@@ -434,5 +618,83 @@ mod tests {
         let got = crate::proxy::dial(Some(tunnel.endpoint()), "127.0.0.1", port).await;
         assert!(got.is_err());
         assert!(tokio::time::timeout(Duration::from_millis(50), far.accept()).await.is_err(), "went direct");
+    }
+
+    fn net() -> Arc<Net> {
+        Net::new(&Params { addresses: vec!["10.0.0.2/32".parse().unwrap()], allowed: vec![], dns: vec![], mtu: 1400 })
+    }
+
+    fn up(net: &Arc<Net>, settles_in: Duration) -> Status {
+        Status::Up { net: Arc::clone(net), settled: Instant::now() + settles_in }
+    }
+
+    /// A saved VPN whose session the test plays.
+    fn played(seal: &[u8], status: Status) -> (Arc<Tunnel>, watch::Sender<Status>) {
+        let (tx, status) = watch::channel(status);
+        let gate = Gate { status, used: Arc::default(), backup: Backup(Some(sha256(seal))) };
+        let (endpoint, serve) = door(gate.clone()).unwrap();
+        let tunnel = Arc::new(Tunnel { endpoint, gate, tasks: [serve.clone(), serve] });
+        registry().running.insert(sha256(seal), Arc::clone(&tunnel));
+        (tunnel, tx)
+    }
+
+    fn secret() -> VpnSecret {
+        VpnSecret { kind: Scheme::Wireguard, config: WG.into(), username: None, password: None }
+    }
+
+    #[tokio::test]
+    async fn the_backup_serves_while_the_first_does_not_answer_and_gives_way_once_it_has_settled() {
+        let (first, second) = (net(), net());
+        let (main, status) = played(b"settle-main", up(&first, Duration::ZERO));
+        let (_spare, spare) = played(b"settle-spare", up(&second, Duration::ZERO));
+        set_backup(b"settle-main", Some((b"settle-spare", secret())));
+        let takes = async || main.gate.route().await.unwrap();
+
+        assert!(Arc::ptr_eq(&takes().await, &first));
+        assert!(!main.on_backup());
+        status.send_replace(Status::Failed(VpnError::Lost));
+        assert!(Arc::ptr_eq(&takes().await, &second));
+        assert!(main.on_backup() && on_backup(b"settle-main"));
+        // A try after a failure is not waited for.
+        status.send_replace(Status::Connecting { again: true });
+        let started = Instant::now();
+        assert!(Arc::ptr_eq(&takes().await, &second));
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        // Back, but it may drop again: only a backup that fails sends traffic to it now.
+        status.send_replace(up(&first, SETTLE));
+        assert!(Arc::ptr_eq(&takes().await, &second));
+        spare.send_replace(Status::Failed(VpnError::Lost));
+        assert!(Arc::ptr_eq(&takes().await, &first));
+        spare.send_replace(up(&second, Duration::ZERO));
+        status.send_replace(up(&first, Duration::ZERO));
+        assert!(Arc::ptr_eq(&takes().await, &first));
+        assert!(!main.on_backup());
+    }
+
+    #[tokio::test]
+    async fn both_down_is_down_and_a_backups_backup_is_not_asked() {
+        let (main, _s1) = played(b"chain-main", Status::Failed(VpnError::Unreachable));
+        let (_b, _s2) = played(b"chain-spare", Status::Failed(VpnError::Auth));
+        let (_c, _s3) = played(b"chain-third", up(&net(), Duration::ZERO));
+        set_backup(b"chain-main", Some((b"chain-spare", secret())));
+        set_backup(b"chain-spare", Some((b"chain-third", secret())));
+        assert_eq!(main.gate.route().await.err(), Some(VpnError::Unreachable));
+    }
+
+    #[tokio::test]
+    async fn a_backup_taken_away_or_forgotten_is_not_used() {
+        let (main, _s1) = played(b"gone-main", Status::Failed(VpnError::Unreachable));
+        let (_b, _s2) = played(b"gone-spare", up(&net(), Duration::ZERO));
+        set_backup(b"gone-main", Some((b"gone-spare", secret())));
+        assert!(main.gate.route().await.is_ok());
+        assert!(main.wait_up().await.is_err(), "a test asks the VPN itself");
+        set_backup(b"gone-main", None);
+        assert!(main.gate.route().await.is_err());
+        assert!(!main.on_backup());
+        set_backup(b"gone-main", Some((b"gone-spare", secret())));
+        forget(b"gone-spare");
+        assert!(!main.gate.backup.exists());
+        assert!(main.gate.route().await.is_err());
     }
 }

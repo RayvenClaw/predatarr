@@ -502,6 +502,27 @@ pub async fn probe(
     Ok(Probe { exit_ip, latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX) })
 }
 
+/// Tell the running tunnels which saved VPN backs which (`backup_id`), at start and after every
+/// change. `gone` is a VPN that was changed or deleted: its tunnel ends first.
+pub async fn link_backups(pool: &sqlx::SqlitePool, key: &SecretKey, gone: Option<&[u8]>) -> Result<(), sqlx::Error> {
+    // One at a time: a slower run must not put back what a later change took away.
+    static LINKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = LINKING.lock().await;
+    if let Some(gone) = gone {
+        crate::vpn::forget(gone);
+    }
+    let rows = db::list(pool).await?;
+    for row in &rows {
+        let backup = rows.iter().find(|b| Some(b.id) == row.backup_id);
+        let backup = backup.and_then(|b| match read(key, b.id, &b.url_enc) {
+            Some(Saved::Vpn(secret)) => Some((b.url_enc.as_slice(), secret)),
+            _ => None,
+        });
+        crate::vpn::set_backup(&row.url_enc, backup);
+    }
+    Ok(())
+}
+
 /// Turn each indexer's old sealed proxy URL into a saved proxy, once, at start. Indexers with the
 /// same address share one. One that cannot be read stays as it is, and its indexer stays unusable.
 pub async fn adopt_legacy(pool: &sqlx::SqlitePool, key: &SecretKey, now: i64) -> Result<(), sqlx::Error> {
@@ -525,8 +546,15 @@ pub async fn adopt_legacy(pool: &sqlx::SqlitePool, key: &SecretKey, now: i64) ->
         let proxy = match found {
             Some(proxy) => proxy,
             None => {
-                db::insert(pool, &legacy_name(id, &name), &endpoint.summary(), |new| seal(key, new, &endpoint), now)
-                    .await?
+                db::insert(
+                    pool,
+                    &legacy_name(id, &name),
+                    &endpoint.summary(),
+                    None,
+                    |new| seal(key, new, &endpoint),
+                    now,
+                )
+                .await?
             }
         };
         db::adopt(pool, id, proxy).await?;

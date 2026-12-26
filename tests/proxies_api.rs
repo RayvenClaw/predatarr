@@ -552,3 +552,93 @@ async fn a_rename_keeps_the_proxy_its_tunnel_and_its_last_test() {
     assert_eq!(r.body["last_test_ok"], json!(null));
     assert_ne!(sealed_of(&app).await, before);
 }
+
+async fn add_vpn(app: &TestApp, cookie: &str, name: &str, backup: serde_json::Value) -> i64 {
+    let config = wg_conf(&format!("{name}.example:51820"));
+    let body = json!({ "name": name, "scheme": "wireguard", "config": config, "backup_id": backup });
+    let made = app.send(post("/api/v1/proxies", body).cookie(cookie)).await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.raw);
+    assert_eq!(made.body["backup_id"], backup);
+    made.body["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn a_vpn_names_another_vpn_as_its_backup() {
+    let (app, cookie) = signed_in().await;
+    let spare = add_vpn(&app, &cookie, "spare", json!(null)).await;
+    let main = add_vpn(&app, &cookie, "main", json!(spare)).await;
+    let plain = app.add_proxy(&cookie, "plain", "socks5h://proxy.lan:1080").await;
+    let row = async |id: i64| {
+        let list = app.send(get("/api/v1/proxies").cookie(&cookie)).await.body;
+        list.as_array().unwrap().iter().find(|r| r["id"] == json!(id)).unwrap().clone()
+    };
+    let put = async |id: i64, body: serde_json::Value| {
+        app.send(req(Method::PUT, &format!("/api/v1/proxies/{id}")).body(body.to_string()).cookie(&cookie)).await
+    };
+    assert_eq!(row(spare).await["backup_for"], json!(1));
+    assert_eq!(row(main).await["on_backup"], json!(false));
+
+    // What backs another cannot go away, nor stop being a VPN.
+    let r = app.send(req(Method::DELETE, &format!("/api/v1/proxies/{spare}")).cookie(&cookie)).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_in_use"));
+    let r = put(spare, form("spare")).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_in_use"), "{}", r.raw);
+
+    let edit = |backup: serde_json::Value| json!({ "name": "main", "scheme": "wireguard", "backup_id": backup });
+    for bad in [json!(main), json!(plain), json!(9999)] {
+        let r = put(main, edit(bad.clone())).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}: {}", r.raw);
+    }
+    let mut proxy_with_backup = form("plain");
+    proxy_with_backup["backup_id"] = json!(spare);
+    assert_eq!(put(plain, proxy_with_backup).await.status, StatusCode::BAD_REQUEST);
+
+    // Left out, the choice stays; null ends it. Each may back the other.
+    let r = put(main, json!({ "name": "renamed", "scheme": "wireguard" })).await;
+    assert_eq!((r.status, &r.body["backup_id"]), (StatusCode::OK, &json!(spare)), "{}", r.raw);
+    let r = put(spare, json!({ "name": "spare", "scheme": "wireguard", "backup_id": main })).await;
+    assert_eq!((r.status, &r.body["backup_id"]), (StatusCode::OK, &json!(main)), "{}", r.raw);
+    let r = put(main, edit(json!(null))).await;
+    assert_eq!(r.body["backup_id"], json!(null), "{}", r.raw);
+    let r = app.send(req(Method::DELETE, &format!("/api/v1/proxies/{spare}")).cookie(&cookie)).await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT, "{}", r.raw);
+}
+
+/// A backup sees the traffic too, so it is chosen and changed under the same rule as the proxy itself.
+#[tokio::test]
+async fn a_backup_does_not_get_around_the_rule_for_plain_keys() {
+    let (app, cookie) = signed_in().await;
+    let spare = add_vpn(&app, &cookie, "spare", json!(null)).await;
+    let main = add_vpn(&app, &cookie, "main", json!(null)).await;
+    let indexer =
+        json!({ "name": "plain", "protocol": "usenet", "base_url": "https://indexer.example/", "api_key": "k" });
+    let made = app.send(post("/api/v1/indexers", indexer).cookie(&cookie)).await;
+    let plain = async |on: bool| {
+        sqlx::query("UPDATE indexer SET proxy_id = ?, allow_http = ? WHERE id = ?")
+            .bind(main)
+            .bind(on)
+            .bind(made.body["id"].as_i64().unwrap())
+            .execute(&app.state.db)
+            .await
+            .unwrap();
+    };
+    let put = async |id: i64, body: serde_json::Value| {
+        app.send(req(Method::PUT, &format!("/api/v1/proxies/{id}")).body(body.to_string()).cookie(&cookie)).await
+    };
+    let choose = json!({ "name": "main", "scheme": "wireguard", "backup_id": spare });
+    plain(true).await;
+    let r = put(main, choose.clone()).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_carries_plain_key"), "{}", r.raw);
+    plain(false).await;
+    let r = put(main, choose.clone()).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+
+    plain(true).await;
+    let moved = json!({ "name": "spare", "scheme": "wireguard", "config": wg_conf("elsewhere.example:51820") });
+    let r = put(spare, moved).await;
+    assert_eq!((r.status, r.code()), (StatusCode::CONFLICT, "proxy_carries_plain_key"), "{}", r.raw);
+    // The same choice again, or none, shows the key to no one new.
+    assert_eq!(put(main, choose).await.status, StatusCode::OK);
+    let r = put(main, json!({ "name": "main", "scheme": "wireguard", "backup_id": null })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
+}

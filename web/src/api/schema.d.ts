@@ -10824,6 +10824,12 @@ export interface components {
             throttled: number;
         };
         ProxyIn: {
+            /**
+             * Format: int64
+             * @description For a VPN: another saved VPN that takes over while this one does not answer. Omit to keep the
+             *     stored choice; `null` for none.
+             */
+            backup_id?: number | null;
             /** @description Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one. */
             config?: string | null;
             /** @description Needed for every type but a VPN, whose config names its server. */
@@ -10858,6 +10864,16 @@ export interface components {
             rotated_at?: number | null;
         };
         ProxyOut: {
+            /**
+             * Format: int64
+             * @description How many VPNs this one is the backup of.
+             */
+            backup_for: number;
+            /**
+             * Format: int64
+             * @description The saved VPN that takes over while this one does not answer.
+             */
+            backup_id?: number | null;
             /** Format: int64 */
             created_at: number;
             /**
@@ -10885,6 +10901,8 @@ export interface components {
              * @description How many notification channels go through it.
              */
             notify_channels: number;
+            /** @description This VPN does not answer, and what goes through it takes its backup now. */
+            on_backup: boolean;
             /** Format: int64 */
             port: number;
             scheme: components["schemas"]["Scheme"];
