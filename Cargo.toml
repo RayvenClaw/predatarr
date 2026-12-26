@@ -125,7 +125,6 @@ fancy-regex = "0.20"
 zeroize = "1.9"
 aes = { version = "0.9.3", features = ["zeroize"] }
 cipher = "0.5.2"
-qrcode = { version = "0.15.0", default-features = false }
 base64 = "0.23"
 boringtun = { version = "0.7", default-features = false }
 smoltcp = { version = "0.14", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "proto-ipv6", "proto-dns", "socket-tcp", "socket-udp", "socket-dns", "async", "assembler-max-segment-count-32", "dns-max-server-count-4", "dns-max-result-count-8"] }
@@ -144,6 +143,8 @@ hmac = "0.13.0"
 md-5 = "0.11"
 sha1 = "0.11.0"
 chacha20poly1305 = "0.11"
+# The oracle for src/qr.rs.
+qrcode = { version = "0.15.0", default-features = false }
 # What wrote the keys of installs from before aws-lc-rs (src/x509.rs reads them).
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
 proptest = { version = "1", default-features = false, features = ["std"] }

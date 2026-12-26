@@ -705,6 +705,7 @@ back; the *arr's own automatic search stays the only thing that grabs.
 | Serialization | `serde`, `serde_json` |
 | OpenAPI | `utoipa`; the frontend's types are generated from it |
 | Crypto | `argon2` (argon2id), `aws-lc-rs` (TLS, digests, certificates, passkeys, and the ChaCha20-Poly1305 under our XChaCha20, `src/xchacha.rs`), `subtle` |
+| QR code | our own encoder (`src/qr.rs`) for the two-factor setup link; its tests compare it with the `qrcode` crate |
 | Logs | `tracing` with our own subscriber (`src/logger.rs`: JSON lines) + in-memory ring buffer (10 000 entries) for the UI |
 
 ### 7.2 Layout
