@@ -31,6 +31,8 @@ All notable changes are listed here, newest first. The format follows
 - A search for an episode by the show's title names the episode to an indexer without TV search, which
   answered with the newest episodes of the show; also in the manual search. A daily show is searched by its
   date there ([spec §5.6](docs/specs/indexer-proxy.md)).
+- An indexer that offers its searches without listing what they take, as Newznab's documentation shows it, is
+  searched; only its feed was read.
 - Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25

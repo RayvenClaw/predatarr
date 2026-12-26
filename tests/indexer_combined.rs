@@ -18,6 +18,11 @@ const TEXT_CAPS: &str = r#"<?xml version="1.0"?><caps><server title="text"/><lim
 <searching><search available="yes" supportedParams="q"/><movie-search available="yes" supportedParams="q"/></searching>
 <categories><category id="2000" name="Movies"><subcat id="2045" name="Movies/UHD"/></category></categories></caps>"#;
 
+/// Caps as Newznab's own documentation shows them: functions, and no list of what they take.
+const BARE_CAPS: &str = r#"<?xml version="1.0"?><caps><server title="bare"/><limits max="100" default="100"/>
+<searching><search available="yes"/><tv-search available="yes"/><movie-search available="yes"/></searching>
+<categories><category id="2000" name="Movies"/></categories></caps>"#;
+
 struct Two {
     s: Setup,
     second: i64,
@@ -133,6 +138,20 @@ async fn a_title_search_for_an_episode_names_it_to_an_indexer_without_tv_search(
     let some = |v: [&str; 4]| v.map(|v| (!v.is_empty()).then(|| v.to_owned()));
     assert_eq!(asked(first), some(["tvsearch", "mudlarks", "2", "7"]));
     assert_eq!(asked(&received(&t.upstream2).await[0]), some(["search", "mudlarks S02E07", "", ""]));
+}
+
+#[tokio::test]
+async fn an_indexer_that_lists_no_parameters_is_asked_as_the_arrs_would_ask_it() {
+    let t = two(Some(BARE_CAPS), json!({})).await;
+    t.api(SEARCH).await;
+    let got = received(&t.upstream2).await;
+    assert_eq!(got.len(), 1, "it was never searched at all");
+    assert_eq!((param(&got[0], "imdbid"), param(&got[0], "tmdbid")), (Some("0133093"), None));
+    // Its own entry says what it takes, so the *arr searches it there as well.
+    let own = t.s.app.send(get(&format!("/torznab/{}/{}/api?t=caps&apikey={}", t.s.instance, t.second, t.s.proxy_key)));
+    let caps = own.await.raw;
+    assert!(caps.contains(r#"<tv-search available="yes" supportedParams="q,rid,season,ep"/>"#), "{caps}");
+    assert!(caps.contains(r#"<movie-search available="yes" supportedParams="q,imdbid"/>"#), "{caps}");
 }
 
 #[tokio::test]

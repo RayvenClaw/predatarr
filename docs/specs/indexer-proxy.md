@@ -147,7 +147,10 @@ categories it was not given. Modes the upstream's caps do not list are refused w
 
 `t=caps` is served from the cached upstream caps, **re-emitted** with: the link's categories only,
 only the search modes and parameters the upstream really supports, `limits` clamped to our caps,
-no upstream-specific `server` details. An unreachable upstream with no cached caps answers the last
+no upstream-specific `server` details. A function the upstream offers without listing what it takes
+(`<tv-search available="yes"/>`, as Newznab's own documentation shows it) takes what Radarr and Sonarr
+assume then: `q` for `search`, `q,rid,season,ep` for `tv-search`, `q,imdbid` for `movie-search` (probed
+with Radarr 7.0.3 and Sonarr 4.0.20). An unreachable upstream with no cached caps answers the last
 caps it gave (`indexer.caps_json`) or, for an indexer never reached, plain text search (`q`; `season`,
 `ep` for TV) in the link's categories, never an error (§5.5).
 
