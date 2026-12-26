@@ -2,8 +2,9 @@
 # Probes real Radarr/Sonarr for docs/specs/release-filter.md §13 P12 and P17: does a first release
 # replace a file that is a PROPER, does a PROPER replace a file that meets the cutoff, and what does
 # "Propers and Repacks" change? A library with one PROPER and one first-release file each (media.sh), a
-# Newznab mock with first releases, PROPERs and REPACKs (mock.mjs), and the *arr's own interactive search read back with its rejections (probe.mjs). Everything runs in
-# containers; the *arr also get an egress network for the TMDB/TVDB lookup of the two titles.
+# Newznab mock with first releases, PROPERs and REPACKs (mock.mjs), and the *arr's own
+# interactive search read back with its rejections (probe.mjs). Everything runs in containers; the *arr
+# also get an egress network for the TMDB/TVDB lookup of the titles.
 # Needs: docker, and the web dev image for node (`docker compose build web`).
 #
 #   sh docs/specs/release-filter-probe/revision/probe.sh | tee docs/specs/release-filter-probe/revision/probe-output.txt
