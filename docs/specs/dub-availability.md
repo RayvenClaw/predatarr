@@ -52,6 +52,21 @@ Two things the measurement overturned:
 A *scope* is one season of a series, or the whole title (`season = -1`: a movie, or a search or
 release that names no season, as Sonarr's anime searches do: `t=tvsearch&q=04&tvdbid=…`).
 
+**Scene numbers (2026-12-26).** The season a search or a release names is the scene's where the series has
+scene numbers, or an alternate title's own (release-filter §13 P18). Until then it was taken for the
+library's: a search for the scene's season 2, which may be the end of Sonarr's season 1, counted against
+Sonarr's season 2 and could take it out of the hunt, and a German release of a scene season Sonarr does not
+have counted for nothing. Now both are turned into the library's seasons with `item.search_numbers`
+(release-filter §3.1), narrowed by the episode when one is named:
+
+- a language **seen** counts for every library season the numbers may mean: too many only cost searches;
+- a **search** counts only for the seasons it surely asked about, so not for one Sonarr may have asked for
+  by another number (an alternate title's), unless it can mean no other.
+
+The publication times that reset an item's empty searches (SPEC §5.4) go by the same numbers. Migration
+`0142` forgets what was stored for such series, and a trigger forgets their searches and refusals when the
+numbers change. A person's marks stay.
+
 | Evidence | Says | Where it comes from |
 |---|---|---|
 | A file has the track | The language exists for this season | `item.audio_langs`, read at evaluation |
@@ -217,6 +232,10 @@ The Library's title page shows it, and the item drawer gives the blocked reason.
 - **Parts of a season.** The season is the smallest scope: one German episode keeps a whole season
   hunted, and three episode searches that miss can block a season whose other episodes exist. A
   season search has no such problem, and the hunt prefers one where many episodes are wanted.
+- **A season the scene splits** (Sonarr's 1 is the scene's 1 and 2) is still one scope: searches for either
+  half count for all of it.
+- **An alternate title with a season number of its own** (`Show Next` S01 is Sonarr's season 2) makes S01
+  ambiguous, so a dub of season 1 also keeps season 2 in the hunt.
 - **What your indexers carry is what counts.** A dub that exists elsewhere reads as none found.
   That is correct for the hunt, and is why the wording says "found"; the title page can mark it.
 - **Interactive searches in the *arr** look like hunts to the proxy and count the same. They
