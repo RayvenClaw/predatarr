@@ -8,6 +8,11 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- The release filter removes releases whose size Radarr or Sonarr would refuse (their limits per quality and
+  minute, and their largest size) and those a release profile refuses by its required or ignored words. The
+  report counts both, and the tester shows the sizes taken and what each release profile says. They apply to
+  every instance whose filter already runs, from its next library sync
+  ([spec §4.4, §4.5](docs/specs/release-filter.md)).
 - The release filter can judge an RSS release that surely names one library item by that item's profile, and a
   movie's by its file, instead of by every profile in use. It needs language titles. At first it only records
   what that would remove as well ([spec §3.1](docs/specs/release-filter.md)).

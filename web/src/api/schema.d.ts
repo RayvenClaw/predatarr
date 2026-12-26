@@ -6641,6 +6641,7 @@ export interface components {
              *     (`filter_rss_items` is `log`): nothing is removed for it.
              */
             recorded: boolean;
+            release_profiles: components["schemas"]["ReleaseProfileAnswer"][];
             /**
              * Format: int64
              * @description Sonarr: 1 single episode, 2 multi-episode, 3 season pack, 0 unknown.
@@ -6648,6 +6649,12 @@ export interface components {
             release_type?: number | null;
             revised: boolean;
             rule?: string | null;
+            size_limit?: components["schemas"]["SizeAnswer"] | null;
+            /**
+             * Format: int64
+             * @description The largest release the *arr takes at all, in bytes.
+             */
+            size_maximum?: number | null;
             /** @description `remove`, `keep` or `keep_unsure`. */
             verdict: string;
             /** Format: int32 */
@@ -6872,11 +6879,15 @@ export interface components {
             not_an_upgrade: number;
             /** Format: int64 */
             quality_not_allowed: number;
+            /** Format: int64 */
+            release_profile: number;
             /**
              * Format: int64
              * @description Removed, or in `log` mode would have been.
              */
             removed: number;
+            /** Format: int64 */
+            size_limit: number;
         };
         FilterDiagCount: {
             /** Format: int64 */
@@ -7018,7 +7029,11 @@ export interface components {
             /** Format: int64 */
             quality_not_allowed: number;
             /** Format: int64 */
+            release_profile: number;
+            /** Format: int64 */
             removed: number;
+            /** Format: int64 */
+            size_limit: number;
         };
         /** @description What the filter works with for this instance. */
         FilterEngine: {
@@ -7069,6 +7084,11 @@ export interface components {
             in_use: number[];
             /** Format: int64 */
             instance_id: number;
+            /**
+             * @description Its sizes per quality in MB per minute, its largest size in MB (0: any) and its enabled release
+             *     profiles; `null` for what could not be read.
+             */
+            limits: Record<string, never>;
             /** @description The *arr's quality profiles. */
             profiles: Record<string, never>[];
         };
@@ -10541,6 +10561,7 @@ export interface components {
             cutoff_format_score: number;
             /**
              * @description What could not be decided: `quality_unparsed`, `quality_not_listed`, `score`,
+             *     `size_runtime`, `size_quality_not_listed`, `release_profile_indexer`, `release_profile_word`,
              *     `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`.
              */
             doubts: string[];
@@ -11164,7 +11185,7 @@ export interface components {
             profile_name?: string | null;
             /**
              * @description The filter rule behind `filtered` or a note: `quality_not_allowed`, `below_min_format_score`,
-             *     `not_an_upgrade`.
+             *     `not_an_upgrade`, `size_limit`, `release_profile`.
              */
             rule?: string | null;
             /** Format: int64 */
@@ -11179,6 +11200,19 @@ export interface components {
             title_ambiguous: boolean;
             /** @description The title predatarr would give it, when the instance only logs renames. */
             would_title?: string | null;
+        };
+        /** @description A release profile that is for the release's item and indexer. */
+        ReleaseProfileAnswer: {
+            has_required?: components["schemas"]["Tri"] | null;
+            /** Format: int64 */
+            id: number;
+            /** @description The ignored words the title holds. */
+            ignored: string[];
+            name: string;
+            /** @description `pass`: it refuses the release for sure. */
+            refuses: components["schemas"]["Tri"];
+            /** @description The words of which the title must hold one. */
+            required: string[];
         };
         /**
          * @description The view of `POST /search/{id}/releases` (docs/specs/indexer-proxy.md §8.7). Lists are comma
@@ -12104,6 +12138,26 @@ export interface components {
             given_up: number;
             /** @description Given-up items (exhausted or looping) are waiting for a person to re-arm them. */
             pending: boolean;
+        };
+        /** @description The sizes the *arr takes for the release's quality and length. */
+        SizeAnswer: {
+            /**
+             * Format: int64
+             * @description Bytes; a larger release is surely refused.
+             */
+            max?: number | null;
+            /**
+             * Format: int64
+             * @description Bytes; a smaller release is surely refused.
+             */
+            min?: number | null;
+            /** Format: int32 */
+            minutes_high: number;
+            /**
+             * Format: int32
+             * @description The minutes counted. They differ when it is not sure which episodes the release is for.
+             */
+            minutes_low: number;
         };
         /** @description An indexer behind a combined entry that was not asked. */
         SkippedOut: {

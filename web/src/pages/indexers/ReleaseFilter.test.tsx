@@ -18,7 +18,9 @@ const DAY: Schemas["FilterDay"] = {
   kept_guard: 1,
   quality_not_allowed: 20,
   below_min_format_score: 10,
-  not_an_upgrade: 20,
+  not_an_upgrade: 14,
+  size_limit: 4,
+  release_profile: 2,
 };
 
 function report(over: Partial<Report> = {}): Report {
@@ -68,6 +70,7 @@ const EXPLAINED = {
   item: "The Matrix",
   revised: false,
   file: { quality: "HDTV-720p", cf_score: 10, cutoff_not_met: true },
+  release_profiles: [],
   profiles: [
     {
       id: 4,
@@ -185,6 +188,43 @@ describe("Release filter tester and rules", () => {
     expect(within(rows[2] as HTMLElement).getByText(/x265 \(\+80\), could not tell/)).toBeTruthy();
   });
 
+  it("shows the sizes taken and what each release profile says", async () => {
+    const words = { id: 1, name: "German", required: ["german"], ignored: [], refuses: "fail" };
+    const body = {
+      ...EXPLAINED,
+      rule: "size_limit",
+      size_limit: { minutes_low: 40, minutes_high: 60, min: 1024 ** 3, max: 5 * 1024 ** 3 },
+      size_maximum: 9 * 1024 ** 3,
+      release_profiles: [
+        { ...words, has_required: "pass" },
+        { ...words, id: 2, name: "", has_required: "fail", refuses: "pass" },
+        { ...words, id: 3, name: "No cam", required: [], ignored: ["cam"], refuses: "pass" },
+        { ...words, id: 4, name: "Odd", has_required: "unknown", refuses: "unknown" },
+      ],
+      profiles: [{ ...EXPLAINED.profiles[1], doubts: ["size_runtime"] }],
+    };
+    server({ "GET /instances/{id}/release-filter/explain": { status: 200, body } });
+    renderPage(<ReleaseFilterPage />, { path: "/indexers/filter" });
+    const box = await screen.findByRole("region", { name: "Try a release" });
+    fireEvent.change(within(box).getByLabelText("Release name"), { target: { value: "A" } });
+    fireEvent.click(within(box).getByRole("button", { name: "Judge it" }));
+    expect(await within(box).findByText("Size outside the limits")).toBeTruthy();
+    expect(within(box).getByText("1.0 GB to 5.0 GB for 40 to 60 minutes")).toBeTruthy();
+    expect(within(box).getByText("9.0 GB")).toBeTruthy();
+    expect(within(box).getByText(/^Not sure: the size, as the length/)).toBeTruthy();
+    const list = within(box).getByRole("list", { name: "Answer of each release profile" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "German: takes it",
+      "#2: holds none of german",
+      "No cam: holds cam",
+      "Odd: could not tell",
+    ]);
+  });
+
   it("says in words why it is not sure of a quality or the languages", async () => {
     const unsure = {
       ...EXPLAINED,
@@ -275,6 +315,14 @@ describe("Release filter tester and rules", () => {
             },
           ],
           formats: [{ id: 1, name: "German", specifications: [{}, {}] }],
+          limits: {
+            sizes: [
+              { quality: "WEBDL-1080p", min: 10, max: null },
+              { quality: "SDTV", min: 0, max: null },
+            ],
+            maximum_size: 2048,
+            release_profiles: [{ id: 1, name: "German" }],
+          },
         },
       },
     });
@@ -293,6 +341,11 @@ describe("Release filter tester and rules", () => {
       .map((c) => c.textContent);
     expect(cells).toEqual(["HD", "Yes", "Allowed", "100", "200", "1"]);
     expect(within(card).getByText(/German \(2 conditions\)/)).toBeTruthy();
+    expect(
+      within(card).getByText(
+        "Size limits for 1 quality. No release over 2.0 GB. 1 release profile: German.",
+      ),
+    ).toBeTruthy();
   });
 });
 

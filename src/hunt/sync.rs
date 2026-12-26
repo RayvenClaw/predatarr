@@ -12,8 +12,9 @@ use utoipa::ToSchema;
 
 use super::{Deps, Resolved, Resolver, SeriesType};
 use crate::arr::models::{
-    ArrIndexer, CustomFormat, Episode, ExtraFile, FileScore, FsListing, LanguageRef, MediaFile, MediaManagement, Movie,
-    QualityProfile, Series, SystemStatus, Tag, poster_path, subtitles_for,
+    ArrIndexer, ArrLimits, CustomFormat, Episode, ExtraFile, FileScore, FsListing, LanguageRef, MediaFile,
+    MediaManagement, Movie, QualityProfile, ReleaseProfile, Series, SizeLimit, SystemStatus, Tag, poster_path,
+    subtitles_for,
 };
 use crate::arr::{ArrClient, ArrError, ArrKind};
 use crate::db::library::{self as db, CacheRow, InstanceRow, ItemRecord};
@@ -248,6 +249,17 @@ pub(crate) async fn fetch_meta_print(
         }
     };
     let indexers = raw_indexers.as_deref().map(ArrIndexer::from_list).unwrap_or_default();
+    // Only for the release filter too: what could not be read is not judged.
+    let limits = ArrLimits {
+        sizes: read_or_none::<Vec<Value>>(client, "/api/v3/qualitydefinition").await.map(|r| SizeLimit::from_list(&r)),
+        maximum_size: read_or_none::<Value>(client, "/api/v3/config/indexer")
+            .await
+            .and_then(|r| r.get("maximumSize")?.as_i64())
+            .filter(|n| *n >= 0),
+        release_profiles: read_or_none::<Vec<Value>>(client, "/api/v3/releaseprofile")
+            .await
+            .map(|r| ReleaseProfile::from_list(&r)),
+    };
     let meta = CacheRow {
         languages_json: to_json(&languages),
         profiles_json: to_json(&profiles),
@@ -255,6 +267,7 @@ pub(crate) async fn fetch_meta_print(
         tags_json: to_json(&tags),
         media_mgmt_json: to_json(&media),
         indexers_json: to_json(&indexers),
+        limits_json: to_json(&limits),
         fetched_at: now,
     };
     // Only for the setup fingerprint (SPEC §5.4).
@@ -272,8 +285,23 @@ pub(crate) async fn fetch_meta_print(
     Ok((meta, print))
 }
 
+async fn read_or_none<T: serde::de::DeserializeOwned>(client: &ArrClient, path: &str) -> Option<T> {
+    match client.get(path, &[]).await {
+        Ok(read) => Some(read),
+        Err(e) => {
+            tracing::debug!(error = %e, path, "reading a setting of the *arr failed");
+            None
+        }
+    }
+}
+
 fn to_json<T: Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_else(|_| "null".into())
+}
+
+/// A runtime the *arr lists; it has 0 for one it does not know.
+fn minutes(listed: Option<i64>) -> Option<i64> {
+    listed.filter(|m| (1..=10_000).contains(m))
 }
 
 fn parse_time(s: Option<&str>) -> Option<i64> {
@@ -563,6 +591,7 @@ pub(crate) fn movie_record(
         original_lang_raw,
         tags: m.tags,
         poster_path: poster_path(&m.images),
+        runtime: minutes(m.info.runtime),
         added_at: parse_time(m.added.as_deref()),
         ext: db::ExtIds::new(m.tmdb_id, None, m.imdb_id.as_deref()),
         ..ItemRecord::default()
@@ -605,6 +634,7 @@ pub(crate) fn series_records(
     let added = parse_time(s.added.as_deref());
     let series_type = SeriesType::of(s.info.series_type.as_deref());
     let ext = db::ExtIds::new(s.tmdb_id, s.tvdb_id, s.imdb_id.as_deref());
+    let renumbered = s.renumbered();
     episodes
         .into_iter()
         .map(|ep| {
@@ -643,6 +673,8 @@ pub(crate) fn series_records(
                 poster_path: poster.clone(),
                 added_at: added,
                 air_date: air,
+                runtime: minutes(ep.runtime).or(minutes(s.info.runtime)),
+                renumbered,
                 ext: ext.clone(),
                 ..ItemRecord::default()
             };

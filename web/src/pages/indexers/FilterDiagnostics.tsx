@@ -28,6 +28,10 @@ const ROUTE: Record<string, string> = {
   upgrade_file_quality: "The quality of the file on disk",
   upgrade_revision: "The revision of the file on disk",
   upgrade_score: "Whether the score is an upgrade",
+  size_runtime: "The size, as the length of the item is not known",
+  size_quality_not_listed: "The size, as the instance lists none for the quality",
+  release_profile_indexer: "A release profile for one indexer, as the one asking is not known",
+  release_profile_word: "A word of a release profile that could not be decided",
   no_profiles: "No profile could judge it",
 };
 

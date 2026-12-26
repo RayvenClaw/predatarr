@@ -196,12 +196,61 @@ never be grabbed: the episode's file is a PROPER, the releases are not. Such ite
 warning `file_revision`, and the instance's profile check counts them and warns
 (`propers_preferred`, SPEC §6.2) with the way out: "Do not Prefer".
 
-### 4.4 Not in v1
+### 4.4 R4 `size_limit`: the size is outside what the *arr takes for the quality
+
+The *arr has a smallest and a largest size per quality, in MB per minute (Settings → Quality), and a largest
+size for any release (Settings → Indexers → Maximum Size). Both are read with every sync. All 13 probed
+versions compute alike (§13 P19): the limit is rounded to whole bytes per minute and multiplied by the
+minutes; a size equal to it is taken, a size of 0 (the indexer does not say) is always taken, and a limit of
+0 or none is no limit.
+
+| Item | Minutes |
+|---|---|
+| Movie | its runtime |
+| Episode | its own runtime, or the series' when it has none |
+| Several episodes, a season pack | the sum of their minutes |
+
+The rule needs a library item: the one searched for, or the one an RSS release surely names (§3.1). The latter
+counts as `filter_rss_items` says: with `log` a removal for its size or a tag is only recorded. Without an item
+only the maximum for any release counts. The answer is
+*unknown*, and the release stays, when:
+
+- the *arr does not know the runtime. It then assumes one (Radarr 110 minutes, Sonarr 45 for some new
+  episodes), but may learn the real one before predatarr's next sync;
+- the name does not say which episodes it is, or names one that is not in the library;
+- the name may be a special's (`OVA`, `Special`): Sonarr does not check the size of some of them;
+- the *arr lists no size for the quality (`size_quality_not_listed`).
+
+**Series numbered another way.** With scene numbering (`useSceneNumbering`) or an alternate title bound to a
+season, and for absolute numbers, a release's number may mean another episode than the same number in Sonarr.
+Then a release is removed only if it is too small for the shortest episode or too large for the longest one,
+times the number of episodes; season packs of such a series stay.
+
+An unknown quality is the doubt of R1 alone.
+
+### 4.5 R5 `release_profile`: a release profile refuses the words of the title
+
+Release profiles (Settings → Profiles → Release Profiles) refuse a release that holds none of their required
+terms or one of the ignored ones. The enabled ones are read with every sync. The versions agree (§13 P20):
+
+- **Text** counts anywhere in the full title, in any case, spaces and dots as written.
+- **`/pattern/`** is a regular expression and minds the case unless it ends in `/i`. It runs within the bounds of §6.4.
+- **For which release:** a profile with tags is for items with one of them, one with an indexer for the
+  releases of that entry of the *arr. A profile with tags is for no release without a library item.
+
+*Unknown*, unless another term settles it: a pattern that does not run here, modifiers other than `i`, `m`
+and `s`, text around a pattern, letters whose upper and lower case disagree (`ı`), a profile for one indexer
+when more than one entry of the *arr may have asked (the combined entry of indexer-proxy §5.6 beside the
+indexer's own), and a profile with a setting this predatarr does not know.
+
+R4 and R5 do not depend on the quality profile, so they reject for every profile alike. The reason shown is the first
+that applies in the order quality, score, size, words, upgrade. Like R1 and R2 they have no switch of their
+own, and with `on` they also hide releases from an interactive search.
+
+### 4.6 Not in v1
 
 | Rejection in the *arr | Why not yet |
 |---|---|
-| Size outside the quality definition (`/api/v3/qualitydefinition` × runtime) | Needs runtime per item and the definitions; easy follow-up (F5) |
-| Release profiles / restrictions (required and ignored terms) | Plain term lists, a good next rule (F5) |
 | Profile language (Radarr's own profile setting) | Language custom formats are judged (§6.5); the profile's language field is a follow-up on the same facts |
 | Unknown movie or series, not monitored, not wanted | A release that surely names an item is judged by it (§3.1); that a release names none is a separate, riskier decision (§14 D3) |
 | Blocklist, history, delay profiles, seeders, free space, age | The *arr's own state |
@@ -448,7 +497,7 @@ Instance settings (flat, like `titles_*`):
 Counting, per instance and UTC day, in memory and flushed with the other indexer counters (every 2 s):
 `judged`, `removed`, `kept_unknown` (kept because something was *unknown*), `kept_guard` (kept by the RSS guards of §3.2), and
 removals per rule. Stored in `filter_day (instance_id, day, judged, removed, kept_unknown, kept_guard,
-quality_not_allowed, below_min_format_score, not_an_upgrade)` (migration `0026`), trimmed after a year. In `log` mode `removed`
+quality_not_allowed, below_min_format_score, not_an_upgrade, size_limit, release_profile)` (migrations `0026`, `0140`), trimmed after a year. In `log` mode `removed`
 counts what *would* have been removed.
 
 The last 200 removals per instance (title, indexer, rule, the profile that decided, time) are kept in
@@ -473,7 +522,7 @@ examples of one key at a time.
 | Part | What it counts |
 |---|---|
 | `scopes` | every judgement by case of §3.1 (`rss`, `rss_item`, `text_search`, `id_not_in_library`, `item_without_profile`, `season_search`, `item_without_file`, `item_with_file`): judged, removed, kept sure, kept unsure, kept by the guards, removals per rule |
-| `routes` | unsure releases per rule that could not decide for some profile: `quality_unparsed`, `quality_not_listed`, `score` (the interval straddles `minFormatScore`), `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`, `no_profiles` |
+| `routes` | unsure releases per rule that could not decide for some profile: `quality_unparsed`, `quality_not_listed`, `score` (the interval straddles `minFormatScore`), `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`, `size_runtime`, `size_quality_not_listed`, `release_profile_indexer`, `release_profile_word`, `no_profiles` |
 | `only` | releases with exactly one route: deciding that one would decide them |
 | `quality_unparsed` | why the quality is unknown (`Parsed::unparsed`, the reasons of §5.3) |
 | `quality_not_listed` | parsed qualities a judging profile does not list |
@@ -491,8 +540,8 @@ unknown format's `unknown` conditions.
 | Endpoint | |
 |---|---|
 | `GET /api/v1/instances/{id}/release-filter?days=1–90` | mode, the per-day counters, the recent removals, and the engine state: profiles known, formats known, specifications *unknown* by implementation, patterns that failed to compile (names only) |
-| `GET /api/v1/instances/{id}/release-filter/rules` | the quality profiles (with `minFormatScore`, cutoffs, format scores) and custom formats (with specifications) the filter judges with, as read at the last sync, and the profiles in use; 404 while the filter is off |
-| `GET /api/v1/instances/{id}/release-filter/explain?title=&size=&indexer=&query=` | one release judged as the proxy would judge it in an answer to `query` (the *arr's Torznab query as the request log shows it; absent: RSS) from `indexer`: parsed quality, group, revision, languages and other facts, the library item and file used, and for **every** judging profile the quality's place (allowed, not allowed, not listed, unknown), the score interval, each scored format's answer and the rule that rejects it or whether it stayed unsure. The feed's attributes are not known here, so none are assumed (flags and feed languages differ from a real answer). `recorded`: the verdict is that of the item an RSS release names, which the instance only records (`filter_rss_items` `log`) |
+| `GET /api/v1/instances/{id}/release-filter/rules` | the quality profiles (with `minFormatScore`, cutoffs, format scores) and custom formats (with specifications) the filter judges with, as read at the last sync, the size limits and release profiles (`limits`), and the profiles in use; 404 while the filter is off |
+| `GET /api/v1/instances/{id}/release-filter/explain?title=&size=&indexer=&query=` | one release judged as the proxy would judge it in an answer to `query` (the *arr's Torznab query as the request log shows it; absent: RSS) from `indexer`: parsed quality, group, revision, languages and other facts, the library item and file used, the sizes taken and the minutes counted (`size_limit`, `size_maximum`), the answer of each release profile that is for the release (`release_profiles`), and for **every** judging profile the quality's place (allowed, not allowed, not listed, unknown), the score interval, each scored format's answer and the rule that rejects it or whether it stayed unsure. The feed's attributes are not known here, so none are assumed (flags and feed languages differ from a real answer) `recorded`: the verdict is that of the item an RSS release names, which the instance only records (`filter_rss_items` `log`) |
 
 Session cookie or API key, read permission like the other instance reads; the AI API (`/api/v1/ai`)
 mirrors all three, so a running server's judgements can be checked against the real profiles. No writes besides the settings
@@ -533,6 +582,10 @@ emptied when full, rebuilt with the engine), and a group stops at its first fail
 passing optional specification. Reading a name costs 4–7 µs, its facts 9–14 µs. A cold page only comes
 with an indexer call, which takes hundreds of milliseconds anyway.
 
+Sizes and release profiles are judged anew for every release, since they depend on the item and on the entry
+that asked. The benchmark's 50 words and patterns in two release profiles add about 0.1 ms to a page: the title is
+put into upper and lower case once, not per word.
+
 ## 11. Tests (all in containers)
 
 | Where | What |
@@ -542,7 +595,9 @@ with an indexer call, which takes hundreds of milliseconds anyway.
 | `tests/filter_corpus.rs`, one version | the recorded corpus (`tests/fixtures/filter-corpus.json`, made by `docs/specs/release-filter-probe/probe.sh` from the pinned Radarr 7.0.3 and Sonarr 4.0.20, with a small library of known original languages): for every title where predatarr returns a quality, the *arr's quality name, revision and group must be equal; where it returns languages, an edition, a year or a release type, those must be the *arr's; for every recorded custom format, predatarr's *yes*/*no* must equal the *arr's match, and *unknown* is allowed; the same for the attribute probe's releases (feed languages, flags, multi-language setting) that pass through the proxy. Zero disagreements is the exit criterion, and languages must be known for over 75 % of the titles with an item |
 | `src/filter/language.rs`, `facts.rs`, `pattern.rs` unit tests | parser cases (German DL/ML, `WEB-DL`, Sonarr's first case-sensitive match), the aggregation order, the versions, flags, episode forms, languages beside an absolute number, editions, .NET pattern translation and refused lookbehinds |
 | `src/filter/formats.rs` unit tests | group semantics with `required` and `negate`; three-valued results; score interval; unusable and catastrophic patterns become *unknown* within the time limit |
-| `src/filter/judge.rs` unit tests | R1–R3 table-driven, several profiles (RSS), the upgrade cases of §4.3 |
+| `src/filter/judge.rs` unit tests | R1–R5 table-driven, several profiles (RSS), the upgrade cases of §4.3 |
+| `src/filter/limits.rs` unit tests | minutes of movies, episodes, packs and series numbered another way; terms, patterns, tags and indexers |
+| `tests/filter_limits.rs` | `tests/fixtures/filter-limits.json`, what 7 versions of Radarr and 6 of Sonarr said about sizes and terms (`docs/specs/release-filter-probe/limits/probe.sh`): whatever predatarr is sure of must be their answer |
 | `tests/filter_proxy.rs` (wiremock indexer) | `off` changes nothing; `log` changes nothing and counts; `on` removes; a language format judged with the item's original language in a search and, by the title index, in RSS; MULTi by the indexer's multi-language setting; a search with a full first page is walked and merged, `offset>0` is empty; an RSS page is filtered and keeps its oldest release; an RSS page never becomes empty; an unknown item is judged by every profile in use; an RSS release that surely names an item is judged by that item, or that is only recorded, and one without a year or with another film's id is not; the cache stays raw (switching the upgrade rule changes the answer with no upstream call); `log` does not walk pages |
 | `tests/filter_api.rs` | settings validation, report shape, auth |
 | `tests/bench.rs` addition | §10 budgets |
@@ -582,6 +637,8 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | P16 | Do the supported versions read names alike, and does the filter read them as they do? | Probed 2026-12-26 through `/parse` of Radarr 5.0.3, 5.14.0, 5.28.0, 6.0.4, 6.4.4, 7.0.3 and 7.1.2 and Sonarr 4.0.0, 4.0.5, 4.0.9, 4.0.15, 4.0.19 and 4.0.20, with about 240 000 new names: random ones, every pair of known tags, and ones made to be difficult (years, editions and websites in the name, odd groups and numbers, Unicode damage). **The versions** read the quality of 2 to 8 % of them differently, always by the words of §5.1; the group by the lists of known groups and, since Radarr 5.28, by language words; the end of a movie's name around brackets, rows of years and `Encore`; the languages nearly everywhere before Radarr 5.27.5 and Sonarr 4.0.10. **The table of markers** the filter used until then was sure of 3 438 qualities in 11 029 random names, and 111 of those were wrong (a Blu-ray with `XviD` is 480p, `BDLight` a Blu-ray, `HDTVRip` nothing, a German disc a remux); 5 940 of the 9 357 names all versions read alike it left unknown. It also took `[Group] Name S2 - 05` for a season pack, missed `REAL`, and expected `A.Movie` where Radarr puts `A Movie`. **The port** gave no wrong answer in any of them, for quality, revision, group, simple title, edition, year, episodes and languages from every version on, and for the corpus's 49 custom formats. Recorded: 1 000 names per *arr in `tests/fixtures/filter-versions.json`, the output of `release-filter-probe/versions/probe.sh` beside it |
 | P17 | Does a PROPER or REPACK replace a file that meets the cutoff, and what does "Propers and Repacks" change? | Probed 2026-12-26 with Radarr 6.4.4 and Sonarr 4.0.20 (`release-filter-probe/revision/probe.sh`: beside P12's PROPER file a first-release file per *arr, each asked with `cutoffFormatScore` above the file's score and at it; the two *arr agree). With `preferAndUpgrade`, a `PROPER` and a `REPACK` of the file's own quality are accepted at the cutoff, also with the file's own score; a first release, a better quality (`PROPER` too) and a lower one are rejected, "Existing file meets cutoff". A `REPACK` by another group than the file's is rejected for that ("Release is a repack for a different release group"). With `doNotUpgrade` the `PROPER` is still accepted in a search, the `REPACK` not ("Repack downloading is disabled"). With `doNotPrefer` nothing is accepted at the cutoff. Beside a file that is a PROPER (version 2) only a higher revision is accepted (`REAL.PROPER`), not another `PROPER` |
 | P18 | Which season and episode does Sonarr ask for when a series has scene numbering or an alternate title with a season? | Probed 2026-12-26 with Sonarr 4.0.20 (`release-filter-probe/scene/probe.sh`: made-up series written into its database, a Torznab mock that records the requests, no internet). **The scene's**: TVDB's S01E03 that the scene has as S02E01 is asked as `tvdbid&season=2&ep=1`, S02E01 (scene S03E01) as `season=3&ep=1`; a season search asks once per scene season; an anime's `season`/`ep` searches do the same. Without scene numbers it asks its own. **An alternate title** with `seasonNumber` 2 and `sceneSeasonNumber` 5 and the series' own name makes S02E01 `season=5&ep=1` in place of `season=2`; with another name it is searched by text (`q=<title>&season=…`) beside the id search. Its `seasonNumber` is the scene's season where the episode has one, and TVDB's with `sceneOrigin` `tvdb`. The release `Splitshow.S02E01…` in the search of S01E03 is mapped to S01E03 and accepted, although TVDB's S02E01 has a file. `/api/v3/episode` and `/api/v3/series` give all of these numbers |
+| P19 | How do the *arr judge a release's size? | Probed 2026-12-26 with the 13 versions of P16 (`release-filter-probe/limits/probe.sh`: a Newznab mock and a library written into each *arr's database, the answers read back from RSS and searches). All agree: **limit = round(MB per minute × 1 048 576) × minutes**. Truncating instead, or rounding only the whole limit, contradicts them at some of the probed edges. Equal is taken, size 0 is taken, a minimum or maximum of 0 or none is no limit, and `Unknown` has its own definition. **Radarr** counts a movie of runtime 0 as 110 minutes. **Sonarr** adds up the runtimes of all episodes of the release, an episode without one counts the series'; with none at all it counts 45 minutes for each episode aired within 24 hours of the season's first, and otherwise refuses the release ("Runtime of all episodes is 0"). `S00E01` and `S01E01.Special` are checked like any episode, an anime `- 01 OVA` or `- 01 Special` not at all. The maximum size of the indexer settings refuses anything larger, whatever the item |
+| P20 | How do the *arr read the terms of release profiles? | Same probe. A term is text looked for in the full title (extension included) in any case, letter by letter (`KÖLN` is `köln`, `straße` is not `STRASSE`). With two slashes it is a regular expression, in the case written unless it ends in `/i`; `m`, `s` and `x` are accepted, `g` or a pattern that does not compile makes the *arr refuse every release of the item with an error; text around the slashes is accepted too. One slash is text. Blank terms are refused on saving since Radarr 5.14 and Sonarr 4.0.15. Tags must share one with the item, none means all; the indexer must be the entry asked; disabled profiles count for nothing. RSS and searches judge alike |
 
 ## 14. Open decisions
 
@@ -600,7 +657,7 @@ container, pinned by `Cargo.lock`, checked by `cargo deny`.
 | F2 **[built]** | Judge (R1–R3), settings (and their section in the instance settings), proxy integration with `log`/`on`, paging rules, counters | **Met 2026-10-25**: `tests/filter_proxy.rs` passes; bench budgets of §10 met (the cold-page budget revised, §10) |
 | F3 **[built]** | Report endpoint, release filter page, flow stage *Working*, README (the settings section came with F2) | Web tests pass; the page is in the e2e audit route list |
 | F4 | Optional audit: compare a sample of removals against the *arr's `/parse` in the background and show disagreements | — |
-| F5 | Size limits and release profiles (§4.4) | — |
+| F5 **[built]** | Size limits and release profiles (§4.4, §4.5) | **Met 2026-12-26**: zero disagreements with the recorded answers of 13 versions (`tests/filter_limits.rs`) |
 | F6 **[built]** | Language, indexer-flag, release-type, edition and year conditions (§6.5); .NET pattern translation and refused lookbehinds (§6.4) | **Met 2026-10-25**: zero disagreements on the re-recorded corpus; languages known for 596 of 600 Radarr and 556 of 556 Sonarr titles with a library item; no condition type of the probe's formats stays *unknown* by type |
 | F7 **[built]** | Parser gaps of the filter's diagnostics (§5.2, §5.4, §13 P10): `[Group]` in front, sizes as resolutions, sources without a resolution, `x264`, `UHD`, service names, discs without a codec, clean-up words and extensions behind the group; the simple title of `(YYYY)`, extensions and a group in front | **Met 2026-11-02**: zero disagreements on the re-recorded corpus (2 513 Radarr and 2 804 Sonarr titles) |
 | F8 **[built]** | Parser gaps of the filter's diagnostics, round 2 (§5.2, §13 P11): a trailing `.mkv` read per *arr, SD TV markers, DVD | **Met 2026-11-05**: zero disagreements on the re-recorded corpus (2 649 Radarr and 2 940 Sonarr titles) |

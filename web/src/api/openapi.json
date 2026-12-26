@@ -21521,6 +21521,7 @@
           "verdict",
           "recorded",
           "revised",
+          "release_profiles",
           "profiles"
         ],
         "properties": {
@@ -21612,6 +21613,12 @@
             "type": "boolean",
             "description": "An RSS release judged by the library item it names, which the instance only records\n(`filter_rss_items` is `log`): nothing is removed for it."
           },
+          "release_profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReleaseProfileAnswer"
+            }
+          },
           "release_type": {
             "type": [
               "integer",
@@ -21628,6 +21635,26 @@
               "string",
               "null"
             ]
+          },
+          "size_limit": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SizeAnswer",
+                "description": "`None` when the quality has no size limit, or no library item says how long it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size_maximum": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The largest release the *arr takes at all, in bytes.",
+            "minimum": 0
           },
           "verdict": {
             "type": "string",
@@ -22239,7 +22266,9 @@
           "kept_guard",
           "quality_not_allowed",
           "below_min_format_score",
-          "not_an_upgrade"
+          "not_an_upgrade",
+          "size_limit",
+          "release_profile"
         ],
         "properties": {
           "below_min_format_score": {
@@ -22273,10 +22302,18 @@
             "type": "integer",
             "format": "int64"
           },
+          "release_profile": {
+            "type": "integer",
+            "format": "int64"
+          },
           "removed": {
             "type": "integer",
             "format": "int64",
             "description": "Removed, or in `log` mode would have been."
+          },
+          "size_limit": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -22692,7 +22729,9 @@
           "kept_guard",
           "quality_not_allowed",
           "below_min_format_score",
-          "not_an_upgrade"
+          "not_an_upgrade",
+          "size_limit",
+          "release_profile"
         ],
         "properties": {
           "below_min_format_score": {
@@ -22730,7 +22769,17 @@
             "format": "int64",
             "minimum": 0
           },
+          "release_profile": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
           "removed": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "size_limit": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
@@ -22853,7 +22902,8 @@
           "instance_id",
           "in_use",
           "profiles",
-          "formats"
+          "formats",
+          "limits"
         ],
         "properties": {
           "formats": {
@@ -22874,6 +22924,10 @@
           "instance_id": {
             "type": "integer",
             "format": "int64"
+          },
+          "limits": {
+            "type": "object",
+            "description": "Its sizes per quality in MB per minute, its largest size in MB (0: any) and its enabled release\nprofiles; `null` for what could not be read."
           },
           "profiles": {
             "type": "array",
@@ -30991,7 +31045,7 @@
             "items": {
               "type": "string"
             },
-            "description": "What could not be decided: `quality_unparsed`, `quality_not_listed`, `score`,\n`upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`."
+            "description": "What could not be decided: `quality_unparsed`, `quality_not_listed`, `score`,\n`size_runtime`, `size_quality_not_listed`, `release_profile_indexer`, `release_profile_word`,\n`upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`."
           },
           "formats": {
             "type": "array",
@@ -32530,7 +32584,7 @@
               "string",
               "null"
             ],
-            "description": "The filter rule behind `filtered` or a note: `quality_not_allowed`, `below_min_format_score`,\n`not_an_upgrade`."
+            "description": "The filter rule behind `filtered` or a note: `quality_not_allowed`, `below_min_format_score`,\n`not_an_upgrade`, `size_limit`, `release_profile`."
           },
           "seeders": {
             "type": [
@@ -32564,6 +32618,55 @@
               "null"
             ],
             "description": "The title predatarr would give it, when the instance only logs renames."
+          }
+        }
+      },
+      "ReleaseProfileAnswer": {
+        "type": "object",
+        "description": "A release profile that is for the release's item and indexer.",
+        "required": [
+          "id",
+          "name",
+          "required",
+          "ignored",
+          "refuses"
+        ],
+        "properties": {
+          "has_required": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Tri",
+                "description": "Whether it does; `null` when none is required."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ignored": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ignored words the title holds."
+          },
+          "name": {
+            "type": "string"
+          },
+          "refuses": {
+            "$ref": "#/components/schemas/Tri",
+            "description": "`pass`: it refuses the release for sure."
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The words of which the title must hold one."
           }
         }
       },
@@ -34938,6 +35041,45 @@
           "pending": {
             "type": "boolean",
             "description": "Given-up items (exhausted or looping) are waiting for a person to re-arm them."
+          }
+        }
+      },
+      "SizeAnswer": {
+        "type": "object",
+        "description": "The sizes the *arr takes for the release's quality and length.",
+        "required": [
+          "minutes_low",
+          "minutes_high"
+        ],
+        "properties": {
+          "max": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes; a larger release is surely refused.",
+            "minimum": 0
+          },
+          "min": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes; a smaller release is surely refused.",
+            "minimum": 0
+          },
+          "minutes_high": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "minutes_low": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The minutes counted. They differ when it is not sure which episodes the release is for.",
+            "minimum": 0
           }
         }
       },

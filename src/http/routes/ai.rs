@@ -154,12 +154,12 @@ const ENDPOINTS: &[(&str, &str, &str)] = &[
     (
         "/instances/{id}/release-filter/rules",
         "",
-        "The quality profiles and custom formats (with specifications) the release filter judges with.",
+        "The quality profiles, custom formats (with specifications), sizes and release profiles the release filter judges with.",
     ),
     (
         "/instances/{id}/release-filter/explain",
         "title=<release>, size=<bytes>, indexer=<id>, query=<the *arr's Torznab query, urlencoded; absent: RSS>",
-        "How the filter judges one release: parsed quality, languages, each profile's score interval and format answers.",
+        "How the filter judges one release: parsed quality, languages, each profile's score interval and format answers, the sizes taken and the release profiles.",
     ),
     (
         "/instances/{id}/release-filter/diagnostics",

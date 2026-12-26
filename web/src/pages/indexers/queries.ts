@@ -241,6 +241,8 @@ export const RULES = {
   quality_not_allowed: "Quality not allowed",
   below_min_format_score: "Custom-format score too low",
   not_an_upgrade: "No upgrade of the file",
+  size_limit: "Size outside the limits",
+  release_profile: "Refused by a release profile",
   other_title: "Names another title than the one searched by id",
   other_film: "Another film: its year or season does not fit",
   bonus_disc: "A disc of extras, not the film",

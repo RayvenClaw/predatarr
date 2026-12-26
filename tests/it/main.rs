@@ -71,6 +71,8 @@ mod extra_files_api;
 mod filter_api;
 #[path = "../filter_corpus.rs"]
 mod filter_corpus;
+#[path = "../filter_limits.rs"]
+mod filter_limits;
 #[path = "../filter_proxy.rs"]
 mod filter_proxy;
 #[path = "../forecast_api.rs"]

@@ -10,7 +10,7 @@ export interface ChartDay {
 }
 
 /** Series colors, fixed per entity (never by rank): the validated categorical slots. */
-export type Tone = "s1" | "s2" | "s3" | "context";
+export type Tone = "s1" | "s2" | "s3" | "s4" | "s5" | "context";
 
 export interface Series<D extends ChartDay = ChartDay> {
   key: string;

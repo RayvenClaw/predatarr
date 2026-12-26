@@ -446,6 +446,10 @@ pub struct ItemRecord {
     pub poster_path: Option<String>,
     pub added_at: Option<i64>,
     pub air_date: Option<i64>,
+    /// Minutes of the movie or episode, when the *arr knows them.
+    pub runtime: Option<i64>,
+    /// Releases of the episode's series may number it differently (`Series::renumbered`).
+    pub renumbered: bool,
     pub audio_langs: String,
     pub sub_langs: String,
     pub quality_name: Option<String>,
@@ -669,12 +673,12 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
                                sort_title, monitored, available, quality_profile_id, original_lang, original_lang_raw,
                                tags_json, file_json, poster_path, added_at, air_date, audio_langs, sub_langs,
                                quality_name, series_type, tmdb_id, tvdb_id, imdb_id, absolute_episode, search_numbers,
-                               synced_at)
+                               runtime, renumbered, synced_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                      -- A language set here wins over the *arr's (db::overrides).
                      COALESCE((SELECT o.original_lang FROM title_original o
                                WHERE o.instance_id = ? AND o.kind = ? AND o.arr_id = ?), ?),
-                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT (instance_id, kind, arr_id) DO UPDATE SET
                series_arr_id = excluded.series_arr_id, season = excluded.season, episode = excluded.episode,
                title = excluded.title, episode_title = excluded.episode_title, year = excluded.year,
@@ -686,19 +690,21 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
                quality_name = excluded.quality_name, series_type = excluded.series_type,
                tmdb_id = excluded.tmdb_id, tvdb_id = excluded.tvdb_id, imdb_id = excluded.imdb_id,
                absolute_episode = excluded.absolute_episode, search_numbers = excluded.search_numbers,
-               synced_at = excluded.synced_at
+               runtime = excluded.runtime, renumbered = excluded.renumbered, synced_at = excluded.synced_at
              WHERE (item.series_arr_id, item.season, item.episode, item.title, item.episode_title, item.year,
                     item.sort_title, item.monitored, item.available, item.quality_profile_id, item.original_lang,
                     item.original_lang_raw, item.tags_json, item.file_json, item.poster_path, item.added_at,
                     item.air_date, item.audio_langs, item.sub_langs, item.quality_name, item.series_type,
-                    item.tmdb_id, item.tvdb_id, item.imdb_id, item.absolute_episode, item.search_numbers)
+                    item.tmdb_id, item.tvdb_id, item.imdb_id, item.absolute_episode, item.search_numbers,
+                    item.runtime, item.renumbered)
                IS NOT (excluded.series_arr_id, excluded.season, excluded.episode, excluded.title,
                     excluded.episode_title, excluded.year, excluded.sort_title, excluded.monitored,
                     excluded.available, excluded.quality_profile_id, excluded.original_lang,
                     excluded.original_lang_raw, excluded.tags_json, excluded.file_json, excluded.poster_path,
                     excluded.added_at, excluded.air_date, excluded.audio_langs, excluded.sub_langs,
                     excluded.quality_name, excluded.series_type, excluded.tmdb_id, excluded.tvdb_id,
-                    excluded.imdb_id, excluded.absolute_episode, excluded.search_numbers)",
+                    excluded.imdb_id, excluded.absolute_episode, excluded.search_numbers, excluded.runtime,
+                    excluded.renumbered)",
         )
         .bind(instance_id)
         .bind(it.kind)
@@ -732,6 +738,8 @@ async fn upsert(db: &SqlitePool, instance_id: i64, items: &[ItemRecord], now: i6
         .bind(&it.ext.imdb)
         .bind(it.absolute_episode)
         .bind((!it.search_numbers.is_empty()).then(|| serde_json::to_string(&it.search_numbers).unwrap_or_default()))
+        .bind(it.runtime)
+        .bind(it.renumbered)
         .bind(now)
         .execute(bulk.conn().await?)
         .await?;
@@ -1169,6 +1177,8 @@ pub struct CacheRow {
     pub media_mgmt_json: String,
     /// `ArrIndexer` list (release filter).
     pub indexers_json: String,
+    /// `ArrLimits` (release filter).
+    pub limits_json: String,
     pub fetched_at: i64,
 }
 
@@ -1182,7 +1192,7 @@ impl CacheRow {
 pub async fn get_cache(db: &SqlitePool, instance_id: i64) -> Result<Option<CacheRow>, sqlx::Error> {
     sqlx::query_as(
         "SELECT languages_json, profiles_json, custom_formats_json, tags_json, media_mgmt_json, indexers_json,
-                fetched_at
+                limits_json, fetched_at
          FROM arr_cache WHERE instance_id = ?",
     )
     .bind(instance_id)
@@ -1193,12 +1203,12 @@ pub async fn get_cache(db: &SqlitePool, instance_id: i64) -> Result<Option<Cache
 pub async fn put_cache(db: &SqlitePool, instance_id: i64, c: &CacheRow) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO arr_cache (instance_id, languages_json, profiles_json, custom_formats_json, tags_json,
-                                media_mgmt_json, indexers_json, fetched_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                media_mgmt_json, indexers_json, limits_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (instance_id) DO UPDATE SET languages_json = excluded.languages_json,
            profiles_json = excluded.profiles_json, custom_formats_json = excluded.custom_formats_json,
            tags_json = excluded.tags_json, media_mgmt_json = excluded.media_mgmt_json,
-           indexers_json = excluded.indexers_json, fetched_at = excluded.fetched_at",
+           indexers_json = excluded.indexers_json, limits_json = excluded.limits_json, fetched_at = excluded.fetched_at",
     )
     .bind(instance_id)
     .bind(&c.languages_json)
@@ -1207,6 +1217,7 @@ pub async fn put_cache(db: &SqlitePool, instance_id: i64, c: &CacheRow) -> Resul
     .bind(&c.tags_json)
     .bind(&c.media_mgmt_json)
     .bind(&c.indexers_json)
+    .bind(&c.limits_json)
     .bind(c.fetched_at)
     .execute(db)
     .await?;

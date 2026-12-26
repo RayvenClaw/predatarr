@@ -1,5 +1,5 @@
 [
-  { "id": 11, "seriesId": 1, "seasonNumber": 1, "episodeNumber": 1, "title": "Pilot", "airDateUtc": "2019-01-01T20:00:00Z", "monitored": true, "hasFile": true, "episodeFileId": 501 },
+  { "id": 11, "seriesId": 1, "seasonNumber": 1, "episodeNumber": 1, "title": "Pilot", "runtime": 50, "airDateUtc": "2019-01-01T20:00:00Z", "monitored": true, "hasFile": true, "episodeFileId": 501 },
   { "id": 12, "seriesId": 1, "seasonNumber": 1, "episodeNumber": 2, "title": "Second", "airDateUtc": "2019-01-08T20:00:00Z", "monitored": true, "hasFile": false, "episodeFileId": 0 },
   { "id": 13, "seriesId": 1, "seasonNumber": 1, "episodeNumber": 3, "title": "Future", "airDateUtc": "2099-01-01T20:00:00Z", "monitored": true, "hasFile": false, "episodeFileId": 0 },
   { "id": 14, "seriesId": 1, "seasonNumber": 1, "episodeNumber": 4, "title": "French dub", "airDateUtc": "2019-01-15T20:00:00Z", "monitored": true, "hasFile": true, "episodeFileId": 502 }

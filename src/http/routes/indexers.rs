@@ -2415,7 +2415,7 @@ pub struct ReleaseOut {
     /// minimum), `no_link` (no download link could be made).
     pub decision: String,
     /// The filter rule behind `filtered` or a note: `quality_not_allowed`, `below_min_format_score`,
-    /// `not_an_upgrade`.
+    /// `not_an_upgrade`, `size_limit`, `release_profile`.
     pub rule: Option<String>,
     /// The quality profile the rule was judged with.
     pub profile_id: Option<i64>,

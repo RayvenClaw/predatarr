@@ -47,6 +47,7 @@ async fn library(s: &Setup, refuse: bool) {
         tags_json: "[]".into(),
         media_mgmt_json: json!({ "importExtraFiles": false, "extraFileExtensions": "" }).to_string(),
         indexers_json: "[]".into(),
+        limits_json: "{}".into(),
         fetched_at: now,
     };
     lib_db::put_cache(db, s.instance, &cache).await.unwrap();

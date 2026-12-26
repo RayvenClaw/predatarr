@@ -53,6 +53,8 @@ const SERIES: Series<Day>[] = [
     value: (d) => d.below_min_format_score,
   },
   { key: "upgrade", label: RULES.not_an_upgrade, tone: "s3", value: (d) => d.not_an_upgrade },
+  { key: "size", label: RULES.size_limit, tone: "s4", value: (d) => d.size_limit },
+  { key: "words", label: RULES.release_profile, tone: "s5", value: (d) => d.release_profile },
   { key: "kept", label: "Kept", tone: "context", value: (d) => d.judged - d.removed },
 ];
 
@@ -73,6 +75,8 @@ export function fillDays(rows: Schemas["FilterDay"][], days: number, today: numb
       quality_not_allowed: r?.quality_not_allowed ?? 0,
       below_min_format_score: r?.below_min_format_score ?? 0,
       not_an_upgrade: r?.not_an_upgrade ?? 0,
+      size_limit: r?.size_limit ?? 0,
+      release_profile: r?.release_profile ?? 0,
     };
   });
 }

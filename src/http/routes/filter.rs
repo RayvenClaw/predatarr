@@ -43,6 +43,8 @@ pub struct FilterDay {
     pub quality_not_allowed: i64,
     pub below_min_format_score: i64,
     pub not_an_upgrade: i64,
+    pub size_limit: i64,
+    pub release_profile: i64,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -130,6 +132,8 @@ pub async fn filter_report(
                 quality_not_allowed: c.by_rule[0],
                 below_min_format_score: c.by_rule[1],
                 not_an_upgrade: c.by_rule[2],
+                size_limit: c.by_rule[3],
+                release_profile: c.by_rule[4],
             })
             .collect(),
         recent: if settings.filter_mode == FilterMode::Off { Vec::new() } else { st.filter.recent(inst.id) },
@@ -150,6 +154,10 @@ pub struct FilterRules {
     /// The *arr's custom formats with their specifications.
     #[schema(value_type = Vec<Object>)]
     pub formats: Vec<serde_json::Value>,
+    /// Its sizes per quality in MB per minute, its largest size in MB (0: any) and its enabled release
+    /// profiles; `null` for what could not be read.
+    #[schema(value_type = Object)]
+    pub limits: serde_json::Value,
 }
 
 #[utoipa::path(
@@ -171,6 +179,7 @@ pub async fn filter_rules(
         in_use: f.in_use.clone(),
         profiles: profiles.into_iter().map(|p| serde_json::to_value(p).unwrap_or_default()).collect(),
         formats: f.custom_formats.iter().map(|c| serde_json::to_value(c).unwrap_or_default()).collect(),
+        limits: serde_json::to_value(&*f.raw_limits).unwrap_or_default(),
     }))
 }
 
@@ -218,8 +227,36 @@ pub struct ProfileAnswer {
     /// Kept, and some rule could not be decided.
     pub unsure: bool,
     /// What could not be decided: `quality_unparsed`, `quality_not_listed`, `score`,
+    /// `size_runtime`, `size_quality_not_listed`, `release_profile_indexer`, `release_profile_word`,
     /// `upgrade_release_quality`, `upgrade_file_quality`, `upgrade_revision`, `upgrade_score`.
     pub doubts: Vec<String>,
+}
+
+/// The sizes the *arr takes for the release's quality and length.
+#[derive(Serialize, ToSchema)]
+pub struct SizeAnswer {
+    /// The minutes counted. They differ when it is not sure which episodes the release is for.
+    pub minutes_low: u32,
+    pub minutes_high: u32,
+    /// Bytes; a smaller release is surely refused.
+    pub min: Option<u64>,
+    /// Bytes; a larger release is surely refused.
+    pub max: Option<u64>,
+}
+
+/// A release profile that is for the release's item and indexer.
+#[derive(Serialize, ToSchema)]
+pub struct ReleaseProfileAnswer {
+    pub id: i64,
+    pub name: String,
+    /// The words of which the title must hold one.
+    pub required: Vec<String>,
+    /// Whether it does; `null` when none is required.
+    pub has_required: Option<Tri>,
+    /// The ignored words the title holds.
+    pub ignored: Vec<String>,
+    /// `pass`: it refuses the release for sure.
+    pub refuses: Tri,
 }
 
 /// How the filter judges one release, and why (spec §8).
@@ -253,6 +290,11 @@ pub struct Explanation {
     pub item: Option<String>,
     /// The item's file, when the upgrade rule applied.
     pub file: Option<FileFacts>,
+    /// `None` when the quality has no size limit, or no library item says how long it is.
+    pub size_limit: Option<SizeAnswer>,
+    /// The largest release the *arr takes at all, in bytes.
+    pub size_maximum: Option<u64>,
+    pub release_profiles: Vec<ReleaseProfileAnswer>,
     pub profiles: Vec<ProfileAnswer>,
 }
 
@@ -371,6 +413,25 @@ pub async fn filter_explain(
         year: e.facts.year,
         item: e.item.map(|m| m.title.clone()),
         file: e.file.cloned(),
+        size_limit: e.sizes.ok().flatten().map(|r| SizeAnswer {
+            minutes_low: r.minutes.0,
+            minutes_high: r.minutes.1,
+            min: r.min,
+            max: r.max,
+        }),
+        size_maximum: f.limits.maximum(),
+        release_profiles: e
+            .words
+            .iter()
+            .map(|w| ReleaseProfileAnswer {
+                id: w.profile.id,
+                name: w.profile.name.clone(),
+                required: w.profile.required.clone(),
+                has_required: w.required,
+                ignored: w.ignored.iter().map(|t| (*t).to_owned()).collect(),
+                refuses: w.refuses,
+            })
+            .collect(),
         profiles,
     }))
 }

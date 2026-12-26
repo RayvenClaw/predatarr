@@ -84,6 +84,7 @@ async fn enable(s: &Setup, mode: FilterMode, upgrades: bool) {
             tags_json: "[]".into(),
             media_mgmt_json: "{}".into(),
             indexers_json: "[]".into(),
+            limits_json: "{}".into(),
             fetched_at: now,
         },
     )
@@ -558,6 +559,7 @@ async fn enable_language(s: &Setup, indexers: serde_json::Value) {
             tags_json: "[]".into(),
             media_mgmt_json: "{}".into(),
             indexers_json: indexers.to_string(),
+            limits_json: "{}".into(),
             fetched_at: predatarr::now(),
         },
     )
@@ -744,6 +746,200 @@ async fn rules_and_explain_show_how_a_release_is_judged() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.raw);
     let r = s.app.send(get(&format!("{base}/explain?title=a&indexer=9999")).cookie(&s.cookie)).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.raw);
+}
+
+/// The movie is 100 minutes long and tagged 7; the limits are what the *arr would list.
+async fn limit(s: &Setup, limits: serde_json::Value, indexers: serde_json::Value) {
+    let db = &s.app.state.db;
+    sqlx::query("UPDATE arr_cache SET limits_json = ?, indexers_json = ? WHERE instance_id = ?")
+        .bind(limits.to_string())
+        .bind(indexers.to_string())
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE item SET runtime = 100, tags_json = '[7]' WHERE instance_id = ? AND arr_id = 1")
+        .bind(s.instance)
+        .execute(db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+fn sized(host: &str, guid: &str, title: &str, mb: u64) -> String {
+    rel(host, guid, title).replace("1500000000", &(mb << 20).to_string())
+}
+
+/// `(size_limit, release_profile)` of the day's counters.
+async fn limit_counters(s: &Setup) -> (i64, i64) {
+    s.app.state.filter.flush().await;
+    sqlx::query_as("SELECT size_limit, release_profile FROM filter_day WHERE instance_id = ?")
+        .bind(s.instance)
+        .fetch_one(&s.app.state.db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_size_outside_the_limits_is_removed_when_the_movie_is_known() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let web = |g: &str| format!("The.Godfather.1972.1080p.WEB-DL.DD5.1.H.264-{g}");
+    let page = [
+        sized(&h, "s1", &web("Small"), 999),
+        sized(&h, "s2", &web("Least"), 1000),
+        sized(&h, "s3", &web("Most"), 5000),
+        sized(&h, "s4", &web("Large"), 5001),
+        // No limit is listed for its quality, but nothing over the maximum is taken.
+        sized(&h, "s5", "The.Godfather.1972.1080p.BluRay.x264-Fine", 9000),
+        sized(&h, "s6", "The.Godfather.1972.1080p.BluRay.x264-Huge", 9001),
+    ];
+    answer(&s.upstream, &[("tmdbid", "238")], &page).await;
+    enable(&s, FilterMode::On, false).await;
+    let limits = json!({ "sizes": [{ "quality": "WEBDL-1080p", "min": 10.0, "max": 50.0 },
+                                   { "quality": "Bluray-1080p", "min": 0.0, "max": null }],
+                         "maximum_size": 9000, "release_profiles": [] });
+    limit(&s, limits.clone(), json!([])).await;
+    let kept = titles_of(&s.api(SEARCH).await);
+    assert_eq!(kept, [web("Least"), web("Most"), "The.Godfather.1972.1080p.BluRay.x264-Fine".into()]);
+    let d = s.last_arr_request().await;
+    let rules: Vec<_> = d["releases"].as_array().unwrap().iter().map(|x| x["rule"].as_str().unwrap_or("")).collect();
+    assert_eq!(rules, ["size_limit", "", "", "size_limit", "", "size_limit"], "{d}");
+    assert_eq!(limit_counters(&s).await, (3, 0));
+
+    // A movie whose length is not known: only the maximum counts.
+    sqlx::query("UPDATE item SET runtime = NULL").execute(&s.app.state.db).await.unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+    assert_eq!(titles_of(&s.api(SEARCH).await).len(), 5);
+    let id = s.instance;
+    let url = format!("/api/v1/instances/{id}/release-filter/diagnostics");
+    let d = s.app.send(get(&url).cookie(&s.cookie)).await;
+    assert!(d.raw.contains("size_runtime"), "{}", d.raw);
+}
+
+#[tokio::test]
+async fn release_profiles_remove_by_their_words_tags_and_indexer() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let titles = [
+        "The.Godfather.1972.German.1080p.WEB-DL.H.264-GRP",
+        "The.Godfather.1972.GERMAN.1080p.WEB-DL.x265-GRP",
+        "The.Godfather.1972.1080p.WEB-DL.H.264-GRP",
+    ];
+    let page: Vec<_> = titles.iter().enumerate().map(|(i, t)| rel(&h, &format!("w{i}"), t)).collect();
+    answer(&s.upstream, &[("tmdbid", "238")], &page).await;
+    enable(&s, FilterMode::On, false).await;
+    let entry = |id: i64, path: &str| json!({ "id": id, "base_url": format!("https://predatarr.test/torznab/{}/{path}", s.instance), "multi_languages": [] });
+    let own = json!([entry(4, &s.indexer.to_string())]);
+    let words = |over: serde_json::Value| {
+        let mut p = json!({ "id": 1, "name": "German", "required": ["german"], "ignored": ["/x26[5]/i"],
+                            "indexer_id": 0, "tags": [], "unfamiliar": false });
+        p.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        json!({ "sizes": [], "maximum_size": 0, "release_profiles": [p] })
+    };
+    limit(&s, words(json!({})), own.clone()).await;
+    assert_eq!(titles_of(&s.api(SEARCH).await), &titles[..1]);
+    assert_eq!(limit_counters(&s).await, (0, 2));
+
+    for (over, indexers, kept) in [
+        // The movie's tag, or another.
+        (json!({ "tags": [7, 8] }), own.clone(), 1),
+        (json!({ "tags": [8] }), own.clone(), 3),
+        // This indexer's entry in the *arr, or another's.
+        (json!({ "indexer_id": 4 }), own.clone(), 1),
+        (json!({ "indexer_id": 5 }), own.clone(), 3),
+        // The combined entry may be the one that asks: not sure.
+        (json!({ "indexer_id": 4 }), json!([entry(4, &s.indexer.to_string()), entry(6, "torrent")]), 3),
+        // A setting this predatarr does not know.
+        (json!({ "unfamiliar": true }), own.clone(), 3),
+    ] {
+        limit(&s, words(over.clone()), indexers).await;
+        assert_eq!(titles_of(&s.api(SEARCH).await), &titles[..kept], "{over}");
+    }
+}
+
+#[tokio::test]
+async fn an_rss_release_is_judged_by_its_own_movies_length_and_tags() {
+    let s = setup().await;
+    let h = s.upstream.uri();
+    let titles = [
+        "The.Godfather.1972.1080p.WEB-DL.H.264-GRP",
+        "Unknown.Movie.2020.1080p.WEB-DL.H.264-GRP",
+        "Unknown.Movie.2020.1080p.WEB-DL.H.264-Never",
+        "Unknown.Movie.2021.1080p.WEB-DL.H.264-GRP",
+    ];
+    let page: Vec<_> = titles.iter().enumerate().map(|(i, t)| rel(&h, &format!("r{i}"), t)).collect();
+    Mock::given(method("GET"))
+        .and(path("/api"))
+        .and(query_param("t", "movie"))
+        .respond_with(feed(&page))
+        .with_priority(1)
+        .mount(&s.upstream)
+        .await;
+    enable_two_profiles_with_titles(&s).await;
+    let profile = |id: i64, ignored: &str, tags: serde_json::Value| {
+        json!({ "id": id, "name": "", "required": [], "ignored": [ignored], "indexer_id": 0, "tags": tags,
+                "unfamiliar": false })
+    };
+    // At most 1000 MB for the 100 minutes of the one movie in the library: 1430 MB is too much for it,
+    // and not known to be for the others. The tagged profile is for no movie that is not in the library.
+    let limits = json!({ "sizes": [{ "quality": "WEBDL-1080p", "min": null, "max": 10.0 }], "maximum_size": 0,
+                         "release_profiles": [profile(1, "never", json!([])), profile(2, "2020", json!([7]))] });
+    limit(&s, limits, json!([])).await;
+    // What the item a release names would remove is only recorded at first.
+    assert_eq!(titles_of(&s.api(RSS).await), [titles[0], titles[1], titles[3]]);
+    assert_eq!(limit_counters(&s).await, (0, 1));
+    let recent = s.app.state.filter.recent(s.instance);
+    assert!(recent.iter().any(|r| r.title == titles[0] && r.rule == "size_limit" && r.would), "{recent:?}");
+
+    sqlx::query("UPDATE instance SET settings_json = json_set(settings_json, '$.filter_rss_items', 'on') WHERE id = ?")
+        .bind(s.instance)
+        .execute(&s.app.state.db)
+        .await
+        .unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+    assert_eq!(titles_of(&s.api(RSS).await), [titles[1], titles[3]]);
+    assert_eq!(limit_counters(&s).await, (1, 2));
+}
+
+#[tokio::test]
+async fn the_tester_shows_sizes_and_release_profiles() {
+    let s = setup().await;
+    let base = format!("/api/v1/instances/{}/release-filter", s.instance);
+    enable(&s, FilterMode::On, false).await;
+    let limits = json!({ "sizes": [{ "quality": "WEBDL-1080p", "min": 10.0, "max": 50.0 }], "maximum_size": 9000,
+        "release_profiles": [{ "id": 3, "name": "Words", "required": ["german", "french"], "ignored": ["x265", "cam"],
+                               "indexer_id": 0, "tags": [7], "unfamiliar": false }] });
+    limit(&s, limits.clone(), json!([])).await;
+    let rules = s.app.send(get(&format!("{base}/rules")).cookie(&s.cookie)).await;
+    assert_eq!(rules.body["limits"], limits, "{}", rules.raw);
+
+    let explain = async |title: &str, size: u64, query: &str| {
+        let url = format!("{base}/explain?title={}&size={size}&query={}", urlencode(title), urlencode(query));
+        let e = s.app.send(get(&url).cookie(&s.cookie)).await;
+        assert_eq!(e.status, StatusCode::OK, "{}", e.raw);
+        e.body
+    };
+    let e = explain("The.Godfather.1972.German.1080p.WEB-DL.H.264-GRP", 6000 << 20, SEARCH).await;
+    assert_eq!((&e["verdict"], &e["rule"]), (&json!("remove"), &json!("size_limit")), "{e}");
+    assert_eq!(
+        e["size_limit"],
+        json!({ "minutes_low": 100, "minutes_high": 100, "min": 1000u64 << 20, "max": 5000u64 << 20 })
+    );
+    assert_eq!(e["size_maximum"], json!(9000u64 << 20));
+    assert_eq!(e["release_profiles"][0]["refuses"], "fail");
+
+    let e = explain("The.Godfather.1972.1080p.WEB-DL.x265-GRP", 2000 << 20, SEARCH).await;
+    assert_eq!((&e["verdict"], &e["rule"]), (&json!("remove"), &json!("release_profile")), "{e}");
+    assert_eq!(
+        e["release_profiles"],
+        json!([{ "id": 3, "name": "Words", "required": ["german", "french"], "has_required": "fail",
+                 "ignored": ["x265"], "refuses": "pass" }])
+    );
+    // RSS, and no title index: no movie, so no length and no tags.
+    let e = explain("The.Godfather.1972.1080p.WEB-DL.x265-GRP", 6000 << 20, "").await;
+    assert_eq!(e["verdict"], "keep", "{e}");
+    assert!(e["size_limit"].is_null() && e["release_profiles"] == json!([]), "{e}");
 }
 
 fn urlencode(s: &str) -> String {

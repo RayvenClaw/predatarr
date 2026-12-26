@@ -9,6 +9,7 @@ use crate::arr::models::{ProfileItem, QualityProfile};
 use crate::rules::{FileEvidence, Tri};
 
 use super::formats::{self, Formats, Release};
+use super::limits::{Bounds, SizeDoubt, WordsDoubt};
 use super::quality::Parsed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -19,16 +20,24 @@ pub enum Rule {
     BelowMinFormatScore,
     /// R3: the item's file is as good or better.
     NotAnUpgrade,
+    /// R4: the release is smaller or larger than the *arr takes.
+    SizeLimit,
+    /// R5: a release profile wants a word it lacks, or refuses one it has.
+    ReleaseProfile,
 }
 
 impl Rule {
-    pub const ALL: [Rule; 3] = [Rule::QualityNotAllowed, Rule::BelowMinFormatScore, Rule::NotAnUpgrade];
+    /// In the order of the counters ([`super::service::Counts::by_rule`]).
+    pub const ALL: [Rule; 5] =
+        [Rule::QualityNotAllowed, Rule::BelowMinFormatScore, Rule::NotAnUpgrade, Rule::SizeLimit, Rule::ReleaseProfile];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::QualityNotAllowed => "quality_not_allowed",
             Self::BelowMinFormatScore => "below_min_format_score",
             Self::NotAnUpgrade => "not_an_upgrade",
+            Self::SizeLimit => "size_limit",
+            Self::ReleaseProfile => "release_profile",
         }
     }
 }
@@ -140,17 +149,26 @@ pub struct Doubt {
     pub quality: Option<QualityDoubt>,
     /// The score interval straddles `minFormatScore`: some custom format is unknown.
     pub score: bool,
+    pub size: Option<SizeDoubt>,
+    pub words: Option<WordsDoubt>,
     pub upgrade: Option<UpgradeDoubt>,
 }
 
 impl Doubt {
     pub fn unsure(&self) -> bool {
-        self.quality.is_some() || self.score || self.upgrade.is_some()
+        self.quality.is_some() || self.score || self.size.is_some() || self.words.is_some() || self.upgrade.is_some()
     }
 }
 
-/// One profile's verdict: the rule that rejects for sure, or what stayed undecided.
-fn one(subject: &Subject<'_>, p: &QualityProfile, parsed: &Parsed, score: (i64, i64)) -> Result<Rule, Doubt> {
+/// One profile's verdict: the rule that rejects for sure, or what stayed undecided. `bounds` is the same
+/// for every profile.
+fn one(
+    subject: &Subject<'_>,
+    p: &QualityProfile,
+    parsed: &Parsed,
+    score: (i64, i64),
+    bounds: Bounds,
+) -> Result<Rule, Doubt> {
     let mut doubt = Doubt::default();
     let quality = parsed.quality.map(|q| q.name(subject.kind));
     let placed = quality.and_then(|n| rank(p, n));
@@ -165,6 +183,16 @@ fn one(subject: &Subject<'_>, p: &QualityProfile, parsed: &Parsed, score: (i64, 
         return Ok(Rule::BelowMinFormatScore);
     }
     doubt.score = low < p.min_format_score;
+    match bounds.size {
+        Ok(true) => return Ok(Rule::SizeLimit),
+        Ok(false) => {}
+        Err(why) => doubt.size = Some(why),
+    }
+    match bounds.words {
+        Ok(true) => return Ok(Rule::ReleaseProfile),
+        Ok(false) => {}
+        Err(why) => doubt.words = Some(why),
+    }
     if let Some(file) = subject.file {
         match not_an_upgrade(p, file, placed.map(|(r, _)| r), parsed.revised, score) {
             Ok(true) => return Ok(Rule::NotAnUpgrade),
@@ -246,19 +274,19 @@ pub type Answer<'p> = (&'p QualityProfile, (i64, i64), Result<Rule, Doubt>);
 
 /// Every judging profile's answer, in `subject` order. `judge` stops at the first sure keep; this
 /// asks them all.
-pub fn each<'p>(subject: &Subject<'p>, matches: &[(i64, Tri)], parsed: &Parsed) -> Vec<Answer<'p>> {
+pub fn each<'p>(subject: &Subject<'p>, matches: &[(i64, Tri)], parsed: &Parsed, bounds: Bounds) -> Vec<Answer<'p>> {
     subject
         .profiles
         .iter()
         .map(|p| {
             let score = formats::score(p, matches);
-            (*p, score, one(subject, p, parsed, score))
+            (*p, score, one(subject, p, parsed, score, bounds))
         })
         .collect()
 }
 
 /// Judge one release for `subject`.
-pub fn judge(subject: &Subject<'_>, formats: &Formats, release: &Release<'_>) -> Verdict {
+pub fn judge(subject: &Subject<'_>, formats: &Formats, release: &Release<'_>, bounds: Bounds) -> Verdict {
     if subject.profiles.is_empty() {
         return Verdict::Keep { unsure: true };
     }
@@ -266,7 +294,7 @@ pub fn judge(subject: &Subject<'_>, formats: &Formats, release: &Release<'_>) ->
     let mut first: Option<(Rule, i64)> = None;
     let mut unsure = false;
     for p in &subject.profiles {
-        match one(subject, p, release.parsed, formats::score(p, &matches)) {
+        match one(subject, p, release.parsed, formats::score(p, &matches), bounds) {
             Ok(rule) => {
                 first.get_or_insert((rule, p.id));
             }
@@ -342,7 +370,12 @@ mod tests {
     fn verdict(profiles: &[&QualityProfile], file: Option<&FileFacts>, title: &str) -> Verdict {
         let subject = Subject { kind: ArrKind::Radarr, profiles: profiles.to_vec(), file };
         let parsed = quality::parse(title, ArrKind::Radarr);
-        judge(&subject, &formats(), &Release { title, size: 0, parsed: &parsed, facts: &Facts::default() })
+        judge(
+            &subject,
+            &formats(),
+            &Release { title, size: 0, parsed: &parsed, facts: &Facts::default() },
+            Bounds::default(),
+        )
     }
 
     fn removed(v: Verdict) -> Option<Rule> {
@@ -365,6 +398,23 @@ mod tests {
         assert_eq!(verdict(&ps, None, "Movie.2020.1080p.x264-GRP"), Verdict::Keep { unsure: true });
         // a quality the profile does not list: kept
         assert_eq!(removed(verdict(&ps, None, "Movie.2020.2160p.WEB-DL.x265-GRP")), None);
+    }
+
+    #[test]
+    fn a_size_or_a_word_refuses_for_every_profile() {
+        let (a, b) = (profile(1), profile(2));
+        let subject = Subject { kind: ArrKind::Radarr, profiles: vec![&a, &b], file: None };
+        let title = "Movie.2020.1080p.BluRay.x264-GRP";
+        let parsed = quality::parse(title, ArrKind::Radarr);
+        let release = Release { title, size: 0, parsed: &parsed, facts: &Facts::default() };
+        let ask = |size, words| judge(&subject, &formats(), &release, Bounds { size, words });
+        assert_eq!(ask(Ok(true), Ok(false)), Verdict::Remove { rule: Rule::SizeLimit, profile: 1 });
+        assert_eq!(ask(Ok(false), Ok(true)), Verdict::Remove { rule: Rule::ReleaseProfile, profile: 1 });
+        // One rule that is sure is enough; one that is not keeps an otherwise wanted release unsure.
+        assert_eq!(ask(Err(SizeDoubt::Runtime), Ok(true)), Verdict::Remove { rule: Rule::ReleaseProfile, profile: 1 });
+        assert_eq!(ask(Err(SizeDoubt::Runtime), Ok(false)), Verdict::Keep { unsure: true });
+        assert_eq!(ask(Ok(false), Err(WordsDoubt::Indexer)), Verdict::Keep { unsure: true });
+        assert_eq!(ask(Ok(false), Ok(false)), Verdict::Keep { unsure: false });
     }
 
     #[test]
@@ -475,9 +525,9 @@ mod tests {
             let subject = Subject { kind: ArrKind::Radarr, profiles: vec![&p], file };
             let parsed = quality::parse(title, ArrKind::Radarr);
             let r = Release { title, size: 0, parsed: &parsed, facts: &Facts::default() };
-            each(&subject, &formats().evaluate(&r), &parsed).remove(0).2
+            each(&subject, &formats().evaluate(&r), &parsed, Bounds::default()).remove(0).2
         };
-        let doubt = |quality, score, upgrade| Err(Doubt { quality, score, upgrade });
+        let doubt = |quality, score, upgrade| Err(Doubt { quality, score, upgrade, ..Doubt::default() });
         // unknown quality; the group format (score -100) fails: no word of the title is its group
         assert_eq!(answer(None, "Movie.2020.WEB.HEVC"), doubt(Some(QualityDoubt::Unparsed), false, None));
         // ... but a bracket might hold one, and the score stays open
