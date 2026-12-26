@@ -26,7 +26,7 @@ pub struct ProxyRow {
     /// Notification channels and download clients that go through it.
     pub notify_channels: i64,
     pub download_clients: i64,
-    /// The VPN that takes over while this one does not answer.
+    /// The VPN that takes over while this one does not answer or has no internet.
     pub backup_id: Option<i64>,
     /// VPNs this one is the backup of, and whether Usenet goes through one of them.
     pub backup_for: i64,

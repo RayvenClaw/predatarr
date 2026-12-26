@@ -6,7 +6,7 @@ use std::future::poll_fn;
 use std::io;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -22,6 +22,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{Notify, mpsc};
 
 use super::Params;
+use crate::arr::client::local_ip;
 
 const RX_BUFFER: usize = 512 * 1024;
 /// Commands and TLS records; what predatarr sends over a tunnel is small.
@@ -30,6 +31,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const DNS_TIMEOUT: Duration = Duration::from_secs(5);
 const DNS_SLOTS: usize = 16;
 const KEEP_ALIVE: Duration = Duration::from_secs(30);
+/// A connection that takes this long to open is reason enough to ask whether anything can.
+const SLOW: Duration = Duration::from_secs(3);
 /// No answer for this long ends a connection, even to its keep-alives.
 const SILENCE: Duration = Duration::from_secs(120);
 /// How long a closed connection may linger before it is cut.
@@ -120,7 +123,12 @@ pub struct Net {
     has_v4: bool,
     has_v6: bool,
     next_port: AtomicU16,
+    /// Connections something holds, without those of a check.
     open: AtomicUsize,
+    /// When, since `started` in ms and never 0, an address on the internet last answered.
+    heard: AtomicU64,
+    /// A connection to the internet failed or is slow, and nothing has answered since it began.
+    doubted: Notify,
 }
 
 fn smol_ip(ip: IpAddr) -> IpAddress {
@@ -163,6 +171,8 @@ impl Net {
             has_v6: params.addresses.iter().any(|n| n.addr().is_ipv6()),
             next_port: AtomicU16::new(first),
             open: AtomicUsize::new(0),
+            heard: AtomicU64::new(0),
+            doubted: Notify::new(),
         })
     }
 
@@ -216,8 +226,7 @@ impl Net {
                 let core = &mut *guard;
                 core.link.rx.extend(taken);
                 core.iface.poll(now, &mut core.link, &mut core.sockets);
-                let reaped = reap(core, now);
-                self.open.fetch_sub(reaped, Ordering::Relaxed);
+                reap(core, now);
                 delay = core
                     .iface
                     .poll_delay(now, &core.sockets)
@@ -240,8 +249,57 @@ impl Net {
     pub async fn connect(self: &Arc<Self>, host: &str, port: u16) -> Result<TcpConn, NetError> {
         let ip = match host.parse::<IpAddr>() {
             Ok(ip) => ip,
-            Err(_) => self.resolve(host).await?,
+            Err(_) => self.doubting(self.resolve(host)).await?,
         };
+        if local_ip(ip) { self.open(ip, port, true).await } else { self.doubting(self.open(ip, port, true)).await }
+    }
+
+    /// Run `work`, which needs the internet, and raise a doubt while it waits or when it fails.
+    async fn doubting<T>(&self, work: impl Future<Output = Result<T, NetError>>) -> Result<T, NetError> {
+        let began = tokio::time::Instant::now();
+        let doubt = || {
+            if !self.heard_since(began) {
+                self.doubted.notify_one();
+            }
+        };
+        let mut work = std::pin::pin!(work);
+        let done = match tokio::time::timeout(SLOW, &mut work).await {
+            Ok(done) => done,
+            Err(_) => {
+                doubt();
+                work.await
+            }
+        };
+        if done.is_err() {
+            doubt();
+        }
+        done
+    }
+
+    /// Wait for a reason to ask whether the internet is still there.
+    pub(super) async fn doubted(&self) {
+        self.doubted.notified().await;
+    }
+
+    /// Whether an address on the internet has answered since `then`: with a connection or with data
+    /// on one. An answer to a DNS query says nothing, as a VPN's own server gives those.
+    pub(super) fn heard_since(&self, then: tokio::time::Instant) -> bool {
+        let heard = Duration::from_millis(self.heard.load(Ordering::Relaxed));
+        !heard.is_zero() && self.started.checked_add(heard).is_some_and(|heard| heard >= then)
+    }
+
+    fn hear(&self) {
+        // Rounded up, so that what was just heard counts as heard since a moment ago.
+        let now = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX).saturating_add(1);
+        self.heard.store(now, Ordering::Relaxed);
+    }
+
+    /// A bare connection to `ip`, for a check. It does not count as a use of the tunnel.
+    pub(super) async fn knock(self: &Arc<Self>, ip: IpAddr, port: u16) -> bool {
+        self.open(ip, port, false).await.is_ok()
+    }
+
+    async fn open(self: &Arc<Self>, ip: IpAddr, port: u16, counted: bool) -> Result<TcpConn, NetError> {
         if !self.routes_to(ip) {
             return Err(NetError::NoRoute);
         }
@@ -262,8 +320,10 @@ impl Net {
             socket.connect(core.iface.context(), (smol_ip(ip), port), local).map_err(|_| NetError::NoRoute)?;
             core.sockets.add(socket)
         };
-        self.open.fetch_add(1, Ordering::Relaxed);
-        let conn = TcpConn { net: Arc::clone(self), handle };
+        if counted {
+            self.open.fetch_add(1, Ordering::Relaxed);
+        }
+        let conn = TcpConn { net: Arc::clone(self), handle, counted, outside: !local_ip(ip) };
         self.poke.notify_one();
         let established = poll_fn(|cx| {
             let mut core = self.core();
@@ -278,13 +338,18 @@ impl Net {
             }
         });
         match tokio::time::timeout(CONNECT_TIMEOUT, established).await {
-            Ok(Ok(())) => Ok(conn),
+            Ok(Ok(())) => {
+                if conn.outside {
+                    self.hear();
+                }
+                Ok(conn)
+            }
             Ok(Err(e)) => Err(e),
             Err(_) => Err(NetError::Timeout),
         }
     }
 
-    fn routes_to(&self, ip: IpAddr) -> bool {
+    pub(super) fn routes_to(&self, ip: IpAddr) -> bool {
         let family = match ip {
             IpAddr::V4(_) => self.has_v4,
             IpAddr::V6(_) => self.has_v6,
@@ -348,13 +413,12 @@ impl Net {
         socket.listen(port).unwrap();
         let handle = self.core().sockets.add(socket);
         self.open.fetch_add(1, Ordering::Relaxed);
-        TcpConn { net: Arc::clone(self), handle }
+        TcpConn { net: Arc::clone(self), handle, counted: true, outside: false }
     }
 }
 
-/// Remove what has finished closing; returns how many.
-fn reap(core: &mut Core, now: SmolInstant) -> usize {
-    let mut reaped = 0;
+/// Remove what has finished closing.
+fn reap(core: &mut Core, now: SmolInstant) {
     let closing = std::mem::take(&mut core.closing);
     for (handle, deadline) in closing {
         let socket = core.sockets.get_mut::<tcp::Socket>(handle);
@@ -363,12 +427,10 @@ fn reap(core: &mut Core, now: SmolInstant) -> usize {
         }
         if socket.state() == tcp::State::Closed {
             core.sockets.remove(handle);
-            reaped += 1;
         } else {
             core.closing.push((handle, deadline));
         }
     }
-    reaped
 }
 
 fn opening(socket: &tcp::Socket<'_>) -> bool {
@@ -379,6 +441,10 @@ fn opening(socket: &tcp::Socket<'_>) -> bool {
 pub struct TcpConn {
     net: Arc<Net>,
     handle: SocketHandle,
+    /// Something uses the tunnel for as long as it holds this.
+    counted: bool,
+    /// The far end is an address on the internet.
+    outside: bool,
 }
 
 impl AsyncRead for TcpConn {
@@ -390,6 +456,9 @@ impl AsyncRead for TcpConn {
             let got = socket.recv_slice(buf.initialize_unfilled()).map_err(io::Error::other)?;
             buf.advance(got);
             drop(core);
+            if this.outside {
+                this.net.hear();
+            }
             this.net.poke.notify_one();
             return Poll::Ready(Ok(()));
         }
@@ -442,6 +511,9 @@ impl Drop for TcpConn {
         core.sockets.get_mut::<tcp::Socket>(self.handle).close();
         core.closing.push((self.handle, deadline));
         drop(core);
+        if self.counted {
+            self.net.open.fetch_sub(1, Ordering::Relaxed);
+        }
         self.net.poke.notify_one();
     }
 }

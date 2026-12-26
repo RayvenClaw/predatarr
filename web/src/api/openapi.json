@@ -31712,7 +31712,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "For a VPN: another saved VPN that takes over while this one does not answer. Omit to keep the\nstored choice; `null` for none."
+            "description": "For a VPN: another saved VPN that takes over while this one does not answer or has no\ninternet. Omit to keep the stored choice; `null` for none."
           },
           "config": {
             "type": [
@@ -31841,7 +31841,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "The saved VPN that takes over while this one does not answer."
+            "description": "The saved VPN that takes over while this one does not answer or has no internet."
           },
           "created_at": {
             "type": "integer",
@@ -31897,7 +31897,7 @@
           },
           "on_backup": {
             "type": "boolean",
-            "description": "This VPN does not answer, and what goes through it takes its backup now."
+            "description": "This VPN does not answer or has no internet, and what goes through it takes its backup now."
           },
           "port": {
             "type": "integer",

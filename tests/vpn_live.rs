@@ -113,6 +113,62 @@ async fn a_backup_takes_over() {
     }
 }
 
+/// The first server goes on answering, its own network included, but the internet behind it is gone.
+/// The lab's switch is on that network, so it still works through the cut tunnel, and only there.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs the VPN lab; see the header"]
+async fn a_backup_takes_over_from_a_vpn_without_internet() {
+    // Both at once: it waits for most of its time.
+    tokio::join!(
+        loses_the_internet("wireguard", wireguard("wg.conf"), "wg0", "10.8.5.1", login("crypt.ovpn")),
+        loses_the_internet("openvpn", login("plain.ovpn"), "tun-plain", "10.8.3.1", login("auth.ovpn")),
+    );
+}
+
+async fn loses_the_internet(name: &str, first: VpnSecret, device: &str, inside: &str, spare: VpnSecret) {
+    let site = "http://203.0.113.9:8080/hello";
+    let (main, other) = (format!("{name} cut"), format!("{name} cut spare"));
+    predatarr::vpn::set_backup(main.as_bytes(), Some((other.as_bytes(), spare)));
+    let tunnel = predatarr::vpn::saved(main.as_bytes(), &first).unwrap();
+    let alone = tunnel.alone().unwrap();
+    let via = |url: &str| {
+        predatarr::tls::install_provider();
+        reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(url).unwrap())
+            .pool_max_idle_per_host(0)
+            .timeout(Duration::from_secs(12))
+            .build()
+            .unwrap()
+    };
+    let (any, only) = (via(tunnel.endpoint().url()), via(alone.endpoint().url()));
+    let switch = async |to: &str| {
+        let url = format!("http://{inside}:8080/cgi-bin/net?{to}-{device}");
+        assert_eq!(only.get(url).send().await.unwrap().text().await.unwrap(), "done\n", "{name}");
+    };
+    let works = async |client: &reqwest::Client| client.get(site).send().await.is_ok_and(|r| r.status().is_success());
+    assert!(works(&any).await && !tunnel.on_backup(), "{name}");
+
+    switch("cut").await;
+    let cut = std::time::Instant::now();
+    while !works(&any).await {
+        assert!(cut.elapsed() < Duration::from_secs(60), "{name}: the backup never took over");
+    }
+    println!("ok: {name}: without internet for {:.0} s, then the backup", cut.elapsed().as_secs_f32());
+    assert!(tunnel.on_backup() && tunnel.wait_up().await.is_ok(), "{name}: its session goes on");
+
+    switch("mend").await;
+    let mended = std::time::Instant::now();
+    while tunnel.on_backup() {
+        assert!(works(&any).await, "{name}: nothing fails on the way back");
+        assert!(mended.elapsed() < Duration::from_secs(120), "{name}: never came back");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    assert!(mended.elapsed() > Duration::from_secs(20), "{name}: trusted too soon");
+    println!("ok: {name}: back after {:.0} s", mended.elapsed().as_secs_f32());
+    predatarr::vpn::forget(main.as_bytes());
+    predatarr::vpn::forget(other.as_bytes());
+}
+
 /// Either side rekeys every 15 s here. A download that outlives two rekeys must arrive whole.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the VPN lab; see the header"]

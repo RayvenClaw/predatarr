@@ -6,6 +6,12 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The backup VPN also takes over when the first one's server still answers but has no internet behind it. To tell,
+  predatarr opens an empty connection to `1.1.1.1` and `9.9.9.9` through the VPN, only after a connection through it
+  failed, and only for a VPN with a backup or one that is a backup ([spec §7.11](docs/SPEC.md)).
+
 ## [6.3.0] - 2026-12-26
 
 ### Added

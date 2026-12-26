@@ -11,10 +11,11 @@
 //! never to the host's.
 //!
 //! A saved VPN may name another as its backup. The door is where that happens: while the first does
-//! not answer, a new connection at its port goes into the backup's tunnel, so what uses the VPN sees
-//! no change. A backup's own backup is not followed, and with both down nothing gets out.
+//! not answer, or answers with no internet behind it ([`reach`]), a new connection at its port goes
+//! into the backup's tunnel, so what uses the VPN sees no change. A backup's own backup is not followed, and with both down nothing gets out.
 
 pub mod openvpn;
+mod reach;
 pub mod socks;
 pub mod stack;
 pub mod wireguard;
@@ -32,6 +33,7 @@ use tokio::task::AbortHandle;
 use tokio::time::Instant;
 use zeroize::{Zeroize, Zeroizing};
 
+use self::reach::Reach;
 use self::stack::{Net, NetError, TcpConn};
 use crate::proxy::{Endpoint, Scheme};
 use crate::secrets::{SecretKey, SecretString, random_token, sha256};
@@ -217,10 +219,25 @@ enum Status {
     },
     Up {
         net: Arc<Net>,
-        /// From when it is preferred to a backup that works.
-        settled: Instant,
+        /// From when it is preferred to a backup that works. `None`: no internet is behind it.
+        settled: Option<Instant>,
     },
     Failed(VpnError),
+}
+
+impl Status {
+    /// Up, and with the internet behind it as far as is known.
+    fn works(&self) -> bool {
+        matches!(self, Self::Up { settled: Some(_), .. })
+    }
+
+    /// The network new connections prefer to a backup's.
+    fn preferred(&self) -> Option<&Arc<Net>> {
+        match self {
+            Self::Up { net, settled: Some(at) } if Instant::now() >= *at => Some(net),
+            _ => None,
+        }
+    }
 }
 
 /// What a tunnel is sealed as, and so what names it in [`TUNNELS`].
@@ -236,6 +253,14 @@ impl Backup {
 
     pub fn exists(self) -> bool {
         self.0.is_some_and(|id| registry().backups.contains_key(&id))
+    }
+
+    /// Whether a switch depends on this VPN: it has a backup, or is one.
+    fn matters(self) -> bool {
+        self.0.is_some_and(|id| {
+            let registry = registry();
+            registry.backups.iter().any(|(main, (backup, _))| *main == id || *backup == id)
+        })
     }
 
     /// Its tunnel, started if it was not.
@@ -327,7 +352,7 @@ impl Tunnel {
         let away = match &*self.gate.status.borrow() {
             Status::Idle => false,
             Status::Connecting { .. } | Status::Failed(_) => true,
-            Status::Up { settled, .. } => Instant::now() < *settled,
+            up @ Status::Up { .. } => up.preferred().is_none(),
         };
         away && self.gate.used.detour.load(Ordering::Relaxed) && self.gate.backup.exists()
     }
@@ -368,20 +393,20 @@ pub struct Gate {
 
 impl Gate {
     /// The network a new connection goes into: this VPN's, or its backup's while this one does not
-    /// answer. This one is wanted either way, so it is tried again all the while.
+    /// answer or has no internet. This one is wanted either way, so it is tried again all the while.
     async fn route(&self) -> Result<Arc<Net>, VpnError> {
         let Some(backup) = self.backup.tunnel() else { return self.net().await };
         self.used.touch();
         let seen = self.status.borrow().clone();
         match seen {
-            Status::Up { net, settled } if Instant::now() >= settled || !backup.gate.is_up() => {
+            Status::Up { net, settled: Some(at) } if Instant::now() >= at || !backup.gate.works() => {
                 return Ok(self.took(net, false));
             }
             Status::Idle | Status::Connecting { again: false } => {
                 let mut status = self.status.clone();
                 let answered = status.wait_for(|s| matches!(s, Status::Up { .. } | Status::Failed(_)));
                 if let Ok(Ok(seen)) = tokio::time::timeout(HEAD_START, answered).await
-                    && let Status::Up { net, .. } = &*seen
+                    && let Status::Up { net, settled: Some(_) } = &*seen
                 {
                     return Ok(self.took(Arc::clone(net), false));
                 }
@@ -390,18 +415,13 @@ impl Gate {
         }
         // One that has yet to settle is not waited for; it still serves if the backup fails.
         let mut status = self.status.clone();
-        let returned = async {
-            match status.wait_for(|s| matches!(s, Status::Up { settled, .. } if Instant::now() >= *settled)).await {
-                Ok(seen) => match &*seen {
-                    Status::Up { net, .. } => Some(Arc::clone(net)),
-                    _ => None,
-                },
-                Err(_) => None,
-            }
-        };
+        let returned = async { status.wait_for(|s| s.preferred().is_some()).await.ok()?.preferred().map(Arc::clone) };
         tokio::select! {
             Some(net) = returned => return Ok(self.took(net, false)),
-            other = backup.gate.net() => if let Ok(net) = other {
+            // With no internet behind either, there is nothing to gain by leaving this one.
+            other = backup.gate.net() => if let Ok(net) = other
+                && (backup.gate.works() || !self.is_up())
+            {
                 return Ok(self.took(net, true));
             }
         }
@@ -412,12 +432,16 @@ impl Gate {
     fn took(&self, net: Arc<Net>, detour: bool) -> Arc<Net> {
         if self.used.detour.swap(detour, Ordering::Relaxed) != detour {
             if detour {
-                tracing::warn!("a VPN does not answer: its backup takes over");
+                tracing::warn!("a VPN does not answer or has no internet: its backup takes over");
             } else {
-                tracing::info!("a VPN answers again: new connections leave its backup");
+                tracing::info!("new connections go through a VPN again, not through its backup");
             }
         }
         net
+    }
+
+    fn works(&self) -> bool {
+        self.status.borrow().works()
     }
 
     fn is_up(&self) -> bool {
@@ -455,6 +479,8 @@ pub enum ConnectFailed {
 async fn supervise(config: Config, status: watch::Sender<Status>, used: Arc<Used>, backup: Backup) {
     let mut wait = RETRY_MIN;
     let mut again = false;
+    // Outlives a session: a VPN with no internet that closed or dropped has to show it is back.
+    let mut reach = Reach::default();
     loop {
         if used.idle_for() >= IDLE || used.last.load(Ordering::Relaxed) == 0 {
             status.send_replace(Status::Idle);
@@ -476,6 +502,7 @@ async fn supervise(config: Config, status: watch::Sender<Status>, used: Arc<Used
         wait = RETRY_MIN;
         tracing::info!("a VPN connected");
         let settled = if again { Instant::now().checked_add(SETTLE) } else { None }.unwrap_or_else(Instant::now);
+        let settled = (!reach.is_lost()).then_some(settled);
 
         let (to_stack, from_session) = mpsc::channel(QUEUE);
         let (to_session, from_stack) = mpsc::channel(QUEUE);
@@ -485,6 +512,7 @@ async fn supervise(config: Config, status: watch::Sender<Status>, used: Arc<Used
             e = session.run(Pipe { to_stack, from_stack }, backup) => Some(e),
             () = Arc::clone(&net).run(from_session, to_session) => Some(VpnError::Local),
             () = closes_when_idle(&net, &used) => None,
+            never = reach.watch(&net, &status, backup) => match never {},
         };
         // Every open connection fails here; nothing can carry on outside the tunnel.
         net.kill();
@@ -625,7 +653,7 @@ mod tests {
     }
 
     fn up(net: &Arc<Net>, settles_in: Duration) -> Status {
-        Status::Up { net: Arc::clone(net), settled: Instant::now() + settles_in }
+        Status::Up { net: Arc::clone(net), settled: Some(Instant::now() + settles_in) }
     }
 
     /// A saved VPN whose session the test plays.
@@ -670,6 +698,39 @@ mod tests {
         status.send_replace(up(&first, Duration::ZERO));
         assert!(Arc::ptr_eq(&takes().await, &first));
         assert!(!main.on_backup());
+    }
+
+    #[tokio::test]
+    async fn a_vpn_without_internet_gives_way_to_a_backup_that_has_it() {
+        let (first, second) = (net(), net());
+        let offline = |net: &Arc<Net>| Status::Up { net: Arc::clone(net), settled: None };
+        let (main, status) = played(b"offline-main", offline(&first));
+        // Not up yet: the first is not used just because it is there.
+        let (_spare, spare) = played(b"offline-spare", Status::Connecting { again: false });
+        set_backup(b"offline-main", Some((b"offline-spare", secret())));
+        let takes = async || main.gate.route().await.unwrap();
+
+        let (net, _) = tokio::join!(takes(), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            spare.send_replace(up(&second, Duration::ZERO))
+        });
+        assert!(Arc::ptr_eq(&net, &second));
+        assert!(main.on_backup());
+
+        // Neither has it: moving gains nothing. Nor is a dead backup any better.
+        spare.send_replace(offline(&second));
+        assert!(Arc::ptr_eq(&takes().await, &first));
+        assert!(!main.on_backup());
+        spare.send_replace(Status::Failed(VpnError::Lost));
+        assert!(Arc::ptr_eq(&takes().await, &first));
+        // One that is up beats one that is not, whatever is thought of it.
+        spare.send_replace(offline(&second));
+        status.send_replace(Status::Failed(VpnError::Lost));
+        assert!(Arc::ptr_eq(&takes().await, &second));
+
+        spare.send_replace(up(&second, Duration::ZERO));
+        status.send_replace(up(&first, Duration::ZERO));
+        assert!(Arc::ptr_eq(&takes().await, &first));
     }
 
     #[tokio::test]
