@@ -202,8 +202,8 @@ formats**.
 - **Delay profiles** ([arr-delay-profiles.md](arr-delay-profiles.md)) use the lowest score a format gives a
   wanted language other than English as their bypass score: `formats_score` for German in the target above.
 - **MULTi releases**: **P:** `MULTi` parses as English only, so such a release gets no language score. The
-  *arr's per-indexer `multiLanguages` setting (**P:** in the Torznab schema) tells it what MULTi means; index
-  sync could set it to the wanted languages (§12 D2).
+  *arr's per-indexer `multiLanguages` setting (**P:** in the Torznab schema) tells it what MULTi means; all of
+  predatarr's indexers share one entry, so it is said per indexer and release instead (§12 D2).
 
 ## 10. Tests (all in containers, SPEC §11)
 
@@ -238,7 +238,7 @@ formats**.
 | # | Question | Recommendation |
 |---|---|---|
 | D1 | `$original` audio: score the *arr's `Original` language (-2)? | Not in v1. "Original" is per item; for an English film it would boost English releases in a German household's profile. Revisit with per-target profiles |
-| D2 | Should index sync set its entries' `multiLanguages` to the wanted languages? | Yes, as a follow-up in indexer-proxy.md: without it MULTi releases score nothing. (The release filter already reads the setting since 2026-10-25; writing it is still open.) |
+| D2 | Should index sync set its entries' `multiLanguages` to the wanted languages? | Decided 2026-12-26: no. One entry stands for all indexers of a protocol, and MULTi means something else on each. It is set per indexer in predatarr and sent with each release (indexer-proxy §5.13) |
 | D3 | Should `formats_profile_language_any` default to on? It widens what the profile accepts to every language | Yes: the change is listed in the preview and only applied by Apply (or `auto`, which the user chose); off, the rows stay blocked `profile_language_rejects` |
 
 ## 13. Milestones

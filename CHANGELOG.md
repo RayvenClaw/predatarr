@@ -6,6 +6,13 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- What MULTi means can be set per indexer (Indexers → Edit), such as the original language and French. Radarr and
+  Sonarr took a MULTi release for the original language alone; now they read the languages set, so it scores,
+  passes the release filter and counts as a fix ([docs](docs/indexers.md#what-multi-means),
+  [spec §5.13](docs/specs/indexer-proxy.md)).
+
 ## [6.3.0] - 2026-12-26
 
 ### Added

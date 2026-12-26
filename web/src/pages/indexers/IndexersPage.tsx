@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import { Menu, MenuItem } from "../../components/Menu";
 import { PHONE, useMediaQuery } from "../../lib/hooks";
 import { api, unwrap } from "../../api/client";
+import { languageName, useLanguages } from "../../api/queries";
 import {
   Button,
   buttonClass,
@@ -78,6 +79,7 @@ function IndexerRow({
   onEdit: () => void;
   onLinks: () => void;
 }) {
+  const langs = useLanguages();
   const qc = useQueryClient();
   const forget = useMutation({
     mutationFn: () =>
@@ -156,6 +158,11 @@ function IndexerRow({
           {week && <WeekLine week={week} />}
           <TestResult result={test} />
           {ix.ignores_ids && <span className={ui.hint}>Searched by title: it ignores ids</span>}
+          {ix.multi_languages.length > 0 && (
+            <span className={ui.hint}>
+              MULTi means {ix.multi_languages.map((c) => languageName(langs.data, c)).join(", ")}
+            </span>
+          )}
           {ix.identify_as_sonarr && <span className={ui.hint}>Identifies as Sonarr</span>}
           {ix.cache_max_age_minutes != null && (
             <span className={ui.hint}>

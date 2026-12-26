@@ -17709,6 +17709,16 @@
             "type": "integer",
             "format": "int64"
           },
+          "multi_languages": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What MULTi in a release name means there. Absent (older backups) keeps what is set here."
+          },
           "name": {
             "type": "string",
             "description": "Restore matches an existing indexer by this name (case-insensitive)."
@@ -24798,6 +24808,16 @@
             "format": "int64",
             "description": "Least milliseconds between two upstream calls (0–60000)."
           },
+          "multi_languages": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What MULTi in a release name means on this indexer: up to 8 language codes, `$original` for the\ntitle's own and at least one other. Sonarr and Radarr are told so for each such release. Omit to\nkeep the stored list; empty says nothing."
+          },
           "name": {
             "type": "string"
           },
@@ -24955,6 +24975,7 @@
           "grabs_used",
           "use_reported_limits",
           "identify_as_sonarr",
+          "multi_languages",
           "reported",
           "state",
           "failures",
@@ -25107,6 +25128,13 @@
             "type": "integer",
             "format": "int64",
             "description": "Least time between two upstream calls."
+          },
+          "multi_languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What MULTi in a release name means on this indexer: language codes, `$original` for the title's\nown. Empty when not set."
           },
           "name": {
             "type": "string"

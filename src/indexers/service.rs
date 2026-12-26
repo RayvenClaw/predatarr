@@ -2031,6 +2031,7 @@ mod tests {
             learned_at: None,
             account_ends_on: None,
             identify_as_sonarr: false,
+            multi_languages_json: "[]".to_owned(),
             sonarr_version: None,
             created_at: 0,
             updated_at: 0,

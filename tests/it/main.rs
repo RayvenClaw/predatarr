@@ -113,6 +113,8 @@ mod indexer_limits;
 mod indexer_magnets;
 #[path = "../indexer_manual_search.rs"]
 mod indexer_manual_search;
+#[path = "../indexer_multi.rs"]
+mod indexer_multi;
 #[path = "../indexer_overlap.rs"]
 mod indexer_overlap;
 #[path = "../indexer_prefetch.rs"]

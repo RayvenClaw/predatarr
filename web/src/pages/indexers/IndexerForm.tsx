@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, unwrap } from "../../api/client";
+import { useLanguages } from "../../api/queries";
 import {
   Alert,
   Button,
@@ -13,6 +14,7 @@ import {
   ui,
 } from "../../components/ui";
 import { AccountEndField, accountEndError } from "../../components/AccountEnd";
+import { LanguagePicker, ORIGINAL_CODE } from "../../components/LanguagePicker";
 import { ProxyPicker } from "../../components/ProxyPicker";
 import { formatCount, plural } from "../../lib/format";
 import { useLeaveGuard } from "../../lib/hooks";
@@ -38,6 +40,8 @@ const PREFETCH_MAX = 120;
 /** A cached answer's own maximum age in minutes (CACHE_MAX_AGE_MINUTES in src/http/routes/indexers.rs). */
 const CACHE_AGE_MIN = 1;
 const CACHE_AGE_MAX = 43_200;
+/** Languages MULTi may stand for (MAX_LANGUAGES in src/indexers/multi.rs). */
+const MULTI_MAX = 8;
 
 /** Values to start a new indexer from (the Prowlarr import fills these in). */
 export interface Prefill {
@@ -67,6 +71,8 @@ interface Draft {
   accountEnd: string;
   ignoresIds: boolean;
   asSonarr: boolean;
+  /** What MULTi means there: language codes, `$original` included. */
+  multi: string[];
   proxy: number | null;
   queriesUnit: LimitUnit;
   grabsUnit: LimitUnit;
@@ -112,6 +118,7 @@ function initial(ix: Indexer | null, pre?: Prefill): Draft {
     accountEnd: ix?.account_ends_on ?? "",
     ignoresIds: ix?.ignores_ids ?? false,
     asSonarr: ix?.identify_as_sonarr ?? false,
+    multi: ix?.multi_languages ?? [],
     proxy: ix?.proxy_id ?? null,
     linkAll: false,
     queriesUnit: asUnit(ix?.queries_unit),
@@ -138,6 +145,7 @@ export function IndexerForm({
   onOpenChange: (open: boolean) => void;
 }) {
   const qc = useQueryClient();
+  const langs = useLanguages();
   const [start] = useState(() => initial(indexer, prefill));
   const [draft, setDraft] = useState(start);
   // A typed key or any other edit is not dropped by a stray Escape or click beside the dialog.
@@ -217,6 +225,10 @@ export function IndexerForm({
         ? `A whole number from ${CACHE_AGE_MIN} to ${formatCount(CACHE_AGE_MAX)}, or empty for the usual.`
         : undefined,
     accountEnd: accountEndError(draft.accountEnd),
+    multi:
+      draft.multi.length === 1 && draft.multi[0] === ORIGINAL_CODE
+        ? "Add the language that comes with the original."
+        : undefined,
   };
   const invalid = Object.values(errors).some(Boolean);
 
@@ -235,6 +247,7 @@ export function IndexerForm({
     cache_max_age_minutes: cacheAge,
     ignores_ids: draft.ignoresIds,
     identify_as_sonarr: draft.asSonarr,
+    multi_languages: draft.multi,
     account_ends_on: draft.accountEnd || null,
     ...(indexer === null && draft.linkAll ? { link_all: true } : {}),
     queries_unit: draft.queriesUnit,
@@ -605,6 +618,24 @@ export function IndexerForm({
           checked={draft.ignoresIds}
           onChange={(v) => set({ ignoresIds: v })}
         />
+        <div>
+          <LanguagePicker
+            label="MULTi means"
+            hint="For an indexer whose MULTi releases always hold the same languages, such as the original and French. Sonarr and Radarr read MULTi as the original alone unless they are told. Leave it empty for an international indexer: there it can mean any language."
+            languages={langs.data ?? []}
+            allowOriginal
+            max={MULTI_MAX}
+            value={draft.multi}
+            onChange={(multi) => set({ multi })}
+            invalid={!!show(errors.multi)}
+            describedBy={show(errors.multi) ? `${formId}-multi` : undefined}
+          />
+          {show(errors.multi) && (
+            <span id={`${formId}-multi`} className={ui.fieldError}>
+              {errors.multi}
+            </span>
+          )}
+        </div>
         <Checkbox
           label="Identify as Sonarr"
           hint="For an indexer that only lets Sonarr in. Every search and download there, Radarr's too, is sent under Sonarr's name instead of predatarr's. Check the indexer's rules first: it may not allow this."
