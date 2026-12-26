@@ -69,6 +69,8 @@ All under `/api/v1`, all need a principal.
 | `PUT /nzb-library/{id}/poster` | `{ "data": … }`, the file in hex, as for a folder's image. 200 with the entry. 400 for anything but the four types, 404, 413 past 1 MiB. |
 | `DELETE /nzb-library/{id}/poster` | 200 with the entry, also when it had no poster. 404 for a missing entry. |
 | `GET /nzb-library/{id}/poster?v=…` | The file, `private`, cached for good when `v` is its version. `NzbEntry.poster_version` names it; a new poster gets a new URL. |
+| `POST /nzb-library/move` | `{ "entries": […], "folders": […], "target": … }` (`null`: the top level, folders only). 204. One transaction: all of them move, or none. 400 with nothing named, 404 when one of them or the target is gone, 409 as for one folder. |
+| `POST /nzb-library/delete` | `{ "entries": […], "folders": […] }`. 204. One transaction; what is gone already is skipped. An NZB in a deleted folder goes to Unsorted unless `entries` names it. 409 `folder_unsorted`, and nothing is deleted. |
 | `GET /nzb-library/folders` | Every folder by name, as `NzbFolder`. |
 | `POST /nzb-library/folders` | `{ "name": …, "parent_id": … }` (`null`: the top level). 201. 404 for a missing parent, 409 `folder_too_deep` or `folders_full`. |
 | `PATCH /nzb-library/folders/{id}` | `{ "name": … }`. |
@@ -135,17 +137,33 @@ is rebuilt from the row, so an entry deleted during playback can be saved again 
 
 - Stream page: **Save NZB** next to "Stop and go back", in every phase once `saveable`; afterwards a
   "Saved" chip. It is not a link, because leaving the page stops the film.
-- `/nzb-library` (sidebar, under Manual search): a folder list, and for the folder shown its path, its
-  actions, the folders inside it as tiles, a filter, a sort, and one row per entry with Watch, Download,
-  Move, Rename and Delete (with a confirmation). `?folder=<id>` keeps the place across a visit to the
-  player; Unsorted is what shows without it. The filter searches every folder, each match naming where
-  it sits, because a filter that misses what sits in another folder looks like a lost release.
-- Moving is drag and drop, the browser's own (no library): an entry or a folder goes onto a folder in the
-  list, a tile, or a step of the path, which is how it goes up the hierarchy; a folder also onto a *Top
-  level* target that shows while one is dragged. A target that cannot take it says so with the browser's
-  no-drop cursor, by the same check the server runs, and a move shows at once and comes back with the
-  server's reason if it is refused. The Move buttons do the same from a list, for a keyboard and for touch
-  screens on which holding a row does not start a drag.
+- `/nzb-library` (sidebar, under Manual search) works like a file browser: a folder tree, and for the folder
+  shown its path, a filter, a sort, and one list with the folders inside it first and a row per entry after
+  them. An entry's row has Watch, Download and a menu with the rest; a folder's row says what it holds,
+  the folders inside included. `?folder=<id>` keeps the place across a visit to the player;
+  `?folder=top` is the top level, which holds folders only, and Unsorted is what shows without it. The
+  filter searches every folder, each match naming where it sits, because a filter that misses what sits in
+  another folder looks like a lost release.
+- **Picking.** A click on a row picks it, Ctrl (or Cmd) adds or drops one, Shift picks up to it, and each row
+  has a checkbox. A tap adds or drops, because a finger has no Ctrl key. Only what the list shows can be
+  picked: another folder or a filter drops the rest, so nothing out of sight is moved or deleted. Unsorted
+  cannot be picked, because it neither moves nor goes away. The line above the list says what is picked and
+  what it weighs, and has Move, Cut, Suggest names and Delete. It stays on screen, and is as high with
+  nothing picked, so the first click moves no row.
+- **Opening.** A double click or Enter opens a folder or starts an entry; a folder's name is a link too.
+- **Keys**, unless a field, a menu or a dialog has them: the arrows, Home and End (with Shift: a range), Space,
+  Ctrl+A, Ctrl+X, Ctrl+V, Ctrl+Z, F2 (rename), Delete, Escape, Alt+Up (one folder up).
+- **Right click** opens the row's menu at the pointer; on a row picked with others, a menu for all of them.
+  With Shift the browser's own menu comes.
+- **Dragging** is the browser's own (no library). A picked row takes the whole selection along, any other row
+  goes alone, and a label with the name or the count hangs on the pointer. It goes onto a folder in the
+  tree, a folder's row, or a step of the path; folders also onto *Library*, the top. The tree stays beside a
+  long list, and a closed folder in it opens while a drag rests on it. A target that cannot take all of it
+  shows the browser's no-drop cursor, by the same check the server runs.
+- **Moving without dragging**, for a keyboard and a touch screen: *Move* shows the folder tree and can make a new
+  folder on the way; Cut in one folder and Paste in another do the same.
+- Every move is one request, shows at once, and comes back with the server's reason if it is refused. A message
+  offers **Undo**, which puts each item back where it was.
 - The whole icon library is a chunk of its own, loaded only when a folder shows one of its icons or the
   picker opens, so the page stays light for those who keep the plain folder.
 - A row starts with its poster, or an empty place holding the same room, so the list does not jump. Either
@@ -163,14 +181,15 @@ is rebuilt from the row, so an entry deleted during playback can be saved again 
 
 `nzb_library.save`, `nzb_library.rename`, `nzb_library.delete`, `nzb_library.move`, `nzb_library.poster`
 with the entry id as target, and `nzb_library.folder_create`, `…folder_rename`, `…folder_move`, `…folder_icon`, `…folder_delete`
-with the folder id. Release and folder names stay out of the audit log.
+with the folder id. A selection writes one line, `nzb_library.move_many` or `nzb_library.delete_many`, with the counts only.
+Release and folder names stay out of the audit log.
 
 ## Tests
 
 `tests/nzb_library_api.rs` runs the real chain (mock Newznab, mock news server behind TLS, search token,
 session): save, duplicate save, play after the indexer is gone with no further grab, download byte
 for byte, title key in the file name, rename, delete, auth, input limits, the 5001st entry, sealed
-storage, folders, their limits and images, posters. `web/src/pages/nzb-library/NzbLibrary.test.tsx`,
+storage, folders, their limits and images, posters, and a selection that moves as a whole or not at all. `web/src/pages/nzb-library/NzbLibrary.test.tsx`,
 `image.test.ts`, `web/src/pages/watch/frame.test.ts`, `Player.test.tsx` and `WatchPage.test.tsx` cover the
 GUI, and `web/e2e/nzb-folders.e2e.ts` drags in a real browser. `docs/specs/streaming-probe/poster.cjs` takes
 frames of a playing film in a real Chromium, through hls.js and the real Content Security Policy.

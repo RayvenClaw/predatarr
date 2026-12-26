@@ -19,6 +19,10 @@ All notable changes are listed here, newest first. The format follows
 
 ### Changed
 
+- The NZB library works like a file browser. Folders and NZBs share one list; several are picked with Ctrl, Shift or
+  their checkboxes and are then moved, dragged, cut and pasted, or deleted together. There is a right-click menu, keys
+  such as F2 and Delete, a top level to go up to, and Undo after a move. The folder tree stays in view beside a long
+  list ([docs](docs/streaming.md#the-nzb-library)).
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
   templates of other apps.
 - The release filter reads names by Radarr's and Sonarr's own rules instead of a small table of markers,
@@ -32,6 +36,7 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
+- The folders inside a folder of the NZB library were drawn as picture tiles with a magnifier for a pointer.
 - For a series the scene numbers otherwise than TVDB, the release filter compared the releases of a search
   with the file of another episode and could remove a wanted one. It now knows the numbers Sonarr searches
   each episode by. Every Sonarr is synced in full once after the update to read them

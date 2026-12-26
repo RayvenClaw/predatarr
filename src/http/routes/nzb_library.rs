@@ -194,6 +194,40 @@ pub struct NzbMove {
     pub folder_id: i64,
 }
 
+/// A selection of the library, moved in one step.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NzbMoveMany {
+    /// Ids of saved NZBs, 5000 at most.
+    pub entries: Vec<i64>,
+    /// Ids of folders, 1000 at most. Each goes with all it holds.
+    pub folders: Vec<i64>,
+    /// The folder they go into; `null` for the top, which takes folders only.
+    pub target: Option<i64>,
+}
+
+/// A selection of the library, deleted in one step.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NzbDeleteMany {
+    /// Ids of saved NZBs, 5000 at most.
+    pub entries: Vec<i64>,
+    /// Ids of folders, 1000 at most. The NZBs in them go to Unsorted unless `entries` names them.
+    pub folders: Vec<i64>,
+}
+
+/// Checks a selection: something in it, no more than the library can hold, and ids only.
+fn checked_selection(entries: &[i64], folders: &[i64]) -> Result<(), ApiError> {
+    let over = |ids: &[i64], max: i64| i64::try_from(ids.len()).unwrap_or(i64::MAX) > max;
+    if entries.is_empty() && folders.is_empty() {
+        return Err(ApiError::invalid("Choose at least one NZB or folder."));
+    }
+    if over(entries, db::MAX_ENTRIES) || over(folders, db::MAX_FOLDERS) {
+        return Err(ApiError::invalid("That is more than the library can hold."));
+    }
+    entries.iter().chain(folders).try_for_each(|&id| valid_id(id).map(|_| ()))
+}
+
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NzbFolderIcon {
@@ -553,6 +587,57 @@ pub async fn move_saved_nzb(
     db::move_entry(&st.db, id, valid_id(req.folder_id)?).await?;
     audit(&st.db, crate::now(), &p.actor(), "nzb_library.move", Some(&id.to_string()), json!({})).await?;
     Ok(Json(entry_of(&st, id).await?))
+}
+
+/// Moves NZBs and folders into one folder: all of them, or none when one of them cannot go there.
+#[utoipa::path(
+    post, path = "/api/v1/nzb-library/move", tag = "nzb-library", request_body = NzbMoveMany,
+    responses(
+        (status = 204),
+        (status = 400, body = ErrorBody, description = "Nothing chosen, or an NZB for the top"),
+        (status = 404, body = ErrorBody, description = "One of them, or the target, is gone"),
+        (status = 409, body = ErrorBody, description = "Past four levels, inside itself, or the default folder"),
+    ),
+)]
+pub async fn move_many_nzbs(
+    State(st): State<AppState>,
+    p: Principal,
+    ApiJson(req): ApiJson<NzbMoveMany>,
+) -> Result<StatusCode, ApiError> {
+    checked_selection(&req.entries, &req.folders)?;
+    let target = req.target.map(valid_id).transpose()?;
+    if target.is_none() && !req.entries.is_empty() {
+        return Err(ApiError::invalid("The top level holds folders only."));
+    }
+    db::move_many(&st.db, &req.entries, &req.folders, target).await?;
+    let counts = json!({ "entries": req.entries.len(), "folders": req.folders.len() });
+    audit(&st.db, crate::now(), &p.actor(), "nzb_library.move_many", None, counts).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Deletes NZBs and folders. What is gone already is skipped. The NZBs in a deleted folder go to
+/// Unsorted, unless they are named too.
+#[utoipa::path(
+    post, path = "/api/v1/nzb-library/delete", tag = "nzb-library", request_body = NzbDeleteMany,
+    responses(
+        (status = 204),
+        (status = 400, body = ErrorBody, description = "Nothing chosen"),
+        (status = 409, body = ErrorBody, description = "The default folder is among them; nothing was deleted"),
+    ),
+)]
+pub async fn delete_many_nzbs(
+    State(st): State<AppState>,
+    p: Principal,
+    ApiJson(req): ApiJson<NzbDeleteMany>,
+) -> Result<StatusCode, ApiError> {
+    checked_selection(&req.entries, &req.folders)?;
+    let digests = db::delete_many(&st.db, &req.entries, &req.folders).await?;
+    let counts = json!({ "entries": digests.len(), "folders": req.folders.len() });
+    for digest in &digests {
+        super::nzb_offline::delete_files(&st, digest).await?;
+    }
+    audit(&st.db, crate::now(), &p.actor(), "nzb_library.delete_many", None, counts).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[utoipa::path(get, path = "/api/v1/nzb-library/folders", tag = "nzb-library", responses((status = 200, body = [NzbFolder])))]

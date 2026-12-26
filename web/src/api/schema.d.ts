@@ -2676,6 +2676,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nzb-library/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deletes NZBs and folders. What is gone already is skipped. The NZBs in a deleted folder go to
+         *     Unsorted, unless they are named too.
+         */
+        post: operations["delete_many_nzbs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nzb-library/folders": {
         parameters: {
             query?: never;
@@ -2756,6 +2776,23 @@ export interface paths {
         put?: never;
         /** Moves a folder with all it holds. */
         post: operations["move_nzb_folder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nzb-library/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves NZBs and folders into one folder: all of them, or none when one of them cannot go there. */
+        post: operations["move_many_nzbs"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9849,6 +9886,13 @@ export interface components {
             message: string;
             ok: boolean;
         };
+        /** @description A selection of the library, deleted in one step. */
+        NzbDeleteMany: {
+            /** @description Ids of saved NZBs, 5000 at most. */
+            entries: number[];
+            /** @description Ids of folders, 1000 at most. The NZBs in them go to Unsorted unless `entries` names them. */
+            folders: number[];
+        };
         NzbEntry: {
             /**
              * Format: int64
@@ -9943,6 +9987,18 @@ export interface components {
         NzbMove: {
             /** Format: int64 */
             folder_id: number;
+        };
+        /** @description A selection of the library, moved in one step. */
+        NzbMoveMany: {
+            /** @description Ids of saved NZBs, 5000 at most. */
+            entries: number[];
+            /** @description Ids of folders, 1000 at most. Each goes with all it holds. */
+            folders: number[];
+            /**
+             * Format: int64
+             * @description The folder they go into; `null` for the top, which takes folders only.
+             */
+            target?: number | null;
         };
         NzbRename: {
             /** @description 1–255 characters after trimming, no control characters. */
@@ -20517,6 +20573,45 @@ export interface operations {
             };
         };
     };
+    delete_many_nzbs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NzbDeleteMany"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nothing chosen */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The default folder is among them; nothing was deleted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_nzb_folders: {
         parameters: {
             query?: never;
@@ -20837,6 +20932,54 @@ export interface operations {
                     "application/json": components["schemas"]["NzbFolder"];
                 };
             };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Past four levels, inside itself, or the default folder */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    move_many_nzbs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NzbMoveMany"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nothing chosen, or an NZB for the top */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description One of them, or the target, is gone */
             404: {
                 headers: {
                     [name: string]: unknown;

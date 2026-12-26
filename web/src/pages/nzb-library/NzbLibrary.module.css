@@ -73,14 +73,202 @@
   gap: var(--sp-1);
 }
 
-.row[draggable="true"] {
-  cursor: grab;
+/* A press on a row picks it, so it must not mark its text along the way. */
+.row {
+  cursor: default;
+  user-select: none;
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The row carries the colour, not its cells: a phone's have gaps between them. */
+.listWrap .row.picked,
+.listWrap .row.dropping {
+  background: var(--accent-soft);
+}
+
+.listWrap .row.picked > *,
+.listWrap .row.dropping > * {
+  background: none;
+}
+
+/* Cut, and still here until it is pasted. */
+.row.cut {
+  opacity: 0.5;
+}
+
+/* The whole cell answers for its small box. */
+td.pickCell.pickCell {
+  width: 1%;
+  padding: 0;
+  vertical-align: middle;
+}
+
+.pickBox {
+  display: grid;
+  place-items: center;
+  min-width: 2.5rem;
+  min-height: 2.5rem;
+  cursor: pointer;
+}
+
+.pickBox input {
+  margin: 0;
+}
+
+/* The line above the list. It stays while the list scrolls, and is as high with nothing picked, so
+   the first pick moves nothing. */
+.bar {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-2);
+  min-height: 3rem;
+  padding: var(--sp-1) var(--sp-2);
+  padding-left: 0;
+  font-size: var(--fs-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.bar[data-active="true"] {
+  border-color: var(--accent);
+}
+
+.barText {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.barHint {
+  color: var(--text-muted);
+}
+
+.barActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+/* At the end of the line; on a phone it stays beside the text, over the buttons. */
+.barClear {
+  order: 1;
+}
+
+@media (max-width: 639px) {
+  .barClear {
+    order: 0;
+  }
+
+  .barActions {
+    flex-basis: 100%;
+    padding-left: var(--sp-2);
+  }
+}
+
+.barActions:empty {
+  display: none;
+}
+
+/* As wide as a poster, so the names of folders and NZBs start on one line. */
+.folderCell {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  min-height: 2.5rem;
+  color: var(--text-muted);
+}
+
+.folderName {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.folderName:hover {
+  text-decoration: underline;
+}
+
+/* Hangs on the pointer during a drag; the browser takes a picture of it off screen. */
+.dragBadge {
+  position: fixed;
+  top: -200px;
+  left: 0;
+  max-width: 20rem;
+  padding: var(--sp-1) var(--sp-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 2px solid var(--accent);
+  border-radius: var(--radius);
+}
+
+.moved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-wrap: anywhere;
+}
+
+/* The folders of the move dialog. */
+.places {
+  max-height: min(22rem, 45dvh);
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--sp-1) var(--sp-2);
+}
+
+.place {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 2.25rem;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.place:has(input:disabled) {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.placeName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.newPlace {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+}
+
+.newPlace > :first-child {
+  flex: 1;
 }
 
 /* The poster column: as narrow as its picture. */
 td.posterCell.posterCell {
   width: 1%;
-  padding-right: 0;
+  /* The box before it brings its own room. */
+  padding-inline: 0;
   /* A picture has no line of text to share with the row's buttons. */
   vertical-align: top;
 }
@@ -177,9 +365,20 @@ td.posterCell.posterCell {
   .main {
     grid-column: 1 / -1;
   }
+
+  /* Above the list it would cover it. */
+  .layout .side {
+    position: static;
+    max-height: none;
+  }
 }
 
+/* Stays beside a long list, so a folder is in reach from its last row too. */
 .side {
+  position: sticky;
+  top: calc(var(--topbar-h) + var(--sp-2));
+  max-height: calc(100dvh - var(--topbar-h) - var(--dock-h) - 2 * var(--sp-2));
+  overflow-y: auto;
   min-width: 0;
   padding: var(--sp-3);
   background: var(--surface);
@@ -203,8 +402,7 @@ td.posterCell.posterCell {
 
 .tree,
 .branch,
-.path,
-.tiles {
+.path {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -220,8 +418,7 @@ td.posterCell.posterCell {
   border-radius: var(--radius-sm);
 }
 
-.node[draggable="true"],
-.tile[draggable="true"] {
+.node[draggable="true"] {
   cursor: grab;
 }
 
@@ -270,16 +467,12 @@ span.toggle {
   text-decoration: none;
 }
 
-.nodeName,
-.tileName {
+.nodeName {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.nodeName {
-  flex: 1;
 }
 
 .nodeCount {
@@ -355,37 +548,6 @@ span.toggle {
   flex-wrap: wrap;
   gap: var(--sp-2);
   margin-left: auto;
-}
-
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-  gap: var(--sp-2);
-}
-
-.tile {
-  min-width: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.tileLink {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2);
-  color: var(--text);
-  font-size: var(--fs-sm);
-  text-decoration: none;
-}
-
-.tileName {
-  flex: 1;
-}
-
-.tile:hover {
-  background: var(--surface-hover);
 }
 
 /* A button that is a file field's label: the ring goes round it when the hidden field has focus. */
@@ -465,8 +627,14 @@ span.toggle {
   /* The poster beside the name and the size; the actions take the whole width below them. */
   .list tbody tr {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto auto minmax(0, 1fr);
     column-gap: var(--sp-2);
+  }
+
+  .list tbody td.pickCell {
+    grid-row: 1 / span 2;
+    width: auto;
+    padding: 0;
   }
 
   .list tbody td.posterCell {
@@ -497,7 +665,7 @@ span.toggle {
 
   /* Under the name, as one more line of its facts. */
   .list tbody td.size {
-    grid-column: 2;
+    grid-column: 3;
     padding-top: 0;
     text-align: left;
     font-size: var(--fs-xs);
@@ -711,7 +879,8 @@ span.toggle {
     gap: var(--sp-2);
   }
 
-  .treeHint {
+  .treeHint,
+  .barHint {
     display: none;
   }
 }

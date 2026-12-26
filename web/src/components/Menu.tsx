@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -8,6 +9,7 @@ import {
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Button, ui as s, type ButtonProps } from "./ui";
 
@@ -25,39 +27,42 @@ const itemText = (item: HTMLElement) =>
     .trim()
     .toLowerCase();
 
-/**
- * A menu button (the WAI-ARIA pattern). The menu opens below the button, or above it when there
- * is no room; it takes the arrow keys, Home, End and first letters, and closes on Escape, Tab or
- * a press elsewhere. It renders next to the button, so inside a modal dialog it stays usable.
- */
-export function Menu({
-  button,
-  align = "start",
+/** What a menu opens beside: its button, or the point that was right-clicked. */
+type Anchor = RefObject<HTMLButtonElement | null> | { x: number; y: number };
+
+/** The open menu: where it stands, its keys, and what closes it. */
+function Popup({
+  id,
+  anchor,
+  align,
+  focus,
+  labels,
+  onClose,
   children,
 }: {
-  /** The button's props, with its label as `children`. */
-  button: ButtonProps;
-  align?: "start" | "end";
+  id: string;
+  anchor: Anchor;
+  align: "start" | "end";
+  /** By pointer the menu takes focus, by keyboard its first or last item does. */
+  focus: "pointer" | "first" | "last";
+  labels: { "aria-labelledby": string } | { "aria-label": string };
+  /** `refocus`: put focus back where it came from; a press elsewhere takes it along instead. */
+  onClose: (refocus: boolean) => void;
   children: ReactNode;
 }) {
-  // How it opened: by pointer the menu takes focus, by keyboard its first or last item does.
-  const [open, setOpen] = useState<false | "pointer" | "first" | "last">(false);
-  const id = useId();
-  const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const close = () => onClose(true);
 
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus();
-  };
-
-  // Fixed beside the button, so no scrolling ancestor clips it; it follows on scroll and resize.
+  // Fixed beside its anchor, so no scrolling ancestor clips it; it follows on scroll and resize.
   useLayoutEffect(() => {
     const el = menu.current;
-    const btn = trigger.current;
-    if (!open || !el || !btn) return;
+    if (!el) return;
     const place = () => {
-      const r = btn.getBoundingClientRect();
+      const r =
+        "x" in anchor
+          ? { left: anchor.x, right: anchor.x, top: anchor.y, bottom: anchor.y }
+          : anchor.current?.getBoundingClientRect();
+      if (!r) return;
       const below = window.innerHeight - r.bottom;
       const up = el.offsetHeight > below - 8 && r.top > below;
       el.style.top = up ? "" : `${r.bottom + 4}px`;
@@ -68,26 +73,26 @@ export function Menu({
     };
     place();
     const items = el.querySelectorAll<HTMLElement>(ITEMS);
-    if (open === "pointer") el.focus();
-    else items[open === "first" ? 0 : items.length - 1]?.focus();
+    if (focus === "pointer") el.focus();
+    else items[focus === "first" ? 0 : items.length - 1]?.focus();
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
     };
-  }, [open, align]);
+  }, [anchor, align, focus]);
 
   // A press anywhere else closes it, and goes on to do what it does there.
   useEffect(() => {
-    if (!open) return;
     const onDown = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (!menu.current?.contains(t) && !trigger.current?.contains(t)) setOpen(false);
+      const button = "x" in anchor ? null : anchor.current;
+      if (!menu.current?.contains(t) && !button?.contains(t)) onClose(false);
     };
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
-  }, [open]);
+  }, [anchor, onClose]);
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const items = [...(menu.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];
@@ -111,6 +116,44 @@ export function Menu({
   }
 
   return (
+    <div
+      ref={menu}
+      id={id}
+      role="menu"
+      {...labels}
+      tabIndex={-1}
+      className={s.menu}
+      onKeyDown={onKeyDown}
+    >
+      <CloseMenu value={close}>{children}</CloseMenu>
+    </div>
+  );
+}
+
+/**
+ * A menu button (the WAI-ARIA pattern). The menu opens below the button, or above it when there
+ * is no room; it takes the arrow keys, Home, End and first letters, and closes on Escape, Tab or
+ * a press elsewhere. It renders next to the button, so inside a modal dialog it stays usable.
+ */
+export function Menu({
+  button,
+  align = "start",
+  children,
+}: {
+  /** The button's props, with its label as `children`. */
+  button: ButtonProps;
+  align?: "start" | "end";
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState<false | "pointer" | "first" | "last">(false);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = useCallback((refocus: boolean) => {
+    setOpen(false);
+    if (refocus) trigger.current?.focus();
+  }, []);
+
+  return (
     <>
       <Button
         {...button}
@@ -128,19 +171,54 @@ export function Menu({
         }}
       />
       {open && (
-        <div
-          ref={menu}
+        <Popup
           id={id}
-          role="menu"
-          aria-labelledby={`${id}-button`}
-          tabIndex={-1}
-          className={s.menu}
-          onKeyDown={onKeyDown}
+          anchor={trigger}
+          align={align}
+          focus={open}
+          labels={{ "aria-labelledby": `${id}-button` }}
+          onClose={close}
         >
-          <CloseMenu value={close}>{children}</CloseMenu>
-        </div>
+          {children}
+        </Popup>
       )}
     </>
+  );
+}
+
+/** A right-click's menu, at the point `at`. Closing gives focus back to what had it. */
+export function ContextMenu({
+  at,
+  label,
+  onClose,
+  children,
+}: {
+  at: { x: number; y: number };
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  // Read while rendering first: the menu takes focus as soon as it is there.
+  const [before] = useState(() => document.activeElement);
+  const close = useCallback(
+    (refocus: boolean) => {
+      onClose();
+      if (refocus && before instanceof HTMLElement) before.focus();
+    },
+    [onClose, before],
+  );
+  return (
+    <Popup
+      id={id}
+      anchor={at}
+      align="start"
+      focus="pointer"
+      labels={{ "aria-label": label }}
+      onClose={close}
+    >
+      {children}
+    </Popup>
   );
 }
 

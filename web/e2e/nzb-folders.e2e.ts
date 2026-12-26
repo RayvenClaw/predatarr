@@ -29,10 +29,13 @@ async function standInEntry(page: Page) {
     poster_version: null,
   });
   await page.route(/\/api\/v1\/nzb-library$/, (route) => route.fulfill({ json: [entry()] }));
-  await page.route(/\/api\/v1\/nzb-library\/77\/move$/, async (route) => {
-    folder = (route.request().postDataJSON() as { folder_id: number }).folder_id;
+  await page.route(/\/api\/v1\/nzb-library\/move$/, async (route) => {
+    const body = route.request().postDataJSON() as { entries: number[]; target: number };
+    // A folder's move goes to the real server.
+    if (body.entries.length === 0) return route.fallback();
+    folder = body.target;
     moves.push(folder);
-    await route.fulfill({ json: entry() });
+    await route.fulfill({ status: 204 });
   });
   return moves;
 }
@@ -47,6 +50,12 @@ async function newFolder(page: Page, name: string) {
   await dialog.getByRole("textbox", { name: "Name" }).fill(name);
   await dialog.getByRole("button", { name: "Create folder" }).click();
   await expect(node(page, name)).toBeVisible();
+}
+
+/** Picks an action of the folder that is open. */
+async function folderOption(page: Page, name: string) {
+  await page.getByRole("button", { name: "Folder options" }).click();
+  await page.getByRole("menuitem", { name }).click();
 }
 
 async function subfolder(page: Page, inside: string, name: string) {
@@ -128,7 +137,7 @@ test("NZBs and folders move by dragging, and folders take icons and images", asy
 
   // An icon of the library, in its own chunk.
   await node(page, "Loose").getByRole("link").click();
-  await page.getByRole("button", { name: "Change icon" }).click();
+  await folderOption(page, "Change icon…");
   let dialog = page.getByRole("dialog");
   await dialog.getByRole("searchbox", { name: "Search icons" }).fill("clapperboard");
   await dialog.getByRole("button", { name: "clapperboard", exact: true }).click();
@@ -136,7 +145,7 @@ test("NZBs and folders move by dragging, and folders take icons and images", asy
   await expect(node(page, "Loose").locator("svg.lucide-clapperboard")).toBeVisible();
 
   // An uploaded image, past the content security policy.
-  await page.getByRole("button", { name: "Change icon" }).click();
+  await folderOption(page, "Change icon…");
   dialog = page.getByRole("dialog");
   await dialog.getByLabel("Upload image").setInputFiles({
     name: "red.png",
@@ -149,7 +158,7 @@ test("NZBs and folders move by dragging, and folders take icons and images", asy
   await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
 
   // A large photo shrinks in the browser. A real one: 2000 x 2000 of noise from a canvas.
-  await page.getByRole("button", { name: "Change icon" }).click();
+  await folderOption(page, "Change icon…");
   dialog = page.getByRole("dialog");
   const large = await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
@@ -191,7 +200,7 @@ test("NZBs and folders move by dragging, and folders take icons and images", asy
 
   // Deleting a folder with folders inside it leaves the tree without them.
   await node(page, "Alpha").getByRole("link").click();
-  await page.getByRole("button", { name: "Delete folder" }).click();
+  await folderOption(page, "Delete folder…");
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
   await expect(node(page, "Alpha")).toHaveCount(0);
   await expect(node(page, "Delta")).toHaveCount(0);

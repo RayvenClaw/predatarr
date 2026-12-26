@@ -1,4 +1,4 @@
-/** The folder tree, the path to a folder, and a folder's tiles (docs/specs/nzb-library.md). */
+/** The folder tree and the path to a folder (docs/specs/nzb-library.md). */
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router";
@@ -6,15 +6,11 @@ import { cx } from "../../components/ui";
 import { formatCount } from "../../lib/format";
 import { useDragged, useDragSource, useDropTarget } from "./dnd";
 import { FolderIcon } from "./FolderIcon";
-import { childrenOf, MAX_DEPTH, pathTo, type NzbFolder } from "./model";
+import { childrenOf, draggedOf, folderItem, MAX_DEPTH, pathTo, type NzbFolder } from "./model";
 import s from "./NzbLibrary.module.css";
 
-/** What the tree and the tiles share: a link to a folder that keeps the rest of the address. */
-export type Go = (id: number) => { to: string; onClick: () => void };
-
-function dragOf(folder: NzbFolder) {
-  return folder.is_default ? null : ({ kind: "folder", id: folder.id } as const);
-}
+/** What the tree, the path and the list share: a link to a folder that keeps the rest of the address. */
+export type Go = (id: number | "top") => { to: string; onClick: () => void };
 
 function Node({
   folder,
@@ -26,13 +22,17 @@ function Node({
   folder: NzbFolder;
   folders: NzbFolder[];
   counts: Map<number, number>;
-  current: number;
+  current: number | null;
   go: Go;
 }) {
   const [open, setOpen] = useState(true);
   const inside = childrenOf(folders, folder.id);
-  const source = useDragSource(dragOf(folder));
-  const target = useDropTarget(folder.id);
+  const source = useDragSource(
+    folder.is_default
+      ? null
+      : () => ({ what: draggedOf([folderItem(folder)]), label: folder.name }),
+  );
+  const target = useDropTarget(folder.id, open ? undefined : () => setOpen(true));
   const shown = folder.id === current;
   return (
     <li>
@@ -88,7 +88,7 @@ function Node({
 function TopLevel() {
   const dragged = useDragged();
   const target = useDropTarget(null);
-  if (dragged?.kind !== "folder") return null;
+  if (!dragged || dragged.folders.length === 0 || dragged.entries.length > 0) return null;
   return (
     <div className={cx(s.topLevel, target.over && s.dropping)} {...target.props}>
       Top level
@@ -104,7 +104,7 @@ export function FolderTree({
 }: {
   folders: NzbFolder[];
   counts: Map<number, number>;
-  current: number;
+  current: number | null;
   go: Go;
 }) {
   const dragged = useDragged();
@@ -117,81 +117,48 @@ export function FolderTree({
       </ul>
       <TopLevel />
       <p className={s.treeHint}>
-        {dragged?.kind === "folder"
+        {dragged && dragged.folders.length > 0
           ? `Drop it on a folder. Folders go ${MAX_DEPTH} levels deep at most.`
-          : "Drag NZBs and folders onto a folder to move them."}
+          : "Drag NZBs and folders onto a folder to move them. A closed folder opens while you wait on it."}
       </p>
     </>
   );
 }
 
-function Crumb({ folder, go, last }: { folder: NzbFolder; go: Go; last: boolean }) {
-  const target = useDropTarget(folder.id);
+function Crumb({ id, name, go, last }: { id: number | null; name: string; go: Go; last: boolean }) {
+  const target = useDropTarget(id);
   return (
     <li className={cx(s.crumb, target.over && s.dropping)} {...target.props}>
       {last ? (
-        <span aria-current="page">{folder.name}</span>
+        <span aria-current="page">{name}</span>
       ) : (
-        <Link draggable={false} {...go(folder.id)}>
-          {folder.name}
+        <Link draggable={false} {...go(id ?? "top")}>
+          {name}
         </Link>
       )}
     </li>
   );
 }
 
-/** Where the folder sits. Each step up is a drop target too. */
+/** Where the folder sits, from the top level on (`null`). Each step up is a drop target too. */
 export function FolderPath({
   folders,
   current,
   go,
 }: {
   folders: NzbFolder[];
-  current: number;
+  current: number | null;
   go: Go;
 }) {
-  const path = pathTo(folders, current);
+  const path = current === null ? [] : pathTo(folders, current);
   return (
     <nav aria-label="Folder path">
       <ol className={s.path}>
+        <Crumb id={null} name="Library" go={go} last={path.length === 0} />
         {path.map((f, i) => (
-          <Crumb key={f.id} folder={f} go={go} last={i === path.length - 1} />
+          <Crumb key={f.id} id={f.id} name={f.name} go={go} last={i === path.length - 1} />
         ))}
       </ol>
     </nav>
-  );
-}
-
-function Tile({ folder, count, go }: { folder: NzbFolder; count: number; go: Go }) {
-  const source = useDragSource(dragOf(folder));
-  const target = useDropTarget(folder.id);
-  return (
-    <li className={cx(s.tile, target.over && s.dropping)} {...source} {...target.props}>
-      <Link draggable={false} className={s.tileLink} {...go(folder.id)}>
-        <FolderIcon folder={folder} size={28} />
-        <span className={s.tileName}>{folder.name}</span>
-        <span className={s.nodeCount}>{formatCount(count)}</span>
-      </Link>
-    </li>
-  );
-}
-
-/** The folders inside the one shown. */
-export function FolderTiles({
-  folders,
-  counts,
-  go,
-}: {
-  folders: NzbFolder[];
-  counts: Map<number, number>;
-  go: Go;
-}) {
-  if (folders.length === 0) return null;
-  return (
-    <ul className={s.tiles} aria-label="Folders inside">
-      {folders.map((f) => (
-        <Tile key={f.id} folder={f} count={counts.get(f.id) ?? 0} go={go} />
-      ))}
-    </ul>
   );
 }
