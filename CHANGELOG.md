@@ -6,6 +6,8 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [6.3.0] - 2026-12-26
+
 ### Added
 
 - The release filter removes releases whose size Radarr or Sonarr would refuse (their limits per quality and
@@ -26,6 +28,22 @@ All notable changes are listed here, newest first. The format follows
   their checkboxes and are then moved, dragged, cut and pasted, or deleted together. There is a right-click menu, keys
   such as F2 and Delete, a top level to go up to, and Undo after a move. The folder tree stays in view beside a long
   list ([docs](docs/streaming.md#the-nzb-library)).
+
+### Fixed
+
+- The folders inside a folder of the NZB library were drawn as picture tiles with a magnifier for a pointer.
+- For a series the scene numbers otherwise than TVDB, the release filter compared the releases of a search
+  with the file of another episode and could remove a wanted one. It now knows the numbers Sonarr searches
+  each episode by. Every Sonarr is synced in full once after the update to read them
+  ([spec §3.1](docs/specs/release-filter.md)).
+- The release filter removed every PROPER and REPACK for a file that already meets its cutoff, although Radarr
+  and Sonarr still take one of the file's own quality. It keeps them now, unless "Propers and Repacks" is
+  "Do not Prefer" ([spec §4.3](docs/specs/release-filter.md)).
+
+## [6.2.0] - 2026-12-26
+
+### Changed
+
 - The Unraid template moved to [RayvenClaw/unraid-ca](https://github.com/RayvenClaw/unraid-ca), with the
   templates of other apps.
 - The release filter reads names by Radarr's and Sonarr's own rules instead of a small table of markers,
@@ -39,14 +57,6 @@ All notable changes are listed here, newest first. The format follows
 
 ### Fixed
 
-- The folders inside a folder of the NZB library were drawn as picture tiles with a magnifier for a pointer.
-- For a series the scene numbers otherwise than TVDB, the release filter compared the releases of a search
-  with the file of another episode and could remove a wanted one. It now knows the numbers Sonarr searches
-  each episode by. Every Sonarr is synced in full once after the update to read them
-  ([spec §3.1](docs/specs/release-filter.md)).
-- The release filter removed every PROPER and REPACK for a file that already meets its cutoff, although Radarr
-  and Sonarr still take one of the file's own quality. It keeps them now, unless "Propers and Repacks" is
-  "Do not Prefer" ([spec §4.3](docs/specs/release-filter.md)).
 - The release filter was sure of a wrong quality for some names and could remove releases Radarr or Sonarr
   would have taken, among them `BDLight`, `HDTVRip`, Blu-rays with `XviD` in the name and German discs.
 - An anime episode named `[Group] Name S2 - 05` is read as that episode, no longer as the whole second
@@ -74,6 +84,10 @@ All notable changes are listed here, newest first. The format follows
 - An indexer that offers its searches without listing what they take, as Newznab's documentation shows it, is
   searched; only its feed was read.
 - Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
+
+## [6.1.1] - 2026-12-25
+
+The same program as 6.1.0, built again.
 
 ## [6.1.0] - 2026-12-25
 
