@@ -44,6 +44,7 @@ pub mod suggest;
 pub mod sysmon;
 #[doc(hidden)]
 pub mod testutil;
+pub mod time_zone;
 pub mod titles;
 pub mod tls;
 pub mod totp;

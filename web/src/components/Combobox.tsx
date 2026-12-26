@@ -7,9 +7,14 @@ export interface ComboOption {
   label: string;
 }
 
+function keepInView(entry: HTMLElement | null) {
+  entry?.scrollIntoView?.({ block: "nearest" });
+}
+
 /**
  * A text field that filters a long list as you type and picks one entry (the ARIA editable
- * combobox with a list popup). Arrow keys move, Enter picks, Escape closes; leaving the field puts
+ * combobox with a list popup). A click or an arrow key opens the whole list at the picked entry,
+ * arrow keys move, Enter picks, Escape closes; leaving the field puts
  * the picked entry's name back, so what shows is always what is chosen. Wire it inside a `Field`
  * by spreading the field's props. For a short list, a `Select` is simpler.
  */
@@ -41,6 +46,16 @@ export function Combobox({
   );
   const current = Math.min(active, Math.max(shown.length - 1, 0));
 
+  function openAll() {
+    setActive(
+      Math.max(
+        shown.findIndex((o) => o.value === value),
+        0,
+      ),
+    );
+    setOpen(true);
+  }
+
   function pick(o: ComboOption) {
     onChange(o.value);
     setQuery(null);
@@ -50,7 +65,7 @@ export function Combobox({
   function onKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      if (!open) setOpen(true);
+      if (!open) openAll();
       else setActive((current + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length);
     } else if (e.key === "Enter" && open && shown[current]) {
       e.preventDefault();
@@ -86,6 +101,9 @@ export function Combobox({
           setActive(0);
         }}
         onFocus={(e) => e.currentTarget.select()}
+        onClick={() => {
+          if (!open) openAll();
+        }}
         onBlur={() => {
           setOpen(false);
           setQuery(null);
@@ -93,10 +111,12 @@ export function Combobox({
         onKeyDown={onKeyDown}
       />
       <ul id={list} role="listbox" className={s.list} hidden={!open}>
-        {shown.length === 0 && <li className={s.none}>Nothing matches.</li>}
-        {shown.map((o, i) => (
+        {open && shown.length === 0 && <li className={s.none}>Nothing matches.</li>}
+        {(open ? shown : []).map((o, i) => (
           <li
             key={o.value}
+            // Kept in sight while the arrow keys go through a long list.
+            ref={i === current ? keepInView : undefined}
             id={`${list}-${i}`}
             role="option"
             aria-selected={o.value === value}

@@ -97,6 +97,7 @@ export const SETTINGS: Instance["settings"] = {
   window_end: 1380,
   window_mode: "always",
   window_start: 1080,
+  window_time_zone: "",
   window_utc_offset: 0,
 };
 

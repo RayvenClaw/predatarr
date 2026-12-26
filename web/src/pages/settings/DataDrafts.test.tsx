@@ -22,7 +22,14 @@ const RETENTION = {
 const schedule = (keep_count: number) => ({
   dir: "/data/snapshots",
   running: false,
-  settings: { enabled: true, cron: "17 3 * * *", utc_offset: 0, keep_count, keep_days: null },
+  settings: {
+    enabled: true,
+    cron: "17 3 * * *",
+    time_zone: "",
+    utc_offset: 0,
+    keep_count,
+    keep_days: null,
+  },
   snapshots: [],
 });
 

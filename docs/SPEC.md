@@ -568,7 +568,8 @@ before the change are out of date.
 | `window_mode` | `always` | `always`, `only_within`, `never_within` (§5.6) |
 | `window_start` / `window_end` | 18:00 / 23:00 | minutes after local midnight, 0 – 1439, not equal |
 | `window_days` | all | weekday bitmask, bit 0 Monday, 1 – 127 |
-| `window_utc_offset` | 0 | minutes from UTC, -720 – 840 |
+| `window_time_zone` | empty | IANA time zone name, or empty for the offset below |
+| `window_utc_offset` | 0 | minutes from UTC, -720 – 840; used without a time zone |
 
 ### 5.6 Schedule (quiet hours)
 
@@ -576,8 +577,15 @@ One window per instance decides when the hunt may send commands. `only_within` h
 it, `never_within` hunts only outside it (quiet hours, e.g. Plex peak time), `always` ignores it.
 The window starts on the selected days at `window_start` local time and ends at `window_end`; an
 end before the start runs past midnight and belongs to the day it started on (a Friday 22:00 –
-06:00 window ends Saturday morning). Local time is `window_utc_offset` from UTC: a fixed offset,
-because the container has no time zone database, so daylight saving time needs a manual change.
+06:00 window ends Saturday morning). Local time is that of `window_time_zone`, an IANA name, and
+follows its daylight saving time; without one it is `window_utc_offset` from UTC, all year. The
+window goes by the wall clock on the day the clocks change too.
+
+The container has no time zone database, so the binary carries each zone's current rule
+(`src/time_zones.txt`, written from tzdata by `examples/gen_time_zones.rs`). A country that changes
+its rule needs a predatarr release with a newer table, and a change announced for a single year is
+not known. The snapshot schedule reads local time the same way: a time that comes twice runs
+once, at the first, and one the clocks skip runs an hour later.
 
 Outside the window the cycle still syncs, follows commands already sent, records hunts and runs
 queue automation; it sends no new automatic search or rescan, and a window that closes while
@@ -859,7 +867,7 @@ Every route requires a session cookie or `X-Api-Key` unless marked *public*.
 | `GET, PUT, DELETE /instances/{id}/bazarr` · `POST /instances/{id}/bazarr/test` | The Bazarr connection ([feature spec](specs/bazarr.md)); the key is write-only. |
 | `GET, PATCH /settings` · `GET, POST, DELETE /api-keys` · `GET, DELETE /sessions` | A new API key is shown once. |
 | `GET, PUT /retention` | How many days each kind of record is kept (§7.3). |
-| `GET, PUT /backup/schedule` · `POST /backup/snapshots` · `GET, DELETE /backup/snapshots/{name}` | Database snapshots written into `<data dir>/backups` on a cron schedule (five fields in a fixed UTC offset, at most hourly; `src/backup/cron.rs`) and rotated by count and/or age, never the newest; one at a time, under the same lock as the snapshot download. A run missed while down happens once after the start. |
+| `GET, PUT /backup/schedule` · `POST /backup/snapshots` · `GET, DELETE /backup/snapshots/{name}` | Database snapshots written into `<data dir>/backups` on a cron schedule (five fields in a time zone as in §5.6, at most hourly; `src/backup/cron.rs`) and rotated by count and/or age, never the newest; one at a time, under the same lock as the snapshot download. A run missed while down happens once after the start. |
 | `GET, POST, DELETE /ai-keys` · `GET /ai/…` | Read-only keys for AI agents and the read-only API they open (own credentials, GET only). See [specs/ai-api.md](specs/ai-api.md). |
 | `GET /openapi.json` | |
 

@@ -1,0 +1,11 @@
+/* The button's label is long, so in a narrow column it goes under the field. */
+.zone {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.zone > :first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+}

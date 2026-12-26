@@ -92,7 +92,14 @@ const SNAPSHOT = {
 };
 
 const SCHEDULE = {
-  settings: { enabled: true, cron: "17 3 * * *", utc_offset: 0, keep_count: 7, keep_days: null },
+  settings: {
+    enabled: true,
+    cron: "17 3 * * *",
+    time_zone: "",
+    utc_offset: 0,
+    keep_count: 7,
+    keep_days: null,
+  },
   dir: "/data/backups",
   next_run_at: 4_000_000_000,
   running: false,
@@ -751,13 +758,15 @@ describe("settings page", () => {
     const form = await screen.findByRole("form", { name: "Snapshot schedule" });
     const cron = within(form).getByLabelText("When (cron)") as HTMLInputElement;
     expect(cron.value).toBe("17 3 * * *");
-    expect((within(form).getByLabelText("UTC offset") as HTMLInputElement).value).toBe("UTC+00:00");
+    expect((within(form).getByLabelText("Fixed UTC offset") as HTMLInputElement).value).toBe(
+      "UTC+00:00",
+    );
     const count = within(form).getByLabelText("Keep at most (snapshots)") as HTMLInputElement;
     expect(count.value).toBe("7");
 
     // Keeping everything forever is refused before anything is sent.
     fireEvent.change(count, { target: { value: "" } });
-    fireEvent.change(within(form).getByLabelText("UTC offset"), { target: { value: "+25" } });
+    fireEvent.change(within(form).getByLabelText("Fixed UTC offset"), { target: { value: "+25" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save schedule" }));
     expect(
       await within(form).findByText("Keep a number of snapshots, an age, or both."),
@@ -770,9 +779,10 @@ describe("settings page", () => {
     expect(
       within(form).getByRole("button", { name: "Sundays at 04:30" }).getAttribute("aria-pressed"),
     ).toBe("true");
-    fireEvent.change(within(form).getByLabelText("UTC offset"), {
-      target: { value: "+02:00" },
-    });
+    // A time zone takes the place of the offset, the wrong one typed above included.
+    fireEvent.change(within(form).getByLabelText("Time zone"), { target: { value: "berlin" } });
+    fireEvent.mouseDown(within(form).getByRole("option", { name: "Europe/Berlin" }));
+    expect(within(form).queryByLabelText("Fixed UTC offset")).toBeNull();
     fireEvent.change(within(form).getByLabelText("Delete after (days)"), {
       target: { value: "60" },
     });
@@ -781,7 +791,8 @@ describe("settings page", () => {
     expect(api.find("PUT", "/backup/schedule")[0]?.body).toEqual({
       enabled: true,
       cron: "30 4 * * 0",
-      utc_offset: 120,
+      time_zone: "Europe/Berlin",
+      utc_offset: 0,
       keep_count: null,
       keep_days: 60,
     });

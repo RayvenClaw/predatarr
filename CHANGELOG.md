@@ -6,6 +6,12 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Quiet hours and the snapshot schedule take a time zone, such as Europe/Berlin, and keep their hours when the
+  clocks change. Until now they had a fixed offset from UTC and were an hour off for half the year. A saved offset
+  stays as it is until you pick a time zone ([docs](docs/hunting.md#quiet-hours)).
+
 ## [6.3.0] - 2026-12-26
 
 ### Added

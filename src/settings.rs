@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::time_zone::Zone;
+
 const MIN: u32 = 60;
 const HOUR: u32 = 3600;
 const DAY: u32 = 86_400;
@@ -266,8 +268,11 @@ pub struct InstanceSettings {
     pub window_end: u32,
     /// Days the window starts on: bit 0 Monday … bit 6 Sunday (1 – 127).
     pub window_days: u32,
-    /// Local time as an offset from UTC in minutes (-720 – 840). Fixed: it does
-    /// not follow daylight saving time.
+    /// The time zone the window is in, as an IANA name (`Europe/Berlin`); it follows daylight
+    /// saving time. Empty: `window_utc_offset` counts instead.
+    pub window_time_zone: String,
+    /// Local time as a fixed offset from UTC in minutes (-720 – 840), used without a
+    /// `window_time_zone`. It does not follow daylight saving time.
     pub window_utc_offset: i32,
     /// Let a fresh release check (SPEC §6.4) steer the cycle: items where no
     /// fixing release was found are skipped, items with one go first.
@@ -421,6 +426,7 @@ impl Default for InstanceSettings {
             window_start: 18 * 60,
             window_end: 23 * 60,
             window_days: ALL_DAYS,
+            window_time_zone: String::new(),
             window_utc_offset: 0,
             use_release_checks: true,
             release_check_valid_for: 3 * DAY,
@@ -507,6 +513,9 @@ impl InstanceSettings {
             return Err("window_start and window_end must differ.");
         }
         range(self.window_days, 1, ALL_DAYS, "window_days must select at least one day.")?;
+        if !self.window_time_zone.is_empty() && Zone::named(&self.window_time_zone).is_none() {
+            return Err("window_time_zone must be an IANA time zone name such as Europe/Berlin, or empty.");
+        }
         if !(-720..=840).contains(&self.window_utc_offset) {
             return Err("window_utc_offset must be -720 – 840 minutes.");
         }
@@ -548,9 +557,9 @@ impl InstanceSettings {
 
     /// Is `now` (Unix seconds) inside the window? The window belongs to the day it
     /// starts on, so a night window that runs past midnight on Friday ends
-    /// Saturday morning.
+    /// Saturday morning. It goes by the wall clock, also on the day the clocks change.
     pub fn in_window(&self, now: i64) -> bool {
-        let local = now + i64::from(self.window_utc_offset) * 60;
+        let local = self.window_zone().local(now);
         let minute = (local.rem_euclid(86_400) / 60) as u32;
         // 1970-01-01 was a Thursday; Monday is 0.
         let weekday = (local.div_euclid(86_400) + 3).rem_euclid(7) as u32;
@@ -560,6 +569,10 @@ impl InstanceSettings {
         } else {
             (on(weekday) && minute >= self.window_start) || (on((weekday + 6) % 7) && minute < self.window_end)
         }
+    }
+
+    fn window_zone(&self) -> Zone {
+        Zone::of(&self.window_time_zone, self.window_utc_offset)
     }
 
     /// Seconds an item waits after a search that brought nothing, when `empty` searches in a row
@@ -603,17 +616,11 @@ impl InstanceSettings {
             return None;
         }
         let allowed = self.hunting_allowed(now);
-        let offset = i64::from(self.window_utc_offset) * 60;
-        let local_midnight = (now + offset).div_euclid(86_400) * 86_400 - offset;
-        let mut edges: Vec<i64> = (-1..=8)
-            .flat_map(|d| {
-                let day = local_midnight + d * 86_400;
-                [day + i64::from(self.window_start) * 60, day + i64::from(self.window_end) * 60]
-            })
-            .filter(|&t| t > now)
-            .collect();
-        edges.sort_unstable();
-        edges.into_iter().find(|&t| self.hunting_allowed(t) != allowed)
+        let zone = self.window_zone();
+        let today = zone.local(now).div_euclid(86_400);
+        let edges = (today - 1..=today + 8)
+            .flat_map(|day| [self.window_start, self.window_end].map(|m| day * 86_400 + i64::from(m) * 60));
+        zone.moments(now, edges).into_iter().find(|&t| self.hunting_allowed(t) != allowed)
     }
 
     /// How an action for `reason` (src/queue/engine.rs `reason`) is decided: `queue_mode` is the
@@ -806,6 +813,29 @@ mod tests {
     }
 
     #[test]
+    fn window_in_a_time_zone_follows_the_clock_change() {
+        let at = |s: &str| crate::date::parse_rfc3339(s).unwrap();
+        // Quiet 18:00 – 23:00 in Berlin; the fixed offset no longer counts.
+        let s = InstanceSettings {
+            window_time_zone: "Europe/Berlin".into(),
+            ..windowed(WindowMode::NeverWithin, 18 * 60, 23 * 60, ALL_DAYS, -300)
+        };
+        let next = |now| s.next_window_change(at(now)).unwrap();
+        assert_eq!(next("2027-01-10T12:00:00Z"), at("2027-01-10T17:00:00Z"));
+        assert_eq!(next("2027-07-10T12:00:00Z"), at("2027-07-10T16:00:00Z"));
+        assert_eq!(next("2027-07-10T16:00:00Z"), at("2027-07-10T21:00:00Z"));
+        // The evening before the change, and across it.
+        assert_eq!(next("2027-03-27T12:00:00Z"), at("2027-03-27T17:00:00Z"));
+        assert_eq!(next("2027-03-27T22:00:00Z"), at("2027-03-28T16:00:00Z"));
+        assert!(s.hunting_allowed(at("2027-07-10T15:59:59Z")) && !s.hunting_allowed(at("2027-07-10T16:00:00Z")));
+        // A window that starts in the skipped hour starts with the change.
+        let night = InstanceSettings { window_mode: WindowMode::OnlyWithin, window_start: 150, window_end: 300, ..s };
+        let change = at("2027-03-28T01:00:00Z");
+        assert!(!night.in_window(change - 1) && night.in_window(change));
+        assert_eq!(night.next_window_change(at("2027-03-28T00:00:00Z")), Some(change));
+    }
+
+    #[test]
     fn next_change_finds_the_edge() {
         let s = windowed(WindowMode::NeverWithin, 18 * 60, 23 * 60, ALL_DAYS, 0);
         assert_eq!(s.next_window_change(MON_0000 + 10 * 3600), Some(MON_0000 + 18 * 3600));
@@ -830,6 +860,8 @@ mod tests {
             json!({ "window_days": 128 }),
             json!({ "window_utc_offset": 841 }),
             json!({ "window_utc_offset": -721 }),
+            json!({ "window_time_zone": "Europe/Nowhere" }),
+            json!({ "window_time_zone": null }),
             json!({ "window_mode": "sometimes" }),
             json!({ "release_check_valid_for": 3599 }),
             json!({ "release_check_valid_for": 30 * 86_400 + 1 }),

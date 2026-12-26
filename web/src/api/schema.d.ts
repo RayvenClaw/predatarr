@@ -8944,9 +8944,15 @@ export interface components {
              */
             window_start: number;
             /**
+             * @description The time zone the window is in, as an IANA name (`Europe/Berlin`); it follows daylight
+             *     saving time. Empty: `window_utc_offset` counts instead.
+             * @default
+             */
+            window_time_zone: string;
+            /**
              * Format: int32
-             * @description Local time as an offset from UTC in minutes (-720 – 840). Fixed: it does
-             *     not follow daylight saving time.
+             * @description Local time as a fixed offset from UTC in minutes (-720 – 840), used without a
+             *     `window_time_zone`. It does not follow daylight saving time.
              * @default 0
              */
             window_utc_offset: number;
@@ -11835,9 +11841,15 @@ export interface components {
              */
             keep_days: number | null;
             /**
+             * @description The time zone `cron` is in, as an IANA name (`Europe/Berlin`); it follows daylight saving
+             *     time. Empty: `utc_offset` counts instead.
+             * @default
+             */
+            time_zone: string;
+            /**
              * Format: int32
-             * @description Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00. A fixed offset:
-             *     daylight saving time needs a change by hand.
+             * @description Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00, used without a
+             *     `time_zone`. A fixed offset: it does not follow daylight saving time.
              * @default 0
              */
             utc_offset: number;

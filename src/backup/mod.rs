@@ -24,6 +24,7 @@ use crate::date::{Date, DateTime};
 
 use self::cron::Cron;
 use crate::secrets::random_token;
+use crate::time_zone::Zone;
 
 const DAY: i64 = 86_400;
 /// How often the scheduler looks at the clock.
@@ -50,8 +51,11 @@ pub struct Schedule {
     /// When, in local time: five cron fields (minute hour day-of-month month day-of-week) or
     /// `@daily`, `@weekly`, `@monthly`, `@yearly`, `@hourly`. At most once an hour.
     pub cron: String,
-    /// Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00. A fixed offset:
-    /// daylight saving time needs a change by hand.
+    /// The time zone `cron` is in, as an IANA name (`Europe/Berlin`); it follows daylight saving
+    /// time. Empty: `utc_offset` counts instead.
+    pub time_zone: String,
+    /// Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00, used without a
+    /// `time_zone`. A fixed offset: it does not follow daylight saving time.
     pub utc_offset: i32,
     /// Keep at most this many snapshots (1–1000); `null` sets no count.
     pub keep_count: Option<i64>,
@@ -62,13 +66,23 @@ pub struct Schedule {
 
 impl Default for Schedule {
     fn default() -> Self {
-        Self { enabled: true, cron: "17 3 * * *".into(), utc_offset: 0, keep_count: Some(7), keep_days: None }
+        Self {
+            enabled: true,
+            cron: "17 3 * * *".into(),
+            time_zone: String::new(),
+            utc_offset: 0,
+            keep_count: Some(7),
+            keep_days: None,
+        }
     }
 }
 
 impl Schedule {
     pub fn validate(&self) -> Result<Cron, &'static str> {
         let cron = Cron::parse(&self.cron)?;
+        if !self.time_zone.is_empty() && Zone::named(&self.time_zone).is_none() {
+            return Err("time_zone must be an IANA time zone name such as Europe/Berlin, or empty.");
+        }
         if !(-720..=840).contains(&self.utc_offset) {
             return Err("utc_offset must be -720 – 840 minutes.");
         }
@@ -127,7 +141,7 @@ impl State {
         let cron = self.schedule.validate().ok()?;
         let started = *STARTED.get().unwrap_or(&now);
         let since = self.last_run_at.unwrap_or(started).max(self.updated_at);
-        cron.next_after(since, self.schedule.utc_offset)
+        cron.next_after(since, Zone::of(&self.schedule.time_zone, self.schedule.utc_offset))
     }
 }
 
@@ -489,6 +503,7 @@ mod tests {
         let bad = [
             Schedule { cron: "* * * * *".into(), ..Schedule::default() },
             Schedule { utc_offset: 841, ..Schedule::default() },
+            Schedule { time_zone: "Europe/Nowhere".into(), ..Schedule::default() },
             Schedule { keep_count: Some(0), ..Schedule::default() },
             Schedule { keep_days: Some(3651), ..Schedule::default() },
             Schedule { keep_count: None, keep_days: None, ..Schedule::default() },
