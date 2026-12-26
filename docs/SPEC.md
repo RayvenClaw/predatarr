@@ -302,6 +302,7 @@ to SSE.
   - Sonarr per-series calls share a per-instance semaphore (`http_concurrency`).
   - Radarr extrafiles are fetched lazily: only for items whose target has a subtitle clause that
     embedded tracks don't already satisfy. They're cached for 24 h.
+  - Rows that read as stored are not written again.
 - **Incremental** (every cycle): `history/since` from the last checkpoint. Items touched by
   `grabbed`, `downloadFolderImported`, `downloadFailed`, `*FileDeleted`, `*FileRenamed` or
   `*FolderImported` are refetched.

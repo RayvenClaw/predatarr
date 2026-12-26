@@ -24,6 +24,8 @@ All notable changes are listed here, newest first. The format follows
 - A season with more episodes to upgrade than "Upgrades per day" allows is searched episode by episode. As
   one search it never fitted the limit and was never searched at all.
 - External subtitles of a Sonarr that runs on Windows are found.
+- A sync of a Sonarr whose target looks for external subtitles no longer writes every episode again and has
+  the release filter read the whole library after it.
 - Radarr and Sonarr can be reached under a URL base that contains the word "file" or "editor".
 
 ## [6.1.0] - 2026-12-25

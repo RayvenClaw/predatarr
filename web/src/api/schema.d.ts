@@ -6786,7 +6786,8 @@ export interface components {
             embedded_subs?: components["schemas"]["Track"][] | null;
             /**
              * Format: int64
-             * @description When `external_subs` was fetched (Unix seconds); reused for 24 h.
+             * @description When a movie's `external_subs` were fetched (Unix seconds); reused for 24 h. An episode's are
+             *     read with every sync of its series and have no date.
              */
             external_fetched_at?: number | null;
             /** @description `None`: not fetched (or the fetch failed). */

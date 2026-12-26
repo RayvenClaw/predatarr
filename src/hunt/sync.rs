@@ -571,7 +571,8 @@ pub(crate) async fn movie_extras(
         .collect())
 }
 
-/// Item records for every episode of a series.
+/// Item records for every episode of a series. Its external subtitles are read with it every time, so
+/// they carry no date: one changed every row of the library with every sync.
 pub(crate) fn series_records(
     s: &Series,
     episodes: Vec<Episode>,
@@ -594,7 +595,6 @@ pub(crate) fn series_records(
                 let mut ev = mf.evidence();
                 if let Some(extras) = extras {
                     ev.external_subs = Some(extras.get(&mf.id).cloned().unwrap_or_default());
-                    ev.external_fetched_at = Some(now);
                 }
                 ev
             });

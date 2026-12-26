@@ -137,6 +137,30 @@ async fn an_unchanged_library_is_not_written_again() {
     assert_eq!(lib::item_count(db, id).await.unwrap(), items, "nothing was deleted either");
 }
 
+/// The same for Sonarr, whose external subtitles are read with every sync: a date kept with them
+/// changed every episode of the library every time.
+#[tokio::test]
+async fn an_unchanged_series_library_is_not_written_again() {
+    let app = common::app_with_user(&[]).await;
+    let db = &app.state.db;
+    let server = arr::sonarr(false).await;
+    let id = arr::add_instance(&app.state, "sonarr", &server.uri()).await;
+    let inst = lib::get_instance(db, id).await.unwrap().unwrap();
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    sqlx::query("UPDATE item SET synced_at = 0").execute(db).await.unwrap();
+    // The next sync comes in another second.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    app.state.hunt.sync_now(&inst).await.unwrap();
+    let rewritten: Vec<(String, i64)> =
+        sqlx::query_as("SELECT title, episode FROM item WHERE synced_at > 0").fetch_all(db).await.unwrap();
+    assert!(rewritten.is_empty(), "{rewritten:?}");
+    assert_eq!(
+        arr::findings(&app.state, id).await["The Show S01E01"],
+        row("ok", 0, false, None),
+        "eng + external de.srt"
+    );
+}
+
 /// Sonarr on Windows: the folder of a file ends in a backslash, for its listing as well.
 #[tokio::test]
 async fn external_subtitles_are_found_on_windows() {
