@@ -21519,6 +21519,7 @@
         "required": [
           "instance_id",
           "verdict",
+          "recorded",
           "revised",
           "profiles"
         ],
@@ -21606,6 +21607,10 @@
               "null"
             ],
             "description": "Why the quality is unknown (the parser's reason, e.g. `no_source_no_resolution`,\n`versions_differ`)."
+          },
+          "recorded": {
+            "type": "boolean",
+            "description": "An RSS release judged by the library item it names, which the instance only records\n(`filter_rss_items` is `log`): nothing is removed for it."
           },
           "release_type": {
             "type": [
@@ -22667,6 +22672,7 @@
         "description": "Which releases a page is judged for (spec §3.1).",
         "enum": [
           "rss",
+          "rss_item",
           "text_search",
           "id_not_in_library",
           "item_without_profile",
@@ -25938,6 +25944,11 @@
             "$ref": "#/components/schemas/FilterMode",
             "description": "Release filter (docs/specs/release-filter.md): drop releases the instance would reject anyway.",
             "default": "off"
+          },
+          "filter_rss_items": {
+            "$ref": "#/components/schemas/FilterMode",
+            "description": "Judge an RSS release that surely names one library item by that item's profile (and a\nmovie's file) instead of by every profile in use. `log`: only record what that would remove\nas well. Needs language titles, and `filter_mode` still decides whether anything is removed.",
+            "default": "log"
           },
           "filter_upgrades": {
             "type": "boolean",

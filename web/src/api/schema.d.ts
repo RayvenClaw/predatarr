@@ -6637,6 +6637,11 @@ export interface components {
              */
             quality_unparsed?: string | null;
             /**
+             * @description An RSS release judged by the library item it names, which the instance only records
+             *     (`filter_rss_items` is `log`): nothing is removed for it.
+             */
+            recorded: boolean;
+            /**
              * Format: int64
              * @description Sonarr: 1 single episode, 2 multi-episode, 3 season pack, 0 unknown.
              */
@@ -6995,7 +7000,7 @@ export interface components {
          * @description Which releases a page is judged for (spec §3.1).
          * @enum {string}
          */
-        FilterDiagScope: "rss" | "text_search" | "id_not_in_library" | "item_without_profile" | "season_search" | "item_without_file" | "item_with_file";
+        FilterDiagScope: "rss" | "rss_item" | "text_search" | "id_not_in_library" | "item_without_profile" | "season_search" | "item_without_file" | "item_with_file";
         /** @description The counters of one scope. */
         FilterDiagTally: {
             /** Format: int64 */
@@ -8492,6 +8497,13 @@ export interface components {
              * @default off
              */
             filter_mode: components["schemas"]["FilterMode"];
+            /**
+             * @description Judge an RSS release that surely names one library item by that item's profile (and a
+             *     movie's file) instead of by every profile in use. `log`: only record what that would remove
+             *     as well. Needs language titles, and `filter_mode` still decides whether anything is removed.
+             * @default log
+             */
+            filter_rss_items: components["schemas"]["FilterMode"];
             /**
              * @description Also drop releases that are surely no upgrade of the item's file (hides them from
              *     interactive searches too).

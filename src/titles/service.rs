@@ -182,6 +182,14 @@ impl State {
         let item = self.index.resolve_text_sure(instance_id, q.q.as_deref()?, sc)?;
         Some(self.index.item(item).media_id)
     }
+
+    /// The one library item a release surely names by itself ([`TitleIndex::sure`]), as the title
+    /// index's media id: its profile may judge the release in an RSS poll (release-filter §3.1).
+    /// `None` for an instance without language titles.
+    pub fn release_item(&self, instance_id: i64, release: &str, sc: &mut Scratch) -> Option<i64> {
+        self.instances.get(&instance_id)?;
+        Some(self.index.item(self.index.sure(instance_id, release, sc)?).media_id)
+    }
 }
 
 impl Titles {

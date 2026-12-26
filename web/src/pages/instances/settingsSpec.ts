@@ -944,6 +944,17 @@ export const SETTING_GROUPS: {
         hint: "Judged against the item's file. Interactive searches in the *arr then no longer list them either.",
       },
       {
+        key: "filter_rss_items",
+        kind: "enum",
+        label: "RSS releases that name a library item",
+        hint: "By that item's profile (and a movie's file) instead of every profile in use. “Only record” lists what that would remove as well on the Release filter page. Needs language titles; a name that could mean another item is judged by every profile.",
+        options: [
+          ["off", "Judge by every profile in use"],
+          ["log", "Only record what their item would reject"],
+          ["on", "Judge by their item"],
+        ],
+      },
+      {
         key: "refuse_no_upgrade_grabs",
         kind: "bool",
         label: "Refuse grabs that cannot improve the item",

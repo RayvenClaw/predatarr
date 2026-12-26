@@ -188,12 +188,15 @@ pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Vec<String>)]) -> R
         let langs = Langs::of(codes.as_slice());
         let Some(kind) = MediaKind::parse(&m.kind) else { continue };
         let mut kept = aliases.remove(&m.id).unwrap_or_default();
+        let known: Vec<String> =
+            kept.iter().filter(|(a, _, _)| a.source == "arr").map(|(a, _, _)| a.title.clone()).collect();
         lang::retain(langs, &mut kept, |(a, l, _)| lang::Judged {
             title: &a.title,
             source: &a.source,
             role: &a.role,
             lang: l,
         });
+        let left_out = known.into_iter().filter(|t| !kept.iter().any(|(a, _, _)| a.title == *t)).collect();
         let rank = |l: &str, r: Option<&str>| lang::alias_rank(codes.as_slice(), l, r);
         let list = kept.into_iter().map(|(a, l, r)| AliasInput { rank: rank(&l, r.as_deref()), ..a });
         let mut list: Vec<AliasInput> = list.collect();
@@ -215,6 +218,7 @@ pub async fn load_inputs(db: &SqlitePool, instances: &[(i64, Vec<String>)]) -> R
             });
         }
         out.push(MediaInput {
+            left_out,
             media_id: m.id,
             instance_id: m.instance_id,
             kind,

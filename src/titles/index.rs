@@ -66,6 +66,9 @@ pub struct MediaInput {
     pub title: String,
     pub year: Option<i32>,
     pub aliases: Vec<AliasInput>,
+    /// The *arr's other titles of the item that are in no language the instance asked for: never
+    /// searched or renamed from, but the *arr takes a release under one for the item.
+    pub left_out: Vec<String>,
 }
 
 /// What the index keeps per item.
@@ -100,7 +103,19 @@ pub struct TitleIndex {
     by_key: HashMap<i64, KeyMap>,
     /// Keys that name a later season of an item (`Title II`), with that season: see [`sequel_of`].
     season_keys: HashMap<(u32, Box<str>), u32>,
+    /// Titles that are no match key but still name an item, by instance: see [`Self::sure`].
+    held: HashMap<i64, HashMap<Box<str>, Vec<Held>>>,
     max_tokens: usize,
+}
+
+/// A title kept out of the match keys: one of a single season, one a person blocked, one in a
+/// language the instance did not ask for, one too short or too common, or the start of one too long.
+/// No release is renamed from it, but the *arr may still know the item by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Held {
+    media_id: i64,
+    /// Only the first [`MAX_TOKENS`] words of the title: it goes on behind them.
+    cut: bool,
 }
 
 /// What a lookup of a release name found.
@@ -178,7 +193,32 @@ impl TitleIndex {
         idx
     }
 
+    /// Note the titles of `m` that [`Self::add`] makes no key of.
+    fn hold(&mut self, m: &MediaInput) {
+        let held = self.held.entry(m.instance_id).or_default();
+        let titles = std::iter::once((&m.title, false))
+            .chain(m.aliases.iter().map(|a| (&a.title, a.blocked || a.season_bound)))
+            .chain(m.left_out.iter().map(|t| (t, true)));
+        for (title, no_key) in titles {
+            let Some(name) = normalize::normalize_name(title) else { continue };
+            for spelling in normalize::spellings(&name, None) {
+                let words: Vec<&str> = spelling.split(' ').collect();
+                let cut = words.len() > MAX_TOKENS;
+                if !cut && !no_key && normalize::usable(&spelling) {
+                    continue;
+                }
+                let key = words[..words.len().min(MAX_TOKENS)].join(" ");
+                let slot = held.entry(key.into_boxed_str()).or_default();
+                let entry = Held { media_id: m.media_id, cut };
+                if !slot.contains(&entry) {
+                    slot.push(entry);
+                }
+            }
+        }
+    }
+
     fn add(&mut self, m: MediaInput) {
+        self.hold(&m);
         let Some(expected_norm) = normalize::normalize(&m.title) else {
             return;
         };
@@ -336,6 +376,53 @@ impl TitleIndex {
             return whole;
         }
         self.probe(keys, release, start, ctx, sc)
+    }
+
+    /// The one library item a release surely names by itself, outside any search: the release
+    /// filter judges it by that item's profile alone. It carries the *arr's own title, and no other
+    /// way to read the name leads to another item: neither a shorter title in front of a number
+    /// (`Area 88` is a title, or episode 88 of `Area`), nor a title that is no match key
+    /// ([`Held`]). A film's release must also give the film's year, one more or less.
+    pub fn sure(&self, instance: i64, release: &str, sc: &mut Scratch) -> Option<u32> {
+        let Verdict::Own { item } = self.find(instance, release, Ctx::default(), sc) else {
+            return None;
+        };
+        let keys = self.by_key.get(&instance)?;
+        let held = self.held.get(&instance);
+        let this = &self.items[item as usize];
+        // `find` leaves the tokens of the reading that matched. The title is the longest key.
+        let n = sc.len();
+        let mut title_seen = false;
+        for k in (1..=n.min(MAX_TOKENS)).rev() {
+            let cands = keys.get(sc.prefix(k)).map_or(&[][..], Vec::as_slice);
+            let others = held.and_then(|h| h.get(sc.prefix(k))).map_or(&[][..], Vec::as_slice);
+            if others.iter().any(|h| h.cut && h.media_id != this.media_id) {
+                return None;
+            }
+            let ends = k == n
+                || ends_title(sc.token(k), (k + 1 < n).then(|| sc.token(k + 1)))
+                || (this.kind == MediaKind::Series && episode_number(sc.token(k)));
+            if !ends {
+                continue;
+            }
+            if others.iter().any(|h| h.media_id != this.media_id) {
+                return None;
+            }
+            let year = if k < n { release_year(sc.token(k)) } else { None };
+            let year = year.or_else(|| (this.kind == MediaKind::Movie).then(|| year_after_tags(sc, k)).flatten());
+            if cands.iter().any(|c| c.0 == item) && !title_seen {
+                title_seen = true;
+                if this.kind == MediaKind::Movie && year.zip(this.year).is_none_or(|(y, iy)| (y - iy).abs() > 1) {
+                    return None;
+                }
+            }
+            // Another item is ruled out only by a year that is not its own.
+            let fits = |i: u32| year.zip(self.items[i as usize].year).is_none_or(|(y, iy)| (y - iy).abs() <= 1);
+            if cands.iter().any(|c| c.0 != item && fits(c.0)) {
+                return None;
+            }
+        }
+        title_seen.then_some(item)
     }
 
     /// [`Self::find`] for the release from byte `start` on.
@@ -545,6 +632,13 @@ impl TitleIndex {
         }
         found
     }
+}
+
+/// Whether `t` may be an episode's absolute number: `5`, `05`, `1105`, `12v2`.
+fn episode_number(t: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (number, version) = t.split_once('v').unwrap_or((t, "1"));
+    number.len() <= 4 && digits(number) && version.len() == 1 && digits(version)
 }
 
 /// The season (2 to 20) a title names behind one of `bases`: `Title II`, `Title 2`, `Title Season 2`,
@@ -1122,6 +1216,7 @@ mod tests {
             title: title.into(),
             year,
             aliases,
+            left_out: Vec::new(),
         }
     }
 
@@ -1757,6 +1852,97 @@ mod tests {
         assert_eq!(two.resolve_text_sure(1, "Area 88", &mut sc), None);
         assert_eq!(two.resolve_text_sure(1, "Area 88 03", &mut sc), Some(1), "only the longer title fits");
         assert_eq!(two.resolve_text_sure(1, "Area 05", &mut sc), Some(0));
+    }
+
+    #[test]
+    fn a_release_names_its_item_for_sure_only_when_nothing_else_could_be_meant() {
+        let sure = |idx: &TitleIndex, release: &str| {
+            idx.sure(1, release, &mut Scratch::default()).map(|i| idx.item(i).media_id)
+        };
+        let idx = lib();
+        for (release, id) in [
+            ("The.Godfather.1972.1080p.BluRay.x264-GRP", 1),
+            ("The.Godfather.1973.1080p.BluRay.x264-GRP", 1),
+            ("The.Godfather.German.AC3.1972.DVDRip.x264-GRP", 1),
+            ("Dune.2021.1080p.BluRay.x264-GRP", 4),
+            ("Dune.1984.1080p.BluRay.x264-GRP", 5),
+            ("Star.Trek.S01E01.1080p.WEB.h264-GRP", 2),
+            ("Star.Trek.Picard.S01E01.1080p.WEB.h264-GRP", 3),
+            ("[Group] Star Trek Picard - 05 [1080p]", 3),
+        ] {
+            assert_eq!(sure(&idx, release), Some(id), "{release}");
+        }
+        for release in [
+            // A film without its year, or with another one's.
+            "The.Godfather.1080p.BluRay.x264-GRP",
+            "The.Godfather.1990.1080p.BluRay.x264-GRP",
+            "Dune.1080p.BluRay.x264-GRP",
+            // Not the *arr's own title, more than the title, no title of the library.
+            "Der.Pate.1972.German.1080p.BluRay.x264-GRP",
+            "The.Godfather.Part.II.1974.1080p.BluRay.x264-GRP",
+            "Star.Trek.Discovery.S01E01.1080p.WEB.h264-GRP",
+            "Star.Trek.2009.S01E01.1080p.WEB.h264-GRP",
+            "Unknown.Film.2020.1080p.BluRay.x264-GRP",
+            "",
+        ] {
+            assert_eq!(sure(&idx, release), None, "{release}");
+        }
+        assert_eq!(idx.sure(2, "Dune.2021.1080p", &mut Scratch::default()), None, "another instance");
+    }
+
+    #[test]
+    fn a_release_two_items_could_mean_names_none_for_sure() {
+        let sure = |idx: &TitleIndex, release: &str| {
+            idx.sure(1, release, &mut Scratch::default()).map(|i| idx.item(i).media_id)
+        };
+        // Episode 88 of one series, or the title of the other.
+        let area = TitleIndex::build(vec![
+            media(1, MediaKind::Series, "Area", Some(2001), vec![]),
+            media(2, MediaKind::Series, "Area 88", Some(2004), vec![]),
+        ])
+        .finish();
+        for release in ["[Group] Area - 88 [1080p]", "Area.88.1080p.WEB.h264-GRP", "Area.88.S01E01.1080p.WEB.h264-GRP"]
+        {
+            assert_eq!(sure(&area, release), None, "{release}");
+        }
+        assert_eq!(sure(&area, "Area.S01E01.1080p.WEB.h264-GRP"), Some(1));
+
+        // Another item's title for one season, or one a person blocked: no release is renamed from
+        // them, but the *arr knows its item by them.
+        let titled = |change: fn(&mut AliasInput)| {
+            let mut other = alias("Voyage Go", "arr", "alternative", None);
+            change(&mut other);
+            TitleIndex::build(vec![
+                media(1, MediaKind::Series, "Voyage Go", Some(2010), vec![]),
+                media(2, MediaKind::Series, "Voyage", Some(2015), vec![other]),
+            ])
+            .finish()
+        };
+        let release = "Voyage.Go.S01E01.1080p.WEB.h264-GRP";
+        for idx in [titled(|a| a.season_bound = true), titled(|a| a.blocked = true)] {
+            assert!(matches!(find(&idx, release), Verdict::Own { item: 0 }));
+            assert_eq!(sure(&idx, release), None);
+            assert_eq!(sure(&idx, "Voyage.S01E01.1080p.WEB.h264-GRP"), Some(2));
+        }
+
+        // Another film's title in a language nobody asked for, of the same year.
+        let mut other = media(2, MediaKind::Movie, "Das Andere", Some(2020), vec![]);
+        other.left_out = vec!["The Same".into()];
+        let idx = TitleIndex::build(vec![media(1, MediaKind::Movie, "The Same", Some(2020), vec![]), other]).finish();
+        assert!(matches!(find(&idx, "The.Same.2020.1080p.WEB.h264-GRP"), Verdict::Own { item: 0 }));
+        assert_eq!(sure(&idx, "The.Same.2020.1080p.WEB.h264-GRP"), None);
+
+        // A title too long to be a key starts like the short one.
+        let long = "Dark Season of the Very Long Name That Never Seems to End at All";
+        let idx = TitleIndex::build(vec![
+            media(1, MediaKind::Series, "Dark", Some(2017), vec![]),
+            media(2, MediaKind::Series, long, Some(2020), vec![]),
+        ])
+        .finish();
+        let release = format!("{}.S01E01.1080p.WEB.h264-GRP", long.replace(' ', "."));
+        assert!(matches!(find(&idx, &release), Verdict::Own { item: 0 }));
+        assert_eq!(sure(&idx, &release), None);
+        assert_eq!(sure(&idx, "Dark.S01E01.1080p.WEB.h264-GRP"), Some(1));
     }
 
     /// The *arr deletes a full stop from the title it searches by: `2.0` arrives as `20`, while a

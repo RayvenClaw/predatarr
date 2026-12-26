@@ -799,7 +799,9 @@ impl Ctx<'_> {
             // A release title the filter cannot cope with lets the page through unjudged: a 500 would
             // count against the indexer in the *arr (spec §5.5).
             let judged = crate::panics::catch(|| {
-                let feed = Feed { torrent, text_item, media_of: &mut media_of };
+                let mut sc = Scratch::default();
+                let mut sure_item = |title: &str| titles.release_item(instance_id, title, &mut sc);
+                let feed = Feed { torrent, text_item, media_of: &mut media_of, sure_item: &mut sure_item };
                 st.filter.apply(f, instance_id, ix.id, &query, &mut page, feed)
             });
             // The filter judged what is left on the page: the entries still to be sent.
