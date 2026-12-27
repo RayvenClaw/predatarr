@@ -1,0 +1,58 @@
+# Publishes the pages in wiki/ to the repository's GitHub wiki, which is a git repository of its own.
+#
+# Runs when a change to wiki/ reaches main, and by hand (Actions, wiki, Run workflow). The wiki then holds
+# exactly the pages in wiki/: an edit made on the website is replaced, but stays in the wiki's history.
+#
+# The wiki has to exist: Settings, Features, Wikis, and one page saved on the website.
+name: wiki
+
+on:
+  push:
+    branches: [main]
+    paths: ["wiki/**", ".github/workflows/wiki.yaml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+
+defaults:
+  run:
+    shell: bash # with -e and pipefail
+
+jobs:
+  publish:
+    # By hand it could be started from another branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the wiki has no permission of its own
+    steps:
+      - name: Check out the pages
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          sparse-checkout: wiki
+      - name: Check out the wiki
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: published
+      - name: Publish
+        working-directory: published
+        run: |
+          git rm -r --quiet --ignore-unmatch .
+          cp -R ../source/wiki/. ./
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The wiki is up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet --message "Publish wiki/ of ${GITHUB_SHA::12}"
+          git push

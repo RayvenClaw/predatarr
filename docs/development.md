@@ -14,6 +14,7 @@ Everything runs in containers. The host needs only Docker with Compose.
 | `tests/` | Integration tests, with recorded answers of real Radarr and Sonarr in `tests/fixtures/` |
 | `docs/SPEC.md`, `docs/specs/` | The specification, and one file per feature with the decisions behind it |
 | `docs/design/DESIGN.md` | How the interface looks and behaves |
+| `wiki/` | The pages of the [GitHub wiki](https://github.com/RayvenClaw/predatarr/wiki), see [below](#the-wiki) |
 | `docker/` | The development images and the checks |
 
 ## Common tasks
@@ -47,6 +48,13 @@ They run the real image, and real Radarr and Sonarr, from `compose.test.yaml`:
 | Clean up | `docker compose -f compose.test.yaml down -v` |
 
 Layout checks of every page, on phones too, without a server: [web/e2e-mocked](../web/e2e-mocked/README.md).
+
+## The wiki
+
+The [wiki](https://github.com/RayvenClaw/predatarr/wiki) is the guide for people who run predatarr: first steps, recipes
+and answers. `docs/` stays the reference. Edit its pages in `wiki/`, not on the website: when a change there reaches
+`main`, `.github/workflows/wiki.yaml` publishes the folder and replaces what the wiki held. A file's name is the page's
+title, with dashes for spaces, and a new page also goes into `_Sidebar.md`.
 
 ## Releases
 
