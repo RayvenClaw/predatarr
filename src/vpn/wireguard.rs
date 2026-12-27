@@ -276,6 +276,7 @@ impl Session {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::mpsc;
@@ -345,6 +346,8 @@ mod tests {
     /// and a dead host says nothing at all.
     struct Peer {
         session: tokio::task::JoinHandle<()>,
+        /// Off: the server still answers, and passes nothing on.
+        internet: Arc<AtomicBool>,
         _socket: Arc<UdpSocket>,
     }
 
@@ -354,7 +357,7 @@ mod tests {
         let socket = Arc::clone(&udp);
         let port = udp.local_addr().unwrap().port();
         let net = Net::new(&Params {
-            addresses: vec!["10.9.0.1/24".parse().unwrap()],
+            addresses: vec!["10.9.0.1/24".parse().unwrap(), "203.0.113.9/32".parse().unwrap()],
             allowed: vec![],
             dns: vec![],
             mtu: 1380,
@@ -370,7 +373,10 @@ mod tests {
             7,
             None,
         );
+        let internet = Arc::new(AtomicBool::new(true));
+        let passes = Arc::clone(&internet);
         let session = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(TICK);
             let mut buf = vec![0u8; BUFFER];
             let mut out = vec![0u8; BUFFER];
             loop {
@@ -386,11 +392,19 @@ mod tests {
                                     src = &[];
                                 }
                                 TunnResult::WriteToTunnelV4(packet, _) => {
-                                    let _ = to_net.send(packet.to_vec()).await;
+                                    if passes.load(Ordering::Relaxed) {
+                                        let _ = to_net.send(packet.to_vec()).await;
+                                    }
                                     break;
                                 }
                                 _ => break,
                             }
+                        }
+                    }
+                    // Its keepalives: what tells a live server from a dead one.
+                    _ = tick.tick() => {
+                        if let TunnResult::WriteToNetwork(d) = tunn.update_timers(&mut out) {
+                            let _ = udp.send(d).await;
                         }
                     }
                     packet = from_net.recv() => {
@@ -402,7 +416,7 @@ mod tests {
                 }
             }
         });
-        (port, net, Peer { session, _socket: socket })
+        (port, net, Peer { session, internet, _socket: socket })
     }
 
     fn start(private: &str, peer: &str, port: u16) -> Arc<Tunnel> {
@@ -447,7 +461,11 @@ mod tests {
     }
 
     async fn echo(tunnel: &Tunnel) -> Option<String> {
-        let mut stream = crate::proxy::dial(Some(tunnel.endpoint()), "10.9.0.1", 563).await.ok()?;
+        echo_from(tunnel, "10.9.0.1").await
+    }
+
+    async fn echo_from(tunnel: &Tunnel, host: &str) -> Option<String> {
+        let mut stream = crate::proxy::dial(Some(tunnel.endpoint()), host, 563).await.ok()?;
         let mut name = String::new();
         stream.read_to_string(&mut name).await.ok()?;
         Some(name)
@@ -496,6 +514,42 @@ mod tests {
         };
         assert_eq!(took_over, "second");
         assert!(died.elapsed() > SILENT / 2, "that was a refusal, not silence");
+        assert!(tunnel.on_backup());
+    }
+
+    /// The first server lives on and answers, but nothing is behind it any more. Its session stays up.
+    /// Slow by nature: a short gap must not count.
+    #[tokio::test]
+    async fn a_server_without_internet_is_replaced_by_the_backup_and_stays_connected() {
+        let (client_private, client_public) = keypair();
+        let (first_private, first_public) = keypair();
+        let (second_private, second_public) = keypair();
+        let (first_port, first_net, first) = server(&first_private, &client_public).await;
+        let (second_port, second_net, _second) = server(&second_private, &client_public).await;
+        answers(first_net, "first");
+        answers(second_net, "second");
+        let secret = |peer: &str, port| VpnSecret {
+            kind: crate::proxy::Scheme::Wireguard,
+            config: conf(&client_private, peer, &format!("127.0.0.1:{port}")).replace("10.9.0.0/24", "0.0.0.0/0"),
+            username: None,
+            password: None,
+        };
+        crate::vpn::set_backup(b"empty-main", Some((b"empty-spare", secret(&second_public, second_port))));
+        let tunnel = crate::vpn::saved(b"empty-main", &secret(&first_public, first_port)).unwrap();
+        assert_eq!(echo_from(&tunnel, "203.0.113.9").await.as_deref(), Some("first"));
+
+        first.internet.store(false, Ordering::Relaxed);
+        let began = Instant::now();
+        let took_over = loop {
+            if let Some(name) = echo_from(&tunnel, "203.0.113.9").await {
+                break name;
+            }
+            assert!(began.elapsed() < Duration::from_secs(45), "the backup never took over");
+        };
+        assert_eq!(took_over, "second");
+        assert!(tunnel.on_backup());
+        tokio::time::sleep(SILENT).await;
+        assert!(tunnel.wait_up().await.is_ok(), "its server answers, so its session goes on");
         assert!(tunnel.on_backup());
     }
 

@@ -1009,11 +1009,26 @@ multicast addresses are refused, in the URL of every scheme and for every VPN se
   while a provider can see both exits. Those open on a VPN that is lost fail, and their callers connect again.
   With a backup a dead server is given up sooner: WireGuard after 25 s with data unanswered (its own limit is
   about 90 s of failed handshakes), OpenVPN after three of the server's pings, at least 25 s, when it pushed a
-  `ping`. A VPN that answers but reaches nothing beyond itself does not count as down. A backup's own backup is
+  `ping`. A server that answers with no internet behind it is the next point. A backup's own backup is
   not followed, so two VPNs may back each other; with both down, nothing gets out. A backup sees the same
   traffic, so choosing one, or changing one, is refused (409 `proxy_carries_plain_key`) in the same cases as
   moving the VPN itself. It cannot be deleted or become a plain proxy meanwhile (409 `proxy_in_use`).
   `on_backup` in the list says that traffic takes the backup now.
+- **A VPN without internet** (`src/vpn/reach.rs`). New connections also take the backup when the first VPN's
+  server answers but nothing beyond it does. What goes through the tunnel is the first witness: a connection
+  opened to a public address, or data on one, proves the internet is there. DNS answers do not, as a VPN's own
+  server gives those, and neither does anything on a private address. Only when a connection fails, or takes over
+  3 s, and nothing has answered since it began, is there a check: a bare TCP handshake through the tunnel with
+  `1.1.1.1:443` and `9.9.9.9:443` (their IPv6 addresses in a tunnel with IPv6 only), with no TLS and no data.
+  They are the resolvers a tunnel without DNS servers asks anyway, by address so that no lookup is needed, and of
+  two operators so that one's outage is not taken for the VPN's; either one answering is a pass. Two checks 5 s
+  apart must fail, so new connections move after about 20 s, up to 30 s later if a check has just passed; after a
+  pass there is none for 30 s. A VPN with no backup that is no backup itself is never checked, and one whose
+  `AllowedIPs` leave those addresses out is trusted. The session stays up, and what is open on it is left alone.
+  While the VPN is wanted it is checked every 30 s, and it gets new connections back once it has passed for 30 s;
+  each time it loses the internet again within 10 minutes that doubles, up to 8 minutes. With no internet behind
+  either VPN the first is used. A VPN that blocks both addresses can be taken for one without internet, but only
+  when nothing else gets through it either. One whose DNS server alone fails is not noticed.
 - **Test.** `POST /proxies/test` brings a VPN up first, so its failure gets a name, and leaves its backup out. It tunnels to `www.cloudflare.com` with TLS verified, reads the address the
   request came out of, then repeats it through the indexer path. That button is the only caller of that host.
 - **Backups.** Database snapshots keep proxies sealed. The configuration backup holds none, like every other

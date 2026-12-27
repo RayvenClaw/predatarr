@@ -88,6 +88,24 @@ for net in 10.8.1 10.8.2 10.8.3 10.8.4 10.8.5 10.8.6; do
 	httpd -p "$net.1:8080" -h /www
 	dnsmasq --no-resolv --no-hosts --listen-address="$net.1" --bind-interfaces --port=53 --address="/target.lab/$net.1" --pid-file="/tmp/dns-$net"
 done
+# An internet of three addresses, the two that predatarr checks included, and a switch that takes it from
+# one tunnel while its server goes on answering: /cgi-bin/net?cut-wg0, ?mend-wg0.
+for ip in 1.1.1.1 9.9.9.9 203.0.113.9; do ip address add "$ip/32" dev lo; done
+httpd -p 1.1.1.1:443 -h /www
+httpd -p 9.9.9.9:443 -h /www
+httpd -p 203.0.113.9:8080 -h /www
+# Local addresses are looked up first unless that rule moves behind ours.
+ip rule add pref 1000 lookup local && ip rule del pref 0
+mkdir -p /www/cgi-bin
+cat >/www/cgi-bin/net <<'C'
+#!/bin/sh
+printf 'Content-Type: text/plain\n\n'
+dev=${QUERY_STRING#*-}
+case $QUERY_STRING in cut-*) act=add ;; *) act=del ;; esac
+for ip in 1.1.1.1 9.9.9.9 203.0.113.9; do ip rule "$act" pref 500 iif "$dev" to "$ip" blackhole; done
+echo done
+C
+chmod 755 /www/cgi-bin/net
 chmod a+r /lab/*
 touch ready
 tail -f /dev/null

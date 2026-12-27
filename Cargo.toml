@@ -145,6 +145,8 @@ chacha20poly1305 = "0.11"
 qrcode = { version = "0.15.0", default-features = false }
 # What wrote the keys of installs from before aws-lc-rs (src/x509.rs reads them).
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
+# Paused time, for what src/vpn waits minutes for.
+tokio = { version = "1", features = ["test-util"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 wiremock = "0.6"
 # The oracle for src/http/files.rs (a corpus of paths served by both).

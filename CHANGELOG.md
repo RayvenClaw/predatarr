@@ -8,6 +8,9 @@ All notable changes are listed here, newest first. The format follows
 
 ### Added
 
+- The backup VPN also takes over when the first one's server still answers but has no internet behind it. To tell,
+  predatarr opens an empty connection to `1.1.1.1` and `9.9.9.9` through the VPN, only after a connection through it
+  failed, and only for a VPN with a backup or one that is a backup ([spec §7.11](docs/SPEC.md)).
 - What MULTi means can be set per indexer (Indexers → Edit), such as the original language and French. Radarr and
   Sonarr took a MULTi release for the original language alone; now they read the languages set, so it scores,
   passes the release filter and counts as a fix ([docs](docs/indexers.md#what-multi-means),

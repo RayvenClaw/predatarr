@@ -45,11 +45,11 @@ pub struct ProxyOut {
     pub notify_channels: i64,
     /// How many download clients go through it.
     pub download_clients: i64,
-    /// The saved VPN that takes over while this one does not answer.
+    /// The saved VPN that takes over while this one does not answer or has no internet.
     pub backup_id: Option<i64>,
     /// How many VPNs this one is the backup of.
     pub backup_for: i64,
-    /// This VPN does not answer, and what goes through it takes its backup now.
+    /// This VPN does not answer or has no internet, and what goes through it takes its backup now.
     pub on_backup: bool,
 }
 
@@ -95,8 +95,8 @@ pub struct ProxyIn {
     pub password: Option<String>,
     /// Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one.
     pub config: Option<String>,
-    /// For a VPN: another saved VPN that takes over while this one does not answer. Omit to keep the
-    /// stored choice; `null` for none.
+    /// For a VPN: another saved VPN that takes over while this one does not answer or has no
+    /// internet. Omit to keep the stored choice; `null` for none.
     #[serde(default, deserialize_with = "super::usenet::present")]
     pub backup_id: Option<Option<i64>>,
 }

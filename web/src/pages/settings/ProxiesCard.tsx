@@ -56,7 +56,7 @@ interface Draft {
   username: string;
   password: string;
   config: string;
-  /** The VPN that takes over while this one does not answer. */
+  /** The VPN that takes over while this one does not answer or has no internet. */
   backup: number | null;
 }
 
@@ -210,7 +210,7 @@ function BackupVpn({
       hint={
         others.length === 0
           ? "To have a second VPN take over when this one stops answering, save that one first."
-          : "Takes over while this VPN does not answer, and hands back once it does. With both down, nothing goes out."
+          : "Takes over while this VPN does not answer or has no internet, and hands back once it does. With both down, nothing goes out. After a failed connection, predatarr tries 1.1.1.1 and 9.9.9.9 through the VPN to see whether it has internet."
       }
     >
       {(p) => (
