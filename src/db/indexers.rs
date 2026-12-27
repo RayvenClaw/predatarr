@@ -53,6 +53,8 @@ pub struct IndexerRow {
     pub account_ends_on: Option<i64>,
     /// predatarr names itself Sonarr to this indexer (spec §9.1).
     pub identify_as_sonarr: bool,
+    /// What MULTi in a release name means there, a JSON list (`multi::parse`, spec §5.13).
+    pub multi_languages_json: String,
     /// The version of a connected Sonarr, which that name then carries: see `sonarr_version`.
     pub sonarr_version: Option<String>,
     pub created_at: i64,
@@ -156,7 +158,7 @@ const COLS: &str = concat!(
     "id, name, protocol, base_url, api_path, api_key_enc, allow_http, enabled, priority, timeout_s,
     caps_json, caps_fetched_at, state, failures, auth_retries, backoff_until, last_error, last_ok_at, queries_per_day,
     grabs_per_day, queries_unit, grabs_unit, use_reported_limits, min_interval_ms, max_concurrent, proxy_id,
-    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, learned_queries_per_day, learned_at, account_ends_on, identify_as_sonarr, (",
+    (SELECT p.url_enc FROM proxy_server p WHERE p.id = indexer.proxy_id) AS proxy_url_enc, legacy_proxy_url_enc, rss_prefetch_minutes, ignores_ids, cache_max_age_minutes, learned_queries_per_day, learned_at, account_ends_on, identify_as_sonarr, multi_languages_json, (",
     sonarr_version_sql!(),
     ") AS sonarr_version, created_at, updated_at"
 );
@@ -431,6 +433,17 @@ pub async fn set_limit_options(
 /// Store whether predatarr names itself Sonarr to the indexer (spec §9.1).
 pub async fn set_identify_as_sonarr(db: impl SqliteExecutor<'_>, id: i64, on: bool) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE indexer SET identify_as_sonarr = ? WHERE id = ?").bind(on).bind(id).execute(db).await?;
+    Ok(())
+}
+
+/// Store what MULTi in a release name means on the indexer (spec §5.13).
+pub async fn set_multi_languages(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    langs: &[crate::rules::LangRef],
+) -> Result<(), sqlx::Error> {
+    let json = serde_json::to_string(langs).unwrap_or_else(|_| "[]".to_owned());
+    sqlx::query("UPDATE indexer SET multi_languages_json = ? WHERE id = ?").bind(json).bind(id).execute(db).await?;
     Ok(())
 }
 

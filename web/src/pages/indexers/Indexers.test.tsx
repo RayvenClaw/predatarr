@@ -340,6 +340,7 @@ describe("indexers page", () => {
       cache_max_age_minutes: null,
       ignores_ids: false,
       identify_as_sonarr: false,
+      multi_languages: [],
       account_ends_on: "2027-03-01",
       queries_unit: "day",
       grabs_unit: "day",
@@ -2161,6 +2162,42 @@ describe("limits, proxy and tags", () => {
     mockApi({ "GET /indexers": { status: 200, body: [indexer({ identify_as_sonarr: true })] } });
     renderPage(<IndexersPage />);
     expect(await screen.findByText("Identifies as Sonarr")).toBeTruthy();
+  });
+
+  it("saves what MULTi means there, never the original alone, and says it on the list", async () => {
+    const langs = { status: 200, body: [{ code: "fra", name: "French" }] };
+    const api = mockApi({
+      "PUT /indexers/{id}": { status: 200, body: indexer() },
+      "GET /indexers": { status: 200, body: [] },
+      "GET /languages": langs,
+    });
+    const { unmount } = renderPage(
+      <IndexerForm indexer={indexer()} open onOpenChange={() => {}} />,
+    );
+    const box = screen.getByRole("combobox", { name: "MULTi means" });
+    fireEvent.click(box);
+    fireEvent.click(await screen.findByRole("option", { name: "Original language" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Add the language that comes with the original.")).toBeTruthy();
+    expect(api.find("PUT", "/indexers/1")).toHaveLength(0);
+    fireEvent.click(box);
+    fireEvent.click(await screen.findByRole("option", { name: /French/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.find("PUT", "/indexers/1")).toHaveLength(1));
+    expect(api.find("PUT", "/indexers/1")[0]?.body).toMatchObject({
+      multi_languages: ["$original", "fra"],
+    });
+    unmount();
+
+    mockApi({
+      "GET /indexers": {
+        status: 200,
+        body: [indexer({ multi_languages: ["$original", "fra"] })],
+      },
+      "GET /languages": langs,
+    });
+    renderPage(<IndexersPage />);
+    expect(await screen.findByText("MULTi means Original language, French")).toBeTruthy();
   });
 
   it("says on the list how often an indexer's RSS is prefetched", async () => {

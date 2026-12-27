@@ -162,6 +162,13 @@ fn iso_by_name(kind: ArrKind, name: &str) -> Option<Lang> {
     by_name(kind, name).filter(|l| !(kind == ArrKind::Radarr && *l == "Flemish"))
 }
 
+/// The *arr's name of a language by its code, if it takes that name from a feed. A language with variants
+/// (Portuguese, Spanish) is the plain one, which comes first in the tables.
+pub fn by_code(kind: ArrKind, code: crate::lang::Lang) -> Option<Lang> {
+    let of = |name: Lang| crate::lang::Lang::parse(name) == Some(code);
+    iso_by_name(kind, table(kind).iter().map(|(_, l)| *l).find(|l| of(l))?)
+}
+
 struct Parser {
     /// `(needles, language)` for the plain `lowerTitle.Contains(..)` checks, in source order;
     /// `a|b` is one check for either word.

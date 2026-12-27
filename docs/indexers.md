@@ -72,6 +72,21 @@ release by its title. Requests are kept for 30 days, the detail of each for 7.
 **Indexer statistics** compares response times, failures and what each indexer alone brought. **Answer
 statistics** does the same for predatarr's own answers.
 
+## What MULTi means
+
+A name like `Movie.2020.MULTi.1080p` says that a release has several languages, but not which. Radarr and Sonarr
+take it for the original language alone, so it never counts as the French release you want. On an indexer where MULTi
+always means the same, say so: **Indexers → Edit → MULTi means**, for example *Original language* and *French*.
+Radarr and Sonarr then read those languages for each MULTi release from there, and so do their custom formats, the
+[release filter](release-filter.md) and [release checks](hunting.md#is-a-fix-out-there).
+
+Leave it empty for an international indexer, where MULTi can be any language. A language the indexer or the release
+name states itself always counts first. For RSS, *Original language* needs [language titles](language-titles.md) on:
+without them predatarr does not know which title a release is, and leaves it as it came.
+
+If you set *Multi Languages* in Radarr or Sonarr for an indexer that you move here, set it here instead: there, all
+indexers behind predatarr share one entry.
+
 ## Manual search
 
 <p>
