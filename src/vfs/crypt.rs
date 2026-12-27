@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use aes::{Aes128, Aes256};
-use cipher::{BlockCipherDecrypt, KeyInit};
+use aws_lc_rs::cipher::{AES_128, AES_256, DecryptingKey, DecryptionContext, UnboundCipherKey};
+use aws_lc_rs::iv::FixedLength;
 use futures_util::future::BoxFuture;
 
 use super::read::{ReadAt, ReadError, clamp_read};
@@ -25,44 +25,29 @@ pub enum CryptError {
     TooLong,
 }
 
-enum Cipher {
-    Aes128(Box<Aes128>),
-    Aes256(Box<Aes256>),
-}
-
-impl Cipher {
-    fn decrypt(&self, block: &mut [u8; BLOCK]) {
-        let mut b = aes::Block::from(*block);
-        match self {
-            Cipher::Aes128(c) => c.decrypt_block(&mut b),
-            Cipher::Aes256(c) => c.decrypt_block(&mut b),
-        }
-        block.copy_from_slice(b.as_slice());
-    }
-}
-
 /// The plaintext of an AES-CBC encrypted region (AES-128 for a 16-byte key, AES-256 for 32),
 /// readable at any offset. `len` is the plaintext length: at most the ciphertext's, without the
 /// final partial block; any padding past it is never returned.
 pub struct CbcRead {
     inner: Arc<dyn ReadAt>,
-    cipher: Cipher,
+    key: DecryptingKey,
     iv: [u8; BLOCK],
     len: u64,
 }
 
 impl CbcRead {
     pub fn new(inner: Arc<dyn ReadAt>, key: &[u8], iv: [u8; BLOCK], len: u64) -> Result<Self, CryptError> {
-        let cipher = match key.len() {
-            16 => Cipher::Aes128(Box::new(Aes128::new_from_slice(key).map_err(|_| CryptError::BadKey)?)),
-            32 => Cipher::Aes256(Box::new(Aes256::new_from_slice(key).map_err(|_| CryptError::BadKey)?)),
+        let algorithm = match key.len() {
+            16 => &AES_128,
+            32 => &AES_256,
             _ => return Err(CryptError::BadKey),
         };
+        let key = UnboundCipherKey::new(algorithm, key).and_then(DecryptingKey::cbc).map_err(|_| CryptError::BadKey)?;
         let whole = (inner.len() / 16).saturating_mul(16);
         if len > whole {
             return Err(CryptError::TooLong);
         }
-        Ok(CbcRead { inner, cipher, iv, len })
+        Ok(CbcRead { inner, key, iv, len })
     }
 }
 
@@ -94,22 +79,17 @@ impl ReadAt for CbcRead {
                 return Err(ReadError::Corrupt("ciphertext ends early"));
             }
             let skip = usize::try_from(off % 16).map_err(|_| ReadError::Corrupt("offset"))?;
-            let mut out = Vec::with_capacity(skip.saturating_add(n));
-            let mut prev: [u8; BLOCK] = if first == 0 { self.iv } else { [0; BLOCK] };
-            let mut chunks = ct.as_chunks::<BLOCK>().0.iter();
-            if first != 0 {
-                prev = *chunks.next().ok_or(ReadError::Corrupt("ciphertext ends early"))?;
-            }
-            for c in chunks {
-                let mut b = *c;
-                self.cipher.decrypt(&mut b);
-                for (x, p) in b.iter_mut().zip(prev.iter()) {
-                    *x ^= *p;
-                }
-                out.extend_from_slice(&b);
-                prev = *c;
-            }
-            let plain = out.get(skip..skip.saturating_add(n)).ok_or(ReadError::Corrupt("range"))?;
+            let (iv, blocks) = if first == 0 {
+                (self.iv, ct.as_mut_slice())
+            } else {
+                let (iv, rest) = ct.split_first_chunk_mut().ok_or(ReadError::Corrupt("ciphertext ends early"))?;
+                (*iv, rest)
+            };
+            let plain = self
+                .key
+                .decrypt(blocks, DecryptionContext::Iv128(FixedLength::from(iv)))
+                .map_err(|_| ReadError::Corrupt("ciphertext"))?;
+            let plain = plain.get(skip..skip.saturating_add(n)).ok_or(ReadError::Corrupt("range"))?;
             buf.get_mut(..n).ok_or(ReadError::Corrupt("range"))?.copy_from_slice(plain);
             Ok(n)
         })
@@ -123,10 +103,9 @@ impl ReadAt for CbcRead {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 mod tests {
-    use cipher::BlockCipherEncrypt;
-
     use super::*;
     use crate::vfs::read::MemFile;
+    use crate::vfs::testkit::cbc_encrypt;
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
@@ -214,23 +193,10 @@ mod tests {
     }
 
     #[test]
-    fn random_data_round_trips_through_an_encrypt_written_here_for_the_test() {
-        // Encrypt with the same crate (CBC by hand) and read it back at odd offsets.
+    fn random_data_reads_back_at_odd_offsets() {
         let key = [7u8; 32];
         let plain: Vec<u8> = (0..4096u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
-        let enc = Aes256::new_from_slice(&key).unwrap();
-        let mut prev = iv();
-        let mut ct = Vec::new();
-        for chunk in plain.chunks(16) {
-            let mut b = [0u8; 16];
-            for i in 0..16 {
-                b[i] = chunk[i] ^ prev[i];
-            }
-            let mut blk = aes::Block::from(b);
-            enc.encrypt_block(&mut blk);
-            prev.copy_from_slice(blk.as_slice());
-            ct.extend_from_slice(blk.as_slice());
-        }
+        let ct = cbc_encrypt(&key, iv(), &plain);
         let c = CbcRead::new(Arc::new(MemFile(ct)), &key, iv(), 4096).unwrap();
         for (off, n) in [(0u64, 4096usize), (1, 4095), (17, 100), (4000, 96), (2047, 3), (16, 16)] {
             assert_eq!(read(&c, off, n), plain[off as usize..off as usize + n], "{off} {n}");
