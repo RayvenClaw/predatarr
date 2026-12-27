@@ -11,6 +11,7 @@
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> ·
   <a href="docs/README.md">Documentation</a> ·
+  <a href="https://github.com/RayvenClaw/predatarr/wiki">Wiki</a> ·
   <a href="docs/configuration.md">Configuration</a> ·
   <a href="docs/troubleshooting.md">Troubleshooting</a> ·
   <a href="CHANGELOG.md">Changelog</a>
