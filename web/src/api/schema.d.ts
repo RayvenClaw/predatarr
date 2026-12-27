@@ -5302,6 +5302,8 @@ export interface components {
             max_concurrent: number;
             /** Format: int64 */
             min_interval_ms: number;
+            /** @description What MULTi in a release name means there. Absent (older backups) keeps what is set here. */
+            multi_languages?: string[] | null;
             /** @description Restore matches an existing indexer by this name (case-insensitive). */
             name: string;
             /** Format: int64 */
@@ -7874,6 +7876,12 @@ export interface components {
              * @description Least milliseconds between two upstream calls (0–60000).
              */
             min_interval_ms?: number;
+            /**
+             * @description What MULTi in a release name means on this indexer: up to 8 language codes, `$original` for the
+             *     title's own and at least one other. Sonarr and Radarr are told so for each such release. Omit to
+             *     keep the stored list; empty says nothing.
+             */
+            multi_languages?: string[] | null;
             name: string;
             /**
              * Format: int64
@@ -8027,6 +8035,11 @@ export interface components {
              * @description Least time between two upstream calls.
              */
             min_interval_ms: number;
+            /**
+             * @description What MULTi in a release name means on this indexer: language codes, `$original` for the title's
+             *     own. Empty when not set.
+             */
+            multi_languages: string[];
             name: string;
             /** Format: int64 */
             priority: number;

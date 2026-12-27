@@ -2,6 +2,7 @@
 //! (docs/specs/indexer-proxy.md §5). Not part of the JSON API: its own credential (a per-instance
 //! proxy key, or the unguessable download token), XML errors, never a session or predatarr API key.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Mutex;
 
@@ -13,6 +14,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
+use crate::arr::ArrKind;
 use crate::db::indexers::{self as db, ArrRequestAdd, IndexerRow, LinkRow, ReleaseAdd, RequestAdd};
 use crate::dub::WHOLE_TITLE;
 use crate::filter::language::Unsure;
@@ -28,7 +30,8 @@ use crate::indexers::sync;
 use crate::indexers::upstream::{self, Caller, Identity, MAGNET_TYPE, NZB_RULES, TORRENT_RULES};
 use crate::indexers::xml::{self, Page};
 use crate::indexers::{Origin, ProxyError};
-use crate::indexers::{audio, combine, complete, elsewhere};
+use crate::indexers::{audio, combine, complete, elsewhere, multi};
+use crate::rules::LangRef;
 use crate::settings::FilterMode;
 use crate::titles::belongs::{Belongs, ItemNames, is_bonus_disc};
 use crate::titles::film::{self, Wanted};
@@ -676,6 +679,69 @@ impl Ctx<'_> {
         }
     }
 
+    /// Tell the *arr which languages the page's MULTi releases hold, as set on the indexer (spec §5.13).
+    /// `item` is the title index's item of an id search. Runs on what is left to send, before the filter,
+    /// which judges by the same languages the *arr will read.
+    async fn say_multi(
+        &self,
+        ix: &IndexerRow,
+        torrent: bool,
+        item: Option<u32>,
+        page: &mut Page,
+        entries: &mut [(String, ReleaseAdd)],
+    ) {
+        let setting = multi::parse(&ix.multi_languages_json);
+        if setting.is_empty() || !page.releases.iter().any(|r| crate::filter::language::has_multi(&r.title)) {
+            return;
+        }
+        let kind = match crate::db::library::get_instance(&self.st.db, self.instance_id).await {
+            Ok(i) => i.and_then(|i| ArrKind::parse(&i.kind)),
+            Err(e) => {
+                tracing::warn!(error = %e, "reading the instance failed; MULTi releases go on as they came");
+                None
+            }
+        };
+        let Some(kind) = kind else { return };
+        let mut sc = Scratch::default();
+        let known = self.titles.instances.contains_key(&self.instance_id);
+        // The library title of each release concerned: the searched one, else the one its name is.
+        let media: Vec<Option<Option<i64>>> = page
+            .releases
+            .iter()
+            .map(|r| {
+                multi::applies(kind, torrent, r).then(|| match &self.expected {
+                    Some(e) => Some(e.media_id),
+                    None if known => {
+                        match self.titles.index.find(self.instance_id, &r.title, TitleCtx { searched: item }, &mut sc) {
+                            TitleVerdict::Own { item } => Some(self.titles.index.item(item).media_id),
+                            _ => None,
+                        }
+                    }
+                    None => None,
+                })
+            })
+            .collect();
+        let ids: Vec<i64> = media.iter().flatten().flatten().copied().collect();
+        let originals = if setting.contains(&LangRef::Original) && !ids.is_empty() {
+            crate::db::titles::original_languages(&self.st.db, self.instance_id, &ids)
+                .await
+                .inspect_err(|e| tracing::warn!(error = %e, "reading original languages failed"))
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+        // The entries still to be sent are the page's releases, in its order.
+        let left = entries.iter_mut().filter(|(_, e)| e.decision == "sent");
+        for ((r, media), (_, entry)) in page.releases.iter_mut().zip(media).zip(left) {
+            let Some(media) = media else { continue };
+            let original = media.and_then(|id| originals.get(&id)).map(String::as_str);
+            if let Some(langs) = multi::languages(kind, &setting, &r.title, original) {
+                multi::write(r, &langs);
+                entry.note = Some("multi_languages");
+            }
+        }
+    }
+
     fn base(&self, indexer_id: i64) -> String {
         format!("{}/torznab/{}/{indexer_id}", self.origin, self.instance_id)
     }
@@ -800,6 +866,7 @@ impl Ctx<'_> {
                 drop_known(known, rule, &mut page, &mut releases);
             }
         }
+        self.say_multi(ix, torrent, item, &mut page, &mut releases).await;
         if let Some(f) = &self.filter {
             // The library item a release names, for the facts that need it (release-filter §6.5):
             // only a release that carries the *arr's own title of exactly one item.

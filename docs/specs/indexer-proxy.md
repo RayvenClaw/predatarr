@@ -556,6 +556,41 @@ which case it was:
   wait out the days. There is no switch: the name is the only thing left out, and each drop is in
   the request detail. Client keys (§5.11) and the manual search are not touched.
 
+### 5.13 What MULTi means on an indexer **[built 2026-12-26]**
+
+`Name.2020.MULTi.1080p` holds several languages and does not say which. On a French indexer it is the
+original and French, elsewhere anything. Both *arr read such a name as the title's original language alone
+(P21 in [release-filter.md](release-filter.md) §13), so it scores in no language format, a release check calls it no
+fix, and a release that has the wanted language is passed over. The *arr have a setting for it, *Multi
+Languages*, but it belongs to one of their indexer entries, and all of predatarr's indexers of a protocol
+share one (§5.6): set there it would speak for the international indexers too.
+
+So it is set per indexer in predatarr: `indexer.multi_languages_json`, up to 8 language codes, with
+`$original` for the title's own language. Empty by default. The proxy then gives each MULTi release one
+`language` attribute per language, by the *arr's names. Both believe those before the name, in a search and
+in RSS, over Newznab and Torznab, in every version probed (P21). The name itself is not changed.
+
+A release goes on as it came when
+
+- its name has no `[_. ]multi[_. ]`, the *arr's own rule for these names;
+- the feed names a language the *arr knows: the indexer knows its release better;
+- the name names a language outside the setting (`MULTi.GERMAN` on a French indexer);
+- `$original` is set and the title's original language is not known. The *arr drop an attribute `Original` (P21),
+  and `French` alone would deny the original track. A search by id knows its title. A release of a feed or a
+  text search is looked up by its name, which needs the instance's language titles;
+- this *arr knows none of the languages set.
+
+`$original` alone is refused as a setting: that is what the *arr assume anyway.
+
+The attributes are written before the release filter and the dub check read the page, so both judge by
+what the *arr will read. They are not cached: a change counts from the next request. The request detail (§8.6)
+notes `multi_languages` on such a release. Client keys (§5.11) and the manual search get the feed as it is.
+
+**Rejected:** setting the entry's `multiLanguages` in index sync to the wanted languages
+(arr-language-formats §12 D2), as it speaks for every indexer behind the entry; and writing the language into the
+name (Prowlarr's "replace MULTi by another language"), as the name goes on to the download client and the
+file. Code: `src/indexers/multi.rs`; tests: there and `tests/indexer_multi.rs`.
+
 ## 6. Index sync
 
 ### 6.1 Levels (per instance)
