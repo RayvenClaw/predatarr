@@ -15,7 +15,7 @@ these copies. Back up `PREDATARR_SECRET_KEY` (your `.env`) as well, and keep it 
 ## Scheduled snapshots
 
 Settings, Data and backups, Scheduled snapshots. On by default: every night at 03:17 UTC, the newest seven kept.
-Set the time (a cron expression in a fixed UTC offset), the count and an age limit; *Take a snapshot now*
+Set the time (a cron expression), your time zone, the count and an age limit; *Take a snapshot now*
 writes one at once. A run missed while predatarr was down happens once at the next start. A snapshot is
 written under a hidden name, synced and then renamed, so a file with a snapshot's name is complete.
 The newest one is never rotated away. A failed snapshot is shown on the Dashboard and in Settings,
@@ -100,6 +100,6 @@ curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:9797/api/v1/back
 | `GET /api/v1/backup/config` | The configuration as JSON, without any secret, so it is safe to keep in git |
 | `POST /api/v1/backup/config[?dry_run=true]` | Applies such a file, up to 4 MiB. Instances missing here are listed in `instances_skipped`; with `secrets` (`instance_keys`, `indexer_keys`, `usenet_passwords`, each by name) they are created. The dry run lists what lacks one in `secrets_needed`. |
 | `GET /api/v1/backup/database` | A database snapshot, without sessions, API keys and the indexer cache |
-| `GET, PUT /api/v1/backup/schedule` | The snapshot schedule (`enabled`, `cron`, `utc_offset`, `keep_count`, `keep_days`), the next and last run, and the stored snapshots |
+| `GET, PUT /api/v1/backup/schedule` | The snapshot schedule (`enabled`, `cron`, `time_zone`, `utc_offset`, `keep_count`, `keep_days`), the next and last run, and the stored snapshots |
 | `POST /api/v1/backup/snapshots` | Writes a stored snapshot now, in the background (409 while one is written) |
 | `GET, DELETE /api/v1/backup/snapshots/{name}` | Downloads or deletes a stored snapshot |

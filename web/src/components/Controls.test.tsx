@@ -142,6 +142,16 @@ describe("Combobox", () => {
     expect(screen.getByRole("status").textContent).toBe("en");
   });
 
+  it("opens at the picked entry on a click, with the whole list", () => {
+    render(<Host start="fr" />);
+    const box = screen.getByRole("combobox");
+    expect(screen.queryAllByRole("option", { hidden: true })).toHaveLength(0);
+    fireEvent.click(box);
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(3);
+    expect(box.getAttribute("aria-activedescendant")).toBe(options[2]?.id);
+  });
+
   it("puts the chosen name back when left with a half-typed search, and says when nothing matches", () => {
     render(<Host start="fr" />);
     const box = screen.getByRole("combobox") as HTMLInputElement;

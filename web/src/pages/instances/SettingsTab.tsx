@@ -4,6 +4,7 @@ import { api, unwrap } from "../../api/client";
 import { keys, useTitleLanguages, type Instance } from "../../api/queries";
 import { SectionNav } from "../../components/SectionNav";
 import { LanguagePicker } from "../../components/LanguagePicker";
+import { TimeZoneInput } from "../../components/TimeZoneInput";
 import {
   Button,
   Checkbox,
@@ -211,11 +212,10 @@ function ClockInput({
   );
 }
 
-/** UTC offset as text, with a shortcut for this browser's zone. */
+/** UTC offset as text, kept as typed until it parses. */
 function OffsetInput({
   minutes,
   onChange,
-  disabled,
   ...controlProps
 }: {
   minutes: number;
@@ -224,32 +224,17 @@ function OffsetInput({
 } & FieldControlProps) {
   const [text, setText] = useState(offsetText(minutes));
   return (
-    <div className={s.zone}>
-      <input
-        {...controlProps}
-        className={ui.input}
-        type="text"
-        inputMode="text"
-        autoComplete="off"
-        disabled={disabled}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          onChange(parseOffset(e.target.value));
-        }}
-      />
-      <Button
-        disabled={disabled}
-        onClick={() => {
-          // getTimezoneOffset is minutes *behind* UTC.
-          const here = -new Date().getTimezoneOffset();
-          setText(offsetText(here));
-          onChange(here);
-        }}
-      >
-        Use this browser's time zone
-      </Button>
-    </div>
+    <input
+      {...controlProps}
+      className={ui.input}
+      type="text"
+      autoComplete="off"
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        onChange(parseOffset(e.target.value));
+      }}
+    />
   );
 }
 
@@ -321,6 +306,20 @@ function SettingControl({
             {...p}
             disabled={disabled}
             minutes={typeof value === "number" ? value : NaN}
+            onChange={onChange}
+          />
+        )}
+      </Field>
+    );
+  }
+  if (spec.kind === "zone") {
+    return (
+      <Field label={spec.label} hint={spec.hint} error={error}>
+        {(p) => (
+          <TimeZoneInput
+            {...p}
+            disabled={disabled}
+            value={typeof value === "string" ? value : ""}
             onChange={onChange}
           />
         )}

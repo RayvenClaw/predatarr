@@ -26525,10 +26525,15 @@
             "default": 1080,
             "minimum": 0
           },
+          "window_time_zone": {
+            "type": "string",
+            "description": "The time zone the window is in, as an IANA name (`Europe/Berlin`); it follows daylight\nsaving time. Empty: `window_utc_offset` counts instead.",
+            "default": ""
+          },
           "window_utc_offset": {
             "type": "integer",
             "format": "int32",
-            "description": "Local time as an offset from UTC in minutes (-720 – 840). Fixed: it does\nnot follow daylight saving time.",
+            "description": "Local time as a fixed offset from UTC in minutes (-720 – 840), used without a\n`window_time_zone`. It does not follow daylight saving time.",
             "default": 0
           }
         },
@@ -34254,10 +34259,15 @@
             "description": "Delete snapshots older than this many days (1–3650); `null` sets no age. The newest\nsnapshot is always kept.",
             "default": null
           },
+          "time_zone": {
+            "type": "string",
+            "description": "The time zone `cron` is in, as an IANA name (`Europe/Berlin`); it follows daylight saving\ntime. Empty: `utc_offset` counts instead.",
+            "default": ""
+          },
           "utc_offset": {
             "type": "integer",
             "format": "int32",
-            "description": "Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00. A fixed offset:\ndaylight saving time needs a change by hand.",
+            "description": "Local time as minutes from UTC (-720 – 840), e.g. 120 for UTC+02:00, used without a\n`time_zone`. A fixed offset: it does not follow daylight saving time.",
             "default": 0
           }
         },

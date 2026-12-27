@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, baseUrl, unwrap, type Schemas } from "../../api/client";
+import { TimeZoneInput } from "../../components/TimeZoneInput";
 import {
   Alert,
   Button,
@@ -46,6 +47,7 @@ export const PRESETS: { cron: string; label: string }[] = [
 type Draft = {
   enabled: boolean;
   cron: string;
+  zone: string;
   offset: string;
   keepCount: string;
   keepDays: string;
@@ -55,6 +57,7 @@ function toDraft(x: Schedule): Draft {
   return {
     enabled: x.enabled,
     cron: x.cron,
+    zone: x.time_zone,
     offset: offsetText(x.utc_offset),
     keepCount: x.keep_count == null ? "" : String(x.keep_count),
     keepDays: x.keep_days == null ? "" : String(x.keep_days),
@@ -92,15 +95,11 @@ function toSchedule(d: Draft): Schedule {
   return {
     enabled: d.enabled,
     cron: d.cron.trim(),
+    time_zone: d.zone,
     utc_offset: parseOffset(d.offset),
     keep_count: n(d.keepCount),
     keep_days: n(d.keepDays),
   };
-}
-
-/** The browser's own offset from UTC now, in minutes east. */
-function browserOffset(): number {
-  return -new Date().getTimezoneOffset();
 }
 
 function ScheduleForm({ current }: { current: Schedule }) {
@@ -124,7 +123,6 @@ function ScheduleForm({ current }: { current: Schedule }) {
     setTouched(true);
     if (Object.keys(errors).length === 0) save.mutate();
   }
-  const here = offsetText(browserOffset());
   return (
     <form className={s.schedule} onSubmit={submit} noValidate aria-label="Snapshot schedule">
       <Checkbox
@@ -135,7 +133,7 @@ function ScheduleForm({ current }: { current: Schedule }) {
       <div className={s.scheduleFields}>
         <Field
           label="When (cron)"
-          hint="minute hour day month weekday, at the offset beside this; @daily and @weekly work too. At most once an hour."
+          hint="minute hour day month weekday, in your time zone; @daily and @weekly work too. At most once an hour."
           error={touched ? errors.cron : undefined}
         >
           {(p) => (
@@ -152,26 +150,37 @@ function ScheduleForm({ current }: { current: Schedule }) {
           )}
         </Field>
         <Field
-          label="UTC offset"
-          hint={
-            here === draft.offset.trim()
-              ? "UTC±HH:MM. Daylight saving time needs a change by hand."
-              : `UTC±HH:MM. This browser is at ${here}.`
-          }
-          error={touched ? errors.offset : undefined}
+          label="Time zone"
+          hint="Type a city or region. The schedule follows its daylight saving time."
         >
           {(p) => (
-            <input
+            <TimeZoneInput
               {...p}
-              className={ui.input}
-              spellCheck={false}
-              autoCapitalize="none"
-              autoComplete="off"
-              value={draft.offset}
-              onChange={(e) => edit({ offset: e.target.value })}
+              value={draft.zone}
+              // The offset goes out of sight: a half-typed one must not hold the save back.
+              onChange={(zone) => edit({ zone, offset: offsetText(current.utc_offset) })}
             />
           )}
         </Field>
+        {draft.zone === "" && (
+          <Field
+            label="Fixed UTC offset"
+            hint="UTC±HH:MM, the same all year."
+            error={touched ? errors.offset : undefined}
+          >
+            {(p) => (
+              <input
+                {...p}
+                className={ui.input}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoComplete="off"
+                value={draft.offset}
+                onChange={(e) => edit({ offset: e.target.value })}
+              />
+            )}
+          </Field>
+        )}
         <Field
           label="Keep at most (snapshots)"
           hint="Empty: no limit by count."

@@ -1,9 +1,10 @@
 //! Five-field cron expressions (`minute hour day-of-month month day-of-week`) for the snapshot
-//! schedule, in a fixed offset from UTC like the quiet hours (the container has no time zone
-//! database). Fields take `*`, numbers, `a-b` ranges, `/step`s and comma lists; months and
+//! schedule, in local time like the quiet hours (`time_zone.rs`). Fields take `*`, numbers, `a-b` ranges, `/step`s and comma lists; months and
 //! weekdays also take their English three-letter names, and weekday 7 is Sunday like 0. When both
 //! day fields are restricted, a day matching either one runs (as in every cron). `@yearly`,
 //! `@monthly`, `@weekly`, `@daily` / `@midnight` and `@hourly` stand for their usual expressions.
+
+use crate::time_zone::Zone;
 
 const DAY: i64 = 86_400;
 /// A pattern that matches no day within this many days never matches (Feb 30, or Feb 29 on a
@@ -65,7 +66,7 @@ impl Cron {
             days_any: day == "*",
             weekdays_any: weekday == "*",
         };
-        if cron.next_after(0, 0).is_none() {
+        if cron.next_after(0, Zone::fixed(0)).is_none() {
             return Err("This schedule never runs.");
         }
         Ok(cron)
@@ -84,12 +85,12 @@ impl Cron {
         }
     }
 
-    /// The first run strictly after `after` (Unix seconds), with local time `offset` minutes from
-    /// UTC; `None` if there is none in the next 29 years.
-    pub fn next_after(&self, after: i64, offset: i32) -> Option<i64> {
-        let shift = i64::from(offset) * 60;
+    /// The first run strictly after `after` (Unix seconds), in the local time of `zone`; `None` if
+    /// there is none in the next 29 years. Where the clocks go back, a time that comes twice runs
+    /// once; where they skip it, it still runs ([`Zone::at`]).
+    pub fn next_after(&self, after: i64, zone: Zone) -> Option<i64> {
         // The first whole local minute after `after`.
-        let from = (after + shift).div_euclid(60) * 60 + 60;
+        let from = zone.local(after).div_euclid(60) * 60 + 60;
         let first_day = from.div_euclid(DAY);
         for day in first_day..first_day + SEARCH_DAYS {
             if !self.day_matches(day) {
@@ -99,7 +100,11 @@ impl Cron {
             for minute_of_day in start..24 * 60 {
                 let (h, m) = (minute_of_day / 60, minute_of_day % 60);
                 if self.hours & (1 << h) != 0 && self.minutes & (1 << m) != 0 {
-                    return Some(day * DAY + minute_of_day * 60 - shift);
+                    let at = zone.at(day * DAY + minute_of_day * 60);
+                    // In the hour that comes twice, the first pass may be over.
+                    if at > after {
+                        return Some(at);
+                    }
                 }
             }
         }
@@ -154,7 +159,7 @@ mod tests {
     const M: i64 = 60;
 
     fn next(expr: &str, after: i64, offset: i32) -> i64 {
-        Cron::parse(expr).unwrap().next_after(after, offset).unwrap()
+        Cron::parse(expr).unwrap().next_after(after, Zone::fixed(offset)).unwrap()
     }
 
     #[test]
@@ -181,6 +186,33 @@ mod tests {
         assert_eq!(next("0 3 * * *", THU, -300), THU + 8 * H);
         // Late in the UTC day it is already tomorrow at UTC+14.
         assert_eq!(next("0 9 * * *", THU + 20 * H, 840), THU + 24 * H + 9 * H - 14 * H + 24 * H);
+    }
+
+    #[test]
+    fn a_time_zone_keeps_the_hour_across_clock_changes_and_never_runs_twice() {
+        let at = |s: &str| crate::date::parse_rfc3339(s).unwrap();
+        let berlin = Zone::named("Europe/Berlin").unwrap();
+        let runs = |expr: &str, from: &str| {
+            let cron = Cron::parse(expr).unwrap();
+            let first = cron.next_after(at(from), berlin).unwrap();
+            [first, cron.next_after(first, berlin).unwrap()]
+        };
+        // 03:17 is 02:17 UTC in winter and 01:17 UTC in summer.
+        assert_eq!(
+            runs("17 3 * * *", "2027-03-27T00:00:00Z"),
+            [at("2027-03-27T02:17:00Z"), at("2027-03-28T01:17:00Z")]
+        );
+        // 02:30 is skipped that night (03:30 instead) and comes twice in autumn.
+        assert_eq!(
+            runs("30 2 * * *", "2027-03-28T00:00:00Z"),
+            [at("2027-03-28T01:30:00Z"), at("2027-03-29T00:30:00Z")]
+        );
+        assert_eq!(
+            runs("30 2 * * *", "2027-10-31T00:00:00Z"),
+            [at("2027-10-31T00:30:00Z"), at("2027-11-01T01:30:00Z")]
+        );
+        // Asked in the second pass, before 02:30 comes again: tomorrow.
+        assert_eq!(runs("30 2 * * *", "2027-10-31T01:10:00Z")[0], at("2027-11-01T01:30:00Z"));
     }
 
     #[test]

@@ -546,7 +546,7 @@ async fn the_snapshot_schedule_is_validated_and_saved() {
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(
         r.body["settings"],
-        json!({ "enabled": true, "cron": "17 3 * * *", "utc_offset": 0, "keep_count": 7, "keep_days": null })
+        json!({ "enabled": true, "cron": "17 3 * * *", "time_zone": "", "utc_offset": 0, "keep_count": 7, "keep_days": null })
     );
     assert_eq!(r.body["snapshots"], json!([]));
     assert!(r.body["dir"].as_str().unwrap().ends_with("/backups"));
@@ -559,6 +559,7 @@ async fn the_snapshot_schedule_is_validated_and_saved() {
         json!({ "cron": "0 3 30 2 *" }),
         json!({ "cron": "0 3 * *" }),
         json!({ "utc_offset": 900 }),
+        json!({ "time_zone": "Europe/Nowhere" }),
         json!({ "keep_count": 0 }),
         json!({ "keep_days": 5000 }),
         json!({ "keep_count": null, "keep_days": null }),
@@ -570,14 +571,13 @@ async fn the_snapshot_schedule_is_validated_and_saved() {
     }
     assert_eq!(c.get("/api/v1/backup/schedule").await.body["settings"]["cron"], "17 3 * * *");
 
-    // Sundays 04:30 at UTC+02:00, kept for 30 days.
-    let weekly =
-        json!({ "enabled": true, "cron": " 30 4 * * sun ", "utc_offset": 120, "keep_count": null, "keep_days": 30 });
+    // Sundays 04:30 in India (UTC+05:30; the zone goes before the offset), kept for 30 days.
+    let weekly = json!({ "enabled": true, "cron": " 30 4 * * sun ", "time_zone": "Asia/Kolkata", "utc_offset": 120, "keep_count": null, "keep_days": 30 });
     let r = c.send(Method::PUT, "/api/v1/backup/schedule", weekly).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.raw);
     assert_eq!(r.body["settings"]["cron"], "30 4 * * sun");
     let next = r.body["next_run_at"].as_i64().unwrap();
-    let local = next + 7200;
+    let local = next + 19_800;
     assert_eq!((local.div_euclid(86_400) + 4).rem_euclid(7), 0, "a Sunday");
     assert_eq!((local.rem_euclid(86_400) / 3600, local.rem_euclid(3600) / 60), (4, 30));
     assert!(next > now && next <= now + 7 * 86_400);

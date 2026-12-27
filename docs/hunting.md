@@ -48,8 +48,8 @@ only makes the next wait longer. **Hunt now** on a finding goes out at once, wha
 Per instance (**Settings → Hunting → Schedule**) the hunt can be limited to a window, or kept out of one:
 only between 01:00 and 07:00, or never between 18:00 and 23:00 on weekdays. Outside the window predatarr
 still syncs, follows running searches and looks after the download queue, but sends no new searches or
-rescans. A hunt you start yourself still goes out, under the usual limits. The time zone is a fixed offset
-from UTC and does not follow daylight saving time.
+rescans. A hunt you start yourself still goes out, under the usual limits. Pick your time zone by
+city, and the window keeps its hours when the clocks change. Without one it goes by a fixed offset from UTC.
 
 ## Is a fix out there?
 

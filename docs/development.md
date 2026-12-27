@@ -25,6 +25,7 @@ Everything runs in containers. The host needs only Docker with Compose.
 | All web checks | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run lint && pnpm test && pnpm run budget'` |
 | One web test folder | `docker compose run --rm web pnpm exec vitest run src/pages/settings` |
 | Build the interface | `docker compose run --rm web sh -c 'pnpm install --frozen-lockfile && pnpm run build'` |
+| Write the time zones again | `cargo run -q --example gen_time_zones > /tmp/zones && mv /tmp/zones src/time_zones.txt`, on a Debian or Ubuntu with the newest `tzdata` |
 | Write the API types again | `docker compose run --rm dev cargo run -q --example gen_types`, after `web/src/api/openapi.json` changed (a test fails when they differ) |
 | Build the image | `docker build -t predatarr:local .` |
 

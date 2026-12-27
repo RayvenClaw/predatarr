@@ -1407,7 +1407,7 @@ describe("settings spec", () => {
     expect(rangeError(spec("loop_imports"), 21)).toBe("Use 0 – 20.");
     expect(rangeError(spec("loop_retry_after"), 366 * 86_400)).toBe("Use 0 – 365 days.");
     // 64 fields plus the title languages (the features' master switches have no field of their own).
-    expect(all).toHaveLength(94);
+    expect(all).toHaveLength(95);
     expect(rangeError(spec("cooldown_max"), 86_399)).not.toBeNull();
     expect(rangeError(spec("cooldown_max"), 60 * 86_400)).toBeNull();
     expect(rangeError(spec("titles_languages"), [])).toBe("Pick at least one language.");
@@ -1518,7 +1518,14 @@ describe("schedule settings", () => {
     });
     fireEvent.change(screen.getByLabelText("Window starts"), { target: { value: "19:00" } });
     fireEvent.click(within(screen.getByRole("group", { name: "Days" })).getByLabelText("Sun"));
-    fireEvent.change(screen.getByLabelText("Your time zone"), { target: { value: "+02:00" } });
+    // Without a time zone the fixed offset counts; with one it is out of play.
+    fireEvent.change(screen.getByLabelText("Fixed UTC offset"), { target: { value: "+02:00" } });
+    const zone = screen.getByLabelText("Your time zone") as HTMLInputElement;
+    expect(zone.value).toBe("Fixed UTC offset");
+    fireEvent.change(zone, { target: { value: "new y" } });
+    fireEvent.mouseDown(screen.getByRole("option", { name: "America/New York" }));
+    expect(zone.value).toBe("America/New York");
+    expect(screen.getByLabelText("Fixed UTC offset")).toHaveProperty("disabled", true);
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(body).toBeTruthy());
     expect(body).toEqual({
@@ -1526,6 +1533,7 @@ describe("schedule settings", () => {
         window_mode: "never_within",
         window_start: 1140,
         window_days: 63,
+        window_time_zone: "America/New_York",
         window_utc_offset: 120,
       },
     });

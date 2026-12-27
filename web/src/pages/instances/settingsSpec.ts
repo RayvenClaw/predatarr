@@ -55,6 +55,14 @@ export type Spec = (
       hint: string;
       activeWhen?: ActiveWhen;
     }
+  /** An IANA time zone name; empty for a fixed offset. */
+  | {
+      key: SettingKey;
+      kind: "zone";
+      label: string;
+      hint: string;
+      activeWhen?: ActiveWhen;
+    }
   /** Minutes east of UTC. */
   | {
       key: SettingKey;
@@ -511,7 +519,7 @@ export const SETTING_GROUPS: {
     section: "hunting",
     title: "Schedule",
     description:
-      "Keep hunting out of busy hours, or restrict it to a night window. Outside the window predatarr still syncs and tracks searches that are running, but sends no new automatic searches or rescans; a hunt you start yourself still goes out (the search caps apply). The offset is fixed and does not follow daylight saving time.",
+      "Keep hunting out of busy hours, or restrict it to a night window. Outside the window predatarr still syncs and tracks searches that are running, but sends no new automatic searches or rescans; a hunt you start yourself still goes out (the search caps apply).",
     specs: [
       {
         key: "window_mode",
@@ -546,11 +554,18 @@ export const SETTING_GROUPS: {
         activeWhen: windowUsed,
       },
       {
+        key: "window_time_zone",
+        kind: "zone",
+        label: "Your time zone",
+        hint: "Type a city or region. The window follows its daylight saving time.",
+        activeWhen: windowUsed,
+      },
+      {
         key: "window_utc_offset",
         kind: "offset",
-        label: "Your time zone",
-        hint: "UTC±HH:MM, e.g. +02:00 or -05:00",
-        activeWhen: windowUsed,
+        label: "Fixed UTC offset",
+        hint: "Used without a time zone, e.g. +02:00 or -05:00. The same all year.",
+        activeWhen: (s) => windowUsed(s) && s.window_time_zone === "",
       },
     ],
   },
@@ -1069,7 +1084,7 @@ export function unitSeconds(unit: Unit): number {
 
 /** An error message, or null when `value` is inside the spec's range. */
 export function rangeError(spec: Spec, value: unknown): string | null {
-  if (spec.kind === "bool" || spec.kind === "enum") return null;
+  if (spec.kind === "bool" || spec.kind === "enum" || spec.kind === "zone") return null;
   if (spec.kind === "languages")
     return Array.isArray(value) && value.length > 0 ? null : "Pick at least one language.";
   if (typeof value !== "number" || !Number.isFinite(value)) {
