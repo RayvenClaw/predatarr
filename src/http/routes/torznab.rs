@@ -279,6 +279,8 @@ struct Heard {
     judged: Vec<Judged>,
     /// A release of the searched scope whose languages could be told: the search works.
     worked: bool,
+    /// The library's seasons the search was for, once it worked.
+    searched: Vec<i64>,
     /// A release of the searched scope may hold any language.
     unsure: bool,
     /// Not every page was read, or a link leaves language titles out.
@@ -310,8 +312,9 @@ const FRESH_EPISODES_MAX: usize = 50;
 struct Expected {
     /// Its `media_title` id.
     media_id: i64,
-    /// The season searched.
+    /// The season and episode searched, by the numbers Sonarr asks for: the scene's where it has them.
     season: Option<i64>,
+    episode: Option<u32>,
     tvdb: Option<i64>,
     tmdb: Option<i64>,
     imdb: Option<i64>,
@@ -350,7 +353,8 @@ impl Expected {
             MediaKind::Series => None,
         };
         let season = query.season.as_deref().and_then(|s| s.parse::<i64>().ok()).filter(|s| *s >= 0);
-        (!names.is_empty()).then_some(Self { media_id, season, tvdb, tmdb, imdb, names, film })
+        let episode = query.ep.as_deref().and_then(|e| e.parse::<u32>().ok());
+        (!names.is_empty()).then_some(Self { media_id, season, episode, tvdb, tmdb, imdb, names, film })
     }
 
     /// Why `r` is not the searched item (spec §5.7), as the request log's rule. For a movie its
@@ -578,14 +582,25 @@ impl Ctx<'_> {
             let Some(media) = media else { continue };
             let Some(reading) = f.dub_reading(media, indexer_id, torrent, &r.title, &r.attrs) else { continue };
             let searched = self.expected.as_ref().and_then(|e| e.season);
-            let season = reading.season.or(searched).unwrap_or(WHOLE_TITLE);
-            if season != WHOLE_TITLE && !f.has_season(media, season) {
+            let asked = self.expected.as_ref().and_then(|e| e.episode);
+            // Release and search both name the scene's season where the series has one; what is noted
+            // is the library's.
+            let named = reading.season.or(searched);
+            let seasons = match (reading.season, searched) {
+                (Some(s), _) => f.seen_seasons(media, s, &reading.episodes),
+                (None, Some(s)) => f.seen_seasons(media, s, asked.as_slice()),
+                (None, None) => vec![WHOLE_TITLE],
+            };
+            if seasons.is_empty() {
                 continue;
             }
-            let in_scope = self.expected.is_some() && (searched.is_none() || searched == Some(season));
+            let in_scope = self.expected.is_some() && (searched.is_none() || searched == named);
             match reading.langs {
                 Ok(langs) => {
-                    heard.worked |= in_scope;
+                    if in_scope && !heard.worked {
+                        heard.worked = true;
+                        heard.searched = searched.map_or(vec![WHOLE_TITLE], |s| f.searched_seasons(media, s, asked));
+                    }
                     // Whether the *arr could take it at all (§4.1): a dub its own profile refuses
                     // is no upgrade either.
                     if !langs.is_empty()
@@ -593,9 +608,15 @@ impl Ctx<'_> {
                             f.dub_refusal(media, indexer_id, torrent, (&r.title, r.size), &r.attrs)
                     {
                         let rule = rule.map(crate::filter::judge::Rule::as_str);
-                        heard.judged.extend(langs.iter().map(|&l| (media, season, l, profile, rule, r.title.clone())));
+                        for &season in &seasons {
+                            heard
+                                .judged
+                                .extend(langs.iter().map(|&l| (media, season, l, profile, rule, r.title.clone())));
+                        }
                     }
-                    heard.seen.extend(langs.into_iter().map(|l| (media, season, l, r.title.clone())));
+                    for &season in &seasons {
+                        heard.seen.extend(langs.iter().map(|&l| (media, season, l, r.title.clone())));
+                    }
                 }
                 // The *arr cannot place this release either.
                 Err(Some(Unsure::NoText)) => {}
@@ -618,7 +639,9 @@ impl Ctx<'_> {
         let Some(e) = &self.expected else { return };
         let expands = self.titles.instances.get(&self.instance_id).is_some_and(|i| i.expand && i.max_extra > 0);
         if heard.counts(expands) {
-            self.st.dubs.note_search(e.media_id, e.season.unwrap_or(WHOLE_TITLE), now);
+            for &season in &heard.searched {
+                self.st.dubs.note_search(e.media_id, season, now);
+            }
         }
     }
 

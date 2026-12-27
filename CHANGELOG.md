@@ -13,6 +13,17 @@ All notable changes are listed here, newest first. The format follows
   passes the release filter and counts as a fix ([docs](docs/indexers.md#what-multi-means),
   [spec §5.13](docs/specs/indexer-proxy.md)).
 
+### Fixed
+
+- For a series the scene numbers otherwise than TVDB, the check for languages nobody released took the
+  scene's season for Sonarr's. It could stop hunting a season nobody had searched, and miss a dub that came
+  out. What it learned about those series is forgotten once and learned again; your own marks stay
+  ([spec §3](docs/specs/dub-availability.md)).
+- The release filter and that check looked up the episode of such a release by the wrong number, so they were
+  often unsure of its language, or took it from another episode's title
+  ([spec §6.5](docs/specs/release-filter.md)).
+- A new release of such a series set back the waiting time of the wrong episode.
+
 ## [6.3.0] - 2026-12-26
 
 ### Added
