@@ -29,6 +29,7 @@ pub mod notify;
 pub mod offline;
 pub mod panics;
 pub mod proxy;
+pub mod qr;
 pub mod queue;
 pub mod rekey;
 pub mod remux;
