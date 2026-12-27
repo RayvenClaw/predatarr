@@ -37,14 +37,17 @@ jobs:
           persist-credentials: false
           path: source
           sparse-checkout: wiki
-      - name: Check out the wiki
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ github.repository }}.wiki
-          path: published
+      # Not actions/checkout: it cannot tell that a wiki is a SHA-256 repository, sets up a SHA-1 one, and
+      # then fails to fetch. git clone takes the format from the server.
       - name: Publish
-        working-directory: published
+        env:
+          TOKEN: ${{ github.token }}
+          WIKI: ${{ github.server_url }}/${{ github.repository }}.wiki.git
         run: |
+          # shellcheck disable=SC2016
+          git config --global credential.helper '!f() { echo username=x-access-token; echo "password=$TOKEN"; }; f'
+          git clone --quiet --depth 1 "$WIKI" published
+          cd published
           git rm -r --quiet --ignore-unmatch .
           cp -R ../source/wiki/. ./
           git add --all
