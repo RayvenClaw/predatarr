@@ -451,6 +451,8 @@ corpus (§11). Each fact is the *arr's value or *unknown*.
    answer is *unknown*; Sonarr needs the episode titles for that, so a title that names a language and
    whose episodes are not known is *unknown*. An absolute number may mean any episode: there every title
    of the series that names a language counts, provided the library has that many episodes.
+   A release's season and episode find the title by the numbers Sonarr searches by (`item.search_numbers`,
+   §3.1), the scene's where it has them; where they may mean several episodes, all their titles count.
 4. No language, or only `Unknown`: the item's original language (needs the item).
 5. `Original` in the list (German `DL`, `ORIGINAL`): replaced by the original language, or by `Unknown`
    when that is already in the list.

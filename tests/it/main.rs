@@ -137,6 +137,8 @@ mod lookup_api;
 mod media_servers;
 #[path = "../migration_0120.rs"]
 mod migration_0120;
+#[path = "../migration_0142.rs"]
+mod migration_0142;
 #[path = "../notify_api.rs"]
 mod notify_api;
 #[path = "../nzb_library_api.rs"]
