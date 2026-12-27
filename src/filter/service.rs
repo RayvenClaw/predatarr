@@ -3,7 +3,7 @@
 //! and the counters it keeps.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
@@ -111,6 +111,19 @@ impl Series {
             _ => None,
         }
     }
+
+    /// Sonarr's own seasons that `season` of a release or a search may mean, narrowed by the episodes
+    /// it names, if any. `true` where Sonarr searches one of its episodes by that season alone.
+    fn seasons(&self, season: u32, episodes: &[u32]) -> BTreeMap<u32, bool> {
+        let mut out = BTreeMap::new();
+        for own in self.episodes.keys() {
+            let asked = self.renumbered.get(own).map_or(std::slice::from_ref(own), Vec::as_slice);
+            if asked.iter().any(|(s, e)| *s == season && (episodes.is_empty() || episodes.contains(e))) {
+                *out.entry(own.0).or_default() |= asked.iter().all(|(s, _)| *s == season);
+            }
+        }
+        out
+    }
 }
 
 /// The library item a release is judged against, for the facts that need it.
@@ -136,8 +149,10 @@ impl<'a> From<&'a Series> for Item<'a> {
 
 /// What a release says about dubs (docs/specs/dub-availability.md).
 pub struct DubReading {
-    /// The season the release names, if any.
+    /// The season the release names, if any. It may be the scene's ([`Inst::seen_seasons`]).
     pub season: Option<i64>,
+    /// The episodes of that season it names; none for a season pack or absolute numbers.
+    pub episodes: Vec<u32>,
     /// Its languages, or why they cannot be told.
     pub langs: Result<Vec<crate::lang::Lang>, Option<language::Unsure>>,
 }
@@ -525,7 +540,9 @@ impl Inst {
                         s.episodes.insert((se, ep), facts(it.file_json.as_deref()));
                         s.runtimes.insert(se, ep, runtime);
                         if let Some(asked) = it.search_numbers {
-                            s.renumbered.insert((se, ep), serde_json::from_str(&asked).unwrap_or_default());
+                            let asked: Vec<(u32, u32)> = serde_json::from_str(&asked).unwrap_or_default();
+                            s.titles.renumber((se, ep), &asked);
+                            s.renumbered.insert((se, ep), asked);
                         }
                         if let Some(t) = it.episode_title {
                             s.titles.insert(se, ep, t);
@@ -707,12 +724,13 @@ impl Inst {
             },
             Needs { languages: true, ..Needs::default() },
         );
-        let season = match self.kind {
+        let named = match self.kind {
             ArrKind::Radarr => None,
-            ArrKind::Sonarr => {
-                super::facts::episodes_since(title, self.version).and_then(|e| e.named_season()).map(i64::from)
-            }
+            ArrKind::Sonarr => super::facts::episodes_since(title, self.version),
         };
+        let season = named.as_ref().and_then(|e| e.named_season()).map(i64::from);
+        // Beside a season Sonarr leaves in the name stands an absolute number.
+        let episodes = named.filter(|e| e.season.is_some()).map(|e| e.numbers).unwrap_or_default();
         let langs = match facts.languages {
             Some(mut langs) => {
                 // The *arr's parser cannot see it: it reads the original, and the name says English.
@@ -727,7 +745,7 @@ impl Inst {
             }
             None => Err(facts.languages_unknown),
         };
-        Some(DubReading { season, langs })
+        Some(DubReading { season, episodes, langs })
     }
 
     /// How the item's own quality profile judges this release, by the rules of §4: the profile,
@@ -766,15 +784,32 @@ impl Inst {
         }
     }
 
-    /// Whether the library has this season of the item: a feed cannot invent scopes.
-    pub fn has_season(&self, media_id: i64, season: i64) -> bool {
-        let Some(&at) = self.by_media.get(&media_id) else { return false };
-        match self.kind {
-            ArrKind::Radarr => false,
-            ArrKind::Sonarr => {
-                u32::try_from(season).is_ok_and(|s| self.series[at].episodes.keys().any(|(se, _)| *se == s))
-            }
+    fn own_seasons(&self, media_id: i64, season: i64, episodes: &[u32]) -> BTreeMap<u32, bool> {
+        let series = match self.kind {
+            ArrKind::Radarr => None,
+            ArrKind::Sonarr => self.by_media.get(&media_id).and_then(|&at| self.series.get(at)),
+        };
+        series.zip(u32::try_from(season).ok()).map(|(s, n)| s.seasons(n, episodes)).unwrap_or_default()
+    }
+
+    /// The library's seasons a release that names `season`, and `episodes` of it, may be of: every one,
+    /// as a language seen for too many seasons only keeps them in the hunt. None when the library has
+    /// no such season: a feed cannot invent scopes (docs/specs/dub-availability.md §3).
+    pub fn seen_seasons(&self, media_id: i64, season: i64, episodes: &[u32]) -> Vec<i64> {
+        let mut found = self.own_seasons(media_id, season, episodes);
+        if found.is_empty() && !episodes.is_empty() {
+            found = self.own_seasons(media_id, season, &[]);
         }
+        found.into_keys().map(i64::from).collect()
+    }
+
+    /// The library's seasons a search for `season`, and `episode` of it, surely asked about: it can
+    /// hold their hunt back. One that Sonarr may have asked for by another number counts only when
+    /// the search can mean nothing else.
+    pub fn searched_seasons(&self, media_id: i64, season: i64, episode: Option<u32>) -> Vec<i64> {
+        let found = self.own_seasons(media_id, season, episode.as_slice());
+        let only = found.len() == 1;
+        found.into_iter().filter(|(_, sure)| *sure || only).map(|(s, _)| i64::from(s)).collect()
     }
 
     /// The library item of a title-index media id.
@@ -1498,6 +1533,15 @@ mod tests {
         assert_eq!(found(2, 1), Some((1, 3)), "not TVDB's 2x1");
         assert_eq!((found(3, 1), found(7, 1)), (Some((2, 1)), Some((2, 1))));
         assert_eq!((found(3, 2), found(1, 2)), (None, None), "one of two");
+
+        // The dub check asks for seasons: all a release may be of, and those a search surely was for.
+        let seen = |season, episodes: &[u32]| inst.seen_seasons(10, season, episodes);
+        assert_eq!((seen(2, &[1]), seen(2, &[])), (vec![1], vec![1]));
+        assert_eq!((seen(1, &[]), seen(1, &[2]), seen(1, &[9])), (vec![1, 2], vec![1, 2], vec![1, 2]));
+        assert_eq!((seen(3, &[2]), seen(4, &[]), seen(-1, &[])), (vec![2], vec![], vec![]));
+        let searched = |season, episode| inst.searched_seasons(10, season, episode);
+        assert_eq!((searched(2, None), searched(3, Some(1)), searched(7, None)), (vec![1], vec![2], vec![2]));
+        assert_eq!((searched(1, Some(1)), searched(1, Some(9))), (vec![1], vec![]));
         assert_eq!((found(1, 3), found(4, 1)), (None, None), "never searched by this");
         assert_eq!(found(9, 9), Some((9, 9)), "not in the library: no file either");
     }

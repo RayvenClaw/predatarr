@@ -651,7 +651,8 @@ pub async fn reset_empty_searches(db: &SqlitePool, item_ids: &[i64]) -> Result<u
 /// Releases of library titles published lately, as the indexer proxy passed them: (media id, season,
 /// episode) → the newest publication time. Each sets the empty searches of the items it is for back
 /// to 0, if it came out after the item was last searched (SPEC §5.4): a movie's release counts for
-/// the movie, a series release for the episode it names, or its whole season (a pack). A series
+/// the movie, a series release for the episode it names, or its whole season (a pack), by the numbers
+/// Sonarr searches the episode by, which are the scene's where the series has them. A series
 /// release that names no season (an absolute anime number, a series pack) counts for nothing: it
 /// cannot be placed, and an ongoing show would keep every old episode from waiting longer.
 pub async fn fresh_releases(
@@ -669,7 +670,11 @@ pub async fn fresh_releases(
                  WHERE m.id = ?2
                    AND ((m.kind = 'movie' AND i.kind = 'movie' AND i.arr_id = m.arr_id)
                      OR (m.kind = 'series' AND ?3 >= 0 AND i.kind = 'episode' AND i.series_arr_id = m.arr_id
-                         AND i.season = ?3 AND (?4 < 0 OR i.episode = ?4))))",
+                         AND CASE WHEN i.search_numbers IS NULL
+                             THEN i.season = ?3 AND (?4 < 0 OR i.episode = ?4)
+                             ELSE EXISTS (SELECT 1 FROM json_each(i.search_numbers) n
+                                          WHERE json_extract(n.value, '$[0]') = ?3
+                                            AND (?4 < 0 OR json_extract(n.value, '$[1]') = ?4)) END)))",
         )
         .bind(published)
         .bind(media_id)

@@ -6,7 +6,7 @@
 //! The flags and the numbering patterns follow those of Sonarr and Radarr, Copyright 2010-2025 their
 //! contributors, GPL-3.0 (THIRD-PARTY.md).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, OnceLock};
 
 use fancy_regex::Regex;
@@ -37,8 +37,12 @@ pub struct Facts {
 /// episode's title.
 #[derive(Debug, Clone, Default)]
 pub struct EpisodeTitles {
-    /// By season and episode.
+    /// By Sonarr's own season and episode.
     titles: HashMap<(u32, u32), String>,
+    /// For the numbers releases give where the scene counts otherwise: the episodes they may mean.
+    released: HashMap<(u32, u32), Vec<(u32, u32)>>,
+    /// The episodes releases do not give by their own number, or not only.
+    renumbered: HashSet<(u32, u32)>,
     any: OnceLock<AnyEpisode>,
 }
 
@@ -56,14 +60,31 @@ impl EpisodeTitles {
         self.any.take();
     }
 
+    /// Releases give the episode by `numbers` (what Sonarr searches it by), not by its own.
+    pub fn renumber(&mut self, own: (u32, u32), numbers: &[(u32, u32)]) {
+        self.renumbered.insert(own);
+        for n in numbers {
+            self.released.entry(*n).or_default().push(own);
+        }
+    }
+
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// The titles of the episodes a release's number may mean, `None` when one is not known.
+    fn released_as(&self, number: (u32, u32)) -> Option<Vec<String>> {
+        let own = (!self.renumbered.contains(&number)).then_some(number).filter(|n| self.titles.contains_key(n));
+        let others = self.released.get(&number).into_iter().flatten().copied();
+        let titles: Option<Vec<String>> = own.into_iter().chain(others).map(|n| self.titles.get(&n).cloned()).collect();
+        titles.filter(|t| !t.is_empty())
     }
 
     /// The titles whose language words may be the release's, `None` when they are not all known.
     fn of(&self, e: &Episodes) -> Option<Vec<String>> {
         if let Some(season) = e.season {
-            return e.numbers.iter().map(|n| self.titles.get(&(season, *n)).cloned()).collect();
+            let titles: Option<Vec<_>> = e.numbers.iter().map(|n| self.released_as((season, *n))).collect();
+            return Some(titles?.concat());
         }
         let any = self.any.get_or_init(|| {
             let mut naming: Vec<String> =
@@ -586,6 +607,14 @@ mod tests {
         }
         assert_eq!(langs("[Grp] Show - 02 [1080p][French]", &known), Err(Unsure::EpisodeTitle));
         assert_eq!(langs("[Grp] Show - 02 [1080p]", &known), Ok(vec!["Japanese"]), "no language word, no doubt");
+        // The scene has 1x02 as 2x01, and Sonarr's 2x01 as 3x01.
+        let mut scene = known.clone();
+        scene.renumber((1, 2), &[(2, 1)]);
+        scene.renumber((2, 1), &[(3, 1)]);
+        assert_eq!(langs("Show.S02E01.French.1080p.WEB.h264-GRP", &scene), Ok(vec!["French"]));
+        assert_eq!(langs("Show.S03E01.German.1080p.WEB.h264-GRP", &scene), Ok(vec!["German"]));
+        assert_eq!(langs("Show.S03E01.French.1080p.WEB.h264-GRP", &scene), Err(Unsure::EpisodeTitle));
+        assert_eq!(langs("Show.S01E02.German.1080p.WEB.h264-GRP", &scene), Err(Unsure::EpisodeTitles));
         // The library does not have that many episodes: one more may be out, with any title.
         assert_eq!(langs("[Grp] Show - 04 [1080p][German]", &known), Err(Unsure::EpisodeTitles));
         // A special's title counts as well, though not for the number of episodes.

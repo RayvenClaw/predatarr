@@ -12,6 +12,17 @@ All notable changes are listed here, newest first. The format follows
   predatarr opens an empty connection to `1.1.1.1` and `9.9.9.9` through the VPN, only after a connection through it
   failed, and only for a VPN with a backup or one that is a backup ([spec §7.11](docs/SPEC.md)).
 
+### Fixed
+
+- For a series the scene numbers otherwise than TVDB, the check for languages nobody released took the
+  scene's season for Sonarr's. It could stop hunting a season nobody had searched, and miss a dub that came
+  out. What it learned about those series is forgotten once and learned again; your own marks stay
+  ([spec §3](docs/specs/dub-availability.md)).
+- The release filter and that check looked up the episode of such a release by the wrong number, so they were
+  often unsure of its language, or took it from another episode's title
+  ([spec §6.5](docs/specs/release-filter.md)).
+- A new release of such a series set back the waiting time of the wrong episode.
+
 ## [6.3.0] - 2026-12-26
 
 ### Added

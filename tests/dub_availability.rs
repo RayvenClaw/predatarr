@@ -552,6 +552,60 @@ async fn seasons_are_their_own_scope() {
     assert_eq!(seen(&s).await, [(2, "deu".to_owned()), (2, "eng".to_owned()), (2, "fra".to_owned())]);
 }
 
+/// [`series`] as the scene numbers it: Sonarr's season 1 is the scene's 1 and 2, its season 2 the scene's 3
+/// (`Splitshow` in docs/specs/release-filter-probe/scene/probe-output.txt).
+async fn scene_series(s: &Setup) {
+    series(s).await;
+    let db = &s.app.state.db;
+    sqlx::query(
+        "INSERT INTO item (instance_id, kind, arr_id, series_arr_id, season, episode, title, sort_title, monitored,
+                           available, quality_profile_id, original_lang, original_lang_raw, series_type, file_json,
+                           audio_langs, search_numbers, synced_at)
+         VALUES (?, 'episode', 13, 7, 1, 3, 'Dark', 'dark', 1, 1, 1, 'eng', 'English', 'standard', ?, ',eng,', '[[2,1]]', 0)",
+    )
+    .bind(s.instance)
+    .bind(file("eng", false))
+    .execute(db)
+    .await
+    .unwrap();
+    // No German on disk anywhere: only what the proxy sees decides.
+    sqlx::query("UPDATE item SET file_json = ?, audio_langs = ',eng,'")
+        .bind(file("eng", false))
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE item SET search_numbers = '[[3,1]]' WHERE season = 2").execute(db).await.unwrap();
+    s.app.state.filter.rebuild().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_scene_season_counts_for_the_seasons_sonarr_has_it_as() {
+    let s = setup().await;
+    scene_series(&s).await;
+
+    // The scene's season 2 is the end of Sonarr's season 1: nothing was asked about its season 2.
+    answer(&s.upstream, "tvsearch", &["Dark.S02E01.1080p.WEB.x264-GRP"]).await;
+    s.api(SEASON_2).await;
+    s.api(&format!("{}&ep=1", fresh(SEASON_2, 71))).await;
+    assert_eq!((days(&s, 1).await, days(&s, 2).await), (1, 0));
+    assert_eq!(seen(&s).await, [(1, "eng".to_owned())]);
+    set_days(&s, 3).await;
+    let no_dub = Some("no_dub".to_owned());
+    assert_eq!(blocked_seasons(&s).await, [(1, no_dub.clone()), (1, no_dub.clone()), (2, None)]);
+
+    // The scene's season 3 is Sonarr's season 2, though Sonarr has no season 3.
+    let season_3 = SEASON_2.replace("season=2", "season=3");
+    answer(&s.upstream, "tvsearch", &["Dark.S03E01.1080p.WEB.x264-GRP"]).await;
+    s.api(&season_3).await;
+    assert_eq!(days(&s, 2).await, 1);
+    set_days(&s, 3).await;
+    assert_eq!(blocked_seasons(&s).await[2], (2, no_dub.clone()));
+    answer(&s.upstream, "tvsearch", &["Dark.S03E01.German.1080p.WEB.x264-GRP"]).await;
+    s.api(&fresh(&season_3, 72)).await;
+    assert_eq!(seen(&s).await, [(1, "eng".to_owned()), (2, "deu".to_owned()), (2, "eng".to_owned())]);
+    assert_eq!(blocked_seasons(&s).await, [(1, no_dub.clone()), (1, no_dub), (2, None)]);
+}
+
 async fn library_title(s: &Setup) -> i64 {
     sqlx::query_scalar(
         "INSERT INTO library_title (instance_id, kind, arr_id, title, sort_title, monitored, detail_json, synced_at)
@@ -802,6 +856,22 @@ async fn a_new_episode_release_counts_for_its_episode_only() {
     answer_with(&s.upstream, "tvsearch", &[anime("[Grp] Dark S2 - 01 [1080p]")]).await;
     s.api(&fresh(SEASON_2, 65)).await;
     assert_eq!(empty_searches(&s).await, [(Some(1), 2), (Some(2), 0)]);
+}
+
+#[tokio::test]
+async fn a_new_release_under_scene_numbers_counts_for_the_episode_it_means() {
+    let s = setup().await;
+    scene_series(&s).await;
+    searched_before(&s, 2, 2 * 86_400).await;
+    answer_at(&s.upstream, "tvsearch", &[("Dark.S02E01.1080p.WEB.x264-GRP", 60)]).await;
+    s.api(SEASON_2).await;
+    // Sonarr's S01E03, not its S01E01 or S02E01.
+    let mut found = empty_searches(&s).await;
+    found.sort_unstable();
+    assert_eq!(found, [(Some(1), 0), (Some(1), 2), (Some(2), 2)]);
+    answer_at(&s.upstream, "tvsearch", &[("Dark.S03.1080p.WEB.x264-GRP", 60)]).await;
+    s.api(&fresh(SEASON_2, 73)).await;
+    assert_eq!(empty_searches(&s).await[2], (Some(2), 0), "a season pack");
 }
 
 // --- A dub seen for the first time re-arms parked items (spec §4, "Coming back") ---------------
