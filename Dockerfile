@@ -55,9 +55,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # A child of what is copied, because COPY gives the directory it is told to create default modes.
 RUN mkdir -p -m 755 /image && mkdir -m 1777 /image/tmp
 
-# Nothing but predatarr: TLS roots are built into the binary, times are UTC or a fixed offset, and
-# the user is a number, so no CA bundle, time zones or passwd file are needed. Docker adds /dev and
-# the resolver files itself.
+# Nothing but predatarr: TLS roots and time zone rules are built into the binary and the user is a
+# number, so no CA bundle, time zones or passwd file are needed. Docker adds /dev and the resolver
+# files itself.
 FROM scratch
 ARG VERSION=
 ARG COMMIT=

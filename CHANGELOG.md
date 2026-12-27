@@ -6,6 +6,8 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [6.4.0] - 2026-12-27
+
 ### Added
 
 - Quiet hours and the snapshot schedule take a time zone, such as Europe/Berlin, and keep their hours when the
