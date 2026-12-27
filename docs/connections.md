@@ -51,11 +51,15 @@ container, and only what you send through it takes the tunnel, name lookups incl
 an AES-GCM or ChaCha20 data cipher.
 
 **A second VPN can stand by.** Save both, then edit the first and pick the other under **Backup VPN**. When the first
-does not answer any more, new connections go through the backup, and return once the first has been back for half a
+does not answer any more, or has no internet behind it, new connections go through the backup, and return once the first has been back for half a
 minute. A server that goes silent is noticed after about 25 seconds, for OpenVPN after three of its pings if that is
 longer; what was open through it fails and connects again. The list says **In use now** while the backup carries the
-traffic. **Test** always tests the one VPN alone. A VPN that still answers but has no internet behind it is not
-noticed.
+traffic. **Test** always tests the one VPN alone.
+
+A VPN that still answers but has no internet is noticed after about 20 seconds. As long as your traffic gets through,
+nothing is asked. When a connection fails, predatarr tries to reach `1.1.1.1` (Cloudflare) and `9.9.9.9` (Quad9)
+through that VPN. They see the VPN's address, not yours, and are sent no data. A VPN without a backup is never
+checked this way.
 
 **A failed proxy stops the traffic.** Without a backup VPN, or with both down, it never goes out directly instead,
 and a proxy in use cannot be deleted.

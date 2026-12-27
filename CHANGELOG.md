@@ -11,6 +11,9 @@ All notable changes are listed here, newest first. The format follows
 - Quiet hours and the snapshot schedule take a time zone, such as Europe/Berlin, and keep their hours when the
   clocks change. Until now they had a fixed offset from UTC and were an hour off for half the year. A saved offset
   stays as it is until you pick a time zone ([docs](docs/hunting.md#quiet-hours)).
+- The backup VPN also takes over when the first one's server still answers but has no internet behind it. To tell,
+  predatarr opens an empty connection to `1.1.1.1` and `9.9.9.9` through the VPN, only after a connection through it
+  failed, and only for a VPN with a backup or one that is a backup ([spec §7.11](docs/SPEC.md)).
 - What MULTi means can be set per indexer (Indexers → Edit), such as the original language and French. Radarr and
   Sonarr took a MULTi release for the original language alone; now they read the languages set, so it scores,
   passes the release filter and counts as a fix ([docs](docs/indexers.md#what-multi-means),

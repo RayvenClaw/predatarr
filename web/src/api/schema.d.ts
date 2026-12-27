@@ -10845,8 +10845,8 @@ export interface components {
         ProxyIn: {
             /**
              * Format: int64
-             * @description For a VPN: another saved VPN that takes over while this one does not answer. Omit to keep the
-             *     stored choice; `null` for none.
+             * @description For a VPN: another saved VPN that takes over while this one does not answer or has no
+             *     internet. Omit to keep the stored choice; `null` for none.
              */
             backup_id?: number | null;
             /** @description Write-only. A VPN's `.conf` or `.ovpn` with its keys inline. Omit to keep the stored one. */
@@ -10890,7 +10890,7 @@ export interface components {
             backup_for: number;
             /**
              * Format: int64
-             * @description The saved VPN that takes over while this one does not answer.
+             * @description The saved VPN that takes over while this one does not answer or has no internet.
              */
             backup_id?: number | null;
             /** Format: int64 */
@@ -10920,7 +10920,7 @@ export interface components {
              * @description How many notification channels go through it.
              */
             notify_channels: number;
-            /** @description This VPN does not answer, and what goes through it takes its backup now. */
+            /** @description This VPN does not answer or has no internet, and what goes through it takes its backup now. */
             on_backup: boolean;
             /** Format: int64 */
             port: number;
