@@ -25,6 +25,7 @@ use crate::indexers::sync::{Action, Level};
 use crate::indexers::syncer::{SyncError, valid_proxy_url};
 use crate::indexers::upstream::{Caller, FetchError, Identity, Target};
 use crate::indexers::xml::Caps;
+use crate::rules::LangRef;
 use crate::secrets::SecretString;
 
 const NAME_MAX: usize = 64;
@@ -201,6 +202,10 @@ pub struct IndexerOut {
     /// Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that
     /// answers only the programs on its list.
     pub identify_as_sonarr: bool,
+    /// What MULTi in a release name means on this indexer: language codes, `$original` for the title's
+    /// own. Empty when not set.
+    #[schema(value_type = Vec<String>)]
+    pub multi_languages: Vec<LangRef>,
     /// What the indexer says about its own limits, when it does.
     pub reported: ReportedOut,
     /// The daily query limit learned from the indexer's own rate limiting (spec §8.2); `null` when
@@ -253,6 +258,7 @@ async fn to_out(st: &AppState, r: IndexerRow) -> Result<IndexerOut, ApiError> {
         learned_at: r.learned_at,
         account_ends_on: r.account_ends_on.and_then(crate::accounts::format),
         identify_as_sonarr: r.identify_as_sonarr,
+        multi_languages: crate::indexers::multi::parse(&r.multi_languages_json),
         limited,
         id: r.id,
         name: r.name,
@@ -399,6 +405,11 @@ pub struct IndexerIn {
     /// Name predatarr Sonarr to this indexer (its `User-Agent` and `Accept`), for an indexer that
     /// answers only the programs on its list. Omit to keep the stored choice (default off).
     pub identify_as_sonarr: Option<bool>,
+    /// What MULTi in a release name means on this indexer: up to 8 language codes, `$original` for the
+    /// title's own and at least one other. Sonarr and Radarr are told so for each such release. Omit to
+    /// keep the stored list; empty says nothing.
+    #[schema(value_type = Option<Vec<String>>)]
+    pub multi_languages: Option<Vec<LangRef>>,
 }
 
 /// The date of `account_ends_on` as a day number: `None` keeps the stored one, `Some(None)` removes it.
@@ -425,6 +436,11 @@ struct Checked {
 }
 
 fn check(req: &IndexerIn) -> Result<Checked, ApiError> {
+    if req.multi_languages.as_deref().is_some_and(|l| !crate::indexers::multi::valid(l)) {
+        return Err(ApiError::invalid(
+            "What MULTi means takes up to 8 different languages, at least one of them not the original.",
+        ));
+    }
     let name = req.name.trim().to_owned();
     if name.is_empty() || name.chars().count() > NAME_MAX || name.chars().any(char::is_control) {
         return Err(ApiError::invalid("The name must be 1–64 characters without control characters."));
@@ -578,6 +594,9 @@ pub async fn create_indexer(
     if let Some(on) = req.identify_as_sonarr {
         db::set_identify_as_sonarr(&st.db, id, on).await?;
     }
+    if let Some(langs) = &req.multi_languages {
+        db::set_multi_languages(&st.db, id, langs).await?;
+    }
     if req.link_all {
         let instances = crate::db::library::list_instances(&st.db).await?;
         link_everywhere(&st, id, &instances, crate::now()).await?;
@@ -662,6 +681,9 @@ pub async fn update_indexer(
     }
     if let Some(on) = req.identify_as_sonarr {
         db::set_identify_as_sonarr(&mut *tx, row.id, on).await?;
+    }
+    if let Some(langs) = &req.multi_languages {
+        db::set_multi_languages(&mut *tx, row.id, langs).await?;
     }
     tx.commit().await?;
     if connection_changed {

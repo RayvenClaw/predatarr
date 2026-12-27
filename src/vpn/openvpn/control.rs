@@ -7,9 +7,9 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use aes::Aes256;
+use aws_lc_rs::cipher::{AES_256, EncryptingKey, EncryptionContext, UnboundCipherKey};
 use aws_lc_rs::hmac;
-use cipher::{BlockCipherEncrypt, KeyInit};
+use aws_lc_rs::iv::FixedLength;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{
@@ -53,8 +53,21 @@ const IV_VER: &str = "2.6.0";
 /// Keys of one direction pair before TLS: what tls-auth signs with and tls-crypt seals with.
 pub enum Wrap {
     Plain,
-    Auth { seal: hmac::Key, open: hmac::Key, len: usize, id: u32, time: u32 },
-    Crypt { seal_cipher: Box<Aes256>, seal: hmac::Key, open_cipher: Box<Aes256>, open: hmac::Key, id: u32, time: u32 },
+    Auth {
+        seal: hmac::Key,
+        open: hmac::Key,
+        len: usize,
+        id: u32,
+        time: u32,
+    },
+    Crypt {
+        seal_cipher: EncryptingKey,
+        seal: hmac::Key,
+        open_cipher: EncryptingKey,
+        open: hmac::Key,
+        id: u32,
+        time: u32,
+    },
 }
 
 fn slot(key: &[u8], index: usize, part: usize) -> Option<&[u8]> {
@@ -62,22 +75,16 @@ fn slot(key: &[u8], index: usize, part: usize) -> Option<&[u8]> {
     key.get(start..)?.get(..KEY_SLOT)
 }
 
-fn ctr(cipher: &Aes256, iv: &[u8], data: &mut [u8]) {
-    let mut counter = [0u8; 16];
-    counter.copy_from_slice(iv.get(..16).unwrap_or(&[0; 16]));
-    for chunk in data.chunks_mut(16) {
-        let mut block = aes::Block::from(counter);
-        cipher.encrypt_block(&mut block);
-        for (byte, pad) in chunk.iter_mut().zip(block.iter()) {
-            *byte ^= *pad;
-        }
-        for byte in counter.iter_mut().rev() {
-            *byte = byte.wrapping_add(1);
-            if *byte != 0 {
-                break;
-            }
-        }
-    }
+fn ctr_key(key: &[u8]) -> Option<EncryptingKey> {
+    EncryptingKey::ctr(UnboundCipherKey::new(&AES_256, key).ok()?).ok()
+}
+
+/// AES-256-CTR from the first 16 bytes of `iv`, which is its own inverse. On `None` `data` must not
+/// be sent: it may still be plaintext.
+fn ctr(cipher: &EncryptingKey, iv: &[u8], data: &mut [u8]) -> Option<()> {
+    let counter = FixedLength::from(*iv.first_chunk::<16>()?);
+    cipher.less_safe_encrypt(data, EncryptionContext::Iv128(counter)).ok()?;
+    Some(())
 }
 
 impl Wrap {
@@ -102,7 +109,7 @@ impl Wrap {
             }
             // A client always takes the second half of a tls-crypt key to send.
             ControlKey::Crypt { key } => {
-                let cipher = |index| Aes256::new_from_slice(slot(key, index, 0)?.get(..32)?).ok().map(Box::new);
+                let cipher = |index| ctr_key(slot(key, index, 0)?.get(..32)?);
                 let mac = |index| Some(hmac::Key::new(hmac::HMAC_SHA256, slot(key, index, 1)?.get(..32)?));
                 Self::Crypt {
                     seal_cipher: cipher(1)?,
@@ -116,8 +123,9 @@ impl Wrap {
         })
     }
 
-    /// `head` is the opcode and session id; `body` the rest of a control packet.
-    fn seal(&mut self, head: &[u8], body: &[u8]) -> Vec<u8> {
+    /// `head` is the opcode and session id; `body` the rest of a control packet. `None` only when
+    /// the cipher fails.
+    fn seal(&mut self, head: &[u8], body: &[u8]) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(head.len().saturating_add(body.len()).saturating_add(64));
         out.extend_from_slice(head);
         match self {
@@ -143,11 +151,11 @@ impl Wrap {
                 let tag = ctx.sign();
                 out.extend_from_slice(tag.as_ref());
                 let mut sealed = body.to_vec();
-                ctr(seal_cipher, tag.as_ref(), &mut sealed);
+                ctr(seal_cipher, tag.as_ref(), &mut sealed)?;
                 out.extend_from_slice(&sealed);
             }
         }
-        out
+        Some(out)
     }
 
     /// The body of a wrapped packet, or `None`: it does not come from a holder of the key.
@@ -170,7 +178,7 @@ impl Wrap {
                 let (pid, rest) = rest.split_at_checked(2 * ID_LEN)?;
                 let (tag, sealed) = rest.split_at_checked(CRYPT_TAG)?;
                 let mut body = sealed.to_vec();
-                ctr(open_cipher, tag, &mut body);
+                ctr(open_cipher, tag, &mut body)?;
                 let mut ctx = hmac::Context::with_key(open);
                 ctx.update(head);
                 ctx.update(pid);
@@ -582,7 +590,7 @@ impl Control {
             }
         }
         for (head, body) in built {
-            out.push(self.wrap.seal(&head, &body));
+            out.extend(self.wrap.seal(&head, &body));
         }
         out
     }
@@ -801,7 +809,7 @@ mod tests {
     fn tls_crypt_round_trips_and_rejects_changes() {
         let (mut client, server) = crypt_pair();
         let head = [OP_CONTROL << 3, 1, 2, 3, 4, 5, 6, 7, 8];
-        let packet = client.seal(&head, b"secret body");
+        let packet = client.seal(&head, b"secret body").unwrap();
         assert!(!packet.windows(6).any(|w| w == b"secret"), "the body is encrypted");
         assert_eq!(server.open(&packet).unwrap(), b"secret body");
         for at in [0, 12, 30, packet.len() - 1] {
@@ -822,7 +830,7 @@ mod tests {
             for digest in [Digest::Sha1, Digest::Sha256, Digest::Sha384, Digest::Sha512] {
                 let mut client = Wrap::new(&ControlKey::Auth { key: key(), direction: ours, digest }).unwrap();
                 let server = Wrap::new(&ControlKey::Auth { key: key(), direction: theirs, digest }).unwrap();
-                let packet = client.seal(&[OP_CONTROL << 3, 1, 2, 3, 4, 5, 6, 7, 8], b"body");
+                let packet = client.seal(&[OP_CONTROL << 3, 1, 2, 3, 4, 5, 6, 7, 8], b"body").unwrap();
                 assert_eq!(server.open(&packet).unwrap(), b"body");
                 let mut bad = packet;
                 *bad.last_mut().unwrap() ^= 1;
@@ -837,7 +845,7 @@ mod tests {
         let key = crate::hex::decode("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4").unwrap();
         let iv = crate::hex::decode("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff").unwrap();
         let mut data = crate::hex::decode("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51").unwrap();
-        ctr(&Aes256::new_from_slice(&key).unwrap(), &iv, &mut data);
+        ctr(&ctr_key(&key).unwrap(), &iv, &mut data).unwrap();
         assert_eq!(crate::hex::encode(&data), "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5");
     }
 

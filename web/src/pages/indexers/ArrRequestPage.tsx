@@ -54,6 +54,7 @@ const NOTE_TEXT: Record<string, string> = {
   kept_guard:
     "The filter would remove it, but RSS always keeps a release so the feed is never empty.",
   unsure: "The filter could not decide every rule, so it kept it.",
+  multi_languages: "Sent with the languages MULTi stands for on this indexer.",
   filter_failed: "The filter could not judge this page, so it was sent unjudged.",
 };
 

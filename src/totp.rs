@@ -1,8 +1,6 @@
 //! TOTP (RFC 6238 over RFC 4226: HMAC-SHA-1, 30 seconds, 6 digits, what every authenticator app
 //! does by default) and recovery codes (SPEC §8.1).
 
-use qrcode::QrCode;
-use qrcode::types::Color;
 use zeroize::Zeroizing;
 
 use crate::secrets::random_bytes;
@@ -53,14 +51,8 @@ pub fn otpauth_uri(username: &str, secret: &[u8]) -> String {
 /// The link as a QR code, one string of `0` and `1` per row. Runs from a secret, so it is built
 /// here and drawn by the page, never handed to a service.
 pub fn qr_rows(uri: &str) -> Option<Vec<String>> {
-    let code = QrCode::new(uri.as_bytes()).ok()?;
-    let width = code.width();
-    let rows = code
-        .to_colors()
-        .chunks(width)
-        .map(|row| row.iter().map(|c| if *c == Color::Dark { '1' } else { '0' }).collect())
-        .collect();
-    Some(rows)
+    let code = crate::qr::encode(uri.as_bytes())?;
+    Some(code.iter().map(|row| row.iter().map(|dark| if *dark { '1' } else { '0' }).collect()).collect())
 }
 
 /// The code for a time step, as a zero-padded string.

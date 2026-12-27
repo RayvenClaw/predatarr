@@ -11,6 +11,10 @@ All notable changes are listed here, newest first. The format follows
 - Quiet hours and the snapshot schedule take a time zone, such as Europe/Berlin, and keep their hours when the
   clocks change. Until now they had a fixed offset from UTC and were an hour off for half the year. A saved offset
   stays as it is until you pick a time zone ([docs](docs/hunting.md#quiet-hours)).
+- What MULTi means can be set per indexer (Indexers → Edit), such as the original language and French. Radarr and
+  Sonarr took a MULTi release for the original language alone; now they read the languages set, so it scores,
+  passes the release filter and counts as a fix ([docs](docs/indexers.md#what-multi-means),
+  [spec §5.13](docs/specs/indexer-proxy.md)).
 
 ### Fixed
 

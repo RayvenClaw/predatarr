@@ -1030,6 +1030,28 @@ pub async fn title_by_ids(
     .await
 }
 
+/// The *arr's names of the original languages of these library titles (`media_title` ids).
+pub async fn original_languages(
+    db: &SqlitePool,
+    instance_id: i64,
+    media: &[i64],
+) -> Result<std::collections::HashMap<i64, String>, sqlx::Error> {
+    let json = serde_json::to_string(media).unwrap_or_else(|_| "[]".to_owned());
+    let rows: Vec<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT m.id, CASE m.kind
+             WHEN 'movie' THEN (SELECT i.original_lang_raw FROM item i
+                                WHERE i.instance_id = m.instance_id AND i.kind = 'movie' AND i.arr_id = m.arr_id)
+             ELSE (SELECT i.original_lang_raw FROM item i
+                   WHERE i.instance_id = m.instance_id AND i.series_arr_id = m.arr_id LIMIT 1) END
+         FROM media_title m WHERE m.instance_id = ? AND m.id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(instance_id)
+    .bind(json)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().filter_map(|(id, lang)| Some((id, lang?))).collect())
+}
+
 /// Every name of the library item with one of these ids, for telling an id search's releases of
 /// other titles apart (indexer-proxy spec §5.7): the *arr's title and original title and every
 /// alias, blocked ones too (a block stops renaming and searching by a name, but a release under it

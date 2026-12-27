@@ -146,6 +146,7 @@ struct IndexerLimits {
     /// The account end date as a day number, when the file holds one.
     account_ends_on: Option<i64>,
     identify_as_sonarr: Option<bool>,
+    multi_languages: Option<Vec<crate::rules::LangRef>>,
 }
 
 /// The sections of a file taken out of it and checked, ready to apply.
@@ -283,11 +284,15 @@ impl More {
                 Some(Some(day)) => Some(day),
                 Some(None) => return bad("An indexer's account end date in the backup is not valid."),
             };
+            if ix.multi_languages.as_deref().is_some_and(|l| !crate::indexers::multi::valid(l)) {
+                return bad("The languages an indexer's MULTi means in the backup are not valid.");
+            }
             if queries.is_some()
                 || grabs.is_some()
                 || ix.use_reported_limits.is_some()
                 || account_ends_on.is_some()
                 || ix.identify_as_sonarr.is_some()
+                || ix.multi_languages.is_some()
             {
                 limits.push(IndexerLimits {
                     name: ix.name.clone(),
@@ -296,6 +301,7 @@ impl More {
                     use_reported: ix.use_reported_limits,
                     account_ends_on,
                     identify_as_sonarr: ix.identify_as_sonarr,
+                    multi_languages: ix.multi_languages.clone(),
                 });
             }
         }
@@ -326,6 +332,9 @@ impl More {
                 }
                 if let Some(on) = l.identify_as_sonarr {
                     idb::set_identify_as_sonarr(&st.db, row.id, on).await?;
+                }
+                if let Some(langs) = &l.multi_languages {
+                    idb::set_multi_languages(&st.db, row.id, langs).await?;
                 }
             }
         }
