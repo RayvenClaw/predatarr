@@ -30,6 +30,7 @@ import at.linuxio.predatarr.ui.Look
 import at.linuxio.predatarr.ui.Nav
 import at.linuxio.predatarr.ui.Page
 import at.linuxio.predatarr.ui.Shell
+import at.linuxio.predatarr.ui.first
 
 class MainActivity : ComponentActivity() {
     /** What a notification has opened the app for, until it is shown. */
@@ -47,7 +48,7 @@ class MainActivity : ComponentActivity() {
             val dark = settings.theme.dark(isSystemInDarkTheme())
             LaunchedEffect(dark) { dress(dark) }
             LaunchedEffect(settings.theme) { tell(settings.theme) }
-            val nav = rememberSaveable(saver = Nav.saver) { Nav() }
+            val nav = rememberSaveable(saver = Nav.saver) { Nav().apply { choose(settings.first) } }
             val scope = rememberCoroutineScope()
             val shell = remember { Shell(app, nav, scope) }
             LaunchedEffect(order) {

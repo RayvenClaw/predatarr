@@ -91,9 +91,8 @@ class WatchJob : JobService() {
     }
 }
 
-/** Tells what is new. With [quietly] it only remembers it, because somebody is looking at it just now. */
-suspend fun App.watch(quietly: Boolean = false) {
-    val settings = store.settings.value
+/** Tells what is new. With [quietly] it only remembers it, because somebody is looking at it just now: at what [settings] still ask for. */
+suspend fun App.watch(quietly: Boolean = false, settings: Settings = store.settings.value) {
     val api = home.value?.api ?: return
     if (!settings.watch) return
     val now = look(api, settings)

@@ -21,6 +21,10 @@ data class Settings(
     val watch: Boolean = false, val watchDownloads: Boolean = true, val watchProblems: Boolean = true, val watchUpcoming: Boolean = true,
     /** The steps to begin with, on the start page. */
     val guide: Boolean = true,
+    /** What somebody does not want to see: parts of the start page, and pages by their names in the menu. */
+    val hiddenParts: Set<String> = emptySet(), val hiddenPages: Set<String> = emptySet(),
+    /** The name of the main page the app begins with. */
+    val opens: String = "Home",
 )
 
 /** What has been told or seen, so that nothing is told twice. */

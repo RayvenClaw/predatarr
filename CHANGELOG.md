@@ -6,6 +6,16 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The Android app shows only what you want to see: hide parts of its home page, such as *Continue watching*, hide pages
+  you do not use, such as *Moments*, and choose the page it opens with ([docs](docs/android.md#show-only-what-you-use)).
+
+### Fixed
+
+- In the Android app, *Search the library* and *Latest in the library* on the home page opened the NZB library or the
+  moments if that tab was open last.
+
 ## [6.6.0] - 2026-12-28
 
 The server is the same as in 6.5.1. What is new is in the Android app.

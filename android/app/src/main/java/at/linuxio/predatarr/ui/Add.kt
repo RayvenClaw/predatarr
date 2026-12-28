@@ -26,28 +26,33 @@ import at.linuxio.predatarr.data.Found
 import at.linuxio.predatarr.data.Lookup
 import at.linuxio.predatarr.data.NewTitle
 import at.linuxio.predatarr.data.Options
+import at.linuxio.predatarr.data.Settings
 import at.linuxio.predatarr.data.Topic
 import at.linuxio.predatarr.data.gen.CollectionPreset
 import at.linuxio.predatarr.data.gen.LookupSearchIn
 import kotlinx.coroutines.delay
 
+private val additions = listOf(
+    Entry("Movie", "To Radarr", Icons.Film, page = Page.FindTitle("movie")), Entry("Series", "To Sonarr", Icons.Tv, page = Page.FindTitle("series")),
+    Entry("Release", "Search the indexers yourself", Icons.Search, page = Page.FindRelease()), Entry("Upcoming", "Titles predatarr has found", Icons.Calendar, page = Page.Upcoming),
+)
+
+/** Whether the plus sign has anything to offer. */
+val Settings.adds get() = additions.any { shows(it.page) }
+
 /** What the plus sign offers. */
 @Composable
 fun AddSheet() {
     val shell = shell
+    val settings = settings
     fun go(page: Page) {
         shell.adding = false
         shell.go(page)
     }
     BottomSheet(Unit.takeIf { shell.adding }, { "Add" }, { shell.adding = false }) {
         Column(Modifier.padding(horizontal = Sizes.edge), Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
-                AddTile(Icons.Film, "Movie", "To Radarr", Modifier.weight(1f)) { go(Page.FindTitle("movie")) }
-                AddTile(Icons.Tv, "Series", "To Sonarr", Modifier.weight(1f)) { go(Page.FindTitle("series")) }
-            }
-            Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
-                AddTile(Icons.Search, "Release", "Search the indexers yourself", Modifier.weight(1f)) { go(Page.FindRelease()) }
-                AddTile(Icons.Calendar, "Upcoming", "Titles predatarr has found", Modifier.weight(1f)) { go(Page.Upcoming) }
+            for (row in additions.filter { settings.shows(it.page) }.chunked(2)) Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
+                for (one in row) AddTile(one.icon, one.name, one.hint, Modifier.weight(1f)) { go(one.page) }
             }
         }
     }

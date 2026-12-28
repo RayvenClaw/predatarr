@@ -52,8 +52,11 @@ private fun Api.poster(id: Long, images: Map<String, String>): HttpUrl? = images
 @Composable
 fun LibraryPage() = Column(Modifier.fillMaxSize()) {
     val shell = shell
+    val settings = settings
     MainBar("Library")
-    Tabs(listOf("Titles", "NZB library", "Moments"), shell.place) { shell.place = it }
+    // a hidden one is there as long as somebody is on it
+    val tabs = listOf("Titles" to true, "NZB library" to settings.shows(Page.Nzbs(0)), "Moments" to settings.shows(Page.Moments)).withIndex().filter { (i, tab) -> tab.second || i == shell.place }
+    if (tabs.size > 1) Tabs(tabs.map { it.value.first }, tabs.indexOfFirst { it.index == shell.place }) { shell.place = tabs[it].index }
     when (shell.place) {
         1 -> NzbList(null, Modifier.weight(1f))
         2 -> MomentList(Modifier.weight(1f))

@@ -62,44 +62,50 @@ class Overview(val instances: List<Instance>, val stats: Map<Long, Stats>, val p
 fun StartPage() = Column(Modifier.fillMaxSize()) {
     val shell = shell
     MainBar("Predatarr")
+    val settings = settings
     val guide = settings.guide
-    val overview = rememberLoaded("overview $guide", Topic.INSTANCES, Topic.SETUP, Topic.ITEMS, Topic.QUEUE, Topic.LIBRARY, Topic.UPCOMING) {
+    val overview = rememberLoaded("overview $guide ${settings.hiddenParts.sorted()}", Topic.INSTANCES, Topic.SETUP, Topic.ITEMS, Topic.QUEUE, Topic.LIBRARY, Topic.UPCOMING) {
         Overview(
-            get("instances"), get<List<Stats>>("stats").associateBy { it.instanceId }, get("system/problems"), get("queue/pending"),
-            get<DiscoveryStatus>("discovery/status").run { if (enabled) counts["proposed"]?.toInt() ?: 0 else 0 },
-            get<Shelf>("library", "sort" to "-added", "limit" to 12).items, get<Status>("system/status").version,
-            get<List<SavedView>>("views").filter { it.dashboard }.map { it to get<Facets>("items/facets", *FindingsView.of(it.query).asked().toTypedArray()).total },
-            get("watch/continue"), if (guide) steps() else emptyList(),
+            get("instances"), if (settings.shows(HomePart.NUMBERS) || settings.shows(HomePart.INSTANCES)) get<List<Stats>>("stats").associateBy { it.instanceId } else emptyMap(),
+            if (settings.shows(HomePart.PROBLEMS)) get("system/problems") else emptyList(), if (settings.shows(HomePart.NUMBERS)) get("queue/pending") else Pending(),
+            if (settings.shows(HomePart.UPCOMING)) get<DiscoveryStatus>("discovery/status").run { if (enabled) counts["proposed"]?.toInt() ?: 0 else 0 } else 0,
+            if (settings.shows(HomePart.LATEST)) get<Shelf>("library", "sort" to "-added", "limit" to 12).items else emptyList(), get<Status>("system/status").version,
+            if (!settings.shows(HomePart.VIEWS)) emptyList() else get<List<SavedView>>("views").filter { it.dashboard }.map { it to get<Facets>("items/facets", *FindingsView.of(it.query).asked().toTypedArray()).total },
+            if (settings.shows(HomePart.WATCHING)) get("watch/continue") else emptyList(), if (guide) steps() else emptyList(),
         )
     }
-    // what somebody sees here need not be told any more
-    LaunchedEffect(overview.value) { if (overview.value != null) try { shell.app.watch(quietly = true) } catch (_: IOException) { } }
+    // what somebody sees here need not be told any more; what is hidden here still is
+    val seen = settings.copy(
+        watchDownloads = settings.watchDownloads && settings.shows(HomePart.NUMBERS), watchProblems = settings.watchProblems && settings.shows(HomePart.PROBLEMS),
+        watchUpcoming = settings.watchUpcoming && settings.shows(HomePart.UPCOMING),
+    )
+    LaunchedEffect(overview.value) { if (overview.value != null) try { shell.app.watch(quietly = true, seen) } catch (_: IOException) { } }
     Await(overview) { all ->
         val scroll = rememberScrollState()
         OnAgain { scroll.animateScrollTo(0) }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
-            SearchEntry()
+            if (settings.shows(HomePart.SEARCH)) SearchEntry()
             if (all.steps.any { !it.done }) Guide(all.steps)
             if (all.instances.isEmpty()) { if (!guide) NoInstances(); return@Column }
-            Numbers(all)
-            Quick(
-                listOf(
-                    Tool(Icons.Film, "Add movie", "Add a movie") { shell.go(Page.FindTitle("movie")) },
-                    Tool(Icons.Tv, "Add series", "Add a series") { shell.go(Page.FindTitle("series")) },
-                    Tool(Icons.Search, "Releases", "Find a release") { shell.go(Page.FindRelease()) },
-                    Tool(Icons.Calendar, "Upcoming", "Upcoming titles") { shell.go(Page.Upcoming) },
-                    Tool(Icons.History, "Activity") { shell.go(Page.Activity) },
-                ), side,
-            )
+            if (settings.shows(HomePart.NUMBERS)) Numbers(all)
+            val shortcuts = listOf(
+                Triple(Icons.Film, "Add movie" to "Add a movie", Page.FindTitle("movie")), Triple(Icons.Tv, "Add series" to "Add a series", Page.FindTitle("series")),
+                Triple(Icons.Search, "Releases" to "Find a release", Page.FindRelease()), Triple(Icons.Calendar, "Upcoming" to "Upcoming titles", Page.Upcoming),
+                Triple(Icons.History, "Activity" to "Activity", Page.Activity),
+            ).filter { settings.shows(it.third) }.map { (icon, words, page) -> Tool(icon, words.first, words.second) { shell.go(page) } }
+            if (shortcuts.isNotEmpty() && settings.shows(HomePart.SHORTCUTS)) Quick(shortcuts, side)
             if (all.problems.isNotEmpty()) ProblemCard(all.problems)
             if (all.upcoming > 0) Card(side, 0.dp) {
                 NavRow("Upcoming titles", "${count(all.upcoming, "title")} to review", Icons.Calendar) { shell.go(Page.Upcoming) }
             }
             Watching(all.watching)
             if (all.views.isNotEmpty()) Card(side, 0.dp, "Your views") { for ((view, n) in all.views) NavRow(view.name, null, Icons.Bookmark, trailing = { Text(number(n), color = look.muted) }) { shell.findings = FindingsView.of(view.query); shell.go(Page.Findings) } }
-            Card(side, 4.dp, "Sonarr and Radarr") { for (instance in all.instances) InstanceRow(instance, all.stats[instance.id]) }
+            if (settings.shows(HomePart.INSTANCES)) Card(side, 4.dp, "Sonarr and Radarr") { for (instance in all.instances) InstanceRow(instance, all.stats[instance.id]) }
             Latest(all.latest)
-            Muted("Version ${all.version} on ${shell.api.server.host}", side.padding(horizontal = 6.dp))
+            Row(side, verticalAlignment = Alignment.CenterVertically) {
+                Muted("Version ${all.version} on ${shell.api.server.host}", Modifier.weight(1f).padding(horizontal = 6.dp))
+                TextButton("Edit this page") { shell.go(Page.HomeParts) }
+            }
         }
     }
 }
@@ -109,7 +115,7 @@ fun StartPage() = Column(Modifier.fillMaxSize()) {
 private fun SearchEntry() {
     val shell = shell
     Row(
-        side.fillMaxWidth().heightIn(min = 54.dp).tap(Shapes.round, look.surface) { shell.shelf = ShelfView(now = true); shell.go(Page.Library) }
+        side.fillMaxWidth().heightIn(min = 54.dp).tap(Shapes.round, look.surface) { shell.place = 0; shell.shelf = ShelfView(now = true); shell.go(Page.Library) }
             .semantics { contentDescription = "Search the library" }.padding(horizontal = 16.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {
@@ -198,7 +204,7 @@ private fun Latest(titles: List<Title>) {
     if (titles.isEmpty()) return
     val shell = shell
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CardTitle("Latest in the library", side, action = "Show all") { shell.shelf = ShelfView(); shell.go(Page.Library) }
+        CardTitle("Latest in the library", side, action = "Show all") { shell.place = 0; shell.shelf = ShelfView(); shell.go(Page.Library) }
         Row(Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Min).then(side), Arrangement.spacedBy(10.dp)) {
             for (title in titles) Column(Modifier.width(116.dp).fillMaxHeight().tap(Shapes.round, look.surface) { shell.go(Page.OneTitle(title.id)) }.padding(8.dp), Arrangement.spacedBy(4.dp)) {
                 Poster(shell.api.poster(title), 100.dp, Modifier.fillMaxWidth().height(150.dp), mediaIcon(title.media))

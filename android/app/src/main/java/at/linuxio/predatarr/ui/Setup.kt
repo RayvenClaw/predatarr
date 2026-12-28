@@ -39,6 +39,12 @@ fun SetupPage() = SubPage("The app") {
         NavRow("Notifications", if (!settings.watch) "Off" else if (shell.app.notices.allowed()) "On, about twice an hour" else "Not allowed by the phone", Icons.Bell, hintColor = if (settings.watch && !shell.app.notices.allowed()) look.warn else look.muted) { shell.go(Page.Alerts) }
         NavRow("About", "Version ${BuildConfig.VERSION_NAME}, licences, source code", Icons.Info) { shell.go(Page.About) }
     }
+    Card(spacing = 0.dp, title = "What it shows") {
+        NavRow("Home page", settings.partsHidden(), Icons.Home) { shell.go(Page.HomeParts) }
+        NavRow("Pages", settings.pagesHidden(), Icons.List) { shell.go(Page.PagesShown) }
+    }
+    val opening = mains.filter { settings.shows(it.page) }
+    if (opening.size > 1) Choice("Opens with", opening.map { it.page to it.name }, settings.first) { page -> shell.app.store.settings { it.copy(opens = mains.first { main -> main.page == page }.name) } }
     Card(title = "Look") {
         Segments(listOf("System", "Light", "Dark"), settings.theme.ordinal) { i -> shell.app.store.settings { it.copy(theme = Theme.entries[i]) } }
         HuePicker(settings.hue) { hue -> shell.app.store.settings { it.copy(hue = hue) } }
