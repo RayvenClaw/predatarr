@@ -6,12 +6,16 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [6.6.0] - 2026-12-28
+
+The server is the same as in 6.5.1. What is new is in the Android app.
+
 ### Added
 
 - The Android app has every page of the web interface now: the NZB library with moments and storage, targets, discovery
   rules, film series, indexers with their statistics and request log, the release filter, language titles, all settings
-  of an instance, connections, users and keys, backups, the system and the logs. Only
-  adding a passkey still needs the browser ([docs](docs/android.md)).
+  of an instance, connections, users and keys, backups, the system and the logs. Adding a passkey, Google Cast and
+  signing in as a viewer still need the browser ([docs](docs/android.md)).
 - The Android app has a player of its own, with audio tracks, subtitles, chapters, moments, shaders and a picture in the
   corner of the screen.
 
