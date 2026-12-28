@@ -62,10 +62,17 @@ sign-in, `ui/` has the pages, and `notify/` the notifications. It uses the serve
 | A picture of every page | the same, with `-Pscreenshots=/src/android/build/pages` |
 | An APK to try out | `sh android/scripts/run.sh ./gradlew :app:assembleDebug`, then `android/app/build/outputs/apk/debug/app-debug.apk`; it installs beside the released app |
 
-The tests need no phone. `ScreenTest` and `AccessTest` go through the pages with an invented server (`Example.kt`), and
-`ContractTest` holds every field the app sends or reads against `web/src/api/openapi.json`: a change of the API that
-breaks the app fails there. `ServerTest` asks a server that runs. It is skipped unless one is named, with
+The tests need no phone. They run against an invented server (`Example.kt`), which answers with titles of its own or with
+what `Sample.kt` makes from `web/src/api/openapi.json`, and which fails the test when a request does not fit that
+description. `ScreenTest` does what people do, `TourTest` opens every page and taps everything on it, `AccessTest`
+measures what can be tapped, and `ContractTest` holds every field the app reads against the API. `ServerTest` and one part of
+`TourTest` ask a server that runs. They are skipped unless one is named, with
 `-Pserver=https://... -PserverUser=... -PserverPassword=...`, and that server needs a Sonarr or Radarr.
+
+`data/gen/Types.kt` is written by `python3 android/scripts/wire.py`: it holds every type of the API that a source file
+names, as long as that file imports `data.gen`. Run it after `web/src/api/openapi.json` changed, or when a page needs another type.
+`SettingsTable.kt` has the settings of an instance in the words of `web/src/pages/instances/settingsSpec.ts`; a test
+fails when a setting is missing. The shaders of the player are those in `web/src/pages/watch/shaders/glsl`.
 
 The icons in `Icons.kt` are Lucide's, as in the web interface. The names of states in `Codes.kt` are those of the web
 interface: change both together.

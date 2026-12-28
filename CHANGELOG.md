@@ -6,6 +6,15 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The Android app has every page of the web interface now: the NZB library with moments and storage, targets, discovery
+  rules, film series, indexers with their statistics and request log, the release filter, language titles, all settings
+  of an instance, connections, users and keys, backups, the system and the logs. Only
+  adding a passkey still needs the browser ([docs](docs/android.md)).
+- The Android app has a player of its own, with audio tracks, subtitles, chapters, moments, shaders and a picture in the
+  corner of the screen.
+
 ## [6.5.1] - 2026-12-28
 
 The same as 6.5.0, whose container image was never published: one of its checks needed more free disk than GitHub gives
