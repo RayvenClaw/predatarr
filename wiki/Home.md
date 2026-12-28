@@ -43,4 +43,4 @@ Radarr and Sonarr know whether a file is there and how good its quality is. They
 
 ---
 
-This wiki describes **version 6.4.0**. What changed between versions is in the [changelog](https://github.com/RayvenClaw/predatarr/blob/main/CHANGELOG.md).
+This wiki describes **version 6.5.0**. What changed between versions is in the [changelog](https://github.com/RayvenClaw/predatarr/blob/main/CHANGELOG.md).
