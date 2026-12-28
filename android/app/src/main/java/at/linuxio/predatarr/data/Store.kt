@@ -19,6 +19,8 @@ data class Settings(
     val theme: Theme = Theme.SYSTEM, val hue: Int = 0,
     /** Looks at the server now and then, and tells what is new. */
     val watch: Boolean = false, val watchDownloads: Boolean = true, val watchProblems: Boolean = true, val watchUpcoming: Boolean = true,
+    /** The steps to begin with, on the start page. */
+    val guide: Boolean = true,
 )
 
 /** What has been told or seen, so that nothing is told twice. */

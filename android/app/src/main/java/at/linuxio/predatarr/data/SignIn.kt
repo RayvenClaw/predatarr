@@ -19,18 +19,29 @@ class SignIn(private val server: HttpUrl, private val pin: String?) {
     }
 
     /** Null if a code is asked for next. */
-    suspend fun password(user: String, password: String, device: String): Pair<Link, String>? {
+    suspend fun password(user: String, password: String, device: String): Pair<Link, String>? = enter(user, password)?.let { finish(it, device) }
+
+    suspend fun code(code: String, device: String): Pair<Link, String> = finish(enter(code), device)
+
+    /** A session without a key, for what the server lets only a person change. Null if a code is asked for next. */
+    suspend fun enter(user: String, password: String): Api? {
         val (status, text, cookie) = said { knock("auth/login", wire.encodeToString(Login(user.trim(), password))) }
         if (status == 202) {
             challenge = wire.decodeFromString<Challenge>(text).challenge
             return null
         }
-        return finish(text, cookie, device)
+        return held(text, cookie)
     }
 
-    suspend fun code(code: String, device: String): Pair<Link, String> {
+    suspend fun enter(code: String): Api {
         val (_, text, cookie) = said { knock("auth/login/2fa", wire.encodeToString(SecondStep(challenge.orEmpty(), code.trim()))) }
-        return finish(text, cookie, device)
+        return held(text, cookie)
+    }
+
+    private var me = Me()
+    private fun held(text: String, cookie: String?): Api {
+        me = wire.decodeFromString<Me>(text)
+        return Api(server, null, pin, cookie = cookie ?: throw Unreachable("The server did not keep the sign-in. A proxy in between may drop its cookie."))
     }
 
     /** For a server behind a proxy that signs people in, or for a key that may only read. */
@@ -40,9 +51,7 @@ class SignIn(private val server: HttpUrl, private val pin: String?) {
     }
 
     /** Exchanges the session for a key, which shows under Settings, Users and keys, and can be deleted there. */
-    private suspend fun finish(text: String, cookie: String?, device: String): Pair<Link, String> {
-        val me = wire.decodeFromString<Me>(text)
-        val api = Api(server, null, pin, cookie = cookie ?: throw Unreachable("The server did not keep the sign-in. A proxy in between may drop its cookie."))
+    private suspend fun finish(api: Api, device: String): Pair<Link, String> {
         try {
             if (me.role != "admin") throw IOException("This account can only watch the NZB library. The app needs an administrator.")
             val made = api.post<NewKey, MadeKey>("api-keys", NewKey("Android app ($device)".take(64)))

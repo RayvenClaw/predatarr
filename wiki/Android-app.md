@@ -1,19 +1,34 @@
-A native app for Android 10 and newer, as a remote control for your own predatarr. It speaks with your server and with nobody else, has no ads and collects nothing.
+A native app for Android 10 and newer, for your own predatarr. It has every page of the web interface, speaks with your server and with nobody else, has no ads and collects nothing.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/android-dark.webp">
   <img src="https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/android-light.webp" alt="The Android app: the start page, downloads to review, and what an episode falls short of" width="100%">
 </picture>
 
-| Page | What it is for |
-|---|---|
-| Home | What falls short, what waits for you, problems, and how each Sonarr and Radarr is doing |
-| Findings | Files that fall short of their target, and why; hunt, ignore or start over, one or several at once |
-| Downloads | Approve or dismiss what predatarr proposes, and import or remove what is in the queue |
-| Library | Movies and series, with their files, seasons and episodes |
-| Add | A movie or series, a release from your indexers, and the upcoming titles to approve |
+The bar at the bottom leads to Home, Findings, Downloads and Library, and its **+** adds a movie or series, finds a release or opens the upcoming titles. The button with the lines, at the top, opens **All pages**, with a search over pages, instances, targets and titles:
 
-Targets, indexers, users and the other settings stay in the web interface, and so does the player. The app opens them in the browser.
+| Group | Pages |
+|---|---|
+| Media | Library, NZB library, moments, storage, streams |
+| Upgrades | Findings, why stuck, targets, activity, history |
+| Downloads | Downloads to review and the queue, quality claims |
+| Discover | Add a movie or series, film series, upcoming, discovery rules |
+| Indexing | Indexers, manual search, index sync, release filter, language titles, cache, statistics, request log, client keys, Prowlarr import |
+| Setup | Instances with all their settings, account, connections, users and keys, backups, system, logs, and the app itself |
+
+The [NZB library](https://github.com/RayvenClaw/predatarr/blob/main/docs/specs/nzb-library.md) is a tab of **Library**: watch, sort, send on or download what you have saved.
+
+## Watch
+
+The player is the app's own. It plays from the search and from the NZB library, with audio tracks, subtitles and their look, chapters, moments, speed, a picture in a corner of the screen, and the same Anime4K and FidelityFX shaders as the web interface. Tap twice at the side to jump ten seconds.
+
+## What needs a browser
+
+- **Adding a passkey**: a passkey belongs to a web address. Renaming and removing one works in the app.
+- **Casting with Google Cast**: the app has no Google services in it. The player gives you a link that a TV or another player can open.
+- **Signing in as a viewer**: the app needs an administrator or an API key, and a viewer may not make one.
+
+For a password, the second step and passkeys, the app asks for your password again, as the server does not let a key change them.
 
 ## Install it
 
@@ -37,7 +52,7 @@ Behind a proxy that signs people in, choose **Use an API key instead** and paste
 
 ## Notifications
 
-They are off until you turn them on under **Settings → Notifications**: downloads to review, new problems and upcoming titles. The app asks your server about twice an hour while the phone is online, so nothing goes through Google, and a message can come late. For messages at once, use a [notification channel](https://github.com/RayvenClaw/predatarr/wiki/Notifications-and-media-servers).
+They are off until you turn them on under **The app → Notifications**, behind the gear: downloads to review, new problems and upcoming titles. The app asks your server about twice an hour while the phone is online, so nothing goes through Google, and a message can come late. For messages at once, use a [notification channel](https://github.com/RayvenClaw/predatarr/wiki/Notifications-and-media-servers).
 
 ## Away from home
 

@@ -14,6 +14,9 @@ enum class Topic(vararg val events: String) {
     INSTANCES("instance.status", "sync.progress"),
     QUEUE("queue.updated"),
     UPCOMING("discovery.updated"),
+    /** Nothing the server tells by itself: the app says so after a change of its own. */
+    SETUP,
+    NZBS,
 }
 
 /** Hears from the server what has changed, while the app is on the screen. It says only what, and the pages ask again. */

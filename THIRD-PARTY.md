@@ -3,7 +3,8 @@
 predatarr is `GPL-3.0-only`. These parts come from other projects and keep their own notices. Dependencies are not
 listed here: `Cargo.lock` and `web/pnpm-lock.yaml` pin them, `cargo deny check` holds the crates to an allow-list, and
 the image build collects their license texts (`docker/licenses.sh`, `web/scripts/licenses.mjs`). Those of the Android
-app are in `android/gradle/libs.versions.toml`, and their license texts in `android/licences/`, which the app shows.
+app are in `android/gradle/libs.versions.toml`, and their license texts in `android/licences/`, which the app shows. The
+app also has the shaders listed below, with their notices.
 
 | Where | From | License |
 |---|---|---|

@@ -369,3 +369,19 @@ val PROBLEM_WHY = mapOf(
         "import" to "It reports that it cannot import.",
     ),
 )
+
+/** Why the release filter, or a check of a download, refuses a release. */
+val RULES = mapOf(
+    "quality_not_allowed" to "Quality not allowed",
+    "below_min_format_score" to "Custom format score too low",
+    "not_an_upgrade" to "No upgrade of the file",
+    "size_limit" to "Size outside the limits",
+    "release_profile" to "Refused by a release profile",
+    "other_title" to "Names another title than the one searched by id",
+    "other_film" to "Another film: its year or season does not fit",
+    "bonus_disc" to "A disc of extras, not the film",
+    "blocked_group" to "Group left out for the title after an upgrade loop",
+    "imported_without_fix" to "Already imported without fixing the item",
+    "removed_no_upgrade" to "Its download was removed as no upgrade",
+    "removed_no_files" to "Its download held no file to import",
+)

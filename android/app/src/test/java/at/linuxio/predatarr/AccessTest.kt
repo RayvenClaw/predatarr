@@ -40,11 +40,12 @@ class AccessTest {
         }
         val pages = listOf(
             Page.Start, Page.Findings, Page.Downloads, Page.Library, Page.OneItem(11), Page.OneTitle(21), Page.OneTitle(22), Page.OneInstance(1), Page.OneInstance(2), Page.Problems, Page.Upcoming, Page.Activity,
-            Page.FindTitle("movie"), Page.AddTitle(Found("series", "A Winter in Reykjavik", instances = listOf(FoundIn(2)))), Page.FindRelease, Page.Setup, Page.Alerts, Page.Server, Page.About, Page.OneLicence(0),
+            Page.FindTitle("movie"), Page.AddTitle(Found("series", "A Winter in Reykjavik", instances = listOf(FoundIn(2)))), Page.FindRelease(), Page.Setup, Page.Alerts, Page.Server, Page.About, Page.OneLicence(0),
         )
         val faults = mutableListOf<String>()
         var seen = 0
-        for (page in pages) {
+        for ((i, page) in (pages + TourTest.pages).withIndex()) {
+            if (i == pages.size) example.made = Example.Made.FULL
             rule.runOnUiThread { shell.go(page) }
             repeat(10) { Thread.sleep(20); rule.waitForIdle() }
             val density = rule.density.density

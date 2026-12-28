@@ -16,29 +16,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import at.linuxio.predatarr.data.Added
 import at.linuxio.predatarr.data.Found
-import at.linuxio.predatarr.data.Hit
 import at.linuxio.predatarr.data.Lookup
 import at.linuxio.predatarr.data.NewTitle
 import at.linuxio.predatarr.data.Options
-import at.linuxio.predatarr.data.ReleasesQuery
-import at.linuxio.predatarr.data.SearchFor
-import at.linuxio.predatarr.data.SearchId
-import at.linuxio.predatarr.data.SearchPage
-import at.linuxio.predatarr.data.SearchStatus
-import at.linuxio.predatarr.data.Send
-import at.linuxio.predatarr.data.SendTargets
-import at.linuxio.predatarr.data.Sent
-import at.linuxio.predatarr.data.Target
 import at.linuxio.predatarr.data.Topic
+import at.linuxio.predatarr.data.gen.CollectionPreset
+import at.linuxio.predatarr.data.gen.LookupSearchIn
 import kotlinx.coroutines.delay
 
 /** What the plus sign offers. */
@@ -56,7 +46,7 @@ fun AddSheet() {
                 AddTile(Icons.Tv, "Series", "To Sonarr", Modifier.weight(1f)) { go(Page.FindTitle("series")) }
             }
             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
-                AddTile(Icons.Search, "Release", "Search the indexers yourself", Modifier.weight(1f)) { go(Page.FindRelease) }
+                AddTile(Icons.Search, "Release", "Search the indexers yourself", Modifier.weight(1f)) { go(Page.FindRelease()) }
                 AddTile(Icons.Calendar, "Upcoming", "Titles predatarr has found", Modifier.weight(1f)) { go(Page.Upcoming) }
             }
         }
@@ -95,7 +85,7 @@ fun FindTitlePage(kind: String) = Column(Modifier.fillMaxSize()) {
                 val here = found.instances.isNotEmpty() && found.instances.all { it.arrId != null }
                 CardRow(at == 0, at == answer.results.lastIndex, onClick = {
                     val id = found.instances.firstOrNull { it.libraryId != null }?.libraryId
-                    if (!here) shell.go(Page.AddTitle(found)) else if (id != null) shell.go(Page.OneTitle(id)) else shell.say("It is there already, and shows up in the library after the next sync.")
+                    if (here && id != null) shell.go(Page.OneTitle(id)) else shell.go(Page.AddTitle(found))
                 }) {
                     Poster(found.poster?.let { shell.api.url("lookup/cover", "u" to it) }, 44.dp, posterSize, mediaIcon(kind))
                     Lines(found.title, parts(found.year?.toString(), found.seasons?.let { count(it, "season") }), found.overview)
@@ -106,21 +96,27 @@ fun FindTitlePage(kind: String) = Column(Modifier.fillMaxSize()) {
     }
 }
 
+/** What the manual search is asked for a title: with its id nothing else of the same name is found. */
+internal fun Found.asked() = title + if (kind == "movie") tmdbId?.let { " {TmdbId:$it}" }.orEmpty() else tvdbId?.let { " {TvdbId:$it}" }.orEmpty()
+
 private val monitors = listOf("all" to "All episodes", "future" to "Future ones", "firstSeason" to "First season", "latestSeason" to "Latest season", "none" to "None")
 private val availabilities = listOf("released" to "Released", "inCinemas" to "In cinemas", "announced" to "Announced")
 private val seriesTypes = listOf("standard" to "Standard", "anime" to "Anime", "daily" to "Daily")
 
 @Composable
-fun AddTitlePage(found: Found) {
+fun AddTitlePage(found: Found, presets: List<CollectionPreset> = emptyList()) {
     val shell = shell
     val here = spot
     val movie = found.kind == "movie"
     val open = found.instances.filter { it.arrId == null }
-    var instance by rememberSaveable { mutableStateOf(open.firstOrNull()?.instanceId ?: 0) }
+    var instance by rememberSaveable { mutableStateOf((open.firstOrNull { o -> presets.any { it.instanceId == o.instanceId } } ?: open.firstOrNull())?.instanceId ?: 0) }
+    // how the other films of its series were added
+    val preset = presets.firstOrNull { it.instanceId == instance }
     var profile by rememberSaveable(instance) { mutableStateOf<Long?>(null) }
     var folder by rememberSaveable(instance) { mutableStateOf<String?>(null) }
     var monitor by rememberSaveable { mutableStateOf("all") }
-    var availability by rememberSaveable { mutableStateOf("released") }
+    var availability by rememberSaveable(instance) { mutableStateOf(preset?.minimumAvailability ?: "released") }
+    var folders by rememberSaveable { mutableStateOf(true) }
     var type by rememberSaveable { mutableStateOf("standard") }
     var search by rememberSaveable { mutableStateOf(true) }
     val options = rememberLoaded<Options>("options $instance") { get("discovery/${if (movie) "radarr" else "sonarr"}/$instance/options") }
@@ -130,15 +126,20 @@ fun AddTitlePage(found: Found) {
                 Poster(found.poster?.let { shell.api.url("lookup/cover", "u" to it) }, 88.dp, Modifier.size(88.dp, 130.dp), mediaIcon(found.kind))
                 Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
                     Text(found.title, color = look.text, style = Type.title)
-                    Muted(parts(found.year?.toString(), found.seasons?.let { count(it, "season") }))
+                    Muted(parts(found.year?.toString(), found.seasons?.let { count(it, "season") }, found.runtime?.takeIf { it > 0 }?.let { "$it min" }, found.studio, found.status, found.rating?.takeIf { it > 0 }?.let { "rated ${"%.1f".format(it)}" }))
+                    if (found.genres.isNotEmpty()) Muted(found.genres.joinToString(", "))
                 }
             }
             if (!found.overview.isNullOrBlank()) Text(found.overview, color = look.muted, style = Type.muted, maxLines = 5, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
+        Card(spacing = 0.dp) { NavRow("Find releases of it", "Search the indexers yourself", Icons.Search) { shell.go(Page.FindRelease(found.asked(), if (movie) "movie" else "tv")) } }
+        for (had in found.instances.filter { it.arrId != null }) Card(spacing = 0.dp) {
+            NavRow("${had.name} has it", "Search for it there now", Icons.Hunt, arrow = false) { shell.run { shell.api.tell("lookup/search", LookupSearchIn(had.arrId ?: 0, had.instanceId)); shell.say("The search has started. What it takes shows in the queue.") } }
+        }
         if (open.size > 1) Choice("To", open.map { it.instanceId to it.name }, instance) { instance = it }
-        Await(options) { set ->
-            val quality = profile ?: set.qualityProfiles.firstOrNull()?.id
-            val root = folder ?: set.rootFolders.firstOrNull()
+        if (open.isNotEmpty()) Await(options) { set ->
+            val quality = profile ?: set.qualityProfiles.firstOrNull { it.id == preset?.qualityProfileId }?.id ?: set.qualityProfiles.firstOrNull()?.id
+            val root = folder ?: set.rootFolders.firstOrNull { it.trimEnd('/', '\\') == preset?.rootFolder?.trimEnd('/', '\\') } ?: set.rootFolders.firstOrNull()
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Choice("Quality profile", set.qualityProfiles.map { it.id to it.name }, quality) { profile = it }
                 if (set.rootFolders.size > 1) Choice("Folder", set.rootFolders.map { it to it }, root) { folder = it }
@@ -147,91 +148,20 @@ fun AddTitlePage(found: Found) {
                     Choice("Watch for", monitors, monitor) { monitor = it }
                     Choice("Kind of series", seriesTypes, type) { type = it }
                 }
+                if (!preset?.tags.isNullOrEmpty()) Muted("Tagged ${preset.tags.joinToString(", ")}, like the parts you have, so the same target judges it.")
+                if (!movie) Card { Toggle("A folder for each season", folders) { folders = it } }
                 Card { Toggle("Search at once", search, hint = "Otherwise it waits for new releases") { search = it } }
                 Button("Add", Modifier.fillMaxWidth(), Icons.Plus, primary = true, enabled = quality != null && root != null && !shell.busy) {
                     shell.run {
                         val done = shell.api.post<NewTitle, Added>(
                             "lookup/add",
-                            NewTitle(instance, quality!!, root!!, monitor.takeUnless { movie }, availability.takeIf { movie }, type.takeUnless { movie }, search, found.tmdbId.takeIf { movie }, found.tvdbId.takeUnless { movie }),
+                            NewTitle(instance, quality!!, root!!, monitor.takeUnless { movie }, availability.takeIf { movie }, type.takeUnless { movie }, search, found.tmdbId.takeIf { movie }, found.tvdbId.takeUnless { movie }, folders.takeUnless { movie }, preset?.tags?.takeIf { it.isNotEmpty() }),
                         )
                         shell.app.live.bump(Topic.LIBRARY)
                         shell.say(if (done.added) "${found.title} was added." else "${found.title} was there already.")
                         shell.leave(here)
                     }
                 }
-            }
-        }
-    }
-}
-
-// ---- a release ----
-
-private val orders = listOf("published" to "Newest", "size" to "Largest", "grabs" to "Most grabbed")
-
-@Composable
-fun FindReleasePage() = Column(Modifier.fillMaxSize()) {
-    val shell = shell
-    val now = now
-    var typed by rememberSaveable { mutableStateOf("") }
-    var search by rememberSaveable { mutableStateOf<String?>(null) }
-    var sort by rememberSaveable { mutableStateOf("published") }
-    var opened by remember { mutableStateOf<Hit?>(null) }
-    TopBar("Find a release", { shell.back() })
-    SearchBar(typed, "Name of the release", now = true, onDone = {
-        if (typed.isNotBlank()) shell.run { search = shell.api.post<SearchFor, SearchId>("search", SearchFor(typed.trim())).id }
-    }) { typed = it }
-    val id = search ?: return@Column Empty(Icons.Search, "Search your indexers", "Predatarr asks all of them, and you choose what to download. It counts toward their limits.")
-    val status = rememberLoaded<SearchStatus>("search $id") { get("search/$id") }
-    val running = status.value?.state == "running"
-    LaunchedEffect(running) { while (running) { delay(1000); status.again() } }
-    ChipLine(Modifier.padding(vertical = 8.dp)) { for ((code, word) in orders) Chip(word, sort == code) { sort = code } }
-    val failed = status.value?.indexers.orEmpty().filter { it.state == "failed" }
-    Muted(
-        parts(if (running) "Searching…" else null, status.value?.let { count(it.total, "release") }, if (failed.isNotEmpty()) "no answer from ${failed.joinToString(", ") { it.name }}" else null),
-        Modifier.padding(horizontal = 18.dp),
-    )
-    val list = rememberPaged<Hit>("hits $id $sort", id = { it.id }) { after ->
-        val from = after?.toInt() ?: 0
-        val page = post<ReleasesQuery, SearchPage>("search/$id/releases", ReleasesQuery(50, from, sort, "desc"))
-        Chunk(page.releases, (from + page.releases.size).takeIf { page.releases.isNotEmpty() && it < page.matched }?.toString(), page.matched)
-    }
-    LaunchedEffect(status.value?.total, running) { list.paged.again() }
-    LongList(list, { it.id }, { if (!running) Empty(Icons.Search, "Nothing found", "No indexer has a release with these words.") }, Modifier.weight(1f)) { hit, first, last ->
-        CardRow(first, last, onClick = { opened = hit }) {
-            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-                Text(hit.title, color = look.text, style = Type.muted.strong(), maxLines = 3)
-                Text(parts(size(hit.size), hit.indexer, hit.published?.let { ago(it, now) }, hit.seeders?.let { count(it, "seeder") }), color = look.muted, style = Type.small)
-            }
-            if (hit.passworded == true) MoodTag("Password", Mood.WARN)
-        }
-    }
-    SendSheet(opened) { opened = null }
-}
-
-/** Only a release of Usenet has a file that predatarr can pass on. */
-@Composable
-private fun SendSheet(hit: Hit?, onClose: () -> Unit) = BottomSheet(hit, { "Release" }, onClose) { shown ->
-    val shell = shell
-    val token = shown.download?.substringBefore('?')?.substringAfterLast('/')?.takeIf { it.isNotEmpty() && shown.protocol == "usenet" }
-    Column(Modifier.padding(horizontal = Sizes.pad), Arrangement.spacedBy(12.dp)) {
-        Text(shown.title, color = look.text, style = Type.row)
-        Muted(parts(size(shown.size), shown.indexer, shown.grabs?.let { "grabbed ${count(it, "time")}" }))
-        if (token == null) return@Column Notice("Only releases from Usenet can be sent on. Torrents go through Sonarr or Radarr.", Icons.Info)
-        val targets = rememberLoaded<SendTargets>("targets") { get("send-targets") }
-        fun send(kind: String, id: Long, name: String) {
-            onClose()
-            shell.run {
-                val sent = shell.api.post<Send, Sent>("search/send", Send(shown.indexerId, token, Target(kind, id)))
-                shell.say(if (sent.ok && sent.approved != false) "Sent to $name." else parts(sent.message, sent.rejections.joinToString(", ")).ifEmpty { "$name did not take it." })
-                shell.app.live.bump(Topic.QUEUE)
-            }
-        }
-        Await(targets) { all ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (all.clients.isEmpty() && all.arrs.isEmpty()) Notice("There is no download client to send it to. Connect one in the web interface.", Icons.Info)
-                for (client in all.clients) Button("Download with ${client.name}", Modifier.fillMaxWidth(), Icons.Download, primary = true) { send("client", client.id, client.name) }
-                for (arr in all.arrs) Button("Offer it to ${arr.name}", Modifier.fillMaxWidth(), Icons.Send) { send("arr", arr.id, arr.name) }
-                if (all.arrs.isNotEmpty()) Muted("Sonarr and Radarr check it against the profile, and say no to what they would not take.")
             }
         }
     }

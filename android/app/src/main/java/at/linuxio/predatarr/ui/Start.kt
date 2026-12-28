@@ -36,8 +36,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import at.linuxio.predatarr.data.DiscoveryStatus
+import at.linuxio.predatarr.data.gen.Assignments
+import at.linuxio.predatarr.data.gen.ContinueItem
+import at.linuxio.predatarr.data.gen.DiscoveryStatus
+import at.linuxio.predatarr.data.gen.Facets
+import at.linuxio.predatarr.data.gen.SavedView
 import at.linuxio.predatarr.data.Instance
+import at.linuxio.predatarr.data.Named
 import at.linuxio.predatarr.data.Pending
 import at.linuxio.predatarr.data.Problem
 import at.linuxio.predatarr.data.Shelf
@@ -51,17 +56,20 @@ import java.io.IOException
 private val side = Modifier.padding(horizontal = Sizes.pad)
 
 /** What the start page shows, loaded in one go so that it does not grow piece by piece. */
-class Overview(val instances: List<Instance>, val stats: Map<Long, Stats>, val problems: List<Problem>, val pending: Pending, val upcoming: Int, val latest: List<Title>, val version: String)
+class Overview(val instances: List<Instance>, val stats: Map<Long, Stats>, val problems: List<Problem>, val pending: Pending, val upcoming: Int, val latest: List<Title>, val version: String, val views: List<Pair<SavedView, Long>>, val watching: List<ContinueItem>, val steps: List<GuideStep>)
 
 @Composable
 fun StartPage() = Column(Modifier.fillMaxSize()) {
     val shell = shell
     MainBar("Predatarr")
-    val overview = rememberLoaded("overview", Topic.INSTANCES, Topic.ITEMS, Topic.QUEUE, Topic.LIBRARY, Topic.UPCOMING) {
+    val guide = settings.guide
+    val overview = rememberLoaded("overview $guide", Topic.INSTANCES, Topic.SETUP, Topic.ITEMS, Topic.QUEUE, Topic.LIBRARY, Topic.UPCOMING) {
         Overview(
             get("instances"), get<List<Stats>>("stats").associateBy { it.instanceId }, get("system/problems"), get("queue/pending"),
-            get<DiscoveryStatus>("discovery/status").run { if (enabled) counts["proposed"] ?: 0 else 0 },
+            get<DiscoveryStatus>("discovery/status").run { if (enabled) counts["proposed"]?.toInt() ?: 0 else 0 },
             get<Shelf>("library", "sort" to "-added", "limit" to 12).items, get<Status>("system/status").version,
+            get<List<SavedView>>("views").filter { it.dashboard }.map { it to get<Facets>("items/facets", *FindingsView.of(it.query).asked().toTypedArray()).total },
+            get("watch/continue"), if (guide) steps() else emptyList(),
         )
     }
     // what somebody sees here need not be told any more
@@ -71,13 +79,14 @@ fun StartPage() = Column(Modifier.fillMaxSize()) {
         OnAgain { scroll.animateScrollTo(0) }
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 8.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
             SearchEntry()
-            if (all.instances.isEmpty()) return@Column NoInstances()
+            if (all.steps.any { !it.done }) Guide(all.steps)
+            if (all.instances.isEmpty()) { if (!guide) NoInstances(); return@Column }
             Numbers(all)
             Quick(
                 listOf(
                     Tool(Icons.Film, "Add movie", "Add a movie") { shell.go(Page.FindTitle("movie")) },
                     Tool(Icons.Tv, "Add series", "Add a series") { shell.go(Page.FindTitle("series")) },
-                    Tool(Icons.Search, "Releases", "Find a release") { shell.go(Page.FindRelease) },
+                    Tool(Icons.Search, "Releases", "Find a release") { shell.go(Page.FindRelease()) },
                     Tool(Icons.Calendar, "Upcoming", "Upcoming titles") { shell.go(Page.Upcoming) },
                     Tool(Icons.History, "Activity") { shell.go(Page.Activity) },
                 ), side,
@@ -86,6 +95,8 @@ fun StartPage() = Column(Modifier.fillMaxSize()) {
             if (all.upcoming > 0) Card(side, 0.dp) {
                 NavRow("Upcoming titles", "${count(all.upcoming, "title")} to review", Icons.Calendar) { shell.go(Page.Upcoming) }
             }
+            Watching(all.watching)
+            if (all.views.isNotEmpty()) Card(side, 0.dp, "Your views") { for ((view, n) in all.views) NavRow(view.name, null, Icons.Bookmark, trailing = { Text(number(n), color = look.muted) }) { shell.findings = FindingsView.of(view.query); shell.go(Page.Findings) } }
             Card(side, 4.dp, "Sonarr and Radarr") { for (instance in all.instances) InstanceRow(instance, all.stats[instance.id]) }
             Latest(all.latest)
             Muted("Version ${all.version} on ${shell.api.server.host}", side.padding(horizontal = 6.dp))
@@ -198,11 +209,62 @@ private fun Latest(titles: List<Title>) {
     }
 }
 
+/** What was watched and not finished, to go on where it stopped. */
+@Composable
+private fun Watching(items: List<ContinueItem>) {
+    if (items.isEmpty()) return
+    val shell = shell
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CardTitle("Continue watching", side)
+        Row(Modifier.horizontalScroll(rememberScrollState()).height(IntrinsicSize.Min).then(side), Arrangement.spacedBy(10.dp)) {
+            for (one in items) Column(Modifier.width(116.dp).fillMaxHeight().tap(Shapes.round, look.surface) { shell.go(Page.Watch(at.linuxio.predatarr.ui.Start.Entry(one.libraryId))) }.padding(8.dp), Arrangement.spacedBy(6.dp)) {
+                Poster(one.posterVersion?.let { shell.api.url("nzb-library/${one.libraryId}/poster", "v" to it) }, 100.dp, Modifier.fillMaxWidth().height(150.dp), Icons.Play)
+                Bar(if (one.duration > 0) one.seconds.toFloat() / one.duration else 0f)
+                Text(one.name, color = look.text, style = Type.small, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** One of the few steps from a fresh server to one that hunts, ticked by how things really are. */
+class GuideStep(val title: String, val done: Boolean, val why: String, val action: String, val page: Page)
+
+internal fun stepsOf(instances: List<Instance>, targets: Int, assigned: Map<Long, Assignments>): List<GuideStep> {
+    val open = instances.firstOrNull { one -> assigned[one.id]?.run { defaultTargetId == null && overrides.none { it.targetId != null } && typeDefaults.orEmpty().none { it.targetId != null } } != false }
+    val unread = instances.firstOrNull { it.lastSync.at == null }
+    return listOf(
+        GuideStep("Connect Radarr or Sonarr", instances.isNotEmpty(), "Predatarr reads the library with the address and the API key, which is in the *arr under Settings, General. It never deletes movies, series or files.", "Add an instance", Page.EditInstance()),
+        GuideStep("Say what a good file has", targets > 0, "A target lists the audio and subtitle languages and the quality you want, for example Japanese audio with English subtitles.", "New target", Page.OneTarget()),
+        GuideStep("Give each instance a target", instances.isNotEmpty() && open == null, (open?.let { "${it.name} has no target yet, so nothing in it is checked. " } ?: "") + "Pick one for the whole instance; tags can choose another one for some items.", "Choose targets", open?.let { Page.InstanceTargets(it.id) } ?: Page.Instances),
+        GuideStep("Let the first sync finish", instances.isNotEmpty() && unread == null, "Predatarr reads the library, checks every file against its target and then hunts for fixes by itself, within the limits you set.", "Watch it", unread?.let { Page.OneInstance(it.id) } ?: Page.Instances),
+    )
+}
+
+private suspend fun at.linuxio.predatarr.data.Api.steps(): List<GuideStep> {
+    val instances: List<Instance> = get("instances")
+    return stepsOf(instances, get<List<Named>>("targets").size, instances.associate { it.id to get("instances/${it.id}/assignments") })
+}
+
+@Composable
+private fun Guide(steps: List<GuideStep>) {
+    val shell = shell
+    val at = steps.firstOrNull { !it.done } ?: return
+    Card(side, 8.dp, "Get started", "Hide", { shell.app.store.settings { it.copy(guide = false) } }) {
+        Muted("${steps.count { it.done }} of ${steps.size} steps done. Predatarr works by itself once they are.")
+        steps.forEachIndexed { i, step ->
+            Row(Modifier.semantics(mergeDescendants = true) { }, Arrangement.spacedBy(12.dp)) {
+                if (step.done) Pic(Icons.Check, look.accentText, 20.dp, Modifier.semantics { contentDescription = "Done" }) else Text("${i + 1}", Modifier.width(20.dp), look.muted, textAlign = TextAlign.Center)
+                Text(step.title, color = if (step === at) look.text else look.muted, style = if (step === at) Type.row else Type.label)
+            }
+            if (step === at) { Muted(step.why); Button(step.action, Modifier.fillMaxWidth(), primary = true) { shell.go(step.page) } }
+        }
+    }
+}
+
 @Composable
 private fun NoInstances() {
     val shell = shell
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Empty(Icons.Server, "No Sonarr or Radarr yet", "Predatarr has nothing to look after. Connect Sonarr or Radarr in the web interface, and everything about them shows up here.", "Open the web interface") { shell.site(context, "/instances") }
+    Empty(Icons.Server, "No Sonarr or Radarr yet", "Predatarr has nothing to look after. Connect Sonarr or Radarr, and everything about them shows up here.", "Connect one") { shell.go(Page.EditInstance()) }
 }
 
 fun mediaIcon(media: String): ImageVector = if (media == "movie") Icons.Film else Icons.Tv
@@ -211,12 +273,11 @@ fun mediaIcon(media: String): ImageVector = if (media == "movie") Icons.Film els
 @Composable
 fun ProblemsPage() = SubPage("Needs attention") {
     val shell = shell
-    val context = androidx.compose.ui.platform.LocalContext.current
     Await(rememberLoaded<List<Problem>>("problems", Topic.INSTANCES) { get("system/problems") }) { problems ->
         if (problems.isEmpty()) return@Await Empty(Icons.Check, "All is well", "Predatarr has nothing to report.")
         Card(spacing = 0.dp) {
-            for (problem in problems) NavRow(problem.titled(), problem.why(), Icons.Alert, if (problem.severity == "error") look.danger else look.warn, trailing = { Pic(Icons.Outside, look.muted, 18.dp) }) { shell.site(context, problem.page) }
+            for (problem in problems) NavRow(problem.titled(), problem.why(), Icons.Alert, if (problem.severity == "error") look.danger else look.warn) { shell.open(pageOf(problem.page)) }
         }
-        Muted("A tap opens the place in the web interface where it can be solved.", Modifier.padding(6.dp))
+        Muted("A tap opens the place where it can be solved.", Modifier.padding(6.dp))
     }
 }

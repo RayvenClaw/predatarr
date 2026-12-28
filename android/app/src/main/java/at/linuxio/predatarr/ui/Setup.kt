@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -29,13 +28,12 @@ import at.linuxio.predatarr.data.Theme
 import at.linuxio.predatarr.notify.WatchJob
 
 @Composable
-fun SetupPage() = SubPage("Settings") {
+fun SetupPage() = SubPage("The app") {
     val shell = shell
     val settings = settings
-    val context = LocalContext.current
     Card(spacing = 0.dp, title = "Server") {
         NavRow(shell.api.server.host, parts("signed in", shell.home.link.user.ifEmpty { null }?.let { "as $it" }).replaceFirstChar(Char::uppercase).replace(" · ", " "), Icons.Server) { shell.go(Page.Server) }
-        NavRow("Everything else", "Targets, indexers, users: in the web interface", Icons.Outside) { shell.site(context, "/settings") }
+        NavRow("Settings of the server", "Account, connections, users, backups and the system", Icons.Sliders) { shell.go(Page.SettingsGroup("")) }
     }
     Card(spacing = 0.dp, title = "App") {
         NavRow("Notifications", if (!settings.watch) "Off" else if (shell.app.notices.allowed()) "On, about twice an hour" else "Not allowed by the phone", Icons.Bell, hintColor = if (settings.watch && !shell.app.notices.allowed()) look.warn else look.muted) { shell.go(Page.Alerts) }
@@ -99,7 +97,7 @@ fun ServerPage() = SubPage("Server") {
     Card(spacing = 0.dp) { NavRow("Open the web interface", null, Icons.Outside) { shell.site(context, "/") } }
     Button("Sign out", icon = Icons.Leave, danger = true) {
         shell.question = Question(
-            "Sign out?", if (home.link.keyId != null) "The app's key is deleted on the server, and this phone forgets the address." else "This phone forgets the address and the key. The key itself stays valid; delete it in the web interface if nothing else uses it.", "Sign out", danger = true,
+            "Sign out?", if (home.link.keyId != null) "The app's key is deleted on the server, and this phone forgets the address." else "This phone forgets the address and the key. The key itself stays valid; delete it under Users and keys if nothing else uses it.", "Sign out", danger = true,
         ) {
             shell.run {
                 val gone = shell.app.leave()
@@ -132,8 +130,8 @@ fun AboutPage() = SubPage("About") {
 }
 
 private val titles = mapOf(
-    "predatarr.txt" to "Predatarr: GPL, version 3", "apache-2.0.txt" to "Android, Compose, Kotlin and OkHttp: Apache License 2.0", "kotlin.txt" to "Kotlin: notices", "lucide.txt" to "Icons: Lucide, ISC",
-    "public-suffix-list.txt" to "Public Suffix List: MPL 2.0",
+    "predatarr.txt" to "Predatarr: GPL, version 3", "apache-2.0.txt" to "Android, Compose, Media3, Kotlin and OkHttp: Apache License 2.0", "kotlin.txt" to "Kotlin: notices", "lucide.txt" to "Icons: Lucide, ISC",
+    "public-suffix-list.txt" to "Public Suffix List: MPL 2.0", "anime4k.txt" to "Anime4K shaders: MIT and Unlicense", "fidelityfx.txt" to "AMD FidelityFX FSR and CAS: MIT",
 )
 
 /** The text of a licence. Some are long: only what is seen is made. */

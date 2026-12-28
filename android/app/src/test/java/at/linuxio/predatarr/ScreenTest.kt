@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -25,9 +26,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import at.linuxio.predatarr.data.Theme
 import at.linuxio.predatarr.data.Topic
 import at.linuxio.predatarr.ui.Frame
+import at.linuxio.predatarr.ui.Kind
 import at.linuxio.predatarr.ui.Nav
 import at.linuxio.predatarr.ui.Page
 import at.linuxio.predatarr.ui.Shell
+import at.linuxio.predatarr.ui.sections
+import at.linuxio.predatarr.ui.settingGroups
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
@@ -54,6 +58,7 @@ class ScreenTest {
     private val pictures = System.getProperty("screenshots").orEmpty()
     private val example = Example()
     private lateinit var shell: Shell
+    private val nav = Nav()
 
     @Before fun start() {
         Locale.setDefault(Locale.forLanguageTag("en-GB"))
@@ -66,7 +71,7 @@ class ScreenTest {
         if (signedIn) app.enter(example.link, Example.KEY)
         rule.setContent {
             val scope = rememberCoroutineScope()
-            shell = remember { Shell(app, Nav(), scope) { Example.NOW } }
+            shell = remember { Shell(app, nav, scope) { Example.NOW } }
             Frame(shell)
         }
         rule.waitForIdle()
@@ -181,7 +186,9 @@ class ScreenTest {
         open()
         go(Page.Downloads)
         tap("Queue")
-        see("3.0 GB left")
+        see("Not better than the current file")
+        tap("All", last = true)
+        see("3.0 GB")
         shot("22-queue")
         tap("Salt.and.Starlight")
         see("Not better than the current file")
@@ -218,7 +225,7 @@ class ScreenTest {
         see("2 items queued to be searched.")
         tap("Filter")
         shot("32-filter")
-        tap("Audio", last = true)
+        rule.onNode(hasText("Audio") and hasClickAction()).performClick()
         rule.waitUntil("the kind is asked for", 5000) { example.asked.any { it.url.queryParameter("kind") == "audio" } }
     }
 
@@ -233,6 +240,7 @@ class ScreenTest {
         shot("34-item-below")
         see("A fix is out there.")
         press("Ignore")
+        tap("Ignore", last = true)
         assertEquals("""{"action":"ignore","item_ids":[11]}""", ordered("POST /items/actions"))
         tap("Undo")
         rule.waitUntil("it is taken back", 5000) { example.orders.last().second == """{"action":"unignore","item_ids":[11]}""" }
@@ -284,27 +292,28 @@ class ScreenTest {
 
     @Test fun `a release is found and sent on`() {
         open()
-        go(Page.FindRelease)
-        type("Name of the release", "glass harbour")
+        go(Page.FindRelease())
+        type("Search your indexers", "glass harbour")
         rule.onNode(hasSetTextAction()).performImeAction()
-        see("no answer from Other indexer")
-        see("34 seeders")
+        see("1 failed")
+        see("34 seeding")
         shot("52-releases")
         tap("1080p.WEB.H264-OTHER")
-        see("Only releases from Usenet")
+        see("Copy the name")
     }
 
     @Test fun `a release of Usenet goes to the client by its token`() {
         open()
-        go(Page.FindRelease)
-        type("Name of the release", "glass harbour")
+        go(Page.FindRelease())
+        type("Search your indexers", "glass harbour")
         rule.onNode(hasSetTextAction()).performImeAction()
         tap("GERMAN.DL.1080p")
-        see("Download with SABnzbd")
+        tap("Send on")
+        see("SABnzbd")
         shot("53-send")
-        tap("Download with SABnzbd")
-        assertEquals("""{"indexer":5,"token":"tok.en-1","target":{"kind":"client","id":1}}""", ordered("POST /search/send"))
-        see("Sent to SABnzbd.")
+        tap("SABnzbd")
+        assertEquals("""{"indexer":5,"target":{"kind":"client","id":1},"token":"tok.en-1"}""", ordered("POST /search/send"))
+        see("Sent.")
     }
 
     @Test fun `upcoming titles are approved`() {
@@ -315,14 +324,15 @@ class ScreenTest {
         tap("Moonlit Cartographers")
         see("Adds the series")
         shot("61-candidate")
-        tap("Approve")
+        tap("Add to Sonarr")
         assertEquals("""{"action":"approve","ids":[501]}""", ordered("POST /discovery/actions"))
     }
 
     @Test fun `an instance is paused, and the other pages open`() {
         open()
         go(Page.OneInstance(1))
-        see("4 of 20 this hour")
+        see("Searches this hour")
+        see("4 of 20")
         shot("70-instance")
         tap("Pause")
         ordered("POST /instances/1/pause")
@@ -372,6 +382,7 @@ class ScreenTest {
         app.live.bump(Topic.INSTANCES)
         see("What you see is from before.")
         see("downloads to review")
+        example.other["GET /instances/9"] = Example.fault(404, "not_found", "There is no instance 9.")
         go(Page.OneInstance(9))
         see("Nothing to show")
         shot("06-trouble")
@@ -408,5 +419,78 @@ class ScreenTest {
         shot("95-large-downloads")
         go(Page.Library)
         shot("96-large-library")
+    }
+
+    @Test fun `only what was changed of an instance is sent, and only once it is right`() {
+        open()
+        val right = settingGroups.flatMap { it.all }.associate { it.key to when (it.kind) { Kind.SWITCH -> "true"; Kind.ONE -> "\"${it.options.first().first}\""; Kind.ZONE -> "\"\""; Kind.LANGUAGES -> "[\"deu\"]"; Kind.DAYS -> "127"; Kind.CLOCK, Kind.OFFSET -> "0"; else -> "${maxOf(it.least, 1.0).toLong()}" } } +
+            sections.mapNotNull { it.key }.associateWith { "true" } + ("window_end" to "60")
+        example.other["GET /instances/1"] = Example.json("""{"id":1,"name":"Movies","kind":"radarr","enabled":true,"settings":{${right.entries.joinToString { "\"${it.key}\":${it.value}" }}}}""")
+        go(Page.InstanceSettings(1))
+        tap("Hunting")
+        type("Searches per hour", "5000")
+        rule.onNode(hasText("1 field to mend first", substring = true)).assertIsNotEnabled()
+        type("Searches per hour", "12")
+        tap("Save")
+        assertEquals("""{"settings":{"hourly_search_cap":12}}""", ordered("PATCH /instances/1"))
+    }
+
+    @Test fun `leaving a form asks first`() {
+        open()
+        go(Page.OneTarget())
+        type("Name", "German")
+        press("Back")
+        see("Leave without saving?")
+        tap("Stay")
+        tap("Create the target")
+        assertTrue("\"name\":\"German\"" in ordered("POST /targets"))
+    }
+
+    @Test fun `a new user has a name and a long password`() {
+        open()
+        go(Page.SettingsGroup("users"))
+        tap("Add a user")
+        type("User name", "vera")
+        type("Password", "too short")
+        rule.onNode(hasText("Add") and hasClickAction()).assertIsNotEnabled()
+        type("Password", "a long pass phrase")
+        rule.onNode(hasText("Add") and hasClickAction()).performClick()
+        assertEquals("""{"password":"a long pass phrase","role":"viewer","username":"vera"}""", ordered("POST /users"))
+    }
+
+    @Test fun `a record is kept for ever if the field is empty`() {
+        open()
+        go(Page.SettingsGroup("retention"))
+        see("At most 20,000 of them.")
+        example.other["GET /retention"] = Example.json("""{"request_log_days":30,"arr_request_days":7,"indexer_stats_days":365,"filter_stats_days":365,"history_days":365,"outcome_days":365,"hunt_days":90,"queue_action_days":90,"audit_days":365,"log_days":30}""")
+        app.live.bump(Topic.SETUP)
+        see("90")
+        rule.onNode(hasSetTextAction() and hasContentDescription("Hunts, in days")).performScrollTo()
+        type("Hunts, in days", "")
+        tap("Save")
+        val sent = ordered("PUT /retention")
+        assertTrue(sent, "\"hunt_days\":null" in sent && "\"audit_days\":365" in sent)
+    }
+
+    @Test fun `the password is changed by a person, not by the key`() {
+        open()
+        go(Page.SettingsGroup("password"))
+        type("Password", "right")
+        tap("Go on")
+        see("Change the password")
+        rule.waitUntil("the second step is asked for", 5000) { example.asked.any { it.url.encodedPath.endsWith("/auth/2fa") } }
+        val asked = example.asked.last { it.url.encodedPath.endsWith("/auth/2fa") }
+        assertEquals("predatarr_session=abc", asked.headers["Cookie"])
+        assertNull("the key must not go along", asked.headers["X-Api-Key"])
+        go(Page.About)
+        ordered("POST /auth/logout")
+    }
+
+    @Test fun `problems lead to where they can be solved`() {
+        open()
+        go(Page.Problems)
+        tap("Example indexer is failing")
+        see("Indexers")
+        assertEquals(Page.Indexers, nav.top.page)
     }
 }

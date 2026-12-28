@@ -2,6 +2,8 @@ package at.linuxio.predatarr
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import at.linuxio.predatarr.data.*
+import at.linuxio.predatarr.data.gen.DiscoveryStatus
+import at.linuxio.predatarr.data.gen.SendTargets
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout

@@ -100,13 +100,17 @@ fun MoodTag(text: String, mood: Mood) = when (mood) {
 
 /** One of many rows that make a card together. */
 @Composable
-fun CardRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, chosen: Boolean? = null, onHold: (() -> Unit)? = null, onClick: () -> Unit, content: @Composable RowScope.() -> Unit) = Row(
+fun CardRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, chosen: Boolean? = null, onHold: (() -> Unit)? = null, onClick: (() -> Unit)? = null, content: @Composable RowScope.() -> Unit) = Row(
     modifier.fillMaxWidth().padding(horizontal = Sizes.edge).heightIn(min = 64.dp)
-        .tap(Shapes.row(first, last), if (chosen == true) look.accentSoft else look.surface, onHold = onHold, onTap = onClick)
+        .then(if (onClick == null) Modifier.background(look.surface, Shapes.row(first, last)) else Modifier.tap(Shapes.row(first, last), if (chosen == true) look.accentSoft else look.surface, onHold = onHold, onTap = onClick))
         .then(if (chosen != null) Modifier.semantics { selected = chosen } else Modifier)
         .divided(!last, 68.dp).padding(horizontal = 14.dp, vertical = 10.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically, content,
 )
+
+/** The same where nothing stands beside it. */
+@Composable
+fun ColumnScope.Lines(name: String, vararg lines: String?) = Row(Modifier.fillMaxWidth()) { Lines(name, *lines) {} }
 
 /** A name, and below it what there is to say about it. */
 @Composable
@@ -170,3 +174,11 @@ fun FactIf(name: String, value: String?) { if (!value.isNullOrBlank()) Fact(name
 fun Sign(icon: ImageVector, mood: Mood = Mood.GOOD) = IconTile(icon, 40.dp, when (mood) { Mood.BAD -> look.danger; Mood.WARN -> look.warn; Mood.QUIET -> look.muted; else -> look.accent })
 
 val posterSize = Modifier.size(44.dp, 64.dp)
+
+/** A list that is here already as a whole: only the rows that are seen are drawn. */
+@Composable
+fun <T> PlainList(rows: List<T>, head: @Composable () -> Unit = {}, row: @Composable (item: T, first: Boolean, last: Boolean) -> Unit) =
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+        item { Box(Modifier.padding(bottom = 12.dp)) { head() } }
+        items(rows.size) { at -> row(rows[at], at == 0, at == rows.lastIndex) }
+    }
