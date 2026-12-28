@@ -6,6 +6,12 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A search Radarr or Sonarr did not finish, because it failed or they were restarted, counted as one that found
+  nothing, so its titles waited twice as long for the next one each time. They now wait the normal time
+  ([spec §5.4](docs/SPEC.md)).
+
 ## [6.4.0] - 2026-12-27
 
 ### Added

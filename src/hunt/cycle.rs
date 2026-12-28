@@ -418,16 +418,20 @@ pub async fn track(
         }
     }
 
-    // 5. Searched without a grab → cooldown, longer after each such search in a row (SPEC §5.4);
-    //    grabbed without an import in time → stalled.
+    // 5. Searched without a grab → cooldown, longer after each such search in a row (SPEC §5.4). A
+    //    search the *arr did not finish says nothing about the item: the base wait, not counted.
+    //    Grabbed without an import in time → stalled.
     let import_timeout = i64::from(settings.import_timeout);
     let mut live_queue: Option<HashSet<String>> = None;
     for t in hdb::tracked(&deps.db, inst.id).await? {
-        let hunt_done = match t.hunt_id {
-            Some(h) => hdb::get_hunt(&deps.db, h).await?.is_none_or(|h| h.state != hunt_state::DISPATCHED),
-            None => true,
+        let hunt = match t.hunt_id {
+            Some(h) => hdb::get_hunt(&deps.db, h).await?.map(|h| h.state),
+            None => None,
         };
-        if t.state == "searched" && hunt_done {
+        let hunt = hunt.as_deref();
+        if t.state == "searched" && matches!(hunt, Some(hunt_state::FAILED | hunt_state::ABORTED)) {
+            hdb::end_attempt(&deps.db, t.item_id, false, false, now + cooldown, max_attempts, now).await?;
+        } else if t.state == "searched" && hunt != Some(hunt_state::DISPATCHED) {
             let wait = settings.empty_search_wait(t.empty_searches);
             hdb::end_attempt(&deps.db, t.item_id, false, false, now + wait, max_attempts, now).await?;
             hdb::count_empty_search(&deps.db, t.item_id).await?;
