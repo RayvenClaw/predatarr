@@ -6,6 +6,11 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [6.5.1] - 2026-12-28
+
+The same as 6.5.0, whose container image was never published: one of its checks needed more free disk than GitHub gives
+it. The image of this version has everything listed under 6.5.0.
+
 ## [6.5.0] - 2026-12-28
 
 ### Added
