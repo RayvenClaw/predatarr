@@ -11,6 +11,7 @@ import at.linuxio.predatarr.data.Pictures
 import at.linuxio.predatarr.data.Store
 import at.linuxio.predatarr.data.Told
 import at.linuxio.predatarr.data.Vault
+import at.linuxio.predatarr.data.WatchStore
 import at.linuxio.predatarr.notify.Notices
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,7 @@ open class App : Application() {
     open val vault: Vault by lazy { PhoneVault() }
     val pictures by lazy { Pictures() }
     val live by lazy { Live() }
+    val watching by lazy { WatchStore(this) }
     val notices by lazy { Notices(this) }
 
     /** null as long as nobody has signed in. */

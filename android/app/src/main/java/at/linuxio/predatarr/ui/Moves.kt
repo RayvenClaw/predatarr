@@ -187,7 +187,11 @@ fun <T : Any> Layer(shown: T?, onClose: () -> Unit, come: Int = Motion.COME, con
     val open by rememberUpdatedState(shown != null)
     Dialog({ if (open) onClose() }, wholeScreen) {
         DialogBars(look.dark)
-        Box(Modifier.fillMaxSize().then(if (shown == null) Modifier.deaf() else Modifier)) { content(what, way) }
+        Box(Modifier.fillMaxSize().then(if (shown == null) Modifier.deaf() else Modifier)) {
+            content(what, way)
+            // what lies below cannot be seen from here
+            ToastLine(Modifier.align(Alignment.BottomCenter))
+        }
     }
 }
 

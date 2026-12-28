@@ -9,11 +9,16 @@ plugins {
 val version = providers.gradleProperty("appVersion").getOrElse("0.0.1")
 val versionNumber = version.substringBefore('-').split('.').map(String::toInt).let { (a, b, c) -> a * 1_000_000 + b * 1_000 + c }
 
-/** The licence texts the app shows are the files of this repository, so that there is one copy of each. */
+/** The licence texts the app shows, and the shaders, are the files of this repository, so that there is one copy of each. */
 abstract class Licences : DefaultTask() {
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val texts: ConfigurableFileCollection
+
+    /** The picture shaders of the web interface: the app runs the same ones. */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val shaders: DirectoryProperty
 
     @get:OutputDirectory
     abstract val into: DirectoryProperty
@@ -22,11 +27,18 @@ abstract class Licences : DefaultTask() {
     fun copy() {
         val folder = into.get().asFile.resolve("licences").apply { deleteRecursively(); mkdirs() }
         for (file in texts.files) file.copyTo(folder.resolve(if (file.name == "LICENSE") "predatarr.txt" else file.name))
+        val glsl = into.get().asFile.resolve("shaders").apply { deleteRecursively() }
+        shaders.get().asFile.copyRecursively(glsl)
+        // some carry their terms at their top
+        fun top(name: String) = glsl.resolve(name).readLines().takeWhile { it.isBlank() || it.startsWith("//") && !it.startsWith("//!") }.joinToString("\n") { it.removePrefix("//").trim() }.trim()
+        folder.resolve("anime4k.txt").writeText(glsl.resolve("anime4k/LICENSE").readText().trim() + "\n\n" + top("anime4k/Anime4K_AutoDownscalePre_x2.glsl") + "\n")
+        folder.resolve("fidelityfx.txt").writeText(top("fsr.glsl") + "\n\n" + top("cas.glsl") + "\n")
     }
 }
 
 val licences = tasks.register<Licences>("licences") {
     texts.from(rootDir.resolve("../LICENSE"), fileTree(rootDir.resolve("licences")) { include("*.txt") })
+    shaders = rootDir.resolve("../web/src/pages/watch/shaders/glsl")
 }
 
 android {
@@ -114,6 +126,10 @@ dependencies {
     implementation(libs.coroutines.android)
     implementation(libs.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.hls)
+    implementation(libs.media3.okhttp)
+    implementation(libs.media3.session)
 
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.junit)

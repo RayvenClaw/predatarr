@@ -2,6 +2,7 @@ package at.linuxio.predatarr.data
 
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
@@ -75,7 +76,28 @@ class Api(val server: HttpUrl, private val key: String?, pin: String?, cache: Fi
     /** The same, with something said about how. */
     suspend inline fun <reified B> tell(path: String, body: B) { ask("POST", url(path), wire.encodeToString(body)) }
 
-    suspend fun delete(path: String) { ask("DELETE", url(path), "") }
+    suspend fun delete(path: String, vararg query: Pair<String, Any?>) { ask("DELETE", url(path, *query), "") }
+
+    /** Changes something, with all of it said, also what is as usual. A [JsonObject] can say that something shall be empty. */
+    suspend inline fun <reified B> change(method: String, path: String, body: B, vararg query: Pair<String, Any?>) { ask(method, url(path, *query), whole.encodeToString(body)) }
+
+    /** The same, for the answer to it. */
+    suspend inline fun <reified B, reified T> send(method: String, path: String, body: B, vararg query: Pair<String, Any?>): T = read(ask(method, url(path, *query), whole.encodeToString(body)).second)
+
+    /** Something is to be done, and the answer to it counts. */
+    suspend inline fun <reified T> make(method: String, path: String, vararg query: Pair<String, Any?>): T = read(ask(method, url(path, *query), "").second)
+
+    /** Writes a file from the server to [out], which is opened only once there is an answer. */
+    suspend fun pull(url: HttpUrl, out: () -> OutputStream): Unit = fetch("GET", url, null, http.newBuilder().readTimeout(5, TimeUnit.MINUTES).build()) { r -> out().use { r.body.byteStream().copyTo(it) } }
+
+    /** For the player: the same trust and the same key, but nothing is kept on the phone, and an answer may take long. */
+    val player: OkHttpClient by lazy {
+        http.newBuilder().cache(null).readTimeout(5, TimeUnit.MINUTES)
+            .addInterceptor { chain ->
+                val asked = chain.request()
+                chain.proceed(if (key != null && asked.url.host == server.host && asked.url.port == server.port) asked.newBuilder().header("X-Api-Key", key).build() else asked)
+            }.build()
+    }
 
     inline fun <reified T> read(text: String): T = try {
         wire.decodeFromString<T>(text)

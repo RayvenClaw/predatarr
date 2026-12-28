@@ -43,13 +43,66 @@ sealed interface Page {
     @Serializable data object Upcoming : Page
     @Serializable data object Activity : Page
     @Serializable data class FindTitle(val kind: String) : Page
-    @Serializable data class AddTitle(val found: Found) : Page
-    @Serializable data object FindRelease : Page
+    @Serializable data class AddTitle(val found: Found, val presets: List<at.linuxio.predatarr.data.gen.CollectionPreset> = emptyList()) : Page
+    @Serializable data class FindRelease(val q: String = "", val kind: String = "search") : Page
+    @Serializable data object Menu : Page
+    @Serializable data class Nzbs(val folder: Long) : Page
+    @Serializable data object Moments : Page
+    @Serializable data object Storage : Page
+    @Serializable data object Streams : Page
+    @Serializable data class Watch(val start: at.linuxio.predatarr.ui.Start) : Page
+    @Serializable data class Stuck(val instance: Long? = null) : Page
+    @Serializable data object Targets : Page
+    @Serializable data class OneTarget(val id: Long? = null, val copy: Long? = null) : Page
+    @Serializable data object History : Page
+    @Serializable data object Claims : Page
+    @Serializable data class FilmSeries(val q: String = "") : Page
+    @Serializable data object Rules : Page
+    @Serializable data class OneRule(val id: Long? = null) : Page
+    @Serializable data object Indexers : Page
+    @Serializable data class OneIndexer(val id: Long? = null, val from: String? = null) : Page
+    @Serializable data object IndexerImport : Page
+    @Serializable data object Clients : Page
+    @Serializable data class Requests(val indexer: Long? = null) : Page
+    @Serializable data class ArrRequest(val id: Long) : Page
+    @Serializable data object IndexSync : Page
+    @Serializable data object ReleaseFilter : Page
+    @Serializable data object Cache : Page
+    @Serializable data object IndexerStats : Page
+    @Serializable data object Flow : Page
+    @Serializable data object AnswerStats : Page
+    @Serializable data object Names : Page
+    @Serializable data object Instances : Page
+    @Serializable data class EditInstance(val id: Long? = null) : Page
+    @Serializable data class InstanceSettings(val id: Long) : Page
+    @Serializable data class InstanceTargets(val id: Long) : Page
+    @Serializable data class InstanceChecks(val id: Long) : Page
+    @Serializable data class InstanceLinks(val id: Long) : Page
+    @Serializable data class SettingsGroup(val id: String) : Page
+    /** A provider, proxy, download client, channel or media server; a new one without [id]. */
+    @Serializable data class Service(val kind: String, val id: Long? = null) : Page
+    @Serializable data object Logs : Page
     @Serializable data object Setup : Page
     @Serializable data object Alerts : Page
     @Serializable data object Server : Page
     @Serializable data object About : Page
     @Serializable data class OneLicence(val at: Int) : Page
+}
+
+/** What the player plays. */
+@Serializable
+sealed interface Start {
+    /** One of the NZB library, from [at] on if that is said. */
+    @Serializable data class Entry(val id: Long, val at: Long? = null) : Start
+    /** A file that a manual search has left. */
+    @Serializable data class Kept(val key: String) : Start
+    /** A result of a search, and others of the same release to take if it fails. */
+    @Serializable data class Result(val indexer: Long, val token: String, val others: List<Copy> = emptyList(), val search: String? = null, val row: Long? = null) : Start
+    @Serializable data class Copy(val indexer: Long, val token: String)
+    /** A moment of a video. */
+    @Serializable data class Moment(val id: Long) : Start
+    /** A stream that runs already. */
+    @Serializable data class Running(val id: String) : Start
 }
 
 /** A page where it lies. The key belongs to what the page remembers, e.g. how far it was scrolled. */
@@ -116,6 +169,8 @@ class Question(
 class Shell(val app: App, val nav: Nav, private val scope: CoroutineScope, val clock: () -> Long = { System.currentTimeMillis() / 1000 }) {
     var toast by mutableStateOf<Toast?>(null)
     var question by mutableStateOf<Question?>(null)
+    /** A film has the whole screen. */
+    var full by mutableStateOf(false)
     /** The sheet behind the plus sign. */
     var adding by mutableStateOf(false)
 
@@ -128,17 +183,28 @@ class Shell(val app: App, val nav: Nav, private val scope: CoroutineScope, val c
     /** What the lists show. They keep it while somebody looks at something else. */
     var findings by mutableStateOf(FindingsView())
     var shelf by mutableStateOf(ShelfView())
+    var finding by mutableStateOf(Finding())
     var downloads by mutableIntStateOf(0)
+    /** What of the library is shown: the titles, the NZBs or the moments. */
+    var place by mutableIntStateOf(0)
 
     val home: Home get() = app.home.value ?: throw IllegalStateException("nobody has signed in")
     val api: Api get() = home.api
 
     fun go(page: Page) = nav.go(page)
-    fun back() = nav.back()
+
+    /** The page that has something on it which would be lost, by its key. */
+    var unsaved by mutableStateOf<String?>(null)
+
+    fun back(): Boolean {
+        if (unsaved != nav.top.key) return nav.back()
+        question = Question("Leave without saving?", "What you have changed on this page is lost.", "Leave", "Stay", danger = true) { unsaved = null; nav.back() }
+        return true
+    }
 
     /** Closes the page [from] a late answer to it, but never the one somebody has gone to meanwhile. */
     fun leave(from: Spot) {
-        if (nav.top.key == from.key) nav.back()
+        if (nav.top.key == from.key) { unsaved = null; nav.back() }
     }
 
     fun say(text: String) { toast = Toast(text) }
@@ -176,7 +242,9 @@ class Shell(val app: App, val nav: Nav, private val scope: CoroutineScope, val c
         shut = null
         findings = FindingsView()
         shelf = ShelfView()
+        finding = Finding()
         downloads = 0
+        place = 0
         nav.choose(Page.Start)
     }
 }

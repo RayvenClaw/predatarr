@@ -77,7 +77,7 @@ jobs:
       - name: Lint, tests
         run: |
           # shellcheck disable=SC2086
-          git archive HEAD android web/src/api LICENSE | docker run $SANDBOX $CACHE "$IMAGE" \
+          git archive HEAD android web/src/api web/src/pages/watch/shaders/glsl LICENSE | docker run $SANDBOX $CACHE "$IMAGE" \
             sh -euc 'tar -x --no-same-owner && sh android/scripts/check.sh'
       # Without the key: nothing that comes from the internet runs next to it. The licence wants whoever gets
       # the app to be able to get its source code: the app says where.
@@ -89,7 +89,7 @@ jobs:
           [ "$KIND" != tag ] || VERSION=${TAG#v}
           export VERSION
           # shellcheck disable=SC2086
-          git archive HEAD android LICENSE | docker run $SANDBOX $CACHE -e VERSION -e SOURCE_URL "$IMAGE" \
+          git archive HEAD android web/src/pages/watch/shaders/glsl LICENSE | docker run $SANDBOX $CACHE -e VERSION -e SOURCE_URL "$IMAGE" \
             sh -euc 'tar -x --no-same-owner && cd android
               ./gradlew --no-daemon --console=plain :app:assembleRelease "-PappVersion=$VERSION" >&2
               cat app/build/outputs/apk/release/app-release-unsigned.apk' >unsigned.apk

@@ -119,6 +119,7 @@ fun Frame(shell: Shell) {
 
 @Composable
 private fun Pages(nav: Nav) {
+    val shell = shell
     val holder = rememberSaveableStateHolder()
     var known by remember { mutableStateOf(nav.spots.map { it.key }) }
     LaunchedEffect(nav.spots.toList()) {
@@ -135,22 +136,23 @@ private fun Pages(nav: Nav) {
     val window = LocalWindowInfo.current.containerDpSize
     // a phone on its side has no height to give away
     val side = window.width > window.height && window.height < 560.dp
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))) {
+    val full = shell.full
+    Box(if (full) Modifier.fillMaxSize() else Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))) {
         val tabs = main && (side || !typing)
         val bar = rememberWay(tabs, Motion.STATE)
         // the page has its place at once, whatever the bar still does
         val bottom = if (tabs && !side) WindowInsets.navigationBars.add(WindowInsets(bottom = 84.dp)) else WindowInsets.navigationBars.union(WindowInsets.ime)
-        BackHandler(nav.depth > 1) { nav.back() }
+        BackHandler(nav.depth > 1) { shell.back() }
         Box(
-            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
-                .windowInsetsPadding(bottom.only(WindowInsetsSides.Bottom)).padding(start = if (main && side) 96.dp else 0.dp).fades(tabs && !side).turns(turner)
+            (if (full) Modifier.fillMaxSize() else Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+                .windowInsetsPadding(bottom.only(WindowInsetsSides.Bottom))).padding(start = if (main && side) 96.dp else 0.dp).fades(tabs && !side).turns(turner)
                 // a second tap on "Back" or "Delete" was meant for the page that is gone, and must not count for the one below
                 .then(if (turner.uncovers) Modifier.deaf() else Modifier),
         ) {
             key(top.key) {
                 holder.SaveableStateProvider(top.key) {
                     Box(Modifier.fillMaxSize().background(look.bg), Alignment.TopCenter) {
-                        Box(Modifier.fillMaxSize().widthIn(max = 720.dp)) { CompositionLocalProvider(LocalSpot provides top) { Content(top.page) } }
+                        Box(if (full) Modifier.fillMaxSize() else Modifier.fillMaxSize().widthIn(max = 720.dp)) { CompositionLocalProvider(LocalSpot provides top) { Content(top.page) } }
                     }
                 }
             }
@@ -187,8 +189,44 @@ private fun Content(page: Page) = when (page) {
     Page.Upcoming -> UpcomingPage()
     Page.Activity -> ActivityPage()
     is Page.FindTitle -> FindTitlePage(page.kind)
-    is Page.AddTitle -> AddTitlePage(page.found)
-    Page.FindRelease -> FindReleasePage()
+    is Page.AddTitle -> AddTitlePage(page.found, page.presets)
+    is Page.FindRelease -> FindReleasePage(page.q, page.kind)
+    Page.Menu -> MenuPage()
+    is Page.Nzbs -> NzbFolderPage(page.folder)
+    Page.Moments -> MomentsPage()
+    Page.Storage -> StoragePage()
+    Page.Streams -> StreamsPage()
+    is Page.Watch -> WatchPage(page.start)
+    is Page.Stuck -> StuckPage(page.instance)
+    Page.Targets -> TargetsPage()
+    is Page.OneTarget -> TargetPage(page.id, page.copy)
+    Page.History -> HistoryPage()
+    Page.Claims -> ClaimsPage()
+    is Page.FilmSeries -> FilmSeriesPage(page.q)
+    Page.Rules -> RulesPage()
+    is Page.OneRule -> RulePage(page.id)
+    Page.Indexers -> IndexersPage()
+    is Page.OneIndexer -> IndexerPage(page.id, page.from)
+    Page.IndexerImport -> IndexerImportPage()
+    Page.Clients -> ClientsPage()
+    is Page.Requests -> RequestsPage(page.indexer)
+    is Page.ArrRequest -> ArrRequestPage(page.id)
+    Page.IndexSync -> IndexSyncPage()
+    Page.ReleaseFilter -> ReleaseFilterPage()
+    Page.Cache -> CachePage()
+    Page.IndexerStats -> IndexerStatsPage()
+    Page.Flow -> FlowPage()
+    Page.AnswerStats -> AnswerStatsPage()
+    Page.Names -> NamesPage()
+    Page.Instances -> InstancesPage()
+    is Page.EditInstance -> EditInstancePage(page.id)
+    is Page.InstanceSettings -> InstanceSettingsPage(page.id)
+    is Page.InstanceTargets -> InstanceTargetsPage(page.id)
+    is Page.InstanceChecks -> InstanceChecksPage(page.id)
+    is Page.InstanceLinks -> InstanceLinksPage(page.id)
+    is Page.SettingsGroup -> SettingsGroupPage(page.id)
+    is Page.Service -> ServicePage(page.kind, page.id)
+    Page.Logs -> LogsPage()
     Page.Setup -> SetupPage()
     Page.Alerts -> AlertsPage()
     Page.Server -> ServerPage()
@@ -258,7 +296,7 @@ private fun TabButton(icon: ImageVector, text: String, page: Page.Tab, nav: Nav,
 
 /** A message at the lower edge, for a few seconds. */
 @Composable
-private fun ToastLine(modifier: Modifier) {
+fun ToastLine(modifier: Modifier) {
     val shell = shell
     val toast = shell.toast
     var last by remember { mutableStateOf(toast) }
@@ -316,6 +354,7 @@ fun MainBar(title: String, actions: @Composable RowScope.() -> Unit = {}) = Colu
     Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 18.dp, end = Sizes.edge), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f).semantics { heading() }, look.text, style = Type.main.atMost(30.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         actions()
+        IconButton(Icons.Menu, "All pages") { shell.go(Page.Menu) }
         IconButton(Icons.Gear, "Settings") { shell.go(Page.Setup) }
     }
     BusyLine()

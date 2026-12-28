@@ -77,7 +77,6 @@ import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.node.DelegatableNode
@@ -442,9 +441,9 @@ fun Modifier.divided(on: Boolean, from: Dp): Modifier {
 @Composable
 fun NavRow(
     text: String, hint: String? = null, icon: ImageVector? = null, tint: Color = look.accent, hintColor: Color = look.muted, arrow: Boolean = true,
-    leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+    leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null, chosen: Boolean? = null, onClick: () -> Unit,
 ) = Row(
-    Modifier.fillMaxWidth().heightIn(min = 60.dp).tap(onTap = onClick).padding(vertical = 8.dp),
+    Modifier.fillMaxWidth().heightIn(min = 60.dp).tap(onTap = onClick).then(if (chosen != null) Modifier.semantics { selected = chosen } else Modifier).padding(vertical = 8.dp),
     Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
 ) {
     if (leading != null) leading() else if (icon != null) IconTile(icon, tint = tint)
@@ -457,7 +456,7 @@ fun NavRow(
 
 /** A name and what it is, to be read. */
 @Composable
-fun Fact(name: String, value: String, onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) = Row(
+fun Fact(name: String, value: String, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)? = null) = Row(
     Modifier.fillMaxWidth().then(if (onClick != null) Modifier.tap(onTap = onClick) else Modifier).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     Column(Modifier.weight(1f).semantics(mergeDescendants = true) { }) {

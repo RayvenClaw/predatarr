@@ -9,7 +9,7 @@ import android.content.Context
 import at.linuxio.predatarr.App
 import at.linuxio.predatarr.data.Action
 import at.linuxio.predatarr.data.Api
-import at.linuxio.predatarr.data.DiscoveryStatus
+import at.linuxio.predatarr.data.gen.DiscoveryStatus
 import at.linuxio.predatarr.data.Problem
 import at.linuxio.predatarr.data.Settings
 import at.linuxio.predatarr.data.Told
@@ -28,7 +28,7 @@ data class Now(val downloads: List<Action>?, val problems: List<Problem>?, val u
 suspend fun look(api: Api, settings: Settings) = Now(
     if (settings.watchDownloads) api.get<List<Action>>("queue/actions", "state" to "proposed", "limit" to 100) else null,
     if (settings.watchProblems) api.get<List<Problem>>("system/problems") else null,
-    if (settings.watchUpcoming) api.get<DiscoveryStatus>("discovery/status").counts["proposed"] ?: 0 else null,
+    if (settings.watchUpcoming) api.get<DiscoveryStatus>("discovery/status").counts["proposed"]?.toInt() ?: 0 else null,
 )
 
 private val Problem.id get() = "$kind ${subject.orEmpty()} ${detail.orEmpty()}"
