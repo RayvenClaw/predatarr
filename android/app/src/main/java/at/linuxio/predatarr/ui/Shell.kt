@@ -84,6 +84,8 @@ sealed interface Page {
     @Serializable data object Logs : Page
     @Serializable data object Setup : Page
     @Serializable data object Alerts : Page
+    @Serializable data object HomeParts : Page
+    @Serializable data object PagesShown : Page
     @Serializable data object Server : Page
     @Serializable data object About : Page
     @Serializable data class OneLicence(val at: Int) : Page

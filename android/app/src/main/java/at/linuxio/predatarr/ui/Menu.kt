@@ -75,7 +75,7 @@ val menu: List<Pair<String, List<Entry>>> = listOf(
         Entry("Data and backups", "Backups, database, how long records are kept", Icons.Archive, "restore snapshot retention", Page.SettingsGroup("data")),
         Entry("System", "Status, jobs, certificate and the audit log", Icons.Gauge, "version", Page.SettingsGroup("system")),
         Entry("Logs", "Predatarr's own log, live", Icons.Log, "error", Page.Logs),
-        Entry("The app", "Look, notifications and the server it is signed in to", Icons.Gear, "theme dark sign out", Page.Setup),
+        Entry("The app", "What it shows, look, notifications and the server", Icons.Gear, "theme dark sign out hide home pages start", Page.Setup),
     ),
 )
 
@@ -85,6 +85,7 @@ fun Shell.open(page: Page) = if (page == Page.Nzbs(0)) { place = 1; go(Page.Libr
 @Composable
 fun MenuPage() = Column(Modifier.fillMaxSize()) {
     val shell = shell
+    val settings = settings
     var q by rememberSaveable { mutableStateOf("") }
     TopBar("All pages", { shell.back() })
     SearchBar(q, "Go to a page or a title") { q = it }
@@ -92,8 +93,10 @@ fun MenuPage() = Column(Modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Sizes.pad, vertical = 12.dp), Arrangement.spacedBy(12.dp)) {
         val views = rememberLoaded<List<SavedView>>("views", Topic.SETUP) { get("views") }.value.orEmpty().filter { if (asked.isEmpty()) it.sidebar else asked in it.name.lowercase() }
         if (views.isNotEmpty()) Card(spacing = 0.dp, title = "Your views") { for (one in views) NavRow(one.name, null, Icons.Bookmark) { shell.findings = FindingsView.of(one.query); shell.go(Page.Findings) } }
-        if (asked.isEmpty()) for ((name, entries) in menu) Card(spacing = 0.dp, title = name) { for (entry in entries) EntryRow(entry) }
-        else {
+        if (asked.isEmpty()) {
+            for ((name, entries) in menu) entries.filter { settings.shows(it.page) }.let { shown -> if (shown.isNotEmpty()) Card(spacing = 0.dp, title = name) { for (entry in shown) EntryRow(entry) } }
+            TextButton("Choose which pages are shown") { shell.go(Page.PagesShown) }
+        } else {
             val all = menu.flatMap { it.second }
             val found = all.filter { it.name.lowercase().startsWith(asked) } + all.filter { !it.name.lowercase().startsWith(asked) && "${it.name} ${it.hint} ${it.words}".lowercase().split(' ', ',').any { word -> word.startsWith(asked) } }
             if (found.isNotEmpty()) Card(spacing = 0.dp, title = "Pages") { for (entry in found) EntryRow(entry) }

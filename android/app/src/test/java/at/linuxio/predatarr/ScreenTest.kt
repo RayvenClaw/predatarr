@@ -30,6 +30,8 @@ import at.linuxio.predatarr.ui.Kind
 import at.linuxio.predatarr.ui.Nav
 import at.linuxio.predatarr.ui.Page
 import at.linuxio.predatarr.ui.Shell
+import at.linuxio.predatarr.ui.first
+import at.linuxio.predatarr.ui.menu
 import at.linuxio.predatarr.ui.sections
 import at.linuxio.predatarr.ui.settingGroups
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -406,6 +408,83 @@ class ScreenTest {
         shot("91-dark-downloads")
         go(Page.OneItem(11))
         shot("92-dark-item")
+    }
+
+    @Test fun `parts of the start page are hidden, and are not even asked for`() {
+        example.other["GET /watch/continue"] = Example.json("""[{"library_id":4,"name":"Harbour Lights","seconds":600,"duration":3000,"resume_key":"r1","updated_at":1}]""")
+        open()
+        see("Continue watching")
+        tap("Edit this page")
+        shot("84-home-parts")
+        tap("Continue watching")
+        tap("Latest in the library")
+        val before = example.asked.size
+        press("Back")
+        see("downloads to review")
+        gone("Harbour Lights")
+        gone("Latest in the library")
+        settle()
+        assertEquals(emptyList<String>(), example.asked.drop(before).map { it.url.encodedPath }.filter { it.endsWith("/watch/continue") || it.endsWith("/library") })
+        shot("85-home-shorter")
+        go(Page.Setup)
+        see("2 hidden")
+        shot("86-what-it-shows")
+        go(Page.HomeParts)
+        tap("Show all")
+        press("Back")
+        press("Back")
+        see("Harbour Lights")
+    }
+
+    @Test fun `a hidden page leaves the lists and the bar, and is still found`() {
+        open()
+        go(Page.Library)
+        tap("Moments")
+        go(Page.PagesShown)
+        for (name in listOf("Moments", "Findings", "Add a movie")) rule.onNode(hasText(name) and hasClickAction()).performScrollTo().performClick()
+        shot("87-pages")
+        go(Page.Library)
+        see("10 titles")
+        gone("Moments")
+        gone("Findings")
+        see("NZB library")
+        shot("88-library-without-moments")
+        press("Add")
+        see("To Sonarr")
+        gone("To Radarr")
+        rule.runOnUiThread { shell.adding = false }
+        go(Page.Menu)
+        see("NZB library")
+        gone("Spots you saved in videos")
+        type("Go to a page or a title", "mome")
+        tap("Spots you saved in videos")
+        assertEquals(Page.Moments, nav.top.page)
+        // everything but the settings themselves can go
+        rule.runOnUiThread { app.store.settings { it.copy(hiddenPages = menu.flatMap { (_, entries) -> entries.map { entry -> entry.name } }.toSet() - "The app") } }
+        go(Page.Start)
+        see("downloads to review")
+        gone("Library")
+        shot("89-only-home")
+        go(Page.Menu)
+        see("The app")
+    }
+
+    @Test fun `the app opens with the page that was chosen, unless that is hidden`() {
+        open()
+        go(Page.Setup)
+        tap("Library", last = true)
+        assertEquals(Page.Library, app.store.settings.value.first)
+        app.store.settings { it.copy(hiddenPages = setOf("Library")) }
+        assertEquals(Page.Start, app.store.settings.value.first)
+        assertEquals("a name stands for one page", menu.flatMap { it.second }.size, menu.flatMap { it.second }.map { it.name }.toSet().size)
+    }
+
+    @Test fun `a problem that the start page hides is still told`() {
+        app.store.settings { it.copy(watch = true, hiddenParts = setOf("PROBLEMS")) }
+        open()
+        see("downloads to review")
+        rule.waitUntil("the rest counts as seen", 5000) { app.store.told.upcoming == 3 }
+        assertEquals(emptySet<String>(), app.store.told.problems)
     }
 
     @Test fun `large letters`() {

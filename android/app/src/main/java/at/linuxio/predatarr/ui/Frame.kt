@@ -229,6 +229,8 @@ private fun Content(page: Page) = when (page) {
     Page.Logs -> LogsPage()
     Page.Setup -> SetupPage()
     Page.Alerts -> AlertsPage()
+    Page.HomeParts -> HomePartsPage()
+    Page.PagesShown -> PagesShownPage()
     Page.Server -> ServerPage()
     Page.About -> AboutPage()
     is Page.OneLicence -> LicencePage(page.at)
@@ -246,11 +248,7 @@ private fun TabBar(nav: Nav) = Row(
     verticalAlignment = Alignment.CenterVertically,
 ) {
     val place = Modifier.weight(1f).fillMaxHeight()
-    TabButton(Icons.Home, "Home", Page.Start, nav, place)
-    TabButton(Icons.Hunt, "Findings", Page.Findings, nav, place)
-    Box(place, Alignment.Center) { AddButton() }
-    TabButton(Icons.Download, "Downloads", Page.Downloads, nav, place, open())
-    TabButton(Icons.Library, "Library", Page.Library, nav, place)
+    Mains(nav, place) { Box(place, Alignment.Center) { AddButton() } }
 }
 
 /** The same at the left, for a phone on its side. */
@@ -260,12 +258,19 @@ private fun SideBar(nav: Nav) = Column(
         .floats(Shapes.bar, look.shadow, 3.dp, 16.dp).background(look.surface, Shapes.bar).pointerInput(Unit) { }.padding(vertical = 4.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
-    val place = Modifier.weight(1f).fillMaxWidth()
-    TabButton(Icons.Home, "Home", Page.Start, nav, place)
-    TabButton(Icons.Hunt, "Findings", Page.Findings, nav, place)
-    AddButton()
-    TabButton(Icons.Download, "Downloads", Page.Downloads, nav, place, open())
-    TabButton(Icons.Library, "Library", Page.Library, nav, place)
+    Mains(nav, Modifier.weight(1f).fillMaxWidth()) { AddButton() }
+}
+
+/** The main pages that are not hidden, with [middle] between them as long as there is something to add. */
+@Composable
+private fun Mains(nav: Nav, place: Modifier, middle: @Composable () -> Unit) {
+    val settings = settings
+    val shown = mains.filter { settings.shows(it.page) }
+    shown.forEachIndexed { i, main ->
+        if (i == (shown.size + 1) / 2 && settings.adds) middle()
+        TabButton(main.icon, main.name, main.page, nav, place, if (main.page == Page.Downloads) open() else 0)
+    }
+    if (shown.size == 1 && settings.adds) middle()
 }
 
 @Composable

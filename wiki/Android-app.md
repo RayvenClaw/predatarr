@@ -18,6 +18,16 @@ The bar at the bottom leads to Home, Findings, Downloads and Library, and its **
 
 The [NZB library](https://github.com/RayvenClaw/predatarr/blob/main/docs/specs/nzb-library.md) is a tab of **Library**: watch, sort, send on or download what you have saved.
 
+## Show only what you use
+
+Behind the gear, under **The app → What it shows**:
+
+- **Home page**: switch off any part of it, such as *Continue watching*, the shortcuts or *Latest in the library*. **Edit this page**, at its end, leads there too.
+- **Pages**: hide pages you do not use, such as *Moments*. They leave the bar at the bottom, the list of all pages, the tabs of the library, the shortcuts and the **+**. The search in **All pages** still finds them.
+- **Opens with**: Home, Findings, Downloads or Library.
+
+This is kept on the phone. It changes nothing on the server or in the web interface.
+
 ## Watch
 
 The player is the app's own. It plays from the search and from the NZB library, with audio tracks, subtitles and their look, chapters, moments, speed, a picture in a corner of the screen, and the same Anime4K and FidelityFX shaders as the web interface. Tap twice at the side to jump ten seconds.
