@@ -51,6 +51,9 @@ curl -sS --cacert ca.pem -H "X-Api-Key: $KEY" https://predatarr:9797/api/v1/stat
 
 (`ca.pem` is predatarr's certificate authority, from `<data dir>/tls/`.)
 
+The [Android app](android.md) makes a key of its own when you sign in, named *Android app (your phone)*. Deleting it signs
+the phone out.
+
 ## AI keys
 
 An AI agent that helps you debug can read predatarr directly. **AI keys** makes a key that is shown once and can be

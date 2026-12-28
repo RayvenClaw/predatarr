@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the strokes of web/public/favicon.svg, in the part of the icon that no phone cuts off -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="2.3" android:scaleY="2.3" android:translateX="14.9" android:translateY="16.6">
+        <path android:pathData="M10.5 22.5 15 8.5M15.5 24 20 10M20.5 22.5 23.5 13" android:strokeColor="#ffffff" android:strokeWidth="2.6" android:strokeLineCap="round" />
+    </group>
+</vector>

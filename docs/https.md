@@ -16,6 +16,9 @@ for those names only.
 
 ## Install it on a phone
 
+For Android there is also [an app of its own](android.md), which needs no certificate installed. This section is
+about installing the website, which works on any phone.
+
 <p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="screenshots/phone-dark.webp">

@@ -1,0 +1,8 @@
+Kotlin
+Copyright 2010-2024 JetBrains s.r.o and respective authors and developers
+
+Parts of Kotlin's own library come from others. They are under the Apache License, Version 2.0, too:
+
+GWT, (C) 2007-08 Google Inc.
+
+Guava, (C) 2011 The Guava Authors

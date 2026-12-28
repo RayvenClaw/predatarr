@@ -130,7 +130,8 @@ place, and plays Usenet releases in the browser.
         <img src="docs/screenshots/phone-light.webp" alt="predatarr on a phone: dashboard, library and a movie's page" width="100%">
       </picture></a>
       <p><b><a href="docs/https.md#install-it-on-a-phone">Use it on the phone</a></b><br>
-      Every page works on a small screen, and predatarr installs like an app.</p>
+      Every page works on a small screen, and predatarr installs like an app. For Android there is also
+      <a href="docs/android.md">an app of its own</a>.</p>
     </td>
   </tr>
 </table>
@@ -231,7 +232,7 @@ off until you switch it on, and most features can first only propose or record w
 
 | | Pages |
 |---|---|
-| **Set up** | [Quickstart](docs/quickstart.md) · [Unraid](docs/unraid.md) · [Configuration](docs/configuration.md) · [HTTPS and the phone app](docs/https.md) · [Reverse proxy](docs/reverse-proxy.md) |
+| **Set up** | [Quickstart](docs/quickstart.md) · [Unraid](docs/unraid.md) · [Configuration](docs/configuration.md) · [HTTPS and the phone app](docs/https.md) · [Android app](docs/android.md) · [Reverse proxy](docs/reverse-proxy.md) |
 | **Hunt** | [Targets and findings](docs/targets.md) · [Hunting](docs/hunting.md) · [Download queue](docs/downloads.md) · [Subtitles](docs/subtitles.md) · [Radarr and Sonarr](docs/radarr-sonarr.md) |
 | **Find and watch** | [Library](docs/library.md) · [Upcoming titles](docs/discovery.md) · [Indexers](docs/indexers.md) · [Language titles](docs/language-titles.md) · [Release filter](docs/release-filter.md) · [Streaming](docs/streaming.md) |
 | **Run** | [Users, sign-in and keys](docs/accounts.md) · [Notifications, media servers, proxies](docs/connections.md) · [Backups](docs/backups.md) · [Upgrading](docs/upgrading.md) · [Troubleshooting](docs/troubleshooting.md) |
