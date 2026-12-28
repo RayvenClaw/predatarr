@@ -80,10 +80,10 @@ fun ConnectPage(old: Link?, why: IOException?) {
 
     fun look() = attempt {
         val url = address(typed)
+        server = url // before the probe: the page about the certificate names it
         val next = SignIn(url, pin)
         next.probe()
         way = next
-        server = url
         step = Step.PASSWORD
     }
 

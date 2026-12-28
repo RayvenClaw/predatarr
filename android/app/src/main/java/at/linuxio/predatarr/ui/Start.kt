@@ -171,7 +171,7 @@ private fun InstanceRow(instance: Instance, stats: Stats?) {
     Column(Modifier.fillMaxWidth().tap { shell.go(Page.OneInstance(instance.id)) }.padding(vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Sign(if (instance.kind == "radarr") Icons.Film else Icons.Tv)
-            Lines(instance.name, if (instance.run.syncing) PHASE.of(instance.run.phase).ifEmpty { "Syncing" } else if (counted > 0) "${number(good)} of ${number(counted)} meet their target" else "Nothing synced yet")
+            Lines(instance.name, if (instance.run.syncing) PHASE.of(instance.run.phase).ifEmpty { "Syncing" } else if (counted > 0) "${number(good)} of ${number(counted)} meet their target" else if ((stats?.total ?: 0) > 0) "Nothing to check, every title is skipped" else "Nothing synced yet")
             MoodTag(word, mood)
         }
         if (counted > 0) Row(Modifier.fillMaxWidth()) {

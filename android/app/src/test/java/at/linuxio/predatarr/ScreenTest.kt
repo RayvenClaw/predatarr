@@ -33,6 +33,7 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import java.io.File
 import java.util.Locale
 import java.util.TimeZone
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -119,6 +120,7 @@ class ScreenTest {
         type("Address", example.address)
         tap("Continue")
         see("Is this your server?")
+        see("whether ${example.address.toHttpUrl().host} is really yours")
         assertEquals("nothing may be sent before somebody has compared", 0, example.asked.size)
         shot("02-certificate")
         tap("It is the same")
@@ -137,6 +139,12 @@ class ScreenTest {
         see("downloads to review")
         assertEquals(3L, app.store.account!!.link.keyId)
         assertFalse("the key may not lie there open", app.store.account!!.sealed.contains(Example.KEY))
+    }
+
+    @Test fun `a synced library of skipped titles does not count as never synced`() {
+        example.stats = """[{"instance_id":1,"total":13,"statuses":{"excluded":13}}]"""
+        open()
+        see("Nothing to check, every title is skipped")
     }
 
     @Test fun `the start page leads to what it counts`() {
