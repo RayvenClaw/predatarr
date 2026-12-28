@@ -4,7 +4,7 @@
 2. Put the new version into `.env`:
 
    ```sh
-   PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v6.5.0
+   PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v6.5.1
    ```
 
 3. Pull and start it:
@@ -18,7 +18,7 @@
 
 | Tag | Follows |
 |---|---|
-| `:v6.5.0` | exactly this version |
+| `:v6.5.1` | exactly this version |
 | `:latest` | the newest release |
 
 ## What happens to the database

@@ -2195,6 +2195,7 @@ async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_t
     let before = r.get(&format!("/api/v1/nzb-library/{entry}/download")).await.bytes;
 
     // It is kept on this server, as far as there was anything to download: nothing.
+    r.app.state.offline.set_min_free(0); // CI's /tmp is smaller than what the server keeps free
     predatarr::http::routes::nzb_offline::spawn_worker(r.app.state.clone());
     let keep = req(Method::PUT, &format!("/api/v1/nzb-library/{entry}/offline")).cookie(&r.cookie);
     assert_eq!(r.app.send(keep).await.status, StatusCode::OK);
