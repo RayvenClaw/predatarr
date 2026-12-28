@@ -718,9 +718,13 @@ async fn rig_for(files: [(&str, &[u8]); 2]) -> Rig {
 
 /// A rig over ready-made NZBs (so a test can give one a password) and a title for the first release.
 async fn rig_nzbs(news: std::sync::Arc<News>, nzbs: [String; 2], title0: &str) -> Rig {
+    rig_nzbs_env(news, nzbs, title0, &[]).await
+}
+
+async fn rig_nzbs_env(news: std::sync::Arc<News>, nzbs: [String; 2], title0: &str, env: &[(&str, &str)]) -> Rig {
     let (port, ca) = serve_tls(&news).await;
     let indexer_server = newznab_titled(nzbs, title0).await;
-    let app = app_with_user(&[]).await;
+    let app = app_with_user(env).await;
     let cookie = app.login().await;
     let created = app
         .send(
@@ -2158,6 +2162,18 @@ async fn the_place_and_the_watched_mark_belong_to_the_film_not_the_release() {
     assert_eq!(watched, [true, true], "{}", page.raw);
 }
 
+/// The first library entry's `offline` once its download is over.
+async fn offline_done(r: &Rig) -> Value {
+    for _ in 0..1200 {
+        let copy = r.get("/api/v1/nzb-library").await.body[0]["offline"].clone();
+        if matches!(copy["state"].as_str(), Some("done" | "failed")) {
+            return copy;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the offline copy did not finish");
+}
+
 #[tokio::test]
 async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_the_film() {
     let news = News::new();
@@ -2165,7 +2181,9 @@ async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_t
     let ghost = News::new();
     let a = post_film(&ghost, "a-", "Some.Movie.2020.1080p.WEB.x264-GRP0.mkv", FILM);
     let b = post_film(&news, "b-", "Some.Movie.2020.720p.HDTV-GRP1.mkv", FILM);
-    let r = rig_nzbs(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0").await;
+    let dir = predatarr::testutil::tempdir().unwrap();
+    let env = [("PREDATARR_OFFLINE_DIR", dir.path().to_str().unwrap())];
+    let r = rig_nzbs_env(news, [a, b], "Some.Movie.2020.1080p.WEB.x264-GRP0", &env).await;
     let started = r.start(&r.tokens[0]).await;
     let sid = started.body["id"].as_str().unwrap().to_owned();
     r.until_done(&sid).await;
@@ -2175,6 +2193,16 @@ async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_t
     let name = saved.body["name"].clone();
     r.app.send(req(Method::DELETE, &format!("/api/v1/stream/{sid}")).cookie(&r.cookie)).await;
     let before = r.get(&format!("/api/v1/nzb-library/{entry}/download")).await.bytes;
+
+    // It is kept on this server, as far as there was anything to download: nothing.
+    predatarr::http::routes::nzb_offline::spawn_worker(r.app.state.clone());
+    let keep = req(Method::PUT, &format!("/api/v1/nzb-library/{entry}/offline")).cookie(&r.cookie);
+    assert_eq!(r.app.send(keep).await.status, StatusCode::OK);
+    let copy = offline_done(&r).await;
+    assert!(copy["total"].as_i64().unwrap() > 0 && copy["missing"] == copy["total"], "{copy}");
+    let old_digest = predatarr::db::nzb_library::digest(&r.app.state.db, entry).await.unwrap().unwrap();
+    let old_files = dir.path().join(r.app.state.offline.entry_name(&old_digest));
+    assert!(old_files.exists());
 
     let begun =
         r.app.send(post(&format!("/api/v1/nzb-library/{entry}/replacement-search"), json!({})).cookie(&r.cookie)).await;
@@ -2201,6 +2229,24 @@ async fn a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_t
     assert_eq!(done.status, StatusCode::OK, "{}", done.raw);
     assert_eq!((done.body["id"].as_i64(), &done.body["name"]), (Some(entry), &name), "the entry stays itself");
     assert_ne!(r.get(&format!("/api/v1/nzb-library/{entry}/download")).await.bytes, before, "a new NZB");
+    // The copy on this server is of the new NZB now, and the old one's files are gone.
+    let copy = offline_done(&r).await;
+    assert_eq!(
+        (&copy["state"], &copy["missing"], &copy["done"]),
+        (&json!("done"), &json!(0), &copy["total"]),
+        "{copy}"
+    );
+    assert!(copy["bytes"].as_i64().unwrap() > FILM.len() as i64);
+    assert!(!old_files.exists());
+    let digest = predatarr::db::nzb_library::digest(&r.app.state.db, entry).await.unwrap().unwrap();
+    assert!(dir.path().join(r.app.state.offline.entry_name(&digest)).exists());
+    // A download of the old NZB still running then has no say over the new copy.
+    use predatarr::db::nzb_offline::{Progress, update};
+    let late = |digest: Vec<u8>| {
+        let db = r.app.state.db.clone();
+        async move { update(&db, entry, &digest, "done", Progress::default(), None).await.unwrap() }
+    };
+    assert!(!late(old_digest).await && late(digest).await);
     // It plays from the new NZB.
     let play = r.app.send(post(&format!("/api/v1/nzb-library/{entry}/stream"), json!({})).cookie(&r.cookie)).await;
     assert_eq!(play.status, StatusCode::OK, "{}", play.raw);

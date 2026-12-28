@@ -157,17 +157,27 @@ async fn one(fetcher: Arc<Fetcher<TlsDialer>>, store: Arc<Store>, entry: Arc<str
 /// error is the database's.
 async fn download(st: &AppState, id: i64) -> Result<(), sqlx::Error> {
     let mut progress = Progress::default();
-    let fail = async |progress: Progress, code: &str| {
-        tracing::warn!(entry = id, error = code, "an offline copy could not be finished");
-        db::update(&st.db, id, "failed", progress, Some(code)).await.map(drop)
-    };
     let Some(row) = library::sealed(&st.db, id).await? else { return Ok(()) };
     let digest = row.digest.clone();
+    let entry: Arc<str> = st.offline.entry_name(&digest).into();
+    // `false`, and nothing left on disk, once the copy was removed or the entry got another NZB.
+    let report = async |state: &str, progress: Progress, error: Option<&str>| {
+        let wanted = db::update(&st.db, id, &digest, state, progress, error).await?;
+        if !wanted {
+            st.offline.remove(&entry);
+        }
+        Ok::<bool, sqlx::Error>(wanted)
+    };
+    let fail = async |progress: Progress, code: &str| {
+        if report("failed", progress, Some(code)).await? {
+            tracing::warn!(entry = id, error = code, "an offline copy could not be finished");
+        }
+        Ok(())
+    };
     let Some((bytes, _)) = open(st, id, row).await else { return fail(progress, "unreadable").await };
     let Ok(Ok(parsed)) = tokio::task::spawn_blocking(move || nzb::parse(&bytes)).await else {
         return fail(progress, "unreadable").await;
     };
-    let entry: Arc<str> = st.offline.entry_name(&digest).into();
     if let Err(e) = st.offline.create(&entry) {
         tracing::warn!(error = %e, "the offline directory cannot be written");
         return fail(progress, "write_failed").await;
@@ -181,8 +191,7 @@ async fn download(st: &AppState, id: i64) -> Result<(), sqlx::Error> {
             None => pending.push(article),
         }
     }
-    if !db::update(&st.db, id, "downloading", progress, None).await? {
-        st.offline.remove(&entry);
+    if !report("downloading", progress, None).await? {
         return Ok(());
     }
     // What is left, by the NZB's own sizes.
@@ -207,18 +216,16 @@ async fn download(st: &AppState, id: i64) -> Result<(), sqlx::Error> {
             Got::Unavailable => return fail(progress, "providers_unavailable").await,
             Got::WriteFailed(e) => {
                 // Removed while this article was on its way: nothing went wrong.
-                if db::update(&st.db, id, "downloading", progress, None).await? {
+                if report("downloading", progress, None).await? {
                     tracing::warn!(error = %e, "writing an offline copy failed");
                     return fail(progress, "write_failed").await;
                 }
-                st.offline.remove(&entry);
                 return Ok(());
             }
         }
         if reported.elapsed() >= REPORT_EVERY {
             reported = Instant::now();
-            if !db::update(&st.db, id, "downloading", progress, None).await? {
-                st.offline.remove(&entry);
+            if !report("downloading", progress, None).await? {
                 return Ok(());
             }
             if !st.offline.has_room(0) {
@@ -226,9 +233,7 @@ async fn download(st: &AppState, id: i64) -> Result<(), sqlx::Error> {
             }
         }
     }
-    if !db::update(&st.db, id, "done", progress, None).await? {
-        st.offline.remove(&entry);
-    }
+    report("done", progress, None).await?;
     Ok(())
 }
 

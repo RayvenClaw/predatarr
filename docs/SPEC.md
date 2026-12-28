@@ -456,7 +456,9 @@ loop_imports imports without a fix → looping   (auto-retry after loop_retry_af
 in a row that ended without a grab (`item_hunt.empty_searches`), and the wait after such a search is
 `item_cooldown` doubled once per empty search before it, at most `cooldown_max` (4 → 8 → 16 → 32 → 60
 days with a 4-day cooldown and the default cap; a cap at or below `item_cooldown` means no growth).
-`cooldown_growth` off makes every wait `item_cooldown` again; the count is still kept and shown. The
+`cooldown_growth` off makes every wait `item_cooldown` again; the count is still kept and shown. A search
+the *arr did not finish (its command ended `failed`, `aborted`, `cancelled` or `orphaned`, for example
+by a restart) says nothing about what is out there: it waits `item_cooldown` and is not counted. The
 count goes back to 0 on evidence that something changed:
 
 - a grab or an import of the item in the *arr's history, or its file deleted, whoever caused it;

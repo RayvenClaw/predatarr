@@ -267,7 +267,10 @@ pub struct NewBody<'a> {
 }
 
 pub enum Replaced {
-    Done,
+    /// `old_copy`: the digest whose files on this server are to be deleted, when it had a copy.
+    Done {
+        old_copy: Option<Vec<u8>>,
+    },
     NotFound,
     /// Another entry holds this NZB already.
     SavedElsewhere,
@@ -275,8 +278,9 @@ pub enum Replaced {
 
 /// Swaps an entry's NZB, keeping its id, name, folder, poster and saved subtitles (and so the places
 /// and marks that point at it). The availability starts over and what the old NZB's last start left
-/// goes: it describes other files.
-pub async fn replace_body(db: &SqlitePool, id: i64, b: &NewBody<'_>) -> Result<Replaced, sqlx::Error> {
+/// goes: it describes other files. So does its copy on this server, which is queued again for the
+/// new NZB; its files are the caller's to delete.
+pub async fn replace_body(db: &SqlitePool, id: i64, b: &NewBody<'_>, now: i64) -> Result<Replaced, sqlx::Error> {
     let mut tx = super::begin_write(db).await?;
     let holder: Option<i64> = sqlx::query_scalar("SELECT id FROM nzb_library WHERE digest = ?")
         .bind(b.digest.as_slice())
@@ -285,7 +289,14 @@ pub async fn replace_body(db: &SqlitePool, id: i64, b: &NewBody<'_>) -> Result<R
     if holder.is_some_and(|h| h != id) {
         return Ok(Replaced::SavedElsewhere);
     }
-    let done = sqlx::query(
+    let Some(old) = sqlx::query_scalar::<_, Vec<u8>>("SELECT digest FROM nzb_library WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+    else {
+        return Ok(Replaced::NotFound);
+    };
+    sqlx::query(
         "UPDATE nzb_library SET indexer = ?, digest = ?, files = ?, posted_bytes = ?, nzb_bytes = ?,
              password_enc = ?, body_enc = ?, posted_at = ?, avail_state = NULL, avail_checked_at = NULL,
              avail_sampled = 0, avail_missing = 0
@@ -302,12 +313,22 @@ pub async fn replace_body(db: &SqlitePool, id: i64, b: &NewBody<'_>) -> Result<R
     .bind(id)
     .execute(&mut *tx)
     .await?;
-    if done.rows_affected() == 0 {
-        return Ok(Replaced::NotFound);
-    }
     sqlx::query("DELETE FROM nzb_start WHERE entry_id = ?").bind(id).execute(&mut *tx).await?;
+    let mut old_copy = None;
+    if old != b.digest.as_slice() {
+        let requeued = sqlx::query(
+            "UPDATE nzb_offline SET state = 'queued', total = 0, done = 0, missing = 0, bytes = 0, error = NULL,
+                 queued_at = ?
+             WHERE entry_id = ?",
+        )
+        .bind(now)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        old_copy = (requeued.rows_affected() > 0).then_some(old);
+    }
     tx.commit().await?;
-    Ok(Replaced::Done)
+    Ok(Replaced::Done { old_copy })
 }
 
 /// Remembers when the NZB's oldest file was posted.

@@ -245,13 +245,16 @@ on such rows) finds another copy and swaps it in.
   and post date are swapped in one write; the availability starts over and the recorded start
   (`nzb_start`) goes, since it describes other files. Kept: id, name, folder, poster, saved
   subtitles, and so places and watched marks (keyed by the film or episode, streaming.md §43, and by
-  the entry id). Audited as `nzb_library.replace` with the entry id only.
+  the entry id). An offline copy is of the old NZB, so its files are deleted and the entry is queued
+  again for the new one; a download of the old NZB still running then stops and leaves nothing.
+  Audited as `nzb_library.replace` with the entry id only.
 - The dialog lists the releases with "Use this" each, and "Take the best", which tries the first
   three in order until one is accepted.
 
 Tests: `tests/stream_api.rs`
 (`a_saved_nzb_whose_articles_are_gone_is_replaced_by_another_release_of_the_film`: incomplete
-refused, complete swapped, the entry plays from the new NZB, nothing named in the audit),
+refused, complete swapped, the offline copy made again, the entry plays from the new NZB, nothing
+named in the audit),
 `nzb_replace` unit test (search text), `NzbLibrary.test.tsx`. Not verified against real indexers
 and providers; a release whose name parses differently from the entry's is not listed.
 

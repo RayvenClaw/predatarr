@@ -317,6 +317,29 @@ async fn searches_that_find_nothing_wait_longer_each_time() {
 }
 
 #[tokio::test]
+async fn a_search_the_arr_did_not_finish_is_no_empty_search() {
+    let mut h = Hunt::new(json!({ "item_cooldown": 4 * 86_400 })).await;
+    search_finding_nothing(&mut h).await;
+    assert_eq!(empty_searches(&h, "French").await, 1);
+
+    // Failed, or cut off by a restart of the *arr: nobody knows what the search would have found.
+    for status in ["failed", "aborted", "cancelled", "orphaned"] {
+        sqlx::query("UPDATE item_hunt SET cooldown_until = NULL").execute(&h.app.state.db).await.unwrap();
+        h.arr.set(|s| s.status = "started");
+        h.tick(true).await;
+        h.arr.set(|s| s.status = status);
+        h.tick(false).await;
+        let (state, attempts, until) = h.hunt_state("French").await;
+        assert_eq!((state.as_str(), attempts), ("cooldown", 0), "{status}");
+        assert!(until.unwrap() <= predatarr::now() + 4 * 86_400, "{status}: the base wait");
+        assert_eq!(empty_searches(&h, "French").await, 1, "{status}: not counted");
+    }
+    // The next one that does finish goes on from there.
+    search_finding_nothing(&mut h).await;
+    assert_eq!(empty_searches(&h, "French").await, 2);
+}
+
+#[tokio::test]
 async fn without_growth_every_search_waits_the_same() {
     let mut h = Hunt::new(json!({ "item_cooldown": 4 * 86_400, "cooldown_growth": false })).await;
     for _ in 0..3 {

@@ -358,14 +358,15 @@ fn combine(verdicts: Vec<Verdict>) -> Verdict {
     } else {
         Decision::Unverifiable
     };
-    let mut improves: Vec<String> = verdicts.iter().flat_map(|v| v.improves.clone()).collect();
-    let mut blocks: Vec<String> = verdicts.iter().flat_map(|v| v.blocks.clone()).collect();
-    improves.dedup();
-    blocks.dedup();
+    // The episodes mostly share their reasons: each is named once, in the order they come.
+    let each_once = |reasons: fn(&Verdict) -> &[String]| {
+        let mut seen = HashSet::new();
+        verdicts.iter().flat_map(reasons).filter(|r| seen.insert(*r)).cloned().collect()
+    };
     Verdict {
         decision,
-        improves,
-        blocks,
+        improves: each_once(|v| &v.improves),
+        blocks: each_once(|v| &v.blocks),
         inferred: verdicts.iter().any(|v| v.inferred),
         // Every entry the *arr would upgrade: one that it would not makes the download no upgrade.
         arr_upgrade: verdicts.iter().all(|v| v.arr_upgrade),
@@ -1496,6 +1497,21 @@ mod tests {
 
     fn waiting(id: i64, download: Option<&str>, size: f64, sizeleft: f64) -> QueueRecord {
         QueueRecord { id, download_id: download.map(Into::into), size, sizeleft, ..QueueRecord::default() }
+    }
+
+    #[test]
+    fn a_file_of_several_episodes_names_each_reason_once() {
+        let v = |improves: &[&str], blocks: &[&str]| Verdict {
+            decision: Decision::Better,
+            improves: improves.iter().map(|s| (*s).to_owned()).collect(),
+            blocks: blocks.iter().map(|s| (*s).to_owned()).collect(),
+            inferred: false,
+            arr_upgrade: true,
+        };
+        let one = v(&["audio_language", "quality"], &["loses_language", "lower_quality"]);
+        let all = combine(vec![one.clone(), one, v(&["quality", "subtitles"], &[])]);
+        assert_eq!(all.improves, ["audio_language", "quality", "subtitles"]);
+        assert_eq!(all.blocks, ["loses_language", "lower_quality"]);
     }
 
     #[test]
