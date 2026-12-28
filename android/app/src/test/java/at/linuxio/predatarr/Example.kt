@@ -44,6 +44,8 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
         web.start()
     }
 
+    @Volatile var stats = """[{"instance_id":1,"total":214,"blocked":3,"statuses":{"ok":181,"violation":24,"missing":4,"unknown":3,"ignored":2},"kinds":{"audio":18,"subtitle":9}},{"instance_id":2,"total":1630,"blocked":0,"statuses":{"ok":1502,"violation":97,"missing":31},"kinds":{"audio":80,"quality":21}}]"""
+
     override fun close() = web.close()
 
     private fun answer(method: String, path: String, request: RecordedRequest): MockResponse? {
@@ -56,7 +58,7 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
             "GET /instances" -> json("[$movies,$series]")
             "GET /instances/1" -> json(movies)
             "GET /instances/2" -> json(series)
-            "GET /stats" -> json("""[{"instance_id":1,"total":214,"blocked":3,"statuses":{"ok":181,"violation":24,"missing":4,"unknown":3,"ignored":2},"kinds":{"audio":18,"subtitle":9}},{"instance_id":2,"total":1630,"blocked":0,"statuses":{"ok":1502,"violation":97,"missing":31},"kinds":{"audio":80,"quality":21}}]""")
+            "GET /stats" -> json(stats)
             "GET /system/problems" -> json("""[{"kind":"indexer_failing","severity":"warn","subject":"Example indexer","detail":"indexer_unreachable","page":"/indexers"},{"kind":"disk_low","severity":"error","page":"/settings"},{"kind":"backup_failed","severity":"warn","detail":"disk_full","page":"/settings"}]""")
             "GET /system/status" -> json("""{"version":"6.4.0","uptime_seconds":86400}""")
             "GET /queue/pending" -> json("""{"proposed":2,"no_progress":1}""")

@@ -6,6 +6,8 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [6.5.0] - 2026-12-28
+
 ### Added
 
 - An app for Android 10 and newer, as an APK with every release from this one on. It connects to your own predatarr and

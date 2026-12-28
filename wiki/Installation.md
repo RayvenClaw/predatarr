@@ -40,7 +40,7 @@ volumes:
 `.env`:
 
 ```sh
-PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v6.4.0
+PREDATARR_IMAGE=ghcr.io/rayvenclaw/predatarr:v6.5.0
 PREDATARR_HOST_IP=192.168.1.20
 PREDATARR_SECRET_KEY=<64-hex-characters>
 PREDATARR_ADMIN_PASSWORD=<choose-a-password>
