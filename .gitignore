@@ -3,6 +3,7 @@
 .env.*
 secrets/
 data/
+!/android/app/src/*/java/**/data/
 *.db
 *.db-shm
 *.db-wal

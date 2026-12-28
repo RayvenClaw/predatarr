@@ -5,6 +5,7 @@
 - [Unraid](https://github.com/RayvenClaw/predatarr/wiki/Unraid)
 - [First steps](https://github.com/RayvenClaw/predatarr/wiki/First-steps)
 - [HTTPS and the phone app](https://github.com/RayvenClaw/predatarr/wiki/HTTPS-and-the-phone-app)
+- [Android app](https://github.com/RayvenClaw/predatarr/wiki/Android-app)
 - [Reverse proxy](https://github.com/RayvenClaw/predatarr/wiki/Reverse-proxy)
 - [Configuration](https://github.com/RayvenClaw/predatarr/wiki/Configuration)
 

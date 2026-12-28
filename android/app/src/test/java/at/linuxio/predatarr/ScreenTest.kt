@@ -1,0 +1,404 @@
+package at.linuxio.predatarr
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import at.linuxio.predatarr.data.Theme
+import at.linuxio.predatarr.data.Topic
+import at.linuxio.predatarr.ui.Frame
+import at.linuxio.predatarr.ui.Nav
+import at.linuxio.predatarr.ui.Page
+import at.linuxio.predatarr.ui.Shell
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import java.io.File
+import java.util.Locale
+import java.util.TimeZone
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RuntimeEnvironment
+
+/** The app as somebody uses it: by what can be read on the screen, and by touching it, with a server that answers. */
+@OptIn(ExperimentalRoborazziApi::class, ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class ScreenTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val app: App = ApplicationProvider.getApplicationContext()
+    private val pictures = System.getProperty("screenshots").orEmpty()
+    private val example = Example()
+    private lateinit var shell: Shell
+
+    @Before fun start() {
+        Locale.setDefault(Locale.forLanguageTag("en-GB"))
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After fun end() = example.close()
+
+    private fun open(signedIn: Boolean = true) {
+        if (signedIn) app.enter(example.link, Example.KEY)
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            shell = remember { Shell(app, Nav(), scope) { Example.NOW } }
+            Frame(shell)
+        }
+        rule.waitForIdle()
+    }
+
+    private fun shot(name: String) {
+        settle()
+        if (pictures.isNotEmpty()) captureScreenRoboImage(File(pictures, "$name.png").path)
+    }
+
+    /** Answers and posters come from another thread. */
+    private fun settle() {
+        rule.waitForIdle()
+        repeat(8) { Thread.sleep(25); rule.waitForIdle() }
+    }
+
+    private fun go(page: Page) {
+        rule.runOnUiThread { shell.go(page) }
+        settle()
+    }
+
+    private fun see(text: String) = rule.waitUntilAtLeastOneExists(hasText(text, substring = true), 5000)
+    private fun gone(text: String) = rule.waitUntilDoesNotExist(hasText(text, substring = true), 5000)
+
+    private fun tap(text: String, last: Boolean = false) {
+        see(text)
+        val nodes = rule.onAllNodes(hasText(text, substring = true) and hasClickAction())
+        (if (last) nodes.onLast() else nodes.onFirst()).let { runCatching { it.performScrollTo() }; it.performClick() }
+        rule.waitForIdle()
+    }
+
+    private fun press(description: String) { rule.onAllNodesWithContentDescription(description).onLast().performClick(); rule.waitForIdle() }
+
+    private fun type(field: String, text: String) {
+        rule.onNode(hasSetTextAction() and hasContentDescription(field)).performTextReplacement(text)
+        rule.waitForIdle()
+    }
+
+    private fun ordered(what: String): String {
+        rule.waitUntil("nobody has sent $what, only ${example.orders}", 5000) { example.orders.any { it.first == what } }
+        return example.orders.last { it.first == what }.second
+    }
+
+    @Test fun `from an address to the start page`() {
+        open(signedIn = false)
+        see("Connect to your Predatarr")
+        shot("01-connect")
+        type("Address", "http://${example.address.substringAfter("//")}")
+        tap("Continue")
+        see("only connects over https")
+        type("Address", example.address)
+        tap("Continue")
+        see("Is this your server?")
+        assertEquals("nothing may be sent before somebody has compared", 0, example.asked.size)
+        shot("02-certificate")
+        tap("It is the same")
+        see("Sign in")
+        type("User name", "bert")
+        type("Password", "wrong")
+        shot("03-sign-in")
+        tap("Sign in")
+        see("The name or the password is not right.")
+        type("Password", "right")
+        tap("Sign in")
+        see("Second step")
+        type("Code", "123456")
+        shot("04-code")
+        tap("Continue")
+        see("downloads to review")
+        assertEquals(3L, app.store.account!!.link.keyId)
+        assertFalse("the key may not lie there open", app.store.account!!.sealed.contains(Example.KEY))
+    }
+
+    @Test fun `the start page leads to what it counts`() {
+        open()
+        see("to fix, 35 without a file")
+        shot("10-home")
+        rule.onNode(hasText("Latest in the library")).performScrollTo()
+        shot("11-home-below")
+        tap("downloads to review")
+        see("Import a better download")
+        shot("20-downloads")
+        tap("Home")
+        press("Add")
+        shot("12-add")
+    }
+
+    @Test fun `a proposal is approved after a question, and dismissed`() {
+        open()
+        go(Page.Downloads)
+        see("Better: has the wanted audio language")
+        tap("Import", last = true)
+        see("imports the selected files")
+        shot("21-question")
+        assertTrue("nothing may happen before the answer", example.orders.isEmpty())
+        tap("Import", last = true)
+        ordered("POST /queue/actions/7/approve")
+        see("It will be imported in a moment.")
+        tap("Dismiss")
+        tap("Dismiss", last = true)
+        ordered("POST /queue/actions/7/dismiss")
+    }
+
+    @Test fun `a download in the queue is removed, and a dismissal taken back`() {
+        open()
+        go(Page.Downloads)
+        tap("Queue")
+        see("3.0 GB left")
+        shot("22-queue")
+        tap("Salt.and.Starlight")
+        see("Not better than the current file")
+        shot("23-queue-entry")
+        tap("Remove")
+        see("Remove this download?")
+        tap("Remove", last = true)
+        assertEquals("""{"decision":"remove"}""", ordered("POST /queue/entries/1/73/decide"))
+        tap("Past")
+        see("Remove a failed download")
+        shot("24-past")
+        tap("Copper.Valley")
+        tap("Undo the dismissal")
+        ordered("POST /queue/actions/4/undismiss")
+    }
+
+    @Test fun `findings are filtered, chosen and hunted`() {
+        open()
+        go(Page.Findings)
+        see("A Letter from the North")
+        shot("30-findings")
+        tap("Meets target")
+        see("Night Train to Trieste")
+        type("Search the findings", "glass")
+        gone("Night Train to Trieste")
+        see("The Glass Harbour (2024)")
+        type("Search the findings", "")
+        see("Paper Moons over Vienna")
+        rule.onAllNodes(hasText("Paper Moons over Vienna", substring = true) and hasClickAction()).onFirst().performTouchInput { longClick() }
+        tap("The Glass Harbour")
+        shot("31-chosen")
+        press("Hunt the 2 chosen")
+        assertEquals("""{"action":"hunt","item_ids":[13,12]}""", ordered("POST /items/actions"))
+        see("2 items queued to be searched.")
+        tap("Filter")
+        shot("32-filter")
+        tap("Audio", last = true)
+        rule.waitUntil("the kind is asked for", 5000) { example.asked.any { it.url.queryParameter("kind") == "audio" } }
+    }
+
+    @Test fun `an item says why, and can be ignored and not ignored`() {
+        open()
+        go(Page.OneItem(11))
+        see("Choice 2: subtitles, all of")
+        shot("33-item")
+        see("German: no")
+        see("original (Swedish): yes")
+        rule.onNode(hasText("Is a better release out there?")).performScrollTo()
+        shot("34-item-below")
+        see("A fix is out there.")
+        press("Ignore")
+        assertEquals("""{"action":"ignore","item_ids":[11]}""", ordered("POST /items/actions"))
+        tap("Undo")
+        rule.waitUntil("it is taken back", 5000) { example.orders.last().second == """{"action":"unignore","item_ids":[11]}""" }
+    }
+
+    @Test fun `the library is searched, and a season hunted`() {
+        open()
+        go(Page.Library)
+        see("10 titles")
+        shot("40-library")
+        tap("Movies")
+        see("5 titles")
+        type("Search the library", "lighthouse")
+        see("Not in the library")
+        tap("Movies")
+        see("1 title")
+        tap("The Lighthouse Keepers")
+        see("Two sisters keep")
+        shot("41-series")
+        tap("Season 2")
+        see("6. The Ice")
+        rule.onNode(hasText("Hunt this season")).performScrollTo()
+        shot("42-season")
+        tap("Hunt this season")
+        see("That takes 1 search of your limit.")
+        assertTrue("\"dry_run\":true" in ordered("POST /items/group-hunt"))
+        tap("Hunt", last = true)
+        rule.waitUntil("the hunt itself", 5000) { example.orders.last { it.first == "POST /items/group-hunt" }.second == """{"instance_id":2,"series_arr_id":1,"season":2}""" }
+        go(Page.OneTitle(22))
+        see("The Glass Harbour")
+        shot("43-movie")
+    }
+
+    @Test fun `a movie is added with what was chosen`() {
+        open()
+        go(Page.FindTitle("movie"))
+        type("Name of the movie", "glass harbour")
+        rule.mainClock.advanceTimeBy(1000)
+        see("The Glass Harbour Returns")
+        shot("50-lookup")
+        tap("The Glass Harbour Returns")
+        see("Quality profile")
+        tap("Ultra HD")
+        shot("51-add-title")
+        rule.onAllNodes(hasText("Add") and hasClickAction()).onLast().let { runCatching { it.performScrollTo() }; it.performClick() }
+        assertEquals("""{"instance_id":1,"quality_profile_id":6,"root_folder":"/media/one","minimum_availability":"released","search_on_add":true,"tmdb_id":9002}""", ordered("POST /lookup/add"))
+        see("was added")
+    }
+
+    @Test fun `a release is found and sent on`() {
+        open()
+        go(Page.FindRelease)
+        type("Name of the release", "glass harbour")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        see("no answer from Other indexer")
+        see("34 seeders")
+        shot("52-releases")
+        tap("1080p.WEB.H264-OTHER")
+        see("Only releases from Usenet")
+    }
+
+    @Test fun `a release of Usenet goes to the client by its token`() {
+        open()
+        go(Page.FindRelease)
+        type("Name of the release", "glass harbour")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        tap("GERMAN.DL.1080p")
+        see("Download with SABnzbd")
+        shot("53-send")
+        tap("Download with SABnzbd")
+        assertEquals("""{"indexer":5,"token":"tok.en-1","target":{"kind":"client","id":1}}""", ordered("POST /search/send"))
+        see("Sent to SABnzbd.")
+    }
+
+    @Test fun `upcoming titles are approved`() {
+        open()
+        go(Page.Upcoming)
+        see("Moonlit Cartographers")
+        shot("60-upcoming")
+        tap("Moonlit Cartographers")
+        see("Adds the series")
+        shot("61-candidate")
+        tap("Approve")
+        assertEquals("""{"action":"approve","ids":[501]}""", ordered("POST /discovery/actions"))
+    }
+
+    @Test fun `an instance is paused, and the other pages open`() {
+        open()
+        go(Page.OneInstance(1))
+        see("4 of 20 this hour")
+        shot("70-instance")
+        tap("Pause")
+        ordered("POST /instances/1/pause")
+        go(Page.Activity)
+        see("Fixed in the last 14 days")
+        shot("71-activity")
+        go(Page.Problems)
+        see("Example indexer is failing")
+        shot("72-problems")
+        go(Page.Setup)
+        see("Notifications")
+        shot("80-settings")
+        go(Page.Alerts)
+        shot("81-notifications")
+        go(Page.About)
+        see("Lucide, ISC")
+        shot("82-about")
+        tap("Predatarr: GPL")
+        see("GNU GENERAL PUBLIC LICENSE")
+    }
+
+    @Test fun `signing out deletes the key the app has made`() {
+        open()
+        go(Page.Server)
+        see("signing out deletes it")
+        shot("83-server")
+        tap("Sign out")
+        tap("Sign out", last = true)
+        ordered("DELETE /api-keys/3")
+        see("Connect to your Predatarr")
+        assertNull(app.store.account)
+    }
+
+    @Test fun `a key that was deleted leads back to signing in`() {
+        open()
+        see("downloads to review")
+        example.other["GET /items/11"] = Example.fault(401, "unauthorized", "Authentication required.")
+        go(Page.OneItem(11))
+        see("The key this app had does not work any more.")
+        shot("05-signed-out")
+    }
+
+    @Test fun `without a connection the last answer stays`() {
+        open()
+        see("downloads to review")
+        example.other["GET /instances"] = Example.fault(500, "internal", "Something broke.")
+        app.live.bump(Topic.INSTANCES)
+        see("What you see is from before.")
+        see("downloads to review")
+        go(Page.OneInstance(9))
+        see("Nothing to show")
+        shot("06-trouble")
+    }
+
+    @Test fun `what the server says is shown without asking for it`() {
+        open()
+        go(Page.Downloads)
+        see("To review · 2")
+        example.other["GET /queue/actions"] = Example.json("[]")
+        app.live.bump(Topic.QUEUE)
+        see("Nothing to review")
+    }
+
+    @Test fun `dark, and with large letters`() {
+        app.store.settings { it.copy(theme = Theme.DARK) }
+        open()
+        see("downloads to review")
+        shot("90-dark-home")
+        go(Page.Downloads)
+        shot("91-dark-downloads")
+        go(Page.OneItem(11))
+        shot("92-dark-item")
+    }
+
+    @Test fun `large letters`() {
+        RuntimeEnvironment.setFontScale(1.8f)
+        open()
+        see("downloads to review")
+        shot("93-large-home")
+        go(Page.Findings)
+        shot("94-large-findings")
+        go(Page.Downloads)
+        shot("95-large-downloads")
+        go(Page.Library)
+        shot("96-large-library")
+    }
+}

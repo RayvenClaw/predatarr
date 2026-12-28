@@ -62,3 +62,10 @@ updates:
     multi-ecosystem-group: dependencies
     cooldown:
       default-days: 7
+
+  - package-ecosystem: gradle
+    directory: /android
+    patterns: ["*"]
+    multi-ecosystem-group: dependencies
+    cooldown:
+      default-days: 7

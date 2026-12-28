@@ -2,7 +2,8 @@
 
 predatarr is `GPL-3.0-only`. These parts come from other projects and keep their own notices. Dependencies are not
 listed here: `Cargo.lock` and `web/pnpm-lock.yaml` pin them, `cargo deny check` holds the crates to an allow-list, and
-the image build collects their license texts (`docker/licenses.sh`, `web/scripts/licenses.mjs`).
+the image build collects their license texts (`docker/licenses.sh`, `web/scripts/licenses.mjs`). Those of the Android
+app are in `android/gradle/libs.versions.toml`, and their license texts in `android/licences/`, which the app shows.
 
 | Where | From | License |
 |---|---|---|
@@ -13,6 +14,8 @@ the image build collects their license texts (`docker/licenses.sh`, `web/scripts
 | `src/vfs/rarppm.rs` | Follows Dmitry Shkarin's PPMd var.H; libarchive's `archive_ppmd7.c` (Igor Pavlov) is the same model and range coder | Public domain |
 | `web/src/pages/watch/shaders/glsl/anime4k/` | [Anime4K](https://github.com/bloc97/Anime4K), Copyright 2019-2021 bloc97 | MIT; the two `AutoDownscalePre` files are Unlicense |
 | `web/src/pages/watch/shaders/glsl/{fsr,cas}.glsl` | Written from AMD FidelityFX FSR 1.0 and CAS, Copyright 2020, 2021 Advanced Micro Devices, Inc. | MIT |
+| `android/app/src/main/java/at/linuxio/predatarr/ui/Icons.kt` | Icons of [Lucide](https://lucide.dev), Copyright Lucide Icons and Contributors, some from Feather, Copyright 2013-present Cole Bemis | ISC and MIT |
+| `android/gradle/wrapper/`, `android/gradlew*` | The wrapper of [Gradle](https://gradle.org); not in the app | Apache-2.0 |
 | `tests/fixtures/rar/` | Archives of the [libarchive](https://github.com/libarchive/libarchive) test suite; not in the image | BSD-2-Clause |
 
 The decoders and encoders for AC-3, E-AC-3, DTS and H.264 are written from the published standards. A copyright license

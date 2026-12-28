@@ -30,6 +30,8 @@ The details are in [docs/SPEC.md](docs/SPEC.md), section 8. In short:
 - The image is a single static binary on an empty base, runs as a non-root user and works with a
   read-only root file system and all capabilities dropped. The Rust code forbids `unsafe`.
 - Logs, the request log and the AI API never name the releases you search for or stream.
+- The Android app speaks https only and with your server only, checks the certificate or the key you have compared,
+  and keeps an API key of its own, encrypted by the phone's key store. It never keeps your password.
 - Dependencies are pinned by lockfile, and checked for advisories and licenses on every build.
 
 ## What is outside this

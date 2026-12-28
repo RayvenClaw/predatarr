@@ -10,6 +10,7 @@ For people who run predatarr. A tour with pictures is in the [README](../README.
 | [Unraid](unraid.md) | Install it from Community Apps |
 | [Configuration](configuration.md) | Every environment variable and command |
 | [HTTPS and the phone app](https.md) | Certificates, and installing predatarr on a phone |
+| [The Android app](android.md) | Installing it, connecting it to your server, notifications |
 | [Reverse proxy and forward auth](reverse-proxy.md) | nginx, Caddy, Traefik, Authelia, Authentik |
 
 ## Hunt

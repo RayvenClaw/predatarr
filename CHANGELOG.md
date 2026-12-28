@@ -6,6 +6,12 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- An app for Android 10 and newer, as an APK with every release from this one on. It connects to your own predatarr and
+  shows what falls short and why, approves or dismisses downloads, browses the library, adds titles and searches the
+  indexers. Notifications come without Google ([docs](docs/android.md)).
+
 ### Fixed
 
 - A search Radarr or Sonarr did not finish, because it failed or they were restarted, counted as one that found

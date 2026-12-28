@@ -14,6 +14,8 @@ PREDATARR_TLS_HOSTS=predatarr.lan
 
 ## Install it on a phone
 
+For Android there is also [an app of its own](https://github.com/RayvenClaw/predatarr/wiki/Android-app), which needs no certificate installed. This section is about the website as an app, on any phone.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/phone-dark.webp">
   <img src="https://raw.githubusercontent.com/RayvenClaw/predatarr/main/docs/screenshots/phone-light.webp" alt="predatarr on a phone: the dashboard, the library and a movie's page" width="100%">
