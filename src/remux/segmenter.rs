@@ -1665,14 +1665,15 @@ mod tests {
 
     /// DTS gets its FLAC copy (docs/specs/streaming.md §26): MKV (`A_DTS`), MP4 (`mp4a` with object type 0xA9),
     /// MPEG-TS (stream type 0x06 or 0x82) and AVI (tag 0x2001), the same bytes forward and seeking, one FLAC
-    /// frame of 512 samples for each core frame, none of them silent for a missing table or damage.
+    /// frame of 512 samples for each core frame, none of them silent.
     #[tokio::test]
     async fn dts_tracks_get_a_converted_copy_in_every_container() {
         const MKV: &[u8] = include_bytes!("../../tests/fixtures/mkv/av1_dts.mkv");
+        const ADPCM: &[u8] = include_bytes!("../../tests/fixtures/mkv/av1_dts_adpcm.mkv");
         const MP4: &[u8] = include_bytes!("../../tests/fixtures/mp4/h264_dts.mp4");
         const TS: &[u8] = include_bytes!("../../tests/fixtures/ts/h264_dts.ts");
         const AVI: &[u8] = include_bytes!("../../tests/fixtures/avi/h264_dts.avi");
-        for (name, bytes) in [("mkv", MKV), ("mp4", MP4), ("ts", TS), ("avi", AVI)] {
+        for (name, bytes) in [("mkv", MKV), ("mkv with ADPCM", ADPCM), ("mp4", MP4), ("ts", TS), ("avi", AVI)] {
             let s = Stream::open(Arc::new(MemFile(bytes.to_vec()))).await.unwrap();
             let last = s.audio().len().checked_sub(1).unwrap_or_else(|| panic!("{name}: no audio track"));
             let source = s.converted_from(last).unwrap_or_else(|| panic!("{name}: a converted track"));
@@ -1692,11 +1693,8 @@ mod tests {
                 assert!(seeking.segment(n, Some(last)).await.unwrap() == forward[n], "{name}: segment {n}");
             }
             assert!(forward.iter().any(|seg| seg.windows(2).any(|w| w == [0xFF, 0xF8])), "{name}: FLAC frames");
-            let (sound, missing_table, other) = s.conversion_stats();
-            assert!(
-                sound > 150 && missing_table == 0,
-                "{name}: {sound} frames with sound, {missing_table} without a table"
-            );
+            let (sound, unread, other) = s.conversion_stats();
+            assert!(sound > 150 && unread == 0, "{name}: {sound} frames with sound, {unread} unread");
             // AVI chunks and TS packets can cut a frame at a segment's end: a few are lost, none is torn.
             assert!(other <= 2, "{name}: {other} silent frames");
         }
@@ -1743,8 +1741,8 @@ mod tests {
         for n in 0..s.segment_count() {
             assert!(s.segment(n, Some(last)).await.is_ok());
         }
-        let (sound, missing_table, other) = s.conversion_stats();
-        assert!(sound > 150 && missing_table == 0 && other == 0, "{sound} sound, {other} silent");
+        let (sound, unread, other) = s.conversion_stats();
+        assert!(sound > 150 && unread == 0 && other == 0, "{sound} sound, {other} silent");
     }
 
     /// A 7.1 E-AC-3 track (each Matroska block holds substream 0 and a dependent substream with the sides and the
@@ -1765,8 +1763,8 @@ mod tests {
         for n in 0..s.segment_count() {
             assert!(s.segment(n, Some(last)).await.is_ok());
         }
-        let (sound, missing_table, other) = s.conversion_stats();
-        assert!(sound >= 12 && missing_table == 0 && other == 0, "{sound} sound, {other} silent");
+        let (sound, unread, other) = s.conversion_stats();
+        assert!(sound >= 12 && unread == 0 && other == 0, "{sound} sound, {other} silent");
     }
 
     #[tokio::test]

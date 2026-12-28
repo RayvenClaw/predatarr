@@ -186,7 +186,8 @@ band takes its predecessor's intensity position, not a fixed centre.
 # Streams from ffmpeg's dca encoder and ffmpeg's decode of each (tests/fixtures/dts/<name>.dts and .s16).
 docker run --rm --network none -u 0:0 -v $PWD/tests/fixtures/dts:/o:Z --entrypoint sh \
   predatarr-e2e-media:local /o/gen.sh
-# Random valid core frames (gen<n>.dts); the 24 fixtures are streams 0 to 23 with DTS_FRAMES=3.
+# Random valid core frames (gen<n>.dts); the 32 fixtures are streams 0 to 31 with DTS_FRAMES=3,
+# and those from 24 on (DTS_FIRST=24) use ADPCM and high frequency VQ.
 docker run --rm -u 0:0 --cap-drop ALL -v $PWD:/src:Z -v /tmp/dts:/out:Z -w /src -v predatarr_cargo-home:/cargo \
   -v predatarr_cargo-target:/target -e CARGO_TARGET_DIR=/target/dts -e DTS_OUT=/out -e DTS_COUNT=120 \
   predatarr-dev:local cargo test --lib codec::dts::tests::write_generated_streams -- --ignored
