@@ -6,6 +6,8 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+## [6.7.0] - 2026-12-28
+
 ### Added
 
 - The Android app shows only what you want to see: hide parts of its home page, such as *Continue watching*, hide pages
