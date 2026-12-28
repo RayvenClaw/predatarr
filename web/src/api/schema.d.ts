@@ -2952,7 +2952,8 @@ export interface paths {
         /**
          * Swaps the entry's NZB for the one of a search row, once the providers are checked to have it.
          *     The entry keeps its id, name, folder, poster, saved subtitles, place and watched mark; its
-         *     availability is checked afresh and what its last start left is dropped.
+         *     availability is checked afresh, what its last start left is dropped, and a copy on this server is
+         *     downloaded again from the new NZB.
          */
         post: operations["replace_nzb"];
         delete?: never;

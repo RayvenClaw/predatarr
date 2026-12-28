@@ -10578,7 +10578,7 @@
         "tags": [
           "nzb-library"
         ],
-        "summary": "Swaps the entry's NZB for the one of a search row, once the providers are checked to have it.\nThe entry keeps its id, name, folder, poster, saved subtitles, place and watched mark; its\navailability is checked afresh and what its last start left is dropped.",
+        "summary": "Swaps the entry's NZB for the one of a search row, once the providers are checked to have it.\nThe entry keeps its id, name, folder, poster, saved subtitles, place and watched mark; its\navailability is checked afresh, what its last start left is dropped, and a copy on this server is\ndownloaded again from the new NZB.",
         "operationId": "replace_nzb",
         "parameters": [
           {

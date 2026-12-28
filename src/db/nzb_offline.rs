@@ -57,17 +57,19 @@ impl Progress {
     }
 }
 
-/// Stores the progress and state of an entry. `false` when its copy was removed meanwhile.
+/// Stores the progress and state of an entry's copy, made from the NZB with `digest`. `false` when
+/// the copy was removed or the entry got another NZB meanwhile.
 pub async fn update(
     db: &SqlitePool,
     id: i64,
+    digest: &[u8],
     state: &str,
     p: Progress,
     error: Option<&str>,
 ) -> Result<bool, sqlx::Error> {
     let done = sqlx::query(
         "UPDATE nzb_offline SET state = ?, total = ?, done = ?, missing = ?, bytes = ?, error = ?
-         WHERE entry_id = ?",
+         WHERE entry_id = ? AND EXISTS (SELECT 1 FROM nzb_library l WHERE l.id = entry_id AND l.digest = ?)",
     )
     .bind(state)
     .bind(p.total)
@@ -76,6 +78,7 @@ pub async fn update(
     .bind(p.bytes)
     .bind(error)
     .bind(id)
+    .bind(digest)
     .execute(db)
     .await?;
     Ok(done.rows_affected() > 0)

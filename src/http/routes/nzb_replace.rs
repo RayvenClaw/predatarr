@@ -168,7 +168,8 @@ pub async fn replacements(
 
 /// Swaps the entry's NZB for the one of a search row, once the providers are checked to have it.
 /// The entry keeps its id, name, folder, poster, saved subtitles, place and watched mark; its
-/// availability is checked afresh and what its last start left is dropped.
+/// availability is checked afresh, what its last start left is dropped, and a copy on this server is
+/// downloaded again from the new NZB.
 #[utoipa::path(
     post, path = "/api/v1/nzb-library/{id}/replace", tag = "nzb-library",
     params(("id" = i64, Path)),
@@ -231,8 +232,12 @@ pub async fn replace_nzb(
         body_enc: &body_enc,
         posted_at: nzb::oldest_post_date(&src.bytes, crate::now()),
     };
-    match db::replace_body(&st.db, id, &new).await? {
-        db::Replaced::Done => {}
+    match db::replace_body(&st.db, id, &new, crate::now()).await? {
+        db::Replaced::Done { old_copy: None } => {}
+        db::Replaced::Done { old_copy: Some(old) } => {
+            super::nzb_offline::delete_files(&st, &old).await?;
+            st.offline_wake.notify_one();
+        }
         db::Replaced::NotFound => return Err(ApiError::NOT_FOUND),
         db::Replaced::SavedElsewhere => {
             return Err(ApiError::new(
