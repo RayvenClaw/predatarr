@@ -27,6 +27,12 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
     /** Answers that a test wants to be other ones, by method and path. */
     val other = Collections.synchronizedMap(mutableMapOf<String, MockResponse>())
 
+    /** Answers from the description of the API alone: full ones, or with nothing in them that may be left out. */
+    enum class Made { NOT, FULL, BARE }
+    @Volatile var made = Made.NOT
+    /** The questions that the real server would have refused. */
+    val refused: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
     val address get() = web.url("/").toString().replace("localhost", "127.0.0.1").trimEnd('/')
     val pin = held.certificate.pin()
     val link get() = Link(address, pin, "anna", 3)
@@ -37,8 +43,11 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
             override fun dispatch(request: RecordedRequest): MockResponse {
                 asked += request
                 val path = request.url.encodedPath.removePrefix("/api/v1")
-                if (request.method != "GET") orders += "${request.method} $path" to request.body?.utf8().orEmpty()
-                return other["${request.method} $path"] ?: answer(request.method, path, request) ?: fault(404, "not_found", "There is no $path.")
+                val sent = request.body?.utf8().orEmpty()
+                if (request.method != "GET") orders += "${request.method} $path" to sent
+                refused += Sample.wrong(request.method, path, request.url.queryParameterNames, sent)
+                val invented = if (made == Made.NOT || path == "/health" || path == "/events" || path.endsWith("/poster") || path.endsWith("/cover") || path.startsWith("/auth/")) answer(request.method, path, request) else null
+                return other["${request.method} $path"] ?: invented ?: Sample.answer(request.method, path, made == Made.BARE)?.let { (status, text) -> if (text == null) MockResponse(status) else json(text, status) } ?: fault(404, "not_found", "There is no $path.")
             }
         }
         web.start()
@@ -46,7 +55,10 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
 
     @Volatile var stats = """[{"instance_id":1,"total":214,"blocked":3,"statuses":{"ok":181,"violation":24,"missing":4,"unknown":3,"ignored":2},"kinds":{"audio":18,"subtitle":9}},{"instance_id":2,"total":1630,"blocked":0,"statuses":{"ok":1502,"violation":97,"missing":31},"kinds":{"audio":80,"quality":21}}]"""
 
-    override fun close() = web.close()
+    override fun close() {
+        web.close()
+        check(refused.isEmpty()) { "The server would refuse this:\n" + refused.distinct().joinToString("\n") }
+    }
 
     private fun answer(method: String, path: String, request: RecordedRequest): MockResponse? {
         fun query(name: String) = request.url.queryParameter(name)
@@ -73,6 +85,7 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
             "GET /lookup" -> json(if (query("kind") == "movie") LOOKUP_MOVIE else LOOKUP_SERIES)
             "GET /discovery/radarr/1/options", "GET /discovery/sonarr/2/options" -> json("""{"quality_profiles":[{"id":4,"name":"HD, German"},{"id":6,"name":"Ultra HD"}],"root_folders":["/media/one","/media/two"],"tags":[]}""")
             "GET /discovery/candidates" -> json(CANDIDATES)
+            "GET /discovery/candidates/501" -> json(CANDIDATES.substringAfter("[").substringBefore("},{\"anilist_id\"") + ""","evidence":{},"prequels":[],"synonyms":[],"trace":[]}""")
             "GET /stats/history" -> json("""{"granularity":"day","days":[${(1..14).joinToString { """{"date":"2026-12-${it + 13}","searches":${(it * 7) % 23},"fixed":${(it * 5) % 9},"imports":2}""" }}]}""")
             "GET /hunts" -> json(HUNTS)
             "GET /send-targets" -> json("""{"arrs":[{"id":2,"kind":"sonarr","name":"Series"}],"clients":[{"id":1,"kind":"sabnzbd","name":"SABnzbd"}]}""")
@@ -88,7 +101,7 @@ class Example(private val held: HeldCertificate = certificate()) : AutoCloseable
             "POST /auth/login/2fa" -> if ("123456" in request.body!!.utf8()) me() else fault(401, "invalid_code", "Wrong code.")
             "POST /auth/logout" -> MockResponse(204)
             "POST /api-keys" -> if ("predatarr_session=abc" == request.headers["Cookie"] && request.headers["Origin"] == address) json("""{"id":3,"key":"$KEY","name":"x","scope":"admin","created_at":1}""", 201) else fault(403, "origin_rejected", "No.")
-            else -> if (method == "GET") null else MockResponse(204)
+            else -> null
         }
     }
 

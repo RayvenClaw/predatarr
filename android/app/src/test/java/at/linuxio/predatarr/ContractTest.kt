@@ -3,6 +3,8 @@
 package at.linuxio.predatarr
 
 import at.linuxio.predatarr.data.*
+import at.linuxio.predatarr.ui.sections
+import at.linuxio.predatarr.ui.settingGroups
 import java.io.File
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.PrimitiveKind
@@ -83,6 +85,7 @@ class ContractTest {
                 names.forEachIndexed { i, name ->
                     val field = known[name]
                     if (field == null) wrong += "$at.$name is not there" else walk("$at.$name", ours.getElementDescriptor(i), field, sent)
+                    if (!sent && field != null && ours.getElementDescriptor(i).let { !it.isNullable && it.kind != kotlinx.serialization.json.JsonElement.serializer().descriptor.kind } && Sample.allows(field)) wrong += "$at.$name may be null"
                     if (!sent && field != null && !ours.isElementOptional(i) && name !in must) wrong += "$at.$name may be missing"
                 }
                 if (sent) for (name in must - names.toSet()) wrong += "$at.$name must be sent"
@@ -128,13 +131,32 @@ class ContractTest {
         reads<Options>("discovery/sonarr/{id}/options"); reads<Options>("discovery/radarr/{id}/options")
         sends<NewTitle>("lookup/add"); reads<Added>("lookup/add", "post")
 
-        reads<DiscoveryStatus>("discovery/status"); reads<Page<Candidate>>("discovery/candidates"); asks("discovery/candidates", "state", "cursor", "limit")
-        sends<DiscoveryActions>("discovery/actions"); reads<Discovered>("discovery/actions", "post")
+        reads<Page<Candidate>>("discovery/candidates"); asks("discovery/candidates", "state", "cursor", "limit")
 
-        sends<SearchFor>("search"); reads<SearchId>("search", "post"); reads<SearchStatus>("search/{id}")
-        sends<ReleasesQuery>("search/{id}/releases"); reads<SearchPage>("search/{id}/releases", "post")
-        reads<SendTargets>("send-targets"); sends<Send>("search/send"); reads<Sent>("search/send", "post")
+        
 
         assertEquals("", wrong.joinToString("\n"))
+    }
+
+    /** The types that scripts/wire.py has written, in case the API changed after it ran. */
+    @Test fun `the written types are as the server describes them`() {
+        val schemas = api["components"]!!.jsonObject["schemas"]!!.jsonObject
+        for ((name, ours) in generated) schemas[name]?.let { walk(name, ours, it.jsonObject, sent = false) } ?: wrong.add("$name is gone")
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    /** The table of settings is copied from the web interface: a new setting must not be forgotten here. */
+    @Test fun `every setting of an instance can be changed in the app`() {
+        fun fields(name: String) = api["components"]!!.jsonObject["schemas"]!!.jsonObject[name]!!.jsonObject["properties"]!!.jsonObject.keys
+        val shown = (settingGroups.flatMap { it.all }.map { it.key } + sections.mapNotNull { it.key }).toSet()
+        assertEquals(emptySet<String>(), shown - fields("InstanceSettings"))
+        assertEquals(emptySet<String>(), fields("InstanceSettings") - shown)
+    }
+
+    @Test fun `an answer with nothing in it that may be left out can be read`() {
+        fun text(path: String) = Sample.answer("GET", path, true)!!.second!!
+        wire.decodeFromString<ItemDetail>(text("/items/1"))
+        wire.decodeFromString<TitleDetail>(text("/library/1"))
+        wire.decodeFromString<List<Instance>>(text("/instances"))
     }
 }
