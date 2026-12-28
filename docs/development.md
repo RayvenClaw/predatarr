@@ -11,6 +11,7 @@ Everything runs in containers. The host needs only Docker with Compose.
 | `src/` | The server, in Rust: `hunt/` (the hunt), `rules.rs` (targets), `arr/` (Radarr and Sonarr), `indexers/`, `titles/`, `filter/`, `queue/`, `discover/`, `usenet/`, `vfs/`, `remux/` and `stream/` (streaming), `http/` (API), `db/` (queries) |
 | `migrations/` | The database schema, one file per change |
 | `web/` | The web interface, in React and TypeScript |
+| `android/` | The Android app, in Kotlin with Jetpack Compose, see [below](#the-android-app) |
 | `tests/` | Integration tests, with recorded answers of real Radarr and Sonarr in `tests/fixtures/` |
 | `docs/SPEC.md`, `docs/specs/` | The specification, and one file per feature with the decisions behind it |
 | `docs/design/DESIGN.md` | How the interface looks and behaves |
@@ -49,6 +50,26 @@ They run the real image, and real Radarr and Sonarr, from `compose.test.yaml`:
 
 Layout checks of every page, on phones too, without a server: [web/e2e-mocked](../web/e2e-mocked/README.md).
 
+## The Android app
+
+`android/` is a Gradle project of one module. In `at.linuxio.predatarr`, `data/` speaks with the server and keeps the
+sign-in, `ui/` has the pages, and `notify/` the notifications. It uses the server's public API only.
+
+| Task | Command |
+|---|---|
+| Lint and all tests | `sh android/scripts/run.sh sh scripts/check.sh` |
+| One test class | `sh android/scripts/run.sh ./gradlew :app:testDebugUnitTest --tests '*ScreenTest'` |
+| A picture of every page | the same, with `-Pscreenshots=/src/android/build/pages` |
+| An APK to try out | `sh android/scripts/run.sh ./gradlew :app:assembleDebug`, then `android/app/build/outputs/apk/debug/app-debug.apk`; it installs beside the released app |
+
+The tests need no phone. `ScreenTest` and `AccessTest` go through the pages with an invented server (`Example.kt`), and
+`ContractTest` holds every field the app sends or reads against `web/src/api/openapi.json`: a change of the API that
+breaks the app fails there. `ServerTest` asks a server that runs. It is skipped unless one is named, with
+`-Pserver=https://... -PserverUser=... -PserverPassword=...`, and that server needs a Sonarr or Radarr.
+
+The icons in `Icons.kt` are Lucide's, as in the web interface. The names of states in `Codes.kt` are those of the web
+interface: change both together.
+
 ## The wiki
 
 The [wiki](https://github.com/RayvenClaw/predatarr/wiki) is the guide for people who run predatarr: first steps, recipes
@@ -83,3 +104,29 @@ published.
 
 If the image of the first release on `ghcr.io` cannot be pulled without signing in, make it public once: open the
 package from the repository's page, then *Package settings → Change visibility*.
+
+### The app's signing key
+
+`.github/workflows/android.yaml` runs on the same tag, beside the image. It checks the app, builds and signs it, and
+attaches `predatarr-v1.0.0.apk` with its checksum to the tag's release, which it makes if there is none. The tag has to
+look like `v1.2.3` or `v1.2.3-rc.1`. If it fails, the image is still published. By hand (*Actions → android → Run
+workflow*) it runs the same checks and builds an unsigned APK, without the key.
+
+It needs two repository secrets (*Settings → Secrets and variables → Actions → Secrets*), and without them it fails at
+once and says so:
+
+| Name | What it is |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | the keystore, as base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | its password |
+
+Make the key once:
+
+```sh
+sh android/scripts/new-signing-key.sh ~/predatarr-key
+```
+
+The directory then holds `predatarr.p12` and two files named like the secrets, with what each gets. A keystore of your
+own works too, if it holds one key with the keystore's password (`base64 -w0 my.p12`). **Keep a copy of the directory.**
+Android installs an update only over an app signed with the same key; if it is lost, everybody has to remove the app and
+install it anew.
