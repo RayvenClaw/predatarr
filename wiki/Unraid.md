@@ -27,4 +27,4 @@ Then follow [First steps](https://github.com/RayvenClaw/predatarr/wiki/First-ste
 - **Console does not work**, because the image has no shell. Use the Unraid terminal: `docker exec predatarr /predatarr user list`.
 - **Videos on a share.** Set **Offline Videos** (advanced view) to a folder that `99:100` can write to.
 - **Other settings.** Add any [variable](https://github.com/RayvenClaw/predatarr/wiki/Configuration) with **Add another Path, Port, Variable, Label or Device**.
-- **Upgrades.** The template follows `:latest`. Put a tag such as `:v6.5.1` into **Repository** to decide yourself.
+- **Upgrades.** The template follows `:latest`. Put a tag such as `:v6.6.0` into **Repository** to decide yourself.
