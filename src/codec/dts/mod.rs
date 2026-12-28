@@ -9,6 +9,7 @@
 #![allow(clippy::needless_range_loop)] // the loops read like the standard's pseudo code
 
 mod huffman;
+#[rustfmt::skip]
 mod large_tables;
 mod qmf;
 mod tables;
@@ -29,7 +30,8 @@ const BANDS: usize = 32;
 /// Subband samples of one channel in a subframe: 4 subsubframes of 8.
 const SUBFRAME: usize = 32;
 /// A plane at 1.0 is a full-scale 24-bit sample.
-const OUTPUT_SCALE: f32 = 1.0 / 8_388_608.0;
+const FULL_SCALE: f32 = 8_388_608.0;
+const OUTPUT_SCALE: f32 = 1.0 / FULL_SCALE;
 /// The standard leaves the synthesis filter bank's output scale (`rScale` in C.3.6) open. The subband
 /// samples of D.1 and D.2 come out 128 x sqrt(2) too small through the printed filter and cosine tables;
 /// the fit against ffmpeg's decode of its own streams gives 181.0193 on every channel (128 sqrt 2 =
@@ -45,29 +47,11 @@ pub enum DtsError {
     Short,
     #[error("a DTS form this decoder does not read: {0}")]
     Unsupported(&'static str),
-    /// The frame needs a code book the standard does not print (`large_tables`).
-    #[error("the frame needs the {0} table, which this decoder lacks")]
-    NeedsTable(Table),
+    /// Only the last frame of a stream may be one, so this is no form a whole film is in.
+    #[error("a frame with a partial subsubframe")]
+    Partial,
     #[error("the frame is damaged: {0}")]
     Bad(&'static str),
-}
-
-/// The two code books of Annex D.10 that the standard leaves out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Table {
-    /// D.10.1, ADPCM prediction coefficients (a subband with PMODE 1).
-    Adpcm,
-    /// D.10.2, high frequency VQ (subbands from VQSUB up to SUBS).
-    HighFrequencyVq,
-}
-
-impl std::fmt::Display for Table {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Table::Adpcm => "ADPCM prediction",
-            Table::HighFrequencyVq => "high frequency VQ",
-        })
-    }
 }
 
 /// Where a plane is heard.
@@ -241,7 +225,7 @@ fn read_header(b: &mut Bits<'_>) -> Result<Header, DtsError> {
         return Err(DtsError::Unsupported("an encoder revision the standard says to mute"));
     }
     if !(nblks + 1).is_multiple_of(8) {
-        return Err(DtsError::Unsupported("a frame with a partial subsubframe"));
+        return Err(DtsError::Partial);
     }
     Ok(Header {
         sample_rate,
@@ -414,7 +398,7 @@ fn read_side(b: &mut Bits<'_>, h: &Header, c: &Coding) -> Result<Side, DtsError>
     let books = huffman::books();
     let ssc = b.get(2)? as usize + 1;
     if b.get(3)? != 0 {
-        return Err(DtsError::Unsupported("a frame with a partial subsubframe"));
+        return Err(DtsError::Partial);
     }
     let mut s = Side {
         ssc,
@@ -661,21 +645,10 @@ impl DtsDecoder {
         for ch in 0..c.channels {
             for n in coded(c, ch)..c.subs[ch] {
                 let index = b.get(10)? as usize;
-                let book = large_tables::HIGH_FREQUENCY.ok_or(DtsError::NeedsTable(Table::HighFrequencyVq))?;
+                let vector = &large_tables::HIGH_FREQUENCY[index];
                 let scale = s.scale[ch][n][0] / 16.0;
                 for m in 0..len {
-                    self.sub[ch][n][4 + m] = scale * f32::from(book[index][m]);
-                }
-            }
-        }
-        // ADPCM needs its coefficients wherever samples are coded.
-        let mut coefficients = [[[0f32; 4]; BANDS]; PRIMARY];
-        for ch in 0..c.channels {
-            for n in 0..coded(c, ch) {
-                if s.pmode[ch][n] {
-                    let book = large_tables::ADPCM.ok_or(DtsError::NeedsTable(Table::Adpcm))?;
-                    let v = book[usize::from(s.pvq[ch][n] & 0xFFF)];
-                    coefficients[ch][n] = v.map(|x| f32::from(x) / 8192.0);
+                    self.sub[ch][n][4 + m] = scale * f32::from(vector[m]);
                 }
             }
         }
@@ -706,21 +679,22 @@ impl DtsDecoder {
                     for m in 0..8 {
                         row[4 + sss * 8 + m] = q[m] as f32 * gain;
                     }
-                    if s.pmode[ch][n] {
-                        let k = &coefficients[ch][n];
-                        for m in 4 + sss * 8..4 + sss * 8 + 8 {
-                            row[m] += k[0] * row[m - 1] + k[1] * row[m - 2] + k[2] * row[m - 3] + k[3] * row[m - 4];
-                        }
-                    }
                 }
             }
             if (sss == s.ssc - 1 || h.aspf) && b.get(16)? != 0xFFFF {
                 return Err(DtsError::Bad("DSYNC"));
             }
         }
+        // ADPCM, in the subbands of high frequency VQ too. Samples have 24 bits, and staying within them keeps
+        // the unstable predictors of a damaged frame from growing without end.
         for ch in 0..c.channels {
-            for n in 0..BANDS {
-                self.history[ch][n].copy_from_slice(&self.sub[ch][n][len..len + 4]);
+            for n in (0..c.subs[ch]).filter(|&n| s.pmode[ch][n]) {
+                let k = large_tables::ADPCM[usize::from(s.pvq[ch][n] & 0xFFF)].map(|x| f32::from(x) / 8192.0);
+                let row = &mut self.sub[ch][n];
+                for m in 4..4 + len {
+                    let predicted = k[0] * row[m - 1] + k[1] * row[m - 2] + k[2] * row[m - 3] + k[3] * row[m - 4];
+                    row[m] = (row[m] + predicted.clamp(-FULL_SCALE, FULL_SCALE)).clamp(-FULL_SCALE, FULL_SCALE);
+                }
             }
         }
         // C.3.4: joint intensity copies the source's subbands above this channel's.
@@ -733,6 +707,11 @@ impl DtsDecoder {
                         self.sub[ch][n][m] = g * self.sub[src][n][m];
                     }
                 }
+            }
+        }
+        for ch in 0..c.channels {
+            for n in 0..BANDS {
+                self.history[ch][n].copy_from_slice(&self.sub[ch][n][len..len + 4]);
             }
         }
         // C.3.5: sum/difference of the front and the surround pairs.

@@ -6,6 +6,11 @@ All notable changes are listed here, newest first. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Films with DTS sound could play with silent stretches where the browser needs the sound converted, because the server
+  lacked two tables of the format. It has them now ([spec §26](docs/specs/streaming.md)).
+
 ## [6.6.0] - 2026-12-28
 
 The server is the same as in 6.5.1. What is new is in the Android app.

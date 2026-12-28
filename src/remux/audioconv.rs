@@ -42,17 +42,12 @@ pub struct Target {
     pub block: usize,
 }
 
-/// Frames of the segment before that bring a DTS decoder to where it would be: the synthesis filter bank keeps
-/// 512 samples and the LFE interpolation up to 512, so one frame of 512 samples or more is enough; the number
-/// returned is that plus one, which also covers frames of 256 samples (§26.3).
-fn dts_lead(block: usize) -> usize {
-    512usize.div_ceil(block.max(1)).saturating_add(1)
-}
-
 /// Frames before a fragment that are decoded, and dropped, to bring a decoder to where it would
 /// be had it played the file from the start. AC-3 needs the one frame its transform overlaps; MP3
 /// needs the bytes its bit reservoir points back into (up to 511, so up to this many frames at the
-/// lowest bit rates) and a granule of overlap.
+/// lowest bit rates) and a granule of overlap. DTS needs one frame for its filter bank, and more where
+/// ADPCM predicts from the frame before: how a wrong start fades depends on the predictor, so it gets them
+/// all (§26.6).
 pub const LEAD_FRAMES: usize = 24;
 
 impl Target {
@@ -435,16 +430,16 @@ struct Eac3State {
 enum Silence {
     /// Damaged, of another rate or length than the track, or of a kind this converter does not make.
     Damaged,
-    /// A DTS frame that uses a code book the decoder lacks (docs/specs/streaming.md §26).
-    NeedsTable,
+    /// A DTS frame in a form the decoder does not read (docs/specs/streaming.md §26.1).
+    Unsupported,
 }
 
 /// What conversion has done so far: how many frames became sound, and how many silence and why. The two
-/// kinds are told apart so that "this film needs a table we lack" is not read as "this file is damaged".
+/// kinds are told apart so that "this film uses a form we do not read" is not read as "this file is damaged".
 #[derive(Debug, Default)]
 pub struct Stats {
     frames: AtomicU64,
-    needs_table: AtomicU64,
+    unsupported: AtomicU64,
     damaged: AtomicU64,
     logged: AtomicBool,
 }
@@ -453,25 +448,23 @@ impl Stats {
     fn count(&self, silence: Option<Silence>) {
         let counter = match silence {
             None => &self.frames,
-            Some(Silence::NeedsTable) => {
-                // Once per stream, and no names: only that a table is lacking.
+            Some(Silence::Unsupported) => {
+                // Once per stream, and no names.
                 if !self.logged.swap(true, Ordering::Relaxed) {
-                    tracing::info!(
-                        "DTS sound uses a code book this decoder lacks (ADPCM or high frequency VQ); those frames play as silence"
-                    );
+                    tracing::info!("DTS sound has frames in a form this decoder does not read; they play as silence");
                 }
-                &self.needs_table
+                &self.unsupported
             }
             Some(Silence::Damaged) => &self.damaged,
         };
         counter.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// (frames with sound, silent for a missing DTS table, silent for any other reason).
+    /// (frames with sound, silent for a DTS form the decoder does not read, silent for any other reason).
     pub fn snapshot(&self) -> (u64, u64, u64) {
         (
             self.frames.load(Ordering::Relaxed),
-            self.needs_table.load(Ordering::Relaxed),
+            self.unsupported.load(Ordering::Relaxed),
             self.damaged.load(Ordering::Relaxed),
         )
     }
@@ -541,7 +534,7 @@ impl Decoder {
             Decoder::Dts(d) => {
                 let d = match d.decode(data) {
                     Ok(d) => d,
-                    Err(DtsError::NeedsTable(_)) => return Err(Silence::NeedsTable),
+                    Err(DtsError::Unsupported(_)) => return Err(Silence::Unsupported),
                     Err(_) => return Err(Silence::Damaged),
                 };
                 let samples = d.header.samples;
@@ -573,8 +566,7 @@ fn convert_blocking(f: &mut Fragment, tail: &[Bytes], t: &Target, stats: &Stats)
     let before = frames_of(&chunks, t);
     let lead = match t.source {
         Source::Ac3 | Source::Eac3 => before.len().saturating_sub(1),
-        Source::Dts => before.len().saturating_sub(dts_lead(block)),
-        Source::Mp3 => 0,
+        Source::Dts | Source::Mp3 => 0,
     };
     for frame in before.iter().skip(lead) {
         let _ = decoder.frame(&frame.data, t);
@@ -1116,8 +1108,7 @@ mod tests {
         let silence = flac::encode_frame(0, 48_000, &vec![vec![0; 512]; 6]).unwrap();
         assert!(whole.iter().skip(1).all(|f| f[..] != silence[..]), "sound in every frame");
         for from in [1usize, 4, 7] {
-            // As the segment that starts there is converted: the frames before it, as many as dts_lead asks.
-            for lead in [dts_lead(512), 1] {
+            for lead in [2, 1] {
                 let tail = &all[from - lead.min(from)..from];
                 let got = converted(&dts_fragment(&all[from..], from), tail, &t);
                 assert_eq!(got, whole[from..], "from {from}, {lead} frame(s) of lead");
@@ -1128,34 +1119,58 @@ mod tests {
         }
     }
 
+    /// ADPCM carries a sample's error on for as long as its predictor rings. A real encoder's frames, as a segment
+    /// from the middle of the film is converted: the frames the segmenter keeps are enough.
     #[test]
-    fn a_dts_frame_that_needs_a_missing_table_is_silence_and_is_counted_apart_from_damage() {
+    fn a_dts_fragment_with_prediction_starts_where_the_whole_stream_would_be() {
+        let stream = include_bytes!("../../tests/fixtures/dts/adpcm.dts");
+        let mut all = Vec::new();
+        let mut at = 0;
+        while let Ok(h) = dts::parse_header(stream.get(at..).unwrap_or_default()) {
+            all.push(Bytes::copy_from_slice(&stream[at..at + h.frame_bytes]));
+            at += h.frame_bytes;
+        }
+        let t = dts_target(2, 512);
+        let stats = Stats::default();
+        let from = LEAD_FRAMES + 4;
+        let mut whole = Decoder::new(&t);
+        let want: Vec<_> = all.iter().map(|f| whole.frame(f, &t).unwrap()).collect();
+        let mut primed = Decoder::new(&t);
+        for f in &all[from - LEAD_FRAMES..from] {
+            let _ = primed.frame(f, &t);
+        }
+        for (k, f) in all[from..].iter().enumerate() {
+            let got = primed.frame(f, &t).unwrap();
+            let off = got.iter().flatten().zip(want[from + k].iter().flatten()).map(|(a, b)| (a - b).abs()).max();
+            assert!(off <= Some(1), "frame {k}: off by {off:?}");
+        }
+        convert_blocking(&mut dts_fragment(&all[from..], from), &all[from - LEAD_FRAMES..from], &t, &stats).unwrap();
+        assert_eq!(stats.snapshot(), ((all.len() - from) as u64, 0, 0));
+    }
+
+    #[test]
+    fn a_dts_frame_of_an_unread_form_is_silence_and_is_counted_apart_from_damage() {
         let good = dts_frames(5, 4);
-        let adpcm = testgen::stream(
-            9,
-            &testgen::Plan { sfreq: 13, amode: 9, lff: 2, blocks: 16, frames: 1, prediction: true, ..testgen::plan(9) },
-        );
-        let vq = testgen::stream(
-            9,
-            &testgen::Plan { sfreq: 13, amode: 9, lff: 2, blocks: 16, frames: 1, vq: true, ..testgen::plan(9) },
-        );
+        let plan = testgen::Plan { sfreq: 13, amode: 9, lff: 2, blocks: 16, frames: 1, ..testgen::plan(9) };
+        let tools = testgen::stream(9, &testgen::Plan { prediction: true, vq: true, ..plan });
+        // An encoder revision (VERNUM) above 7.
+        let mut unread = good[1].to_vec();
+        let vernum = if dts::parse_header(&unread).unwrap().cpf { 13 } else { 11 };
+        unread[vernum] |= 0x78;
         let mut damaged = good[1].to_vec();
         damaged.truncate(40);
-        let frames = [good[0].clone(), Bytes::from(adpcm), Bytes::from(vq), Bytes::from(damaged), good[2].clone()];
+        let frames = [good[0].clone(), Bytes::from(tools), Bytes::from(unread), Bytes::from(damaged), good[2].clone()];
         let t = dts_target(6, 512);
         let mut f = dts_fragment(&frames, 0);
         let stats = Stats::default();
         convert_blocking(&mut f, &[], &t, &stats).unwrap();
-        assert_eq!(stats.snapshot(), (2, 2, 1), "sound, missing table, damaged");
-        let silence = flac::encode_frame(0, 48_000, &vec![vec![0; 512]; 6]).unwrap();
+        assert_eq!(stats.snapshot(), (3, 1, 1), "sound, unread, damaged");
         assert_eq!(f.samples.len(), 5, "every frame keeps its place and length");
-        let same = |k: usize, number: u64| {
-            let quiet = flac::encode_frame(number, 48_000, &vec![vec![0; 512]; 6]).unwrap();
-            f.samples[k].data[..] == quiet[..]
+        let quiet = |k: usize| {
+            let silence = flac::encode_frame(k as u64, 48_000, &vec![vec![0; 512]; 6]).unwrap();
+            f.samples[k].data[..] == silence[..]
         };
-        assert!(same(1, 1) && same(2, 2) && same(3, 3));
-        assert!(!same(0, 0) && !same(4, 4));
-        assert!(f.samples[0].data.len() > silence.len());
+        assert_eq!([0, 1, 2, 3, 4].map(quiet), [false, false, true, true, false]);
     }
 
     #[test]
@@ -1207,8 +1222,5 @@ mod tests {
         for (block, ok) in [(512, true), (1024, true), (2048, true), (4096, true), (128, false)] {
             assert_eq!(flac::BLOCKS.contains(&block), ok, "{block}");
         }
-        assert_eq!(dts_lead(512), 2);
-        assert_eq!(dts_lead(256), 3);
-        assert_eq!(dts_lead(4096), 2);
     }
 }
