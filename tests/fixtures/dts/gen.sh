@@ -10,6 +10,7 @@ cd /o
 tone() { # <channel>
 	echo "0.3*sin(2*PI*(200+$1*170+600*t)*t)+0.2*(random($1)-0.5)*lt(mod(t+$1*0.01,0.13),0.03)+0.4*if(lt(mod(t,0.09),0.0004),1,0)"
 }
+seconds=0.15
 make() { # <name> <rate> <layout> <channels> <encoder args...>
 	name=$1
 	rate=$2
@@ -26,7 +27,7 @@ make() { # <name> <rate> <layout> <channels> <encoder args...>
 		fi
 		i=$((i + 1))
 	done
-	ffmpeg -v error -y -f lavfi -i "aevalsrc='$expr':s=$rate:d=0.15:c=$layout" "$@" -strict -2 -c:a dca -f dts "$name.dts"
+	ffmpeg -v error -y -f lavfi -i "aevalsrc='$expr':s=$rate:d=$seconds:c=$layout" "$@" -strict -2 -c:a dca -f dts "$name.dts"
 	ffmpeg -v error -y -f dts -i "$name.dts" -f s16le -c:a pcm_s16le "$name.s16"
 }
 make st48 48000 stereo 2
@@ -36,4 +37,7 @@ make s51_48 48000 '5.1(side)' 6
 make s51_44 44100 '5.1(side)' 6
 make s51_48_768 48000 '5.1(side)' 6 -b:a 768k
 make s50_48 48000 '5.0(side)' 5
+# With ADPCM, and longer than the frames a segment decodes before its own (LEAD_FRAMES in src/remux/audioconv.rs).
+seconds=0.4
+make adpcm 48000 stereo 2 -b:a 768k -dca_adpcm 1
 ls -l

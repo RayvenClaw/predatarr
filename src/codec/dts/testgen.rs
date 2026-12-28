@@ -3,8 +3,8 @@
 //! field is drawn at random within the syntax (Huffman, block and plain codes for every bit allocation,
 //! both scale factor tables and their books, transients, joint intensity, sum/difference, several
 //! subframes, ASPF, DYNF, CPF, both filter banks and both LFE factors). A wrong table or a wrong step then
-//! shows as different sound, or the other decoder loses the frame. ADPCM and high frequency VQ are left
-//! out: their tables are missing (`large_tables`).
+//! shows as different sound, or the other decoder loses the frame. ADPCM and high frequency VQ
+//! are drawn where the plan asks for them.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -81,9 +81,9 @@ pub struct Plan {
     pub joint: bool,
     pub sum_difference: bool,
     pub frames: usize,
-    /// Prediction in the first subband of the first channel, or one high frequency VQ subband there (for
-    /// the refusal while their tables are missing).
+    /// ADPCM prediction in some subbands, with any of its 4096 vectors.
     pub prediction: bool,
+    /// High frequency VQ in the top subbands of every channel.
     pub vq: bool,
 }
 
@@ -102,8 +102,9 @@ pub fn plan(i: u64) -> Plan {
         joint: r.chance(60),
         sum_difference: r.chance(40),
         frames: 4,
-        prediction: false,
-        vq: false,
+        // Streams 0 to 23 are fixtures from before these two.
+        prediction: i >= 24 && i % 4 != 1,
+        vq: i >= 24 && !i.is_multiple_of(4),
     }
 }
 
@@ -203,8 +204,8 @@ fn frame(r: &mut Rng, p: &Plan) -> Vec<u8> {
             }
         }
     }
-    for (k, c) in ch.iter_mut().enumerate() {
-        c.coded = if p.vq && k == 0 { c.subs - 1 } else { c.subs };
+    for c in &mut ch {
+        c.coded = if p.vq { 1 + r.below(c.subs as u64 - 1) as usize } else { c.subs };
     }
     for c in &ch {
         w.put(c.subs as u64 - 2, 5);
@@ -278,11 +279,13 @@ fn scale_index(r: &mut Rng, w: &mut Writer, shuff: usize, prev: &mut i64) {
 fn subframe(r: &mut Rng, w: &mut Writer, p: &Plan, ch: &[Channel], ssc: usize, aspf: bool, dynf: bool, cpf: bool) {
     w.put(ssc as u64 - 1, 2);
     w.put(0, 3); // PSC
-    for (k, c) in ch.iter().enumerate() {
-        let first = u64::from(p.prediction && k == 0);
-        w.put(first << (c.subs - 1), c.subs as u32); // PMODE
+    let mut predicted = 0;
+    for _ in ch.iter().flat_map(|c| 0..c.subs) {
+        let pmode = p.prediction && r.chance(40);
+        predicted += usize::from(pmode);
+        w.put(u64::from(pmode), 1);
     }
-    if p.prediction {
+    for _ in 0..predicted {
         w.put(r.below(4096), 12);
     }
     let mut abits = [[0usize; 32]; PRIMARY];

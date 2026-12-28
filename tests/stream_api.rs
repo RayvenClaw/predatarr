@@ -1260,9 +1260,14 @@ async fn any_file_of_a_release_can_be_downloaded_even_one_that_cannot_be_played(
 
 #[tokio::test]
 async fn sound_the_server_cannot_decode_is_reported_as_silent_frames_while_the_rest_plays() {
-    // A DTS film whose frames use ADPCM, the one table the public standard omits.
-    const ADPCM: &[u8] = include_bytes!("fixtures/mkv/av1_dts_adpcm.mkv");
-    let r = rig_for([("Film.A.mkv", ADPCM), ("Film.B.mkv", FILM)]).await;
+    // A DTS film in which every fourth frame after the first few says an encoder revision the standard tells decoders to mute.
+    let mut film = include_bytes!("fixtures/mkv/av1_dts.mkv").to_vec();
+    let frames: Vec<usize> =
+        film.windows(4).enumerate().filter(|(_, w)| *w == [0x7F, 0xFE, 0x80, 0x01]).map(|(at, _)| at).collect();
+    for at in frames[8..].iter().step_by(4) {
+        film[at + 11] |= 0x78; // VERNUM
+    }
+    let r = rig_for([("Film.A.mkv", &film[..]), ("Film.B.mkv", FILM)]).await;
     let id = r.start(&r.tokens[0]).await.body["id"].as_str().unwrap().to_owned();
     let info = r.until_done(&id).await;
     assert_eq!(info["phase"], "ready", "{info}");

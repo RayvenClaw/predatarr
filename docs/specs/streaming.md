@@ -1923,11 +1923,13 @@ mechanism unchanged.
   copy is the converter's business.
 - **Two tables are missing from the standard.** D.10.1 (the 4096 ADPCM prediction coefficient
   vectors) and D.10.2 (the 1024 high frequency VQ vectors) say "Due to its extensive size, this table
-  is not included here", in every version from 1.1.1 to 1.6.1, and etsi.org ships no attachment.
-  Without them a subband with ADPCM prediction (PMODE 1) or high frequency VQ (VQSUB below SUBS) cannot
-  be reconstructed. Until a source that may be used is found, such a frame is refused with its own
-  error and becomes silence; the libraries that hold the tables (libdca, dcadec, ffmpeg) are GPL or
-  LGPL, and recovering them from ffmpeg's decoder would be copying them.
+  is not included here", in every version from 1.1.1 to 1.6.1, and etsi.org ships no attachment. They
+  come from FFmpeg (LGPL-2.1-or-later, which GPL-3.0 allows, as for the MPEG-4 tables of §17), extracted by
+  `src/codec/dts/gen_large_tables.mjs`. Until 2026-12-28 the decoder went without them, and a frame that
+  needed one was silence.
+- **ADPCM as ffmpeg does it**, where the standard leaves room: every subband with PMODE 1 is predicted, those of high
+  frequency VQ too; the history of a subband holds its samples after joint intensity; the prediction and the sample are
+  held to 24 bits, which also bounds the unstable predictors of a damaged frame.
 - **A damaged frame gives an error, never noise.** The core has no CRC a decoder may use (HCRC,
   AHCRC, SICRC and OCRC are present only with CPF, and the standard says "the CRC value test shall
   not be applied"). What it has, and what is checked: the 38-bit extended sync word, FSIZE (96 to
@@ -1949,7 +1951,7 @@ of C.3.6 with the perfect and non-perfect reconstruction filters, and the LFE in
 C.3.7 by 64 and by 128.
 
 - **Tables** are generated from the standard's text by `src/codec/dts/gen_tables.mjs`, run in a
-  throwaway container, and checked as they are made: every Huffman book is a complete prefix code
+  throwaway container (but for the two of D.10, §26.1), and checked as they are made: every Huffman book is a complete prefix code
   over exactly the levels its size promises, every FIR has its 512 coefficients and the symmetry of
   the printed table, every row index runs without a gap. Block codes are decoded by division
   (C.3.2), which makes their tables unnecessary.
@@ -1975,11 +1977,11 @@ frame of the segment before and dropping its sound, exactly as §21.3 does for A
   the others: every Huffman and block code book, both scale factor tables and their Huffman books,
   transients, joint intensity, sum/difference, ASPF, both filter banks, both LFE factors, DYNF,
   termination frames, 44.1/48 kHz and their halves; ffmpeg decodes them too, within the same bound.
-  ADPCM and high frequency VQ cannot be compared while their tables are missing.
+  ADPCM with any vector and high frequency VQ are in the streams from number 24 on.
 - `random_frames_never_panic`: damaged frames into the decoder.
 - Speed: decode time per frame of 5.1 at 48 kHz, in debug and release builds, against real time.
 
-### 26.5 Results and what is left silent (phase 1, the decoder)
+### 26.5 Results (phase 1, the decoder)
 
 Measured 2026-11-03 against ffmpeg 8.1.3:
 
@@ -1999,20 +2001,13 @@ Measured 2026-11-03 against ffmpeg 8.1.3:
   3. ffmpeg applies SUMF and SUMS after the filter bank, the standard before it (C.3.5), so the two differ
      for the half second after a frame in which the flags change. Real streams do not change them; the
      generated ones keep them constant. The decoder follows the standard.
-- Prediction and VQ. ffmpeg's encoder writes neither by default (`PMODE` 0 and `VQSUB` = `SUBS` in all
-  7 streams); with `-dca_adpcm 1` it writes ADPCM in 18 of 19 frames of a stereo test tone, and those
-  frames come out as `NeedsTable(Adpcm)`, that is silence. How much of a real film this leaves silent
-  cannot be said from here: DTS encoders for DVD and Blu-ray use ADPCM wherever it gains, VQ for the
-  highest bands at the lowest bit rates, so a film at 1509 kbit/s that never needs them may play
-  entirely while one at 754 kbit/s is likely to lose most frames. Frames are never half-decoded: the
-  whole frame is silence and the error is a distinct kind, so the converter can count them and the log can
-  say "DTS needs table D.10.1". What lifts it: the two tables from a source that may be used (a
-  clean-room transcription from the printed table in the published standard, which omits them, or a
-  licence), put into `src/codec/dts/large_tables.rs`; nothing else changes. Until then the
-  decoder ships without them.
+- Prediction and VQ (2026-12-28, ffmpeg 6.1.1). A stream of ffmpeg's encoder with `-dca_adpcm 1` decodes to within
+  2/32768 of its 16-bit output. 200 generated streams, 150 with ADPCM and 150 with VQ (100 with both), as 32-bit floats:
+  within 1.5/32768 without ADPCM and 3.4/32768 with it. The generator draws any of the 4096 predictors for noise, and
+  ffmpeg rounds each prediction to a whole 24-bit sample where this decoder does not.
 - Speed: a frame of 5.1 at 48 kHz (512 samples, 10.7 ms of sound) takes 1.5 ms in a debug build on one
   core, 7 times faster than real time; release builds are faster still (not measured).
-- Not verified: ADPCM and VQ (no tables), 32 and 16 kHz and the 22.05 and 24 kHz rates against a real
+- Not verified: 32 and 16 kHz and the 22.05 and 24 kHz rates against a real
   stream (generated ones only), termination frames, CPF with real CRCs, the little-endian form against a real
   file (byte-swapped copies of ours), 6.1 and 7.1 channels (refused), a real DTS-HD MA or DVD stream.
 
@@ -2041,35 +2036,35 @@ Decisions, in the order of the data:
   16 bits, and every length divides by 16 for the Rice partitions).
 - **The overlap.** A converted segment first decodes the frames of the segment before it. The filter bank
   keeps 512 samples and the LFE interpolation up to 512, so one frame of 512 samples or more brings the
-  decoder to exactly the state it would be in; `dts_lead` asks for `ceil(512 / block) + 1` frames (2 for
-  the usual 512-sample frames, 3 for 256, 2 for 1024 to 4096). `a_dts_fragment_primed_with_the_frames_before_it_converts_like_the_whole_stream`
+  decoder to exactly the state it would be in. `a_dts_fragment_primed_with_the_frames_before_it_converts_like_the_whole_stream`
   shows one frame of lead gives bytes identical to converting from the start, and none does not.
-  ADPCM history would add four subband samples, which the next frame's HFLAG resets or the first
-  lead frame supplies; it only matters once the tables exist.
+  ADPCM needs more: a sample predicted from a wrong start is wrong too, and that fades only as fast as the predictor
+  does. So a DTS segment decodes all the frames the segmenter keeps (`LEAD_FRAMES`, 24), which brings a stream of
+  ffmpeg's encoder to within 1/32768 (`a_dts_fragment_with_prediction_starts_where_the_whole_stream_would_be`).
 - **Silence is counted, by cause.** A frame that cannot be decoded plays as silence of its length, as for
-  AC-3. `audioconv::Stats` counts, per `Stream`, frames with sound, frames silent because the decoder lacks
-  ADPCM or VQ tables (`DtsError::NeedsTable`), and frames silent for any other reason (damage, another
-  length or rate than the track's). The first missing-table frame of a stream logs one line at info
-  level, without a name ("DTS sound uses a code book this decoder lacks ... play as silence"); `Stream::conversion_stats()`
+  AC-3. `audioconv::Stats` counts, per `Stream`, frames with sound, frames silent because the decoder does
+  not read their form (`DtsError::Unsupported`, §26.1), and frames silent for any other reason (damage, another
+  length or rate than the track's). The first such frame of a stream logs one line at info
+  level, without a name ("DTS sound has frames in a form this decoder does not read; they play as silence"); `Stream::conversion_stats()`
   returns the three numbers for tests and for a later diagnostics endpoint. Not added to the HTTP API.
 
 As built: `src/remux/codec.rs` (`ddts`, `A_DTS` entries, `frame_samples`), `mp4.rs`/`mp4stream.rs`,
 `ts.rs`/`tscodec.rs` (`dts_units`)/`tsstream.rs`, `avistream.rs`, `audioconv.rs` (`Source::Dts`,
-`Stats`, `dts_span`, `dts_lead`, a `Layout` that now carries planes by role for every codec),
+`Stats`, `dts_span`, a `Layout` that now carries planes by role for every codec),
 `segmenter.rs`, `web/src/pages/watch/codec.ts`.
 
 Verification:
 
-- The player page says when converted sound came out silent for lack of a decoder table: `StreamReady.silent_audio_frames`
+- The player page says when converted sound came out silent because of its form: `StreamReady.silent_audio_frames`
   (frames so far, from `Stream::conversion_stats()`; damage is not in it) turns on a banner under the player, and it
-  grows as segments are converted. `tests/fixtures/mkv/av1_dts_adpcm.mkv` (ffmpeg `-dca_adpcm 1`) proves it end to end.
-- `tests/fixtures/{mkv/av1_dts.mkv, mp4/h264_dts.mp4, ts/h264_dts.ts, avi/h264_dts.avi}` (ffmpeg's `dca`
-  encoder, 5.1 at 768 kbit/s, a 440 Hz tone in all channels, recipe `tests/fixtures/dts/gen_containers.sh`):
+  grows as segments are converted. A film in which some frames say a VERNUM above 7 proves it end to end.
+- `tests/fixtures/{mkv/av1_dts.mkv, mkv/av1_dts_adpcm.mkv, mp4/h264_dts.mp4, ts/h264_dts.ts, avi/h264_dts.avi}` (ffmpeg's `dca`
+  encoder, `-dca_adpcm 1` for the second, 5.1 at 768 kbit/s, a 440 Hz tone in all channels, recipe `tests/fixtures/dts/gen_containers.sh`):
   `dts_tracks_get_a_converted_copy_in_every_container` opens each, checks the original is listed as `dts*` and
   the copy as `flac` with 6 channels at 48 kHz, that every segment is the same bytes forward and when seeking
-  backwards, that there are FLAC frames, no frame silent for a missing table and at most 2 for any other
+  backwards, that there are FLAC frames, no frame of an unread form and at most 2 for any other
   reason (a frame cut by a segment's end in AVI or TS).
-- audioconv unit tests: the overlap above; missing-table frames (ADPCM and VQ) and a damaged one become
+- audioconv unit tests: the overlap above; a frame of an unread form and a damaged one become
   silence of the right length and are counted apart; extension substreams and chunks cut anywhere are
   re-framed; the `ddts` read-back.
 - `codec.rs`, `mp4.rs`, `ts.rs` tests: the `ddts` box field by field, MP4 in both forms, TS access units
@@ -2082,9 +2077,7 @@ Verification:
 
 What stays silent and what is unverified, after phase 2:
 
-- Frames that need ADPCM or high frequency VQ (§26.5). The film plays with holes: a stream that uses
-  prediction in many subbands is mostly silent. The count is in `Stream::conversion_stats()` and the info
-  log line; the page does not say so yet.
+- Frames of a form the decoder refuses (§26.1): more than five full channels in the core, a VERNUM above 7.
 - A real DVD or Blu-ray DTS stream (none was available), DTS-HD MA/HRA streams (only the core path is
   exercised, by hand-built access units), the little-endian and 14-bit sync forms in containers, an MP4
   with `dtsc`/`ddts` made by another muxer than this crate's own writer, DTS in FLV (not possible), Firefox

@@ -74,6 +74,14 @@ fn the_tables_are_the_standards() {
     assert!(tables::D65.contains(&(-32, 15, 28848)) && tables::D129.contains(&(-37, 11, 1581)));
 }
 
+/// The two code books are not the standard's: they come from FFmpeg.
+#[test]
+fn the_large_tables_are_ffmpegs() {
+    // The standard prints this one element of them (D.10.1).
+    assert_eq!(large_tables::ADPCM[0], [9928, -2618, -1093, -1263]);
+    assert_eq!(large_tables::HIGH_FREQUENCY[1023][28..], [-4, 27, 23, -5]);
+}
+
 #[test]
 fn a_header_tells_rate_length_and_channels() {
     let s = read("s51_48.dts");
@@ -92,7 +100,7 @@ fn a_header_tells_rate_length_and_channels() {
 
 #[test]
 fn committed_streams_sound_like_ffmpeg() {
-    for name in ["st48", "st44", "st48_768", "s51_48", "s51_44", "s51_48_768", "s50_48"] {
+    for name in ["adpcm", "st48", "st44", "st48_768", "s51_48", "s51_44", "s51_48_768", "s50_48"] {
         let (_, got) = decode_float(&read(&format!("{name}.dts")));
         let want = s16(&read(&format!("{name}.s16")));
         assert_eq!(got.len(), want.len(), "{name}");
@@ -133,16 +141,6 @@ fn a_damaged_frame_is_an_error_and_the_next_one_decodes() {
 }
 
 #[test]
-fn frames_that_need_a_missing_table_say_which() {
-    for (vq, want) in [(false, Table::Adpcm), (true, Table::HighFrequencyVq)] {
-        let plan = testgen::Plan { prediction: !vq, vq, ..testgen::plan(2) };
-        let s = testgen::stream(5, &plan);
-        let mut d = DtsDecoder::new();
-        assert_eq!(d.decode(frames(&s)[0]).err(), Some(DtsError::NeedsTable(want)));
-    }
-}
-
-#[test]
 fn random_frames_never_panic() {
     let mut rng = Rng(77);
     let mut d = DtsDecoder::new();
@@ -171,19 +169,19 @@ fn every_tool_of_generated_streams_decodes() {
     }
 }
 
-/// Generated streams with ffmpeg's decode, made by the recipe in docs/specs/streaming-probe/README.md.
+/// Generated streams with ffmpeg's decode (from 24 on with ADPCM and high frequency VQ), made by the recipe in docs/specs/streaming-probe/README.md.
 #[test]
 fn generated_streams_sound_like_ffmpeg() {
-    for i in GENERATED {
+    for i in 0..32 {
         let (_, got) = decode_float(&read(&format!("gen{i}.dts")));
         let want = s16(&read(&format!("gen{i}.s16")));
         assert_eq!(got.len(), want.len(), "gen{i}");
         let off = worst(&to_s16(&got), &want);
-        assert!(off <= 2, "gen{i}: off by {off}");
+        // Predictors drawn at random ring with ffmpeg's rounding to whole 24-bit samples; here they are not rounded.
+        let bound = if testgen::plan(i).prediction { 4 } else { 2 };
+        assert!(off <= bound, "gen{i}: off by {off}");
     }
 }
-
-const GENERATED: [u64; 24] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
 
 /// Writes generated streams for the comparison in docs/specs/streaming-probe/README.md.
 #[test]
